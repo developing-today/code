@@ -602,228 +602,245 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
     }
 
     // Randomized MBT trials against exact pointer-ownership state model.
-    for (let trial = 0; trial < 200; trial++) {
-      const pending = new Map();
-      const win = trackedTarget({
-        setTimeout(fn, delay) { pending.set(fn, delay); return fn; },
-        clearTimeout(fn) { pending.delete(fn); },
-      });
-      const doc = trackedTarget({ defaultView: win, hidden: false });
-      const btn = Object.assign(new EventTarget(), { dataset: { key }, isConnected: true, setPointerCapture() {} });
-      let mode = "hold";
-      let isActive = true;
-      let throwCapture = false;
-      btn.setPointerCapture = () => {
-        if (throwCapture) throw new Error("capture failed");
-      };
-      const sent = [];
-      let clicksPassed = 0;
-      const cancel = installHold(
-        { ownerDocument: doc, querySelectorAll: () => [btn] },
-        id,
-        k => sent.push(k),
-        () => isActive,
-        { mode: () => mode },
-      );
-      btn.addEventListener("click", () => { clicksPassed++; });
+    const realNow = Date.now;
+    Date.now = () => 10_000;
+    try {
+      for (let trial = 0; trial < 200; trial++) {
+        const pending = new Map();
+        const win = trackedTarget({
+          setTimeout(fn, delay) { pending.set(fn, delay); return fn; },
+          clearTimeout(fn) { pending.delete(fn); },
+        });
+        const doc = trackedTarget({ defaultView: win, hidden: false });
+        const btn = Object.assign(new EventTarget(), { dataset: { key }, isConnected: true, setPointerCapture() {} });
+        let mode = "hold";
+        let isActive = true;
+        let throwCapture = false;
+        btn.setPointerCapture = () => {
+          if (throwCapture) throw new Error("capture failed");
+        };
+        const sent = [];
+        let clicksPassed = 0;
+        const cancel = installHold(
+          { ownerDocument: doc, querySelectorAll: () => [btn] },
+          id,
+          k => sent.push(k),
+          () => isActive,
+          { mode: () => mode },
+        );
+        btn.addEventListener("click", () => { clicksPassed++; });
 
-      const activeOps = [
-        ...ops,
-        ["flush", 0], ["down_throw", 1], ["down_throw", 2],
-        ["mode_tap", 0], ["mode_hold", 0],
-        ["active_false", 0], ["active_true", 0],
-        ["doc_hidden_true", 0], ["doc_hidden_false", 0],
-      ];
+        const activeOps = [
+          ...ops,
+          ["flush", 0], ["down_throw", 1], ["down_throw", 2],
+          ["mode_tap", 0], ["mode_hold", 0],
+          ["active_false", 0], ["active_true", 0],
+          ["doc_hidden_true", 0], ["doc_hidden_false", 0],
+        ];
 
-      let modelPtr = null, modelClicks = 0;
-      let modelSentLen = 0;
-      const modelActivePtrs = new Set();
-      // Independent insertion-ordered lost-pointer set (max 2) matching spec.
-      const modelLostPtrs = new Set();
-      let modelAwaiting = 0;
-      let modelSuppress = 0;
-      const modelClearAll = () => {
-        modelActivePtrs.clear();
-        modelLostPtrs.clear();
-        modelAwaiting = 0;
-        modelSuppress = 0;
-      };
-      const modelAddLost = (pid) => {
-        if (modelLostPtrs.has(pid)) return;
-        if (modelActivePtrs.size + modelLostPtrs.size + modelAwaiting >= modelSuppress) return;
-        modelLostPtrs.add(pid);
-        while (modelLostPtrs.size > 2) {
-          const oldest = modelLostPtrs.values().next().value;
-          modelLostPtrs.delete(oldest);
-          if (modelSuppress > 0) modelSuppress--;
-        }
-      };
-      const modelFinishIfIdle = () => {
-        if (modelPtr === null && modelActivePtrs.size === 0 && modelSuppress === 0) modelClearAll();
-      };
-
-      const steps = 1 + nextInt(28);
-      for (let s = 0; s < steps; s++) {
-        const [op, pid] = activeOps[nextInt(activeOps.length)];
-        if (op === "mode_tap") {
-          mode = "tap";
-        } else if (op === "mode_hold") {
-          mode = "hold";
-        } else if (op === "active_false") {
-          isActive = false;
-        } else if (op === "active_true") {
-          isActive = true;
-        } else if (op === "doc_hidden_true") {
-          doc.hidden = true;
-        } else if (op === "doc_hidden_false") {
-          doc.hidden = false;
-        } else if (op === "flush") {
-          const fns = [...pending.keys()];
-          pending.clear();
-          for (const fn of fns) fn();
-          if (isThrust) {
-            if (modelPtr === null && modelActivePtrs.size === 0) modelClearAll();
-          } else if (modelPtr !== null) {
-            if (mode !== "hold" || doc.hidden || !isActive) {
-              modelPtr = null;
-              modelClearAll();
-            } else {
-              modelSentLen++;
-            }
-          } else if (modelActivePtrs.size === 0) {
-            modelClearAll();
+        let modelPtr = null, modelClicks = 0;
+        let modelSentLen = 0;
+        const modelActivePtrs = new Set();
+        // Independent insertion-ordered lost-pointer set (max 2) matching spec.
+        const modelLostPtrs = new Set();
+        // Timestamped bounded awaiting-click FIFO (max 2) matching spec.
+        const modelAwaiting = [];
+        let modelSuppress = 0;
+        const modelClearAll = () => {
+          modelActivePtrs.clear();
+          modelLostPtrs.clear();
+          modelAwaiting.length = 0;
+          modelSuppress = 0;
+        };
+        const modelAddLost = (pid) => {
+          if (modelLostPtrs.has(pid)) return;
+          if (modelActivePtrs.size + modelLostPtrs.size + modelAwaiting.length >= modelSuppress) return;
+          modelLostPtrs.add(pid);
+          while (modelLostPtrs.size > 2) {
+            const oldest = modelLostPtrs.values().next().value;
+            modelLostPtrs.delete(oldest);
+            if (modelSuppress > 0) modelSuppress--;
           }
-        } else if (op === "pointerdown" || op === "down_throw") {
-          throwCapture = op === "down_throw";
-          btn.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: pid }));
-          throwCapture = false;
-          const canHold = mode === "hold" && !doc.hidden && isActive;
-          const keepingActive = modelPtr !== null;
-          if (!keepingActive && !(canHold && (modelActivePtrs.size > 0 || modelLostPtrs.size > 0))) {
-            modelClearAll();
+        };
+        const modelAddAwaiting = (ts = 10_000) => {
+          if (modelActivePtrs.size + modelLostPtrs.size + modelAwaiting.length >= modelSuppress) return;
+          modelAwaiting.push(ts);
+          modelAwaiting.sort((a, b) => a - b);
+          while (modelAwaiting.length > 2) {
+            modelAwaiting.shift();
+            if (modelSuppress > 0) modelSuppress--;
           }
-          if (!canHold) {
-            // early return cleans up globals when idle
-          } else if (op === "down_throw") {
-            if (!keepingActive && modelActivePtrs.size === 0) modelClearAll();
-          } else {
-            if (modelLostPtrs.has(pid)) {
-              modelLostPtrs.delete(pid);
-              if (modelSuppress > 0) modelSuppress--;
-            }
-            if (modelActivePtrs.size === 0 && modelAwaiting > 0) {
-              modelSuppress = Math.min(modelSuppress, modelLostPtrs.size);
-              modelAwaiting = 0;
-            }
-            if (!modelActivePtrs.has(pid)) {
-              modelActivePtrs.add(pid);
-              modelSuppress++;
-            }
+        };
+        const modelFinishIfIdle = () => {
+          if (modelPtr === null && modelActivePtrs.size === 0 && modelSuppress === 0) modelClearAll();
+        };
+
+        const steps = 1 + nextInt(28);
+        for (let s = 0; s < steps; s++) {
+          const [op, pid] = activeOps[nextInt(activeOps.length)];
+          if (op === "mode_tap") {
+            mode = "tap";
+          } else if (op === "mode_hold") {
+            mode = "hold";
+          } else if (op === "active_false") {
+            isActive = false;
+          } else if (op === "active_true") {
+            isActive = true;
+          } else if (op === "doc_hidden_true") {
+            doc.hidden = true;
+          } else if (op === "doc_hidden_false") {
+            doc.hidden = false;
+          } else if (op === "flush") {
+            const fns = [...pending.keys()];
+            pending.clear();
+            for (const fn of fns) fn();
             if (isThrust) {
-              if (modelPtr === null) {
+              if (modelPtr === null && modelActivePtrs.size === 0) modelClearAll();
+            } else if (modelPtr !== null) {
+              if (mode !== "hold" || doc.hidden || !isActive) {
+                modelPtr = null;
+                modelClearAll();
+              } else {
+                modelSentLen++;
+              }
+            } else if (modelActivePtrs.size === 0) {
+              modelClearAll();
+            }
+          } else if (op === "pointerdown" || op === "down_throw") {
+            throwCapture = op === "down_throw";
+            btn.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: pid }));
+            throwCapture = false;
+            const canHold = mode === "hold" && !doc.hidden && isActive;
+            const keepingActive = modelPtr !== null;
+            if (!keepingActive && !(canHold && (modelActivePtrs.size > 0 || modelLostPtrs.size > 0))) {
+              modelClearAll();
+            }
+            if (!canHold) {
+              // early return cleans up globals when idle
+            } else if (op === "down_throw") {
+              if (!keepingActive && modelActivePtrs.size === 0) modelClearAll();
+            } else {
+              if (modelLostPtrs.has(pid)) {
+                modelLostPtrs.delete(pid);
+                if (modelSuppress > 0) modelSuppress--;
+              }
+              if (modelActivePtrs.size === 0 && modelAwaiting.length > 0) {
+                modelSuppress = Math.min(modelSuppress, modelLostPtrs.size);
+                modelAwaiting.length = 0;
+              }
+              if (!modelActivePtrs.has(pid)) {
+                modelActivePtrs.add(pid);
+                modelSuppress++;
+              }
+              if (isThrust) {
+                if (modelPtr === null) {
+                  modelPtr = pid;
+                  modelSentLen++;
+                }
+              } else {
                 modelPtr = pid;
                 modelSentLen++;
               }
+            }
+          } else if (op === "click") {
+            btn.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { button: 0, detail: pid }));
+            if (modelSuppress > 0 && pid > 0) {
+              modelSuppress--;
+              if (modelAwaiting.length > 0) modelAwaiting.shift();
+              else if (modelLostPtrs.size > 0 && modelActivePtrs.size + modelLostPtrs.size > modelSuppress) {
+                const oldest = modelLostPtrs.values().next().value;
+                modelLostPtrs.delete(oldest);
+              }
+              modelFinishIfIdle();
             } else {
-              modelPtr = pid;
-              modelSentLen++;
+              modelClicks++;
             }
-          }
-        } else if (op === "click") {
-          btn.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { button: 0, detail: pid }));
-          if (modelSuppress > 0 && pid > 0) {
-            modelSuppress--;
-            if (modelAwaiting > 0) modelAwaiting--;
-            else if (modelLostPtrs.size > 0 && modelActivePtrs.size + modelLostPtrs.size > modelSuppress) {
-              const oldest = modelLostPtrs.values().next().value;
-              modelLostPtrs.delete(oldest);
-            }
-            modelFinishIfIdle();
-          } else {
-            modelClicks++;
-          }
-        } else if (op === "blur" || op === "pagehide" || op === "visibilitychange") {
-          if (op === "visibilitychange") doc.dispatchEvent(new Event(op));
-          else win.dispatchEvent(new Event(op));
-          if (isThrust && modelPtr !== null && !doc.hidden && isActive) modelSentLen++;
-          modelPtr = null;
-          modelClearAll();
-        } else {
-          btn.dispatchEvent(Object.assign(new Event(op, { cancelable: true }), { button: 0, pointerId: pid }));
-          const clear = op === "pointercancel" || op === "pointerleave";
-          if (pid === modelPtr) {
-            if (clear || op === "pointerup") {
-              modelActivePtrs.delete(pid);
-              modelLostPtrs.delete(pid);
-              if (clear && modelSuppress > modelActivePtrs.size + modelLostPtrs.size + modelAwaiting) modelSuppress--;
-              if (op === "pointerup" && modelActivePtrs.size + modelLostPtrs.size + modelAwaiting < modelSuppress) modelAwaiting++;
-            }
-            if (op === "lostpointercapture") {
-              modelActivePtrs.delete(pid);
-              modelAddLost(pid);
-            }
+          } else if (op === "blur" || op === "pagehide" || op === "visibilitychange") {
+            if (op === "visibilitychange") doc.dispatchEvent(new Event(op));
+            else win.dispatchEvent(new Event(op));
+            if (isThrust && modelPtr !== null && !doc.hidden && isActive) modelSentLen++;
             modelPtr = null;
-            if (isThrust && !doc.hidden && isActive) modelSentLen++;
-            modelFinishIfIdle();
-          } else if (modelLostPtrs.has(pid)) {
-            // Duplicate lostpointercapture is strictly idempotent.
-            if (op !== "lostpointercapture") {
-              modelLostPtrs.delete(pid);
-              if (clear && modelSuppress > 0) modelSuppress--;
-              else if (op === "pointerup" && modelSuppress > 0) modelAwaiting++;
+            modelClearAll();
+          } else {
+            btn.dispatchEvent(Object.assign(new Event(op, { cancelable: true }), { button: 0, pointerId: pid }));
+            const clear = op === "pointercancel" || op === "pointerleave";
+            if (pid === modelPtr) {
+              if (clear || op === "pointerup") {
+                modelActivePtrs.delete(pid);
+                modelLostPtrs.delete(pid);
+                if (clear && modelSuppress > modelActivePtrs.size + modelLostPtrs.size + modelAwaiting.length) modelSuppress--;
+                if (op === "pointerup") modelAddAwaiting();
+              }
+              if (op === "lostpointercapture") {
+                modelActivePtrs.delete(pid);
+                modelAddLost(pid);
+              }
+              modelPtr = null;
+              if (isThrust && !doc.hidden && isActive) modelSentLen++;
+              modelFinishIfIdle();
+            } else if (modelLostPtrs.has(pid)) {
+              // Duplicate lostpointercapture is strictly idempotent.
+              if (op !== "lostpointercapture") {
+                modelLostPtrs.delete(pid);
+                if (clear && modelSuppress > 0) modelSuppress--;
+                else if (op === "pointerup") modelAddAwaiting();
+                modelFinishIfIdle();
+              }
+            } else if (modelActivePtrs.has(pid)) {
+              modelActivePtrs.delete(pid);
+              if (clear && modelSuppress > modelActivePtrs.size + modelLostPtrs.size + modelAwaiting.length) modelSuppress--;
+              else if (op === "lostpointercapture") modelAddLost(pid);
+              else if (op === "pointerup") modelAddAwaiting();
               modelFinishIfIdle();
             }
-          } else if (modelActivePtrs.has(pid)) {
-            modelActivePtrs.delete(pid);
-            if (clear && modelSuppress > modelActivePtrs.size + modelLostPtrs.size + modelAwaiting) modelSuppress--;
-            else if (op === "lostpointercapture") modelAddLost(pid);
-            else if (op === "pointerup" && modelActivePtrs.size + modelLostPtrs.size + modelAwaiting < modelSuppress) modelAwaiting++;
-            modelFinishIfIdle();
+          }
+          assert.equal(clicksPassed, modelClicks, `${id} trial ${trial} step ${s} (${op}:${pid})`);
+          assert.equal(btn.dataset.held === "", modelPtr !== null, `${id} trial ${trial} step ${s} held`);
+          assert.equal(sent.length, modelSentLen, `${id} trial ${trial} step ${s} send count`);
+          assert.ok(modelLostPtrs.size <= 2, `${id} trial ${trial} step ${s} bounded lostPointers`);
+          assert.ok(modelAwaiting.length <= 2, `${id} trial ${trial} step ${s} bounded awaitingClicks`);
+          assert.ok(
+            modelLostPtrs.size + modelAwaiting.length <= modelSuppress &&
+            modelSuppress <= modelActivePtrs.size + modelLostPtrs.size + modelAwaiting.length,
+            `${id} trial ${trial} step ${s} conservation invariant (${modelActivePtrs.size}/${modelLostPtrs.size}/${modelAwaiting.length}/${modelSuppress})`,
+          );
+          if (modelActivePtrs.size === 0) {
+            assert.equal(
+              modelLostPtrs.size + modelAwaiting.length,
+              modelSuppress,
+              `${id} trial ${trial} step ${s} idle conservation equality`,
+            );
+          }
+          if (modelPtr !== null) {
+            assert.equal(pending.size, isThrust ? 0 : 1, `${id} trial ${trial} step ${s} active timer invariant`);
+            assert.equal(win.listenerCount("blur"), 1, `${id} trial ${trial} step ${s} dropped blur while held`);
+            assert.equal(win.listenerCount("pagehide"), 1, `${id} trial ${trial} step ${s} dropped pagehide while held`);
+            assert.equal(doc.listenerCount("visibilitychange"), 1, `${id} trial ${trial} step ${s} dropped visibilitychange while held`);
+          } else if (modelActivePtrs.size > 0) {
+            assert.equal(pending.size, 0, `${id} trial ${trial} step ${s} timer armed while secondary pointer held`);
+            assert.equal(win.listenerCount("blur"), 1, `${id} trial ${trial} step ${s} dropped blur while pointer held`);
+            assert.equal(win.listenerCount("pagehide"), 1, `${id} trial ${trial} step ${s} dropped pagehide while pointer held`);
+            assert.equal(doc.listenerCount("visibilitychange"), 1, `${id} trial ${trial} step ${s} dropped visibilitychange while pointer held`);
+          } else if (modelSuppress === 0) {
+            assert.equal(pending.size, 0, `${id} trial ${trial} step ${s} stale timer when idle`);
+            assert.equal(win.listenerCount("blur"), 0, `${id} trial ${trial} step ${s} leaked blur when idle`);
+            assert.equal(win.listenerCount("pagehide"), 0, `${id} trial ${trial} step ${s} leaked pagehide when idle`);
+            assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} trial ${trial} step ${s} leaked visibilitychange when idle`);
+          } else {
+            assert.equal(pending.size, 1, `${id} trial ${trial} step ${s} expected fallback timer when idle with suppress=${modelSuppress}`);
+            assert.equal(win.listenerCount("blur"), 1, `${id} trial ${trial} step ${s} dropped blur while awaiting click`);
+            assert.equal(win.listenerCount("pagehide"), 1, `${id} trial ${trial} step ${s} dropped pagehide while awaiting click`);
+            assert.equal(doc.listenerCount("visibilitychange"), 1, `${id} trial ${trial} step ${s} dropped visibilitychange while awaiting click`);
           }
         }
-        assert.equal(clicksPassed, modelClicks, `${id} trial ${trial} step ${s} (${op}:${pid})`);
-        assert.equal(btn.dataset.held === "", modelPtr !== null, `${id} trial ${trial} step ${s} held`);
-        assert.equal(sent.length, modelSentLen, `${id} trial ${trial} step ${s} send count`);
-        assert.ok(modelLostPtrs.size <= 2, `${id} trial ${trial} step ${s} bounded lostPointers`);
-        assert.ok(
-          modelLostPtrs.size + modelAwaiting <= modelSuppress &&
-          modelSuppress <= modelActivePtrs.size + modelLostPtrs.size + modelAwaiting,
-          `${id} trial ${trial} step ${s} conservation invariant (${modelActivePtrs.size}/${modelLostPtrs.size}/${modelAwaiting}/${modelSuppress})`,
-        );
-        if (modelActivePtrs.size === 0) {
-          assert.equal(
-            modelLostPtrs.size + modelAwaiting,
-            modelSuppress,
-            `${id} trial ${trial} step ${s} idle conservation equality`,
-          );
-        }
-        if (modelPtr !== null) {
-          assert.equal(pending.size, isThrust ? 0 : 1, `${id} trial ${trial} step ${s} active timer invariant`);
-          assert.equal(win.listenerCount("blur"), 1, `${id} trial ${trial} step ${s} dropped blur while held`);
-          assert.equal(win.listenerCount("pagehide"), 1, `${id} trial ${trial} step ${s} dropped pagehide while held`);
-          assert.equal(doc.listenerCount("visibilitychange"), 1, `${id} trial ${trial} step ${s} dropped visibilitychange while held`);
-        } else if (modelActivePtrs.size > 0) {
-          assert.equal(pending.size, 0, `${id} trial ${trial} step ${s} timer armed while secondary pointer held`);
-          assert.equal(win.listenerCount("blur"), 1, `${id} trial ${trial} step ${s} dropped blur while pointer held`);
-          assert.equal(win.listenerCount("pagehide"), 1, `${id} trial ${trial} step ${s} dropped pagehide while pointer held`);
-          assert.equal(doc.listenerCount("visibilitychange"), 1, `${id} trial ${trial} step ${s} dropped visibilitychange while pointer held`);
-        } else if (modelSuppress === 0) {
-          assert.equal(pending.size, 0, `${id} trial ${trial} step ${s} stale timer when idle`);
-          assert.equal(win.listenerCount("blur"), 0, `${id} trial ${trial} step ${s} leaked blur when idle`);
-          assert.equal(win.listenerCount("pagehide"), 0, `${id} trial ${trial} step ${s} leaked pagehide when idle`);
-          assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} trial ${trial} step ${s} leaked visibilitychange when idle`);
-        } else {
-          assert.equal(pending.size, 1, `${id} trial ${trial} step ${s} expected fallback timer when idle with suppress=${modelSuppress}`);
-          assert.equal(win.listenerCount("blur"), 1, `${id} trial ${trial} step ${s} dropped blur while awaiting click`);
-          assert.equal(win.listenerCount("pagehide"), 1, `${id} trial ${trial} step ${s} dropped pagehide while awaiting click`);
-          assert.equal(doc.listenerCount("visibilitychange"), 1, `${id} trial ${trial} step ${s} dropped visibilitychange while awaiting click`);
-        }
+        cancel.destroy();
+        assert.equal(win.listenerCount("blur"), 0, `${id} trial ${trial} blur leak`);
+        assert.equal(win.listenerCount("pagehide"), 0, `${id} trial ${trial} pagehide leak`);
+        assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} trial ${trial} visibilitychange leak`);
+        assert.equal(pending.size, 0, `${id} trial ${trial} timer leak`);
       }
-      cancel.destroy();
-      assert.equal(win.listenerCount("blur"), 0, `${id} trial ${trial} blur leak`);
-      assert.equal(win.listenerCount("pagehide"), 0, `${id} trial ${trial} pagehide leak`);
-      assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} trial ${trial} visibilitychange leak`);
-      assert.equal(pending.size, 0, `${id} trial ${trial} timer leak`);
+    } finally {
+      Date.now = realNow;
     }
   }
 });
@@ -1776,6 +1793,484 @@ test("oracle: expired lostPointers are evicted on handleRelease and click withou
           `${id} Variant C3: expired p1 eviction releases stale timer and global listeners`,
         );
         r.cancel.destroy();
+      }
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("oracle: awaitingClicks enforces 400ms TTL, cap <= 2, lostAt preservation, and clock regression across repeatSet and thrustKeys (Variants A-E)", () => {
+  // Oracle: awaitingClicks MUST be timestamped and bounded (<= 2) with the same
+  // 400ms TTL and backward-clock eviction as lostPointers, and lostpointercapture
+  // -> pointerup MUST preserve the original lostAt timestamp so TTL cannot reset.
+  const games = [
+    ["artillery-wind", "w"],
+    ["elevator-dispatch", "w"],
+    ["orbit-arcade", "w"],
+    ["cave-copter", "x"],
+  ];
+
+  const realNow = Date.now;
+  let now = 0;
+  Date.now = () => now;
+  try {
+    for (const [id, key] of games) {
+      // Variant A: down(1) -> down(2) -> up(1) (touch no-click at t=100) -> cancel(2)/leave(2) at t=5100
+      for (const drop of ["pointercancel", "pointerleave"]) {
+        now = 0;
+        const r = trackedThrustRig(id, key);
+        r.ev("pointerdown", 1);
+        now = 50;
+        r.ev("pointerdown", 2);
+        now = 100;
+        r.ev("pointerup", 1);
+        now = 5100;
+        r.ev(drop, 2);
+        assert.deepEqual(
+          { wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant A (${drop}): expired awaitingClicks evicted with 0 globals/timers`,
+        );
+        assert.equal(r.click(99, 1), true, `${id} Variant A (${drop}): next genuine click passes`);
+        r.cancel.destroy();
+      }
+
+      // Variant B: down(1) -> down(2) -> up(1) (t=100) -> up(2)+click(2) at t=5100
+      {
+        now = 0;
+        const r = trackedThrustRig(id, key);
+        r.ev("pointerdown", 1);
+        now = 50;
+        r.ev("pointerdown", 2);
+        now = 100;
+        r.ev("pointerup", 1);
+        now = 5100;
+        r.ev("pointerup", 2);
+        assert.equal(r.click(2, 1), false, `${id} Variant B: p2 trailing click suppressed`);
+        assert.deepEqual(
+          { wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant B: stale p1 evicted so 0 globals/timers after p2 click`,
+        );
+        assert.equal(r.click(99, 1), true, `${id} Variant B: next genuine click passes`);
+        r.cancel.destroy();
+      }
+
+      // Variant C: Hold p2 while 5 secondary touch taps happen within <400ms:
+      // (1) before expiry cap <= 2 holds; (2) after t=6000 cancel(2) swallows 0 clicks.
+      {
+        // C-cap: before expiry (all within <400ms), cap <= 2 enforces at most 2 suppressed clicks
+        now = 0;
+        const rCap = trackedThrustRig(id, key);
+        rCap.ev("pointerdown", 2);
+        for (let i = 0; i < 5; i++) {
+          now = 20 + i * 20;
+          rCap.ev("pointerdown", 10 + i);
+          now = 30 + i * 20;
+          rCap.ev("pointerup", 10 + i);
+        }
+        now = 200;
+        rCap.ev("pointercancel", 2);
+        let swallowed = 0;
+        for (let c = 0; c < 6; c++) {
+          if (!rCap.click(100 + c, 1)) swallowed++;
+        }
+        assert.equal(swallowed, 2, `${id} Variant C (cap): awaitingClicks must be capped at 2 before TTL`);
+        assert.deepEqual(
+          { wl: rCap.counts().wl, dl: rCap.counts().dl, timers: rCap.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant C (cap): 0 globals/timers once capped clicks drain`,
+        );
+        rCap.cancel.destroy();
+
+        // C-ttl: after t=6000 cancel(2), 0 clicks swallowed, 0 globals, 0 timers
+        now = 0;
+        const rTtl = trackedThrustRig(id, key);
+        rTtl.ev("pointerdown", 2);
+        for (let i = 0; i < 5; i++) {
+          now = 20 + i * 20;
+          rTtl.ev("pointerdown", 10 + i);
+          now = 30 + i * 20;
+          rTtl.ev("pointerup", 10 + i);
+        }
+        now = 6000;
+        rTtl.ev("pointercancel", 2);
+        assert.deepEqual(
+          { wl: rTtl.counts().wl, dl: rTtl.counts().dl, timers: rTtl.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant C (TTL): 0 globals/timers after 6s cancel(2)`,
+        );
+        assert.equal(rTtl.click(200, 1), true, `${id} Variant C (TTL): 0 genuine clicks swallowed after 6s`);
+        rTtl.cancel.destroy();
+      }
+
+      // Variant D: t=0 down(1)+lost(1) -> t=100 down(2) -> t=150 up(1) preserves lostAt=0
+      {
+        // D-399: at t=399, lostAt=0 is still <400ms old
+        now = 0;
+        const r399 = trackedThrustRig(id, key);
+        r399.ev("pointerdown", 1);
+        r399.ev("lostpointercapture", 1);
+        now = 100;
+        r399.ev("pointerdown", 2);
+        now = 150;
+        r399.ev("pointerup", 1);
+        now = 399;
+        r399.ev("pointercancel", 2);
+        assert.equal(r399.counts().timers, 1, `${id} Variant D (t=399): lostAt=0 still live at 399ms`);
+        assert.equal(r399.click(1, 1), false, `${id} Variant D (t=399): trailing click still suppressed at 399ms`);
+        assert.deepEqual(
+          { wl: r399.counts().wl, dl: r399.counts().dl, timers: r399.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant D (t=399): clean after trailing click`,
+        );
+        r399.cancel.destroy();
+
+        // D-400: at t=400 (NOT t=550!), lostAt=0 expires proving pointerup preserved lostAt
+        now = 0;
+        const r400 = trackedThrustRig(id, key);
+        r400.ev("pointerdown", 1);
+        r400.ev("lostpointercapture", 1);
+        now = 100;
+        r400.ev("pointerdown", 2);
+        now = 150;
+        r400.ev("pointerup", 1);
+        now = 400;
+        r400.ev("pointercancel", 2);
+        assert.deepEqual(
+          { wl: r400.counts().wl, dl: r400.counts().dl, timers: r400.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant D (t=400): preserved lostAt=0 expires at exact 400ms`,
+        );
+        assert.equal(r400.click(99, 1), true, `${id} Variant D (t=400): genuine click passes at t=400`);
+        r400.cancel.destroy();
+
+        // D-5100: long hold until t=5100
+        now = 0;
+        const r5100 = trackedThrustRig(id, key);
+        r5100.ev("pointerdown", 1);
+        r5100.ev("lostpointercapture", 1);
+        now = 100;
+        r5100.ev("pointerdown", 2);
+        now = 150;
+        r5100.ev("pointerup", 1);
+        now = 5100;
+        r5100.ev("pointercancel", 2);
+        assert.deepEqual(
+          { wl: r5100.counts().wl, dl: r5100.counts().dl, timers: r5100.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant D (t=5100): 0 globals/timers on cancel(2)`,
+        );
+        assert.equal(r5100.click(99, 1), true, `${id} Variant D (t=5100): genuine click passes`);
+        r5100.cancel.destroy();
+
+        // D-sort: inserting older lostAt=0 into full awaitingClicks=[100,150] evicts oldest (0), keeping 100 & 150
+        now = 0;
+        const rSort = trackedThrustRig(id, key);
+        rSort.ev("pointerdown", 1);
+        rSort.ev("lostpointercapture", 1);
+        now = 50;
+        rSort.ev("pointerdown", 4);
+        now = 100;
+        rSort.ev("pointerdown", 2);
+        rSort.ev("pointerup", 2);
+        now = 150;
+        rSort.ev("pointerdown", 3);
+        rSort.ev("pointerup", 3);
+        now = 200;
+        rSort.ev("pointerup", 1); // lostAt=0 pushed, sorted to [0,100,150], oldest 0 evicted -> [100,150]
+        now = 450; // 450 - 0 >= 400 (expired if kept), but 450 - 100 = 350 < 400 and 450 - 150 = 300 < 400
+        rSort.ev("pointercancel", 4);
+        assert.equal(rSort.click(2, 1), false, `${id} Variant D (sort): kept 100ms awaiting click suppressed at t=450`);
+        assert.equal(rSort.click(3, 1), false, `${id} Variant D (sort): kept 150ms awaiting click suppressed at t=450`);
+        assert.deepEqual(
+          { wl: rSort.counts().wl, dl: rSort.counts().dl, timers: rSort.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant D (sort): 0 globals/timers after draining kept clicks`,
+        );
+        assert.equal(rSort.click(99, 1), true, `${id} Variant D (sort): 3rd click passes`);
+        rSort.cancel.destroy();
+      }
+
+      // Variant E: t=0 down(1)+up(1) -> t=500 (before fallback timer fires) genuine click passes & clears timer+globals
+      {
+        now = 0;
+        const rE = trackedThrustRig(id, key);
+        rE.ev("pointerdown", 1);
+        rE.ev("pointerup", 1);
+        assert.equal(rE.counts().timers, 1, `${id} Variant E: fallback timer armed after pointerup`);
+        now = 500;
+        assert.equal(rE.click(99, 1), true, `${id} Variant E: genuine click passes at t=500 before timer fires`);
+        assert.deepEqual(
+          { wl: rE.counts().wl, dl: rE.counts().dl, timers: rE.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant E: stale timer and all 3 global listeners cleared immediately`,
+        );
+        rE.cancel.destroy();
+
+        // Also detail=0 (keyboard) click at t=500 clears stale timer & globals
+        now = 0;
+        const rE0 = trackedThrustRig(id, key);
+        rE0.ev("pointerdown", 1);
+        rE0.ev("pointerup", 1);
+        now = 500;
+        assert.equal(rE0.click(99, 0), true, `${id} Variant E (detail=0): keyboard click passes at t=500`);
+        assert.deepEqual(
+          { wl: rE0.counts().wl, dl: rE0.counts().dl, timers: rE0.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant E (detail=0): stale timer and global listeners cleared`,
+        );
+        rE0.cancel.destroy();
+      }
+
+      // Backward clock regression on awaitingClicks (full + partial)
+      {
+        // Full backward jump: t=1000 down(1)+up(1) -> t=950 genuine click passes & clears timer+globals
+        now = 1000;
+        const rBack = trackedThrustRig(id, key);
+        rBack.ev("pointerdown", 1);
+        rBack.ev("pointerup", 1);
+        now = 950;
+        assert.equal(rBack.click(99, 1), true, `${id} Clock regression (full): regressed awaitingClick evicted so click passes`);
+        assert.deepEqual(
+          { wl: rBack.counts().wl, dl: rBack.counts().dl, timers: rBack.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Clock regression (full): stale timer and global listeners cleared`,
+        );
+        rBack.cancel.destroy();
+
+        // Partial backward jump strictly between two awaitingClicks timestamps [10000, 10200]
+        now = 10_000;
+        const rPart = trackedThrustRig(id, key);
+        rPart.ev("pointerdown", 2);
+        rPart.ev("pointerdown", 1);
+        rPart.ev("pointerup", 1); // awaiting = [10000]
+        now = 10_200;
+        rPart.ev("pointerdown", 3);
+        rPart.ev("pointerup", 3); // awaiting = [10000, 10200]
+        now = 10_100; // regresses past 10200 only; 10000 remains valid (100ms old)
+        rPart.ev("pointercancel", 2);
+        assert.equal(rPart.click(1, 1), false, `${id} Clock regression (partial): non-regressed 10000 entry still suppresses 1 click`);
+        assert.deepEqual(
+          { wl: rPart.counts().wl, dl: rPart.counts().dl, timers: rPart.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Clock regression (partial): regressed 10200 evicted so 0 globals/timers remain`,
+        );
+        assert.equal(rPart.click(99, 1), true, `${id} Clock regression (partial): next genuine click passes`);
+        rPart.cancel.destroy();
+      }
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("MBT oracle: clock-stepping pointer suppression enforces TTL, cap <= 2, lostAt preservation, and conservation across forward and backward Date.now jumps", () => {
+  // Oracle: under arbitrary forward (0..600ms) and backward (-200..-1ms) Date.now
+  // steps interleaved with multi-pointer down/up/cancel/leave/lost/click/flush/blur,
+  // both lostPointers and awaitingClicks stay <= 2, preserve lostAt across lost->up,
+  // obey the conservation invariant at every step, and leak 0 timers/globals when idle.
+  let seed = 0x51a7e400;
+  const nextInt = n => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % n;
+  };
+  const ops = [
+    ["pointerdown", 1], ["pointerdown", 2], ["pointerdown", 3], ["down_throw", 1],
+    ["pointerup", 1], ["pointerup", 2], ["pointerup", 3],
+    ["pointercancel", 1], ["pointercancel", 2], ["pointercancel", 3],
+    ["lostpointercapture", 1], ["lostpointercapture", 2], ["lostpointercapture", 3],
+    ["pointerleave", 1], ["pointerleave", 2],
+    ["click", 1], ["click", 0], ["flush", 0], ["blur", 0],
+  ];
+
+  const realNow = Date.now;
+  let now = 50_000;
+  Date.now = () => now;
+  try {
+    for (const [id, key] of [["artillery-wind", "w"], ["cave-copter", "x"]]) {
+      const isThrust = id === "cave-copter";
+      for (let trial = 0; trial < 100; trial++) {
+        now = 50_000;
+        const pending = new Map();
+        const win = trackedTarget({
+          setTimeout(fn, delay) { pending.set(fn, delay); return fn; },
+          clearTimeout(fn) { pending.delete(fn); },
+        });
+        const doc = trackedTarget({ defaultView: win, hidden: false });
+        const btn = Object.assign(new EventTarget(), { dataset: { key }, isConnected: true, setPointerCapture() {} });
+        let throwCapture = false;
+        btn.setPointerCapture = () => { if (throwCapture) throw new Error("capture failed"); };
+        let clicksPassed = 0;
+        const cancel = installHold(
+          { ownerDocument: doc, querySelectorAll: () => [btn] },
+          id,
+          () => {},
+          () => true,
+          { mode: "hold" },
+        );
+        btn.addEventListener("click", () => { clicksPassed++; });
+
+        let modelPtr = null, modelClicks = 0, modelSuppress = 0;
+        const modelActive = new Set();
+        const modelLost = new Map();
+        const modelAwaiting = [];
+        const modelClearAll = () => {
+          modelActive.clear();
+          modelLost.clear();
+          modelAwaiting.length = 0;
+          modelSuppress = 0;
+        };
+        const modelEvict = (t) => {
+          for (const [pid, ts] of modelLost) {
+            if (t - ts >= 400 || t < ts) {
+              modelLost.delete(pid);
+              if (modelSuppress > 0) modelSuppress--;
+            }
+          }
+          let write = 0;
+          for (let i = 0; i < modelAwaiting.length; i++) {
+            const ts = modelAwaiting[i];
+            if (t - ts >= 400 || t < ts) {
+              if (modelSuppress > 0) modelSuppress--;
+            } else {
+              modelAwaiting[write++] = ts;
+            }
+          }
+          modelAwaiting.length = write;
+        };
+        const modelAddLost = (pid, t) => {
+          modelEvict(t);
+          if (modelLost.has(pid)) return;
+          if (modelActive.size + modelLost.size + modelAwaiting.length >= modelSuppress) return;
+          modelLost.set(pid, t);
+          while (modelLost.size > 2) {
+            const oldest = modelLost.keys().next().value;
+            modelLost.delete(oldest);
+            if (modelSuppress > 0) modelSuppress--;
+          }
+        };
+        const modelAddAwaiting = (ts, t) => {
+          modelEvict(t);
+          if (modelActive.size + modelLost.size + modelAwaiting.length >= modelSuppress) return;
+          if (t - ts >= 400 || t < ts) {
+            if (modelSuppress > 0) modelSuppress--;
+            return;
+          }
+          modelAwaiting.push(ts);
+          modelAwaiting.sort((a, b) => a - b);
+          while (modelAwaiting.length > 2) {
+            modelAwaiting.shift();
+            if (modelSuppress > 0) modelSuppress--;
+          }
+        };
+
+        for (let s = 0; s < 40; s++) {
+          // 15% backward jump (-200..-1ms), 85% forward step (0..600ms)
+          now += nextInt(100) < 15 ? -(1 + nextInt(200)) : nextInt(601);
+          const [op, pid] = ops[nextInt(ops.length)];
+          if (op === "flush") {
+            const fns = [...pending.keys()];
+            pending.clear();
+            for (const fn of fns) fn();
+            if (modelPtr === null && modelActive.size === 0) modelClearAll();
+          } else if (op === "blur") {
+            win.dispatchEvent(new Event("blur"));
+            modelPtr = null;
+            modelClearAll();
+          } else if (op === "pointerdown" || op === "down_throw") {
+            throwCapture = op === "down_throw";
+            btn.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: pid }));
+            throwCapture = false;
+            const keepingActive = modelPtr !== null;
+            modelEvict(now);
+            if (!keepingActive && !(modelActive.size > 0 || modelLost.size > 0)) modelClearAll();
+            if (op === "down_throw") {
+              if (!keepingActive && modelActive.size === 0) modelClearAll();
+            } else {
+              if (modelLost.has(pid)) {
+                modelLost.delete(pid);
+                if (modelSuppress > 0) modelSuppress--;
+              }
+              if (modelActive.size === 0 && modelAwaiting.length > 0) {
+                modelSuppress = Math.min(modelSuppress, modelLost.size);
+                modelAwaiting.length = 0;
+              }
+              if (!modelActive.has(pid)) {
+                modelActive.add(pid);
+                modelSuppress++;
+              }
+              if (!isThrust || modelPtr === null) modelPtr = pid;
+            }
+          } else if (op === "click") {
+            btn.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { button: 0, detail: pid }));
+            modelEvict(now);
+            if (modelSuppress > 0 && pid > 0) {
+              modelSuppress--;
+              if (modelAwaiting.length > 0) modelAwaiting.shift();
+              else if (modelLost.size > 0 && modelActive.size + modelLost.size > modelSuppress) {
+                const oldest = modelLost.keys().next().value;
+                modelLost.delete(oldest);
+              }
+            } else {
+              modelClicks++;
+            }
+          } else {
+            btn.dispatchEvent(Object.assign(new Event(op, { cancelable: true }), { button: 0, pointerId: pid }));
+            modelEvict(now);
+            const clear = op === "pointercancel" || op === "pointerleave";
+            if (pid === modelPtr) {
+              if (clear) {
+                modelActive.delete(pid);
+                modelLost.delete(pid);
+                if (modelSuppress > modelActive.size + modelLost.size + modelAwaiting.length) modelSuppress--;
+              } else if (op === "pointerup") {
+                modelActive.delete(pid);
+                modelLost.delete(pid);
+                modelAddAwaiting(now, now);
+              } else if (op === "lostpointercapture") {
+                modelActive.delete(pid);
+                modelAddLost(pid, now);
+              }
+              modelPtr = null;
+            } else if (modelLost.has(pid)) {
+              if (op !== "lostpointercapture") {
+                const lostAt = modelLost.get(pid);
+                modelLost.delete(pid);
+                if (clear && modelSuppress > 0) modelSuppress--;
+                else if (op === "pointerup") modelAddAwaiting(lostAt, now);
+              }
+            } else if (modelActive.has(pid)) {
+              modelActive.delete(pid);
+              if (clear && modelSuppress > modelActive.size + modelLost.size + modelAwaiting.length) modelSuppress--;
+              else if (op === "lostpointercapture") modelAddLost(pid, now);
+              else if (op === "pointerup") modelAddAwaiting(now, now);
+            }
+          }
+          assert.equal(clicksPassed, modelClicks, `${id} clock-MBT t${trial} s${s} (${op}:${pid})`);
+          assert.ok(modelLost.size <= 2, `${id} clock-MBT t${trial} s${s} lost<=2`);
+          assert.ok(modelAwaiting.length <= 2, `${id} clock-MBT t${trial} s${s} awaiting<=2`);
+          assert.ok(
+            modelLost.size + modelAwaiting.length <= modelSuppress &&
+            modelSuppress <= modelActive.size + modelLost.size + modelAwaiting.length,
+            `${id} clock-MBT t${trial} s${s} conservation`,
+          );
+          if (modelActive.size === 0) {
+            assert.equal(modelLost.size + modelAwaiting.length, modelSuppress, `${id} clock-MBT t${trial} s${s} idle equality`);
+          }
+          if (modelPtr === null && modelActive.size === 0 && modelSuppress === 0) {
+            assert.equal(pending.size, 0, `${id} clock-MBT t${trial} s${s} 0 timers when idle`);
+            assert.equal(win.listenerCount("blur"), 0, `${id} clock-MBT t${trial} s${s} 0 blur when idle`);
+            assert.equal(win.listenerCount("pagehide"), 0, `${id} clock-MBT t${trial} s${s} 0 pagehide when idle`);
+            assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} clock-MBT t${trial} s${s} 0 vis when idle`);
+          }
+        }
+        cancel.destroy();
+        assert.equal(pending.size, 0);
+        assert.equal(win.listenerCount("blur"), 0);
+        assert.equal(win.listenerCount("pagehide"), 0);
+        assert.equal(doc.listenerCount("visibilitychange"), 0);
       }
     }
   } finally {
