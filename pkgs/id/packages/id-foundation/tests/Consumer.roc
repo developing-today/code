@@ -15,6 +15,7 @@ import foundation.Sat
 import foundation.Quota
 import foundation.RangeWindow
 import foundation.RateScale
+import foundation.WindowStep
 
 Consumer := {}.{}
 
@@ -164,3 +165,6 @@ expect Quota.init(0, 7_500, 9_000) == Err(InvalidLimit)
 ## RangeWindow, RateScale: one public behaviour each, through the package.
 expect RangeWindow.init(10, 5) == Err(InvertedRange)
 expect RateScale.per_second_to_per_minute(25) == 1_500
+
+## WindowStep: one public behaviour each, through the package.
+expect WindowStep.init(0, 0, 10) == Err(InvalidConfig)
