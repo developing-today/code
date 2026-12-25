@@ -17,9 +17,12 @@ import {
   sanitizePrivacy,
 } from "./run_vm_bench.mjs";
 import {
+  BUDGET_PROFILES,
   buildWasm4MicroModule,
   generateInputStream,
   getBuiltinWorkloads,
+  loadAdapterWorkload,
+  summarizeIterations,
 } from "./workloads.mjs";
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -185,6 +188,7 @@ test("strict #3352 CLI rejects unknown flags, positionals, valueless options, --
     [["--frames"], "--frames"],
     [["--frames=60"], "--frames=60"],
     [["--frames", "0"], "--frames"],
+    [["--frames", "01"], "--frames"],
     [["--frames", "-5"], "--frames"],
     [["--frames", "abc"], "--frames"],
     [["--reps", "1", "--reps", "2"], "--reps"],
@@ -206,4 +210,142 @@ test("strict #3352 CLI rejects unknown flags, positionals, valueless options, --
   const helpProc = spawnSync(process.execPath, [RUNNER_PATH, "--help"], { encoding: "utf8" });
   assert.equal(helpProc.status, 0);
   assert.match(helpProc.stdout, /usage: run_vm_bench\.mjs/);
+});
+
+test("sanitizePrivacy strips prototype-pollution and newly aligned keys without mutating prototype", () => {
+  // Oracle: Prototype-pollution & aligned FORBIDDEN_PRIVACY_KEYS invariant —
+  // __proto__/constructor/prototype and privateKey/sessionToken/authHeader are
+  // stripped cleanly and Object.prototype / clean's prototype are untouched.
+  const protoInput = JSON.parse(
+    '{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"keep":1}',
+  );
+  const protoRes = sanitizePrivacy(protoInput);
+  assert.equal(protoRes.strippedFieldCount, 3);
+  assert.equal(Object.getPrototypeOf(protoRes.clean), Object.prototype);
+  assert.equal(protoRes.clean.polluted, undefined);
+  assert.equal(({}).polluted, undefined);
+  assert.equal(protoRes.clean.keep, 1);
+
+  const secretRes = sanitizePrivacy({
+    privateKey: "pk",
+    sessionToken: "st",
+    authHeader: "Bearer x",
+    safe: "ok",
+  });
+  assert.equal(secretRes.strippedFieldCount, 3);
+  assert.equal(secretRes.clean.safe, "ok");
+  assert.equal("privateKey" in secretRes.clean, false);
+  assert.equal("sessionToken" in secretRes.clean, false);
+  assert.equal("authHeader" in secretRes.clean, false);
+});
+
+test("sanitizePrivacy handles circular objects and arrays while preserving shared DAG references", () => {
+  // Oracle: Cycle-safety invariant — cyclic references never throw RangeError
+  // and serialize safely to JSON as "[circular]"; shared non-cyclic refs stay intact.
+  const shared = { tag: "shared" };
+  const circObj = { a: 1, left: shared, right: shared };
+  circObj.self = circObj;
+  const circArr = [1, shared];
+  circArr.push(circArr);
+  circObj.arr = circArr;
+
+  const { clean } = sanitizePrivacy(circObj);
+  assert.equal(clean.a, 1);
+  assert.equal(clean.self, "[circular]");
+  assert.equal(clean.arr[2], "[circular]");
+  assert.deepEqual(clean.left, { tag: "shared" });
+  assert.deepEqual(clean.right, { tag: "shared" });
+  assert.doesNotThrow(() => JSON.stringify(clean));
+});
+
+test("summarizeIterations enforces guestP95Ms rather than mean guestMs against maxGuestP95Ms", () => {
+  // Oracle: 60 Hz budget contract — guestP95Ms <= 10.0 ms governs budget pass/fail
+  // even when mean guestMs stays below 10.0 ms.
+  const frameTimes = new Array(20).fill(2.0);
+  const guestTimes = [...new Array(18).fill(1.0), 12.0, 14.0]; // mean = 2.2ms, p95 = 12.0ms
+  const summary = summarizeIterations(
+    [
+      {
+        validateMs: 0.1,
+        compileMs: 0,
+        coldLaunchMs: 1.0,
+        frameTimes,
+        guestTimes,
+        guestMsAvg: guestTimes.reduce((a, b) => a + b, 0) / guestTimes.length,
+        abiMsAvg: 0.1,
+        renderMsAvg: 0.2,
+        snapshotMs: 0.1,
+        restoreMs: 0.1,
+        inputToVisibleMsAvg: 2.0,
+        finalDigest: "sha256:" + "a".repeat(64),
+        ticksExecuted: 20,
+        ticksSkipped: 0,
+        peakMemoryBytes: 1024,
+        fuelUsedMaxPerFrame: 10,
+        artifactBytes: 16,
+        audioUnderruns: 0,
+      },
+    ],
+    BUDGET_PROFILES["60hz"],
+  );
+  assert.ok(summary.timings.guestMs < 10.0);
+  assert.equal(summary.timings.guestP95Ms, 12);
+  assert.equal(summary.budget.passed, false);
+  assert.ok(summary.budget.reasons.some((r) => r.includes("guestP95Ms")));
+});
+
+test("loadAdapterWorkload verifies snapshot/restore consistency and reports honest lastFrameIsTypedArray", async () => {
+  // Oracle: Contract #3 adapter honesty — corrupt restore throws, and non-typed-array
+  // frame yields lastFrameIsTypedArray=false.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-bench-adapter-fix1-"));
+  const badRestoreFile = path.join(tmpDir, "bad-restore.mjs");
+  fs.writeFileSync(
+    badRestoreFile,
+    `export function createAdapter() {
+      let n = 0;
+      return {
+        describe: () => ({ systemId: "bad-restore", profileId: "p", runtimeId: "r" }),
+        validate: () => ({ ok: true }),
+        load: () => { n = 1; },
+        setInput: () => {},
+        runFrame: () => { n += 1; return { ok: true }; },
+        getFrame: () => [n, n + 1],
+        snapshot: () => new Uint8Array([n]),
+        restore: () => { n = 255; },
+        getDiagnostics: () => ({ audioUnderruns: 0, fuelUsed: 1, memBytes: 1 }),
+      };
+    }\n`,
+    "utf8",
+  );
+  const plainFrameFile = path.join(tmpDir, "plain-frame.mjs");
+  fs.writeFileSync(
+    plainFrameFile,
+    `export function createAdapter() {
+      let n = 0;
+      return {
+        describe: () => ({ systemId: "plain-frame", profileId: "p", runtimeId: "r" }),
+        validate: () => ({ ok: true }),
+        load: () => { n = 7; },
+        setInput: () => {},
+        runFrame: () => { n += 1; return { ok: true }; },
+        getFrame: () => ({ width: 1, height: 1, pixels: [n] }),
+        snapshot: () => new Uint8Array([n]),
+        restore: (blob) => { n = blob[0]; },
+        getDiagnostics: () => ({ audioUnderruns: 0, fuelUsed: 1, memBytes: 1 }),
+      };
+    }\n`,
+    "utf8",
+  );
+  try {
+    const badWorkload = await loadAdapterWorkload(badRestoreFile);
+    await assert.rejects(
+      () => badWorkload.runIteration(1, generateInputStream(1, 4)),
+      /snapshot\/restore digest mismatch/,
+    );
+    const plainWorkload = await loadAdapterWorkload(plainFrameFile);
+    const res = await plainWorkload.runIteration(1, generateInputStream(1, 4));
+    assert.equal(res.lastFrameIsTypedArray, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

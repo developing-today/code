@@ -71,6 +71,9 @@ FORBIDDEN_PRIVACY_KEYS = frozenset({
     "privatekey",
     "sessiontoken",
     "authheader",
+    "__proto__",
+    "constructor",
+    "prototype",
 })
 
 TOP_LEVEL_KEYS = frozenset({
@@ -150,6 +153,7 @@ TIMINGS_KEYS = frozenset({
     "warmFrameP99Ms",
     "warmFrameMaxMs",
     "guestMs",
+    "guestP95Ms",
     "abiMs",
     "renderMs",
     "snapshotMs",
@@ -198,6 +202,7 @@ FLOAT_TIMING_FIELDS = (
     "warmFrameP99Ms",
     "warmFrameMaxMs",
     "guestMs",
+    "guestP95Ms",
     "abiMs",
     "renderMs",
     "snapshotMs",
@@ -267,6 +272,8 @@ def check_privacy_recursive(node: Any, path_str: str = "$") -> None:
     if isinstance(node, dict):
         for key, value in node.items():
             require(isinstance(key, str), f"non-string key at {path_str}")
+            require(key not in ("__proto__", "constructor", "prototype"),
+                    f"privacy violation: forbidden key {key!r} at {path_str}.{key}")
             norm = normalize_privacy_key(key)
             require(norm not in FORBIDDEN_PRIVACY_KEYS,
                     f"privacy violation: forbidden key {key!r} at {path_str}.{key}")
@@ -310,6 +317,9 @@ def validate_result(record: Any, label: str = "result") -> None:
     degraded = target["degradedReason"]
     require(degraded is None or (isinstance(degraded, str) and len(degraded) > 0),
             f"{label}.target.degradedReason must be null or a non-empty string")
+    if target["supportedMode"] == "degraded":
+        require(degraded is not None,
+                f"{label}.target.degradedReason must be non-null when supportedMode == 'degraded'")
 
     env = record["environment"]
     check_exact_keys(env, ENV_KEYS, f"{label}.environment")
@@ -376,6 +386,8 @@ def validate_result(record: Any, label: str = "result") -> None:
     samples = record["p95SamplesMs"]
     require(isinstance(samples, list) and len(samples) >= 1,
             f"{label}.p95SamplesMs must be a non-empty list")
+    require(len(samples) == record["repetitions"],
+            f"{label}.p95SamplesMs length {len(samples)} must equal repetitions {record['repetitions']}")
     for idx, s in enumerate(samples):
         require(is_strict_number(s) and s >= 0,
                 f"{label}.p95SamplesMs[{idx}] must be a finite number >= 0")
@@ -460,12 +472,28 @@ def check_comparability(current: dict[str, Any], baseline: dict[str, Any]) -> li
         mismatches.append(f"tier {current['target']['tier']} != {baseline['target']['tier']}")
     if current["target"]["isolation"] != baseline["target"]["isolation"]:
         mismatches.append(f"isolation {current['target']['isolation']} != {baseline['target']['isolation']}")
+    if current["target"]["locality"] != baseline["target"]["locality"]:
+        mismatches.append(f"locality {current['target']['locality']} != {baseline['target']['locality']}")
+    if current["target"]["runtimeName"] != baseline["target"]["runtimeName"]:
+        mismatches.append(f"runtimeName {current['target']['runtimeName']} != {baseline['target']['runtimeName']}")
     if current["workload"]["id"] != baseline["workload"]["id"]:
         mismatches.append(f"workload.id {current['workload']['id']} != {baseline['workload']['id']}")
+    if current["workload"]["profileId"] != baseline["workload"]["profileId"]:
+        mismatches.append(f"profileId {current['workload']['profileId']} != {baseline['workload']['profileId']}")
+    if current["workload"]["frameCount"] != baseline["workload"]["frameCount"]:
+        mismatches.append(f"frameCount {current['workload']['frameCount']} != {baseline['workload']['frameCount']}")
     if current["workload"]["fixtureDigest"] != baseline["workload"]["fixtureDigest"]:
         mismatches.append("fixtureDigest mismatch")
     if current["workload"]["inputStreamHash"] != baseline["workload"]["inputStreamHash"]:
         mismatches.append("inputStreamHash mismatch")
+    if current["environment"]["hardwareModel"] != baseline["environment"]["hardwareModel"]:
+        mismatches.append(
+            f"hardwareModel {current['environment']['hardwareModel']!r} != {baseline['environment']['hardwareModel']!r}"
+        )
+    if current["environment"]["cpuCount"] != baseline["environment"]["cpuCount"]:
+        mismatches.append(
+            f"cpuCount {current['environment']['cpuCount']} != {baseline['environment']['cpuCount']}"
+        )
     return mismatches
 
 
@@ -489,7 +517,13 @@ def evaluate_suite(
     phase_caps = thresholds.get("phaseThresholdsMs", {})
     mem_caps = thresholds.get("memoryAndFuel", {})
 
-    base_by_id = {rec["workload"]["id"]: rec for rec in baselines}
+    base_by_key = {
+        (rec["workload"]["id"], rec["target"]["tier"], rec["target"]["isolation"]): rec
+        for rec in baselines
+    }
+    base_fallback_by_id: dict[str, dict[str, Any]] = {}
+    for rec in baselines:
+        base_fallback_by_id.setdefault(rec["workload"]["id"], rec)
     failures: list[str] = []
     notices: list[str] = []
 
@@ -512,10 +546,19 @@ def evaluate_suite(
                 f"determinism mismatch for {wid}: "
                 f"actual {rec['workload']['actualFinalDigest']} != expected {rec['workload']['expectedFinalDigest']}"
             )
-        if rec["budget"]["noSilentTickSkip"] and rec["workload"]["ticksSkipped"] != 0:
+        ticks_skipped = rec["workload"]["ticksSkipped"]
+        if ticks_skipped != 0:
             failures.append(
-                f"silent tick skip violated for {wid}: ticksSkipped={rec['workload']['ticksSkipped']}"
+                f"silent tick skip violated for {wid}: ticksSkipped={ticks_skipped}"
             )
+            if rec["budget"]["noSilentTickSkip"]:
+                failures.append(
+                    f"inconsistent budget for {wid}: noSilentTickSkip=true while ticksSkipped={ticks_skipped}"
+                )
+            if rec["budget"]["passed"]:
+                failures.append(
+                    f"inconsistent budget for {wid}: budget.passed=true while ticksSkipped={ticks_skipped}"
+                )
 
         # Budget verdict
         if rec["status"] == "budget-exceeded" or not rec["budget"]["passed"]:
@@ -536,9 +579,15 @@ def evaluate_suite(
             if "maxAudioUnderruns" in mem_caps and timings["audioUnderruns"] > mem_caps["maxAudioUnderruns"]:
                 failures.append(f"strict budget exceeded for {wid}: audioUnderruns {timings['audioUnderruns']} > {mem_caps['maxAudioUnderruns']}")
 
-        baseline = base_by_id.get(wid)
+        key = (wid, rec["target"]["tier"], rec["target"]["isolation"])
+        baseline = base_by_key.get(key)
         if baseline is None:
-            notices.append(f"NO-BASELINE: {wid} (not present in baseline)")
+            fallback = base_fallback_by_id.get(wid)
+            if fallback is not None:
+                mismatches = check_comparability(rec, fallback)
+                notices.append(f"INCOMPARABLE: {wid} ({', '.join(mismatches)})")
+            else:
+                notices.append(f"NO-BASELINE: {wid} (not present in baseline)")
             continue
 
         mismatches = check_comparability(rec, baseline)

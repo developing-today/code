@@ -287,6 +287,68 @@ class CheckRegressionTests(unittest.TestCase):
             self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
             self.assertIn("PHYSICAL-PENDING:", gate.stdout)
 
+    def test_forged_tick_skip_flags_and_proto_privacy_and_multitier_baseline(self) -> None:
+        """Oracle: Fail-closed noSilentTickSkip, explicit prototype-key privacy error, and (id, tier, isolation) keying."""
+        baseline = load_baselines()
+        thresholds = load_thresholds()
+
+        forged = make_single_result()
+        forged["workload"]["ticksSkipped"] = 2
+        forged["budget"]["noSilentTickSkip"] = False
+        forged["budget"]["passed"] = True
+        failures, _ = check_regression.evaluate_suite(forged, baseline, thresholds)
+        self.assertTrue(any("silent tick skip violated" in f for f in failures), failures)
+        self.assertTrue(any("budget.passed=true" in f for f in failures), failures)
+
+        for key in ("__proto__", "constructor", "prototype"):
+            rec = make_single_result()
+            rec["budget"]["reasons"] = [{key: "bad"}]  # type: ignore[list-item]
+            with self.assertRaises(check_regression.ValidationError) as ctx:
+                check_regression.validate_result(rec)
+            self.assertIn("privacy violation: forbidden key", str(ctx.exception))
+
+        # Multi-tier baseline keying matches exact (id, tier, isolation)
+        base_suite = copy.deepcopy(baseline)
+        wasmi_base = copy.deepcopy(base_suite["results"][1])
+        wasmi_base["target"]["tier"] = "wasmi"
+        wasmi_base["timings"]["warmFrameP95Ms"] = 10.0
+        wasmi_base["timings"]["warmFrameP99Ms"] = 11.0
+        wasmi_base["timings"]["warmFrameMaxMs"] = 12.0
+        wasmi_base["p95SamplesMs"] = [10.0, 10.0, 10.0]
+        base_suite["results"].append(wasmi_base)
+
+        wasmi_cur = copy.deepcopy(wasmi_base)
+        wasmi_cur["p95SamplesMs"] = [12.0, 12.0, 12.0]  # +20% vs wasmi baseline
+        failures, notices = check_regression.evaluate_suite(wasmi_cur, base_suite, thresholds)
+        self.assertTrue(any("regression detected" in f for f in failures), (failures, notices))
+
+    def test_cross_field_and_comparability_checks(self) -> None:
+        """Oracle: vm-result-v1 schema cross-field invariants and tighter comparability matrix."""
+        bad_degraded = make_single_result()
+        bad_degraded["target"]["supportedMode"] = "degraded"
+        bad_degraded["target"]["degradedReason"] = None
+        with self.assertRaises(check_regression.ValidationError):
+            check_regression.validate_result(bad_degraded)
+
+        bad_reps = make_single_result()
+        bad_reps["repetitions"] = 4
+        with self.assertRaises(check_regression.ValidationError):
+            check_regression.validate_result(bad_reps)
+
+        base = make_single_result()
+        for mutate, expected in [
+            (lambda r: r["target"].__setitem__("locality", "offline"), "locality"),
+            (lambda r: r["workload"].__setitem__("frameCount", 60), "frameCount"),
+            (lambda r: r["environment"].__setitem__("hardwareModel", "Other CPU"), "hardwareModel"),
+            (lambda r: r["environment"].__setitem__("cpuCount", 8), "cpuCount"),
+            (lambda r: r["target"].__setitem__("runtimeName", "other-vm"), "runtimeName"),
+            (lambda r: r["workload"].__setitem__("profileId", "alt-profile"), "profileId"),
+        ]:
+            cur = copy.deepcopy(base)
+            mutate(cur)
+            mismatches = check_regression.check_comparability(cur, base)
+            self.assertTrue(any(expected in m for m in mismatches), (expected, mismatches))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -91,6 +91,14 @@
             { "type": "null" }
           ]
         }
+      },
+      "if": {
+        "properties": { "supportedMode": { "const": "degraded" } }
+      },
+      "then": {
+        "properties": {
+          "degradedReason": { "type": "string", "minLength": 1 }
+        }
       }
     },
     "environment": {
@@ -130,6 +138,7 @@
         "warmFrameP99Ms",
         "warmFrameMaxMs",
         "guestMs",
+        "guestP95Ms",
         "abiMs",
         "renderMs",
         "snapshotMs",
@@ -154,6 +163,7 @@
         "warmFrameP99Ms": { "type": "number", "minimum": 0 },
         "warmFrameMaxMs": { "type": "number", "minimum": 0 },
         "guestMs": { "type": "number", "minimum": 0 },
+        "guestP95Ms": { "type": "number", "minimum": 0 },
         "abiMs": { "type": "number", "minimum": 0 },
         "renderMs": { "type": "number", "minimum": 0 },
         "snapshotMs": { "type": "number", "minimum": 0 },

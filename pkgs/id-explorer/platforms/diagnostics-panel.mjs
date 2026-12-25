@@ -89,12 +89,15 @@ function formatMetric(value, unit = "") {
   return text.length === 0 ? "unknown" : text;
 }
 
+const BUILT_SNAPSHOTS = new WeakSet();
+
 /**
  * Recursively strips forbidden privacy and prototype-pollution keys from raw
  * telemetry without mutating the input object.
  */
 export function sanitizeTelemetry(raw) {
   const strippedKeys = [];
+  const ancestors = new WeakSet();
 
   function walk(node, keyHint = "") {
     if (node === null || node === undefined) return null;
@@ -114,22 +117,30 @@ export function sanitizeTelemetry(raw) {
     if (typeof node === "boolean") {
       return node;
     }
-    if (Array.isArray(node)) {
-      return node.map((item) => walk(item, keyHint));
-    }
     if (typeof node !== "object") {
       return null;
     }
-
-    const out = {};
-    for (const key of Object.getOwnPropertyNames(node)) {
-      if (isForbiddenKey(key)) {
-        strippedKeys.push(key);
-        continue;
-      }
-      out[key] = walk(node[key], key);
+    if (ancestors.has(node)) {
+      return "[circular]";
     }
-    return out;
+    ancestors.add(node);
+    try {
+      if (Array.isArray(node)) {
+        return node.map((item) => walk(item, keyHint));
+      }
+
+      const out = {};
+      for (const key of Object.getOwnPropertyNames(node)) {
+        if (isForbiddenKey(key)) {
+          strippedKeys.push(key);
+          continue;
+        }
+        out[key] = walk(node[key], key);
+      }
+      return out;
+    } finally {
+      ancestors.delete(node);
+    }
   }
 
   const clean = walk(raw ?? {}, "");
@@ -154,13 +165,14 @@ export function buildDiagnosticSnapshot(input) {
     d1Ms: remoteState === "measured" ? finiteOrNull(rawRemote.d1Ms) : null,
     queueMs: remoteState === "measured" ? finiteOrNull(rawRemote.queueMs) : null,
     networkMs: remoteState === "measured" ? finiteOrNull(rawRemote.networkMs) : null,
+    wallEqualsCpuClaimed: false,
   });
 
   const supportMode = clean.supportMode === "degraded" ? "degraded" : "supported";
   const budgetClass =
     clean.budgetClass === "30hz" || clean.budgetClass === "turn" ? clean.budgetClass : "60hz";
 
-  return Object.freeze({
+  const snapshot = Object.freeze({
     buildId: nonEmptyStringOrNull(clean.buildId),
     runtimeId: nonEmptyStringOrNull(clean.runtimeId),
     runtimeVersion: nonEmptyStringOrNull(clean.runtimeVersion),
@@ -194,10 +206,12 @@ export function buildDiagnosticSnapshot(input) {
       strippedCount,
     }),
   });
+  BUILT_SNAPSHOTS.add(snapshot);
+  return snapshot;
 }
 
 function diagnosticRows(snapshot) {
-  const s = snapshot && snapshot.privacy ? snapshot : buildDiagnosticSnapshot(snapshot);
+  const s = BUILT_SNAPSHOTS.has(snapshot) ? snapshot : buildDiagnosticSnapshot(snapshot);
   return [
     ["Build ID", formatMetric(s.buildId)],
     ["Runtime", `${formatMetric(s.runtimeId)} (${formatMetric(s.runtimeVersion)})`],

@@ -66,6 +66,9 @@ export const FORBIDDEN_PRIVACY_KEYS = new Set([
   "userid",
   "email",
   "replaydata",
+  "privatekey",
+  "sessiontoken",
+  "authheader",
   "__proto__",
   "constructor",
   "prototype",
@@ -117,7 +120,7 @@ const VALUE_OPTIONS = new Set([
 ]);
 
 function parsePositiveInt(raw, flagName) {
-  if (!/^[0-9]+$/.test(raw)) {
+  if (!/^[1-9]\d*$/.test(raw)) {
     throw new UsageError(`${flagName} requires a positive integer, got ${JSON.stringify(raw)}`);
   }
   const n = Number(raw);
@@ -231,25 +234,41 @@ function normalizePrivacyKey(key) {
   return String(key).replaceAll(/[^a-zA-Z0-9]/g, "").toLowerCase();
 }
 
+function isForbiddenPrivacyKey(key) {
+  if (key === "__proto__" || key === "constructor" || key === "prototype") {
+    return true;
+  }
+  return FORBIDDEN_PRIVACY_KEYS.has(normalizePrivacyKey(key));
+}
+
 export function sanitizePrivacy(value) {
   let strippedFieldCount = 0;
+  const ancestors = new WeakSet();
 
   function walk(node) {
     if (node === null || typeof node !== "object") {
       return node;
     }
-    if (Array.isArray(node)) {
-      return node.map((item) => walk(item));
+    if (ancestors.has(node)) {
+      return "[circular]";
     }
-    const out = {};
-    for (const [key, val] of Object.entries(node)) {
-      if (FORBIDDEN_PRIVACY_KEYS.has(normalizePrivacyKey(key))) {
-        strippedFieldCount += 1;
-        continue;
+    ancestors.add(node);
+    try {
+      if (Array.isArray(node)) {
+        return node.map((item) => walk(item));
       }
-      out[key] = walk(val);
+      const out = {};
+      for (const key of Object.getOwnPropertyNames(node)) {
+        if (isForbiddenPrivacyKey(key)) {
+          strippedFieldCount += 1;
+          continue;
+        }
+        out[key] = walk(node[key]);
+      }
+      return out;
+    } finally {
+      ancestors.delete(node);
     }
-    return out;
   }
 
   const clean = walk(value);

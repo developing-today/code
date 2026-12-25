@@ -6,14 +6,16 @@
 //!
 //! - [`MetricSlug`] restricts label cardinality to 64-byte ASCII slugs and
 //!   rejects forbidden privacy tokens (`rom`, `transcript`, `save`, `key`,
-//!   `secret`, `token`, `password`, `replay`, `email`, `user`).
+//!   `secret`, `token`, `password`, `replay`, `email`, `user`, and compound
+//!   variants) on segment boundaries and as delimiter-stripped compound names.
 //! - [`RemotePhaseBreakdown`] enforces `wall_equals_cpu_claimed == false` and
 //!   requires every remote timing to be `None` when `state` is
 //!   [`RemotePhaseState::Unknown`].
-//! - [`VmFrameMetrics::evaluate_budget`] enforces 60 Hz (`16.7 ms` / guest
-//!   `< 10.0 ms`), 30 Hz (`33.3 ms` / guest `< 20.0 ms`), and turn-based
+//! - [`VmFrameMetrics::evaluate_budget`] enforces 60 Hz (`16.7 ms` / guest p95
+//!   `< 10.0 ms`), 30 Hz (`33.3 ms` / guest p95 `< 20.0 ms`), and turn-based
 //!   (`250.0 ms`) budgets without allowing silent tick skips.
 
+use std::error::Error;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -21,7 +23,7 @@ use serde::{Deserialize, Serialize};
 /// Maximum allowed byte length for a [`MetricSlug`].
 pub const MAX_METRIC_SLUG_LEN: usize = 64;
 
-/// Forbidden privacy substrings rejected inside any [`MetricSlug`].
+/// Forbidden privacy segment tokens rejected inside any [`MetricSlug`].
 pub const FORBIDDEN_SLUG_TOKENS: &[&str] = &[
     "rom",
     "transcript",
@@ -33,6 +35,36 @@ pub const FORBIDDEN_SLUG_TOKENS: &[&str] = &[
     "replay",
     "email",
     "user",
+    "username",
+    "userid",
+    "apikey",
+    "authheader",
+    "rombytes",
+    "romcontents",
+    "inputtranscript",
+    "savepayload",
+    "privatesave",
+    "replaydata",
+    "privatekey",
+    "sessiontoken",
+    "accesstoken",
+];
+
+/// Delimiter-stripped exact compound names rejected inside any [`MetricSlug`].
+pub const FORBIDDEN_COMPOUND_SLUGS: &[&str] = &[
+    "rombytes",
+    "romcontents",
+    "inputtranscript",
+    "savepayload",
+    "privatesave",
+    "apikey",
+    "accesstoken",
+    "privatekey",
+    "sessiontoken",
+    "authheader",
+    "replaydata",
+    "userid",
+    "username",
 ];
 
 /// Execution tier matching `vm-result-v1.schema.json`.
@@ -51,7 +83,7 @@ pub enum TargetTier {
     Native,
     /// Line-mode / terminal degraded presenter.
     Tui,
-    /// Android WebView runtime tier.
+    /// Android `WebView` runtime tier.
     AndroidWebview,
 }
 
@@ -166,7 +198,10 @@ impl fmt::Display for ObservabilityError {
         match self {
             Self::EmptySlug => f.write_str("metric slug must not be empty"),
             Self::SlugTooLong { len } => {
-                write!(f, "metric slug length {len} exceeds max {MAX_METRIC_SLUG_LEN}")
+                write!(
+                    f,
+                    "metric slug length {len} exceeds max {MAX_METRIC_SLUG_LEN}"
+                )
             }
             Self::InvalidSlugChar { ch } => {
                 write!(f, "metric slug contains disallowed character {ch:?}")
@@ -181,7 +216,10 @@ impl fmt::Display for ObservabilityError {
                 f.write_str("remote_phases.wall_equals_cpu_claimed must always be false")
             }
             Self::UnexpectedRemoteTiming { field } => {
-                write!(f, "remote_phases.{field} must be None when state is Unknown")
+                write!(
+                    f,
+                    "remote_phases.{field} must be None when state is Unknown"
+                )
             }
             Self::EmptyDegradedReason => {
                 f.write_str("degraded_reason must be None or a non-empty string")
@@ -193,7 +231,7 @@ impl fmt::Display for ObservabilityError {
     }
 }
 
-impl std::error::Error for ObservabilityError {}
+impl Error for ObservabilityError {}
 
 /// Validated low-cardinality ASCII slug (`[a-z0-9-_.]`, max 64 bytes, privacy-checked).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -210,17 +248,26 @@ impl MetricSlug {
             return Err(ObservabilityError::SlugTooLong { len: raw.len() });
         }
         for ch in raw.chars() {
-            let allowed = ch.is_ascii_lowercase()
-                || ch.is_ascii_digit()
-                || matches!(ch, '-' | '_' | '.');
+            let allowed =
+                ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '-' | '_' | '.');
             if !allowed {
                 return Err(ObservabilityError::InvalidSlugChar { ch });
             }
         }
-        for &token in FORBIDDEN_SLUG_TOKENS {
-            if raw.contains(token) {
+        for segment in raw.split(['-', '_', '.']) {
+            if let Some(&token) = FORBIDDEN_SLUG_TOKENS.iter().find(|&&tok| segment == tok) {
                 return Err(ObservabilityError::ForbiddenSlugToken { token });
             }
+        }
+        let normalized: String = raw
+            .chars()
+            .filter(|ch| !matches!(ch, '-' | '_' | '.'))
+            .collect();
+        if let Some(&token) = FORBIDDEN_COMPOUND_SLUGS
+            .iter()
+            .find(|&&tok| normalized == tok)
+        {
+            return Err(ObservabilityError::ForbiddenSlugToken { token });
         }
         Ok(Self(raw.to_owned()))
     }
@@ -263,8 +310,10 @@ pub struct PhaseBreakdown {
     pub validate_ms: f64,
     /// Guest compilation duration (`0.0` for pure interpreters).
     pub compile_ms: f64,
-    /// Guest frame execution time.
+    /// Guest frame execution time (mean per frame).
     pub guest_ms: f64,
+    /// Guest frame execution p95 time in milliseconds.
+    pub guest_p95_ms: f64,
     /// Host/guest ABI boundary overhead.
     pub abi_ms: f64,
     /// Dirty-region/framebuffer copy or presenter render cost.
@@ -284,6 +333,7 @@ impl PhaseBreakdown {
         validate_nonneg_finite("validate_ms", self.validate_ms)?;
         validate_nonneg_finite("compile_ms", self.compile_ms)?;
         validate_nonneg_finite("guest_ms", self.guest_ms)?;
+        validate_nonneg_finite("guest_p95_ms", self.guest_p95_ms)?;
         validate_nonneg_finite("abi_ms", self.abi_ms)?;
         validate_nonneg_finite("render_ms", self.render_ms)?;
         validate_nonneg_finite("snapshot_ms", self.snapshot_ms)?;
@@ -444,11 +494,7 @@ impl VmFrameMetrics {
         let regression_pct = match baseline_p95_ms {
             Some(base) => {
                 validate_nonneg_finite("baseline_p95_ms", base)?;
-                if base > 0.0 {
-                    Some(((self.frame_p95_ms - base) / base) * 100.0)
-                } else {
-                    None
-                }
+                (base > 0.0).then(|| ((self.frame_p95_ms - base) / base) * 100.0)
             }
             None => None,
         };
@@ -456,7 +502,7 @@ impl VmFrameMetrics {
         let max_guest_p95_ms = self.budget_class.max_guest_p95_ms();
         let no_silent_tick_skip = self.ticks_skipped == 0;
         let passed = self.frame_p95_ms <= target_frame_ms
-            && self.phases.guest_ms <= max_guest_p95_ms
+            && self.phases.guest_p95_ms <= max_guest_p95_ms
             && no_silent_tick_skip
             && !self.fuel_refused
             && self.audio_underruns == 0;
@@ -495,6 +541,7 @@ mod tests {
                 validate_ms: 0.2,
                 compile_ms: 1.5,
                 guest_ms: 1.2,
+                guest_p95_ms: 1.8,
                 abi_ms: 0.1,
                 render_ms: 0.4,
                 snapshot_ms: 0.3,
@@ -537,7 +584,42 @@ mod tests {
                 Err(ObservabilityError::ForbiddenSlugToken { token: tok })
             );
         }
-        assert!(MetricSlug::new("chip8-classic_v1.0").is_ok());
+        // Reject exact compound forms with or without delimiters.
+        for rejected in [
+            "rom-dump",
+            "api-key",
+            "api.key",
+            "user-id",
+            "rombytes",
+            "save.payload",
+            "auth-header",
+            "auth_header",
+            "private-key",
+            "session.token",
+        ] {
+            assert!(
+                matches!(
+                    MetricSlug::new(rejected),
+                    Err(ObservabilityError::ForbiddenSlugToken { .. })
+                ),
+                "expected rejection for {rejected}"
+            );
+        }
+        // Accept benign slugs containing forbidden tokens only as inner substrings.
+        for accepted in [
+            "chip8-classic_v1.0",
+            "chrome-wasm",
+            "chromium",
+            "keypad",
+            "hex-keypad-16",
+            "autosave",
+            "from-host",
+        ] {
+            assert!(
+                MetricSlug::new(accepted).is_ok(),
+                "expected acceptance for {accepted}"
+            );
+        }
     }
 
     #[test]
@@ -569,7 +651,10 @@ mod tests {
         let ok = m.evaluate_budget(Some(4.0))?;
         assert!(ok.passed);
         assert!(ok.no_silent_tick_skip);
-        assert!(ok.regression_pct.is_some_and(|pct| (pct - 12.5).abs() < 1e-9));
+        assert!(
+            ok.regression_pct
+                .is_some_and(|pct| (pct - 12.5).abs() < 1e-9)
+        );
 
         m.ticks_skipped = 1;
         let skipped = m.evaluate_budget(None)?;
@@ -577,14 +662,20 @@ mod tests {
         assert!(!skipped.no_silent_tick_skip);
 
         m.ticks_skipped = 0;
+        m.phases.guest_ms = 2.0;
+        m.phases.guest_p95_ms = 10.5;
+        assert!(!m.evaluate_budget(None)?.passed);
+
         m.budget_class = BudgetClass::Hz30;
         m.frame_p95_ms = 25.0;
         m.phases.guest_ms = 18.0;
+        m.phases.guest_p95_ms = 19.5;
         assert!(m.evaluate_budget(None)?.passed);
 
         m.budget_class = BudgetClass::Turn;
         m.frame_p95_ms = 200.0;
         m.phases.guest_ms = 120.0;
+        m.phases.guest_p95_ms = 140.0;
         assert!(m.evaluate_budget(None)?.passed);
         Ok(())
     }
@@ -612,12 +703,22 @@ mod tests {
 
     proptest! {
         #[test]
-        // Oracle: Any generated valid slug contains only [a-z0-9-_.] and no forbidden token.
+        // Oracle: Any generated valid slug contains only [a-z0-9-_.] and rejects
+        // forbidden tokens on segment boundaries or as exact delimiter-stripped compounds.
         fn prop_valid_slug_invariants(raw in "[a-z0-9_.-]{1,64}") {
-            let has_forbidden = FORBIDDEN_SLUG_TOKENS.iter().any(|tok| raw.contains(tok));
+            let has_segment_token = raw
+                .split(['-', '_', '.'])
+                .any(|seg| FORBIDDEN_SLUG_TOKENS.contains(&seg));
+            let normalized: String = raw
+                .chars()
+                .filter(|ch| !matches!(ch, '-' | '_' | '.'))
+                .collect();
+            let has_compound = FORBIDDEN_COMPOUND_SLUGS.contains(&normalized.as_str());
+            let has_forbidden = has_segment_token || has_compound;
             let res = MetricSlug::new(&raw);
             if has_forbidden {
-                prop_assert!(matches!(res, Err(ObservabilityError::ForbiddenSlugToken { .. })));
+                let is_forbidden = matches!(res, Err(ObservabilityError::ForbiddenSlugToken { .. }));
+                prop_assert!(is_forbidden);
             } else {
                 prop_assert!(res.is_ok());
             }

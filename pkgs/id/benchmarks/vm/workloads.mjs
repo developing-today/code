@@ -752,6 +752,7 @@ function runChip8Iteration(rom, seed, inputs) {
   const coldLaunchMs = performance.now() - tLaunchStart;
 
   const frameTimes = [];
+  const guestTimes = [];
   let guestTotal = 0;
   let abiTotal = 0;
   let renderTotal = 0;
@@ -774,9 +775,11 @@ function runChip8Iteration(rom, seed, inputs) {
     const tRenderEnd = performance.now();
 
     const frameElapsed = tRenderEnd - tFrameStart;
+    const guestElapsed = tGuestEnd - tGuestStart;
     frameTimes.push(frameElapsed);
+    guestTimes.push(guestElapsed);
     abiTotal += tAbiEnd - tAbiStart;
-    guestTotal += tGuestEnd - tGuestStart;
+    guestTotal += guestElapsed;
     renderTotal += tRenderEnd - tRenderStart;
     inputToVisibleTotal += tRenderEnd - tFrameStart;
     fuelUsedTotal += cycles;
@@ -800,6 +803,7 @@ function runChip8Iteration(rom, seed, inputs) {
     compileMs,
     coldLaunchMs,
     frameTimes,
+    guestTimes,
     guestMsAvg: guestTotal / inputs.length,
     abiMsAvg: abiTotal / inputs.length,
     renderMsAvg: renderTotal / inputs.length,
@@ -840,6 +844,7 @@ async function runWasm4Iteration(wasmBytes, seed, inputs) {
   const coldLaunchMs = performance.now() - tLaunchStart;
 
   const frameTimes = [];
+  const guestTimes = [];
   let guestTotal = 0;
   let abiTotal = 0;
   let renderTotal = 0;
@@ -864,8 +869,10 @@ async function runWasm4Iteration(wasmBytes, seed, inputs) {
     lastFrameBytes = fbScratch;
     const tRenderEnd = performance.now();
 
+    const guestElapsed = tGuestEnd - tGuestStart;
     frameTimes.push(tRenderEnd - tFrameStart);
-    guestTotal += tGuestEnd - tGuestStart;
+    guestTimes.push(guestElapsed);
+    guestTotal += guestElapsed;
     abiTotal += tAbiEnd - tAbiStart;
     renderTotal += tRenderEnd - tRenderStart;
     inputToVisibleTotal += tRenderEnd - tFrameStart;
@@ -892,6 +899,7 @@ async function runWasm4Iteration(wasmBytes, seed, inputs) {
     compileMs,
     coldLaunchMs,
     frameTimes,
+    guestTimes,
     guestMsAvg: guestTotal / inputs.length,
     abiMsAvg: abiTotal / inputs.length,
     renderMsAvg: renderTotal / inputs.length,
@@ -997,6 +1005,7 @@ export async function loadAdapterWorkload(adapterPath) {
       const coldLaunchMs = performance.now() - tLaunchStart;
 
       const frameTimes = [];
+      const guestTimes = [];
       let guestTotal = 0;
       let abiTotal = 0;
       let renderTotal = 0;
@@ -1005,6 +1014,7 @@ export async function loadAdapterWorkload(adapterPath) {
       let audioUnderruns = 0;
       let fuelUsed = 0;
       let memBytes = 0;
+      let lastFrame = null;
 
       for (let f = 0; f < inputs.length; f += 1) {
         const tFrameStart = performance.now();
@@ -1021,12 +1031,15 @@ export async function loadAdapterWorkload(adapterPath) {
 
         const tRenderStart = performance.now();
         const frame = adapter.getFrame();
+        lastFrame = frame;
         frameBytesFromAdapter(frame);
         const tRenderEnd = performance.now();
 
+        const guestElapsed = tGuestEnd - tGuestStart;
         frameTimes.push(tRenderEnd - tFrameStart);
+        guestTimes.push(guestElapsed);
         abiTotal += tAbiEnd - tAbiStart;
-        guestTotal += tGuestEnd - tGuestStart;
+        guestTotal += guestElapsed;
         renderTotal += tRenderEnd - tRenderStart;
         inputToVisibleTotal += tRenderEnd - tFrameStart;
       }
@@ -1039,17 +1052,22 @@ export async function loadAdapterWorkload(adapterPath) {
       const tSnapStart = performance.now();
       const snap = adapter.snapshot();
       const snapshotMs = performance.now() - tSnapStart;
+      const preRestoreDigest = sha256Hex(serializeSnapshot(snap));
       const tRestoreStart = performance.now();
       adapter.restore(snap);
       const restoreMs = performance.now() - tRestoreStart;
 
       const finalDigest = sha256Hex(serializeSnapshot(adapter.snapshot()));
+      if (finalDigest !== preRestoreDigest) {
+        throw new Error(`adapter ${systemId} snapshot/restore digest mismatch`);
+      }
 
       return {
         validateMs,
         compileMs: 0,
         coldLaunchMs,
         frameTimes,
+        guestTimes,
         guestMsAvg: guestTotal / inputs.length,
         abiMsAvg: abiTotal / inputs.length,
         renderMsAvg: renderTotal / inputs.length,
@@ -1062,7 +1080,8 @@ export async function loadAdapterWorkload(adapterPath) {
         peakMemoryBytes: memBytes,
         fuelUsedMaxPerFrame: fuelUsed,
         artifactBytes: fixtureBytes.byteLength,
-        lastFrameIsTypedArray: true,
+        lastFrameIsTypedArray:
+          lastFrame instanceof Uint8Array || lastFrame instanceof Uint32Array || ArrayBuffer.isView(lastFrame),
         audioUnderruns,
       };
     },
@@ -1119,6 +1138,7 @@ export function getBuiltinWorkloads() {
 
 export function summarizeIterations(iterations, budgetProfile) {
   const allWarm = [];
+  const allGuest = [];
   const p95SamplesMs = [];
   let deadlineMisses = 0;
 
@@ -1129,8 +1149,13 @@ export function summarizeIterations(iterations, budgetProfile) {
       allWarm.push(ft);
       if (ft > budgetProfile.targetFrameMs) deadlineMisses += 1;
     }
+    const gTimes = Array.isArray(it.guestTimes) ? it.guestTimes : [it.guestMsAvg];
+    for (const gt of gTimes) {
+      allGuest.push(gt);
+    }
   }
   allWarm.sort((a, b) => a - b);
+  allGuest.sort((a, b) => a - b);
 
   const avg = (fn) => roundMs(iterations.reduce((acc, it) => acc + fn(it), 0) / iterations.length);
   const first = iterations[0];
@@ -1139,6 +1164,7 @@ export function summarizeIterations(iterations, budgetProfile) {
   const warmFrameP99Ms = roundMs(percentile(allWarm, 99));
   const warmFrameMaxMs = roundMs(allWarm[allWarm.length - 1] ?? 0);
   const guestMs = avg((it) => it.guestMsAvg);
+  const guestP95Ms = roundMs(percentile(allGuest, 95));
   const coldLaunchMs = avg((it) => it.coldLaunchMs);
   const validateMs = avg((it) => it.validateMs);
   const compileMs = avg((it) => it.compileMs);
@@ -1155,8 +1181,8 @@ export function summarizeIterations(iterations, budgetProfile) {
   if (warmFrameP95Ms > budgetProfile.targetFrameMs) {
     reasons.push(`warmFrameP95Ms ${warmFrameP95Ms} exceeds targetFrameMs ${budgetProfile.targetFrameMs}`);
   }
-  if (guestMs > budgetProfile.maxGuestP95Ms) {
-    reasons.push(`guestMs ${guestMs} exceeds maxGuestP95Ms ${budgetProfile.maxGuestP95Ms}`);
+  if (guestP95Ms > budgetProfile.maxGuestP95Ms) {
+    reasons.push(`guestP95Ms ${guestP95Ms} exceeds maxGuestP95Ms ${budgetProfile.maxGuestP95Ms}`);
   }
   if (budgetProfile.maxActionLatencyMs !== null && inputToVisibleMs > budgetProfile.maxActionLatencyMs) {
     reasons.push(`inputToVisibleMs ${inputToVisibleMs} exceeds maxActionLatencyMs ${budgetProfile.maxActionLatencyMs}`);
@@ -1175,6 +1201,7 @@ export function summarizeIterations(iterations, budgetProfile) {
       warmFrameP99Ms,
       warmFrameMaxMs,
       guestMs,
+      guestP95Ms,
       abiMs,
       renderMs,
       snapshotMs,

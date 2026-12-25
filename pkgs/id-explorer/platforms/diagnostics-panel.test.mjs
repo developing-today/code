@@ -207,3 +207,71 @@ test("property-style randomized inputs never leak forbidden values or emit NaN/I
     assert.ok(snap.privacy.strippedCount >= 1);
   }
 });
+
+test("sanitizeTelemetry and buildDiagnosticSnapshot handle circular references and preserve shared DAG refs", () => {
+  // Oracle: Cycle-safety invariant — circular objects/arrays never throw RangeError
+  // and back-edges become "[circular]", while non-cyclic shared objects are preserved.
+  const shared = { note: "dag" };
+  const input = { systemId: "chip8", a: shared, b: shared };
+  input.self = input;
+  const arr = [1, shared];
+  arr.push(arr);
+  input.arr = arr;
+
+  const { clean } = sanitizeTelemetry(input);
+  assert.equal(clean.self, "[circular]");
+  assert.equal(clean.arr[2], "[circular]");
+  assert.deepEqual(clean.a, { note: "dag" });
+  assert.deepEqual(clean.b, { note: "dag" });
+  assert.doesNotThrow(() => JSON.stringify(clean));
+
+  const snap = buildDiagnosticSnapshot(input);
+  assert.equal(snap.systemId, "chip8");
+  assert.equal(snap.remotePhases.wallEqualsCpuClaimed, false);
+});
+
+test("crafted unbranded object with truthy privacy cannot bypass sanitization or remote-phase honesty", () => {
+  // Oracle: Snapshot-branding invariant — only WeakSet-branded snapshots returned by
+  // buildDiagnosticSnapshot skip re-sanitization; crafted inputs are rebuilt.
+  const crafted = {
+    privacy: { sanitized: false, strippedCount: 0 },
+    remotePhases: { state: "unknown", workerMs: 99 },
+    apiKey: "should-strip",
+  };
+
+  const text = renderDiagnosticsText(crafted);
+  assert.match(text, /Remote Worker: unknown/);
+  assert.match(text, /Privacy Sanitized: yes \(stripped 1\)/);
+  assert.equal(text.includes("should-strip"), false);
+
+  const html = renderDiagnosticsHtml(crafted);
+  assert.match(html, /<dt>Remote Worker<\/dt><dd>unknown<\/dd>/);
+  assert.match(html, /<dt>Privacy Sanitized<\/dt><dd>yes \(stripped 1\)<\/dd>/);
+  assert.equal(html.includes("should-strip"), false);
+
+  const doc = createMockDocument();
+  const el = renderDiagnosticsDom(crafted, doc);
+  const dl = el.children.find((c) => c.tagName === "DL");
+  const pairs = [];
+  for (let i = 0; i < dl.children.length; i += 2) {
+    pairs.push([dl.children[i].textContent, dl.children[i + 1].textContent]);
+  }
+  const map = new Map(pairs);
+  assert.equal(map.get("Remote Worker"), "unknown");
+  assert.equal(map.get("Privacy Sanitized"), "yes (stripped 1)");
+});
+
+test("buildDiagnosticSnapshot always sets remotePhases.wallEqualsCpuClaimed to false", () => {
+  // Oracle: Contract #5 wall-vs-CPU honesty invariant — wallEqualsCpuClaimed is
+  // always false even if caller attempts to pass true.
+  const unknownSnap = buildDiagnosticSnapshot({
+    remotePhases: { state: "unknown", wallEqualsCpuClaimed: true },
+  });
+  assert.equal(unknownSnap.remotePhases.wallEqualsCpuClaimed, false);
+
+  const measuredSnap = buildDiagnosticSnapshot({
+    remotePhases: { state: "measured", workerMs: 3.5, wallEqualsCpuClaimed: true },
+  });
+  assert.equal(measuredSnap.remotePhases.wallEqualsCpuClaimed, false);
+  assert.equal(measuredSnap.remotePhases.workerMs, 3.5);
+});

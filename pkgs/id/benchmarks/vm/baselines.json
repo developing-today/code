@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-25T10:40:06Z",
+  "generatedAtUtc": "2026-12-25T10:49:10Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -36,30 +36,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "517328519",
-        "startTimeUtc": "2026-12-25T10:40:06Z"
+        "gitRevision": "7ab185edd",
+        "startTimeUtc": "2026-12-25T10:49:10Z"
       },
       "timings": {
-        "coldLaunchMs": 0.079601,
-        "validateMs": 0.002694,
+        "coldLaunchMs": 0.062126,
+        "validateMs": 0.002267,
         "compileMs": 0,
-        "warmFrameP50Ms": 0.009102,
-        "warmFrameP95Ms": 0.016891,
-        "warmFrameP99Ms": 0.088413,
-        "warmFrameMaxMs": 1.279411,
-        "guestMs": 0.008639,
-        "abiMs": 0.001113,
-        "renderMs": 0.005281,
-        "snapshotMs": 0.050696,
-        "restoreMs": 0.027543,
-        "inputToVisibleMs": 0.015694,
+        "warmFrameP50Ms": 0.009163,
+        "warmFrameP95Ms": 0.018459,
+        "warmFrameP99Ms": 0.09116,
+        "warmFrameMaxMs": 0.471564,
+        "guestMs": 0.009107,
+        "guestP95Ms": 0.010127,
+        "abiMs": 0.001143,
+        "renderMs": 0.002151,
+        "snapshotMs": 0.06061,
+        "restoreMs": 0.028064,
+        "inputToVisibleMs": 0.013085,
         "audioUnderruns": 0,
         "frameDeadlineMisses": 0,
         "peakMemoryBytes": 6208,
         "fuelUsed": 12,
         "fuelLimit": 10000000,
         "artifactBytes": 52,
-        "firstPlayableMs": 0.566422,
+        "firstPlayableMs": 0.53369,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -82,9 +83,9 @@
       },
       "repetitions": 3,
       "p95SamplesMs": [
-        0.02002,
-        0.017594,
-        0.015558
+        0.023708,
+        0.017569,
+        0.014559
       ],
       "privacy": {
         "sanitized": true,
@@ -125,30 +126,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "517328519",
-        "startTimeUtc": "2026-12-25T10:40:06Z"
+        "gitRevision": "7ab185edd",
+        "startTimeUtc": "2026-12-25T10:49:10Z"
       },
       "timings": {
-        "coldLaunchMs": 1.995732,
-        "validateMs": 0.199693,
-        "compileMs": 1.607463,
-        "warmFrameP50Ms": 0.002012,
-        "warmFrameP95Ms": 0.003688,
-        "warmFrameP99Ms": 0.011891,
-        "warmFrameMaxMs": 0.083582,
-        "guestMs": 0.001606,
-        "abiMs": 0.000167,
-        "renderMs": 0.000497,
-        "snapshotMs": 0.006021,
-        "restoreMs": 0.00069,
-        "inputToVisibleMs": 0.002921,
+        "coldLaunchMs": 1.919147,
+        "validateMs": 0.197474,
+        "compileMs": 1.554167,
+        "warmFrameP50Ms": 0.002009,
+        "warmFrameP95Ms": 0.003653,
+        "warmFrameP99Ms": 0.01145,
+        "warmFrameMaxMs": 0.072993,
+        "guestMs": 0.001564,
+        "guestP95Ms": 0.00163,
+        "abiMs": 0.000169,
+        "renderMs": 0.000531,
+        "snapshotMs": 0.004668,
+        "restoreMs": 0.00074,
+        "inputToVisibleMs": 0.002801,
         "audioUnderruns": 0,
         "frameDeadlineMisses": 0,
         "peakMemoryBytes": 65536,
         "fuelUsed": 160,
         "fuelLimit": 10000000,
         "artifactBytes": 535,
-        "firstPlayableMs": 2.056172,
+        "firstPlayableMs": 1.976137,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -171,9 +173,9 @@
       },
       "repetitions": 3,
       "p95SamplesMs": [
-        0.004365,
-        0.002094,
-        0.002095
+        0.003926,
+        0.002092,
+        0.002111
       ],
       "privacy": {
         "sanitized": true,
