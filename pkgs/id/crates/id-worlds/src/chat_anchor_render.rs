@@ -256,7 +256,7 @@ mod tests {
                 );
                 // Missing vs. inaccessible targets must not leak local part labels or markdown links.
                 prop_assert_eq!(&with_part, &without_part);
-                let line = with_part.expect("non-unbound state always renders");
+                let line = with_part.ok_or_else(|| TestCaseError::fail("non-unbound state always renders"))?;
                 let expected_ref = match fragment.as_deref() {
                     Some(frag) => format!("id://{target_id}#{frag}"),
                     None => format!("id://{target_id}"),
@@ -293,7 +293,7 @@ mod tests {
                     part_label.as_deref(),
                     fragment.as_deref(),
                 )
-                .expect("non-unbound state always renders");
+                .ok_or_else(|| TestCaseError::fail("non-unbound state always renders"))?;
                 prop_assert!(
                     !line.chars().any(char::is_control),
                     "rendered header contained a control character: {line:?}"
@@ -321,15 +321,15 @@ mod tests {
                 match state {
                     LinkState::Unbound => prop_assert!(rendered.is_none()),
                     LinkState::Disputed => {
-                        let line = rendered.expect("disputed renders");
+                        let line = rendered.ok_or_else(|| TestCaseError::fail("disputed renders"))?;
                         prop_assert!(line.ends_with(" [disputed]"));
                     }
                     LinkState::Tombstoned => {
-                        let line = rendered.expect("tombstoned renders");
+                        let line = rendered.ok_or_else(|| TestCaseError::fail("tombstoned renders"))?;
                         prop_assert!(line.ends_with(" [tombstoned]"));
                     }
                     LinkState::Current | LinkState::Relocated => {
-                        let line = rendered.expect("current/relocated renders");
+                        let line = rendered.ok_or_else(|| TestCaseError::fail("current/relocated renders"))?;
                         prop_assert!(!line.ends_with(" [disputed]"));
                         prop_assert!(!line.ends_with(" [tombstoned]"));
                     }
@@ -352,7 +352,7 @@ mod tests {
                     None,
                     fragment.as_deref(),
                 )
-                .expect("non-unbound state renders");
+                .ok_or_else(|| TestCaseError::fail("non-unbound state renders"))?;
                 match fragment.as_deref() {
                     Some(frag) => {
                         let expected = format!("id://{target_id}#{frag}");

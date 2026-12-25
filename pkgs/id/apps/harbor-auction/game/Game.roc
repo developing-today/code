@@ -155,16 +155,67 @@ restore_move = |m, code|
     else if List.any(available(m, m.seat), |r| r == code - 10) { submit(m, code - 10) }
     else { m }
 
-# Word/button aliases canonicalise to the tape keys.
+# Word/button aliases canonicalise to the tape keys. Typed commands are
+# case-insensitive and ignore spaces, so a button label sent verbatim
+# ("Left", "Bid", "Reset"), the text box and the terminal all drive the
+# same commands as the single-letter keys.
 normalize : Str -> Str
-normalize = |key|
-    if key == "left" { "a" } else if key == "right" { "d" }
-    else if key == "bid" or key == "reveal" or key == "play" or key == "enter" { "x" }
-    else if key == "auto" { "b" } else if key == "cpu" { "c" }
-    else if key == "humans" { "u" } else if key == "level" { "v" }
-    else if key == "hint" { "h" } else if key == "next" { "n" }
-    else if key == "advance" or key == "run" { "r" }
-    else { key }
+normalize = |raw| {
+    clean = RocText.text_of(List.keep_if(
+        List.map(Str.to_utf8(raw), |b| if b >= 65 and b <= 90 { b + 32 } else { b }),
+        |b| b != 32 and b != 9))
+    if clean == "left" or clean == "prev" or clean == "previous" or clean == "<" { "a" }
+    else if clean == "right" or clean == ">" { "d" }
+    else if clean == "bid" or clean == "reveal" or clean == "play" or clean == "enter"
+        or clean == "confirm" or clean == "seal" or clean == "ok" { "x" }
+    else if clean == "auto" or clean == "autobid" { "b" }
+    else if clean == "cpu" or clean == "step" { "c" }
+    else if clean == "humans" or clean == "seats" { "u" }
+    else if clean == "level" or clean == "difficulty" { "v" }
+    else if clean == "hint" or clean == "suggest" { "h" }
+    else if clean == "next" { "n" }
+    else if clean == "advance" or clean == "run" { "r" }
+    else if clean == "restart" { "reset" }
+    else if clean == "help" or clean == "?" or clean == "commands" { "help" }
+    else { clean }
+}
+
+# A bare rank ("7", "T", "K") selects that card; "bid 13" seals it at
+# once. Zero means the token is not a rank command.
+rank_token : Str -> U64
+rank_token = |key|
+    if key == "t" { 10 } else if key == "j" { 11 }
+    else if key == "q" { 12 } else if key == "k" { 13 }
+    else {
+        match U64.from_str(key) {
+            Ok(n) => if n >= 1 and n <= 13 { n } else { 0 }
+            Err(_) => 0
+        }
+    }
+
+bid_token : Str -> U64
+bid_token = |key| {
+    bytes = Str.to_utf8(key)
+    if List.len(bytes) >= 4 and List.len(bytes) <= 5
+        and char_at(key, 0) == "b" and char_at(key, 1) == "i" and char_at(key, 2) == "d" {
+        n = number(bytes, 3, List.len(bytes) - 3)
+        if n >= 1 and n <= 13 { n } else { 0 }
+    } else { 0 }
+}
+
+is_bid_token : Str -> Bool
+is_bid_token = |key|
+    List.len(Str.to_utf8(key)) >= 4 and char_at(key, 0) == "b"
+        and char_at(key, 1) == "i" and char_at(key, 2) == "d"
+
+# Transient feedback. Notices are not part of the snapshot, so a restore
+# shows the canonical notice for the replayed position; every other
+# field round-trips exactly as before.
+reject : Model, Str -> Model
+reject = |m, msg| { ..m, notice: msg }
+
+help_text : Str
+help_text = "GOAL: most cargo after 13 rounds. Left/Right or a rank (7/T/K) choose, Bid seals it for good, Hint suggests, Auto bids for you, Advance runs CPUs, Humans/Level set up before round 1, Reset replays, Next deals again after the finish."
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key| step(m, normalize(key))
@@ -180,9 +231,15 @@ leader_line = |m| {
     leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
     who = if List.len(leaders) > 1 { "tied" } else { "P${(List.get(leaders, 0) ?? 0).to_str()}" }
     left = 13 - rounds(m)
+    runner = List.fold(m.scores, 0, |acc, score| if score < best and score > acc { score } else { acc })
+    unawarded = 91 - List.fold(m.scores, 0, |acc, score| acc + score)
+    clinched = List.len(leaders) == 1 and best > runner + unawarded
     danger = if m.done { "" }
+        else if clinched { "  CLINCHED: the leader cannot be caught." }
         else if pot(m) >= 10 { "  DANGER: big pot — a tie carries it all." }
-        else if left == 1 { "  DANGER: final cargo." }
+        else if left == 1 { "  DANGER: final cargo — a tied high bid loses it all." }
+        else if left <= 3 { "  DANGER: endgame — thin hands, every pot swings it." }
+        else if m.carry > 0 { "  DANGER: carry ${m.carry.to_str()} at stake — another tie carries it again." }
         else { "" }
     "Goal: most cargo  Leader ${who} ${best.to_str()}  Rounds left ${left.to_str()}${danger}"
 }
@@ -190,38 +247,108 @@ leader_line = |m| {
 step : Model, Str -> Model
 step = |m, key|
     if key == "reset" { prepare({ ..init(m.seed), humans: m.humans, difficulty: m.difficulty }) }
-    else if key == "r" and cpu(m) { run_cpu(m) }
-    else if m.done and key == "n" {
-        fresh = init(m.seed + 1)
-        prepare({ ..fresh, humans: m.humans, difficulty: m.difficulty })
+    else if key == "help" { reject(m, help_text) }
+    else if m.done {
+        if key == "n" {
+            fresh = init(m.seed + 1)
+            prepare({ ..fresh, humans: m.humans, difficulty: m.difficulty })
+        } else { reject(m, "Auction over — Next deals a new auction, Reset replays this one.") }
     }
-    else if m.done { m }
+    else if cpu(m) {
+        if key == "r" { run_cpu(m) }
+        else if key == "c" { submit(m, policy(m)) }
+        else { reject(m, "CPU seat bidding — Advance runs the CPU seats; bids stay sealed.") }
+    }
     else if m.path == "" and key == "u" { prepare({ ..m, humans: m.humans % 4 + 1 }) }
     else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) { if key == "c" { submit(m, policy(m)) } else { m } }
+    else if key == "u" or key == "v" {
+        reject(m, "Setup locked after the first bid — Reset to change humans or level.")
+    }
+    else if m.cursor == 0 {
+        # The cover gates every bid, Auto included: nobody may spend a
+        # hidden hand, and Hint never bypasses the pass either.
+        if key == "x" { position(m, 11) }
+        else { reject(m, "Hand hidden — pass to P${m.seat.to_str()}, then Reveal.") }
+    }
     else if key == "b" { submit(m, policy(m)) }
-    else if key == "h" and m.cursor != 0 {
+    else if key == "h" {
         # Suggested bid from the public-information policy; only after
         # reveal, so the pass-and-play cover is never bypassed.
         cards = available(m, m.seat)
+        suggested = policy(m)
         index = List.fold(List.map_with_index(cards, |_rank, i| i), 0, |acc, i|
-            if (List.get(cards, i) ?? 0) == policy(m) { i } else { acc })
-        { ..m, cursor: index + 1 }
+            if (List.get(cards, i) ?? 0) == suggested { i } else { acc })
+        { ..m, cursor: index + 1,
+          notice: "Hint: rank ${suggested.to_str()} suggested — a tied high bid carries the pot." }
     }
-    else if m.cursor == 0 { if key == "x" { position(m, 11) } else { m } }
     else if key == "x" { submit(m, (List.get(available(m, m.seat), m.cursor - 1) ?? 0)) }
     else if key == "a" or key == "d" {
         n = 13 - rounds(m)
         index = if key == "a" { (m.cursor + n - 2) % n } else { m.cursor % n }
         { ..m, cursor: index + 1 }
-    } else { m }
+    }
+    else if rank_token(key) != 0 { choose_rank(m, rank_token(key), Bool.False) }
+    else if is_bid_token(key) {
+        if bid_token(key) == 0 { reject(m, "Bid a rank from 1 to 13, e.g. bid 13.") }
+        else { choose_rank(m, bid_token(key), Bool.True) }
+    }
+    else if key == "c" or key == "r" { reject(m, "No CPU to advance — it is P${m.seat.to_str()}'s bid.") }
+    else if key == "n" { reject(m, "Next unlocks when the auction ends — finish all 13 cargoes.") }
+    else { reject(m, "Unknown command — Help lists the controls.") }
+
+# Select a rank by name, or seal it immediately for "bid N". A spent
+# rank is refused with feedback instead of silently doing nothing.
+choose_rank : Model, U64, Bool -> Model
+choose_rank = |m, rank, seal| {
+    cards = available(m, m.seat)
+    index = List.fold(List.map_with_index(cards, |_r, i| i), 99, |acc, i|
+        if (List.get(cards, i) ?? 0) == rank { i } else { acc })
+    if index == 99 {
+        reject(m, "Rank ${rank.to_str()} already spent — choose from your hand.")
+    } else if seal { submit(m, rank) }
+    else { { ..m, cursor: index + 1,
+             notice: "Selected rank ${rank.to_str()} — Bid seals it, spent for good." } }
+}
+
+grade : U64 -> Str
+grade = |score|
+    if score >= 38 { "S" } else if score >= 32 { "A" }
+    else if score >= 26 { "B" } else if score >= 20 { "C" } else { "D" }
+
+banner : Model -> Str
+banner = |m| {
+    best = high(m.scores)
+    leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+    winner = (List.get(leaders, 0) ?? 0)
+    mine = (List.get(m.scores, 0) ?? 0)
+    if List.len(leaders) > 1 { "DRAW — joint leaders at ${best.to_str()} cargo" }
+    else if m.humans == 1 and winner == 1 {
+        "YOU WIN — ${mine.to_str()} cargo, grade ${grade(mine)}"
+    } else if m.humans == 1 {
+        "GAME OVER — P${winner.to_str()} wins with ${best.to_str()}; you scored ${mine.to_str()}, grade ${grade(mine)}"
+    } else { "P${winner.to_str()} WINS — ${best.to_str()} cargo" }
+}
+
+# Only live controls are advertised: the deck parses this row verbatim
+# and every label works exactly as typed.
+buttons : Model -> Str
+buttons = |m|
+    if m.done { "Buttons: [Next] [Reset] [Help]" }
+    else if cpu(m) { "Buttons: [Advance] [Reset] [Help]" }
+    else if m.cursor == 0 {
+        if m.path == "" { "Buttons: [Reveal] [Humans] [Level] [Reset] [Help]" }
+        else { "Buttons: [Reveal] [Reset] [Help]" }
+    } else if m.path == "" {
+        "Buttons: [Left] [Right] [Bid] [Hint] [Auto] [Humans] [Level] [Reset] [Help]"
+    } else { "Buttons: [Left] [Right] [Bid] [Hint] [Auto] [Reset] [Help]" }
 
 view : Model -> Str
 view = |m| {
     round = if m.done { 13 } else { rounds(m) + 1 }
-    header = "HARBOR AUCTION  ${round.to_str()}/13"
+    phase = if round <= 4 { "Opening" } else if round <= 9 { "Mid-auction" } else { "Endgame" }
+    header = "HARBOR AUCTION  ${round.to_str()}/13  ${phase}"
     offer =
-        if m.done { "All cargo auctioned" }
+        if m.done { "All cargo auctioned — ${banner(m)}" }
         else { "Cargo  ${prize(m).to_str()}   Pot  ${pot(m).to_str()}" }
     row =
         if m.done { "Hand  empty" }
@@ -232,11 +359,11 @@ view = |m| {
             "Hand  ${Str.join_with(labels, " ")}"
         }
     hint =
-        if m.done { "Tied final cargo is lost." }
-        else if cpu(m) { "Bids stay sealed." }
-        else if m.cursor == 0 { "Pass to P${m.seat.to_str()}   X reveal" }
-        else { "A/D choose  X bid  H hint" }
-    "${header}\n${standings(m)}\n${leader_line(m)}\n${offer}\n${row}\n${m.notice}\n${hint}\n${settings(m)}\n[Left] [Right] [Bid] [Hint] [Auto] [Advance] [Next]"
+        if m.done { "Next: new auction, same seats/level.  Reset: replay this deal." }
+        else if cpu(m) { "Bids stay sealed — Advance runs every CPU seat." }
+        else if m.cursor == 0 { "Pass to P${m.seat.to_str()}   Reveal when ready" }
+        else { "Left/Right or rank choose  Bid seals  Hint suggests  Auto bids" }
+    "${header}\n${standings(m)}\n${leader_line(m)}\n${offer}\n${row}\n${m.notice}\n${hint}\n${settings(m)}\n${buttons(m)}"
 }
 
 # The cursor and each of 52 bids occupy two decimal digits. A turn
@@ -265,7 +392,7 @@ standings = |m| Str.join_with(List.map(seats, |p| {
 settings : Model -> Str
 settings = |m| {
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    if m.done { "${outcome(m)}  /  N next auction  /  reset to replay" }
+    if m.done { "${outcome(m)}  /  Next keeps ${m.humans.to_str()} human(s), ${level}  /  Reset replays" }
     else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance  /  Advance runs all CPU seats" }
     else if m.path == "" { "U humans ${m.humans.to_str()}  V ${level}  B auto" }
     else { "P${m.seat.to_str()} to play  /  B auto" }
@@ -328,11 +455,16 @@ restore = |s| {
 }
 
 # Oracles: user setup cycles, ABI projections and denial of invalid moves.
-expect play(init(3), "uuuuvvv?c") == init(3)
+expect {
+    cycled = play(init(3), "uuuuvvv")
+    cycled.humans == 1 and cycled.difficulty == 2 and cycled.path == ""
+        and Str.contains(play(cycled, "?c").notice, "No CPU to advance")
+}
 expect play(init(3), "uuvv").humans == 3 and play(init(3), "uuvv").difficulty == 1
 expect restore(snapshot(play(init(3), "uuvv"))) == play(init(3), "uuvv")
 expect restore("bad") == init(0) and restore("XK1000000000012") == init(0)
-expect update(init(10), 1, "tick") == init(10)
+expect update(init(10), 1, "tick").path == ""
+    and Str.contains(update(init(10), 1, "tick").notice, "Unknown command")
 expect layout(init(4), 320, 480) == view(init(4)) and Str.starts_with(wants(init(4)), "{")
 expect Str.contains(records(init(3)), "\"cpu\":false") and Str.contains(records(init(3)), "\"humans\":1")
 expect outcome({ ..init(4), done: Bool.True, scores: [2, 4, 4, 1] }) == "draw"
@@ -348,7 +480,10 @@ expect {
     sealed = play(turn, "xx")
     first.seat == 2 and first.cursor == 0 and first.spent == [13] and
         view(first) == view(sealed) and records(first) == records(sealed) and
-        policy(first) == policy(sealed) and play(first, "adcv") == first and restore(snapshot(first)) == first
+        policy(first) == policy(sealed) and play(first, "adcv").spent == first.spent
+        and Str.contains(play(first, "adc").notice, "Hand hidden")
+        and Str.contains(play(first, "adcv").notice, "Setup locked")
+        and restore(snapshot(first)) == { ..first, notice: "Highest bid takes the cargo." }
 }
 expect {
     start = prepare({ ..init(0), prizes: ranks, humans: 4 })
@@ -363,7 +498,8 @@ expect {
 expect {
     first = play(init(7), "dx")
     partial = play(init(9), "uuxdd")
-    cpu(first) and play(first, "axuvb") == first and Str.contains(records(first), "\"cpu\":true") and
+    cpu(first) and play(first, "axuvb").spent == first.spent
+        and Str.contains(play(first, "axuvb").notice, "CPU seat") and Str.contains(records(first), "\"cpu\":true") and
         restore(snapshot(partial)) == partial and restore(snapshot(first)) == first
 }
 expect {
@@ -377,7 +513,8 @@ expect finish.done and rounds(finish) == 13 and !cpu(finish) and outcome(finish)
 expect List.all(seats, |p| List.is_empty(available(finish, p)))
 expect List.fold(finish.scores, finish.carry, |a, n| a + n) == 91 and List.len(Str.to_utf8(snapshot(finish))) == 121
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") == init(0)
-expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == { ..init(2147483645), difficulty: 3 }
+expect play(finish, "acedvxzb").scores == finish.scores and play(finish, "acedvxzb").path == finish.path
+    and Str.contains(play(finish, "acedvxzb").notice, "Auction over") and update(finish, 1, "reset") == { ..init(2147483645), difficulty: 3 }
 expect Str.contains(view(finish), "All cargo") and Str.contains(records(finish), "harbor-auction")
 expect List.all([1, 2, 3], |level| List.any(ranks, |r| policy({ ..init(1), difficulty: level }) == r))
 
@@ -401,8 +538,90 @@ expect {
     advanced = update(after_human, 1, "advance")
     cpu(after_human) and advanced.seat == 1 and rounds(advanced) == 1
         and restore(snapshot(advanced)) == advanced
-        and update(init(7), 1, "advance") == init(7)
+        and update(init(7), 1, "advance").path == ""
+        and Str.contains(update(init(7), 1, "advance").notice, "No CPU to advance")
 }
 expect Str.contains(view(init(1)), "Goal: most cargo")
-    and Str.contains(view(init(1)), "[Advance]")
+    and Str.contains(view(play(init(7), "dx")), "Buttons: [Advance] [Reset] [Help]")
     and Str.contains(view({ ..init(1), carry: 9 }), "DANGER: big pot")
+
+# Lane XI: button labels verbatim, case/space-insensitive typed commands.
+expect update(init(5), 1, "Left") == update(init(5), 1, "a")
+    and update(init(5), 1, "RIGHT") == update(init(5), 1, "d")
+    and update(init(5), 1, "Bid") == update(init(5), 1, "x")
+    and update(play(init(5), "dx"), 1, " Reset ") == init(5)
+    and update(init(5), 1, "Seal") == update(init(5), 1, "x")
+    and update(init(5), 1, "Help").path == ""
+    and Str.contains(update(init(5), 1, "Help").notice, "GOAL: most cargo")
+
+# Lane XI: no dead advertised buttons; each state advertises only live
+# controls, and the cover also gates Auto (nobody spends a hidden hand).
+expect Str.contains(view(init(5)), "Buttons: [Left] [Right] [Bid] [Hint] [Auto] [Humans] [Level] [Reset] [Help]")
+    and !Str.contains(view(init(5)), "[Advance]") and !Str.contains(view(init(5)), "[Next]")
+    and Str.contains(view(play(init(5), "u")), "Buttons: [Reveal] [Humans] [Level] [Reset] [Help]")
+    and !Str.contains(view(play(init(5), "u")), "[Auto]")
+    and update(play(init(5), "u"), 1, "Auto").spent == []
+    and Str.contains(update(play(init(5), "u"), 1, "Auto").notice, "Hand hidden")
+    and Str.contains(view({ ..init(5), done: Bool.True }), "Buttons: [Next] [Reset] [Help]")
+
+# Lane XI: invalid/context-wrong input explains itself, state untouched.
+expect Str.contains(update(init(5), 1, "next").notice, "Next unlocks")
+    and update(init(5), 1, "next").path == ""
+    and Str.contains(update(play(init(5), "dx"), 1, "bogus").notice, "CPU seat")
+    and Str.contains(update(play(init(5), "uuuxx"), 1, "humans").notice, "Setup locked")
+    and Str.contains(update(init(5), 1, "bid 99").notice, "Bid a rank from 1 to 13")
+
+# Lane XI: rank names select, "bid N" seals, spent ranks are refused.
+expect {
+    picked = update(init(5), 1, "K")
+    sealed = update(init(5), 1, "bid 13")
+    round_done = update(play(play(init(5), "uuu"), "x"), 1, "bid13")
+    back = play(round_done, "xxxxxx")
+    refused = update(play(back, "x"), 1, "k")
+    picked.cursor == 13 and Str.contains(picked.notice, "Selected rank 13")
+        and sealed.spent == [13]
+        and Str.contains(refused.notice, "already spent") and refused.cursor == 1
+        and refused.spent == back.spent
+}
+
+# Lane XI: hint names its suggestion; transient notices are not stored
+# in the snapshot, but every replayed field still round-trips.
+expect Str.contains(update(init(5), 1, "Hint").notice, "Hint: rank")
+    and restore(snapshot(update(init(5), 1, "bogus"))).path == ""
+    and restore(snapshot(update(init(5), 1, "bogus"))).scores == [0, 0, 0, 0]
+    and restore(snapshot(update(init(5), 1, "bogus"))).notice == "Highest bid takes the cargo."
+
+# Lane XI: played to completion — P1 bids the top card every round
+# against low bids, then P1 bids low against P2's top card. Identical
+# hands cross at rank 7: the top bidder wins the first six cargoes,
+# every later round ties at the top, and that carry is lost at sea.
+# The snapshot stores no notice, so restore must reproduce every core
+# field exactly and show the canonical final-round notice.
+expect {
+    won = List.fold(List.repeat("", 13), play(init(9), "uuu"), |m, _v| play(m, "xaxxxxxxx"))
+    early = List.fold(List.sublist(won.prizes, { start: 0, len: 6 }), 0, |a, n| a + n)
+    late = List.fold(List.sublist(won.prizes, { start: 6, len: 7 }), 0, |a, n| a + n)
+    won.done and won.scores == [early, 0, 0, 0] and won.carry == late
+        and early + late == 91 and outcome(won) == "p1"
+        and Str.contains(view(won), "P1 WINS")
+        and won.notice == "P1-P4  1 K K K   Lost at sea ${won.carry.to_str()}"
+        and restore(snapshot(won)) == { ..won, notice: "P1-P4  1 K K K   Lost at sea ${won.carry.to_str()}" }
+}
+expect {
+    lost = List.fold(List.repeat("", 13), play(init(9), "uuu"), |m, _v| play(m, "xxxaxxxxx"))
+    early = List.fold(List.sublist(lost.prizes, { start: 0, len: 6 }), 0, |a, n| a + n)
+    late = List.fold(List.sublist(lost.prizes, { start: 6, len: 7 }), 0, |a, n| a + n)
+    lost.done and lost.scores == [0, early, 0, 0] and lost.carry == late
+        and early + late == 91 and outcome(lost) == "p2"
+        and Str.contains(view(lost), "P2 WINS")
+        and lost.notice == "P1-P4  K 1 K K   Lost at sea ${lost.carry.to_str()}"
+        and restore(snapshot(lost)) == { ..lost, notice: "P1-P4  K 1 K K   Lost at sea ${lost.carry.to_str()}" }
+}
+
+# Lane XI: solo win/lose banners with grades, draw banner, clinch line.
+expect Str.contains(view({ ..init(5), done: Bool.True, scores: [40, 20, 20, 11] }), "YOU WIN")
+    and Str.contains(view({ ..init(5), done: Bool.True, scores: [40, 20, 20, 11] }), "grade S")
+    and Str.contains(view({ ..init(5), done: Bool.True, scores: [10, 40, 20, 21] }), "GAME OVER")
+    and Str.contains(view({ ..init(5), done: Bool.True, humans: 4, scores: [30, 30, 20, 11] }), "DRAW")
+    and Str.contains(view({ ..init(5), scores: [50, 10, 0, 0] }), "CLINCHED")
+    and Str.contains(view(init(5)), "Opening")

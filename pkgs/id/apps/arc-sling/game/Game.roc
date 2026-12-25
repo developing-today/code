@@ -95,6 +95,10 @@ Model : {
     entry_score : U64,
     entry_blocks_broken : U64,
     entry_collapses : U64,
+    hint_debt : U64,
+    entry_hint_debt : U64,
+    stage_hint_cost : U64,
+    campaign_hint_cost : U64,
     show_preview : Bool,
     overlay : Overlay.Timeline,
     attempt_seq : U64,
@@ -541,6 +545,10 @@ init = |seed| {
         entry_score: 0,
         entry_blocks_broken: 0,
         entry_collapses: 0,
+        hint_debt: 0,
+        entry_hint_debt: 0,
+        stage_hint_cost: 0,
+        campaign_hint_cost: 0,
         show_preview: Bool.True,
         overlay: Overlay.empty_with_cap(64),
         attempt_seq: 0,
@@ -558,18 +566,38 @@ init = |seed| {
 load_stage : Model, U64, Str -> Model
 load_stage = |m, stage_num, note| {
     load_stage_with_entry(
-        { ..m, entry_score: m.score, entry_blocks_broken: m.blocks_broken, entry_collapses: m.collapses },
+        {
+            ..m,
+            entry_score: m.score,
+            entry_blocks_broken: m.blocks_broken,
+            entry_collapses: m.collapses,
+            entry_hint_debt: m.hint_debt,
+            stage_hint_cost: 0,
+        },
         stage_num,
         note,
     )
 }
 
+# Retry restores the stage-entry snapshot, but hint cost is never refunded:
+# the part paid from banked entry score stays paid, and any remainder (plus
+# debt carried into the stage) is restored as debt even if stage earnings
+# had temporarily paid it down. Aim is kept, so this closes hint->retry.
 retry_stage : Model, Str -> Model
 retry_stage = |m, note| {
+    charge = if m.entry_score < m.stage_hint_cost { m.entry_score } else { m.stage_hint_cost }
+    debt = m.entry_hint_debt + m.stage_hint_cost - charge
+    debt_note = if debt > 0 { " Hint debt ${U64.to_str(debt)}." } else { "" }
     load_stage_with_entry(
-        { ..m, score: m.entry_score, blocks_broken: m.entry_blocks_broken, collapses: m.entry_collapses },
+        {
+            ..m,
+            score: m.entry_score - charge,
+            blocks_broken: m.entry_blocks_broken,
+            collapses: m.entry_collapses,
+            hint_debt: debt,
+        },
         m.stage,
-        note,
+        "${note}${debt_note}",
     )
 }
 
@@ -1069,17 +1097,6 @@ step_projectile = |proj, wa, s, res| {
 # Command Handling
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    bytes = List.map(Str.to_utf8(s), |b| {
-        if b >= 65 and b <= 90 { b + 32 } else { b }
-    })
-    match Str.from_utf8(bytes) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 parse_i64_simple : Str -> Try(I64, [Invalid])
 parse_i64_simple = |raw| {
     trimmed = Str.trim(raw)
@@ -1097,17 +1114,108 @@ parse_i64_simple = |raw| {
     }
 }
 
-sanitize_cmd : Str -> Str
-sanitize_cmd = |raw| {
+# Canonicalise every input BEFORE it reaches the command tape, so the deck
+# buttons, text box, and Quake terminal all record the same command:
+# case-insensitive, one pair of [brackets] stripped, whitespace collapsed,
+# aliases mapped to their canonical word, and snapshot delimiters/control
+# or non-ASCII bytes neutralised to '?'/' ' (never silently dropped, so
+# "reset;" is an unknown command, not a reset). Empty input becomes the
+# logged placeholder "noop" so it answers loudly and replays exactly.
+canonical_cmd : Str -> Str
+canonical_cmd = |raw| {
     if raw == " " {
-        "space"
+        "fire"
     } else {
-        trimmed = ascii_lower(Str.trim(raw))
-        bytes = List.keep_if(Str.to_utf8(trimmed), |b| b != 58 and b != 59)
-        match Str.from_utf8(bytes) {
+        bytes = List.map(Str.to_utf8(raw), |b| {
+            if b >= 65 and b <= 90 {
+                b + 32
+            } else if b == 58 or b == 59 {
+                63 # ':' / ';' -> '?' (unknown, tape-safe)
+            } else if b < 32 or b > 126 {
+                32 # control / non-ASCII -> space, collapsed below
+            } else {
+                b
+            }
+        })
+        lowered = match Str.from_utf8(bytes) {
             Ok(s) => s
             Err(_) => ""
         }
+        trimmed = Str.trim(lowered)
+        unbracketed = if Str.starts_with(trimmed, "[") and Str.ends_with(trimmed, "]") and List.len(Str.to_utf8(trimmed)) >= 2 {
+            Str.trim(Str.drop_prefix(Str.drop_suffix(trimmed, "]"), "["))
+        } else {
+            trimmed
+        }
+        # Any brackets left over (nested or stray) become '?' so the tape
+        # entry stays restore-valid and the command stays unknown.
+        debracketed = match Str.from_utf8(List.map(Str.to_utf8(unbracketed), |b| if b == 91 or b == 93 { 63 } else { b })) {
+            Ok(v) => v
+            Err(_) => ""
+        }
+        words = List.keep_if(Str.split_on(debracketed, " "), |w| w != "")
+        collapsed = Str.join_with(words, " ")
+        mapped = match collapsed {
+            "" => "noop"
+            "w" | "u" | "^" | "up" => "up"
+            "s" | "v" | "down" => "down"
+            "a" | "<" | "-" | "left" => "left"
+            "d" | ">" | "+" | "right" => "right"
+            "fine up" => "fine-up"
+            "fine down" => "fine-down"
+            "fine left" => "fine-left"
+            "fine right" => "fine-right"
+            "f" | "space" | "shoot" | "launch" | "fire" => "fire"
+            "p" | "preview" => "preview"
+            "n" | "continue" | "next" => "next"
+            "restart" | "again" | "retry" => "retry"
+            "l" | "legend" => "legend"
+            "h" | "?" | "help" => "help"
+            "replay" | "replays" | "overlay" => "overlay"
+            "ang" => "angle"
+            "pow" => "power"
+            "shot" => "ammo"
+            _ => canonical_prefixed(words, collapsed)
+        }
+        if List.len(Str.to_utf8(mapped)) > 64 {
+            match Str.from_utf8(List.sublist(Str.to_utf8(mapped), { start: 0, len: 64 })) {
+                Ok(short) => Str.trim(short)
+                Err(_) => "noop"
+            }
+        } else {
+            mapped
+        }
+    }
+}
+
+# Two-word forms canonicalise their head word; extra words are kept whole
+# so apply_cmd rejects them instead of ignoring the tail.
+list_get_or : List(Str), U64 -> Str
+list_get_or = |items, idx| {
+    match List.get(items, idx) {
+        Ok(v) => v
+        Err(_) => ""
+    }
+}
+
+canonical_prefixed : List(Str), Str -> Str
+canonical_prefixed = |words, collapsed| {
+    if List.len(words) == 2 {
+        head = list_get_or(words, 0)
+        arg = list_get_or(words, 1)
+        match head {
+            "ang" | "angle" => "angle ${arg}"
+            "pow" | "power" => "power ${arg}"
+            "seed" => "seed ${arg}"
+            "ammo" | "shot" =>
+                match arg {
+                    "stone" | "heavy" | "split" => arg
+                    _ => "ammo ${arg}"
+                }
+            _ => collapsed
+        }
+    } else {
+        collapsed
     }
 }
 
@@ -1127,136 +1235,162 @@ append_log = |log, cmd| {
 
 update : Model, U64, Str -> Model
 update = |m, _tick, raw_cmd| {
-    cmd = sanitize_cmd(raw_cmd)
-    if cmd == "" {
-        m
-    } else {
-        next = apply_cmd(m, cmd)
-        if cmd == "records" {
-            { ..next, command_log: append_log(m.command_log, cmd) }
-        } else {
-            { ..next, command_log: append_log(next.command_log, cmd) }
-        }
-    }
+    cmd = canonical_cmd(raw_cmd)
+    next = apply_cmd(m, cmd)
+    { ..next, command_log: append_log(next.command_log, cmd) }
 }
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, raw_cmd| update(m, 1, raw_cmd)
 
+cmd_nudge_angle : Model, I64, Str -> Model
+cmd_nudge_angle = |m, delta, tag| {
+    ang = clamp_i64(m.angle + delta, min_angle, max_angle)
+    if ang == m.angle and delta > 0 {
+        { ..m, inspect: "", notice: "Angle already at max ${I64.to_str(max_angle)} deg." }
+    } else if ang == m.angle {
+        { ..m, inspect: "", notice: "Angle already at min ${I64.to_str(min_angle)} deg." }
+    } else {
+        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg${tag}." }
+    }
+}
+
+cmd_nudge_power : Model, I64, Str -> Model
+cmd_nudge_power = |m, delta, tag| {
+    pwr = clamp_i64(m.power + delta, min_power, max_power)
+    if pwr == m.power and delta > 0 {
+        { ..m, inspect: "", notice: "Power already at max ${I64.to_str(max_power)}%." }
+    } else if pwr == m.power {
+        { ..m, inspect: "", notice: "Power already at min ${I64.to_str(min_power)}%." }
+    } else {
+        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%${tag}." }
+    }
+}
+
 apply_cmd : Model, Str -> Model
 apply_cmd = |m, cmd| {
-    if cmd == "records" {
-        next_inspect = if m.inspect == "records" { "" } else { "records" }
-        { ..m, inspect: next_inspect }
-    } else if cmd == "help" or cmd == "h" or cmd == "?" {
-        next_inspect = if m.inspect == "help" { "" } else { "help" }
-        { ..m, inspect: next_inspect, notice: "Showing help. Type 'help' to return." }
-    } else if cmd == "legend" or cmd == "l" {
-        next_inspect = if m.inspect == "legend" { "" } else { "legend" }
-        { ..m, inspect: next_inspect, notice: "Showing legend. Type 'legend' to return." }
-    } else if cmd == "overlay" or cmd == "replays" or cmd == "replay" {
-        next_inspect = if m.inspect == "overlay" { "" } else { "overlay" }
-        { ..m, inspect: next_inspect, notice: "Showing multi-replay overlay. Type 'overlay' to return." }
-    } else if cmd == "preview" or cmd == "p" {
+    if cmd == "noop" {
+        { ..m, inspect: "", notice: "No command given. Try 'fire', 'hint', or 'help'." }
+    } else if cmd == "records" {
+        if m.inspect == "records" {
+            { ..m, inspect: "", notice: "Records off. Back to playfield." }
+        } else {
+            { ..m, inspect: "records", notice: "Records JSON on. Type 'records' to return." }
+        }
+    } else if cmd == "help" {
+        if m.inspect == "help" {
+            { ..m, inspect: "", notice: "Help closed. Back to playfield." }
+        } else {
+            { ..m, inspect: "help", notice: "Showing help. Type 'help' to return." }
+        }
+    } else if cmd == "legend" {
+        if m.inspect == "legend" {
+            { ..m, inspect: "", notice: "Legend closed. Back to playfield." }
+        } else {
+            { ..m, inspect: "legend", notice: "Showing legend. Type 'legend' to return." }
+        }
+    } else if cmd == "overlay" {
+        if m.inspect == "overlay" {
+            { ..m, inspect: "", notice: "Overlay closed. Back to playfield." }
+        } else {
+            { ..m, inspect: "overlay", notice: "Showing multi-replay overlay. Type 'overlay' to return." }
+        }
+    } else if cmd == "preview" {
         sp = !m.show_preview
         msg = if sp { "Preview arc ON." } else { "Preview arc OFF." }
         { ..m, show_preview: sp, inspect: "", notice: msg }
-    } else if cmd == "up" or cmd == "u" or cmd == "w" or cmd == "^" {
-        ang = clamp_i64(m.angle + 5, min_angle, max_angle)
-        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg." }
-    } else if cmd == "down" or cmd == "s" or cmd == "v" {
-        ang = clamp_i64(m.angle - 5, min_angle, max_angle)
-        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg." }
-    } else if cmd == "right" or cmd == "+" or cmd == "d" or cmd == ">" {
-        pwr = clamp_i64(m.power + 5, min_power, max_power)
-        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%." }
-    } else if cmd == "left" or cmd == "-" or cmd == "a" or cmd == "<" {
-        pwr = clamp_i64(m.power - 5, min_power, max_power)
-        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%." }
-    } else if cmd == "fine-up" or cmd == "fine up" {
-        ang = clamp_i64(m.angle + 1, min_angle, max_angle)
-        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg (fine)." }
-    } else if cmd == "fine-down" or cmd == "fine down" {
-        ang = clamp_i64(m.angle - 1, min_angle, max_angle)
-        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg (fine)." }
-    } else if cmd == "fine-right" or cmd == "fine right" {
-        pwr = clamp_i64(m.power + 1, min_power, max_power)
-        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}% (fine)." }
-    } else if cmd == "fine-left" or cmd == "fine left" {
-        pwr = clamp_i64(m.power - 1, min_power, max_power)
-        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}% (fine)." }
-    } else if cmd == "fire" or cmd == "f" or cmd == "space" or cmd == "shoot" or cmd == "launch" {
+    } else if cmd == "up" {
+        cmd_nudge_angle(m, 5, "")
+    } else if cmd == "down" {
+        cmd_nudge_angle(m, -5, "")
+    } else if cmd == "right" {
+        cmd_nudge_power(m, 5, "")
+    } else if cmd == "left" {
+        cmd_nudge_power(m, -5, "")
+    } else if cmd == "fine-up" {
+        cmd_nudge_angle(m, 1, " (fine)")
+    } else if cmd == "fine-down" {
+        cmd_nudge_angle(m, -1, " (fine)")
+    } else if cmd == "fine-right" {
+        cmd_nudge_power(m, 1, " (fine)")
+    } else if cmd == "fine-left" {
+        cmd_nudge_power(m, -1, " (fine)")
+    } else if cmd == "fire" {
         cmd_fire(m)
     } else if cmd == "hint" {
         cmd_hint(m)
     } else if cmd == "goal" {
         { ..m, inspect: "", notice: goal_line(m) }
     } else if cmd == "score" {
-        { ..m, inspect: "", notice: "Score ${U64.to_str(m.score)} | stars ${U64.to_str(total_stars(m.stage_stars))}/18 | grade ${grade(m)} | cleared ${U64.to_str(m.stages_cleared)}/6." }
+        { ..m, inspect: "", notice: "Score ${U64.to_str(m.score)} | debt ${U64.to_str(m.hint_debt)} | stars ${U64.to_str(total_stars(m.stage_stars))}/18 | grade ${grade(m)} | cleared ${U64.to_str(m.stages_cleared)}/6." }
     } else if cmd == "stone" {
         cmd_select_ammo(m, StdStone)
     } else if cmd == "heavy" {
         cmd_select_ammo(m, Heavy)
     } else if cmd == "split" {
         cmd_select_ammo(m, Split)
-    } else if cmd == "next" or cmd == "n" {
+    } else if cmd == "next" {
         cmd_next_stage(m)
-    } else if cmd == "retry" or cmd == "restart" {
+    } else if cmd == "retry" {
         def = stage_def(m.stage)
-        retry_stage(m, "Retrying stage ${U64.to_str(def.num)}: ${def.name}. Score restored to stage entry (${U64.to_str(m.entry_score)}).")
+        retry_stage(m, "Retry stage ${U64.to_str(def.num)} ${def.name}: score to entry ${U64.to_str(m.entry_score)}.")
     } else if cmd == "reset" {
-        reset_campaign(m, m.seed, Bool.True)
+        reset_campaign(m, m.seed, Bool.True, m.phase != "won")
     } else if Str.starts_with(cmd, "angle ") {
         arg = Str.drop_prefix(cmd, "angle ")
-        cmd_set_angle(m, arg)
-    } else if Str.starts_with(cmd, "ang ") {
-        arg = Str.drop_prefix(cmd, "ang ")
         cmd_set_angle(m, arg)
     } else if Str.starts_with(cmd, "power ") {
         arg = Str.drop_prefix(cmd, "power ")
         cmd_set_power(m, arg)
-    } else if Str.starts_with(cmd, "pow ") {
-        arg = Str.drop_prefix(cmd, "pow ")
-        cmd_set_power(m, arg)
     } else if Str.starts_with(cmd, "ammo ") {
         arg = Str.trim(Str.drop_prefix(cmd, "ammo "))
-        cmd_ammo_name(m, arg)
-    } else if Str.starts_with(cmd, "shot ") {
-        arg = Str.trim(Str.drop_prefix(cmd, "shot "))
         cmd_ammo_name(m, arg)
     } else if Str.starts_with(cmd, "seed ") {
         arg = Str.trim(Str.drop_prefix(cmd, "seed "))
         match RocText.canonical_u64(arg) {
-            Ok(n) => reset_campaign(m, n, Bool.False)
-            Err(_) => { ..m, notice: "Usage: seed <non-negative integer>." }
+            Ok(n) =>
+                if n < 1000000 {
+                    reset_campaign(m, n, Bool.False, m.phase != "won")
+                } else {
+                    { ..m, inspect: "", notice: "Usage: seed <0..999999> (now ${U64.to_str(m.seed)})." }
+                }
+            Err(_) => { ..m, inspect: "", notice: "Usage: seed <0..999999> (now ${U64.to_str(m.seed)})." }
         }
-    } else if cmd == "angle" or cmd == "ang" {
-        { ..m, notice: "Usage: angle <5..85> (now ${I64.to_str(m.angle)} deg)." }
-    } else if cmd == "power" or cmd == "pow" {
-        { ..m, notice: "Usage: power <10..100> (now ${I64.to_str(m.power)}%)." }
-    } else if cmd == "ammo" or cmd == "shot" {
-        { ..m, notice: "Usage: ammo <stone|heavy|split> (now ${ammo_slug(m.ammo)})." }
+    } else if cmd == "angle" {
+        { ..m, inspect: "", notice: "Usage: angle <5..85> (now ${I64.to_str(m.angle)} deg)." }
+    } else if cmd == "power" {
+        { ..m, inspect: "", notice: "Usage: power <10..100> (now ${I64.to_str(m.power)}%)." }
+    } else if cmd == "ammo" {
+        { ..m, inspect: "", notice: "Usage: ammo <stone|heavy|split> (now ${ammo_slug(m.ammo)})." }
     } else if cmd == "seed" {
-        { ..m, notice: "Usage: seed <non-negative integer> (now ${U64.to_str(m.seed)})." }
+        { ..m, inspect: "", notice: "Usage: seed <0..999999> (now ${U64.to_str(m.seed)})." }
     } else {
         { ..m, inspect: "", notice: "Unknown cmd '${cmd}'. Try 'hint', 'fire', or 'help'." }
     }
 }
 
-# Lane UV: campaign restart keeps the player's setup (preview toggle, and on
-# a same-seed reset the current aim) instead of silently dropping it. The
+# Campaign restart keeps the player's setup (preview toggle, and on a
+# same-seed reset the current aim) instead of silently dropping it. The
 # command tape is kept too, so AS1 snapshot replay reproduces the restart
 # exactly (a bare init() here would lose the preserved setup on restore).
-reset_campaign : Model, U64, Bool -> Model
-reset_campaign = |m, seed, keep_aim| {
+# Hint knowledge survives a restart, so total hint cost carries over as
+# debt (paid from future shot earnings) unless the campaign was won;
+# otherwise hint -> reset/seed -> re-earn would refund every hint.
+reset_campaign : Model, U64, Bool, Bool -> Model
+reset_campaign = |m, seed, keep_aim, carry_debt| {
     fresh = init(seed)
+    debt = if carry_debt { m.campaign_hint_cost } else { 0 }
+    debt_note = if debt > 0 { " Hint debt ${U64.to_str(debt)} carries." } else { "" }
     {
         ..fresh,
         show_preview: m.show_preview,
         angle: if keep_aim { m.angle } else { fresh.angle },
         power: if keep_aim { m.power } else { fresh.power },
+        hint_debt: debt,
+        entry_hint_debt: debt,
+        campaign_hint_cost: debt,
         command_log: m.command_log,
-        notice: "Campaign restart, seed ${U64.to_str(fresh.seed)}: Stage 1 Glass Outpost. Goal: clear 1 target.",
+        notice: "Restart seed ${U64.to_str(fresh.seed)}: Stage 1, clear 1 target.${debt_note}",
     }
 }
 
@@ -1287,7 +1421,7 @@ goal_line = |m| {
             Failed => "Goal missed: ${U64.to_str(t_left)} target(s) left. Next/retry to run it back."
             Playing =>
                 if m.shots_left <= 1 {
-                    "DANGER: last shot, ${U64.to_str(t_left)} target(s) left! 'hint' lines one up (-50 pts)."
+                    "DANGER: last shot, ${U64.to_str(t_left)} target(s) left! 'hint' lines one up (50 pts/debt)."
                 } else if m.shots_left <= t_left {
                     "DANGER: ${U64.to_str(m.shots_left)} shots for ${U64.to_str(t_left)} targets - every shot must count."
                 } else {
@@ -1319,6 +1453,20 @@ hint_find = |m, ammo, ang, pwr| {
 
 hint_search : Model -> Try({ angle : I64, power : I64, ammo : Ammo }, [NoneFound])
 hint_search = |m| {
+    current_ok = match m.ammo {
+        Heavy => m.heavy_left > 0
+        Split => m.split_left > 0
+        StdStone => Bool.True
+    }
+    if !current_ok {
+        hint_search_split(m)
+    } else {
+        hint_search_current(m)
+    }
+}
+
+hint_search_current : Model -> Try({ angle : I64, power : I64, ammo : Ammo }, [NoneFound])
+hint_search_current = |m| {
     match hint_find(m, m.ammo, 15, 45) {
         Ok(sol) => Ok(sol)
         Err(_) =>
@@ -1347,27 +1495,42 @@ hint_search_split = |m| {
     }
 }
 
+# A hint always costs the full 50: paid from score now, any remainder
+# becomes debt collected from future shot earnings. Retry/reset/seed all
+# preserve the obligation (see retry_stage/reset_campaign), so a hint is
+# never free and never refundable. A no-solution hint lines nothing up
+# and is explicitly uncharged.
 cmd_hint : Model -> Model
 cmd_hint = |m| {
     match m.stage_state {
-        Cleared => { ..m, notice: "Stage cleared - no hint needed. Type 'next'." }
-        Failed => { ..m, notice: "Out of shots - type 'next' to retry, then 'hint'." }
+        Cleared => { ..m, inspect: "", notice: "Stage cleared - no hint needed. Type 'next'." }
+        Failed => { ..m, inspect: "", notice: "Out of shots - type 'next' to retry, then 'hint'." }
         Playing =>
             match hint_search(m) {
                 Ok(sol) => {
-                    cost = if m.score >= 50 { 50.U64 } else { m.score }
-                    cost_note = if cost > 0 { " (-${U64.to_str(cost)} pts)" } else { "" }
+                    pay = if m.score >= 50 { 50.U64 } else { m.score }
+                    owed = 50 - pay
+                    cost_note = if owed == 0 {
+                        " (-50 pts)"
+                    } else if pay > 0 {
+                        " (-${U64.to_str(pay)} pts, ${U64.to_str(owed)} debt)"
+                    } else {
+                        " (50 pts debt)"
+                    }
                     {
                         ..m,
                         angle: sol.angle,
                         power: sol.power,
                         ammo: sol.ammo,
-                        score: m.score - cost,
+                        score: m.score - pay,
+                        hint_debt: m.hint_debt + owed,
+                        stage_hint_cost: m.stage_hint_cost + 50,
+                        campaign_hint_cost: m.campaign_hint_cost + 50,
                         inspect: "",
                         notice: "Hint${cost_note}: ${ammo_slug(sol.ammo)} ${I64.to_str(sol.angle)}d ${I64.to_str(sol.power)}% lined up (wind ${fmt_wind_num(m.wind)}). Fire!",
                     }
                 }
-                Err(_) => { ..m, inspect: "", notice: "Hint: no direct target hit in the grid - break a support pillar, try heavy, mind wind ${fmt_wind_num(m.wind)}." }
+                Err(_) => { ..m, inspect: "", notice: "Hint (no charge): no direct target hit in the grid - break a support, try heavy, mind wind ${fmt_wind_num(m.wind)}." }
             }
     }
 }
@@ -1380,7 +1543,7 @@ cmd_set_angle = |m, arg| {
             clamped_note = if raw != ang { " (clamped 5..85)" } else { "" }
             { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg${clamped_note}." }
         }
-        Err(_) => { ..m, notice: "Usage: angle <5..85>." }
+        Err(_) => { ..m, inspect: "", notice: "Usage: angle <5..85>." }
     }
 }
 
@@ -1392,7 +1555,7 @@ cmd_set_power = |m, arg| {
             clamped_note = if raw != pwr { " (clamped 10..100)" } else { "" }
             { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%${clamped_note}." }
         }
-        Err(_) => { ..m, notice: "Usage: power <10..100>." }
+        Err(_) => { ..m, inspect: "", notice: "Usage: power <10..100>." }
     }
 }
 
@@ -1402,23 +1565,32 @@ cmd_ammo_name = |m, name| {
         "stone" => cmd_select_ammo(m, StdStone)
         "heavy" => cmd_select_ammo(m, Heavy)
         "split" => cmd_select_ammo(m, Split)
-        _ => { ..m, notice: "Usage: ammo <stone|heavy|split>." }
+        _ => { ..m, inspect: "", notice: "Usage: ammo <stone|heavy|split>." }
     }
 }
 
 cmd_select_ammo : Model, Ammo -> Model
 cmd_select_ammo = |m, ammo| {
+    match m.stage_state {
+        Cleared => { ..m, inspect: "", notice: "Stage cleared - ammo resets on 'next'. Type 'next' or 'retry'." }
+        Failed => { ..m, inspect: "", notice: "Out of shots - ammo resets on retry. Type 'next' to retry." }
+        Playing => cmd_select_ammo_playing(m, ammo)
+    }
+}
+
+cmd_select_ammo_playing : Model, Ammo -> Model
+cmd_select_ammo_playing = |m, ammo| {
     match ammo {
         StdStone => { ..m, ammo: StdStone, inspect: "", notice: "Selected stone shot (1 dmg, pierces glass)." }
         Heavy =>
             if m.heavy_left == 0 {
-                { ..m, notice: "No heavy shots left this stage!" }
+                { ..m, inspect: "", notice: "No heavy shots left this stage!" }
             } else {
                 { ..m, ammo: Heavy, inspect: "", notice: "Selected heavy shot (3 dmg + splash, ${U64.to_str(m.heavy_left)} left)." }
             }
         Split =>
             if m.split_left == 0 {
-                { ..m, notice: "No split shots left this stage!" }
+                { ..m, inspect: "", notice: "No split shots left this stage!" }
             } else {
                 { ..m, ammo: Split, inspect: "", notice: "Selected split shot (3 shards at apex, ${U64.to_str(m.split_left)} left)." }
             }
@@ -1432,7 +1604,7 @@ cmd_next_stage = |m| {
             if m.stage >= total_stages {
                 # Finish no longer dead-ends: Next starts a fresh campaign
                 # on the next seed (new wind), keeping the preview setup.
-                fresh = reset_campaign(m, m.seed + 1, Bool.False)
+                fresh = reset_campaign(m, m.seed + 1, Bool.False, Bool.False)
                 { ..fresh, notice: "Grade ${grade(m)} campaign done (${U64.to_str(total_stars(m.stage_stars))}/18 stars, ${U64.to_str(m.score)} pts). New campaign seed ${U64.to_str(fresh.seed)}!" }
             } else {
                 next_num = m.stage + 1
@@ -1443,20 +1615,24 @@ cmd_next_stage = |m| {
         # (same entry-snapshot restore as retry, ghosts retained).
         Failed => {
             def = stage_def(m.stage)
-            retry_stage(m, "Next: retrying stage ${U64.to_str(def.num)}: ${def.name}. Score restored to stage entry (${U64.to_str(m.entry_score)}).")
+            retry_stage(m, "Next: retry stage ${U64.to_str(def.num)} ${def.name}: score to entry ${U64.to_str(m.entry_score)}.")
         }
-        Playing => { ..m, notice: "Clear all targets first. ${goal_line(m)}" }
+        Playing => { ..m, inspect: "", notice: "Clear all targets first. ${goal_line(m)}" }
     }
 }
 
 cmd_fire : Model -> Model
 cmd_fire = |m| {
     match m.stage_state {
-        Cleared => { ..m, notice: "Stage cleared! Type 'next' for next stage or 'retry'." }
-        Failed => { ..m, notice: "Out of shots! Type 'next' to retry the stage or 'reset'." }
+        Cleared => { ..m, inspect: "", notice: "Stage cleared! Type 'next' for next stage or 'retry'." }
+        Failed => { ..m, inspect: "", notice: "Out of shots! Type 'next' to retry the stage or 'reset'." }
         Playing => {
             if m.shots_left == 0 {
-                { ..m, stage_state: Failed, phase: "failed", notice: "Out of shots! Type 'retry' to try again." }
+                { ..m, stage_state: Failed, phase: "failed", inspect: "", notice: "Out of shots! Type 'retry' to try again." }
+            } else if m.ammo == Heavy and m.heavy_left == 0 {
+                { ..m, inspect: "", notice: "No heavy shots left - select 'stone' or 'split' first." }
+            } else if m.ammo == Split and m.split_left == 0 {
+                { ..m, inspect: "", notice: "No split shots left - select 'stone' or 'heavy' first." }
             } else {
                 fired_ammo = match m.ammo {
                     Heavy => if m.heavy_left > 0 { Heavy } else { StdStone }
@@ -1522,10 +1698,15 @@ cmd_fire = |m| {
                 } else {
                     "in_progress"
                 }
+                gain = sim.points + clear_bonus
+                debt_pay = if m.hint_debt < gain { m.hint_debt } else { gain }
+                debt_left = m.hint_debt - debt_pay
+                debt_tag = if debt_pay > 0 { " Hint debt -${U64.to_str(debt_pay)} (${U64.to_str(debt_left)} left)." } else { "" }
+                ammo_tag = if fired_ammo != StdStone and next_selected_ammo == StdStone { " Stone next." } else { "" }
                 collapse_tag = if sim.collapses > 0 { " Collapse x${U64.to_str(sim.collapses)}!" } else { "" }
                 split_tag = if sim.split_fired { " Split x3!" } else { "" }
                 danger_tag = if !cleared_now and !out_of_shots and next_shots_left == 1 { " DANGER: last shot!" } else { "" }
-                msg = if cleared_now and m.stage >= total_stages {
+                base_msg = if cleared_now and m.stage >= total_stages {
                     "VICTORY! Citadel cleared (${U64.to_str(earned_stars)}*). Grade ${grade_for(total_stars(next_stage_stars))} - type 'next' for a new seed."
                 } else if cleared_now {
                     "STAGE ${U64.to_str(m.stage)} CLEARED! ${U64.to_str(earned_stars)}* +${U64.to_str(clear_bonus)}. Type 'next'."
@@ -1534,6 +1715,7 @@ cmd_fire = |m| {
                 } else {
                     "${ammo_slug(fired_ammo)} hit ${sim.cause}: broke ${U64.to_str(sim.blocks_broken)}.${split_tag}${collapse_tag} Tgt ${U64.to_str(left_targets)} left, ${U64.to_str(next_shots_left)} shot(s) left.${danger_tag}"
                 }
+                msg = "${base_msg}${ammo_tag}${debt_tag}"
                 {
                     ..m,
                     blocks: sim.blocks,
@@ -1545,7 +1727,8 @@ cmd_fire = |m| {
                     split_left: next_split,
                     blocks_broken: m.blocks_broken + sim.blocks_broken,
                     collapses: m.collapses + sim.collapses,
-                    score: m.score + sim.points + clear_bonus,
+                    score: m.score + gain - debt_pay,
+                    hint_debt: debt_left,
                     overlay: next_overlay,
                     attempt_seq: next_seq,
                     stages_cleared: next_cleared_count,
@@ -1681,12 +1864,33 @@ status_header = |m| {
         "=== ARC SLING === S${U64.to_str(m.stage)}/6 ${def.name} | Wind ${fmt_wind_arrow(m.wind)} ${fmt_wind_num(m.wind)} | Seed ${U64.to_str(m.seed)}",
         max_view_cols,
     )
+    debt_part = if m.hint_debt > 0 { " | Debt ${U64.to_str(m.hint_debt)}" } else { "" }
     line2 = clip_line(
-        "Scr ${U64.to_str(m.score)} | *${U64.to_str(stars)}/18 | Tgt ${U64.to_str(t_left)} | Shot ${U64.to_str(m.shots_left)}/${U64.to_str(def.budget)} | ${I64.to_str(m.angle)}d ${I64.to_str(m.power)}% ${ammo_slug(m.ammo)}(H${U64.to_str(m.heavy_left)} S${U64.to_str(m.split_left)})",
+        "Scr ${U64.to_str(m.score)} | *${U64.to_str(stars)}/18 | Tgt ${U64.to_str(t_left)} | Shot ${U64.to_str(m.shots_left)}/${U64.to_str(def.budget)} | ${I64.to_str(m.angle)}d ${I64.to_str(m.power)}% ${ammo_slug(m.ammo)}(H${U64.to_str(m.heavy_left)} S${U64.to_str(m.split_left)})${debt_part}",
         max_view_cols,
     )
     [line1, line2]
 }
+
+# Declared button rows for the default-controls deck: labels are exact
+# commands, and the primary row is state-aware (no dead buttons: no
+# [next] while playing, no aim/fire/hint once cleared or failed, and no
+# [heavy]/[split] once that ammo is spent).
+buttons_primary : Model -> Str
+buttons_primary = |m| {
+    match m.stage_state {
+        Playing => {
+            heavy_btn = if m.heavy_left > 0 { " [heavy]" } else { "" }
+            split_btn = if m.split_left > 0 { " [split]" } else { "" }
+            "Buttons: [^] [v] [<] [>] [fire] [stone]${heavy_btn}${split_btn} [hint] [retry] [reset]"
+        }
+        Cleared => "Buttons: [next] [retry] [reset]"
+        Failed => "Buttons: [next] [retry] [reset]"
+    }
+}
+
+buttons_utility : Str
+buttons_utility = "Buttons: [preview] [goal] [score] [help] [legend] [overlay]"
 
 view_main : Model -> Str
 view_main = |m| {
@@ -1704,8 +1908,7 @@ view_main = |m| {
     axis = "   0         10        20        30        40        50        60"
     notice_line = clip_line("> ${m.notice}", max_view_cols)
     goal = clip_line(goal_line(m), max_view_cols)
-    buttons = "[^] [v] [<] [>] [FIRE] [Stone] [Heavy] [Split] [Hint] [Next] [Retry] [Reset]"
-    all_lines = List.concat(List.concat(header, rows), [ground, axis, goal, notice_line, clip_line(buttons, max_view_cols)])
+    all_lines = List.concat(List.concat(header, rows), [ground, axis, goal, notice_line, buttons_primary(m), buttons_utility])
     Str.join_with(all_lines, "\n")
 }
 
@@ -1719,16 +1922,17 @@ view_help = |m| {
         "  preview | p                 Toggle trajectory preview dots (.)",
         "  stone | heavy | split       Choose shot type (or: ammo <type>)",
         "  fire | shoot | launch       Launch projectile through seeded wind",
-        "  hint                        Line up a target shot (-50 pts)",
+        "  hint                        Line up a target shot (50 pts/debt;",
         "  next | n                    Next stage; after a loss, retry it;",
         "                              after victory, a new-seed campaign",
         "  retry | reset               Retry stage / restart (keeps setup)",
         "  goal | score                Goal + DANGER line / score + grade",
-        "  seed <n>                    Start deterministic run with seed n",
+        "                              debt survives retry/reset/seed)",
+        "  seed <0..999999>            Start deterministic run with seed n",
         "  overlay | replays           Inspect multi-replay ghost arcs",
         "  legend | records | help     Symbols, JSON export, or this help",
     ]
-    Str.join_with(List.map(List.concat(header, body), |l| clip_line(l, max_view_cols)), "\n")
+    Str.join_with(List.map(List.concat(List.concat(header, body), [buttons_primary(m), buttons_utility]), |l| clip_line(l, max_view_cols)), "\n")
 }
 
 view_legend : Model -> Str
@@ -1745,7 +1949,7 @@ view_legend = |m| {
         "  split: fans into 3 shards at apex",
         "Type 'legend' to return to playfield.",
     ]
-    Str.join_with(List.map(List.concat(header, body), |l| clip_line(l, max_view_cols)), "\n")
+    Str.join_with(List.map(List.concat(List.concat(header, body), [buttons_primary(m), buttons_utility]), |l| clip_line(l, max_view_cols)), "\n")
 }
 
 view_overlay : Model -> Str
@@ -1772,7 +1976,7 @@ view_overlay = |m| {
     }
     lines = List.concat(
         List.concat(header, ["--- MULTI-REPLAY OVERLAY (id-replay-overlay) ---", summary, dur_line]),
-        List.append(att_lines, "Type 'overlay' to return to playfield."),
+        List.concat(att_lines, ["Type 'overlay' to return to playfield.", buttons_primary(m), buttons_utility]),
     )
     Str.join_with(List.map(lines, |l| clip_line(l, max_view_cols)), "\n")
 }
@@ -1830,6 +2034,8 @@ records = |m| {
         "\"grade\":${JsonText.quote(grade(m))}",
         "\"stage_stars\":[${stars_json}]",
         "\"score\":${U64.to_str(m.score)}",
+        "\"hint_debt\":${U64.to_str(m.hint_debt)}",
+        "\"campaign_hint_cost\":${U64.to_str(m.campaign_hint_cost)}",
         "\"shots_fired\":${U64.to_str(m.total_shots_fired)}",
         "\"shots_left\":${U64.to_str(m.shots_left)}",
         "\"targets_left\":${U64.to_str(t_left)}",
@@ -1852,8 +2058,66 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| CommandLog.write("AS1", m.seed, m.command_log)
 
+# Restore validates the AS1 header, canonical seed (< 1000000) and count
+# (<= max_command_log, matching the tape), then replays the tape. New
+# tapes hold only canonical commands; legacy tapes may hold alias forms
+# (w, shoot, fine up, ang 45, ...) whose action is unchanged, so the
+# original tape is preserved verbatim and snapshot(restored) is
+# byte-identical to the input. Anything a real tape could never contain
+# (uppercase, [brackets], tabs/control/non-ASCII, empty or over-long
+# entries, count/seed forgery) falls back cleanly to init(0).
 restore : Str -> Model
-restore = |raw| CommandLog.restore(raw, "AS1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+restore = |raw| {
+    parts = Str.split_on(raw, ":")
+    if List.len(Str.to_utf8(raw)) > 16000 {
+        init(0)
+    } else if List.len(parts) == 4 {
+        restore_parts(raw, parts)
+    } else if List.len(parts) == 3 {
+        restore_parts(raw, List.append(parts, ""))
+    } else {
+        init(0)
+    }
+}
+
+restore_parts : Str, List(Str) -> Model
+restore_parts = |raw, parts| {
+    tag = list_get_or(parts, 0)
+    seed_str = list_get_or(parts, 1)
+    count_str = list_get_or(parts, 2)
+    tape = list_get_or(parts, 3)
+    match RocText.canonical_u64(seed_str) {
+        Err(_) => init(0)
+        Ok(seed) =>
+            match RocText.canonical_u64(count_str) {
+                Err(_) => init(0)
+                Ok(count) => {
+                    entries = if count == 0 { [] } else { Str.split_on(tape, ";") }
+                    valid = tag == "AS1" and
+                        U64.to_str(seed) == seed_str and seed < 1000000 and
+                        U64.to_str(count) == count_str and count <= max_command_log and
+                        (count != 0 or tape == "") and
+                        List.len(entries) == count and
+                        List.all(entries, tape_entry_ok)
+                    if valid {
+                        replayed = play(init(seed), entries)
+                        restored = { ..replayed, command_log: entries }
+                        if snapshot(restored) == raw { restored } else { init(0) }
+                    } else {
+                        init(0)
+                    }
+                }
+            }
+    }
+}
+
+tape_entry_ok : Str -> Bool
+tape_entry_ok = |entry| {
+    bytes = Str.to_utf8(entry)
+    List.len(bytes) >= 1 and List.len(bytes) <= 64 and
+        !Str.starts_with(entry, " ") and !Str.ends_with(entry, " ") and
+        List.all(bytes, |b| (b >= 33 and b <= 126 and !(b >= 65 and b <= 90) and b != 91 and b != 93) or b == 32)
+}
 
 play : Model, List(Str) -> Model
 play = |start, cmds| List.fold(cmds, start, |acc, c| update(acc, 1, c))
@@ -1874,6 +2138,8 @@ same_model = |a, b| {
         a.heavy_left == b.heavy_left and
         a.split_left == b.split_left and
         a.score == b.score and
+        a.hint_debt == b.hint_debt and
+        a.campaign_hint_cost == b.campaign_hint_cost and
         a.blocks_broken == b.blocks_broken and
         a.collapses == b.collapses and
         a.phase == b.phase
@@ -1906,7 +2172,7 @@ view_is_clean = |text| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (36 tests)
+# Unit & Property Expect Tests (51 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state defaults & invariants.
@@ -2212,8 +2478,10 @@ expect {
         }
     }
     final = drive(init(0), 40)
+    after = update(final, 1, "next")
     final.stage == 6 and final.stages_cleared == 6 and final.phase == "won" and
-        total_stars(final.stage_stars) >= 6
+        total_stars(final.stage_stars) >= 6 and grade(final) != "F" and
+        after.seed == 1 and after.stage == 1 and after.stage_state == Playing and after.score == 0
 }
 
 # 29. Firing short shots until budget hits 0 triggers Failed state and refuses extra fire.
@@ -2344,14 +2612,15 @@ expect {
     update(s0, 1, "w").angle == update(s0, 1, "up").angle and
         update(s0, 1, "d").power == update(s0, 1, "right").power and
         update(s0, 1, "fine-up").angle == s0.angle + 1 and
-        Str.contains(view(s0), "[FIRE]")
+        Str.contains(view(s0), "Buttons:") and Str.contains(view(s0), "[fire]")
 }
 
 # Lane UV: hint lines up a real target shot, costs points, replays on tape.
 expect {
     hinted = update(init(0), 1, "hint")
     fired = update(hinted, 1, "fire")
-    Str.contains(hinted.notice, "Hint") and hinted.score == 0 and
+    Str.contains(hinted.notice, "Hint") and hinted.score == 0 and hinted.hint_debt == 50 and
+        Str.contains(records(hinted), "\"hint_debt\":50") and
         targets_remaining(fired.blocks) < targets_remaining(init(0).blocks) and
         same_model(restore(snapshot(hinted)), hinted) and
         update({ ..init(0), score: 120 }, 1, "hint").score == 70
@@ -2378,8 +2647,8 @@ expect {
     danger = view({ ..init(0), shots_left: 1 })
     Str.contains(v, "Goal: clear 1 target(s) in 4 shots") and
         Str.contains(danger, "DANGER: last shot") and
-        Str.contains(v, "[Hint]") and Str.contains(v, "[Retry]") and
-        Str.contains(v, "[Reset]") and Str.contains(v, "[FIRE]") and
+        Str.contains(v, "[hint]") and Str.contains(v, "[retry]") and
+        Str.contains(v, "[reset]") and Str.contains(v, "[fire]") and
         view_is_clean(v) and view_is_clean(danger)
 }
 
@@ -2406,4 +2675,136 @@ expect {
         reset.score == 0 and same_model(restore(snapshot(reset)), reset) and
         !reseeded.show_preview and reseeded.seed == 7 and reseeded.angle == 45 and
         same_model(restore(snapshot(reseeded)), reseeded)
+}
+
+# Lane XE: declared Buttons rows are state-aware with exact-command labels
+# and no dead buttons (no next while playing, no fire/hint when done,
+# no spent-ammo buttons); bracketed labels drive the same commands.
+expect {
+    s0 = init(0)
+    v = view(s0)
+    cleared = { ..s0, stage_state: Cleared }
+    failed = { ..s0, stage_state: Failed }
+    no_heavy = { ..s0, heavy_left: 0 }
+    Str.contains(v, "Buttons: [^] [v] [<] [>] [fire] [stone] [heavy] [split] [hint] [retry] [reset]") and
+        Str.contains(v, "Buttons: [preview] [goal] [score] [help] [legend] [overlay]") and
+        !Str.contains(v, "[next]") and
+        Str.contains(view(cleared), "Buttons: [next] [retry] [reset]") and
+        !Str.contains(view(cleared), "[fire]") and
+        Str.contains(view(failed), "Buttons: [next] [retry] [reset]") and
+        !Str.contains(view(failed), "[hint]") and
+        !Str.contains(view(no_heavy), "[heavy]") and
+        update(s0, 1, "[^]").angle == 50 and
+        update(s0, 1, "[FIRE]").shots_left == 3 and
+        update(cleared, 1, "[next]").stage == 2 and
+        view_is_clean(v) and view_is_clean(view(cleared)) and view_is_clean(view(failed))
+}
+
+# Lane XE: aliases/brackets/case canonicalise before the tape, so alias
+# play snapshots byte-identically to canonical play; legacy alias tapes
+# still restore byte-identically, forged bracket/uppercase tapes do not.
+expect {
+    aliased = play(init(0), ["W", "[Shoot]", "fine up", "ang 50", "pow 70", "ammo stone"])
+    canonical = play(init(0), ["up", "fire", "fine-up", "angle 50", "power 70", "stone"])
+    legacy = restore("AS1:0:2:w;shoot")
+    snapshot(aliased) == "AS1:0:6:up;fire;fine-up;angle 50;power 70;stone" and
+        same_model(aliased, canonical) and
+        legacy.angle == 50 and legacy.shots_left == 3 and
+        snapshot(legacy) == "AS1:0:2:w;shoot" and
+        same_model(restore("AS1:0:1:[fire]"), init(0)) and
+        same_model(restore("AS1:0:1:FIRE"), init(0)) and
+        same_model(restore("AS1:0:01:fire"), init(0)) and
+        same_model(restore("AS1:0:2:fire"), init(0)) and
+        same_model(restore("AS1:0:1:"), init(0))
+}
+
+# Lane XE: extra words and delimiters are never ignored, empty input is
+# loud and replays, and out-of-range seeds are rejected, not wrapped.
+expect {
+    s0 = play(init(0), ["angle 60", "power 70"])
+    reset_junk = update(s0, 1, "reset junk")
+    fire_junk = update(s0, 1, "fire junk")
+    hint_junk = update(s0, 1, "hint junk")
+    empty = update(s0, 1, "   ")
+    semi = update(s0, 1, "reset;")
+    Str.contains(reset_junk.notice, "Unknown cmd") and reset_junk.angle == 60 and reset_junk.stage == 1 and
+        fire_junk.shots_left == 4 and Str.contains(fire_junk.notice, "Unknown cmd") and
+        hint_junk.hint_debt == 0 and hint_junk.angle == 60 and
+        Str.contains(empty.notice, "No command given") and same_model(restore(snapshot(empty)), empty) and
+        semi.angle == 60 and Str.contains(semi.notice, "Unknown cmd") and
+        update(s0, 1, "seed 1000000").seed == 0 and
+        Str.contains(update(s0, 1, "seed 1000000").notice, "Usage: seed") and
+        Str.contains(update(s0, 1, "angle 45 junk").notice, "Usage: angle") and
+        Str.contains(update(s0, 1, "help junk").notice, "Unknown cmd")
+}
+
+# Lane XE: hint at 0 pts is debt, and retry/reset/seed cannot refund it;
+# the same shot fired manually nets exactly 50 more than via any loop.
+expect {
+    hinted = update(init(0), 1, "hint")
+    aim = ["angle ${I64.to_str(hinted.angle)}", "power ${I64.to_str(hinted.power)}", ammo_slug(hinted.ammo)]
+    manual = play(init(0), List.append(aim, "fire"))
+    via_retry = play(hinted, ["retry", "fire"])
+    via_reset = play(hinted, ["reset", "fire"])
+    via_seed = play(hinted, List.concat(["seed 0"], List.append(aim, "fire")))
+    hinted.hint_debt == 50 and manual.stage_state == Cleared and
+        manual.score == via_retry.score + 50 and via_retry.hint_debt == 0 and
+        manual.score == via_reset.score + 50 and via_reset.hint_debt == 0 and
+        manual.score == via_seed.score + 50 and via_seed.hint_debt == 0
+}
+
+# Lane XE: a hint paid from banked score stays paid across retry (the
+# entry-snapshot restore does not refund it), and aim is preserved.
+expect {
+    rich = { ..init(0), score: 120, entry_score: 120 }
+    hinted = update(rich, 1, "hint")
+    retried = update(hinted, 1, "retry")
+    hinted.score == 70 and hinted.hint_debt == 0 and
+        retried.score == 70 and retried.hint_debt == 0 and
+        retried.angle == hinted.angle and retried.stage_state == Playing
+}
+
+# Lane XE: every rejected/silent path answers visibly - toggle-off
+# notices tell the truth, commands from inspect views return to the
+# playfield, aim bounds and cleared-stage ammo selection are explained.
+expect {
+    s0 = init(0)
+    help_on = update(s0, 1, "help")
+    help_off = update(help_on, 1, "help")
+    fired_from_help = update(help_on, 1, "fire")
+    maxed = play(s0, List.repeat("up", 20))
+    at_max = update(maxed, 1, "up")
+    cleared = { ..s0, stage_state: Cleared }
+    ammo_cleared = update(cleared, 1, "heavy")
+    Str.contains(help_on.notice, "Showing help") and
+        Str.contains(help_off.notice, "Help closed") and help_off.inspect == "" and
+        fired_from_help.inspect == "" and fired_from_help.shots_left == 3 and
+        Str.contains(at_max.notice, "already at max") and at_max.angle == 85 and
+        ammo_cleared.ammo == StdStone and Str.contains(ammo_cleared.notice, "Stage cleared") and
+        Str.contains(view(help_on), "Buttons:")
+}
+
+# Lane XE: lose to completion twice (fail, next-retry, fail again with
+# grade F), then recover through retry + paid hint to a stage clear.
+expect {
+    misses = ["angle 85", "power 10", "fire", "fire", "fire", "fire"]
+    failed = play(init(0), misses)
+    failed2 = play(update(failed, 1, "next"), misses)
+    recovered = play(update(failed2, 1, "retry"), ["hint", "fire"])
+    failed.stage_state == Failed and failed.phase == "failed" and
+        failed2.stage_state == Failed and grade(failed2) == "F" and
+        Str.contains(goal_line(failed2), "Goal missed") and
+        recovered.stage_state == Cleared and recovered.stages_cleared == 1 and
+        recovered.hint_debt == 0 and recovered.score > 0
+}
+
+# Lane XE: grade boundaries and debt visibility in score/header/records.
+expect {
+    indebted = update(init(0), 1, "hint")
+    grade_for(18) == "S" and grade_for(13) == "A" and grade_for(10) == "B" and
+        grade_for(7) == "C" and grade_for(6) == "D" and grade_for(5) == "F" and
+        Str.contains(update(indebted, 1, "score").notice, "debt 50") and
+        Str.contains(view(indebted), "Debt 50") and
+        Str.contains(records(indebted), "\"campaign_hint_cost\":50") and
+        view_is_clean(view(indebted))
 }

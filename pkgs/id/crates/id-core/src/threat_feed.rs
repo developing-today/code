@@ -1162,7 +1162,7 @@ fn parse_hex32(text: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut out = [0_u8; 32];
-    for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+    for (slot, pair) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
         let high = hex_digit(*pair.first()?)?;
         let low = hex_digit(*pair.get(1)?)?;
         *slot = (high << 4) | low;

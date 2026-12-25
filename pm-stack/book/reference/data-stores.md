@@ -4,25 +4,25 @@
 
 A read-only `turso db list` returned **46 databases**. This inventory counts names. A database can remain available for rollback after application traffic moves to D1.
 
-| Group | Databases | Coverage |
-| --- | ---: | --- |
-| Atlas | 33 | The table below maps each database to the Atlas book. |
-| Fleet | 4 | `fleet-platform` and `fleet-mirror` are described here. The table below points to the Fleet chapters for `fleet-queue` and `fleet-dispatch-jobs`. |
-| Other application stores | 3 | `muse-meta`, `bedside-and-away` and `great-star-lord` are described here. |
-| Recovery copies | 6 | The following table identifies the source of each copy. |
+| Group                    | Databases | Coverage                                                                                                                                          |
+| ------------------------ | --------: | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Atlas                    |        33 | The table below maps each database to the Atlas book.                                                                                             |
+| Fleet                    |         4 | `fleet-platform` and `fleet-mirror` are described here. The table below points to the Fleet chapters for `fleet-queue` and `fleet-dispatch-jobs`. |
+| Other application stores |         3 | `muse-meta`, `bedside-and-away` and `great-star-lord` are described here.                                                                         |
+| Recovery copies          |         6 | The following table identifies the source of each copy.                                                                                           |
 
 The 2026-11-23 census listed 50 databases. Ten names from that list are absent in December, and six backup names have appeared. The [migration record](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/doc/2026-12-23_cloudflare-14866/migration.md) confirms that `notes-submissions` and `voice-line-ledger` moved to D1. The eight frozen staging and recovery databases listed later are also absent. The name comparison alone cannot establish the disposition of their contents.
 
 ## Recovery copies
 
-| Turso database | Source |
-| --- | --- |
-| `d1-backup-fleet-queue-backup` | Weekly export of the D1 queue backup, separate from the live queue. |
-| `laptop-backup-fleet-metadata` | Fleet metadata. |
-| `laptop-backup-pm-projector` | PM projector state. |
-| `laptop-backup-ready-for-agent` | Ready for Agent state. |
-| `laptop-backup-t3code-statev2` | T3Code application state. |
-| `laptop-backup-user-prompts` | Prompt history. |
+| Turso database                  | Source                                                              |
+| ------------------------------- | ------------------------------------------------------------------- |
+| `d1-backup-fleet-queue-backup`  | Weekly export of the D1 queue backup, separate from the live queue. |
+| `laptop-backup-fleet-metadata`  | Fleet metadata.                                                     |
+| `laptop-backup-pm-projector`    | PM projector state.                                                 |
+| `laptop-backup-ready-for-agent` | Ready for Agent state.                                              |
+| `laptop-backup-t3code-statev2`  | T3Code application state.                                           |
+| `laptop-backup-user-prompts`    | Prompt history.                                                     |
 
 See the [queue backup runbook](https://github.com/developing-today/code/blob/main/infra/fleet-queue-backup/README.md) and [laptop backup schedules](https://github.com/developing-today/code/blob/main/infra/laptop-db-backup/README.md) for how these copies are made. Check the last successful export and restore evidence before relying on a copy.
 

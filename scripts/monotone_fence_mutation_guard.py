@@ -7,7 +7,9 @@ stale claimant cannot mutate after takeover. Takeover increments the
 fence, an expired lease cannot mutate, and a refused mutation is named,
 not silently dropped.
 """
+
 import sys
+
 
 def validate(rec):
     f = []
@@ -29,12 +31,21 @@ def validate(rec):
         f.append("mutation not recorded with its fence generation")
     return f
 
-GOOD = {"fence": 9, "previous_fence": 8, "fence_reused": False,
-        "mutation_conditional_on_fence": True,
-        "presented_fence": 9, "mutated": True,
-        "takeover": True, "takeover_incremented_fence": True,
-        "lease_expired": False, "refused": False, "refusal_named": True,
-        "mutation_recorded_with_fence": True}
+
+GOOD = {
+    "fence": 9,
+    "previous_fence": 8,
+    "fence_reused": False,
+    "mutation_conditional_on_fence": True,
+    "presented_fence": 9,
+    "mutated": True,
+    "takeover": True,
+    "takeover_incremented_fence": True,
+    "lease_expired": False,
+    "refused": False,
+    "refusal_named": True,
+    "mutation_recorded_with_fence": True,
+}
 
 if __name__ == "__main__":
     assert validate(GOOD) == [], validate(GOOD)

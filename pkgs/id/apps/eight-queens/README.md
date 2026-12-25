@@ -4,11 +4,12 @@ Place 8 queens on an 8×8 board so that no queen attacks another — no two shar
 
 ## Play
 
-- Send two digits `rc` (row and column, each 0–7) to place a queen on that square; send the same square again to remove it.
-- The board shows the queens, how many are placed, and how many attacking pairs (conflicts) remain.
-- `undo` removes the last queen placed; `reset` clears the board.
-- When all 8 queens stand with zero conflicts, the solution is recorded. The save keeps every distinct solution you have found, so the counter tracks how many of the 92 you have found across sessions.
+- Move the `[ ]` cursor (starting at square `27`) with `w`/`a`/`s`/`d` or `up`/`left`/`down`/`right`, and toggle a queen at the cursor with `x`/`space`/`enter`/`flip`. You can also send two digits `rc` (row and column, each `0`–`7`) to toggle that square directly.
+- Send `h`/`hint` to jump the cursor to the first unattacked empty square (increments the hint counter).
+- The board renders queens as `Q`, attacked empty squares as `x`, and safe empty squares as `.`, along with placed queen count, attacking pairs (conflicts), moves, and hints.
+- `undo` removes the last queen placed (and increments `moves`); `reset` clears the board (`queens`, `moves`, `hints`, cursor back to `27`) while preserving all `found` solutions.
+- Solving scores `1000 - (moves * 10 + hints * 50)` points with a floor of `100` (`0` while unsolved) and records each distinct solution across sessions (`found`/92).
 
 ## Portability
 
-This pure solo puzzle (`purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, 10 inline `expect` tests in `game/Game.roc`) has no timer or network seats and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at web route `/eight-queens` with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/eight-queens-web.wasm"`. The save stores the placed queens in move order plus the found-solution keys (each key is the queen's column for rows 0–7). Loading replays the placements and checks the exact encoding; bad data restarts with an empty board.
+Declared in `app.toml` (`id = "eight-queens"`, `name = "Eight Queens"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/eight-queens"`), this pure solo puzzle (`purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, 17 inline `expect` tests in `game/Game.roc`) has no timer or network seats and targets all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/eight-queens-web.wasm"`. `game/Game.roc` exports `Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and `Game.stdio_program` (`init`, `update`, `view`); `records` emits JSON with `queens`, `conflicts`, `found`, `moves`, `hints`, `score`, and `app_result` (`result_kind = "completion"`, `outcome = "solved"` or `"in_progress"`). `snapshot` encodes `Q1<placed>:<found>` (two-digit decimal square indices `00`–`63` in move order plus `.`-prefixed 8-digit found-solution keys); `restore` replays the placements (setting `moves` to the restored queen count), verifies exact round-trip equality (`snapshot(rebuilt) == text`), and falls back to `init(0)` on malformed input.

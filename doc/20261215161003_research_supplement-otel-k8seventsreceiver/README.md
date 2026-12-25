@@ -34,4 +34,4 @@ Key optional configuration settings:
 ## 4. Spec-Gen and Verification Implications
 
 - Telemetry pipeline specs using `k8s_events` should explicitly distinguish durable `resourceVersion` checkpointing (`storage` + `ReadWriteMany`) from ephemeral in-memory `dedup_interval` throttling so downstream consumers remain idempotent across leader failovers.
-- **Primary Reference**: OpenTelemetry Collector Contrib, *Kubernetes Events Receiver README* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/k8seventsreceiver/README.md`).
+- **Primary Reference**: OpenTelemetry Collector Contrib, _Kubernetes Events Receiver README_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/k8seventsreceiver/README.md`).

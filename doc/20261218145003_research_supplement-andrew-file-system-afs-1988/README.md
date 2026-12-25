@@ -36,4 +36,4 @@ The Andrew File System (AFS-2 / Vice-2), built at Carnegie Mellon University to 
   2. Verify `write()` on Client A is invisible to Client B until Client A executes `close()`, at which point Vice issues `BreakCallback` to Client B.
   3. Verify Client B's subsequent `open()` after `BreakCallback` fetches the new version from Vice, whereas an already-open descriptor on Client B continues reading its prior snapshot.
   4. Verify Vice restart invalidates all prior client callbacks and forces revalidation on next `open()`.
-- **Primary Source**: J. H. Howard, M. L. Kazar, S. G. Menees, D. A. Nichols, M. Satyanarayanan, R. N. Sidebotham, and M. J. West, *Scale and Performance in a Distributed File System*, ACM Transactions on Computer Systems (TOCS), Vol. 6, No. 1, pp. 51-81, February 1988 -- https://dl.acm.org/doi/10.1145/35037.35059
+- **Primary Source**: J. H. Howard, M. L. Kazar, S. G. Menees, D. A. Nichols, M. Satyanarayanan, R. N. Sidebotham, and M. J. West, _Scale and Performance in a Distributed File System_, ACM Transactions on Computer Systems (TOCS), Vol. 6, No. 1, pp. 51-81, February 1988 -- https://dl.acm.org/doi/10.1145/35037.35059

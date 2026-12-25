@@ -28,7 +28,14 @@ import lib.RocList
 ## 4. Reloads count down.
 ##
 ## You win by destroying all three enemies (100 points each) and lose when
-## your hits run out.
+## your hits run out. The view always states that goal, warns DANGER when
+## an enemy can see you (or one hit is left), and points at the nearest
+## enemy. Its last line is a declared button row of bracketed commands
+## ([w] [x] [next] ...) that send exactly those tokens, the same tokens
+## the text box accepts. Rejected input, a blocked drive and firing while
+## reloading set a notice instead of failing silently. After a win, next
+## deals a harder round; after a loss, rematch re-deals the same round
+## with the hits and score you started it with, in a fresh arena.
 
 Tank : { id : U64, x : I64, y : I64, h : U64, hp : U64, reload : U64, attack : Bool }
 
@@ -50,6 +57,13 @@ Model : {
     round : U64,
     paused : Bool,
     show_help : Bool,
+    ## Last feedback line (blocked, reloading, hit, rejected input, ...).
+    ## Notices set by a tick are reproduced by snapshot replay; a notice
+    ## for rejected input is transient and is not saved.
+    notice : Str,
+    ## Hits and score at the start of this round, for rematch.
+    round_hp : U64,
+    round_score : U64,
 }
 
 Game := {}.{
@@ -163,7 +177,7 @@ init : U64 -> Model
 init = |seed| {
     tanks = List.map_with_index(spawns, |s, i| { id: i, x: s.x, y: s.y, h: s.h, hp: if i == 0 { 3 } else { 1 }, reload: if i == 0 { 0 } else { 2 + 4 * i }, attack: Bool.False })
     player = List.first(tanks) ?? { id: 0, x: 2000, y: 3600, h: 24, hp: 3, reload: 0, attack: Bool.False }
-    { seed: seed, tick: 0, blocks: blocks_for(seed), player: player, enemies: List.drop_first(tanks, 1), shells: [], next_shell: 0, score: 0, phase: "play", log: [], round: 1, paused: Bool.False, show_help: Bool.False }
+    { seed: seed, tick: 0, blocks: blocks_for(seed), player: player, enemies: List.drop_first(tanks, 1), shells: [], next_shell: 0, score: 0, phase: "play", log: [], round: 1, paused: Bool.False, show_help: Bool.False, notice: "", round_hp: 3, round_score: 0 }
 }
 
 ## ---- geometry ------------------------------------------------------------------
@@ -232,12 +246,14 @@ fire = |m, t| {
     { ..m, shells: List.append(m.shells, shell), next_shell: m.next_shell + 1 }
 }
 
-## Deal the next round: fresh blocks, repaired player (max five hits),
-## tougher tanks (an extra hit per round past the first, capped at
-## three), a fourth tank from round 3, and faster enemy reloads.
-next_round : Model -> Model
-next_round = |m0| {
-    round = m0.round + 1
+## Deal a round: fresh blocks from `block_seed`, the player at
+## `player_hp` hits and `score` points (remembered as the round's start
+## for rematch), tougher tanks (an extra hit per round past the first,
+## capped at three), a fourth tank from round 3, and faster enemy
+## reloads (in enemy_turn). Logged as continue_round either way, so a
+## snapshot replays a win's next and a loss's rematch alike.
+deal : Model, U64, U64, U64, U64 -> Model
+deal = |m0, round, player_hp, score, block_seed| {
     hp = if round >= 3 { 3 } else { round }
     spots = if round >= 3 {
         List.append(spawns, { x: 600, y: 3400, h: 8 })
@@ -249,7 +265,7 @@ next_round = |m0| {
         x: sp.x,
         y: sp.y,
         h: sp.h,
-        hp: if i == 0 { if m0.player.hp < 5 { m0.player.hp + 1 } else { m0.player.hp } } else { hp },
+        hp: if i == 0 { player_hp } else { hp },
         reload: if i == 0 { 0 } else { 2 + 4 * i },
         attack: Bool.False,
     })
@@ -257,7 +273,10 @@ next_round = |m0| {
     {
         ..m0,
         round,
-        blocks: blocks_for(m0.seed + round * 7919),
+        score,
+        round_hp: player_hp,
+        round_score: score,
+        blocks: blocks_for(block_seed),
         player,
         enemies: List.drop_first(tanks, 1),
         shells: [],
@@ -268,11 +287,46 @@ next_round = |m0| {
     }
 }
 
+## After a win: the next, harder round, player repaired (max five hits).
+next_round : Model -> Model
+next_round = |m0| {
+    round = m0.round + 1
+    hp = if m0.player.hp < 5 { m0.player.hp + 1 } else { m0.player.hp }
+    dealt = deal(m0, round, hp, m0.score, m0.seed + round * 7919)
+    { ..dealt, notice: "Round ${round.to_str()} - tougher tanks, faster enemy reloads. Destroy all ${List.len(dealt.enemies).to_str()} enemies." }
+}
+
+## After a loss: the same round again, at the hits and score it started
+## with (no farming the tanks you killed before dying), in a fresh arena
+## seeded by when you fell, so each attempt differs but replays exactly.
+rematch : Model -> Model
+rematch = |m0| {
+    dealt = deal(m0, m0.round, m0.round_hp, m0.round_score, m0.seed + m0.round * 7919 + m0.tick)
+    { ..dealt, notice: "Rematch: round ${m0.round.to_str()} again with ${m0.round_hp.to_str()} hits, score back to ${m0.round_score.to_str()}, fresh arena. Destroy all ${List.len(dealt.enemies).to_str()} enemies." }
+}
+
 act : Model, U64 -> Model
 act = |m0, action| {
     t = m0.tick
     m1 = { ..m0, log: List.append(m0.log, action), show_help: Bool.False }
     p = m1.player
+    step =
+        if action == forward { hop(m1, p, 1) }
+        else if action == back { hop(m1, p, -1) }
+        else { { tank: p, moved: Bool.True } }
+    ## Feedback for an action that does nothing: the tick still passes
+    ## (the host clock would pass it anyway), but never silently. A wait
+    ## keeps the last notice up so host ticks do not erase it unread.
+    base_notice =
+        if action == wait {
+            m0.notice
+        } else if (action == forward or action == back) and !step.moved {
+            "Blocked - wall, block or tank in the way; you did not move and the tick passed. Snap-turn q/e or back up s."
+        } else if action == fire_shell and p.reload > 0 {
+            "Reloading - ${p.reload.to_str()} tick(s) to go; no shell fired and the tick passed."
+        } else {
+            ""
+        }
     m2 =
         if action == turn_left {
             { ..m1, player: { ..p, h: (p.h + headings - 1) % headings } }
@@ -282,10 +336,8 @@ act = |m0, action| {
             { ..m1, player: { ..p, h: (p.h + headings - 4) % headings } }
         } else if action == snap_right {
             { ..m1, player: { ..p, h: (p.h + 4) % headings } }
-        } else if action == forward {
-            { ..m1, player: hop(m1, p, 1).tank }
-        } else if action == back {
-            { ..m1, player: hop(m1, p, -1).tank }
+        } else if action == forward or action == back {
+            { ..m1, player: step.tank }
         } else if action == fire_shell and p.reload == 0 {
             fired = fire(m1, p)
             { ..fired, player: { ..p, reload: 8 } }
@@ -297,12 +349,25 @@ act = |m0, action| {
     down = |o| if o.reload > 0 { { ..o, reload: o.reload - 1 } } else { o }
     pl = m4.player
     m5 = { ..m4, player: down(pl), enemies: List.map(m4.enemies, down), tick: t + 1 }
-    if m5.player.hp == 0 {
-        { ..m5, phase: "lost" }
-    } else if List.is_empty(m5.enemies) {
-        { ..m5, phase: "won" }
+    notice =
+        if m5.player.hp == 0 {
+            "Tank destroyed in round ${m5.round.to_str()} - rematch replays this round, restart starts round 1, or new <seed>."
+        } else if List.is_empty(m5.enemies) {
+            "Round ${m5.round.to_str()} won, score ${m5.score.to_str()} - next deals round ${(m5.round + 1).to_str()} (tougher tanks, faster reloads), or restart / new <seed>."
+        } else if m5.player.hp < m0.player.hp {
+            "Hit! ${m5.player.hp.to_str()} hit(s) left - break line of sight behind a block (# on the radar)."
+        } else if List.len(m5.enemies) < List.len(m0.enemies) {
+            "Enemy destroyed! ${List.len(m5.enemies).to_str()} left in round ${m5.round.to_str()}."
+        } else {
+            base_notice
+        }
+    m6 = { ..m5, notice }
+    if m6.player.hp == 0 {
+        { ..m6, phase: "lost" }
+    } else if List.is_empty(m6.enemies) {
+        { ..m6, phase: "won" }
     } else {
-        m5
+        m6
     }
 }
 
@@ -384,31 +449,41 @@ hit = |m, o, owner| {
 
 action_of : Str -> U64
 action_of = |word| {
-    if word == "w" or word == "f" or word == "fwd" or word == "forward" or word == "\u(1b)[a" {
+    if word == "w" or word == "f" or word == "fwd" or word == "forward" or word == "up" or word == "\u(1b)[a" {
         forward
-    } else if word == "s" or word == "b" or word == "back" or word == "\u(1b)[b" {
+    } else if word == "s" or word == "b" or word == "back" or word == "down" or word == "\u(1b)[b" {
         back
     } else if word == "a" or word == "l" or word == "left" or word == "\u(1b)[d" {
         turn_left
     } else if word == "d" or word == "r" or word == "right" or word == "\u(1b)[c" {
         turn_right
-    } else if word == "x" or word == "fire" {
+    } else if word == "x" or word == "fire" or word == "shoot" or word == "space" {
         fire_shell
     } else if word == "q" or word == "snap-left" {
         snap_left
     } else if word == "e" or word == "snap-right" {
         snap_right
-    } else if word == "." or word == "wait" {
+    } else if word == "." or word == "wait" or word == "hold" {
         wait
     } else {
         99
     }
 }
 
+## Rejected input changes nothing but the notice: no tick, no log entry.
+rejected : Model, Str -> Model
+rejected = |model, notice| { ..model, notice }
+
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
-    if raw == " " and model.phase == "play" and !model.paused {
-        act(model, fire_shell)
+    if raw == " " {
+        if model.phase == "play" and !model.paused {
+            act(model, fire_shell)
+        } else if model.paused {
+            rejected(model, "Paused - p or resume to unfreeze the clock before firing.")
+        } else {
+            rejected(model, "The duel is over - next or rematch, restart, or new <seed>.")
+        }
     } else {
         text = Str.trim(raw)
         if Str.contains(text, "{") {
@@ -418,42 +493,82 @@ update = |model, _player, raw| {
             command = RocText.lowercase(List.get(args, 0) ?? "")
             count = List.len(args)
             action = action_of(command)
-            if count == 1 and (command == "help" or command == "?") {
+            if count == 0 {
+                rejected(model, "No command given - w/s drive, a/d turn, x fire, ? lists every control.")
+            } else if count == 1 and (command == "help" or command == "h" or command == "?") {
                 { ..model, show_help: !model.show_help }
-            } else if count == 1 and command == "pause" and model.phase == "play" {
-                { ..model, paused: Bool.True, show_help: Bool.False }
-            } else if count == 1 and command == "resume" and model.phase == "play" {
-                { ..model, paused: Bool.False, show_help: Bool.False }
-            } else if count == 1 and command == "p" and model.phase == "play" {
-                { ..model, paused: !model.paused, show_help: Bool.False }
-            } else if count == 1 and (command == "c" or command == "continue") and model.phase == "won" {
-                next_round(model)
-            } else if count == 1 and action != 99 and model.phase == "play" and !model.paused {
-                act(model, action)
-            } else if count == 1 and command == "restart" and (model.tick > 0 or model.paused) {
-                init(model.seed)
-            } else if count == 2 and command == "new" {
-                match U64.from_str(List.get(args, 1) ?? "") {
-                    Ok(seed) => if seed < 1000000 { init(seed) } else { model }
-                    Err(_) => model
+            } else if count == 1 and (command == "p" or command == "pause") {
+                if model.phase == "play" {
+                    { ..model, paused: !model.paused, show_help: Bool.False }
+                } else {
+                    rejected(model, "Nothing to pause - the duel is over. next or rematch, restart, or new <seed>.")
                 }
+            } else if count == 1 and (command == "resume" or command == "unpause") {
+                if model.phase == "play" and model.paused {
+                    { ..model, paused: Bool.False, show_help: Bool.False }
+                } else if model.phase == "play" {
+                    rejected(model, "Not paused - the clock is running. p or pause freezes it.")
+                } else {
+                    rejected(model, "Nothing to resume - the duel is over. next or rematch, restart, or new <seed>.")
+                }
+            } else if count == 1 and (command == "next" or command == "c" or command == "continue" or command == "again") {
+                if model.phase == "won" {
+                    next_round(model)
+                } else if model.phase == "lost" {
+                    rematch(model)
+                } else {
+                    rejected(model, "next comes after the round ends - first destroy all ${List.len(model.enemies).to_str()} enemies (or fall trying).")
+                }
+            } else if count == 1 and (command == "rematch" or command == "retry") {
+                if model.phase == "lost" {
+                    rematch(model)
+                } else if model.phase == "won" {
+                    rejected(model, "You won round ${model.round.to_str()} - next deals the harder round ${(model.round + 1).to_str()}; rematch is for after a loss.")
+                } else {
+                    rejected(model, "rematch comes after a loss - this round is still live. restart starts round 1 over.")
+                }
+            } else if count == 1 and action != 99 {
+                if model.phase == "play" and !model.paused {
+                    act(model, action)
+                } else if model.paused {
+                    rejected(model, "Paused - p or resume to unfreeze the clock; restart and new <seed> still work.")
+                } else if model.phase == "won" {
+                    rejected(model, "Round ${model.round.to_str()} already won - next for round ${(model.round + 1).to_str()}, restart, or new <seed>.")
+                } else {
+                    rejected(model, "Tank destroyed - rematch replays round ${model.round.to_str()}, restart starts round 1, or new <seed>.")
+                }
+            } else if count == 1 and (command == "restart" or command == "reset") {
+                if model.tick > 0 or model.paused {
+                    init(model.seed)
+                } else {
+                    rejected(model, "Already at the start of seed ${model.seed.to_str()} - drive with w, or new <seed> for another arena.")
+                }
+            } else if command == "new" and count == 1 {
+                rejected(model, "new needs a seed: new 123 starts arena 123 (seeds 0 to 999999).")
+            } else if command == "new" and count == 2 {
+                match U64.from_str(List.get(args, 1) ?? "") {
+                    Ok(seed) => if seed < 1000000 { init(seed) } else { rejected(model, "Seed too big - new takes a seed from 0 to 999999, as in new 123.") }
+                    Err(_) => rejected(model, "That seed is not a number - new takes a seed from 0 to 999999, as in new 123.")
+                }
+            } else if count > 1 {
+                rejected(model, "One command at a time - w, a, x and ? are whole commands; only new takes an argument (new 123).")
             } else {
-                model
+                rejected(model, "Unknown command - w/s drive, a/d turn, q/e snap-turn, x fire, p pause, ? lists every control.")
             }
         }
     }
 }
 
-## A host tick waits. A click on the view's left third turns left, on its
-## right third turns right; in the middle third a click above the horizon
-## drives forward, below it backs up and on it fires. A secondary click fires.
+## A host tick waits (silently, even while paused or over). A click on
+## the view's left third turns left, on its right third turns right; in
+## the middle third a click above the horizon drives forward, below it
+## backs up and on it fires. A secondary click fires. A click while
+## paused or after the round ends gets a notice instead of silence.
 update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        if model.phase != "play" or model.paused {
-            model
-        } else if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
-            act(model, wait)
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
+            if model.phase == "play" and !model.paused { act(model, wait) } else { model }
         } else {
             tap = Pointer.read(doc)
             button = tap.button
@@ -462,6 +577,12 @@ update_event = |model, raw| match RocJson.decode(raw) {
             y = tap.y
             if !valid or x >= screen_width or y >= screen_height {
                 model
+            } else if model.paused {
+                rejected(model, "Paused - p or resume to unfreeze the clock; restart and new <seed> still work.")
+            } else if model.phase == "won" {
+                rejected(model, "Round ${model.round.to_str()} already won - next for round ${(model.round + 1).to_str()}, restart, or new <seed>.")
+            } else if model.phase == "lost" {
+                rejected(model, "Tank destroyed - rematch replays round ${model.round.to_str()}, restart starts round 1, or new <seed>.")
             } else if button == "secondary" {
                 act(model, fire_shell)
             } else if button != "primary" {
@@ -617,15 +738,72 @@ view = |m| {
     p = m.player
     paused_tag = if m.paused { "  PAUSED" } else { "" }
     head = "VECTOR TANK seed=${m.seed.to_str()} round ${m.round.to_str()} - ${m.phase}${paused_tag}, score ${m.score.to_str()}, hits left ${p.hp.to_str()}, enemies ${List.len(m.enemies).to_str()}, tick ${m.tick.to_str()}, heading ${p.h.to_str()}/32, reload ${p.reload.to_str()}"
+    goal =
+        if m.phase == "won" {
+            "Goal complete: round ${m.round.to_str()} cleared. next deals round ${(m.round + 1).to_str()} - tougher tanks and faster enemy reloads; you repair one hit (max 5)."
+        } else if m.phase == "lost" {
+            "Goal missed: tank destroyed in round ${m.round.to_str()}. rematch replays this round with ${m.round_hp.to_str()} hits and score back to ${m.round_score.to_str()}; restart starts round 1."
+        } else {
+            "Goal: destroy all ${List.len(m.enemies).to_str()} enemies in round ${m.round.to_str()} - one shell each in round 1, more later. You can take ${p.hp.to_str()} more hit(s)."
+        }
+    ## Danger and aim hint, from the same attack flags the enemies act on:
+    ## an attacker has line of sight and range, so its next aimed tick fires.
+    attackers = List.keep_if(m.enemies, |e| e.attack)
+    nearest = List.fold(m.enemies, { id: 0, d2: 0, dx: 0, dy: 0, any: Bool.False }, |best, e| {
+        dx = e.x - p.x
+        dy = e.y - p.y
+        d2 = dx * dx + dy * dy
+        if !best.any or d2 < best.d2 { { id: e.id, d2, dx, dy, any: Bool.True } } else { best }
+    })
+    aim =
+        if m.phase != "play" or !nearest.any {
+            ""
+        } else {
+            turn = (bearing(nearest.dx, nearest.dy) + headings - p.h) % headings
+            away = if abs_i(nearest.dx) > abs_i(nearest.dy) { abs_i(nearest.dx) + abs_i(nearest.dy) / 2 } else { abs_i(nearest.dy) + abs_i(nearest.dx) / 2 }
+            facing =
+                if turn <= 1 or turn >= headings - 1 {
+                    if p.reload == 0 { "ahead of you - x fires" } else { "ahead of you - reloading, x in ${p.reload.to_str()} tick(s)" }
+                } else if turn <= 16 {
+                    "to your right - d turns a step, e snap-turns 45deg"
+                } else {
+                    "to your left - a turns a step, q snap-turns 45deg"
+                }
+            "Nearest enemy ${nearest.id.to_str()} about ${away.to_str()} units away, ${facing}."
+        }
+    danger =
+        if m.phase != "play" {
+            ""
+        } else if !List.is_empty(attackers) {
+            ids = Str.join_with(List.map(attackers, |e| e.id.to_str()), ", ")
+            last = if p.hp == 1 { " One hit left!" } else { "" }
+            "DANGER: enemy ${ids} can see you and will fire when aimed - move, snap-turn, or break line of sight behind a block (# on radar).${last}"
+        } else if p.hp == 1 {
+            "DANGER: one hit left - use blocks (# on radar) as cover and fire first."
+        } else {
+            ""
+        }
+    status = if danger == "" { aim } else if aim == "" { danger } else { "${danger} ${aim}" }
     edge = "+${Str.join_with(List.repeat("-", screen_width), "")}+"
     help =
-        if m.show_help { "Controls: w/s drive, a/d turn, q/e snap-turn 45deg, x/space fire, p/pause freeze clock, . wait, restart, new <seed> (? closes help)" }
-        else if m.paused { "PAUSED - p/pause resume, restart, new <seed>, ? help" }
+        if m.show_help { "Controls: w/s drive (up/down, fwd/back), a/d turn (left/right), q/e snap-turn 45deg, x/space/shoot fire, p/pause freeze or resume clock, . wait, next/rematch after a round, restart, new <seed> (? closes help)" }
+        else if m.paused { "PAUSED - p/pause/resume resume, restart, new <seed>, ? help" }
         else if m.phase == "play" { "Controls: w forward, s back, a/d turn, q/e snap-turn 45deg, x fire, p pause, . wait, ? help, restart, new <seed>" }
-        else if m.phase == "won" { "Controls: c continue to next round, ? help, restart, new <seed>" }
-        else { "Controls: restart, new <seed>, ? help" }
+        else if m.phase == "won" { "Controls: next (c continue) to the harder next round, ? help, restart, new <seed>" }
+        else { "Controls: rematch this round, restart round 1, new <seed>, ? help" }
+    ## The declared button row: every bracketed token is a command update
+    ## accepts right now, and tapping one sends that exact token. No
+    ## brackets appear anywhere else in the view.
+    buttons =
+        if m.paused { "[p] [?] [restart]" }
+        else if m.phase == "won" { "[next] [?] [restart]" }
+        else if m.phase == "lost" { "[rematch] [?] [restart]" }
+        else if m.tick > 0 { "[w] [s] [a] [d] [q] [e] [x] [.] [p] [?] [restart]" }
+        else { "[w] [s] [a] [d] [q] [e] [x] [.] [p] [?]" }
+    notice_lines = if m.notice == "" { [] } else { ["Notice: ${m.notice}"] }
+    status_lines = if status == "" { [] } else { [status] }
     body = List.map(screen(m), |row| "|${row}|")
-    Str.join_with(List.concat(List.concat(List.concat([head, edge], body), [edge, "radar:"]), List.append(radar(m), help)), "\n")
+    Str.join_with(List.concat(List.concat(List.concat(List.concat([head, goal], status_lines), [edge]), body), List.concat([edge, "radar:"], List.concat(radar(m), List.concat(notice_lines, [help, buttons])))), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -720,12 +898,15 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## Plays a string of action digits from a fresh game; Err if a character is
-## not an action or the game ended before the actions ran out.
+## not an action or the game ended before the actions ran out. Digit 6
+## after a win deals the next round and after a loss the rematch, exactly
+## as next/rematch logged it, so old snapshots restore unchanged.
 replay : U64, Str -> Try(Model, [Bad])
 replay = |seed, digits| List.fold(Str.to_utf8(digits), Ok(init(seed)), |acc, b| {
     match acc {
         Ok(m) =>
             if m.phase == "won" and b == 54 { Ok(next_round(m)) }
+            else if m.phase == "lost" and b == 54 { Ok(rematch(m)) }
             else if m.phase == "play" and b >= 48 and b <= 56 { Ok(act(m, b.to_u64() - 48)) }
             else { Err(Bad) }
         Err(e) => Err(e)
@@ -859,9 +1040,19 @@ expect {
 }
 expect {
     over = run(1, "000000000000000000000000000000000002455555200000200022222455555554555")
-    over.phase == "lost" and update(over, 0, "x") == over and (wants(over) == "{}") and Str.contains(wants(init(0)), "time.tick")
+    refused = update(over, 0, "x")
+    over.phase == "lost"
+    and refused.tick == over.tick and refused.log == over.log and Str.contains(refused.notice, "rematch")
+    and (wants(over) == "{}") and Str.contains(wants(init(0)), "time.tick")
 }
-expect play(init(0), ["new 5"]) == init(5) and play(run(5, "00"), ["restart"]) == init(5) and play(init(0), ["dance", "new x", "new 2000000", "restart"]) == init(0)
+## Rejected input used to return the model untouched and silent; now it
+## returns it untouched except for a notice naming the way on.
+expect play(init(0), ["new 5"]) == init(5) and play(run(5, "00"), ["restart"]) == init(5)
+expect {
+    refused = List.map(["dance", "new", "new x", "new 2000000", "w now", "", "next", "rematch", "resume", "restart"], |word| update(init(0), 0, word))
+    List.all(refused, |m| m.tick == 0 and m.log == [] and m.phase == "play" and m.notice != "")
+    and Str.contains(view(update(init(0), 0, "dance")), "Notice: Unknown command")
+}
 
 ## Snap turns swing 45 degrees in one tick; continue deals a harder
 ## round and the snapshot log replays through the win into round 2.
@@ -896,17 +1087,17 @@ expect {
         and !resumed.paused
         and toggled.paused
         and !untoggled.paused
-        and update(paused, 0, ".") == paused
+        and update(paused, 0, ".").tick == paused.tick and Str.contains(update(paused, 0, ".").notice, "Paused")
         and update(paused, 0, "{\"v\":1,\"cap\":\"time.tick\"}") == paused
-        and update(paused, 0, "x") == paused
-        and update(paused, 0, " ") == paused
+        and update(paused, 0, "x").tick == paused.tick and Str.contains(update(paused, 0, "x").notice, "Paused")
+        and update(paused, 0, " ").tick == paused.tick and Str.contains(update(paused, 0, " ").notice, "Paused")
         and (wants(paused) == "{}")
         and Str.contains(wants(active), "time.tick")
         and Str.contains(view(paused), "PAUSED")
         and Str.contains(records(paused), "\"paused\":true")
         and restore(paused_snap) == paused
         and update(paused, 0, "restart") == init(0)
-        and update(over, 0, "pause") == over
+        and update(over, 0, "pause").tick == over.tick and Str.contains(update(over, 0, "pause").notice, "Nothing to pause")
         and restore(Str.replace_first(snapshot(over), "\"score\":100}", "\"score\":100,\"paused\":true}")) == init(0)
         and restore(Str.replace_first(paused_snap, "\"paused\":true", "\"paused\":false")) == active
         and restore(Str.replace_first(paused_snap, ",\"paused\":true", "")) == active
@@ -928,4 +1119,92 @@ expect {
         and acted.tick == active.tick + 1
         and Str.contains(view(helped), "(? closes help)")
         and Str.contains(view(active), "Controls: w forward")
+}
+
+## Goal, danger, aim hint and the declared button row: every bracketed
+## token is a command update accepts in that state, and no dead buttons
+## (restart is absent until there is something to restart).
+expect {
+    opening = view(init(0))
+    moved = update(init(0), 0, "w")
+    paused = update(moved, 0, "p")
+    Str.contains(opening, "Goal: destroy all 3 enemies in round 1")
+    and Str.contains(opening, "Nearest enemy 2 about 3200 units away, ahead of you - x fires")
+    and Str.contains(opening, "[w] [s] [a] [d] [q] [e] [x] [.] [p] [?]")
+    and !Str.contains(opening, "[restart]")
+    and Str.contains(view(moved), "[restart]")
+    and Str.contains(view(paused), "[p] [?] [restart]")
+    and !Str.contains(view(paused), "[x]")
+}
+
+## Aliases reach the same actions; reset is restart.
+expect {
+    typed = play(init(0), ["up", "down", "shoot", "hold", "h"])
+    typed.log == [0, 1, 4, 5] and typed.show_help
+    and Str.contains(update(typed, 0, "unpause").notice, "Not paused")
+    and update(typed, 0, "reset") == init(0)
+}
+
+## A blocked drive and firing while reloading pass the tick but say so,
+## and the notice survives host wait ticks until the next real action.
+expect {
+    walled = { ..init(0), player: { ..init(0).player, y: 100 } }
+    blocked = update(walled, 0, "w")
+    fired = update(init(0), 0, "x")
+    refired = update(fired, 0, "shoot")
+    blocked.player.y == 100 and blocked.tick == 1 and Str.contains(blocked.notice, "Blocked")
+    and Str.contains(update(blocked, 0, ".").notice, "Blocked")
+    and Str.contains(refired.notice, "Reloading") and List.len(refired.shells) == 1 and refired.log == [4, 4]
+}
+
+## Win to completion, then next: a point-blank last enemy falls to one
+## shell, the won view offers only live buttons, and next deals the
+## harder round 2 (2-hit tanks, repaired player, score carried).
+expect {
+    duel = { ..init(0), enemies: [{ id: 1, x: 2000, y: 3300, h: 8, hp: 1, reload: 99, attack: Bool.False }] }
+    won = update(duel, 0, "x")
+    dealt = update(won, 0, "next")
+    won.phase == "won" and won.score == 100 and Str.contains(won.notice, "Round 1 won")
+    and Str.contains(view(won), "Goal complete") and Str.contains(view(won), "[next] [?] [restart]")
+    and !Str.contains(view(won), "[w]")
+    and dealt.phase == "play" and dealt.round == 2 and dealt.player.hp == 4 and dealt.score == 100
+    and dealt.round_hp == 4 and dealt.round_score == 100
+    and List.len(dealt.enemies) == 3 and List.all(dealt.enemies, |e| e.hp == 2)
+    and Str.contains(view(dealt), "Goal: destroy all 3 enemies in round 2")
+    and update(dealt, 0, "w").tick == dealt.tick + 1
+}
+
+## Lose to completion, then rematch: an aimed enemy with line of sight
+## is flagged DANGER, its shell ends the round, and rematch re-deals
+## round 2 at the hits and score the round started with.
+expect {
+    duel = {
+        ..init(0),
+        round: 2,
+        score: 350,
+        round_score: 300,
+        round_hp: 4,
+        player: { ..init(0).player, hp: 1 },
+        enemies: [{ id: 1, x: 2000, y: 3300, h: 8, hp: 2, reload: 0, attack: Bool.True }]
+    }
+    lost = update(duel, 0, ".")
+    again = update(lost, 0, "rematch")
+    Str.contains(view(duel), "DANGER: enemy 1 can see you")
+    and lost.phase == "lost" and lost.player.hp == 0 and Str.contains(lost.notice, "Tank destroyed")
+    and Str.contains(view(lost), "Goal missed") and Str.contains(view(lost), "[rematch] [?] [restart]")
+    and again.phase == "play" and again.round == 2 and again.player.hp == 4 and again.score == 300
+    and List.len(again.enemies) == 3 and List.all(again.enemies, |e| e.hp == 2)
+    and Str.contains(again.notice, "Rematch: round 2")
+    and Str.contains(view(again), "[w] [s] [a] [d] [q] [e] [x] [.] [p] [?] [restart]")
+    and update(again, 0, "w").tick == again.tick + 1
+}
+
+## A real bot loss rematches through the snapshot log: digit 6 after a
+## loss replays the rematch, score rolled back, exactly as dealt.
+expect {
+    lost = run(1, "000000000000000000000000000000000002455555200000200022222455555554555")
+    again = update(lost, 0, "again")
+    lost.phase == "lost" and lost.score == 100
+    and again.phase == "play" and again.round == 1 and again.player.hp == 3 and again.score == 0
+    and List.len(again.enemies) == 3 and restore(snapshot(again)) == again
 }

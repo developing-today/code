@@ -60,8 +60,8 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
 - `GET /version` — open; deployed commit (`VERSION` var, #15793) plus
   Cloudflare version id/tag when `CF_VERSION_METADATA` is bound (#18610).
 - `POST /v1/search` `{query, k?, session?, no_cache?, realtime?}` — gated (`Authorization:
-  Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
-  query, result, meta}`.
+Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
+query, result, meta}`.
 - `GET /v1/cache/inspect?query=..&k=..` — gated; DO metadata
   readback (embedding presence/dims/validity, result presence,
   hit count, timings). The proof/audit surface.

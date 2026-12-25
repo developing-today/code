@@ -40,16 +40,28 @@ Declared in `app.toml` (`id = "log-trace-slicer"`, `version = "0.1.0"`, `primary
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/log-trace-slicer-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
-- **Tests:** 30 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+- **Tests:** 51 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
 
 ## Challenge mode
 
 Type `play` for an 8-round arcade challenge over this tool's subject
 matter: guess the exact whole-number answer (`guess <n>` or a bare
-number; `+`/`-` moves the pick, `guess` commits it), three tries a
-round, three lives a campaign, `hint` shaves the award, streaks raise
-it, `score` shows progress, `quit` leaves, and `next` restarts after a
-win or loss. Declared Play/Guess/Hint/Next buttons drive the same
-commands from the default-controls deck, auto text box, or Quake
-terminal. Challenge state persists in snapshots; legacy snapshots
-restore idle.
+number; `+`/`-`/`up`/`down` moves the pick, `guess` commits it), three
+tries a round, three lives a campaign, `hint` (once a round, method
+only) shaves 15 off the award, later rounds, streaks and tiers raise
+it, and the live award, GOAL and DANGER warnings are shown each round.
+Commands are case-insensitive; invalid guesses and extra words are
+rejected loudly without using a try. The seed picks a numbers variant
+and losing a life, quitting, or restarting rotates it, so memorised or
+revealed answers do not replay. `score` shows progress and, at the
+end, a grade (S/A/B/C/D); `quit` leaves; `next` after a win escalates
+to a harder, better-paying tier, after a loss it retries with fresh
+numbers; `reset` ends the challenge but preserves entries, filters
+and presets. Each state shows a verbatim `Buttons: [cmd] ...` row of
+exactly the commands live in that state (spent `hint` and dead
+commands drop out), and the declared deck buttons use the same labels,
+so the default-controls deck, auto text box, and Quake terminal all
+drive the same parser — a button-only win is possible. Challenge
+state (including seed/tier/variant) persists in snapshots; forged or
+inconsistent states restore idle, and legacy snapshots without a game
+field (or with the old 8-field game state) restore as before.

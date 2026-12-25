@@ -40,8 +40,8 @@ This supplement synthesizes JSON Pointer ABNF syntax, reference-token unescaping
 
 - [RFC 6901: JavaScript Object Notation (JSON) Pointer -- RFC Editor](https://www.rfc-editor.org/info/rfc6901/)
 - [RFC 6901 Full Specification Text -- RFC Editor](https://www.rfc-editor.org/rfc/rfc6901.txt)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent key corruption on keys containing literal `~1` | Replacing `~0 -> ~` before `~1 -> /` during token decoding | Always decode `~1 -> /` strictly before `~0 -> ~` (and encode `~ -> ~0` before `/ -> ~1`) |
-| Array index ambiguity or out-of-bounds panic | Accepting leading zeros (`"01"`) or negative numbers as valid JSON Pointer array indices | Enforce strict RFC 6901 array-index grammar (`0` or `[1-9][0-9]*`) and treat `"-"` as nonexistent on lookup |
-| Truncated pointers across C/FFI boundaries | Passing JSON Pointer strings containing `U+0000` to NUL-terminated C string APIs | Always track explicit byte lengths alongside pointer strings when crossing FFI boundaries |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent key corruption on keys containing literal `~1` | Replacing `~0 -> ~` before `~1 -> /` during token decoding | Always decode `~1 -> /` strictly before `~0 -> ~` (and encode `~ -> ~0` before `/ -> ~1`) |
+  | Array index ambiguity or out-of-bounds panic | Accepting leading zeros (`"01"`) or negative numbers as valid JSON Pointer array indices | Enforce strict RFC 6901 array-index grammar (`0` or `[1-9][0-9]*`) and treat `"-"` as nonexistent on lookup |
+  | Truncated pointers across C/FFI boundaries | Passing JSON Pointer strings containing `U+0000` to NUL-terminated C string APIs | Always track explicit byte lengths alongside pointer strings when crossing FFI boundaries |

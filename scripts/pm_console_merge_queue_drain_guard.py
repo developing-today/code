@@ -8,6 +8,7 @@ window is named, the oldest queued item's age is bounded, a
 head-of-line block carries a reason, and merges never skip the
 head silently. Live console repair stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -32,11 +33,15 @@ def validate(items) -> list:
         if r.queued < 0 or r.merges_in_window < 0:
             f.append(f"{p} queue counts cannot be negative")
         if r.queued > 0 and r.merges_in_window == 0:
-            f.append(f"{p} {r.queued} item(s) queued and zero merges in window; queue is not draining")
+            f.append(
+                f"{p} {r.queued} item(s) queued and zero merges in window; queue is not draining"
+            )
         if r.oldest_age_hours < 0:
             f.append(f"{p} oldest queued age cannot be negative")
         if r.queued > 0 and r.oldest_age_hours > MAX_OLDEST_AGE_HOURS:
-            f.append(f"{p} oldest queued item {r.oldest_age_hours}h old exceeds {MAX_OLDEST_AGE_HOURS}h bound")
+            f.append(
+                f"{p} oldest queued item {r.oldest_age_hours}h old exceeds {MAX_OLDEST_AGE_HOURS}h bound"
+            )
         if r.head_blocked and not r.head_block_reason.strip():
             f.append(f"{p} head-of-line blocked with no recorded reason")
         if r.skipped_head_silently:
@@ -46,8 +51,13 @@ def validate(items) -> list:
 
 def _self_check():
     assert validate([MergeQueue("pm-console")]) == []
-    assert validate([MergeQueue("pm-console", merges_in_window=0,
-                                oldest_age_hours=72, head_blocked=True)])
+    assert validate(
+        [
+            MergeQueue(
+                "pm-console", merges_in_window=0, oldest_age_hours=72, head_blocked=True
+            )
+        ]
+    )
     print("pm_console_merge_queue_drain_guard self-check OK")
 
 

@@ -81,6 +81,10 @@ web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs 
   passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
   ;;
 esac
+# Reduce the large dev module without the full -Os pipeline.
+if [[ $target == web && $id == abyss-ledger ]]; then
+  passes+=(--precompute --optimize-instructions --simplify-locals --vacuum --coalesce-locals --reorder-locals --remove-unused-module-elements)
+fi
 "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"
 echo "Optimizing $out ($(wc -c <"$out") bytes) with ${passes[*]}"
 "${WASM_OPT:-wasm-opt}" "${passes[@]}" --all-features "$out" -o "$out.opt"

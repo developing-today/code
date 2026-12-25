@@ -92,11 +92,11 @@ The core lesson for ID: **social-computing platforms rarely fail because their d
 - **S6.** HyperCard overview (card stacks, HyperTalk, live authoring): <https://en.wikipedia.org/wiki/HyperCard>
 - **S7.** OpenDoc overview (Bento container, SOM, compound-document history): <https://en.wikipedia.org/wiki/OpenDoc>
 - **Repo primary:** `doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md` (§1.1–1.2, §2.1–2.2, §5.1–5.2).
-| Precedent mechanism | Track A counterpart | Verdict for ID |
-| --- | --- | --- |
-| FidoNet store-and-forward bundles | §1.1 / `IDEA-0455` offline sync | **Steal** transport model; **avoid** single-coordinator Nodelist governance |
-| PLATO `Notesfiles` + per-lesson quotas | §1.2 / `#5966` app isolation | **Steal** uniform system-wide social primitives paired with strict per-app quotas |
-| Community Memory free-read / fee-post kiosk | §1.2 / Track I §4 quotas | **Adapt** as anonymous-read + capability-budgeted-write guest tiers |
-| LSL `state` blocks & Luau gradual typing | §2.1–2.2 / Track F Roc apps | **Adapt** explicit resumable state and gradual/static contracts with day-one tick caps |
-| HyperCard inspect-and-remix gradient | §5.1 / Track G remix | **Steal** live inspectability and zero-friction fork/remix |
-| OpenDoc Bento + in-process SOM parts | §5.2 / Track D components | **Avoid** in-process binary ABIs; enforce process/sandbox isolation + typed message contracts |
+  | Precedent mechanism | Track A counterpart | Verdict for ID |
+  | --- | --- | --- |
+  | FidoNet store-and-forward bundles | §1.1 / `IDEA-0455` offline sync | **Steal** transport model; **avoid** single-coordinator Nodelist governance |
+  | PLATO `Notesfiles` + per-lesson quotas | §1.2 / `#5966` app isolation | **Steal** uniform system-wide social primitives paired with strict per-app quotas |
+  | Community Memory free-read / fee-post kiosk | §1.2 / Track I §4 quotas | **Adapt** as anonymous-read + capability-budgeted-write guest tiers |
+  | LSL `state` blocks & Luau gradual typing | §2.1–2.2 / Track F Roc apps | **Adapt** explicit resumable state and gradual/static contracts with day-one tick caps |
+  | HyperCard inspect-and-remix gradient | §5.1 / Track G remix | **Steal** live inspectability and zero-friction fork/remix |
+  | OpenDoc Bento + in-process SOM parts | §5.2 / Track D components | **Avoid** in-process binary ABIs; enforce process/sandbox isolation + typed message contracts |

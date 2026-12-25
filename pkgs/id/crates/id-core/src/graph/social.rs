@@ -479,8 +479,7 @@ impl FeedLedger {
         let (seq, entry_id) = self
             .entries
             .last()
-            .map(|entry| (entry.last_projection_seq, entry.entry_id.clone()))
-            .unwrap_or((0, String::new()));
+            .map_or((0, String::new()), |entry| (entry.last_projection_seq, entry.entry_id.clone()));
         FeedCursor {
             server_id: self.scope.server_id.clone(),
             tenant_id: self.scope.tenant_id.clone(),

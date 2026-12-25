@@ -8,8 +8,9 @@ import rng.Rng
 # Twelve ants leave the nest and wander until they find one of three food
 # sources placed from the seed. A searching ant marks the way home; an ant
 # carrying food marks the way to the food, and each follows the other
-# kind of trail. Trails evaporate a little every tick. The colony's score
-# is the food stored at the nest. Every number is a whole number, ants
+# kind of trail. Trails evaporate a little every tick. Each season the
+# colony must store a goal before the clock runs out; banking a season
+# escalates to a higher goal on a shorter clock. Every number is a whole number, ants
 # move in a fixed order, and all randomness comes from the seed, so the
 # same seed and the same ticks always give the same colony.
 
@@ -31,6 +32,13 @@ Model : {
     outcome : Str,
     scents : U64,
     scent_log : List(Str),
+    season : U64,
+    goal : U64,
+    season_len : U64,
+    paused : Bool,
+    notice : Str,
+    wins : U64,
+    campaign : U64,
 }
 
 Game := {}.{
@@ -100,7 +108,7 @@ home_bias = 600
 tick_cap : U64
 tick_cap = 20000
 
-## A season is the game: store the goal before it ends for a win and grade.
+## Season 1 is the original game: store 60 before tick 3000.
 season_ticks : U64
 season_ticks = 3000
 
@@ -109,6 +117,22 @@ season_goal = 60
 
 max_steps : U64
 max_steps = 1000
+
+## Escalation: goal 60 -> 75 -> 90 -> 105 -> 110 cap; clock 3000 ->
+## 2800 -> ... -> 2000 floor. Season 0 (tampered input) reads as 1.
+goal_for : U64 -> U64
+goal_for = |season| {
+    s = if season == 0 { 1 } else { season }
+    raw = season_goal + 15 * (s - 1)
+    if raw > 110 { 110 } else { raw }
+}
+
+len_for : U64 -> U64
+len_for = |season| {
+    s = if season == 0 { 1 } else { season }
+    cut = 200 * (s - 1)
+    if cut >= 1000 { 2000 } else { season_ticks - cut }
+}
 
 ## The eight headings clockwise from north.
 offsets : List({ dx : I64, dy : I64 })
@@ -124,8 +148,16 @@ offsets = [
 ]
 
 init : U64 -> Model
-init = |seed| {
-    start = seed % 2147483646 + 1
+init = |seed| init_season(seed, 1, 0, 0)
+
+## A fresh season from the base seed. Season 1 placement is byte-identical
+## to the legacy init; later seasons derive a fresh placement from the
+## same base seed so reset/replay of a season is deterministic.
+init_season : U64, U64, U64, U64 -> Model
+init_season = |seed, season, wins, campaign| {
+    s = if season == 0 { 1 } else { season }
+    derived = seed + 7919 * (s - 1)
+    start = derived % 2147483646 + 1
     placed = List.fold(RocList.indices(source_count), { rng: start, food: [] }, |acc, _i| {
         a = sample(acc.rng, 10)
         b = sample(a.rng, 10)
@@ -143,6 +175,13 @@ init = |seed| {
         outcome: "",
         scents: 5,
         scent_log: [],
+        season: s,
+        goal: goal_for(s),
+        season_len: len_for(s),
+        paused: Bool.False,
+        notice: "",
+        wins,
+        campaign,
     }
 }
 
@@ -154,35 +193,105 @@ sample = |rng, range| {
 }
 
 over : Model -> Bool
-over = |model| model.ticks >= season_ticks or model.stored == total_food
+over = |model| model.ticks >= model.season_len or model.stored == total_food
+
+won : Model -> Bool
+won = |model| model.stored >= model.goal
+
+need : Model -> U64
+need = |model| if model.stored >= model.goal { 0 } else { model.goal - model.stored }
+
+ticks_left : Model -> U64
+ticks_left = |model| if model.ticks >= model.season_len { 0 } else { model.season_len - model.ticks }
+
+pace_per_100 : Model -> U64
+pace_per_100 = |model| if model.ticks == 0 { 0 } else { model.stored * 100 / model.ticks }
+
+required_per_100 : Model -> U64
+required_per_100 = |model| {
+    left = ticks_left(model)
+    if left == 0 or need(model) == 0 { 0 } else { (need(model) * 100 + left - 1) / left }
+}
+
+## Danger when the clock is nearly out, or the current pace projects a
+## miss before it runs out.
+danger : Model -> Bool
+danger = |model| {
+    if over(model) or won(model) {
+        Bool.False
+    } else if ticks_left(model) <= 300 {
+        Bool.True
+    } else {
+        model.ticks > 0 and pace_per_100(model) < required_per_100(model)
+    }
+}
+
+refuse : Model, Str -> Model
+refuse = |model, why| { ..model, outcome: "refused", notice: why }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
-    if trimmed == "reset" {
-        { ..init(model.seed), outcome: "reset" }
-    } else if Str.starts_with(trimmed, "scent") {
-        scent(model, trimmed)
-    } else if trimmed == "tick" {
+    if trimmed == "reset" or trimmed == "r" {
+        ## Reset restarts the *current* season from the same base seed;
+        ## it must not silently drop the player back to season 1.
+        { ..init_season(model.seed, model.season, model.wins, model.campaign), outcome: "reset", notice: "Season ${model.season.to_str()} restarted from the same seed. Goal ${model.goal.to_str()} in ${model.season_len.to_str()} ticks." }
+    } else if trimmed == "next" or trimmed == "next season" or trimmed == "season" or trimmed == "n" {
+        next_season(model)
+    } else if trimmed == "pause" or trimmed == "resume" or trimmed == "p" {
+        if over(model) {
+            refuse(model, "The season is over — [Next Season] to escalate or [Reset] to retry it.")
+        } else if model.paused {
+            { ..model, paused: Bool.False, outcome: "resumed", notice: "Resumed. The host clock is ticking again." }
+        } else {
+            { ..model, paused: Bool.True, outcome: "paused", notice: "Paused. [Tick] and step N still single-step; [Pause] resumes the clock." }
+        }
+    } else if trimmed == "help" or trimmed == "?" {
+        { ..model, outcome: "help", notice: "Commands: tick (t) · step N (1-1000) · scent [ne|nw|se|sw] (s) · pause (p) · next season (n, once the goal is banked or time is out) · reset (r, same season) · help" }
+    } else if trimmed == "scent" or trimmed == "s" or Str.starts_with(trimmed, "scent ") {
+        scent(model, if trimmed == "s" { "scent" } else { trimmed })
+    } else if trimmed == "tick" or trimmed == "t" {
         advance(model, 1)
     } else if Str.starts_with(trimmed, "step ") {
         count = digits(List.drop_first(Str.to_utf8(trimmed), 5))
         if count.ok and count.value >= 1 and count.value <= max_steps {
             advance(model, count.value)
         } else {
-            { ..model, outcome: "refused" }
+            refuse(model, "step needs a whole number from 1 to ${max_steps.to_str()} (for example: step 50). Nothing advanced.")
         }
+    } else if trimmed == "" {
+        refuse(model, "Empty command. Try tick, step 50, scent, pause, next season, reset, or help.")
     } else {
         match RocJson.decode(trimmed) {
             Ok(doc) =>
                 if string_field(doc, "cap") == "time.tick" or string_field(doc, "kind") == "Tick" {
-                    advance(model, 1)
+                    if model.paused {
+                        { ..model, outcome: "paused" }
+                    } else {
+                        advance(model, 1)
+                    }
                 } else {
-                    { ..model, outcome: "refused" }
+                    refuse(model, "That host event is not a clock tick, so nothing advanced.")
                 }
 
-            Err(_) => { ..model, outcome: "refused" }
+            Err(_) => refuse(model, "Unknown command. Try tick, step 50, scent ne, pause, next season, reset, or help.")
         }
+    }
+}
+
+## Bank the finished (or goal-reached) season and escalate: higher goal,
+## shorter clock, fresh food placement from the same base seed, scent
+## charges refilled. Refused mid-season so it cannot farm charges or
+## skip a losing clock.
+next_season : Model -> Model
+next_season = |model| {
+    if !(over(model) or won(model)) {
+        refuse(model, "Season ${model.season.to_str()} is not banked yet: ${need(model).to_str()} more food to the goal, ${ticks_left(model).to_str()} ticks left. Reach the goal or run out the clock, then take the next season.")
+    } else {
+        season = model.season + 1
+        fresh = init_season(model.seed, season, model.wins + (if won(model) { 1 } else { 0 }), model.campaign + model.stored)
+        verdict = if won(model) { "won" } else { "lost" }
+        { ..fresh, outcome: "next-season", notice: "Season ${model.season.to_str()} ${verdict} with ${model.stored.to_str()} stored. Season ${season.to_str()}: goal ${fresh.goal.to_str()} in ${fresh.season_len.to_str()} ticks, 5 scent charges. Campaign total ${fresh.campaign.to_str()}, seasons won ${fresh.wins.to_str()}." }
     }
 }
 
@@ -191,13 +300,18 @@ update = |model, _pid, ev| {
 ## Five charges per season; each use is logged for snapshot replay.
 scent : Model, Str -> Model
 scent = |model, trimmed| {
-    if over(model) or model.scents == 0 {
-        { ..model, outcome: "refused" }
+    valid = trimmed == "scent" or trimmed == "scent ne" or trimmed == "scent nw" or trimmed == "scent se" or trimmed == "scent sw"
+    if !valid {
+        refuse(model, "scent takes no argument (richest source) or one quadrant: scent ne, scent nw, scent se, scent sw. No charge spent.")
+    } else if over(model) {
+        refuse(model, "The season is over — scent cannot change it. Take [Next Season] or [Reset].")
+    } else if model.scents == 0 {
+        refuse(model, "No scent charges left this season (5 per season). They refill next season; reset restarts this one.")
     } else {
         target = scent_target(model, trimmed)
         cells = List.join(List.map(RocList.indices(5), |dy| List.map(RocList.indices(5), |dx| { x: target.x + dx, y: target.y + dy })))
         trail = List.fold(cells, model.to_food, |t, c| if c.x < width and c.y < height { lay_strong(t, c.y * width + c.x) } else { t })
-        { ..model, to_food: trail, scents: model.scents - 1, scent_log: List.append(model.scent_log, "${model.ticks.to_str()}:${scent_code(trimmed)}"), outcome: "scented" }
+        { ..model, to_food: trail, scents: model.scents - 1, scent_log: List.append(model.scent_log, "${model.ticks.to_str()}:${scent_code(trimmed)}"), outcome: "scented", notice: "Scent lure dropped (${scent_code(trimmed)}). ${(model.scents - 1).to_str()} charges left." }
     }
 }
 
@@ -225,19 +339,24 @@ scent_target = |model, trimmed| {
     }
 }
 
+## Grades scale with the season goal (season 1: S 120, A 90, B 60, C 35).
 grade : Model -> Str
 grade = |model| {
     if model.stored >= total_food { "S" }
-    else if model.stored >= 90 { "A" }
-    else if model.stored >= season_goal { "B" }
-    else if model.stored >= 35 { "C" }
+    else if model.stored >= model.goal + 30 { "A" }
+    else if model.stored >= model.goal { "B" }
+    else if model.stored + 25 >= model.goal { "C" }
     else { "D" }
 }
 
 advance : Model, U64 -> Model
 advance = |model, count| {
-    ran = List.fold(RocList.indices(count), model, |m, _i| tick(m))
-    { ..ran, outcome: if over(ran) { "done" } else { "ticked" } }
+    if over(model) {
+        refuse(model, "The season is over — ticks no longer advance it. Take [Next Season] to escalate or [Reset] to retry.")
+    } else {
+        ran = List.fold(RocList.indices(count), model, |m, _i| tick(m))
+        { ..ran, outcome: if over(ran) { "done" } else { "ticked" }, notice: if over(ran) { "Season over: ${ran.stored.to_str()} stored, grade ${grade(ran)}. [Next Season] escalates; [Reset] retries this season." } else { "" } }
+    }
 }
 
 ## ASCII digits only, one to seven of them.
@@ -410,24 +529,29 @@ cell_char = |model, x, y| {
 status : Model -> Str
 status = |model| {
     if model.stored == total_food {
-        "All food stored after ${model.ticks.to_str()} ticks — grade ${grade(model)}"
-    } else if model.ticks >= season_ticks {
-        if model.stored >= season_goal {
-            "Season won: ${model.stored.to_str()}/${total_food.to_str()} stored — grade ${grade(model)}. Reset for a new season."
+        "All food stored after ${model.ticks.to_str()} ticks — grade ${grade(model)}. [Next Season] for a harder goal, [Reset] to replay season ${model.season.to_str()}."
+    } else if model.ticks >= model.season_len {
+        if won(model) {
+            "Season ${model.season.to_str()} won: ${model.stored.to_str()}/${total_food.to_str()} stored (goal ${model.goal.to_str()}) — grade ${grade(model)}. [Next Season] raises the goal; [Reset] retries."
         } else {
-            "Season lost: ${model.stored.to_str()}/${season_goal.to_str()} goal — grade ${grade(model)}. Reset and scent earlier."
+            "Season ${model.season.to_str()} lost: ${model.stored.to_str()}/${model.goal.to_str()} goal — grade ${grade(model)}. [Next Season] still escalates; [Reset] retries this season — scent earlier."
         }
+    } else if won(model) {
+        "Goal banked: ${model.stored.to_str()}/${model.goal.to_str()} with ${ticks_left(model).to_str()} ticks left — keep going for grade/all food, or [Next Season] now. Scent charges ${model.scents.to_str()}."
+    } else if danger(model) {
+        "DANGER: ${ticks_left(model).to_str()} ticks left, need ${need(model).to_str()} more (${required_per_100(model).to_str()}/100 ticks required, pace ${pace_per_100(model).to_str()}/100) — scent now or step and watch the trails. Charges ${model.scents.to_str()}."
     } else {
-        "${carrying(model).to_str()} ants carrying food · goal ${season_goal.to_str()} by tick ${season_ticks.to_str()} · scent charges ${model.scents.to_str()}"
+        "${carrying(model).to_str()} ants carrying · season ${model.season.to_str()} goal ${model.goal.to_str()} by tick ${model.season_len.to_str()} (${ticks_left(model).to_str()} left, need ${need(model).to_str()}, pace ${pace_per_100(model).to_str()}/100, need ${required_per_100(model).to_str()}/100) · scent charges ${model.scents.to_str()}${if model.paused { " · PAUSED" } else { "" }}"
     }
 }
 
 view : Model -> Str
 view = |model| {
-    header = "Ant Colony  tick ${model.ticks.to_str()}  stored ${model.stored.to_str()}/${total_food.to_str()}  food left ${food_left(model).to_str()}"
+    header = "Ant Colony  season ${model.season.to_str()}  tick ${model.ticks.to_str()}/${model.season_len.to_str()}  stored ${model.stored.to_str()}/${total_food.to_str()} (goal ${model.goal.to_str()})  food left ${food_left(model).to_str()}  wins ${model.wins.to_str()}  campaign ${model.campaign.to_str()}${if model.paused { "  PAUSED" } else { "" }}"
     border = "+${Str.join_with(List.repeat("-", width), "")}+"
     grid = List.map(RocList.indices(height), |y| "|${Str.join_with(List.map(RocList.indices(width), |x| cell_char(model, x, y)), "")}|")
-    lines = List.concat(List.concat([header, border], grid), [border, status(model), "N nest  * food  a ant  A ant with food  : food trail  . home trail", "[Tick] [Step 50] [Scent] [Reset]  (scent ne|nw|se|sw drops a lure; text box/terminal accept step N)"])
+    notice_lines = if model.notice == "" { [] } else { ["! ${model.notice}"] }
+    lines = List.concat(List.concat(List.concat([header, border], grid), [border, status(model)]), List.concat(notice_lines, ["N nest  * food  a ant  A ant with food  : food trail  . home trail", "[Tick] [Step 50] [Scent] [Pause] [Next Season] [Reset]  (scent ne|nw|se|sw; step N; aliases t/s/p/n/r; help lists commands)"]))
     Str.join_with(lines, "\n")
 }
 
@@ -436,7 +560,7 @@ layout = |model, _width, _height| view(model)
 
 ## The ants move on the host's tick clock; "tick" and "step N" also work.
 wants : Model -> Str
-wants = |model| if over(model) { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
+wants = |model| if over(model) or model.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())
@@ -454,7 +578,18 @@ records = |model| encode_or_crash(
         { key: "ants", value: RocJson.Array(List.map(model.ants, |a| RocJson.Array([num(a.x), num(a.y), num(a.heading), RocJson.Bool(a.carrying)]))) },
         { key: "outcome", value: RocJson.String(model.outcome) },
         { key: "scents_left", value: num(model.scents) },
-        { key: "season_goal", value: num(season_goal) },
+        { key: "season", value: num(model.season) },
+        { key: "season_goal", value: num(model.goal) },
+        { key: "season_ticks", value: num(model.season_len) },
+        { key: "ticks_left", value: num(ticks_left(model)) },
+        { key: "need", value: num(need(model)) },
+        { key: "pace_per_100", value: num(pace_per_100(model)) },
+        { key: "required_per_100", value: num(required_per_100(model)) },
+        { key: "danger", value: RocJson.Bool(danger(model)) },
+        { key: "paused", value: RocJson.Bool(model.paused) },
+        { key: "wins", value: num(model.wins) },
+        { key: "campaign", value: num(model.campaign) },
+        { key: "notice", value: RocJson.String(model.notice) },
         { key: "grade", value: RocJson.String(grade(model)) },
         {
             key: "app_result",
@@ -464,36 +599,54 @@ records = |model| encode_or_crash(
                 { key: "players", value: RocJson.Array([RocJson.String("observer")]) },
                 { key: "score", value: num(model.stored) },
                 { key: "outcome", value: RocJson.String(if over(model) { "done" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("Colony stored ${model.stored.to_str()} of ${total_food.to_str()} food in ${model.ticks.to_str()} ticks") },
+                { key: "summary", value: RocJson.String("Season ${model.season.to_str()}: colony stored ${model.stored.to_str()} of ${total_food.to_str()} food (goal ${model.goal.to_str()}) in ${model.ticks.to_str()} ticks") },
             ]),
         },
     ]),
 )
 
-## The run depends only on the seed and the tick count, so a snapshot
-## holds just those and restore replays the ticks.
+## The run depends only on the base seed, season and tick count (plus
+## scent events), so a snapshot holds just those and restore replays.
+## v3 adds season/wins/campaign; v1 (seed+tick) and v2 (+scents) legacy
+## snapshots still restore as season 1. Pause/notice are transient and
+## deliberately not snapshotted: a restore comes back unpaused.
 snapshot : Model -> Str
-snapshot = |model| "ant-colony v2 seed ${model.seed.to_str()} tick ${model.ticks.to_str()} scents ${if List.is_empty(model.scent_log) { "none" } else { Str.join_with(model.scent_log, ",") }}"
+snapshot = |model| "ant-colony v3 seed ${model.seed.to_str()} season ${model.season.to_str()} tick ${model.ticks.to_str()} wins ${model.wins.to_str()} campaign ${model.campaign.to_str()} scents ${if List.is_empty(model.scent_log) { "none" } else { Str.join_with(model.scent_log, ",") }}"
 
 restore : Str -> Model
 restore = |text| {
     words = Str.split_on(RocText.trim(text), " ")
-    seed = digits_any(List.get(words, 3) ?? "")
-    ticks = digits_any(List.get(words, 5) ?? "")
     v1 = List.len(words) == 6 and List.get(words, 1) == Ok("v1")
     v2 = List.len(words) == 8 and List.get(words, 1) == Ok("v2") and List.get(words, 6) == Ok("scents")
-    shape = (v1 or v2) and List.get(words, 0) == Ok("ant-colony") and List.get(words, 2) == Ok("seed") and List.get(words, 4) == Ok("tick")
-    if shape and seed.ok and ticks.ok and ticks.value <= tick_cap {
-        events = if v2 { List.keep_if(Str.split_on(List.get(words, 7) ?? "", ","), |e| e != "" and e != "none") } else { [] }
-        replayed = List.fold(RocList.indices(ticks.value + 1), init(seed.value), |m, t| {
-            scented = List.fold(events, m, |acc, e| {
-                parts = Str.split_on(e, ":")
-                at = digits_any(List.get(parts, 0) ?? "")
-                if at.ok and at.value == t { scent(acc, "scent ${List.get(parts, 1) ?? "auto"}") } else { acc }
+    v3 = List.len(words) == 14 and List.get(words, 1) == Ok("v3") and List.get(words, 4) == Ok("season") and List.get(words, 6) == Ok("tick") and List.get(words, 8) == Ok("wins") and List.get(words, 10) == Ok("campaign") and List.get(words, 12) == Ok("scents")
+    legacy_shape = (v1 or v2) and List.get(words, 0) == Ok("ant-colony") and List.get(words, 2) == Ok("seed") and List.get(words, 4) == Ok("tick")
+    v3_shape = v3 and List.get(words, 0) == Ok("ant-colony") and List.get(words, 2) == Ok("seed")
+    seed = digits_any(List.get(words, 3) ?? "")
+    season = if v3 { digits_any(List.get(words, 5) ?? "") } else { { ok: Bool.True, value: 1 } }
+    ticks = digits_any(List.get(words, if v3 { 7 } else { 5 }) ?? "")
+    wins = if v3 { digits_any(List.get(words, 9) ?? "") } else { { ok: Bool.True, value: 0 } }
+    campaign = if v3 { digits_any(List.get(words, 11) ?? "") } else { { ok: Bool.True, value: 0 } }
+    ## Bounds keep replay finite and reject hand-edited nonsense: season
+    ## count, wins no more than seasons played, campaign no more than a
+    ## perfect 120 per finished season, ticks within the season clock.
+    sane = season.ok and season.value >= 1 and season.value <= 1000 and wins.ok and wins.value < season.value and campaign.ok and campaign.value <= 120 * (if season.value == 0 { 0 } else { season.value - 1 }) and ticks.ok and ticks.value <= len_for(season.value) and ticks.value <= tick_cap
+    if (legacy_shape or v3_shape) and seed.ok and sane {
+        events = if v1 { [] } else { List.keep_if(Str.split_on(List.get(words, if v3 { 13 } else { 7 }) ?? "", ","), |e| e != "" and e != "none") }
+        ## At most the 5 charges a season grants; more means tampering.
+        if List.len(events) > 5 {
+            init(0)
+        } else {
+            replayed = List.fold(RocList.indices(ticks.value + 1), init_season(seed.value, season.value, wins.value, campaign.value), |m, t| {
+                scented = List.fold(events, m, |acc, e| {
+                    parts = Str.split_on(e, ":")
+                    at = digits_any(List.get(parts, 0) ?? "")
+                    code = List.get(parts, 1) ?? "auto"
+                    if at.ok and at.value == t { scent(acc, if code == "auto" { "scent" } else { "scent ${code}" }) } else { acc }
+                })
+                if t < ticks.value { tick(scented) } else { scented }
             })
-            if t < ticks.value { tick(scented) } else { scented }
-        })
-        if replayed.ticks == ticks.value { { ..replayed, outcome: "" } } else { init(0) }
+            if replayed.ticks == ticks.value and List.len(replayed.scent_log) == List.len(events) { { ..replayed, outcome: "", notice: "", paused: Bool.False } } else { init(0) }
+        }
     } else {
         init(0)
     }
@@ -568,7 +721,8 @@ expect food_left(forty_two) + carrying(forty_two) + forty_two.stored == total_fo
 expect update(seed0, 1, "{\"v\":1,\"cap\":\"time.tick\"}").ants == one.ants
 
 # Snapshots restore by replay, and the run continues identically.
-expect snapshot(hundred) == "ant-colony v2 seed 0 tick 100 scents none"
+expect snapshot(hundred) == "ant-colony v3 seed 0 season 1 tick 100 wins 0 campaign 0 scents none"
+expect restore("ant-colony v2 seed 0 tick 100 scents none") == { ..hundred, outcome: "" }
 expect restore(snapshot(hundred)) == { ..hundred, outcome: "" }
 expect update(restore(snapshot(hundred)), 1, "step 7").ants == update(hundred, 1, "step 7").ants
 expect restore("ant-colony v1 seed 0 tick 20001") == init(0)
@@ -583,7 +737,7 @@ expect update(hundred, 1, "reset").ticks == 0 and update(hundred, 1, "reset").fo
 expect fade(1) == 0 and fade(1000) == 960 and fade(25) == 24
 expect List.get(List.fold(RocList.indices(60), List.repeat(0, 2), |t, _i| lay(t, 1)), 1) == Ok(trail_cap)
 
-expect Str.contains(view(seed0), "Ant Colony  tick 0  stored 0/120  food left 120")
+expect Str.contains(view(seed0), "Ant Colony  season 1  tick 0/3000  stored 0/120 (goal 60)")
 expect Str.contains(view(seed0), "|  N")
 expect Str.contains(records(hundred), "\"stored\":7") and Str.contains(records(hundred), "\"app_id\":\"ant-colony-sim\"")
 expect wants(seed0) == "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}"
@@ -605,4 +759,89 @@ expect {
     season = List.fold(RocList.indices(3), seed0, |m, _i| update(m, 1, "step 1000"))
     season.ticks <= season_ticks and over(season) and
         (Str.contains(view(season), "Season won") or Str.contains(view(season), "Season lost") or Str.contains(view(season), "All food stored"))
+}
+
+# Lane VO: next-season escalation, DANGER pace, pause, notices, aliases.
+# Win to completion: goal banked at the clock edge, then escalate.
+expect {
+    banked = update({ ..seed0, stored: 60, ticks: 2999 }, 1, "tick")
+    next = update(banked, 1, "next season")
+    over(banked) and won(banked) and Str.contains(view(banked), "Season 1 won") and
+        next.season == 2 and next.goal == 75 and next.season_len == 2800 and
+        next.wins == 1 and next.campaign == banked.stored and next.ticks == 0 and
+        next.scents == 5 and next.outcome == "next-season"
+}
+# Lose to completion: clock runs out short of the goal; next still
+# escalates, wins stay put, and reset retries the same season/seed.
+expect {
+    lost = update({ ..seed0, stored: 10, ticks: 2999 }, 1, "tick")
+    next = update(lost, 1, "n")
+    retry = update(next, 1, "reset")
+    over(lost) and !won(lost) and Str.contains(view(lost), "Season 1 lost") and
+        next.season == 2 and next.wins == 0 and next.campaign == lost.stored and
+        retry.season == 2 and retry.goal == 75 and retry.seed == seed0.seed and
+        retry.food == next.food and retry.campaign == next.campaign
+}
+# Escalation caps/floors, and next is refused mid-season (no farming
+# scent charges or skipping a losing clock).
+expect goal_for(1) == 60 and goal_for(2) == 75 and goal_for(4) == 105 and goal_for(9) == 110
+expect len_for(1) == 3000 and len_for(2) == 2800 and len_for(9) == 2000
+expect {
+    refused = update(update(seed0, 1, "scent"), 1, "next")
+    refused.season == 1 and refused.scents == 4 and refused.outcome == "refused" and
+        Str.contains(refused.notice, "not banked yet")
+}
+# Goal banked early: next is available without waiting out the clock.
+expect {
+    early = update({ ..seed0, stored: 61, ticks: 900 }, 1, "next")
+    early.season == 2 and early.wins == 1 and Str.contains(view({ ..seed0, stored: 61, ticks: 900 }), "Goal banked")
+}
+# DANGER pace line: short clock, exact need/required arithmetic.
+expect {
+    dire = { ..seed0, stored: 10, ticks: 2700 }
+    danger(dire) and ticks_left(dire) == 300 and need(dire) == 50 and
+        required_per_100(dire) == 17 and pace_per_100(dire) == 0 and
+        Str.contains(view(dire), "DANGER: 300 ticks left, need 50 more") and
+        Str.contains(records(dire), "\"danger\":true")
+}
+expect !danger(seed0) and need({ ..seed0, stored: 99 }) == 0
+# Pause: host clock stops and unsubscribes; manual tick single-steps.
+expect {
+    paused = update(seed0, 1, "pause")
+    host = update(paused, 1, "{\"v\":1,\"cap\":\"time.tick\"}")
+    stepped = update(paused, 1, "tick")
+    resumed = update(paused, 1, "p")
+    paused.paused and host.ticks == 0 and host.outcome == "paused" and
+        stepped.ticks == 1 and stepped.paused and !resumed.paused and
+        wants(paused) == "{}" and
+        Str.contains(view(paused), "[Pause] [Next Season]")
+}
+# Invalid input is loud and free: bad scent quadrant spends no charge,
+# unknown/empty/bad-step commands explain themselves in the notice.
+expect {
+    bad_scent = update(seed0, 1, "scent middle")
+    bad_scent.scents == 5 and bad_scent.outcome == "refused" and
+        Str.contains(view(bad_scent), "! scent takes") and
+        update(seed0, 1, "jump").notice != "" and update(seed0, 1, "").outcome == "refused" and
+        Str.contains(update(seed0, 1, "step 0").notice, "step needs") and
+        Str.contains(update(seed0, 1, "help").notice, "next season")
+}
+# Scent charges cannot be farmed: exhausted and post-season scents refuse.
+expect {
+    spent = update({ ..seed0, scents: 0 }, 1, "scent")
+    done = update({ ..seed0, ticks: 3000 }, 1, "scent ne")
+    spent.outcome == "refused" and Str.contains(spent.notice, "No scent charges") and
+        done.outcome == "refused" and update({ ..seed0, ticks: 3000 }, 1, "tick").outcome == "refused"
+}
+# Aliases reach the same actions as the buttons.
+expect update(seed0, 1, "t").ticks == 1 and update(seed0, 1, "s").scents == 4 and update(seed0, 1, "r").outcome == "reset"
+# Snapshot v3 carries the campaign; tampered bounds restore to init(0),
+# and legacy v1/v2 above still restore as season 1.
+expect {
+    season2 = update(update({ ..seed0, stored: 70, ticks: 3000 }, 1, "next"), 1, "scent se")
+    played2 = update(season2, 1, "step 50")
+    restore(snapshot(played2)) == { ..played2, outcome: "", notice: "" } and
+        restore("ant-colony v3 seed 0 season 2 tick 10 wins 5 campaign 0 scents none") == init(0) and
+        restore("ant-colony v3 seed 0 season 1 tick 3001 wins 0 campaign 0 scents none") == init(0) and
+        restore("ant-colony v3 seed 0 season 1 tick 10 wins 0 campaign 0 scents 0:ne,1:ne,2:ne,3:ne,4:ne,5:ne") == init(0)
 }

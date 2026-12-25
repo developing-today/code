@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9588 - Kerberos Simple Password-Authenticated Key Exchange (SPAKE) Pre-authentication
 
 - **Batch / Track**: `21513-b655` / Track G (`G865-G867`)
-- **Primary Source**: IETF RFC 9588, *Kerberos Simple Password-Authenticated Key Exchange (SPAKE) Pre-authentication* (Proposed Standard, Security Area, N. McCallum, August 2024)
+- **Primary Source**: IETF RFC 9588, _Kerberos Simple Password-Authenticated Key Exchange (SPAKE) Pre-authentication_ (Proposed Standard, Security Area, N. McCallum, August 2024)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9588/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

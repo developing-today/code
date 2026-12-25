@@ -49,9 +49,9 @@ Published third-party HTTP SD endpoints should emit discovery attributes with a 
 
 - [Configuration -- Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/configuration/)
 - [Prometheus generic HTTP service discovery -- O11y](https://o11y.eu/blog/prometheus-http-service-discovery/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent target discovery rejection | Endpoint omits `Content-Type: application/json` or returns non-200 status | Enforce `Content-Type: application/json`, `HTTP 200`, and valid JSON (`[]` when empty) in endpoint tests |
-| Auth token exposure in logs/UI | Embedding auth tokens directly in the `http_sd_configs` URL | Use `basic_auth`, `authorization` (Bearer), `oauth2`, or mTLS `tls_config` instead of URL parameters |
-| High-cardinality label explosion | Discovery endpoint emits raw unprefixed metadata labels | Prefix emitted attributes with `__meta_` and allowlist final labels in `relabel_configs` |
-| Cold-start scrape outage on Prometheus restart | Slow or uncached CMDB query times out during initial poll | Cache the rendered JSON snapshot in the SD service with bounded refresh intervals |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent target discovery rejection | Endpoint omits `Content-Type: application/json` or returns non-200 status | Enforce `Content-Type: application/json`, `HTTP 200`, and valid JSON (`[]` when empty) in endpoint tests |
+  | Auth token exposure in logs/UI | Embedding auth tokens directly in the `http_sd_configs` URL | Use `basic_auth`, `authorization` (Bearer), `oauth2`, or mTLS `tls_config` instead of URL parameters |
+  | High-cardinality label explosion | Discovery endpoint emits raw unprefixed metadata labels | Prefix emitted attributes with `__meta_` and allowlist final labels in `relabel_configs` |
+  | Cold-start scrape outage on Prometheus restart | Slow or uncached CMDB query times out during initial poll | Cache the rendered JSON snapshot in the SD service with bounded refresh intervals |

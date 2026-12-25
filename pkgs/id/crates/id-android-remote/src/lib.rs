@@ -321,6 +321,26 @@ pub const RECORDED_CAPABILITY_PLACEHOLDER: &str = "recorded-capability";
 pub struct RemoteWorldSession {
     client: WorldClient,
     recorded: Vec<Value>,
+    /// The history position the session has applied (#31398): a
+    /// snapshot's `current_sequence`, then each event's and view's
+    /// `sequence`, whichever is highest.
+    last_sequence: Option<u64>,
+    /// The resume token the host issued with the last view, if any.
+    resume_token: Option<String>,
+    /// Whether the join resumed from a [`ResumePoint`] without a fresh
+    /// snapshot (#31398).
+    resumed: bool,
+}
+
+/// Where a dropped session left off (#31398): the last applied sequence
+/// and the last view's resume token, presented by the rejoin as `after`
+/// and `resume_token` so the host replays only the missed events.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResumePoint {
+    /// The last world-event sequence the session applied.
+    pub after: u64,
+    /// The resume token of the last view, when the host issued one.
+    pub resume_token: Option<String>,
 }
 
 impl RemoteWorldSession {
@@ -503,6 +523,9 @@ impl RemoteWorldSession {
     /// [`RECORDED_CAPABILITY_PLACEHOLDER`]: recordings are committed
     /// artifacts and must not carry a secret.
     fn record(&mut self, from: &str, frame: &Value) {
+        if from == "server" {
+            self.track(frame);
+        }
         let mut frame = frame.clone();
         if frame.get("capability").is_some()
             && matches!(
@@ -513,6 +536,41 @@ impl RemoteWorldSession {
             frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());
         }
         self.recorded.push(json!({ "from": from, "frame": frame }));
+    }
+
+    /// Advance the history position from one received frame (#31398).
+    fn track(&mut self, frame: &Value) {
+        let sequence = match frame.get("type").and_then(Value::as_str) {
+            Some("snapshot") => frame["snapshot"]["current_sequence"].as_u64(),
+            Some("event") => frame["event"]["sequence"].as_u64(),
+            Some("view") => {
+                self.resume_token = frame["resume_token"].as_str().map(str::to_owned);
+                frame["sequence"].as_u64()
+            }
+            _ => None,
+        };
+        if let Some(sequence) = sequence {
+            self.last_sequence = Some(self.last_sequence.map_or(sequence, |at| at.max(sequence)));
+        }
+    }
+
+    /// Where this session would resume from after a drop (#31398), or
+    /// `None` before it has applied any history.
+    #[must_use]
+    pub fn resume_point(&self) -> Option<ResumePoint> {
+        self.last_sequence.map(|after| ResumePoint {
+            after,
+            resume_token: self.resume_token.clone(),
+        })
+    }
+
+    /// Whether this session's join resumed from a [`ResumePoint`] (#31398):
+    /// the host replayed the missed events, contiguously, instead of
+    /// sending a fresh snapshot. A shell keeps its chat and open form
+    /// across a resumed join and starts afresh otherwise.
+    #[must_use]
+    pub const fn resumed(&self) -> bool {
+        self.resumed
     }
 
     /// The frames this session has sent and received so far, in order,
@@ -681,6 +739,25 @@ pub async fn join_world_session(
     world: Option<&str>,
     capability: &str,
 ) -> Result<(RemoteWorldSession, RemoteView)> {
+    join_world_session_from(endpoint, addr, world, capability, None).await
+}
+
+/// Join like [`join_world_session`], resuming from where a dropped
+/// session left off (#31398). The join presents `resume.after` and its
+/// resume token; the host replays the events after it, or sends a fresh
+/// snapshot when that history is gone. [`RemoteWorldSession::resumed`]
+/// says which happened.
+///
+/// # Errors
+///
+/// As for [`join_world_session`].
+pub async fn join_world_session_from(
+    endpoint: &Endpoint,
+    addr: EndpointAddr,
+    world: Option<&str>,
+    capability: &str,
+    resume: Option<&ResumePoint>,
+) -> Result<(RemoteWorldSession, RemoteView)> {
     if capability.trim().is_empty() {
         bail!("join capability is empty");
     }
@@ -691,6 +768,9 @@ pub async fn join_world_session(
     let mut session = RemoteWorldSession {
         client,
         recorded: Vec::new(),
+        last_sequence: None,
+        resume_token: None,
+        resumed: false,
     };
     // The host admits a join only for the module the client names
     // (#19253): it binds a verified release preflight to admission, so
@@ -704,8 +784,11 @@ pub async fn join_world_session(
     let mut join_frame = json!({
         "type": "join",
         "capability": capability,
-        "after": null,
+        "after": resume.map(|point| point.after),
     });
+    if let Some(token) = resume.and_then(|point| point.resume_token.as_deref()) {
+        join_frame["resume_token"] = Value::String(token.to_owned());
+    }
     if let Some(hash) = active.module_hash {
         join_frame["expected_module_hash"] = Value::String(hash);
     }
@@ -718,10 +801,37 @@ pub async fn join_world_session(
         .await
         .context("send world-session join")?;
     session.record("client", &join_frame);
+    let joined_at = session.recorded.len();
     let first_view = tokio::time::timeout(INITIAL_VIEW_TIMEOUT, session.next_view())
         .await
         .context("timed out waiting for the initial host view")??;
+    session.resumed = resume
+        .is_some_and(|point| resumed_contiguously(&session.recorded[joined_at..], point.after));
     Ok((session, first_view))
+}
+
+/// Whether the frames a join received up to its first view resumed from
+/// `after` (#31398): no fresh snapshot, and the first replayed event, if
+/// any, continues the history at `after + 1` (the TUI's divergence rule).
+fn resumed_contiguously(received: &[Value], after: u64) -> bool {
+    let frames = received
+        .iter()
+        .filter(|entry| entry["from"] == "server")
+        .map(|entry| &entry["frame"]);
+    let mut first_event = true;
+    for frame in frames {
+        match frame.get("type").and_then(Value::as_str) {
+            Some("snapshot") => return false,
+            Some("event") if first_event => {
+                first_event = false;
+                if frame["event"]["sequence"].as_u64() != after.checked_add(1) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 /// Parse an Iroh endpoint ID, compact node-ID/socket address, or serialized
@@ -768,7 +878,7 @@ mod tests {
     use std::net::SocketAddr;
 
     use iroh::{EndpointAddr, EndpointId, TransportAddr};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::{
         ActiveModule, RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame, parse_endpoint_addr,
@@ -864,6 +974,23 @@ mod tests {
             super::parse_session_update(&event).expect("contract-valid event"),
             Some(super::RemoteSessionUpdate::Event(event.clone()))
         );
+    }
+
+    #[test]
+    fn a_join_resumes_only_without_a_snapshot_and_contiguously() {
+        let server = |frame: Value| json!({"from": "server", "frame": frame});
+        let event =
+            |sequence: u64| server(json!({"type": "event", "event": {"sequence": sequence}}));
+        let view = server(json!({"type": "view", "sequence": 9}));
+        assert!(super::resumed_contiguously(&[view.clone()], 9));
+        assert!(super::resumed_contiguously(
+            &[event(8), view.clone(), event(9)],
+            7
+        ));
+        assert!(!super::resumed_contiguously(&[event(9), view.clone()], 7));
+        let snapshot = server(json!({"type": "snapshot", "snapshot": {"current_sequence": 9}}));
+        assert!(!super::resumed_contiguously(&[snapshot, view], 7));
+        assert!(!super::resumed_contiguously(&[event(1)], u64::MAX));
     }
 
     #[test]

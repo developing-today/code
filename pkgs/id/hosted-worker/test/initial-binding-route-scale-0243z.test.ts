@@ -15,15 +15,16 @@ function validPayload(overrides: Record<string, unknown> = {}): Record<string, u
   return {
     account: {
       account_id: "acct-001",
-      provider: "oidc",
-      subject: "sub-001",
-      email: "user@example.com",
+      sub: "sub-001",
+      email_contact: "user@example.com",
+      created_at: "2026-12-25T00:00:00Z",
+      tier: "standard",
     },
     binding: {
       binding_id: "bind-001",
       account_id: "acct-001",
-      jurisdiction: "us",
       iroh_id: VALID_IROH_ID,
+      bound_at: "2026-12-25T00:00:00Z",
     },
     ...overrides,
   };
@@ -244,8 +245,8 @@ test("POST initial-binding enforces content-type, 4096-byte body limit, JSON sha
           binding: {
             binding_id: "bind-001",
             account_id: "acct-999",
-            jurisdiction: "us",
             iroh_id: VALID_IROH_ID,
+            bound_at: "2026-12-25T00:00:00Z",
           },
         }),
       ),
@@ -265,8 +266,8 @@ test("POST initial-binding enforces content-type, 4096-byte body limit, JSON sha
           binding: {
             binding_id: "bind-001",
             account_id: "acct-001",
-            jurisdiction: "us",
             iroh_id: "A".repeat(64),
+            bound_at: "2026-12-25T00:00:00Z",
           },
         }),
       ),
@@ -274,5 +275,7 @@ test("POST initial-binding enforces content-type, 4096-byte body limit, JSON sha
     env,
   );
   assert.equal(badHex.status, 400);
-  assert.equal((await readJson(badHex)).error, "invalid_initial_binding");
+  const badHexBody = await readJson(badHex);
+  assert.equal(badHexBody.error, "invalid_initial_binding");
+  assert.match(String(badHexBody.message), /iroh_id/);
 });

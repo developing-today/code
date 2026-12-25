@@ -55,9 +55,9 @@ Primary references:
 3. **Never Combine Structural Pinning with `#[repr(packed)]` or `Option::take`
    on Pinned Fields**: Keep pinned fields strictly behind `#[pin]` projections and
    separate unpinned metadata into ordinary fields.
-| Concept | Semantics | Soundness Requirement |
-| --- | --- | --- |
-| **`Pin<P>`** | Wraps a pointer `P` (`&mut T`, `Box<T>`, etc.), pinning `P::Target` -- not `P` itself | Once pinned, `T`'s memory location must not be moved or repurposed before `drop` runs |
-| **`Unpin` auto-trait** | Implemented automatically for types whose fields are all `Unpin` | Safe to implement, so library authors offering structural pin projections MUST NOT manually add `impl<T> Unpin for Wrapper<T>` |
-| **Drop guarantee** | Pinned storage cannot be deallocated or overwritten without running `T::drop` | Prevents dangling pointers into intrusive/self-referential nodes; note that leaking memory without reusing storage does not violate this |
-| **Structural pinning** | Projecting `Pin<&mut Wrapper<T>>` to `Pin<&mut T>` for selected fields | Requires: (1) structural `Unpin`, (2) `Drop` must treat `&mut self` as pinned (never move pinned fields; never `#[repr(packed)]`), (3) no `take`-like or `RefCell`-like APIs that hand out `&mut T` after pinning |
+   | Concept | Semantics | Soundness Requirement |
+   | --- | --- | --- |
+   | **`Pin<P>`** | Wraps a pointer `P` (`&mut T`, `Box<T>`, etc.), pinning `P::Target` -- not `P` itself | Once pinned, `T`'s memory location must not be moved or repurposed before `drop` runs |
+   | **`Unpin` auto-trait** | Implemented automatically for types whose fields are all `Unpin` | Safe to implement, so library authors offering structural pin projections MUST NOT manually add `impl<T> Unpin for Wrapper<T>` |
+   | **Drop guarantee** | Pinned storage cannot be deallocated or overwritten without running `T::drop` | Prevents dangling pointers into intrusive/self-referential nodes; note that leaking memory without reusing storage does not violate this |
+   | **Structural pinning** | Projecting `Pin<&mut Wrapper<T>>` to `Pin<&mut T>` for selected fields | Requires: (1) structural `Unpin`, (2) `Drop` must treat `&mut self` as pinned (never move pinned fields; never `#[repr(packed)]`), (3) no `take`-like or `RefCell`-like APIs that hand out `&mut T` after pinning |

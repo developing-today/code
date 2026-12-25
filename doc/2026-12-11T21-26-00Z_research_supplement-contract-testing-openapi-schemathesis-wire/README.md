@@ -55,9 +55,9 @@ Even when a server matches its updated OpenAPI spec, removing a field, tightenin
 3. [Schemathesis Repository](https://github.com/schemathesis/schemathesis)
 4. [oasdiff Repository (OpenAPI Breaking-Change Detector)](https://github.com/tufin/oasdiff)
 5. [Pact Contract Testing Documentation](https://docs.pact.io/)
-| Contract Gate | Recommended Default for ID | Trade-Off / Guardrail |
-| :--- | :--- | :--- |
-| Spec generation | Derive OpenAPI 3.1 from Rust serde types + commit generated spec to repo | CI fails if checked-in spec diverges from Rust types |
-| Breaking-change check | Run `oasdiff breaking` against `origin/main` spec in PR CI | Allows additive fields freely; flags breaking changes for explicit review/versioning |
-| Automated fuzzing | Run Schemathesis against an ephemeral local ID server in CI/nightly | Seed Hypothesis deterministically and assert zero `5xx` and 100% response-schema conformance |
-| TypeScript client sync | Generate TS types from the checked-in OpenAPI spec | Eliminates hand-duplicated Rust/TS DTO definitions |
+   | Contract Gate | Recommended Default for ID | Trade-Off / Guardrail |
+   | :--- | :--- | :--- |
+   | Spec generation | Derive OpenAPI 3.1 from Rust serde types + commit generated spec to repo | CI fails if checked-in spec diverges from Rust types |
+   | Breaking-change check | Run `oasdiff breaking` against `origin/main` spec in PR CI | Allows additive fields freely; flags breaking changes for explicit review/versioning |
+   | Automated fuzzing | Run Schemathesis against an ephemeral local ID server in CI/nightly | Seed Hypothesis deterministically and assert zero `5xx` and 100% response-schema conformance |
+   | TypeScript client sync | Generate TS types from the checked-in OpenAPI spec | Eliminates hand-duplicated Rust/TS DTO definitions |

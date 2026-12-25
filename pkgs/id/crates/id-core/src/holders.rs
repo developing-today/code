@@ -262,8 +262,7 @@ impl ProviderTable {
             for h in &ann.hashes {
                 let ranges = summaries
                     .get(h)
-                    .map(|r| (*r).clone())
-                    .unwrap_or(HeldRanges::Unknown);
+                    .map_or(HeldRanges::Unknown, |r| (*r).clone());
                 let hash_map = world_map.entry(*h).or_default();
                 hash_map.insert(
                     ann.node_id,
@@ -309,8 +308,7 @@ impl ProviderTable {
         guard
             .worlds
             .get(&world_key)
-            .map(std::collections::HashMap::len)
-            .unwrap_or(0)
+            .map_or(0, std::collections::HashMap::len)
     }
 
     /// Remove entries older than `max_age`. Returns the number removed.
@@ -318,7 +316,7 @@ impl ProviderTable {
         let mut guard = self.write_entries();
         let mut removed = 0usize;
         let mut pruned: Vec<(Option<String>, EndpointId, Hash)> = Vec::new();
-        for (world, world_map) in guard.worlds.iter_mut() {
+        for (world, world_map) in &mut guard.worlds {
             for (hash, hash_map) in world_map.iter_mut() {
                 let before = hash_map.len();
                 let doomed: Vec<EndpointId> = hash_map
@@ -380,8 +378,7 @@ impl Default for ProviderTable {
 pub fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Build a holder announcement for a public world from a set of held hashes.

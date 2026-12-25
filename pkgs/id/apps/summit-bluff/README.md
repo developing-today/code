@@ -46,7 +46,7 @@ Declared in `app.toml`:
 Run in the pinned ID build environment from `pkgs/id/apps/summit-bluff/` (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 25 expect checks in game/Game.roc
+roc test game/main.roc        # 30 expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

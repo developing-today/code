@@ -68,7 +68,8 @@ proptest! {
                 (extra_name.clone(), extra_body.clone()),
             ],
         };
-        prop_assert_ne!(id1.as_str(), mutated.snapshot_id().as_str());
+        let mutated_id = mutated.snapshot_id();
+        prop_assert_ne!(&id1, &mutated_id);
 
         // Reordering distinct files changes the snapshot identity.
         let reordered = DevSources {
@@ -78,7 +79,8 @@ proptest! {
                 ("main.roc".to_owned(), main_body),
             ],
         };
-        prop_assert_ne!(id1.as_str(), reordered.snapshot_id().as_str());
+        let reordered_id = reordered.snapshot_id();
+        prop_assert_ne!(&id1, &reordered_id);
     }
 
     #[test]

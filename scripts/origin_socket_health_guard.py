@@ -7,6 +7,7 @@ were ready. Socket state, service state, and tunnel state are three
 distinct signals; health is the conjunction, and a watchdog that checks
 only the tunnel edge cannot see a dead origin socket. Live wiring open.
 """
+
 from __future__ import annotations
 
 import sys
@@ -19,8 +20,7 @@ def validate_origin_health(report: dict) -> list[str]:
     socket_ok = report.get("socket_unit_active") is True
     service_ok = report.get("service_local_health_ok") is True
     tunnel_ok = report.get("tunnel_connectors_ready") is True
-    if report.get("reported_healthy") and not (socket_ok and service_ok
-                                                and tunnel_ok):
+    if report.get("reported_healthy") and not (socket_ok and service_ok and tunnel_ok):
         findings.append("healthy requires socket + service + tunnel all ok")
     if service_ok and not socket_ok and not report.get("socket_failure_named"):
         findings.append("dead origin socket with healthy service must be named")
@@ -39,11 +39,15 @@ def validate_origin_health(report: dict) -> list[str]:
 
 
 def _self_check() -> int:
-    rep = {"socket_unit_active": True, "service_local_health_ok": True,
-           "tunnel_connectors_ready": True, "reported_healthy": True,
-           "watchdog_checks_socket_unit": True,
-           "socket_auto_restart_or_alert": True,
-           "declared_ports": [4801, 4879]}
+    rep = {
+        "socket_unit_active": True,
+        "service_local_health_ok": True,
+        "tunnel_connectors_ready": True,
+        "reported_healthy": True,
+        "watchdog_checks_socket_unit": True,
+        "socket_auto_restart_or_alert": True,
+        "declared_ports": [4801, 4879],
+    }
     assert validate_origin_health(rep) == []
     dead = dict(rep, socket_unit_active=False)
     assert validate_origin_health(dead)

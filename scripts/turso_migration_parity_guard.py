@@ -39,12 +39,19 @@ def check(record: dict) -> list[str]:
 
 def _self_check() -> None:
     ok = {
-        "tables": [{
-            "name": "public.notes", "source_rows": 5, "target_rows": 5,
-            "checksum_match": True, "cut_over": True,
-            "dual_read_diff_clean": True, "rls_policies": True,
-            "rls_translated": True, "writes_fenced": True,
-        }],
+        "tables": [
+            {
+                "name": "public.notes",
+                "source_rows": 5,
+                "target_rows": 5,
+                "checksum_match": True,
+                "cut_over": True,
+                "dual_read_diff_clean": True,
+                "rls_policies": True,
+                "rls_translated": True,
+                "writes_fenced": True,
+            }
+        ],
         "rollback_rehearsed": True,
         "left_on_supabase": [{"name": "agent.tasks", "reason": "keep-postgres"}],
     }

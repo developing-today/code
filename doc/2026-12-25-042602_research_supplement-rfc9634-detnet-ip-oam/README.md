@@ -3,7 +3,7 @@
 - **Batch**: `21513-b662` (`offset-producer-seat`)
 - **Track / Cells**: Track H (`H874-H876`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9634, *Operations, Administration, and Maintenance (OAM) for Deterministic Networking (DetNet) with the IP Data Plane* (Informational, October 2024) -- https://www.rfc-editor.org/info/rfc9634/
+- **Primary Source**: IETF RFC 9634, _Operations, Administration, and Maintenance (OAM) for Deterministic Networking (DetNet) with the IP Data Plane_ (Informational, October 2024) -- https://www.rfc-editor.org/info/rfc9634/
 - **Status**: Producer-complete research supplement (`compiled_by_producer: false`); awaiting integrator review and source-link verification.
 
 ## 1. Scope and Specification Summary

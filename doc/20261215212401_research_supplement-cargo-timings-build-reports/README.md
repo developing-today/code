@@ -35,9 +35,10 @@ Note that `rustc` coordinates internal parallel codegen units with Cargo through
 2. **Duplicate crate versions**: Inspect the unit table for the same crate compiled twice under different semver versions and unify versions via `cargo tree -d`.
 3. **Feature bloat**: Trim unused default features on heavy transitive crates to shrink both `.rmeta` generation and lavender codegen tails.
 4. **Combine with `--unit-graph`**: Pair `--timings` with `cargo build --unit-graph -Z unstable-options` when you need the exact static dependency DAG in JSON without running `rustc`.
-  - The Cargo Book, *Build Timings & Unstable Features* (`https://doc.rust-lang.org/beta/cargo/CHANGELOG.html`, `https://dokk.org/documentation/rust-cargo/0.59.0/reference/unstable.html`)
-| Line | Color | Meaning |
-| --- | --- | --- |
-| **Active** | Green | Units currently executing under Cargo's jobserver |
-| **Waiting** | Red | Units ready to run but blocked on a free jobserver slot |
-| **Inactive** | Blue | Units still blocked waiting for upstream dependencies |
+
+- The Cargo Book, _Build Timings & Unstable Features_ (`https://doc.rust-lang.org/beta/cargo/CHANGELOG.html`, `https://dokk.org/documentation/rust-cargo/0.59.0/reference/unstable.html`)
+  | Line | Color | Meaning |
+  | --- | --- | --- |
+  | **Active** | Green | Units currently executing under Cargo's jobserver |
+  | **Waiting** | Red | Units ready to run but blocked on a free jobserver slot |
+  | **Inactive** | Blue | Units still blocked waiting for upstream dependencies |

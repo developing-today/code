@@ -20,4 +20,5 @@ Built for the Xerox PARC Cedar environment, Birrell and Nelson's RPC design stru
 ## 3. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the paper URLs resolve.
-  - A. D. Birrell and B. J. Nelson, "Implementing Remote Procedure Calls," *ACM Transactions on Computer Systems (TOCS)*, vol. 2, no. 1, pp. 39-59, February 1984 (<https://www.semanticscholar.org/paper/Implementing-remote-procedure-calls-Birrell-Nelson/21474d50689bb4b4af6399c4bae2cb612f382713>)
+
+- A. D. Birrell and B. J. Nelson, "Implementing Remote Procedure Calls," _ACM Transactions on Computer Systems (TOCS)_, vol. 2, no. 1, pp. 39-59, February 1984 (<https://www.semanticscholar.org/paper/Implementing-remote-procedure-calls-Birrell-Nelson/21474d50689bb4b4af6399c4bae2cb612f382713>)

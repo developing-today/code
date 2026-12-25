@@ -434,6 +434,10 @@ impl WorldActor {
                 return;
             }
             self.metrics.record_queue_depth(receiver.len() as u64);
+            // A scope preflight authorizes the following operation. Counting it
+            // as work here would charge admitted operations twice and turn a
+            // flood of bucket refusals into host-wide overload (#20616).
+            let scope_preflight = matches!(&command, WorldCommand::AuthorizeScope { .. });
             // Group commit (#8239): an unsigned Input at the head of the
             // queue drains the unsigned Inputs already behind it into one
             // batch, persisted with a single journal sync. The drain stops
@@ -497,7 +501,7 @@ impl WorldActor {
             }
             if std::mem::take(&mut self.command_refused) {
                 self.metrics.record_refused_command();
-            } else {
+            } else if !scope_preflight {
                 self.metrics.record_command(started.elapsed());
             }
             self.after_change().await;

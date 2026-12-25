@@ -60,9 +60,9 @@ unused_dependencies = "deny"
 - Rust Release Notes (Rust 1.97-1.100 Cargo entries): https://doc.rust-lang.org/releases.html
 - Rust GitHub Releases Archive: https://github.com/rust-lang/rust/releases
 - The Cargo Book -- Configuration Reference: https://doc.rust-lang.org/cargo/reference/config.html
-| Setting / Behavior | Release | Role in CI and Build Pipelines |
-| --- | --- | --- |
-| `build.warnings = "deny"` | Cargo 1.97+ | Controls how lint warnings from local packages are treated without passing `-Dwarnings` via `RUSTFLAGS` (which can break upstream dependencies or cache keys). |
-| `resolver.lockfile-path` | Cargo 1.97+ | Specifies an alternate path for `Cargo.lock` during resolution, supporting read-only source trees and hermetic build mounts. |
-| `cargo-install` lockfile default | Cargo 1.100 | Uses the lockfile packaged inside the `.crate` tarball by default; `--locked` in `cargo install` becomes a no-op. |
-| Intermediate build artifact layout | Cargo 1.100 | Internal build directory layout changed; external tooling must consume Cargo JSON messages (`--message-format=json`) instead of hard-coding target directory paths. |
+  | Setting / Behavior | Release | Role in CI and Build Pipelines |
+  | --- | --- | --- |
+  | `build.warnings = "deny"` | Cargo 1.97+ | Controls how lint warnings from local packages are treated without passing `-Dwarnings` via `RUSTFLAGS` (which can break upstream dependencies or cache keys). |
+  | `resolver.lockfile-path` | Cargo 1.97+ | Specifies an alternate path for `Cargo.lock` during resolution, supporting read-only source trees and hermetic build mounts. |
+  | `cargo-install` lockfile default | Cargo 1.100 | Uses the lockfile packaged inside the `.crate` tarball by default; `--locked` in `cargo install` becomes a no-op. |
+  | Intermediate build artifact layout | Cargo 1.100 | Internal build directory layout changed; external tooling must consume Cargo JSON messages (`--message-format=json`) instead of hard-coding target directory paths. |

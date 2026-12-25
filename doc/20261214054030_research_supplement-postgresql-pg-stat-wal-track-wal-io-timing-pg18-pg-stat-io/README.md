@@ -44,7 +44,7 @@ This supplement synthesizes PostgreSQL cumulative WAL statistics -- specifically
 
 - [27.2. The Cumulative Statistics System -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/monitoring-stats.html)
 - [PostgreSQL 18.0 Release Notes -- PostgreSQL Documentation](https://www.postgresql.org/docs/release/18.0/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| High `wal_buffers_full` stalls write-heavy transactions | Default `wal_buffers` sizing under bursty commit workloads forces synchronous flushes before commit | Track `wal_buffers_full` delta per minute and increase `wal_buffers` when buffer-full flushes spike |
-| Unexplained WAL volume amplification (`wal_bytes`) | Frequent checkpoints or low `max_wal_size` triggering excessive full-page writes | Correlate `wal_fpi` rate against `wal_bytes` and tune `checkpoint_timeout` / `max_wal_size` / `wal_compression` |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | High `wal_buffers_full` stalls write-heavy transactions | Default `wal_buffers` sizing under bursty commit workloads forces synchronous flushes before commit | Track `wal_buffers_full` delta per minute and increase `wal_buffers` when buffer-full flushes spike |
+  | Unexplained WAL volume amplification (`wal_bytes`) | Frequent checkpoints or low `max_wal_size` triggering excessive full-page writes | Correlate `wal_fpi` rate against `wal_bytes` and tune `checkpoint_timeout` / `max_wal_size` / `wal_compression` |

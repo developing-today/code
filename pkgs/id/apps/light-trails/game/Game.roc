@@ -9,10 +9,16 @@ import lib.RocText
 # race is a draw.
 #
 # Rider A steers with w/a/s/d, B with i/j/k/l, C with t/f/g/h and D with
-# up/left/down/right. A turn takes effect on the next tick, and a rider
-# cannot turn straight back on themselves. Before the first tick, "players
-# 3" or "players 4" adds riders (two race by default). "time.tick" events
-# (or "tick") advance the race and "reset" starts again.
+# up/left/down/right (either case; the [Up]/[Left]/[Down]/[Right] button
+# row steers A). A turn takes effect on the next tick, and a rider cannot
+# turn straight back on themselves. Before the first tick, "players 3" /
+# [3P] or "players 4" / [4P] adds riders (two race by default); steering a
+# rider joins them as human. "time.tick" events (or "tick") advance the
+# race, "reset" reruns the same round with the same riders and humans,
+# and "rematch"/"next" after the race (or once A is out) starts the next
+# one: an A win adds a rider up to four and speeds the clock up a step,
+# a loss or draw retries the round. Invalid input explains itself in the
+# view instead of being silently dropped.
 
 Rider : { x : U64, y : U64, heading : Str, want : Str, alive : Bool, human : Bool }
 
@@ -22,6 +28,8 @@ Model : {
     ticks : U64,
     riders : List(Rider),
     grid : List(U64),
+    round : U64,
+    notice : U64,
 }
 
 Game := {}.{
@@ -74,18 +82,29 @@ trail_names : List(Str)
 trail_names = ["a", "b", "c", "d"]
 
 init : U64 -> Model
-init = |seed| setup(seed, 2)
+init = |seed| setup(seed, 2, 1, [Bool.True, Bool.False, Bool.False, Bool.False])
 
-## A race with `count` riders at their starting cells.
-setup : U64, U64 -> Model
-setup = |seed, count| {
-    riders = List.map_with_index(starts, |s, i| { x: s.x, y: s.y, heading: s.heading, want: s.heading, alive: i < count, human: i == 0 })
+## A race with `count` riders at their starting cells, keeping which
+## riders a human has joined as (reset/rematch never drop them back to
+## CPU) and the round the clock speed escalates with.
+setup : U64, U64, U64, List(Bool) -> Model
+setup = |seed, count, round, humans| {
+    riders = List.map_with_index(
+        starts,
+        |s, i| {
+            human = match List.get(humans, i) {
+                Ok(joined) => joined
+                Err(_) => Bool.False
+            }
+            { x: s.x, y: s.y, heading: s.heading, want: s.heading, alive: i < count, human: human }
+        },
+    )
     grid = List.fold(
         List.map_with_index(riders, |r, i| { rider: r, mark: i + 1 }),
         empty_grid,
         |cells, entry| if entry.rider.alive { mark(cells, entry.rider.y * width + entry.rider.x, entry.mark) } else { cells },
     )
-    { seed: seed, count: count, ticks: 0, riders: riders, grid: grid }
+    { seed: seed, count: count, ticks: 0, riders: riders, grid: grid, round: round, notice: 0 }
 }
 
 mark : List(U64), U64, U64 -> List(U64)
@@ -137,29 +156,77 @@ opposite = |heading|
         "l"
     }
 
+is_reset : Str -> Bool
+is_reset = |k| k == "reset" or k == "RESET" or k == "Reset" or k == "[Reset]"
+
+is_rematch : Str -> Bool
+is_rematch = |k| k == "rematch" or k == "Rematch" or k == "REMATCH" or k == "[Rematch]" or k == "next" or k == "Next" or k == "[Next]" or k == "again" or k == "play again"
+
+is_help : Str -> Bool
+is_help = |k| k == "help" or k == "Help" or k == "[Help]" or k == "goal" or k == "Goal" or k == "?"
+
+is_step : Str -> Bool
+is_step = |k| k == "tick" or k == "Tick" or k == "[Tick]" or k == "step" or k == "Step" or k == "[Step]"
+
+## The rider count a players command asks for, or 0 for anything else.
+players_of : Str -> U64
+players_of = |k|
+    if k == "players 2" or k == "2" or k == "2p" or k == "2P" or k == "[2P]" {
+        2
+    } else if k == "players 3" or k == "3" or k == "3p" or k == "3P" or k == "[3P]" {
+        3
+    } else if k == "players 4" or k == "4" or k == "4p" or k == "4P" or k == "[4P]" {
+        4
+    } else {
+        0
+    }
+
+humans_of : Model -> List(Bool)
+humans_of = |model| List.map(model.riders, |r| r.human)
+
+a_alive : Model -> Bool
+a_alive = |model|
+    match List.get(model.riders, 0) {
+        Ok(r) => r.alive
+        Err(_) => Bool.False
+    }
+
+## The race after this one: an A win adds a rider (up to four) and
+## advances the round, which starts the clock a step faster; a loss, a
+## draw, or bailing out once A is dead retries the same round.
+next_round : Model -> Model
+next_round = |model| {
+    won = winner(model) == "A"
+    count = if won and model.count < 4 { model.count + 1 } else { model.count }
+    round = if won and model.round < 99 { model.round + 1 } else { model.round }
+    { ..setup(model.seed, count, round, humans_of(model)), notice: if won { 9 } else { 0 } }
+}
+
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
-    if trimmed == "reset" or trimmed == "RESET" {
-        setup(model.seed, model.count)
-    } else if over(model) {
-        model
-    } else if trimmed == "tick" {
-        tick(model)
-    } else if trimmed == "players 2" or trimmed == "players 3" or trimmed == "players 4" {
-        riders = if trimmed == "players 2" { 2 } else if trimmed == "players 3" { 3 } else { 4 }
+    asked = players_of(trimmed)
+    if is_reset(trimmed) {
+        setup(model.seed, model.count, model.round, humans_of(model))
+    } else if is_rematch(trimmed) {
+        if over(model) or !a_alive(model) { next_round(model) } else { { ..model, notice: 7 } }
+    } else if is_help(trimmed) {
+        { ..model, notice: 6 }
+    } else if asked != 0 {
         if model.ticks == 0 {
-            setup(model.seed, riders)
+            { ..setup(model.seed, asked, model.round, humans_of(model)), notice: 5 }
         } else {
-            model
+            { ..model, notice: 3 }
         }
+    } else if is_step(trimmed) {
+        if over(model) { model } else { { ..tick(model), notice: 0 } }
     } else {
         match RocJson.decode(trimmed) {
             Ok(doc) =>
                 if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
-                    tick(model)
+                    if over(model) { model } else { { ..tick(model), notice: 0 } }
                 } else {
-                    model
+                    { ..model, notice: 1 }
                 }
 
             Err(_) => steer(model, trimmed)
@@ -170,51 +237,66 @@ update = |model, _pid, ev| {
 ## Which rider a key steers and where.
 key_of : Str -> { rider : U64, heading : Str }
 key_of = |k|
-    if k == "w" {
+    if k == "w" or k == "W" or k == "Up" or k == "[Up]" or k == "↑" {
         { rider: 0, heading: "u" }
-    } else if k == "a" {
+    } else if k == "a" or k == "A" or k == "Left" or k == "[Left]" or k == "←" {
         { rider: 0, heading: "l" }
-    } else if k == "s" {
+    } else if k == "s" or k == "S" or k == "Down" or k == "[Down]" or k == "↓" {
         { rider: 0, heading: "d" }
-    } else if k == "d" {
+    } else if k == "d" or k == "D" or k == "Right" or k == "[Right]" or k == "→" {
         { rider: 0, heading: "r" }
-    } else if k == "i" {
+    } else if k == "i" or k == "I" {
         { rider: 1, heading: "u" }
-    } else if k == "j" {
+    } else if k == "j" or k == "J" {
         { rider: 1, heading: "l" }
-    } else if k == "k" {
+    } else if k == "k" or k == "K" {
         { rider: 1, heading: "d" }
-    } else if k == "l" {
+    } else if k == "l" or k == "L" {
         { rider: 1, heading: "r" }
-    } else if k == "t" {
+    } else if k == "t" or k == "T" {
         { rider: 2, heading: "u" }
-    } else if k == "f" {
+    } else if k == "f" or k == "F" {
         { rider: 2, heading: "l" }
-    } else if k == "g" {
+    } else if k == "g" or k == "G" {
         { rider: 2, heading: "d" }
-    } else if k == "h" {
+    } else if k == "h" or k == "H" {
         { rider: 2, heading: "r" }
-    } else if k == "up" {
+    } else if k == "up" or k == "ArrowUp" or k == "arrow-up" {
         { rider: 3, heading: "u" }
-    } else if k == "left" {
+    } else if k == "left" or k == "ArrowLeft" or k == "arrow-left" {
         { rider: 3, heading: "l" }
-    } else if k == "down" {
+    } else if k == "down" or k == "ArrowDown" or k == "arrow-down" {
         { rider: 3, heading: "d" }
-    } else if k == "right" {
+    } else if k == "right" or k == "ArrowRight" or k == "arrow-right" {
         { rider: 3, heading: "r" }
     } else {
         { rider: 9, heading: "" }
     }
 
 ## Set a rider's next heading, unless it would turn them straight back.
+## Every refusal says so (notice) instead of silently doing nothing.
 steer : Model, Str -> Model
 steer = |model, k| {
     wanted = key_of(k)
-    riders = List.map_with_index(
-        model.riders,
-        |r, i| if i == wanted.rider and r.alive and wanted.heading != opposite(r.heading) { { ..r, want: wanted.heading, human: Bool.True } } else { r },
-    )
-    { ..model, riders: riders }
+    rider = match List.get(model.riders, wanted.rider) {
+        Ok(found) => found
+        Err(_) => { x: 0, y: 0, heading: "u", want: "u", alive: Bool.False, human: Bool.False }
+    }
+    if over(model) {
+        { ..model, notice: 4 }
+    } else if wanted.rider == 9 {
+        { ..model, notice: 1 }
+    } else if wanted.rider >= model.count or !rider.alive {
+        { ..model, notice: 8 }
+    } else if wanted.heading == opposite(rider.heading) {
+        { ..model, notice: 2 }
+    } else {
+        riders = List.map_with_index(
+            model.riders,
+            |r, i| if i == wanted.rider { { ..r, want: wanted.heading, human: Bool.True } } else { r },
+        )
+        { ..model, riders: riders, notice: 0 }
+    }
 }
 
 ## The cell a rider moves into, and whether it is on the grid.
@@ -317,6 +399,70 @@ tick = |raw| {
     { ..model, ticks: ticks, riders: riders, grid: grid }
 }
 
+## Clock interval: a step faster every 40 ticks, and a step faster
+## again for each round an A win has advanced.
+interval : Model -> Str
+interval = |model| {
+    base = if model.ticks < 40 { 0 } else if model.ticks < 80 { 1 } else if model.ticks < 120 { 2 } else { 3 }
+    bonus = if model.round >= 4 { 3 } else { model.round - 1 }
+    stage = if base + bonus > 3 { 3 } else { base + bonus }
+    if stage == 0 { "100" } else if stage == 1 { "80" } else if stage == 2 { "65" } else { "50" }
+}
+
+## Why the last input did nothing, when it did nothing.
+notice_text : Model -> Str
+notice_text = |model|
+    if model.notice == 1 {
+        "Unknown input - steer with WASD/IJKL/TFGH/arrows or the buttons below."
+    } else if model.notice == 2 {
+        "No reversing: a rider cannot turn straight back on their own trail."
+    } else if model.notice == 3 {
+        "Rider count locks after the first tick - [Reset] or [Rematch] first, then [2P]/[3P]/[4P]."
+    } else if model.notice == 4 {
+        "Race over - [Rematch] for the next race or [Reset] to rerun this round."
+    } else if model.notice == 5 {
+        "${model.count.to_str()} riders ready - steer a rider to join them as human."
+    } else if model.notice == 6 {
+        "GOAL: outlast every rider. Walls and trails (yours too) are solid; CPU riders dodge, human-steered riders do not."
+    } else if model.notice == 7 {
+        "Finish this race first (or go out) - then [Rematch] starts the next one."
+    } else if model.notice == 8 {
+        "That rider is not racing - add riders with [3P]/[4P] before the first tick."
+    } else if model.notice == 9 {
+        "Round ${model.round.to_str()}: ${model.count.to_str()} riders, faster clock. GOAL: outlast every rider."
+    } else {
+        ""
+    }
+
+## The goal, the danger, or the way out - always one line under the grid.
+status : Model -> Str
+status = |model| {
+    told = notice_text(model)
+    danger = match List.get(model.riders, 0) {
+        Ok(r) => if r.alive { run_length(model, r, r.want) } else { 99 }
+        Err(_) => 99
+    }
+    crash_in = danger + 1
+    if told != "" {
+        told
+    } else if over(model) {
+        champion = winner(model)
+        if champion == "A" {
+            "GOAL REACHED: A wins! [Rematch] = next round (more riders, faster clock)."
+        } else if champion == "draw" {
+            "DRAW - [Rematch] retries round ${model.round.to_str()}, [Reset] reruns it."
+        } else {
+            "${champion} wins - A is out. [Rematch] retries round ${model.round.to_str()}."
+        }
+    } else if !a_alive(model) {
+        "A is out - spectate, or [Rematch] now instead of watching the CPU finish."
+    } else if danger <= 2 {
+        "DANGER A: solid ahead, crash in ${crash_in.to_str()} tick(s) - turn now! GOAL: outlast every rider."
+    } else {
+        "GOAL: outlast every rider - walls and trails (yours too) are solid."
+    }
+}
+
 ## Who is still riding (an x marks a rider who is out), the grid (riders
 ## as capitals, trails as small letters), then the tick count.
 view : Model -> Str
@@ -366,7 +512,7 @@ view = |model| {
             "${text}\n${line}"
         },
     )
-    "${roll}${result}${board}\nT=${model.ticks.to_str()}  SCORE ${score(model).to_str()}  WASD steer (IJKL/TFGH/arrows join)"
+    "${roll}${result}${board}\nT=${model.ticks.to_str()}  SCORE ${score(model).to_str()}  ROUND ${model.round.to_str()}  SPEED ${interval(model)}ms\n${status(model)}\nWASD=A IJKL=B TFGH=C arrows=D (steer to join)\n[Up] [Left] [Down] [Right] [2P] [3P] [4P] [Rematch] [Reset]"
 }
 
 ## Survival pays 10 a tick; the last rider standing banks 500.
@@ -382,10 +528,8 @@ rows = List.map_with_index(List.repeat("", 20), |_z, i| i)
 ## The riders move on the host's tick clock, faster the longer the race
 ## runs; the subscription stops when the race is over.
 wants : Model -> Str
-wants = |model| {
-    interval = if model.ticks < 40 { "100" } else if model.ticks < 80 { "80" } else if model.ticks < 120 { "65" } else { "50" }
-    if over(model) { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${interval}\"],\"requests\":[]}" }
-}
+wants = |model|
+    if over(model) { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${interval(model)}\"],\"requests\":[]}" }
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -408,6 +552,7 @@ records = |model| {
             { key: "riders", value: RocJson.Number(model.count.to_str()) },
             { key: "left", value: RocJson.Number(alive_count(model).to_str()) },
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+            { key: "round", value: RocJson.Number(model.round.to_str()) },
             { key: "score", value: RocJson.Number(score(model).to_str()) },
             {
                 key: "app_result",
@@ -426,7 +571,10 @@ records = |model| {
 ## A snapshot is fixed width: the rider count, the ticks as ten digits,
 ## each of the four riders (column and row as two digits each, heading,
 ## next heading, 1 or 0 for still riding), the 800 grid cells (0 empty,
-## 1-4 a rider's trail), then the seed as twenty digits.
+## 1-4 a rider's trail), the seed as twenty digits, which riders are
+## human, then the round as two digits and the notice code. The older
+## 859-byte (no humans) and 863-byte (no round/notice) forms still
+## restore, as round 1 with no notice.
 snapshot : Model -> Str
 snapshot = |model| {
     riders = List.fold(
@@ -439,7 +587,7 @@ snapshot = |model| {
     )
     cells = List.fold(model.grid, "", |acc, v| "${acc}${v.to_str()}")
     humans = List.fold(model.riders, "", |acc, r| "${acc}${if r.human { "1" } else { "0" }}")
-    "${model.count.to_str()}${RocText.zero_pad(model.ticks, 10)}${riders}${cells}${RocText.zero_pad(model.seed, 20)}${humans}"
+    "${model.count.to_str()}${RocText.zero_pad(model.ticks, 10)}${riders}${cells}${RocText.zero_pad(model.seed, 20)}${humans}${RocText.zero_pad(model.round, 2)}${model.notice.to_str()}"
 }
 
 ## A snapshot is only taken back if play could leave it: two to four
@@ -473,11 +621,13 @@ restore = |text| {
     )
     grid_ok = List.all(grid, |v| v <= count)
     legacy = List.len(bytes) == 859
-    if !(legacy or List.len(bytes) == 863) or count < 2 or count > 4 or !riders_ok or !grid_ok {
+    round = if List.len(bytes) == 866 { number_at(bytes, 863, 2) } else { 1 }
+    notice = if List.len(bytes) == 866 { digit_at(bytes, 865) } else { 0 }
+    if !(legacy or List.len(bytes) == 863 or List.len(bytes) == 866) or count < 2 or count > 4 or !riders_ok or !grid_ok or round < 1 or notice > 9 {
         init(0)
     } else {
         restored = List.map_with_index(riders, |r, i| { x: r.x, y: r.y, heading: r.heading, want: r.want, alive: r.alive, human: if legacy { Bool.True } else { digit_at(bytes, 859 + i) == 1 } })
-        { seed: seed, count: count, ticks: ticks, riders: restored, grid: grid }
+        { seed: seed, count: count, ticks: ticks, riders: restored, grid: grid, round: round, notice: notice }
     }
 }
 
@@ -535,19 +685,19 @@ run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 
 tick_ev = "{\"cap\":\"time.tick\",\"now\":100,\"interval\":100}"
 
-expect snapshot(init(1)) == "200000000000510rr13410ll12002dd02017uu000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000011000"
-expect view(init(1)) == "A B\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n.....A............................B.....\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\nT=0  SCORE 0  WASD steer (IJKL/TFGH/arrows join)"
+expect snapshot(init(1)) == "200000000000510rr13410ll12002dd02017uu000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000011000010"
+expect view(init(1)) == "A B\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n.....A............................B.....\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\nT=0  SCORE 0  ROUND 1  SPEED 100ms\nGOAL: outlast every rider - walls and trails (yours too) are solid.\nWASD=A IJKL=B TFGH=C arrows=D (steer to join)\n[Up] [Left] [Down] [Right] [2P] [3P] [4P] [Rematch] [Reset]"
 expect alive_count(init(1)) == 2 and alive_count(run(1, ["players 4"])) == 4
 
 # Riders cannot turn straight back, and a turn waits for the next tick.
-expect run(1, ["a"]) == init(1)
+expect run(1, ["a"]).riders == init(1).riders and run(1, ["a"]).notice == 2 and Str.contains(view(run(1, ["a"])), "No reversing")
 expect run(1, ["w"]).riders == List.map_with_index(init(1).riders, |r, i| if i == 0 { { ..r, want: "u" } } else { r })
-expect run(1, ["up"]) == init(1)
-expect run(1, ["x"]) == init(1)
+expect run(1, ["up"]).riders == init(1).riders and run(1, ["up"]).notice == 8
+expect run(1, ["x"]).riders == init(1).riders and run(1, ["x"]).notice == 1 and Str.contains(view(run(1, ["x"])), "Unknown input")
 
 # A host tick and the manual fallback advance the same step.
 expect run(1, ["tick"]) == run(1, [tick_ev])
-expect run(1, ["tick", "players 4"]) == run(1, ["tick"])
+expect run(1, ["tick", "players 4"]).riders == run(1, ["tick"]).riders and run(1, ["tick", "players 4"]).notice == 3
 
 # Riding straight at each other, CPU B dodges A's trail at the last
 # moment and A rides into B's: B wins. (A human B would draw or die.)
@@ -560,7 +710,7 @@ expect Str.contains(records(head_on), "\"summary\":\"B wins after 15 ticks\"")
 # B turns up into the wall, and A wins.
 expect {
     race = run(1, List.concat(["i"], List.repeat("tick", 20)))
-    race.ticks == 11 and winner(race) == "A" and view(race) == "A Bx winner=A\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n.....aaaaaaaaaaaA.................b.....\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\nT=11  SCORE 610  WASD steer (IJKL/TFGH/arrows join)"
+    race.ticks == 11 and winner(race) == "A" and view(race) == "A Bx winner=A\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n..................................b.....\n.....aaaaaaaaaaaA.................b.....\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\n........................................\nT=11  SCORE 610  ROUND 1  SPEED 100ms\nGOAL REACHED: A wins! [Rematch] = next round (more riders, faster clock).\nWASD=A IJKL=B TFGH=C arrows=D (steer to join)\n[Up] [Left] [Down] [Right] [2P] [3P] [4P] [Rematch] [Reset]"
 }
 
 # Four idle riders: the three CPU riders dodge their crashes and the
@@ -627,13 +777,18 @@ duel = autoplay(init(1), 234)
 melee : Model
 melee = autoplay(run(1, ["players 4"]), 86)
 
-expect duel.ticks == 234 and winner(duel) == "B" and snapshot(duel) == "200000002341515rr03004ll12002dd02017uu011111111111111111111222222222222222222221000000000000000000122222222222222222222100000000000000000012222222222222222222210000000000000000001222222222222222222221000000000000000000122220000002222222222100000000000000000012222000000000002222210000000000000000001222222222222222222221000000000000000000122222222222222222222100000000000000000012222222222222222222210000000000000000001222222222222222222221000011111111111111122222222222222200002111111111111111111112000000000000000000211111111111111111111200000000000000000021111111111111111111120000000000000000002111111111111111111112000000000000000000211111111111111111111200000000000000000021111111111111111111120000000000000000002111111111111111111112000000000000000000211111111111111111111200000000000000000021111111111111111111122222222222222222222000000000000000000011100"
-expect melee.ticks == 86 and winner(melee) == "C" and snapshot(melee) == "400000000861510rr03712uu00012dd11710ll033333333333333333333333333333333333333333000000000000000000000000000000000000003300000000000000000003000000000000000000330000000000000000000300000000000000000033000000000000000000030000000000000000003300000000000000000003000000000000000000330000000000000000000300000000000000000033000000000000000000030000000000000000003300000000000000000003000000000000000000330000000000000000000333333333333333333333000011111111111044442222222222222222222300000000000000000004200000000000002222230000000000000000000420000000000000222220000000000000000000042000000000000022222000000000000000000004200000000000002222200000000000000000000420000000000000222220000000000000000000042000000000000022222000000000000000000004200000000000002222200000000000000000000020000000000000222220000000000000000000002222222222222222222000000000000000000011111"
-expect view(melee) == "Ax Bx C Dx winner=C\ncccccccccccccccccccccccccccccccccccccccc\nc......................................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................cccccccccccccccccccc\nc....aaaaaaaaaaa.ddddbbbbbbbbbbbbbbbbbbb\nc...................db.............bbbbb\nC...................db.............bbbbb\n....................db.............bbbbb\n....................db.............bbbbb\n....................db.............bbbbb\n....................db.............bbbbb\n....................db.............bbbbb\n.....................b.............bbbbb\n.....................bbbbbbbbbbbbbbbbbbb\nT=86  SCORE 1360  WASD steer (IJKL/TFGH/arrows join)"
+expect duel.ticks == 234 and winner(duel) == "B" and snapshot(duel) == "200000002341515rr03004ll12002dd02017uu011111111111111111111222222222222222222221000000000000000000122222222222222222222100000000000000000012222222222222222222210000000000000000001222222222222222222221000000000000000000122220000002222222222100000000000000000012222000000000002222210000000000000000001222222222222222222221000000000000000000122222222222222222222100000000000000000012222222222222222222210000000000000000001222222222222222222221000011111111111111122222222222222200002111111111111111111112000000000000000000211111111111111111111200000000000000000021111111111111111111120000000000000000002111111111111111111112000000000000000000211111111111111111111200000000000000000021111111111111111111120000000000000000002111111111111111111112000000000000000000211111111111111111111200000000000000000021111111111111111111122222222222222222222000000000000000000011100010"
+expect melee.ticks == 86 and winner(melee) == "C" and snapshot(melee) == "400000000861510rr03712uu00012dd11710ll033333333333333333333333333333333333333333000000000000000000000000000000000000003300000000000000000003000000000000000000330000000000000000000300000000000000000033000000000000000000030000000000000000003300000000000000000003000000000000000000330000000000000000000300000000000000000033000000000000000000030000000000000000003300000000000000000003000000000000000000330000000000000000000333333333333333333333000011111111111044442222222222222222222300000000000000000004200000000000002222230000000000000000000420000000000000222220000000000000000000042000000000000022222000000000000000000004200000000000002222200000000000000000000420000000000000222220000000000000000000042000000000000022222000000000000000000004200000000000002222200000000000000000000020000000000000222220000000000000000000002222222222222222222000000000000000000011111010"
+expect view(melee) == "Ax Bx C Dx winner=C\ncccccccccccccccccccccccccccccccccccccccc\nc......................................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................c..................c\nc...................cccccccccccccccccccc\nc....aaaaaaaaaaa.ddddbbbbbbbbbbbbbbbbbbb\nc...................db.............bbbbb\nC...................db.............bbbbb\n....................db.............bbbbb\n....................db.............bbbbb\n....................db.............bbbbb\n....................db.............bbbbb\n....................db.............bbbbb\n.....................b.............bbbbb\n.....................bbbbbbbbbbbbbbbbbbb\nT=86  SCORE 1360  ROUND 1  SPEED 65ms\nC wins - A is out. [Rematch] retries round 1.\nWASD=A IJKL=B TFGH=C arrows=D (steer to join)\n[Up] [Left] [Down] [Right] [2P] [3P] [4P] [Rematch] [Reset]"
 expect Str.contains(records(melee), "\"summary\":\"C wins after 86 ticks\"")
 expect Str.contains(records(init(1)), "\"summary\":\"In progress (2 riders left)\"")
-expect update(melee, 0, tick_ev) == melee and update(melee, 1, "w") == melee
-expect update(melee, 1, "reset") == run(1, ["players 4"])
+expect update(melee, 0, tick_ev) == melee and update(melee, 1, "w").notice == 4 and update(melee, 1, "w").riders == melee.riders
+# Reset reruns the round but keeps every joined human human (the old
+# reset silently handed B/C/D back to the CPU).
+expect {
+    again = update(melee, 1, "reset")
+    again.count == 4 and again.ticks == 0 and again.round == 1 and List.map(again.riders, |r| r.human) == [Bool.True, Bool.True, Bool.True, Bool.True]
+}
 
 # Snapshots round-trip, and states play could not leave restore a new game.
 expect restore(snapshot(init(1))) == init(1)
@@ -664,3 +819,57 @@ expect {
     over(race) and wants(race) == "{}" and score(race) == 610
 }
 expect restore(snapshot(run(1, ["tick", "tick"]))) == run(1, ["tick", "tick"])
+
+# --- arcade pass: buttons, aliases, feedback, rematch escalation ---------
+
+# The declared button row and the advertised capitals actually steer A;
+# Arrow* names steer D once D is racing.
+expect run(1, ["[Up]"]) == run(1, ["w"]) and run(1, ["W"]) == run(1, ["w"]) and run(1, ["Up"]) == run(1, ["w"])
+expect run(1, ["[3P]"]).count == 3 and run(1, ["4"]).count == 4 and run(1, ["[2P]"]).notice == 5
+expect {
+    race = run(1, ["players 4", "ArrowUp"])
+    match List.get(race.riders, 3) {
+        Ok(d) => d.want == "u" and d.human
+        Err(_) => Bool.False
+    }
+}
+expect Str.contains(view(init(1)), "[Up] [Left] [Down] [Right] [2P] [3P] [4P] [Rematch] [Reset]")
+expect Str.contains(view(run(1, ["help"])), "GOAL: outlast every rider")
+expect run(1, ["rematch"]).notice == 7 and run(1, ["tick", "[Reset]"]).ticks == 0
+
+# DANGER feedback, then losing to completion: A rides up into the wall.
+expect {
+    near = run(1, List.concat(["[Up]"], List.repeat("tick", 9)))
+    Str.contains(view(near), "DANGER A: solid ahead, crash in 2 tick(s)")
+}
+expect {
+    lost = run(1, List.concat(["w"], List.repeat("tick", 20)))
+    lost.ticks == 11 and winner(lost) == "B" and Str.contains(view(lost), "B wins - A is out")
+}
+# Losing rematch retries the same round and rider count, humans kept.
+expect {
+    retry = run(1, List.concat(["w"], List.concat(List.repeat("tick", 20), ["[Rematch]"])))
+    retry.ticks == 0 and retry.count == 2 and retry.round == 1 and alive_count(retry) == 2 and restore(snapshot(retry)) == retry
+}
+# Winning to completion, then rematch escalates: a third rider joins,
+# round 2 starts a clock step faster, and B stays human.
+expect {
+    next = run(1, List.concat(["i"], List.concat(List.repeat("tick", 20), ["rematch"])))
+    next.ticks == 0 and next.count == 3 and next.round == 2 and alive_count(next) == 3 and next.notice == 9 and Str.contains(wants(next), "time.tick:80") and Str.contains(view(next), "Round 2: 3 riders") and List.map(next.riders, |r| r.human) == [Bool.True, Bool.True, Bool.False, Bool.False] and restore(snapshot(next)) == next
+}
+# A out early in a four-rider race is not a spectating dead-end.
+expect {
+    bailed = run(1, List.concat(["players 4", "w"], List.concat(List.repeat("tick", 11), ["next"])))
+    bailed.ticks == 0 and bailed.count == 4 and bailed.round == 1 and alive_count(bailed) == 4
+}
+# Reset keeps a joined human human instead of returning them to the CPU.
+expect List.map(run(1, ["i", "reset"]).riders, |r| r.human) == [Bool.True, Bool.True, Bool.False, Bool.False]
+
+# Legacy snapshots still restore: 863 bytes as round 1/no notice, and
+# the original 859 bytes with every rider human.
+expect restore("200000000000510rr13410ll12002dd02017uu000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000011000") == init(1)
+expect {
+    old = restore("200000000000510rr13410ll12002dd02017uu00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001")
+    old.count == 2 and old.round == 1 and old.notice == 0 and List.map(old.riders, |r| r.human) == [Bool.True, Bool.True, Bool.True, Bool.True]
+}
+expect restore("200000000000510rr13410ll12002dd02017uu000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000011000000") == init(0)

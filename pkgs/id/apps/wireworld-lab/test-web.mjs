@@ -44,7 +44,7 @@ async function checkRoundTrip(game) {
   assert.equal(resumed.snapshot(), saved);
   assert.deepEqual(resumed.records(), game.records());
   assert.deepEqual(resumed.view(), game.view());
-  for (const cmd of ["step 9", "wire 0 0", "step 4"]) {
+  for (const cmd of ["restart", "step 9", "wire 0 0", "step 4"]) {
     game.update(1, cmd);
     resumed.update(1, cmd);
   }
@@ -53,18 +53,40 @@ async function checkRoundTrip(game) {
 }
 
 let ticks = 0;
+// Each preset is an arcade challenge played to its verdict: stepping matches
+// the oracle tick for tick until the win/lose tick, then the board is
+// terminal until hint/next/restart.
+const verdicts = { blank: [30, "lost"], wire: [19, "won"], clock: [44, "won"], diode: [17, "won"] };
 for (const name of ["blank", "wire", "clock", "diode"]) {
   const game = await WebWasmApp.instantiate(bytes, 0n);
   game.update(1, `load ${name}`);
   let board = game.records().board;
   assert.equal(game.records().preset, name);
   assert.equal(board.length, W * H);
-  for (let t = 1; t <= 60; t++) {
+  assert.ok(game.view().includes("[step] [step 10] [hint] [next] [restart]"), "declared button row");
+  for (let t = 1; t <= 60 && game.records().app_result.outcome === "in_progress"; t++) {
     game.update(1, "step");
     board = stepBoard(board);
     assert.equal(game.records().board, board, `${name} differs from the oracle at tick ${t}`);
     assert.equal(game.records().tick, t);
     ticks++;
+  }
+  const [verdictTick, outcome] = verdicts[name];
+  assert.equal(game.records().tick, verdictTick, `${name} verdict tick`);
+  assert.equal(game.records().app_result.outcome, outcome, `${name} verdict`);
+  const frozen = game.snapshot();
+  game.update(1, "step");
+  assert.equal(game.snapshot(), frozen, `${name} board commands are terminal after the verdict`);
+  game.update(1, "hint");
+  assert.ok(game.view().includes("Hint:"), `${name} hint shows`);
+  if (outcome === "won") {
+    game.update(1, "next");
+    assert.equal(game.records().level, 2, `${name} next banks the win and escalates`);
+    assert.equal(game.records().app_result.outcome, "in_progress");
+  } else {
+    game.update(1, "restart");
+    assert.equal(game.records().tick, 0, `${name} restart retries`);
+    assert.equal(game.records().app_result.outcome, "in_progress");
   }
 }
 
@@ -78,7 +100,7 @@ for (let seed = 0n; seed < 8n; seed++) {
 
 // The clock pulses every 14 ticks at its probe; the diode passes one way only.
 const clock = await WebWasmApp.instantiate(bytes, 2n);
-clock.update(1, "step 47");
+clock.update(1, "step 47"); // stops at the winning tick 44
 assert.equal(clock.records().trace.replace(/[^H]/g, "").length, 3);
 assert.deepEqual([...clock.records().trace.matchAll(/H/g)].map(m => m.index + 1), [16, 30, 44]);
 const diode = await WebWasmApp.instantiate(bytes, 3n);
