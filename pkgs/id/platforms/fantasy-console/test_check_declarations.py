@@ -520,6 +520,23 @@ class = "ecs-frame-locked"
                 msg=f"expected clean FAIL for broken TOML syntax, got {errs}",
             )
 
+            # 2b. Invalid UTF-8 bytes in minimal-profile.toml and a declaration *.toml file
+            (tmp_path / "minimal-profile.toml").write_bytes(b"\xff\xfe\x00\x80")
+            bad_utf8_decl = tmp_path / "bad-utf8.toml"
+            bad_utf8_decl.write_bytes(b"\xff\xfe\x00\x80")
+            try:
+                _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+                self.assertTrue(
+                    any("minimal-profile.toml" in e for e in errs),
+                    msg=f"expected clean FAIL for invalid UTF-8 minimal-profile.toml, got {errs}",
+                )
+                self.assertTrue(
+                    any("bad-utf8: failed to parse TOML" in e for e in errs),
+                    msg=f"expected clean FAIL for invalid UTF-8 declaration, got {errs}",
+                )
+            finally:
+                bad_utf8_decl.unlink(missing_ok=True)
+
             # 3. Non-table sections in minimal-profile.toml (capabilities = "bad", etc.)
             for bad_body, expected_substr in (
                 (

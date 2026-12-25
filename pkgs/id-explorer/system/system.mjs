@@ -1192,7 +1192,7 @@ export function formatRuntimeClassification(sys) {
     scope = rawScope || "Verified ID/Roc app execution platform (#21467).";
   } else if (rawScope) {
     const trimmedScope = rawScope
-      .replace(/(?:[.;]\s*|\s+)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
+      .replace(/(?:^|[.;]\s*|\s+)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
       .trim();
     const baseScope = trimmedScope
       ? /[.!?]$/.test(trimmedScope)

@@ -441,4 +441,22 @@ test("system.mjs formatRuntimeClassification renders honest cartridge-machine ba
       `${sys.systemId}: duplicate non-platform phrasing in scope: ${info.scope}`,
     );
   }
+
+  // Standalone non-platform scope string deduplicates cleanly (parity with platform.mjs and store.mjs).
+  const standalone = formatRuntimeClassification({
+    systemId: "example",
+    displayName: "Example",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Example",
+      tier: "clean-room-subset",
+      guestFormat: ".ex",
+      scope: "Not an ID/Roc app platform.",
+    },
+  });
+  assert.equal(
+    standalone.scope,
+    "Not an ID/Roc app platform (promotion requires #21467 conformance).",
+  );
 });

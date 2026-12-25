@@ -808,7 +808,7 @@ const EDITOR_PICKS = ["super","windward","summit-circuit","driftline","asteroids
   "sky-courier","pacifism","flight","powder-gates","skyline-roll","dockyard-dash","chess","checkers",
   "comet-rally","space-invaders","aurora-reach","sprite-studio","irc","phpbb","obsidian"];
 function recommendable(x) {
-  return x?.namespace === "id" && !x.hidden && !NON_APP_KINDS.has(x.kind) && x.playable !== false &&
+  return x?.namespace === "id" && !x.hidden && !["platform","cartridge-machine","fixture-subset"].includes(x.kind) && x.playable !== false &&
     x.degraded !== true && typeof x.launch === "string" && x.launch.startsWith("/try/") &&
     !["orbit","cells","colony","burrow"].includes(x.id);
 }

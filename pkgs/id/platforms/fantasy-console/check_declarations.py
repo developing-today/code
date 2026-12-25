@@ -639,7 +639,7 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
         label = path.stem
         try:
             decl = load_path(path)
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             check(False, f"{label}: failed to parse TOML ({exc})")
             continue
         check_format(decl, label)
@@ -800,7 +800,7 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
     profile_path = Path(declarations_dir) / PROFILE_FILENAME
     try:
         profile = load_path(profile_path)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         check(False, f"profile: failed to load {PROFILE_FILENAME} ({exc})")
         profile = None
     if profile is not None:
