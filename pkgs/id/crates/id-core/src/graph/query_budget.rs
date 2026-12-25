@@ -170,7 +170,7 @@ impl ExhaustionJournal {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn append(
+    pub(crate) fn append(
         &mut self,
         capability: [u8; 32],
         query: [u8; 32],
