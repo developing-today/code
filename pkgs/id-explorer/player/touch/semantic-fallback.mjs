@@ -4,7 +4,7 @@
 //
 // Each entry uses the exact command grammar supported by its Roc app and the same
 // line format consumed by `readJob()` in `tools.mjs`.
-import { readJob, tools } from "./tools.mjs";
+import { readJob, safeText, tools } from "./tools.mjs";
 
 /**
  * Verified command-line fallback descriptors for the 49 `default_surface = "semantic"`
@@ -248,14 +248,7 @@ export const DEFAULT_SEMANTIC_HELP_JOBS = Object.freeze([
 /** Whether `id` is covered by the semantic fallback table. */
 export const isSemanticFallbackApp = id => typeof id === "string" && Object.hasOwn(semanticFallbackTools, id);
 
-function safeString(value, fallback = "") {
-  if (value === null || value === undefined) return fallback;
-  try {
-    return String(value);
-  } catch {
-    return fallback;
-  }
-}
+const safeString = safeText;
 
 function safeLabel(value, fallback = "Value") {
   try {
@@ -364,8 +357,7 @@ export function normalizeJobDescriptor(entry) {
       commands = [];
       for (const part of entry.commands) {
         if (!Array.isArray(part)) {
-          const text = safeString(part);
-          if (text.length) commands.push([text]);
+          if (typeof part === "string" && part.length) commands.push([part]);
           continue;
         }
         let valid = true;

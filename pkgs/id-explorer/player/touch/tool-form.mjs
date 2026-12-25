@@ -2,11 +2,26 @@
 // has, and semantic-fallback.mjs supplies verified fallback descriptors and
 // safe schema-driven resolution for every remaining default_surface="semantic" app.
 import { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs } from "./semantic-fallback.mjs";
-import { jobCommands } from "./tools.mjs";
+import { jobCommands, safeText } from "./tools.mjs";
 
 export { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs };
 
 let formSeq = 0;
+
+function safeErrorMessage(err, fallback = "Command failed.") {
+  if (err === null || err === undefined) return fallback;
+  try {
+    if (typeof err === "string") return err.trim() || fallback;
+    if (typeof err === "object") {
+      const msg = safeText(err.message, "").trim();
+      if (msg) return msg;
+    }
+    const text = safeText(err, "").trim();
+    return text && text !== "[object Object]" ? text : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function isCoarsePointer() {
   try {
@@ -18,8 +33,14 @@ function isCoarsePointer() {
 
 /** The kind of input that suits a field's starting value. */
 export function fieldType(field) {
-  const { start, colour, options, large } = field && typeof field === "object" ? field : {};
-  const text = start === null || start === undefined ? "" : String(start);
+  let start, colour, options, large;
+  if (field && typeof field === "object") {
+    try { start = field.start; } catch { start = undefined; }
+    try { colour = field.colour; } catch { colour = false; }
+    try { options = field.options; } catch { options = undefined; }
+    try { large = field.large; } catch { large = false; }
+  }
+  const text = safeText(start);
   if (options) return "select";
   if (large) return "textarea";
   if (colour) return "color";
@@ -38,11 +59,11 @@ function control(field, value, inputId) {
   if (type === "select") {
     node.replaceChildren(...field.options.map(({ value: option, name }) => new Option(name, option)));
   } else if (type === "textarea") {
-    const startText = field.start === null || field.start === undefined ? "" : String(field.start);
+    const startText = safeText(field.start);
     node.rows = Math.min(6, Math.max(2, startText.split("\n").length));
   } else if (type === "number") {
     // A number field drops what it cannot parse, so keep text and only ask for the number keys.
-    const startText = field.start === null || field.start === undefined ? "" : String(field.start);
+    const startText = safeText(field.start);
     node.type = "text";
     node.inputMode = startText.startsWith("-") ? "text" : "decimal";
   } else {
@@ -58,7 +79,7 @@ function control(field, value, inputId) {
   }
   if (!field.optional && type !== "select") node.setAttribute("aria-required", "true");
   node.setAttribute("autocapitalize", "off");
-  node.value = value === null || value === undefined ? "" : String(value);
+  node.value = safeText(value);
   return node;
 }
 
@@ -70,7 +91,7 @@ function validateJob(job, values) {
   for (let i = 0; i < job.fields.length; i++) {
     const field = job.fields[i];
     if (field.optional || field.options) continue;
-    const raw = values[i] === null || values[i] === undefined ? "" : String(values[i]);
+    const raw = safeText(values[i]);
     if (!raw.trim()) {
       return { index: i, message: `Enter ${field.label}.` };
     }
@@ -120,7 +141,7 @@ export function createToolForm(id, send, options = {}) {
   outputBox.className = "tool-form-output";
   outputBox.setAttribute("aria-live", "polite");
   outputBox.hidden = !options?.showOutput && !options?.initialOutput;
-  if (options?.initialOutput) outputBox.textContent = String(options.initialOutput);
+  if (options?.initialOutput) outputBox.textContent = safeText(options.initialOutput);
 
   function setError(message, invalidNode) {
     const text = typeof message === "string" ? message.trim() : "";
@@ -143,15 +164,17 @@ export function createToolForm(id, send, options = {}) {
   }
 
   function setOutput(text) {
-    const value = text === null || text === undefined ? "" : String(text);
+    const value = safeText(text);
     outputBox.textContent = value;
     outputBox.hidden = !value && !options?.showOutput;
   }
 
   let current = 0;
+  let submitSeq = 0;
   let fieldNodes = [];
 
   function show(index) {
+    submitSeq++;
     current = index;
     setError("");
     [...tabs.children].forEach((tab, i) => tab.setAttribute("aria-pressed", String(i === index)));
@@ -185,6 +208,7 @@ export function createToolForm(id, send, options = {}) {
     reset.className = "tool-reset";
     reset.textContent = "Reset";
     reset.addEventListener("click", () => {
+      submitSeq++;
       filled[current] = job.fields.map(field => field.start);
       setError("");
       setOutput(options?.initialOutput ?? "");
@@ -211,7 +235,7 @@ export function createToolForm(id, send, options = {}) {
       setError(invalid.message, fieldNodes[invalid.index]);
       return;
     }
-    const commands = jobCommands(job, filled[current]).filter(cmd => String(cmd).trim().length > 0);
+    const commands = jobCommands(job, filled[current]).filter(cmd => safeText(cmd).trim().length > 0);
     if (!commands.length) {
       setError("Enter a value before submitting.", fieldNodes[0]);
       return;
@@ -219,24 +243,27 @@ export function createToolForm(id, send, options = {}) {
     setError("");
     if (isCoarsePointer()) document.activeElement?.blur?.();
     if (typeof send !== "function") return;
+    const seq = ++submitSeq;
     try {
       const result = send(commands);
       if (result && typeof result.then === "function") {
         Promise.resolve(result).then(
           resolved => {
+            if (seq !== submitSeq) return;
             if (resolved !== undefined && resolved !== null && typeof resolved !== "object") {
               setOutput(resolved);
             }
           },
           err => {
-            setError(err instanceof Error ? err.message : String(err));
+            if (seq !== submitSeq) return;
+            setError(safeErrorMessage(err));
           },
         );
-      } else if (result !== undefined && result !== null && typeof result !== "object") {
+      } else if (seq === submitSeq && result !== undefined && result !== null && typeof result !== "object") {
         setOutput(result);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (seq === submitSeq) setError(safeErrorMessage(err));
     }
   });
 

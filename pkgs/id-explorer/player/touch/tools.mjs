@@ -155,6 +155,16 @@ export function readJob(line) {
   return { name, commands, fields };
 }
 
+/** Safely coerce an arbitrary value to a string without throwing. */
+export function safeText(value, fallback = "") {
+  if (value === null || value === undefined) return fallback;
+  try {
+    return String(value);
+  } catch {
+    return fallback;
+  }
+}
+
 /** The commands a filled-in job sends. */
 export function jobCommands(job, values) {
   const fields = Array.isArray(job?.fields) ? job.fields : [];
@@ -165,8 +175,13 @@ export function jobCommands(job, values) {
   const clean = i => {
     const field = fields[i];
     if (!field || typeof field !== "object") return "";
-    const raw = vals[i] ?? "";
-    return field.large ? String(raw).replaceAll("\r", "") : String(raw).trim();
+    let raw;
+    try {
+      raw = vals[i] ?? "";
+    } catch {
+      return "";
+    }
+    return field.large ? safeText(raw).replaceAll("\r", "") : safeText(raw).trim();
   };
   return commands.flatMap(pieces => {
     if (!Array.isArray(pieces)) return [];

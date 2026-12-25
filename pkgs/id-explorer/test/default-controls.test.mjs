@@ -12,6 +12,7 @@ import {
   DEFAULT_TERMINAL_SIZE,
   HOLD_MODE_KEY,
   installDefaultHold,
+  normalizeControlsHint,
   parseTerminalPosition,
   setHoldMode,
   TERMINAL_POSITION_KEY,
@@ -595,4 +596,142 @@ test("terminal transcript keeps commands and full views, deduped and capped", ()
   t.clear();
   assert.equal(t.text(), "");
   assert.equal(t.size, 0);
+});
+
+test("oracle: normalizeControlsHint rewrites raw keyboard hints on touch and leaves desktop text intact", () => {
+  const cases = [
+    ["WASD steers A. IJKL steers B.", "Left buttons steer A. Right buttons steer B."],
+    ["Use W/S for the left paddle and I/K for the right.", "Use the left buttons for the left paddle and the right buttons for the right."],
+    ["A/D move, W rotates, S descends and X drops.", "Tap Left/Right to move, Rotate to turn, Down to descend, and Drop to drop."],
+    ["X starts the engine and X again cuts it. Fly 240 columns.", "Hold or tap Engine to climb; release or tap again to fall. Fly 240 columns."],
+    ["X toggles the engine. B auto is for practice in the terminal. (Keyboard: X, V.)", "Tap Engine to toggle thrust."],
+    ["[X engine] [V level] [Retry] [Reset]", "[Engine] [Level] [Retry] [Reset]"],
+    ["A/D steer  W go  S brake  X boost", "Tap Left/Right to steer  Go to accelerate  Brake to slow down  Boost for speed"],
+    [
+      "Q/E shift  A/D steer+go  W go  S brake  X boost\nV skill before play  retry  trace  graph",
+      "Tap Q/E to shift  Left/Right steer and go  Go to accelerate  Brake to slow down  Boost for speed\nChoose Skill before play  retry  trace  graph",
+    ],
+    ["Press Enter to confirm. Press F to fire.", "Tap Confirm to confirm. Tap F to fire."],
+    ["Use WASD to move. Use arrow keys to steer.", "Use the directional buttons to move. Use the arrow buttons to steer."],
+    ["(Keyboard: X, V.)", "Tap the controls below to play."],
+  ];
+
+  for (const [input, expected] of cases) {
+    assert.equal(normalizeControlsHint(input, { touch: false }), input, `desktop must be verbatim for: ${input}`);
+    assert.equal(normalizeControlsHint(input, { touch: true }), expected, `touch mismatch for: ${input}`);
+    assert.equal(
+      normalizeControlsHint(expected, { touch: true }),
+      expected,
+      `touch normalization must be idempotent for: ${expected}`,
+    );
+  }
+
+  // Non-hint prose is preserved verbatim on touch.
+  for (const prose of [
+    "The quick brown fox jumps over the lazy dog. Score: 42.",
+    "A/D ratio is 2:1. W means west and S means south.",
+    "Out of the cave! Next for a new cave, reset to refly this one.",
+    "Hull cracked. Reset to retry.",
+  ]) {
+    assert.equal(normalizeControlsHint(prose, { touch: true }), prose);
+  }
+
+  // Custom button labels via availableKeys (tuple pairs, objects, strings, malformed).
+  assert.equal(
+    normalizeControlsHint("X starts the engine and X again cuts it.", {
+      touch: true,
+      availableKeys: [["x", "Thruster"]],
+    }),
+    "Hold or tap Thruster to climb; release or tap again to fall.",
+  );
+  assert.equal(
+    normalizeControlsHint("Press F to fire.", {
+      touch: true,
+      availableKeys: [{ key: "f", label: "Blaster" }],
+    }),
+    "Tap Blaster to fire.",
+  );
+  assert.equal(
+    normalizeControlsHint("Press F to fire.", {
+      touch: true,
+      availableKeys: { notIterable: true },
+    }),
+    "Tap F to fire.",
+  );
+
+  // Empty, null, undefined, and non-string inputs are safe.
+  for (const bad of [null, undefined, "", "   ", 0, 123, true, {}, []]) {
+    const expected = typeof bad === "string" ? (bad === "" || bad === "   " ? "" : bad) : "";
+    assert.equal(normalizeControlsHint(bad, { touch: true }), expected);
+    if (typeof bad !== "string") {
+      assert.equal(normalizeControlsHint(bad, { touch: false }), "");
+    }
+  }
+});
+
+test("PBT oracle: normalizeControlsHint is idempotent, preserves prose, never emits undefined/null or broken punctuation (1000 seeds)", () => {
+  // Oracle: across 1000 random combinations of hint fragments, prose, punctuation,
+  // newlines, and availableKeys, touch normalization is idempotent, leaves desktop
+  // text unchanged, retains non-hint prose verbatim, and emits no undefined/null/
+  // [object Object] or broken punctuation sequences.
+  const rng = mulberry32(0x4d324849);
+  const fragments = [
+    "WASD steers A.",
+    "IJKL steers B.",
+    "A/D move, W rotates, S descends and X drops.",
+    "X starts the engine and X again cuts it.",
+    "X toggles the engine.",
+    "B auto is for practice in the terminal.",
+    "(Keyboard: X, V.)",
+    "A/D steer  W go  S brake  X boost",
+    "Q/E shift",
+    "V skill before play",
+    "V level before play",
+    "[X engine] [V level]",
+    "Press Enter to launch.",
+    "Press F to fire.",
+    "Press Space to jump.",
+    "Use WASD to navigate.",
+    "Use arrow keys to aim.",
+    "",
+  ];
+  const proses = [
+    "Collect 5 stars before sundown.",
+    "Score increases on every clean pass.",
+    "Try again if you hit a wall.",
+    "Distance 120 of 240.",
+  ];
+  const keySets = [
+    null,
+    ["x", "v", "a", "d"],
+    [["x", "Thruster"], ["v", "Difficulty"], ["f", "Shoot"]],
+    [{ key: "w", label: "Turn" }, { key: "s", label: "Drop" }],
+  ];
+
+  for (let i = 0; i < 1000; i++) {
+    const lineCount = 1 + Math.floor(rng() * 3);
+    const lines = [];
+    const chosenProse = [];
+    for (let l = 0; l < lineCount; l++) {
+      const f1 = fragments[Math.floor(rng() * fragments.length)];
+      const includeProse = rng() > 0.45;
+      const prose = includeProse ? proses[Math.floor(rng() * proses.length)] : "";
+      if (prose) chosenProse.push(prose);
+      const joiner = rng() > 0.5 ? " " : "  ";
+      lines.push([f1, prose].filter(Boolean).join(joiner));
+    }
+    const input = lines.join("\n");
+    const availableKeys = keySets[Math.floor(rng() * keySets.length)];
+
+    assert.equal(normalizeControlsHint(input, { touch: false, availableKeys }), input, `seed ${i}: desktop altered`);
+
+    const once = normalizeControlsHint(input, { touch: true, availableKeys });
+    const twice = normalizeControlsHint(once, { touch: true, availableKeys });
+    assert.equal(twice, once, `seed ${i}: not idempotent\nonce:  ${JSON.stringify(once)}\ntwice: ${JSON.stringify(twice)}`);
+    assert.doesNotMatch(once, /\b(undefined|null)\b|\[object Object\]/, `seed ${i}: leaked bad token`);
+    assert.doesNotMatch(once, /,,| ,| \.|:\.|;\./, `seed ${i}: broken punctuation in ${JSON.stringify(once)}`);
+    for (const p of chosenProse) {
+      assert.ok(once.includes(p), `seed ${i}: lost prose "${p}" in ${JSON.stringify(once)}`);
+    }
+  }
 });

@@ -473,3 +473,204 @@ test("MBT oracle: installThrust strictly alternates thrust-on/thrust-off and mat
     assert.equal(sent.length % 2, 0, `trial ${trial} balanced thrust events after destroy`);
   }
 });
+
+function trackedTarget(extra = {}) {
+  const counts = new Map();
+  const target = Object.assign(new EventTarget(), extra);
+  const origAdd = target.addEventListener.bind(target);
+  const origRemove = target.removeEventListener.bind(target);
+  const dec = (type) => {
+    const next = (counts.get(type) ?? 0) - 1;
+    if (next <= 0) counts.delete(type);
+    else counts.set(type, next);
+  };
+  target.addEventListener = (type, fn, opts) => {
+    const signal = opts && typeof opts === "object" ? opts.signal : null;
+    if (signal?.aborted) return;
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+    const wrapped = (ev) => fn(ev);
+    if (signal) {
+      signal.addEventListener("abort", () => dec(type), { once: true });
+    }
+    return origAdd(type, wrapped, opts);
+  };
+  target.removeEventListener = (type, fn, opts) => {
+    dec(type);
+    return origRemove(type, fn, opts);
+  };
+  target.listenerCount = (type) => counts.get(type) ?? 0;
+  return target;
+}
+
+test("oracle: installHold has zero global listener leak across repeated mount+cancel and destroy cycles", () => {
+  // Oracle: after every cancel() or cancel.destroy(), win has 0 blur/pagehide
+  // listeners and doc has 0 visibilitychange listeners; repeated mounts never accumulate.
+  for (const [id, key] of [["cave-copter", "x"], ["prism-quay", "d"], ["switchback", "a"]]) {
+    const pending = new Map();
+    const win = trackedTarget({
+      setTimeout(fn, delay) { pending.set(fn, delay); return fn; },
+      clearTimeout(fn) { pending.delete(fn); },
+    });
+    const doc = trackedTarget({ defaultView: win, hidden: false });
+    const btn = Object.assign(new EventTarget(), {
+      dataset: { key },
+      isConnected: true,
+      setPointerCapture() {},
+    });
+    const controls = { ownerDocument: doc, querySelectorAll: () => [btn] };
+    const sent = [];
+
+    for (let cycle = 0; cycle < 25; cycle++) {
+      const cancel = installHold(controls, id, k => sent.push(k), () => true, { mode: "hold" });
+      assert.equal(win.listenerCount("blur"), 0, `${id} cycle ${cycle}: idle mount must not attach blur`);
+      assert.equal(win.listenerCount("pagehide"), 0, `${id} cycle ${cycle}: idle mount must not attach pagehide`);
+      assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} cycle ${cycle}: idle mount must not attach visibilitychange`);
+
+      if (cycle % 2 === 0) {
+        btn.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 1 }));
+        assert.equal(win.listenerCount("blur"), 1);
+        assert.equal(win.listenerCount("pagehide"), 1);
+        assert.equal(doc.listenerCount("visibilitychange"), 1);
+      }
+      if (cycle % 3 === 0) {
+        cancel.destroy();
+      } else {
+        cancel();
+        // Calling cancel() alone keeps button listeners reusable (e.g. Hold -> Tap -> Hold toggle),
+        // and pressing again attaches exactly 1 set of global listeners.
+        btn.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 2 }));
+        assert.equal(win.listenerCount("blur"), 1);
+        cancel.destroy();
+      }
+      assert.equal(win.listenerCount("blur"), 0, `${id} cycle ${cycle}: leaked blur`);
+      assert.equal(win.listenerCount("pagehide"), 0, `${id} cycle ${cycle}: leaked pagehide`);
+      assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} cycle ${cycle}: leaked visibilitychange`);
+      assert.equal(pending.size, 0, `${id} cycle ${cycle}: leaked timer`);
+    }
+  }
+});
+
+test("MBT oracle: installHold lostpointercapture parity clears handled on thrust and repeat buttons across 300 seeded sequences", () => {
+  // Oracle: on both thrust ("cave-copter") and repeat ("prism-quay") buttons,
+  // lostpointercapture followed by pointercancel/pointerleave/global-cancel MUST
+  // clear handled so the next detail=1 click passes through, while
+  // lostpointercapture followed by pointerup suppresses only the trailing click once.
+  let seed = 0x4d324254;
+  const nextInt = n => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % n;
+  };
+  const ops = [
+    ["pointerdown", 1], ["pointerdown", 2],
+    ["pointerup", 1], ["pointerup", 2],
+    ["pointercancel", 1], ["pointercancel", 2],
+    ["lostpointercapture", 1], ["lostpointercapture", 2],
+    ["pointerleave", 1], ["pointerleave", 2],
+    ["click", 1], ["click", 0],
+    ["blur", 0], ["pagehide", 0], ["visibilitychange", 0],
+  ];
+
+  for (const [id, key] of [["cave-copter", "x"], ["prism-quay", "d"]]) {
+    const isThrust = id === "cave-copter";
+    // Deterministic directed cases first.
+    const directed = [
+      { seq: [["pointerdown", 1], ["lostpointercapture", 1], ["pointercancel", 1], ["click", 1]], expectClicks: 1 },
+      { seq: [["pointerdown", 1], ["lostpointercapture", 1], ["pointerleave", 1], ["click", 1]], expectClicks: 1 },
+      { seq: [["pointerdown", 1], ["lostpointercapture", 1], ["pointercancel", 2], ["click", 1]], expectClicks: 0 },
+      { seq: [["pointerdown", 1], ["lostpointercapture", 1], ["pointerup", 1], ["click", 1], ["click", 1]], expectClicks: 1 },
+      { seq: [["pointerdown", 1], ["lostpointercapture", 1], ["blur", 0], ["click", 1]], expectClicks: 1 },
+      { seq: [["pointerdown", 1], ["lostpointercapture", 1], ["pagehide", 0], ["click", 1]], expectClicks: 1 },
+      { seq: [["pointerdown", 1], ["lostpointercapture", 1], ["visibilitychange", 0], ["click", 1]], expectClicks: 1 },
+    ];
+    for (const { seq, expectClicks } of directed) {
+      const win = trackedTarget({ setTimeout: () => 1, clearTimeout() {} });
+      const doc = trackedTarget({ defaultView: win, hidden: false });
+      const btn = Object.assign(new EventTarget(), { dataset: { key }, isConnected: true, setPointerCapture() {} });
+      let clicks = 0;
+      const cancel = installHold({ ownerDocument: doc, querySelectorAll: () => [btn] }, id, () => {}, () => true, { mode: "hold" });
+      btn.addEventListener("click", () => { clicks++; });
+      for (const [op, pid] of seq) {
+        if (op === "blur" || op === "pagehide") win.dispatchEvent(new Event(op));
+        else if (op === "visibilitychange") doc.dispatchEvent(new Event(op));
+        else btn.dispatchEvent(Object.assign(new Event(op, { cancelable: true }), { button: 0, pointerId: pid, detail: pid }));
+      }
+      assert.equal(clicks, expectClicks, `${id} directed ${JSON.stringify(seq)}`);
+      cancel.destroy();
+      assert.equal(win.listenerCount("blur"), 0);
+      assert.equal(win.listenerCount("pagehide"), 0);
+      assert.equal(doc.listenerCount("visibilitychange"), 0);
+    }
+
+    // Randomized MBT trials against exact pointer-ownership state model.
+    for (let trial = 0; trial < 150; trial++) {
+      const pending = new Map();
+      const win = trackedTarget({
+        setTimeout(fn, delay) { pending.set(fn, delay); return fn; },
+        clearTimeout(fn) { pending.delete(fn); },
+      });
+      const doc = trackedTarget({ defaultView: win, hidden: false });
+      const btn = Object.assign(new EventTarget(), { dataset: { key }, isConnected: true, setPointerCapture() {} });
+      const sent = [];
+      let clicksPassed = 0;
+      const cancel = installHold({ ownerDocument: doc, querySelectorAll: () => [btn] }, id, k => sent.push(k), () => true, { mode: "hold" });
+      btn.addEventListener("click", () => { clicksPassed++; });
+
+      let modelPtr = null, modelLast = null, modelHandled = false, modelClicks = 0;
+      const modelClear = () => { modelHandled = false; modelLast = null; };
+      const modelRelease = (clear, remember) => {
+        if (modelPtr === null) return;
+        const ended = modelPtr;
+        modelPtr = null;
+        if (clear) modelClear();
+        else if (remember) modelLast = ended;
+      };
+
+      const steps = 1 + nextInt(20);
+      for (let s = 0; s < steps; s++) {
+        const [op, pid] = ops[nextInt(ops.length)];
+        if (op === "pointerdown") {
+          btn.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: pid }));
+          if (isThrust) {
+            // Thrust sets handled=true even if already active, keeps original owner.
+            modelHandled = true;
+            modelLast = null;
+            if (modelPtr === null) modelPtr = pid;
+          } else {
+            // Repeat replaces current owner and clears previous handled.
+            modelRelease(true, false);
+            modelHandled = true;
+            modelLast = null;
+            modelPtr = pid;
+          }
+        } else if (op === "click") {
+          btn.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { button: 0, detail: pid }));
+          if (modelHandled && pid > 0) modelClear();
+          else modelClicks++;
+        } else if (op === "blur" || op === "pagehide" || op === "visibilitychange") {
+          if (op === "visibilitychange") doc.dispatchEvent(new Event(op));
+          else win.dispatchEvent(new Event(op));
+          modelRelease(true, false);
+          modelClear();
+        } else {
+          btn.dispatchEvent(Object.assign(new Event(op, { cancelable: true }), { button: 0, pointerId: pid }));
+          const clear = op === "pointercancel" || op === "pointerleave";
+          if (pid === modelPtr) modelRelease(clear, op === "lostpointercapture");
+          else if (modelLast !== null && pid === modelLast) {
+            if (clear) modelClear();
+            else if (op === "pointerup") modelLast = null;
+          }
+        }
+        assert.equal(clicksPassed, modelClicks, `${id} trial ${trial} step ${s} (${op}:${pid})`);
+        assert.equal(btn.dataset.held === "", modelPtr !== null, `${id} trial ${trial} step ${s} held`);
+        if (isThrust) {
+          assert.equal(sent.length % 2, modelPtr !== null ? 1 : 0, `${id} trial ${trial} step ${s} thrust parity`);
+        }
+      }
+      cancel.destroy();
+      assert.equal(win.listenerCount("blur"), 0, `${id} trial ${trial} blur leak`);
+      assert.equal(win.listenerCount("pagehide"), 0, `${id} trial ${trial} pagehide leak`);
+      assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} trial ${trial} visibilitychange leak`);
+      assert.equal(pending.size, 0, `${id} trial ${trial} timer leak`);
+    }
+  }
+});

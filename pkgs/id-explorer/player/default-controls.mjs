@@ -90,6 +90,98 @@ export function installDefaultHold(pad, send, active = () => true, options = {})
   });
 }
 
+function buildKeyLabelMap(availableKeys) {
+  const labels = new Map();
+  if (!availableKeys) return labels;
+  try {
+    for (const item of availableKeys) {
+      if (typeof item === "string") continue;
+      if (Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "string") {
+        const key = item[0].trim().toLowerCase();
+        const label = item[1].trim();
+        if (key && label) labels.set(key, label);
+      } else if (item && typeof item === "object" && typeof item.key === "string" && typeof item.label === "string") {
+        const key = item.key.trim().toLowerCase();
+        const label = item.label.trim();
+        if (key && label) labels.set(key, label);
+      }
+    }
+  } catch {
+    // Non-iterable or malformed availableKeys simply leaves default labels.
+  }
+  return labels;
+}
+
+/**
+ * Normalize raw keyboard-centric control hints into touch-friendly phrasing
+ * when on-screen touch controls are active, leaving desktop hints intact.
+ *
+ * Pure and idempotent: safe for null/undefined/non-string input, preserves
+ * non-hint prose, and never emits broken punctuation or "undefined"/"null".
+ */
+export function normalizeControlsHint(text, { touch = false, availableKeys = null } = {}) {
+  if (typeof text !== "string") return "";
+  if (!touch) return text;
+  if (!text.trim()) return "";
+
+  const labels = buildKeyLabelMap(availableKeys);
+  const labelFor = (key, fallback) => labels.get(String(key).toLowerCase()) || fallback;
+
+  const rules = [
+    [/\s*\(Keyboard:[^)]*\)\.?/gi, ""],
+    [/\s*B auto is for practice in the terminal\.?/gi, ""],
+    [/\bX starts the engine and X again cuts it\b/gi, () => `Hold or tap ${labelFor("x", "Engine")} to climb; release or tap again to fall`],
+    [/\bX toggles the engine\b/gi, () => `Tap ${labelFor("x", "Engine")} to toggle thrust`],
+    [/\[X engine\]/gi, () => `[${labelFor("x", "Engine")}]`],
+    [/\[V level\]/gi, () => `[${labelFor("v", "Level")}]`],
+    [/\[V skill\]/gi, () => `[${labelFor("v", "Skill")}]`],
+    [/\bWASD steers A\b/gi, "Left buttons steer A"],
+    [/\bIJKL steers B\b/gi, "Right buttons steer B"],
+    [/\bUse W\/S for the left paddle and I\/K for the right\b/gi, "Use the left buttons for the left paddle and the right buttons for the right"],
+    [/\bUse WASD to\b/gi, "Use the directional buttons to"],
+    [/\bUse arrow keys to\b/gi, "Use the arrow buttons to"],
+    [/\bArrow keys (move|steer)\b/gi, (_, verb) => `Arrow buttons ${verb}`],
+    [/\bWASD (moves|steers)\b/gi, (_, verb) => `Directional buttons ${verb}`],
+    [/\bA\/D move,\s*W rotates,\s*S descends and X drops\b/gi, () => `Tap Left/Right to move, ${labelFor("w", "Rotate")} to turn, ${labelFor("s", "Down")} to descend, and ${labelFor("x", "Drop")} to drop`],
+    [/\bQ\/E shift\b/gi, () => `Tap ${labelFor("q", "Q")}/${labelFor("e", "E")} to shift`],
+    [/\bA\/D steer\+go\b/gi, "Left/Right steer and go"],
+    [/\bA\/D steer\b/gi, "Tap Left/Right to steer"],
+    [/\bA\/D move\b/gi, "Tap Left/Right to move"],
+    [/\bW rotates\b/gi, () => `Tap ${labelFor("w", "Rotate")} to turn`],
+    [/\bS descends\b/gi, () => `Tap ${labelFor("s", "Down")} to descend`],
+    [/\bX drops\b/gi, () => `Tap ${labelFor("x", "Drop")} to drop`],
+    [/\bW go\b/gi, () => `${labelFor("w", "Go")} to accelerate`],
+    [/\bS brake\b/gi, () => `${labelFor("s", "Brake")} to slow down`],
+    [/\bX boost\b/gi, () => `${labelFor("x", "Boost")} for speed`],
+    [/\bX engine\b/gi, () => `Tap ${labelFor("x", "Engine")}`],
+    [/\bV (level|skill) before play\b/gi, (_, kind) => `Choose ${labelFor("v", kind[0].toUpperCase() + kind.slice(1).toLowerCase())} before play`],
+    [/\bPress Enter to ([a-z]+)\b/gi, (_, verb) => `Tap ${labelFor("enter", "Confirm")} to ${verb}`],
+    [/\bPress Enter\b/gi, "Tap the button"],
+    [/\bPress Space to ([a-z]+)\b/gi, (_, verb) => `Tap ${labelFor(" ", "Action")} to ${verb}`],
+    [/\bPress ([A-Z0-9]) to ([a-z]+)\b/gi, (_, key, verb) => `Tap ${labelFor(key, key.toUpperCase())} to ${verb}`],
+  ];
+
+  let out = text;
+  for (const [pattern, replacement] of rules) {
+    out = out.replace(pattern, replacement);
+  }
+
+  // Clean line-by-line while preserving deliberate newlines and double-space columns.
+  out = out
+    .split("\n")
+    .map(line => line
+      .replace(/[ \t]{3,}/g, "  ")
+      .replace(/\s+([,.;:!?])/g, "$1")
+      .replace(/([,;:!?])\s*([,.;:!?])/g, (m, a, b) => (a === "." && b === "." ? m : a))
+      .replace(/^\s*[,;:]\s*/, "")
+      .replace(/[,;:]\s*$/, "")
+      .trim())
+    .filter((line, i, arr) => line.length > 0 || (i > 0 && i < arr.length - 1))
+    .join("\n")
+    .trim();
+
+  return out || "Tap the controls below to play.";
+}
 
 /**
  * Re-parse declared actions from a fresh paint. Games declare actions
