@@ -133,11 +133,11 @@ public final class OfflineBundleRefresh2223zTest {
 
         assertEquals(OfflineBundleDiff.ModuleState.STALE, byId.get("io-fail").state);
         assertEquals(digest(ioOld), byId.get("io-fail").retainedDigest);
-        assertEquals("network timeout", byId.get("io-fail").errorMessage);
+        assertEquals("network timeout", byId.get("io-fail").error);
 
         assertEquals(OfflineBundleDiff.ModuleState.STALE, byId.get("rt-fail").state);
         assertEquals(digest(rtOld), byId.get("rt-fail").retainedDigest);
-        assertEquals("unexpected stream reset", byId.get("rt-fail").errorMessage);
+        assertEquals("unexpected stream reset", byId.get("rt-fail").error);
 
         assertArrayEquals(ioOld, store.open("io-fail").readAllBytes());
         assertArrayEquals(rtOld, store.open("rt-fail").readAllBytes());
