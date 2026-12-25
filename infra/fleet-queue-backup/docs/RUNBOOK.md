@@ -211,7 +211,7 @@ turso db create d1-backup-fleet-queue-backup --tursodb
 turso db tokens create d1-backup-fleet-queue-backup  # a write token
 # store the token in Bitwarden as
 #   turso.d1-backup-fleet-queue-backup-rw-token
-systemd/install-units.sh   # installs + enables the weekly timer too
+systemd/install-units.sh   # installs + enables the weekly timer too (note: currently still enables retired fleet-queue-backup-export.timer; re-verify it stays disabled and fleet-queue-backup-export-d1.timer stays enabled per CF-3 activation above)
 systemctl --user start fleet-queue-backup-d1-home.service
 ```
 
