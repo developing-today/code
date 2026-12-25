@@ -48,6 +48,8 @@ Model : {
     prev_pick : U64,
     has_prev : Bool,
     game_offset : U64,
+    game_epoch : U64,
+    game_tier : U64,
 }
 
 App := {}.{
@@ -114,7 +116,7 @@ init = |seed| {
     game_status: 0,
     game_hints: 0,
     game_streak: 0,
-    game_pick: 1,
+    game_pick: 0,
     prev_level: 0,
     prev_score: 0,
     prev_lives: 0,
@@ -122,9 +124,11 @@ init = |seed| {
     prev_status: 0,
     prev_hints: 0,
     prev_streak: 0,
-    prev_pick: 1,
+    prev_pick: 0,
     has_prev: Bool.False,
     game_offset: seed % 8,
+    game_epoch: 0,
+    game_tier: 2,
     last_msg: "READY dipole-antenna: try dipole f=50MHz, vertical f=70MHz or folded f=21MHz vf=0.97",
 }
 
@@ -137,7 +141,7 @@ update = |model, _pid, raw| {
     name = canonical_command(cmd.command)
     stray = stray_notice(name, cmd)
     result = if name == "" {
-        { ..model, ok: Bool.False, last_msg: "Nothing typed. Type help for commands, or play for the challenge. ${challenge_buttons(model)}" }
+        { ..model, ok: Bool.False, last_msg: "ERROR: nothing typed. Type help for commands, or play for the challenge. ${challenge_buttons(model)}" }
     } else if stray != "" {
         { ..model, ok: Bool.False, last_msg: stray }
     } else {
@@ -147,29 +151,34 @@ update = |model, _pid, raw| {
             "folded" => calculator_cmd(model, cmd)
             "wave" => calculator_cmd(model, cmd)
             "save" => if model.game_status == 1 { challenge_paused(model) } else { handle_save(model) }
-            "clear" => if model.game_status == 1 { challenge_paused(model) } else { { ..model, input: "", result: "", ok: Bool.True, last_msg: "CLEARED current result; saved entries and any finished campaign are kept." } }
+            "clear" => if model.game_status == 1 { challenge_paused(model) } else if model.result == "" { { ..model, ok: Bool.False, last_msg: "ERROR: nothing_to_clear" } } else { { ..model, input: "", result: "", ok: Bool.True, last_msg: "CLEARED current result; saved entries and any finished campaign are kept." } }
             "help" => { ..model, ok: Bool.True, last_msg: help_for(model) }
             "quit" => if model.game_status == 0 { { ..model, ok: Bool.True, last_msg: "BYE dipole-antenna" } } else { challenge_quit(model) }
             "reset" => challenge_reset(model)
-            "game" => { ..model, ok: Bool.False, last_msg: "Challenge state cannot be typed in. Type play to start, score to see it, or quit to leave it." }
+            "game" => { ..model, ok: Bool.False, last_msg: "ERROR: challenge state cannot be typed in. Type play to start, score to see it, or quit to leave it." }
             _ => challenge_route(model, List.prepend(cmd.args, name))
         }
     }
-    if name == "" { result } else { { ..result, steps: result.steps + 1 } }
+    if result.ok { { ..result, steps: result.steps + 1 } } else { result }
 }
 
 ## Canonical command word: brackets from a button label (`[Play]`, `[+]`)
 ## are stripped and aliases fold to one name, so the button deck, the text
 ## box and the Quake terminal all drive the same commands. The line parser
 ## has already lowercased the word.
-canonical_command : Str -> Str
-canonical_command = |word| {
+unbracket : Str -> Str
+unbracket = |word| {
     bytes = Str.to_utf8(word)
-    bare = if List.len(bytes) >= 3 and (List.first(bytes) ?? 0) == 91 and (List.last(bytes) ?? 0) == 93 {
+    if List.len(bytes) >= 3 and (List.first(bytes) ?? 0) == 91 and (List.last(bytes) ?? 0) == 93 {
         Str.from_utf8_lossy(List.drop_last(List.drop_first(bytes, 1), 1))
     } else {
         word
     }
+}
+
+canonical_command : Str -> Str
+canonical_command = |word| {
+    bare = unbracket(word)
     match bare {
         "start" => "play"
         "begin" => "play"
@@ -192,13 +201,17 @@ stray_notice : Str, Line.Command -> Str
 stray_notice = |name, cmd| {
     calculator = name == "dipole" or name == "vertical" or name == "folded" or name == "wave"
     known = calculator or name == "save" or name == "clear" or name == "help" or name == "quit" or name == "reset" or name == "play" or name == "next" or name == "hint" or name == "score" or name == "+" or name == "-" or name == "up" or name == "down" or name == "undo" or name == "answer" or name == "game"
-    if !known {
+    if challenge_digits(name) {
+        if List.is_empty(cmd.args) and List.is_empty(cmd.params) { "" } else { "ERROR: a bare answer takes no extra words or parameters; type answer <n>." }
+    } else if !known {
         ""
     } else if calculator {
         if List.is_empty(cmd.args) { "" } else { "ERROR: ${name} takes no extra words (got ${Line.format_line(arg(cmd.args, 0))}); use ${name} f=<frequency>." }
     } else if !List.is_empty(cmd.params) {
         "ERROR: ${name} takes no parameters; type help for its exact form."
-    } else if name == "answer" or name == "game" {
+    } else if name == "answer" {
+        if List.len(cmd.args) <= 1 { "" } else { "ERROR: answer takes one number at most; type answer <n>." }
+    } else if name == "game" {
         ""
     } else if List.is_empty(cmd.args) {
         ""
@@ -215,7 +228,7 @@ calculator_cmd = |model, cmd| if model.game_status == 1 {
 }
 
 help_text : Str
-help_text = "Challenge: play, answer <n> (or guess/bare number, + / - pick, up/down by 10), hint, undo (pick only), score, next, quit, reset. COMMANDS: dipole f= [vf=] | vertical f= [vf=] | folded f= [vf=] | wave f= | save | clear | quit. Frequencies take Hz, kHz, MHz or GHz, and a bare number is MHz. vf defaults to 0.95."
+help_text = "Challenge: play, answer <n> (or guess/bare number; + / - / up / down set a pick, then answer commits it), hint, undo (pick only), score, next, quit, reset. Each campaign uses new frequencies; a win raises the difficulty tier, a loss lowers it, and quitting or resetting mid-campaign forfeits it for a fresh set of jobs. COMMANDS: dipole f= [vf=] | vertical f= [vf=] | folded f= [vf=] | wave f= | save | clear | quit. Frequencies take Hz, kHz, MHz or GHz, and a bare number is MHz. vf defaults to 0.95."
 
 help_for : Model -> Str
 help_for = |model| "${help_text} ${challenge_buttons(model)}"
@@ -449,6 +462,8 @@ layout = |model, width, height| {
         "Answer" => Ui.action("answer", "answer", "Answer")
         "+" => Ui.action("plus", "+", "+")
         "-" => Ui.action("minus", "-", "-")
+        "Up" => Ui.action("up", "up", "Up")
+        "Down" => Ui.action("down", "down", "Down")
         "Hint" => Ui.action("hint", "hint", "Hint")
         "Undo" => Ui.action("undo", "undo", "Undo")
         "Score" => Ui.action("score", "score", "Score")
@@ -494,18 +509,31 @@ num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object(List.concat(List.concat([
+snapshot = |model| RocJson.encode_or(RocJson.Object(List.concat(List.concat(List.concat([
     { key: "v", value: RocJson.String("DIPOLE1") },
     { key: "input", value: RocJson.String(model.input) },
     { key: "saved", value: RocJson.Array(List.map(model.saved, |e| RocJson.String(e.input))) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-], if model.game_offset == 0 { [] } else { [{ key: "offset", value: num(model.game_offset) }] }), if model.game_status == 0 { [] } else { [{ key: "game", value: RocJson.String(challenge_suffix(model)) }] })), "{}")
+], if model.game_offset == 0 { [] } else { [{ key: "offset", value: num(model.game_offset) }] }), if model.game_epoch == 0 { [] } else { [{ key: "epoch", value: num(model.game_epoch) }] }), List.concat(if model.game_tier == 2 { [] } else { [{ key: "tier", value: num(model.game_tier) }] }, if model.game_status == 0 { [] } else { [{ key: "game", value: RocJson.String(challenge_suffix(model)) }] }))), "{}")
 
-## The result of a stored input, worked out again, or Err.
+## The result of a stored input, worked out again, or Err. Only a clean
+## calculator command recomputes: stray words or parameters that the live
+## command would refuse do not sneak back in through a snapshot.
 recomputed : Str -> Try(Str, Str)
-recomputed = |input| compute(Line.parse_line(input))
+recomputed = |input| {
+    cmd = Line.parse_line(input)
+    calculator = cmd.command == "dipole" or cmd.command == "vertical" or cmd.command == "folded" or cmd.command == "wave"
+    if calculator and List.is_empty(cmd.args) {
+        match param_problem(cmd) {
+            Ok(_) => compute(cmd)
+            Err(why) => Err(why)
+        }
+    } else {
+        Err("not a calculator command")
+    }
+}
 
 ## A restore works every result out again from its input, so no result is
 ## read from a save. It refuses an input that no longer computes, or too many
@@ -521,12 +549,19 @@ restore = |raw| match RocJson.decode(raw) {
             inputs = List.map(RocJson.get_array_or(obj, "saved", []), |v| Line.format_line(RocJson.as_string_or(v, "")))
             current = if input == "" { Ok("") } else { recomputed(input) }
             saved = List.map(inputs, |s| { input: s, result: recomputed(s) ?? "" })
-            if !challenge_snapshot_valid(obj) or RocJson.get_u64_or(obj, "offset", 0) > 7 or List.len(inputs) > max_saved or List.any(saved, |e| e.result == "") {
+            if !challenge_snapshot_valid(obj) or RocJson.get_u64_or(obj, "offset", 0) > 7 or RocJson.get_u64_or(obj, "epoch", 0) > 999999 or RocJson.get_u64_or(obj, "tier", 2) > 6 or List.len(inputs) > max_saved or List.any(saved, |e| e.result == "") {
                 init(0)
             } else {
                 match current {
                     Err(_) => init(0)
                     Ok(result) => {
+                        restored_level = challenge_field(obj, 1)
+                        restored_status = challenge_field(obj, 5)
+                        restored_tier = challenge_tier(obj)
+                        restored_hints = if challenge_field(obj, 6) > 3 { 3 } else { challenge_field(obj, 6) }
+                        restored_streak = if restored_status == 3 { 0 } else if restored_status == 1 and restored_level >= 1 and challenge_field(obj, 7) > restored_level - 1 { restored_level - 1 } else { challenge_field(obj, 7) }
+                        restored_has_prev = challenge_field(obj, 17) == 1 and restored_status == 1 and challenge_field(obj, 9) == restored_level and challenge_field(obj, 10) == challenge_field(obj, 2) and challenge_field(obj, 11) == challenge_field(obj, 3) and challenge_field(obj, 12) == challenge_field(obj, 4) and challenge_field(obj, 13) == 1 and challenge_field(obj, 14) == restored_hints and challenge_field(obj, 15) == restored_streak
+                        {
                         input: input,
                         result: result,
                         saved: saved,
@@ -534,14 +569,14 @@ restore = |raw| match RocJson.decode(raw) {
                         steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY dipole-antenna")),
                         ok: Bool.True,
-                        game_level: challenge_field(obj, 1),
+                        game_level: restored_level,
                         game_score: challenge_field(obj, 2),
-                        game_lives: if challenge_field(obj, 1) == 0 { 3 } else { challenge_field(obj, 3) },
-                        game_tries: if challenge_field(obj, 1) == 0 { 3 } else { challenge_field(obj, 4) },
-                        game_status: challenge_field(obj, 5),
-                        game_hints: challenge_field(obj, 6),
-                        game_streak: challenge_field(obj, 7),
-                        game_pick: if challenge_field(obj, 8) == 0 { 1 } else { challenge_field(obj, 8) },
+                        game_lives: if restored_level == 0 { challenge_lives_for(restored_tier) } else { challenge_field(obj, 3) },
+                        game_tries: if restored_level == 0 { challenge_tries_for(1, restored_tier) } else { challenge_field(obj, 4) },
+                        game_status: restored_status,
+                        game_hints: restored_hints,
+                        game_streak: restored_streak,
+                        game_pick: challenge_field(obj, 8),
                         prev_level: challenge_field(obj, 9),
                         prev_score: challenge_field(obj, 10),
                         prev_lives: challenge_field(obj, 11),
@@ -549,9 +584,12 @@ restore = |raw| match RocJson.decode(raw) {
                         prev_status: challenge_field(obj, 13),
                         prev_hints: challenge_field(obj, 14),
                         prev_streak: challenge_field(obj, 15),
-                        prev_pick: if challenge_field(obj, 16) == 0 { 1 } else { challenge_field(obj, 16) },
-                        has_prev: challenge_field(obj, 17) == 1,
+                        prev_pick: challenge_field(obj, 16),
+                        has_prev: restored_has_prev,
                         game_offset: challenge_offset(obj),
+                        game_epoch: challenge_epoch(obj),
+                        game_tier: restored_tier,
+                        }
                     }
                 }
             }
@@ -686,41 +724,87 @@ expect restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[\"dipole f=1Hz\"],\
 expect Str.contains(view(init(0)), "Dipole and antenna length calculator")
 expect Str.contains(records(play(init(0), ["wave f=10"])), "\"app_id\":\"dipole-antenna\"")
 
-## --- Challenge campaign (lane TY/UH, arcade-quarter second pass) --------
-## Eight escalating jobs over the calculator's own maths, exact whole-number
-## answers only (each is the calculator's own result rounded to a whole
-## cm/m). The seed rotates the job order (offset 0 keeps the original
-## order, so legacy snapshots play the same campaign). Rounds 6-8 allow
-## only two tries and a miss costs 10 + 5 per round past the first;
-## three lives a campaign; award is 50 + 25*round + 25*unused tries +
-## 10*streak - 15*hints, floored at 0. Three staged hints a job give the
-## method, the substitution and a range - never the exact value - and
-## hints stay spent across a life loss. A failed round never reveals its
-## answer. Undo takes back a pick move only: hints and guesses reveal
-## information, so they are irreversible and cannot resurrect a finished
-## campaign. Status: 0 idle, 1 playing, 2 won, 3 lost. The calculator
-## (and save/clear) pauses while a job is live, and the current result,
-## saved entries and journal are hidden from view/stdio/records until the
-## round ends, so pre-play calculations are not an oracle. A finished
-## campaign survives calculator use; next/reset restart it and quit
-## leaves it, all keeping the calculator setup. Campaign state rides in
-## a "; game ..." snapshot suffix (legacy 8- and 17-field suffixes and
-## game-less snapshots restore unchanged; the 18th field is the seed
-## offset); it cannot be typed in as a command. Declared Buttons rows
-## are state-aware and the Panel actions send the same words.
-challenge_prompt : U64 -> Str
-challenge_prompt = |job| if job == 1 { "Dipole at 146 MHz, vf 0.95: total length in whole cm, rounded?" } else if job == 2 { "Vertical at 446 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 3 { "Dipole at 7.1 MHz, vf 0.95: total length in whole metres, rounded?" } else if job == 4 { "Folded dipole at 14.2 MHz, vf 0.97: total in whole metres, rounded?" } else if job == 5 { "Dipole at 2.4 GHz, vf 0.95: total length in whole cm, rounded?" } else if job == 6 { "Vertical at 28.5 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 7 { "Dipole at 435 MHz, vf 0.92: total length in whole cm, rounded?" } else if job == 8 { "Free-space wavelength at 915 MHz in whole cm, rounded?" } else { "No round." }
+## --- Challenge campaign (arcade passes TY/UH/IY) ----------------------
+## Eight jobs over the calculator's own maths, exact whole-number answers
+## only (each is the calculator's own result rounded to a whole cm/m).
+## Campaigns are not replayable farming: every finished or forfeited
+## campaign advances the epoch, which selects one of five frequency sets
+## (epoch % 5; epoch 0 is the original set, so legacy snapshots play the
+## same jobs) and rotates the job order, so probing with hints/guesses
+## then quitting or resetting cannot be cashed in on the same jobs. The
+## difficulty tier (0-6, base 2) rises after a win and falls after a
+## loss: higher tiers cost more per hint/miss and eventually cut lives
+## and tries, lower tiers ease all of those. Award is 50 + 25*round +
+## 25*unused tries (capped at the base allowance) + 10*streak -
+## hint_cost*hints, floored at 0; a miss costs the tier base + 5 per
+## round past the first, floored at 0 score. Three staged hints a job
+## give the method, the substitution and a range - never the exact
+## value - and hints stay spent across a life loss. A failed round
+## never reveals its answer, and a miss says only too low / too high.
+## The pick starts unset (0): bare `answer` with no pick is refused
+## instead of committing a trap 1, and a miss clears the pick so the
+## Answer button cannot repeat a known-wrong guess. Undo takes back a
+## pick move only: hints and guesses reveal information, so they are
+## irreversible and cannot resurrect a finished campaign. Status: 0
+## idle, 1 playing, 2 won, 3 lost. The calculator (and save/clear)
+## pauses while a job is live, and the current result, saved entries
+## and journal are hidden from view/stdio/records until the round ends.
+## A finished campaign survives calculator use; next/play/reset move
+## to the next campaign and quit leaves, all keeping the calculator
+## setup. Campaign state rides in a "; game ..." snapshot suffix
+## (legacy 8-, 17- and 18-field suffixes and game-less snapshots
+## restore; fields 19-20 are epoch and tier, also kept as additive
+## top-level keys while idle); it cannot be typed in as a command.
+## Declared Buttons rows are state-aware, verbatim accepted commands,
+## and the Panel actions send the same words.
+challenge_variant : Model -> U64
+challenge_variant = |m| m.game_epoch % 5
 
-challenge_answer : U64 -> U64
-challenge_answer = |job| if job == 1 { 98 } else if job == 2 { 16 } else if job == 3 { 20 } else if job == 4 { 10 } else if job == 5 { 6 } else if job == 6 { 250 } else if job == 7 { 32 } else if job == 8 { 33 } else { 0 }
+challenge_prompt : U64, U64 -> Str
+challenge_prompt = |job, variant| if variant == 1 {
+    if job == 1 { "Dipole at 116.8 MHz, vf 0.95: total length in whole cm, rounded?" } else if job == 2 { "Vertical at 356.8 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 3 { "Dipole at 5.68 MHz, vf 0.95: total length in whole metres, rounded?" } else if job == 4 { "Folded dipole at 11.36 MHz, vf 0.97: total in whole metres, rounded?" } else if job == 5 { "Dipole at 1.92 GHz, vf 0.95: total length in whole cm, rounded?" } else if job == 6 { "Vertical at 22.8 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 7 { "Dipole at 348 MHz, vf 0.92: total length in whole cm, rounded?" } else if job == 8 { "Free-space wavelength at 732 MHz in whole cm, rounded?" } else { "No round." }
+} else if variant == 2 {
+    if job == 1 { "Dipole at 182.5 MHz, vf 0.95: total length in whole cm, rounded?" } else if job == 2 { "Vertical at 557.5 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 3 { "Dipole at 8.875 MHz, vf 0.95: total length in whole metres, rounded?" } else if job == 4 { "Folded dipole at 17.75 MHz, vf 0.97: total in whole metres, rounded?" } else if job == 5 { "Dipole at 3 GHz, vf 0.95: total length in whole cm, rounded?" } else if job == 6 { "Vertical at 35.625 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 7 { "Dipole at 543.75 MHz, vf 0.92: total length in whole cm, rounded?" } else if job == 8 { "Free-space wavelength at 1143.75 MHz in whole cm, rounded?" } else { "No round." }
+} else if variant == 3 {
+    if job == 1 { "Dipole at 93.44 MHz, vf 0.95: total length in whole cm, rounded?" } else if job == 2 { "Vertical at 285.44 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 3 { "Dipole at 4.544 MHz, vf 0.95: total length in whole metres, rounded?" } else if job == 4 { "Folded dipole at 9.088 MHz, vf 0.97: total in whole metres, rounded?" } else if job == 5 { "Dipole at 1.536 GHz, vf 0.95: total length in whole cm, rounded?" } else if job == 6 { "Vertical at 18.24 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 7 { "Dipole at 278.4 MHz, vf 0.92: total length in whole cm, rounded?" } else if job == 8 { "Free-space wavelength at 585.6 MHz in whole cm, rounded?" } else { "No round." }
+} else if variant == 4 {
+    if job == 1 { "Dipole at 228.125 MHz, vf 0.95: total length in whole cm, rounded?" } else if job == 2 { "Vertical at 696.875 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 3 { "Dipole at 11.09375 MHz, vf 0.95: total length in whole metres, rounded?" } else if job == 4 { "Folded dipole at 22.1875 MHz, vf 0.97: total in whole metres, rounded?" } else if job == 5 { "Dipole at 3.75 GHz, vf 0.95: total length in whole cm, rounded?" } else if job == 6 { "Vertical at 44.53125 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 7 { "Dipole at 679.6875 MHz, vf 0.92: total length in whole cm, rounded?" } else if job == 8 { "Free-space wavelength at 1429.6875 MHz in whole cm, rounded?" } else { "No round." }
+} else {
+    if job == 1 { "Dipole at 146 MHz, vf 0.95: total length in whole cm, rounded?" } else if job == 2 { "Vertical at 446 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 3 { "Dipole at 7.1 MHz, vf 0.95: total length in whole metres, rounded?" } else if job == 4 { "Folded dipole at 14.2 MHz, vf 0.97: total in whole metres, rounded?" } else if job == 5 { "Dipole at 2.4 GHz, vf 0.95: total length in whole cm, rounded?" } else if job == 6 { "Vertical at 28.5 MHz, vf 0.95: element in whole cm, rounded?" } else if job == 7 { "Dipole at 435 MHz, vf 0.92: total length in whole cm, rounded?" } else if job == 8 { "Free-space wavelength at 915 MHz in whole cm, rounded?" } else { "No round." }
+}
+
+challenge_answer : U64, U64 -> U64
+challenge_answer = |job, variant| if variant == 1 {
+    if job == 1 { 122 } else if job == 2 { 20 } else if job == 3 { 25 } else if job == 4 { 13 } else if job == 5 { 7 } else if job == 6 { 312 } else if job == 7 { 40 } else if job == 8 { 41 } else { 0 }
+} else if variant == 2 {
+    if job == 1 { 78 } else if job == 2 { 13 } else if job == 3 { 16 } else if job == 4 { 8 } else if job == 5 { 5 } else if job == 6 { 200 } else if job == 7 { 25 } else if job == 8 { 26 } else { 0 }
+} else if variant == 3 {
+    if job == 1 { 152 } else if job == 2 { 25 } else if job == 3 { 31 } else if job == 4 { 16 } else if job == 5 { 9 } else if job == 6 { 390 } else if job == 7 { 50 } else if job == 8 { 51 } else { 0 }
+} else if variant == 4 {
+    if job == 1 { 62 } else if job == 2 { 10 } else if job == 3 { 13 } else if job == 4 { 7 } else if job == 5 { 4 } else if job == 6 { 160 } else if job == 7 { 20 } else if job == 8 { 21 } else { 0 }
+} else {
+    if job == 1 { 98 } else if job == 2 { 16 } else if job == 3 { 20 } else if job == 4 { 10 } else if job == 5 { 6 } else if job == 6 { 250 } else if job == 7 { 32 } else if job == 8 { 33 } else { 0 }
+}
+
+## Whole fifths, for hint ranges (answers are at most a few hundred).
+challenge_div5 : U64 -> U64
+challenge_div5 = |n| if n < 5 { 0 } else { 1 + challenge_div5(n - 5) }
 
 ## Staged hints: method, substitution, range. None states the exact
 ## calculator value, so a hint narrows the job without answering it.
-challenge_hint : U64, U64 -> Str
-challenge_hint = |job, which| if which == 1 {
+challenge_hint : U64, U64, U64 -> Str
+challenge_hint = |job, which, variant| if which == 1 {
     if job == 1 { "A dipole total is a half wave shortened by vf." } else if job == 2 { "A vertical element is a quarter wave shortened by vf." } else if job == 3 { "A dipole total is a half wave shortened by vf; work in metres." } else if job == 4 { "A folded dipole is a half wave shortened by vf; work in metres." } else if job == 5 { "A dipole total is a half wave shortened by vf; GHz means a short element." } else if job == 6 { "A vertical element is a quarter wave shortened by vf." } else if job == 7 { "A dipole total is a half wave shortened by vf." } else if job == 8 { "Free-space wavelength is c / f, with no vf." } else { "No hint." }
+} else if which == 2 and variant != 0 {
+    if job == 1 { "299792458 / f(Hz) / 2 x 0.95 m, converted to cm, with f from the prompt." } else if job == 2 { "299792458 / f(Hz) / 4 x 0.95 m, converted to cm, with f from the prompt." } else if job == 3 { "299792458 / f(Hz) / 2 x 0.95 m, with f from the prompt." } else if job == 4 { "299792458 / f(Hz) / 2 x 0.97 m, with f from the prompt." } else if job == 5 { "299792458 / f(Hz) / 2 x 0.95 m, converted to cm, with f from the prompt." } else if job == 6 { "299792458 / f(Hz) / 4 x 0.95 m, converted to cm, with f from the prompt." } else if job == 7 { "299792458 / f(Hz) / 2 x 0.92 m, converted to cm, with f from the prompt." } else if job == 8 { "299792458 / f(Hz) m, converted to cm, with f from the prompt." } else { "No hint." }
 } else if which == 2 {
     if job == 1 { "299792458 / 146000000 / 2 x 0.95 m, converted to cm." } else if job == 2 { "299792458 / 446000000 / 4 x 0.95 m, converted to cm." } else if job == 3 { "299792458 / 7100000 / 2 x 0.95 m." } else if job == 4 { "299792458 / 14200000 / 2 x 0.97 m." } else if job == 5 { "299792458 / 2400000000 / 2 x 0.95 m, converted to cm." } else if job == 6 { "299792458 / 28500000 / 4 x 0.95 m, converted to cm." } else if job == 7 { "299792458 / 435000000 / 2 x 0.92 m, converted to cm." } else if job == 8 { "299792458 / 915000000 m, converted to cm." } else { "No hint." }
+} else if variant != 0 {
+    range_answer = challenge_answer(job, variant)
+    range_low = range_answer - challenge_div5(range_answer + 4)
+    range_high = range_answer + challenge_div5(range_answer) + 1
+    range_unit = if job == 3 or job == 4 { "m" } else { "cm" }
+    "The rounded answer is between ${range_low.to_str()} and ${range_high.to_str()} ${range_unit}."
 } else {
     if job == 1 { "The rounded answer is between 90 and 110 cm." } else if job == 2 { "The rounded answer is between 10 and 20 cm." } else if job == 3 { "The rounded answer is between 15 and 25 m." } else if job == 4 { "The rounded answer is between 8 and 12 m." } else if job == 5 { "The rounded answer is between 1 and 10 cm." } else if job == 6 { "The rounded answer is between 200 and 300 cm." } else if job == 7 { "The rounded answer is between 25 and 40 cm." } else if job == 8 { "The rounded answer is between 25 and 40 cm." } else { "No hint." }
 }
@@ -733,8 +817,58 @@ challenge_job = |m| {
     (if rotated >= 8 { rotated - 8 } else { rotated }) + 1
 }
 
-challenge_tries_for : U64 -> U64
-challenge_tries_for = |round| if round >= 6 { 2 } else { 3 }
+## Difficulty tier 0-6 (base 2): a win raises it, a loss lowers it.
+## Eased tiers grant lives/tries and cheaper hints/misses; hard tiers
+## charge more and eventually cut lives and tries.
+challenge_tries_for : U64, U64 -> U64
+challenge_tries_for = |round, tier| if tier >= 6 and round >= 8 {
+    1
+} else if tier >= 5 {
+    2
+} else if round >= 6 {
+    if tier <= 1 { 3 } else { 2 }
+} else if tier == 0 {
+    4
+} else {
+    3
+}
+
+challenge_lives_for : U64 -> U64
+challenge_lives_for = |tier| if tier == 0 { 4 } else if tier >= 4 { 2 } else { 3 }
+
+challenge_hint_cost : U64 -> U64
+challenge_hint_cost = |tier| if tier <= 2 { 5 + 5 * tier } else { 10 * tier - 5 }
+
+challenge_miss_cost : U64, U64 -> U64
+challenge_miss_cost = |round, tier| (if tier <= 1 { 5 } else { 5 * tier }) + 5 * (round - 1)
+
+## Unused-try bonus, capped at the base allowance so eased extra tries
+## help survival without inflating the maximum score or grade.
+challenge_unused_bonus : U64, U64 -> U64
+challenge_unused_bonus = |round, tries| {
+    cap = if round >= 6 { 1 } else { 2 }
+    unused = if tries == 0 { 0 } else { tries - 1 }
+    if unused > cap { cap } else { unused }
+}
+
+## The tier the next campaign runs at, given how this one ended.
+challenge_next_tier : Model -> U64
+challenge_next_tier = |m| if m.game_status == 2 {
+    if m.game_tier >= 6 { 6 } else { m.game_tier + 1 }
+} else if m.game_status == 3 {
+    if m.game_tier == 0 { 0 } else { m.game_tier - 1 }
+} else {
+    m.game_tier
+}
+
+## Move to the next campaign: new epoch (new frequency set), rotated
+## job order, and the win/loss tier step. A live forfeit keeps its tier.
+challenge_advance : Model -> Model
+challenge_advance = |m| { ..m,
+    game_epoch: if m.game_epoch >= 999999 { 0 } else { m.game_epoch + 1 },
+    game_offset: (m.game_offset + 1) % 8,
+    game_tier: challenge_next_tier(m),
+}
 
 challenge_grade : Model -> Str
 challenge_grade = |m| if m.game_status == 2 {
@@ -747,11 +881,11 @@ challenge_grade = |m| if m.game_status == 2 {
 ## Panel actions are both built from this list, verbatim.
 challenge_button_labels : Model -> List(Str)
 challenge_button_labels = |m| if m.game_status == 1 {
-    List.concat(List.concat(["Answer", "+", "-"], if m.game_hints < 3 { ["Hint"] } else { [] }), List.concat(if m.has_prev { ["Undo"] } else { [] }, ["Score", "Quit", "Reset"]))
+    List.concat(List.concat(List.concat(if m.game_pick == 0 { ["+", "Up"] } else { ["Answer", "+", "-", "Up", "Down"] }, if m.game_hints < 3 { ["Hint"] } else { [] }), if m.has_prev { ["Undo"] } else { [] }), ["Score", "Help", "Quit", "Reset"])
 } else if m.game_status == 0 {
-    ["Play", "Save", "Clear", "Help", "Reset"]
+    List.concat(List.concat(["Play"], if m.result == "" { [] } else { ["Save", "Clear"] }), ["Help", "Reset"])
 } else {
-    ["Next", "Save", "Clear", "Score", "Quit", "Reset"]
+    List.concat(List.concat(["Next"], if m.result == "" { [] } else { ["Save", "Clear"] }), ["Score", "Help", "Quit", "Reset"])
 }
 
 challenge_buttons : Model -> Str
@@ -761,14 +895,14 @@ challenge_buttons = |m| {
 }
 
 challenge_paused : Model -> Model
-challenge_paused = |model| { ..model, ok: Bool.False, last_msg: "The calculator is paused during round ${U64.to_str(model.game_level)}/8 - answer, hint, or quit first. ${challenge_buttons(model)}" }
+challenge_paused = |model| { ..model, ok: Bool.False, last_msg: "ERROR: the calculator is paused during round ${U64.to_str(model.game_level)}/8 - answer, hint, or quit first. ${challenge_buttons(model)}" }
 
 challenge_clear : Model -> Model
 challenge_clear = |m| { ..m,
-    game_level: 0, game_score: 0, game_lives: 3, game_tries: 3,
-    game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1,
+    game_level: 0, game_score: 0, game_lives: challenge_lives_for(m.game_tier), game_tries: challenge_tries_for(1, m.game_tier),
+    game_status: 0, game_hints: 0, game_streak: 0, game_pick: 0,
     prev_level: 0, prev_score: 0, prev_lives: 0, prev_tries: 0,
-    prev_status: 0, prev_hints: 0, prev_streak: 0, prev_pick: 1,
+    prev_status: 0, prev_hints: 0, prev_streak: 0, prev_pick: 0,
     has_prev: Bool.False,
 }
 
@@ -786,7 +920,7 @@ challenge_save_prev = |m| { ..m,
 ## lost campaign cannot be resurrected.
 challenge_undo : Model -> Model
 challenge_undo = |m| if !m.has_prev or m.game_status != 1 {
-    { ..m, ok: Bool.False, last_msg: "Nothing to undo: undo takes back a pick move (+ / -) only; hints and guesses stand." }
+    { ..m, ok: Bool.False, last_msg: "ERROR: nothing to undo: undo takes back a pick move (+ / -) only; hints and guesses stand." }
 } else {
     back = { ..m,
         game_level: m.prev_level, game_score: m.prev_score,
@@ -795,78 +929,89 @@ challenge_undo = |m| if !m.has_prev or m.game_status != 1 {
         game_streak: m.prev_streak, game_pick: m.prev_pick,
         has_prev: Bool.False, ok: Bool.True,
     }
-    { ..back, last_msg: "Undid the pick move. Pick: ${back.game_pick.to_str()}. ${challenge_score_text(back)}" }
+    { ..back, last_msg: "Undid the pick move. ${challenge_score_text(back)}" }
 }
 
 challenge_score_text : Model -> Str
 challenge_score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Round: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Pick: ${m.game_pick.to_str()}"
+    pick_text = if m.game_pick == 0 { "none" } else { m.game_pick.to_str() }
+    "Score: ${m.game_score.to_str()}  Round: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Pick: ${pick_text}  Campaign: ${U64.to_str(m.game_epoch + 1)}  Tier: ${m.game_tier.to_str()}/6"
 } else if m.game_status == 2 {
-    "YOU WIN! Final score: ${m.game_score.to_str()}  Grade: ${challenge_grade(m)}  Lives left: ${m.game_lives.to_str()}. Type next to play again."
+    "YOU WIN! Final score: ${m.game_score.to_str()}  Grade: ${challenge_grade(m)}  Lives left: ${m.game_lives.to_str()}. Type next for campaign ${U64.to_str(m.game_epoch + 2)} at tier ${challenge_next_tier(m).to_str()}/6 with new frequencies."
 } else if m.game_status == 3 {
-    "GAME OVER. Final score: ${m.game_score.to_str()}  Grade: ${challenge_grade(m)}  Reached round: ${m.game_level.to_str()}/8. Type next to retry."
+    "GAME OVER. Final score: ${m.game_score.to_str()}  Grade: ${challenge_grade(m)}  Reached round: ${m.game_level.to_str()}/8. Type next for campaign ${U64.to_str(m.game_epoch + 2)} at eased tier ${challenge_next_tier(m).to_str()}/6 with new frequencies."
 } else {
-    "No game running. Type play to start the 8-round challenge."
+    "No game running. Type play to start campaign ${U64.to_str(m.game_epoch + 1)} of the 8-round challenge at tier ${m.game_tier.to_str()}/6."
 }
 
 challenge_lines : Model -> List(Str)
 challenge_lines = |m| if m.game_status == 0 {
-    ["GOAL: type play and clear 8 antenna jobs; 3 lives, rounds 6-8 allow only 2 tries.", challenge_buttons(m)]
+    ["GOAL: type play and clear 8 antenna jobs in campaign ${U64.to_str(m.game_epoch + 1)} at tier ${m.game_tier.to_str()}/6; ${challenge_lives_for(m.game_tier).to_str()} lives, hints cost ${challenge_hint_cost(m.game_tier).to_str()} award each. A win raises the tier, a loss lowers it.", challenge_buttons(m)]
 } else if m.game_status == 1 {
     danger = List.concat(
         if m.game_tries == 1 { ["DANGER: last try on this job - a miss costs a life."] } else { [] },
         List.concat(
             if m.game_lives == 1 { ["DANGER: last life - running out of tries ends the campaign."] } else { [] },
-            if m.game_level == 8 { ["DANGER: final round - clear it to win the campaign."] } else { [] },
+            List.concat(
+                if m.game_level == 8 { ["DANGER: final round - clear it to win the campaign."] } else { [] },
+                if m.game_tier >= 4 { ["DANGER: tier ${m.game_tier.to_str()}/6 - hints cost ${challenge_hint_cost(m.game_tier).to_str()} award and a miss costs ${challenge_miss_cost(m.game_level, m.game_tier).to_str()} points."] } else { [] },
+            ),
         ),
     )
-    List.concat(List.concat(["GOAL round ${m.game_level.to_str()}/8: ${challenge_prompt(challenge_job(m))}", challenge_score_text(m), "Hints: ${m.game_hints.to_str()}/3 (-15 award each, spent for good). Answer with answer <n> or a bare number; + / - moves the pick, answer commits it."], danger), [challenge_buttons(m)])
+    List.concat(List.concat(["GOAL round ${m.game_level.to_str()}/8: ${challenge_prompt(challenge_job(m), challenge_variant(m))}", challenge_score_text(m), "Hints: ${m.game_hints.to_str()}/3 (-${challenge_hint_cost(m.game_tier).to_str()} award each, spent for good). Answer with answer <n> or a bare number; + / - / up / down set the pick, then answer commits it."], danger), [challenge_buttons(m)])
 } else {
-    [challenge_score_text(m), "GOAL: type next for a fresh campaign (calculator setup is kept), or quit to return to the calculator.", challenge_buttons(m)]
+    [challenge_score_text(m), "GOAL: type next for a fresh campaign with new frequencies (calculator setup is kept), or quit to return to the calculator.", challenge_buttons(m)]
 }
 
 challenge_start : Model -> Model
+## Starting from idle runs the current campaign; starting over a live
+## or finished campaign first advances to the next one, so no route
+## (play, next or reset) replays the jobs just probed or finished.
 challenge_start = |m| {
-    started = { ..challenge_clear(m), game_level: 1, game_status: 1, game_tries: challenge_tries_for(1), ok: Bool.True }
-    { ..started, last_msg: "Round 1/8: ${challenge_prompt(challenge_job(started))} Guess the exact whole number; ${started.game_tries.to_str()} tries, 3 lives. ${challenge_buttons(started)}" }
+    base = if m.game_status == 0 { m } else { challenge_advance(m) }
+    started = { ..challenge_clear(base), game_level: 1, game_status: 1, ok: Bool.True }
+    { ..started, last_msg: "Campaign ${U64.to_str(started.game_epoch + 1)}, tier ${started.game_tier.to_str()}/6. Round 1/8: ${challenge_prompt(challenge_job(started), challenge_variant(started))} Guess the exact whole number; ${started.game_tries.to_str()} tries, ${started.game_lives.to_str()} lives, hints cost ${challenge_hint_cost(started.game_tier).to_str()} award each. ${challenge_buttons(started)}" }
 }
 
-## Reset restarts the campaign (or clears the current result when idle)
-## and always keeps the saved entries, journal and seed order.
+## Reset forfeits a live campaign for the next one (or clears the
+## current result when idle) and always keeps the saved entries.
 challenge_reset : Model -> Model
 challenge_reset = |m| if m.game_status == 0 {
     { ..m, input: "", result: "", ok: Bool.True, last_msg: "Reset: current result cleared; ${U64.to_str(List.len(m.saved))} saved entries kept. Type play for the challenge. ${challenge_buttons(m)}" }
 } else {
     started = challenge_start(m)
-    { ..started, last_msg: "Reset: fresh campaign, calculator setup kept (${U64.to_str(List.len(m.saved))} saved entries). ${started.last_msg}" }
+    forfeit = if m.game_status == 1 { "Reset: campaign forfeited; " } else { "Reset: " }
+    { ..started, last_msg: "${forfeit}fresh campaign with new frequencies, calculator setup kept (${U64.to_str(List.len(m.saved))} saved entries). ${started.last_msg}" }
 }
 
 challenge_quit : Model -> Model
 challenge_quit = |m| if m.game_status == 0 {
-    { ..m, ok: Bool.False, last_msg: "No game running. Type play to start the 8-round challenge." }
+    { ..m, ok: Bool.False, last_msg: "ERROR: no game running. Type play to start the 8-round challenge." }
 } else if m.game_status == 1 {
-    { ..challenge_clear(m), ok: Bool.True, last_msg: "Left the challenge at round ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play to start again, or use the calculator." }
+    left = challenge_clear(challenge_advance(m))
+    { ..left, ok: Bool.True, last_msg: "Forfeited the challenge at round ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. The next campaign has new frequencies; type play to start it, or use the calculator." }
 } else {
-    { ..challenge_clear(m), ok: Bool.True, last_msg: "Closed the finished campaign (final score ${m.game_score.to_str()}, grade ${challenge_grade(m)}). Type play to start again, or use the calculator." }
+    closed = challenge_clear(challenge_advance(m))
+    { ..closed, ok: Bool.True, last_msg: "Closed the finished campaign (final score ${m.game_score.to_str()}, grade ${challenge_grade(m)}). The next campaign runs at tier ${closed.game_tier.to_str()}/6 with new frequencies; type play to start it, or use the calculator." }
 }
 
 challenge_hint_cmd : Model -> Model
 challenge_hint_cmd = |m| if m.game_status != 1 {
-    { ..m, ok: Bool.False, last_msg: "No round live. Type play to start the challenge." }
+    { ..m, ok: Bool.False, last_msg: "ERROR: no round live. Type play to start the challenge." }
 } else if m.game_hints >= 3 {
-    { ..m, ok: Bool.False, last_msg: "No hints left on this job (3/3 spent). Answer with your best whole number." }
+    { ..m, ok: Bool.False, last_msg: "ERROR: no hints left on this job (3/3 spent). Answer with your best whole number." }
 } else {
     hints = m.game_hints + 1
-    { ..m, game_hints: hints, has_prev: Bool.False, ok: Bool.True, last_msg: "Hint ${hints.to_str()}/3 (-15 award, cannot be undone): ${challenge_hint(challenge_job(m), hints)}" }
+    { ..m, game_hints: hints, has_prev: Bool.False, ok: Bool.True, last_msg: "Hint ${hints.to_str()}/3 (-${challenge_hint_cost(m.game_tier).to_str()} award, cannot be undone): ${challenge_hint(challenge_job(m), hints, challenge_variant(m))}" }
 }
 
 challenge_adjust : Model, U64, Bool -> Model
 challenge_adjust = |m, step, up| if m.game_status != 1 {
-    { ..m, ok: Bool.False, last_msg: "No round live. Type play to start the challenge." }
+    { ..m, ok: Bool.False, last_msg: "ERROR: no round live. Type play to start the challenge." }
 } else {
-    pick = if up { if m.game_pick + step > 999999 { 999999 } else { m.game_pick + step } } else if m.game_pick > step { m.game_pick - step } else { 1 }
+    pick = if up { if m.game_pick + step > 999999 { 999999 } else { m.game_pick + step } } else if m.game_pick == 0 { 0 } else if m.game_pick > step { m.game_pick - step } else { 1 }
     if pick == m.game_pick {
-        { ..m, ok: Bool.False, last_msg: "Pick stays at ${pick.to_str()}; the pick range is 1 to 999999." }
+        { ..m, ok: Bool.False, last_msg: "ERROR: pick stays ${if pick == 0 { "unset" } else { pick.to_str() }}; set it with + / up first (range 1 to 999999)." }
     } else {
         { ..challenge_save_prev(m), game_pick: pick, ok: Bool.True, last_msg: "Pick: ${pick.to_str()}. Type answer to commit it, or + / - to move it." }
     }
@@ -876,42 +1021,41 @@ challenge_guess : Model, U64 -> Model
 challenge_guess = |model, guess| {
     m = { ..model, has_prev: Bool.False }
     if m.game_status != 1 {
-        { ..m, ok: Bool.False, last_msg: "No round live. Type play to start the challenge, then answer <n>." }
-    } else if guess == challenge_answer(challenge_job(m)) {
-        award = 50 + 25 * m.game_level + 25 * (m.game_tries - 1) + 10 * m.game_streak
-        paid = if award > 15 * m.game_hints { award - 15 * m.game_hints } else { 0 }
+        { ..m, ok: Bool.False, last_msg: "ERROR: no round live. Type play to start the challenge, then answer <n>." }
+    } else if guess == challenge_answer(challenge_job(m), challenge_variant(m)) {
+        award = 50 + 25 * m.game_level + 25 * challenge_unused_bonus(m.game_level, m.game_tries) + 10 * m.game_streak
+        hint_charge = challenge_hint_cost(m.game_tier) * m.game_hints
+        paid = if award > hint_charge { award - hint_charge } else { 0 }
         score = m.game_score + paid
         if m.game_level >= 8 {
-            won = { ..m, game_score: score, game_status: 2, game_streak: m.game_streak + 1, ok: Bool.True }
+            won = { ..m, game_score: score, game_status: 2, game_streak: m.game_streak + 1, game_pick: 0, ok: Bool.True }
             { ..won, last_msg: "Correct! +${paid.to_str()} points. ${challenge_score_text(won)} ${challenge_buttons(won)}" }
         } else {
             next_level = m.game_level + 1
-            advanced = { ..m, game_level: next_level, game_score: score, game_tries: challenge_tries_for(next_level), game_hints: 0, game_streak: m.game_streak + 1, game_pick: 1, ok: Bool.True }
-            { ..advanced, last_msg: "Correct! +${paid.to_str()} points. Round ${next_level.to_str()}/8: ${challenge_prompt(challenge_job(advanced))} ${advanced.game_tries.to_str()} tries." }
+            advanced = { ..m, game_level: next_level, game_score: score, game_tries: challenge_tries_for(next_level, m.game_tier), game_hints: 0, game_streak: m.game_streak + 1, game_pick: 0, ok: Bool.True }
+            { ..advanced, last_msg: "Correct! +${paid.to_str()} points. Round ${next_level.to_str()}/8: ${challenge_prompt(challenge_job(advanced), challenge_variant(advanced))} ${advanced.game_tries.to_str()} tries." }
         }
     } else {
-        answer = challenge_answer(challenge_job(m))
-        gap = if guess > answer { guess - answer } else { answer - guess }
-        near = if gap * 10 <= answer { "Close! " } else { "" }
+        answer = challenge_answer(challenge_job(m), challenge_variant(m))
         direction = if guess < answer { "too low" } else { "too high" }
-        cost = 10 + 5 * (m.game_level - 1)
+        cost = challenge_miss_cost(m.game_level, m.game_tier)
         score = if m.game_score >= cost { m.game_score - cost } else { 0 }
         if m.game_tries > 1 {
             tries = m.game_tries - 1
-            { ..m, game_score: score, game_tries: tries, game_pick: guess, ok: Bool.True, last_msg: "${near}${guess.to_str()} is ${direction}. -${cost.to_str()} points, ${tries.to_str()} tries left this round." }
+            { ..m, game_score: score, game_tries: tries, game_pick: 0, ok: Bool.True, last_msg: "${guess.to_str()} is ${direction}. -${cost.to_str()} points, ${tries.to_str()} tries left this round." }
         } else if m.game_lives > 1 {
             lives = m.game_lives - 1
-            { ..m, game_score: score, game_lives: lives, game_tries: challenge_tries_for(m.game_level), game_streak: 0, game_pick: 1, ok: Bool.True, last_msg: "${near}${guess.to_str()} is ${direction} - round failed. -${cost.to_str()} points, ${lives.to_str()} lives left; hints stay spent (${m.game_hints.to_str()}/3). Same job again: ${challenge_prompt(challenge_job(m))}" }
+            { ..m, game_score: score, game_lives: lives, game_tries: challenge_tries_for(m.game_level, m.game_tier), game_streak: 0, game_pick: 0, ok: Bool.True, last_msg: "${guess.to_str()} is ${direction} - round failed. -${cost.to_str()} points, ${lives.to_str()} lives left; hints stay spent (${m.game_hints.to_str()}/3). Same job again: ${challenge_prompt(challenge_job(m), challenge_variant(m))}" }
         } else {
-            lost = { ..m, game_score: score, game_lives: 0, game_tries: 0, game_status: 3, game_streak: 0, ok: Bool.True }
-            { ..lost, last_msg: "${near}${guess.to_str()} is ${direction} - round failed. ${challenge_score_text(lost)} ${challenge_buttons(lost)}" }
+            lost = { ..m, game_score: score, game_lives: 0, game_tries: 0, game_status: 3, game_streak: 0, game_pick: 0, ok: Bool.True }
+            { ..lost, last_msg: "${guess.to_str()} is ${direction} - round failed. ${challenge_score_text(lost)} ${challenge_buttons(lost)}" }
         }
     }
 }
 
 challenge_suffix : Model -> Str
 challenge_suffix = |m| if m.game_status == 0 { "" } else {
-    "; game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_status.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_pick.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_status.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_pick.to_str()} ${if m.has_prev { "1" } else { "0" }} ${m.game_offset.to_str()}"
+    "; game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_status.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_pick.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_status.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_pick.to_str()} ${if m.has_prev { "1" } else { "0" }} ${m.game_offset.to_str()} ${m.game_epoch.to_str()} ${m.game_tier.to_str()}"
 }
 
 challenge_digits : Str -> Bool
@@ -943,11 +1087,33 @@ challenge_max_score = |level, status| if status == 2 {
     1610
 }
 
+## Highest score reachable at a tier before a round (or in a won
+## campaign): first-try awards with the capped unused-try bonus.
+challenge_max_before : U64, U64, U64, U64 -> U64
+challenge_max_before = |round, upto, tier, acc| if round >= upto or round > 8 {
+    acc
+} else {
+    award = 50 + 25 * round + 25 * challenge_unused_bonus(round, challenge_tries_for(round, tier)) + 10 * (round - 1)
+    challenge_max_before(round + 1, upto, tier, acc + award)
+}
+
+challenge_max_score_tier : U64, U64, U64 -> U64
+challenge_max_score_tier = |level, status, tier| if status == 2 {
+    challenge_max_before(1, 9, tier, 0)
+} else {
+    challenge_max_before(1, level, tier, 0)
+}
+
 ## Validate the numeric fields after "game" (offset points at the level):
-## the legacy 8 fields, 17 with the undo state, or 18 with the seed
-## offset. Crafted 0-tries/0-lives live states, impossible scores and
-## out-of-range fields are rejected; a new-format undo state must be a
-## pick move in the current round, never a resurrection.
+## the legacy 8 fields, 17 with the undo state, 18 with the seed offset,
+## or 20 with epoch and tier. Crafted 0-tries/0-lives live states,
+## impossible scores and out-of-range fields are rejected. The 20-field
+## format is held to exactly reachable lives/tries/streak/score for its
+## tier; legacy formats keep their looser bounds, but restore drops an
+## undo state that is not a plain pick move (see `restore`), so a
+## crafted legacy suffix cannot resurrect score or rounds either. A
+## finished campaign's undo flag is dropped the same way rather than
+## refusing the whole snapshot, since undo is live-round only.
 challenge_state_valid : List(Str), U64 -> Bool
 challenge_state_valid = |words, offset| if List.len(words) <= offset {
     Bool.False
@@ -959,37 +1125,39 @@ challenge_state_valid = |words, offset| if List.len(words) <= offset {
     tries = challenge_num(words, offset + 3)
     status = challenge_num(words, offset + 4)
     hints = challenge_num(words, offset + 5)
-    (count == 8 or count == 17 or count == 18)
+    streak = challenge_num(words, offset + 6)
+    tier = if count == 20 { challenge_num(words, offset + 19) } else { 2 }
+    (count == 8 or count == 17 or count == 18 or count == 20)
         and List.all(RocList.indices(count), |i| challenge_digits(arg(words, offset + i)))
         and level >= 1 and level <= 8
-        and score <= challenge_max_score(level, status)
-        and lives <= 3 and tries <= 3
+        and score <= (if count == 20 { challenge_max_score_tier(level, status, tier) } else { challenge_max_score(level, status) })
+        and lives <= (if count == 20 { challenge_lives_for(tier) } else { 3 })
+        and tries <= (if count == 20 and status == 1 { challenge_tries_for(level, tier) } else if count == 20 and status == 2 { challenge_tries_for(8, tier) } else { 3 })
         and status >= 1 and status <= 3
         and hints <= (if count == 8 { 99 } else { 3 })
-        and challenge_num(words, offset + 6) <= 8
-        and challenge_num(words, offset + 7) >= 1 and challenge_num(words, offset + 7) <= 999999
+        and streak <= 8
+        and (count != 20 or status != 1 or streak <= level - 1)
+        and (count != 20 or status != 2 or streak >= 1)
+        and (count != 20 or status != 3 or streak == 0)
+        and challenge_num(words, offset + 7) <= 999999
+        and (count == 20 or challenge_num(words, offset + 7) >= 1)
         and (status != 1 or (lives >= 1 and tries >= 1))
         and (status != 2 or (level == 8 and lives >= 1 and tries >= 1))
         and (status != 3 or (lives == 0 and tries == 0))
         and (count == 8 or (
             challenge_num(words, offset + 8) <= 8
             and challenge_num(words, offset + 9) <= 1980
-            and challenge_num(words, offset + 10) <= 3
-            and challenge_num(words, offset + 11) <= 3
+            and challenge_num(words, offset + 10) <= 4
+            and challenge_num(words, offset + 11) <= 4
             and challenge_num(words, offset + 12) <= 3
             and challenge_num(words, offset + 13) <= 3
             and challenge_num(words, offset + 14) <= 8
-            and challenge_num(words, offset + 15) >= 1 and challenge_num(words, offset + 15) <= 999999
+            and challenge_num(words, offset + 15) <= 999999
+            and (count == 20 or challenge_num(words, offset + 15) >= 1)
             and challenge_num(words, offset + 16) <= 1
-            and (challenge_num(words, offset + 16) == 0 or (status == 1 and challenge_num(words, offset + 12) == 1 and challenge_num(words, offset + 8) >= 1 and challenge_num(words, offset + 10) >= 1 and challenge_num(words, offset + 11) >= 1))
-            and (count != 18 or challenge_num(words, offset + 17) <= 7)
-            and (count != 18 or challenge_num(words, offset + 16) == 0 or (
-                challenge_num(words, offset + 8) == level
-                and challenge_num(words, offset + 9) == score
-                and challenge_num(words, offset + 10) == lives
-                and challenge_num(words, offset + 11) == tries
-                and challenge_num(words, offset + 13) == hints
-            ))
+            and (challenge_num(words, offset + 16) == 0 or status != 1 or (challenge_num(words, offset + 12) == 1 and challenge_num(words, offset + 8) >= 1 and challenge_num(words, offset + 10) >= 1 and challenge_num(words, offset + 11) >= 1))
+            and (count < 18 or challenge_num(words, offset + 17) <= 7)
+            and (count != 20 or (challenge_num(words, offset + 18) <= 999999 and tier <= 6))
         ))
 }
 
@@ -1004,35 +1172,68 @@ challenge_snapshot_valid = |obj| {
     }
 }
 
-## The seed offset from an 18-field suffix, else the additive top-level
-## snapshot field, else 0 (legacy campaigns keep the original order).
+## The seed offset from an 18- or 20-field suffix, else the additive
+## top-level snapshot field, else 0 (legacy campaigns keep their order).
 challenge_offset : RocJson -> U64
 challenge_offset = |obj| {
     words = Str.split_on(RocJson.get_string_or(obj, "game", ""), " ")
-    if List.len(words) == 20 {
+    if List.len(words) == 20 or List.len(words) == 22 {
         challenge_num(words, 19)
     } else {
         RocJson.get_u64_or(obj, "offset", 0)
     }
 }
 
-## `answer` commits the pick; `answer <n>` commits n. A bad or
-## out-of-range number is refused and does not use a try.
+## Epoch and tier from a 20-field suffix; while idle (no suffix) from
+## the additive top-level keys; a legacy suffix means epoch 0, tier 2,
+## whatever top-level keys a crafted snapshot also carries.
+challenge_epoch : RocJson -> U64
+challenge_epoch = |obj| {
+    suffix = RocJson.get_string_or(obj, "game", "")
+    words = Str.split_on(suffix, " ")
+    if List.len(words) == 22 {
+        challenge_num(words, 20)
+    } else if suffix == "" {
+        RocJson.get_u64_or(obj, "epoch", 0)
+    } else {
+        0
+    }
+}
+
+challenge_tier : RocJson -> U64
+challenge_tier = |obj| {
+    suffix = RocJson.get_string_or(obj, "game", "")
+    words = Str.split_on(suffix, " ")
+    if List.len(words) == 22 {
+        challenge_num(words, 21)
+    } else if suffix == "" {
+        RocJson.get_u64_or(obj, "tier", 2)
+    } else {
+        2
+    }
+}
+
+## `answer` commits a set pick; `answer <n>` commits n. With no pick
+## set, a bad number, or an out-of-range number, it is refused loudly
+## and does not use a try.
 challenge_answer_cmd : Model, List(Str) -> Model
 challenge_answer_cmd = |model, words| {
-    if List.len(words) == 1 {
+    picked = unbracket(arg(words, 1))
+    if List.len(words) == 1 and model.game_status == 1 and model.game_pick == 0 {
+        { ..model, ok: Bool.False, last_msg: "ERROR: no pick set. Type answer <n>, or set a pick with + / - / up / down then answer. That try was not used." }
+    } else if List.len(words) == 1 {
         challenge_guess(model, model.game_pick)
-    } else if List.len(words) == 2 and challenge_digits(arg(words, 1)) and challenge_num(words, 1) >= 1 and challenge_num(words, 1) <= 999999 {
-        challenge_guess(model, challenge_num(words, 1))
+    } else if List.len(words) == 2 and challenge_digits(picked) and (U64.from_str(picked) ?? 0) >= 1 and (U64.from_str(picked) ?? 999999999) <= 999999 {
+        challenge_guess(model, U64.from_str(picked) ?? 0)
     } else {
-        { ..model, ok: Bool.False, last_msg: "Answer 1 to 999999: answer <n>, or + / - then answer. That try was not used." }
+        { ..model, ok: Bool.False, last_msg: "ERROR: answer 1 to 999999: answer <n>, or set a pick then answer. That try was not used." }
     }
 }
 
 challenge_route : Model, List(Str) -> Model
 challenge_route = |model, words| match arg(words, 0) {
-    "play" => if model.game_status == 1 { { ..model, ok: Bool.False, last_msg: "Finish round ${model.game_level.to_str()}/8 first: answer, hint, or quit. ${challenge_buttons(model)}" } } else { challenge_start(model) }
-    "next" => if model.game_status == 1 { { ..model, ok: Bool.False, last_msg: "Finish round ${model.game_level.to_str()}/8 first: answer, hint, or quit. Next restarts after a win or loss." } } else { challenge_start(model) }
+    "play" => if model.game_status == 1 { { ..model, ok: Bool.False, last_msg: "ERROR: finish round ${model.game_level.to_str()}/8 first: answer, hint, or quit. ${challenge_buttons(model)}" } } else { challenge_start(model) }
+    "next" => if model.game_status == 1 { { ..model, ok: Bool.False, last_msg: "ERROR: finish round ${model.game_level.to_str()}/8 first: answer, hint, or quit. Next moves on after a win or loss." } } else { challenge_start(model) }
     "hint" => challenge_hint_cmd(model)
     "score" => { ..model, ok: Bool.True, last_msg: "${challenge_score_text(model)} ${challenge_buttons(model)}" }
     "quit" => challenge_quit(model)
@@ -1045,7 +1246,7 @@ challenge_route = |model, words| match arg(words, 0) {
     _ => if model.game_status == 1 and List.len(words) == 1 and challenge_digits(arg(words, 0)) and challenge_num(words, 0) >= 1 and challenge_num(words, 0) <= 999999 {
         challenge_guess(model, challenge_num(words, 0))
     } else if model.game_status == 1 and List.len(words) == 1 and challenge_digits(arg(words, 0)) {
-        { ..model, ok: Bool.False, last_msg: "Answer 1 to 999999: answer <n>, or + / - then answer. That try was not used." }
+        { ..model, ok: Bool.False, last_msg: "ERROR: answer 1 to 999999: answer <n>, or set a pick then answer. That try was not used." }
     } else {
         { ..model, ok: Bool.False, last_msg: "ERROR: unknown_command ${Line.format_line(arg(words, 0))}. Type help. ${challenge_buttons(model)}" }
     }
@@ -1063,7 +1264,7 @@ expect {
     won.game_status == 2 and won.game_level == 8 and won.game_score == 1905 and won.game_lives == 3
         and Str.contains(challenge_score_text(won), "YOU WIN")
         and Str.contains(challenge_score_text(won), "Grade: S")
-        and Str.contains(view(won), "Buttons: [Next] [Save] [Clear] [Score] [Quit] [Reset]")
+        and Str.contains(view(won), "Buttons: [Next] [Score] [Help] [Quit] [Reset]")
         and challenge_play(won, ["next"]).game_status == 1
         and challenge_play(won, ["next"]).game_score == 0
         and !challenge_play(won, ["undo"]).ok and challenge_play(won, ["undo"]).game_status == 2
@@ -1105,8 +1306,8 @@ expect {
     snapshot(restore(snapshot(mid))) == snapshot(mid) and restore(snapshot(mid)).game_status == 1 and restore(snapshot(mid)).game_level == 2
 }
 expect Str.contains(view(challenge_play(init(0), ["play"])), "GOAL round 1/8")
-expect Str.contains(view(init(0)), "Buttons: [Play] [Save] [Clear] [Help] [Reset]")
-expect Str.contains(view(challenge_play(init(0), ["play"])), "Buttons: [Answer] [+] [-] [Hint] [Score] [Quit] [Reset]")
+expect Str.contains(view(init(0)), "Buttons: [Play] [Help] [Reset]")
+expect Str.contains(view(challenge_play(init(0), ["play"])), "Buttons: [+] [Up] [Hint] [Score] [Help] [Quit] [Reset]")
 ## Misses escalate and floor at 0; hints are staged, capped, never exact
 ## and never refundable (undo or life loss); undo is pick-only; the
 ## calculator and save pause mid-job.
@@ -1129,7 +1330,7 @@ expect {
         and life_lost.game_lives == 2 and life_lost.game_hints == 2 and life_lost.game_tries == 3
         and !Str.contains(life_lost.last_msg, "answer was")
         and challenge_play(life_lost, ["answer 98"]).game_score == 95
-        and picked.game_pick == 2 and challenge_play(picked, ["undo"]).game_pick == 3
+        and picked.game_pick == 1 and challenge_play(picked, ["undo"]).game_pick == 2
         and Str.contains(view(picked), "[Undo]")
         and challenge_play(m1, ["98"]).game_level == 2
         and challenge_play(challenge_play(m1, ["+"]), ["answer"]).game_tries == 2
@@ -1140,7 +1341,7 @@ expect {
         and Str.contains(view(challenge_play(m1, ["answer 1", "answer 1"])), "DANGER: last try")
         and snapshot(restore(snapshot(picked))) == snapshot(picked)
         and restore(snapshot(picked)).has_prev
-        and challenge_play(restore(snapshot(picked)), ["undo"]).game_pick == 3
+        and challenge_play(restore(snapshot(picked)), ["undo"]).game_pick == 2
 }
 ## Pre-play calculator work is hidden while a round is live, so neither
 ## the result, the saved list nor the journal is an oracle.
@@ -1190,6 +1391,7 @@ expect {
     legacy = restore("{\"v\":\"DIPOLE1\",\"input\":\"dipole f=146MHz\",\"saved\":[],\"journal\":[],\"steps\":1,\"last_msg\":\"x\",\"game\":\"; game 2 125 3 3 1 0 1 1\"}")
     legacy17 = restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":1,\"last_msg\":\"x\",\"game\":\"; game 2 125 3 3 1 0 1 1 0 0 0 0 0 0 0 1 0\"}")
     legacy_won = restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":1,\"last_msg\":\"x\",\"game\":\"; game 8 1980 3 3 2 0 8 33\"}")
+    legacy_prev_forge = restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":1,\"last_msg\":\"x\",\"game\":\"; game 8 1905 3 2 2 0 8 33 8 1560 3 2 1 0 7 33 1 0\"}")
     !Str.contains(records(init(0)), "\"game\"")
         and !Str.contains(snapshot(init(0)), "\"game\"")
         and Str.contains(records(challenge_play(init(0), ["play"])), "\"game\"")
@@ -1198,8 +1400,114 @@ expect {
         and legacy_won.game_status == 2 and legacy_won.game_score == 1980
         and restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game\":\"; game 1 0 0 0 1 0 0 1\"}") == init(0)
         and restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game\":\"; game 8 99999 3 3 1 0 7 33\"}") == init(0)
-        and restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game\":\"; game 8 1905 3 2 2 0 8 33 8 1560 3 2 1 0 7 33 1 0\"}") == init(0)
+        and legacy_prev_forge.game_status == 2 and legacy_prev_forge.game_score == 1905 and !legacy_prev_forge.has_prev
         and challenge_play(challenge_play(init(0), ["play", "answer 98"]), ["quit"]).game_status == 0
+}
+
+## A win escalates: the next campaign runs at tier 3 on the next
+## frequency set in rotated order, and winning that raises tier 4
+## (two lives). The second campaign is played to completion too.
+expect {
+    won = challenge_play(init(0), ["play", "answer 98", "answer 16", "answer 20", "answer 10", "answer 6", "answer 250", "answer 32", "answer 33"])
+    second = challenge_play(won, ["next"])
+    second_won = challenge_play(second, ["answer 20", "answer 25", "answer 13", "answer 7", "answer 312", "answer 40", "answer 41", "answer 122"])
+    second.game_epoch == 1 and second.game_tier == 3 and second.game_level == 1
+        and Str.contains(second.last_msg, "356.8 MHz")
+        and second_won.game_status == 2 and second_won.game_score == 1905
+        and challenge_play(second_won, ["next"]).game_tier == 4
+        and challenge_play(second_won, ["next"]).game_lives == 2
+        and snapshot(restore(snapshot(second))) == snapshot(second)
+}
+## A loss eases: tier falls, and losing again reaches tier 0 with four
+## lives and four tries, on yet another frequency set.
+expect {
+    lost = challenge_play(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    retry = challenge_play(lost, ["next"])
+    lost_again = challenge_play(retry, List.repeat("guess 999999", 9))
+    retry_eased = challenge_play(lost_again, ["next"])
+    retry.game_epoch == 1 and retry.game_tier == 1 and Str.contains(retry.last_msg, "356.8 MHz")
+        and lost_again.game_status == 3
+        and retry_eased.game_epoch == 2 and retry_eased.game_tier == 0
+        and retry_eased.game_lives == 4 and retry_eased.game_tries == 4
+        and Str.contains(retry_eased.last_msg, "8.875 MHz")
+        and challenge_play(retry_eased, ["answer 16"]).game_score == 125
+}
+## Probing then quitting or resetting cannot be farmed: the forfeit
+## advances to new frequencies in a new order at the same tier.
+expect {
+    probed = challenge_play(init(0), ["play", "hint", "hint", "hint", "answer 1"])
+    reset = challenge_play(probed, ["reset"])
+    quit = challenge_play(probed, ["quit"])
+    replay = challenge_play(quit, ["play"])
+    reset.game_epoch == 1 and reset.game_tier == 2 and reset.game_score == 0 and reset.game_hints == 0
+        and Str.contains(reset.last_msg, "356.8 MHz") and !Str.contains(reset.last_msg, "146 MHz")
+        and quit.game_status == 0 and quit.game_epoch == 1
+        and Str.contains(replay.last_msg, "356.8 MHz")
+        and challenge_play(reset, ["reset"]).game_epoch == 2
+        and Str.contains(challenge_play(reset, ["reset"]).last_msg, "8.875 MHz")
+        and restore(snapshot(quit)) == quit
+}
+## The pick starts unset, so [Answer] is not a trap commit of 1, a
+## miss clears the pick so it cannot repeat a known-wrong guess, and
+## Save/Clear buttons appear only when there is a result to act on.
+expect {
+    m1 = challenge_play(init(0), ["play"])
+    bare = challenge_play(m1, ["answer"])
+    missed = challenge_play(m1, ["answer 1"])
+    computed = challenge_play(init(0), ["dipole f=50MHz"])
+    !bare.ok and Str.starts_with(bare.last_msg, "ERROR") and bare.game_tries == 3 and bare.steps == m1.steps
+        and missed.game_pick == 0 and !challenge_play(missed, ["answer"]).ok and challenge_play(missed, ["answer"]).game_tries == 2
+        and challenge_play(m1, ["up", "up", "down"]).game_pick == 10
+        and Str.contains(view(challenge_play(m1, ["up"])), "Buttons: [Answer] [+] [-] [Up] [Down] [Hint] [Undo] [Score] [Help] [Quit] [Reset]")
+        and challenge_play(challenge_play(m1, ["up", "up", "down"]), ["undo"]).game_pick == 20
+        and !challenge_play(m1, ["down"]).ok and challenge_play(m1, ["down"]).game_pick == 0
+        and Str.contains(view(computed), "Buttons: [Play] [Save] [Clear] [Help] [Reset]")
+        and List.len(challenge_play(computed, ["[Save]"]).saved) == 1
+        and !challenge_play(init(0), ["clear"]).ok
+        and challenge_play(m1, ["answer [98]"]).game_level == 2
+}
+## A refused command is a loud ERROR and changes no game or step state.
+challenge_refused_clean : Model, Str -> Bool
+challenge_refused_clean = |m1, cmd| {
+    refused = challenge_play(m1, [cmd])
+    !refused.ok and Str.starts_with(refused.last_msg, "ERROR") and refused.steps == m1.steps and refused.game_level == 1 and refused.game_tries == 3 and refused.game_hints == 1 and refused.game_score == 0 and refused.game_epoch == 0
+}
+## Junk is a loud ERROR with zero game/step change, including the
+## parameter forms that used to execute silently.
+expect {
+    m1 = challenge_play(init(0), ["play", "hint"])
+    List.all(["answer f=98", "98 f=1", "98 99", "answer 98 98", "frobnicate", "", "hint please", "dipole f=146MHz", "save", "clear", "play", "next"], |cmd| challenge_refused_clean(m1, cmd))
+}
+## Forged snapshots: a crafted legacy undo state is dropped rather
+## than resurrecting score, the 20-field format rejects unreachable
+## score/tries/streak/tier, legacy hint counts clamp, and a stored
+## input with stray words does not recompute.
+expect {
+    legacy_forge = restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":1,\"last_msg\":\"x\",\"game\":\"; game 1 0 3 3 1 0 0 1 8 1980 3 3 1 0 8 33 1\"}")
+    legacy_hints = restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":1,\"last_msg\":\"x\",\"game\":\"; game 1 0 3 3 1 99 0 1\"}")
+    idle_tier = restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"offset\":2,\"epoch\":2,\"tier\":0}")
+    legacy_forge.game_status == 1 and legacy_forge.game_level == 1 and legacy_forge.game_score == 0 and !legacy_forge.has_prev
+        and !challenge_play(legacy_forge, ["undo"]).ok and challenge_play(legacy_forge, ["undo"]).game_score == 0
+        and legacy_hints.game_hints == 3
+        and idle_tier.game_epoch == 2 and idle_tier.game_tier == 0 and idle_tier.game_lives == 4 and idle_tier.game_tries == 4
+        and restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game\":\"; game 8 1610 3 2 1 0 7 0 0 0 0 0 0 0 0 0 0 0 0 2\"}") == init(0)
+        and restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game\":\"; game 6 975 3 3 1 0 5 0 0 0 0 0 0 0 0 0 0 0 0 2\"}") == init(0)
+        and restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game\":\"; game 2 125 3 3 1 0 8 0 0 0 0 0 0 0 0 0 0 0 0 2\"}") == init(0)
+        and restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game\":\"; game 1 0 3 3 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7\"}") == init(0)
+        and restore("{\"v\":\"DIPOLE1\",\"input\":\"dipole f=146MHz extra\",\"saved\":[],\"journal\":[],\"steps\":1,\"last_msg\":\"x\"}") == init(0)
+        and restore("{\"v\":\"DIPOLE1\",\"input\":\"\",\"saved\":[\"dipole f=146MHz gain=3\"],\"journal\":[],\"steps\":1,\"last_msg\":\"x\"}") == init(0)
+}
+## Tier prices bite and hint ranges on later frequency sets bracket
+## without naming the answer; a miss gives direction only, no Close.
+expect {
+    won = challenge_play(init(0), ["play", "answer 98", "answer 16", "answer 20", "answer 10", "answer 6", "answer 250", "answer 32", "answer 33"])
+    second = challenge_play(won, ["next"])
+    hinted = challenge_play(second, ["hint", "hint", "hint"])
+    Str.contains(challenge_play(second, ["hint"]).last_msg, "-25 award")
+        and challenge_play(second, ["hint", "answer 20"]).game_score == 100
+        and Str.contains(hinted.last_msg, "between 16 and 25 cm")
+        and !Str.contains(challenge_play(second, ["answer 19"]).last_msg, "Close")
+        and challenge_miss_cost(1, 3) == 15 and challenge_miss_cost(8, 6) == 65 and challenge_hint_cost(0) == 5
 }
 
 ## One numeric field of the stored challenge suffix ("; game L S ..."), 0 when absent.

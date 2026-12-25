@@ -41,6 +41,9 @@ pub mod documents;
 /// The phone as a capability provider, v1: `client.notify` (#31492).
 pub mod provider;
 
+/// Small blobs put into a joined world (#32029).
+pub mod blobs;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
@@ -222,6 +225,8 @@ pub enum RemoteSessionUpdate {
     /// contract-checked `provider_request` frame;
     /// [`provider::NotifyProvider::answer`] answers it.
     ProviderRequest(Value),
+    /// The host stored a blob the session put (#32029).
+    BlobStored(blobs::BlobReceipt),
 }
 
 /// Parse a server frame into a displayable session update.
@@ -260,6 +265,11 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
     if kind == "document" {
         return Ok(Some(RemoteSessionUpdate::Document(frame.clone())));
     }
+    if kind == "blob_stored" {
+        return Ok(Some(RemoteSessionUpdate::BlobStored(blobs::blob_receipt(
+            frame,
+        )?)));
+    }
     if kind == "provider_request" {
         return Ok(Some(RemoteSessionUpdate::ProviderRequest(frame.clone())));
     }
@@ -283,6 +293,9 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
 /// - `rate_limited`: the participant's chat bucket refused a message
 ///   (#30232).
 /// - `records_fetch_failed`: one records query failed (#30665).
+/// - `documents_fetch_failed`, `document_fetch_failed`: one listing or
+///   read failed (#30953).
+/// - `blob_put_failed`: the world refused one blob (#32029).
 /// - any error the host marks `retryable` (#30225), such as a saturated
 ///   host's `capacity_overload`: a later retry can succeed.
 fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
@@ -293,6 +306,7 @@ fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
         Some("records_fetch_failed") => "records",
         Some("documents_fetch_failed") => "documents",
         Some("document_fetch_failed") => "document",
+        Some("blob_put_failed") => "blob_put",
         _ if retryable => "request",
         _ => return None,
     };
@@ -303,7 +317,7 @@ fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
         .get("message")
         .and_then(Value::as_str)
         .filter(|message| {
-            matches!(event, "documents" | "document")
+            matches!(event, "documents" | "document" | "blob_put")
                 && !message.trim().is_empty()
                 && message.chars().count() <= 120
                 && !message.chars().any(char::is_control)
@@ -439,6 +453,26 @@ impl RemoteWorldSession {
             .context(SessionDropped::Send)?;
         self.record("client", frame);
         Ok(kind)
+    }
+
+    /// Put a small file into the joined world's blob store (#32029): the
+    /// `blob_put` built by [`blobs::blob_put_frame`]. The host's receipt
+    /// arrives as [`RemoteSessionUpdate::BlobStored`]; a refusal as an
+    /// [`RemoteSessionUpdate::InputRefused`] for `blob_put`, and the
+    /// session stays up.
+    ///
+    /// # Errors
+    ///
+    /// When the file is empty or too large, or a [`SessionDropped::Send`]
+    /// transport error when the stream is closed.
+    pub async fn send_blob_put(&mut self, bytes: &[u8]) -> Result<()> {
+        let frame = blobs::blob_put_frame(bytes)?;
+        self.client
+            .send_json(&frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", &frame);
+        Ok(())
     }
 
     /// Ask the joined world for one page of its records (#30665): the
@@ -1079,6 +1113,28 @@ mod tests {
         assert_eq!(
             super::parse_session_update(&reply).unwrap(),
             Some(super::RemoteSessionUpdate::Records(reply.clone()))
+        );
+        // A stored blob is a receipt; a refused one keeps the session up
+        // and says why in the host's words (#32029).
+        let hash = "0".repeat(64);
+        let stored = json!({"type": "blob_stored", "hash": hash, "size": 5});
+        assert_eq!(
+            super::parse_session_update(&stored).unwrap(),
+            Some(super::RemoteSessionUpdate::BlobStored(
+                super::blobs::BlobReceipt { hash, size: 5 }
+            ))
+        );
+        let refused = json!({
+            "type": "error", "message": "missing capability blob.put", "code": "blob_put_failed",
+        });
+        assert_eq!(
+            super::parse_session_update(&refused).unwrap(),
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "blob_put".to_owned(),
+                    reason: "missing capability blob.put".to_owned(),
+                }
+            ))
         );
         let event = json!({"type": "event", "event": {
             "sequence": 3, "participant_id": 1, "kind": {"kind": "chat", "data": "hi"},
