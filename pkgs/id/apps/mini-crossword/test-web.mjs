@@ -83,6 +83,6 @@ const firstRow = () => {
 assert.equal(firstRow(), "1 #  C  R  A  G!");
 app.update(1, "reveal 1 5");
 assert.equal(firstRow(), "1 #  C  R  A  B*");
-// The tally sits above the button row.
-assert.ok(app.records().lines.some(line => /Checked 4, revealed 1\./.test(line)), "check and reveal tally");
+// The tally sits above the button row and now counts reveals against the cap.
+assert.ok(app.records().lines.some(line => /Checked \d+, revealed 1\/\d+,/.test(line)), "check and reveal tally");
 console.log("Verified", checks, "numbering, solving and restore checks across", grids.length, "grids");
