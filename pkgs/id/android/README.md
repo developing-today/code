@@ -258,6 +258,12 @@ as a binary MessagePack frame, DEFLATE-compressed when that is smaller still,
 rather than JSON text. The bridge decodes it with id-core's `screen_codec`, and
 a frame that does not decode is handled like a patch that does not fit.
 
+The join also carries the phone's `device_input` (#32177): a keyboard for text,
+touch for pointing, any key byte, and no rotary encoder. When a world presents a
+form while it handles the phone's input, the host checks the form's fields
+against these inputs rather than its own, so a host with no text entry of its own
+can still ask the phone for a name or a date.
+
 "Share this world for a day" asks the world for a capability for a friend,
 named for them, to watch, to play, or to play and chat (#32141, `share.rs`). The
 world mints it from the session's own, so it can do no more, and only a session
