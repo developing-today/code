@@ -448,10 +448,7 @@ impl WorldCache {
     /// Remaining byte headroom before LRU eviction triggers.
     #[must_use]
     pub fn remaining_bytes(&self) -> u64 {
-        let unpinned = self
-            .index
-            .lock()
-            .map_or(0, |index| index.unpinned_bytes());
+        let unpinned = self.index.lock().map_or(0, |index| index.unpinned_bytes());
         self.lru_bytes.saturating_sub(unpinned)
     }
 
@@ -1162,7 +1159,13 @@ mod tests {
     fn a_pinned_entry_is_not_evicted_and_leaves_the_lru_budget() {
         let (_dir, cache) = cache(10);
         cache
-            .store(&input("pinned"), "alice", CacheScope::Author, b"12345", "roc 1")
+            .store(
+                &input("pinned"),
+                "alice",
+                CacheScope::Author,
+                b"12345",
+                "roc 1",
+            )
             .unwrap();
         let key = cache_key(&input("pinned"));
         cache.set_pinned(BTreeSet::from([key]));
@@ -1186,7 +1189,13 @@ mod tests {
         // Unpinned, it is an ordinary LRU candidate again.
         cache.set_pinned(BTreeSet::new());
         cache
-            .store(&input("four"), "alice", CacheScope::Author, b"fghij", "roc 1")
+            .store(
+                &input("four"),
+                "alice",
+                CacheScope::Author,
+                b"fghij",
+                "roc 1",
+            )
             .unwrap();
         assert_eq!(cache.total_bytes(), 10);
         assert_eq!(cache.pinned_bytes(), 0);
@@ -1196,12 +1205,21 @@ mod tests {
     fn invalidation_evicts_a_pinned_entry() {
         let (_dir, cache) = cache(10);
         cache
-            .store(&input("pinned"), "alice", CacheScope::Author, b"12345", "roc 1")
+            .store(
+                &input("pinned"),
+                "alice",
+                CacheScope::Author,
+                b"12345",
+                "roc 1",
+            )
             .unwrap();
         cache.set_pinned(BTreeSet::from([cache_key(&input("pinned"))]));
         let compiler = input("pinned").compiler_blake3;
         assert_eq!(cache.invalidate_compiler(&compiler), 1);
-        assert_eq!(cache.lookup(&input("pinned"), "alice").unwrap(), Lookup::Miss);
+        assert_eq!(
+            cache.lookup(&input("pinned"), "alice").unwrap(),
+            Lookup::Miss
+        );
         assert_eq!(cache.pinned_bytes(), 0);
     }
 

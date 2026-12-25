@@ -259,7 +259,10 @@ mod tests {
     fn a_pin_needs_a_quota_and_must_fit_it() {
         let mut ledger = ledger();
         assert_eq!(ledger.pin("free", "a", 1, 10, 0), Err(PinRefusal::NoQuota));
-        assert_eq!(ledger.pin("stranger", "a", 1, 10, 0), Err(PinRefusal::NoQuota));
+        assert_eq!(
+            ledger.pin("stranger", "a", 1, 10, 0),
+            Err(PinRefusal::NoQuota)
+        );
         ledger.pin("patron", "a", 60, 10, 0).unwrap();
         assert_eq!(
             ledger.pin("patron", "b", 50, 10, 0),
@@ -270,7 +273,10 @@ mod tests {
         );
         ledger.pin("patron", "b", 40, 10, 0).unwrap();
         assert_eq!(ledger.usage("patron"), 100);
-        assert_eq!(ledger.pin("patron", "c", 1, 0, 5), Err(PinRefusal::TermInPast));
+        assert_eq!(
+            ledger.pin("patron", "c", 1, 0, 5),
+            Err(PinRefusal::TermInPast)
+        );
     }
 
     #[test]
@@ -283,10 +289,18 @@ mod tests {
             Err(PinRefusal::HeldByAnother("patron".to_owned()))
         );
         ledger.pin("patron", "a", 10, 50, 1).unwrap();
-        assert_eq!(ledger.pin_of("a").unwrap().until, 100, "a shorter renewal does not cut the term");
+        assert_eq!(
+            ledger.pin_of("a").unwrap().until,
+            100,
+            "a shorter renewal does not cut the term"
+        );
         ledger.pin("patron", "a", 30, 300, 2).unwrap();
         assert_eq!(ledger.pin_of("a").unwrap().until, 300);
-        assert_eq!(ledger.usage("patron"), 30, "re-pinning counts the entry once");
+        assert_eq!(
+            ledger.usage("patron"),
+            30,
+            "re-pinning counts the entry once"
+        );
     }
 
     #[test]
@@ -311,7 +325,10 @@ mod tests {
             ledger.note_hit(key, hit);
         }
         assert_eq!(ledger.usage("patron"), 90);
-        assert_eq!(ledger.set_quota("patron", 40), vec!["cold".to_owned(), "warm".to_owned()]);
+        assert_eq!(
+            ledger.set_quota("patron", 40),
+            vec!["cold".to_owned(), "warm".to_owned()]
+        );
         assert_eq!(ledger.usage("patron"), 30);
         assert!(ledger.pin_of("hot").is_some());
     }
@@ -321,7 +338,10 @@ mod tests {
         let mut ledger = ledger();
         ledger.pin("patron", "a", 10, u64::MAX, 0).unwrap();
         ledger.pin("patron", "b", 10, u64::MAX, 0).unwrap();
-        assert!(ledger.is_exempt("a", u64::MAX), "no overflow at the far end of time");
+        assert!(
+            ledger.is_exempt("a", u64::MAX),
+            "no overflow at the far end of time"
+        );
         assert_eq!(ledger.invalidate(["a", "missing"]), 1);
         assert!(ledger.revoke("b"));
         assert!(!ledger.revoke("b"));
