@@ -26,6 +26,12 @@ update = |model, raw_line| {
         { game: model.game, reply: Game.help_text }
     } else if line == "records" or line == "regs" or line == "state" {
         { game: model.game, reply: (Game.program.records)(model.game) }
+    } else if line == "snapshot" {
+        { game: model.game, reply: (Game.program.snapshot)(model.game) }
+    } else if Str.starts_with(line, "restore ") {
+        restored = (Game.program.restore)(RocText.text_of(List.drop_first(Str.to_utf8(line), 8)))
+        err_part = if restored.error == "" { "none" } else { restored.error }
+        { game: restored, reply: "OK pc=${restored.pc.to_str()} cycles=${restored.cycles.to_str()} halted=${if restored.halted { "true" } else { "false" }} error=${err_part}" }
     } else {
         next = (Game.program.update)(model.game, 1, line)
         err_part = if next.error == "" { "none" } else { next.error }
