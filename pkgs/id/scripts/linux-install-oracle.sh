@@ -5,21 +5,21 @@
 #
 # Two halves, so the build and the check never share a machine state:
 #
-#   pack  --store-path PATH --rev SHA OUTDIR
+#   pack  --store-path PATH --rev SHA --module WASM OUTDIR
 #         On a machine with Nix: write the runtime closure of the built
 #         `id` package as a tar.gz, a manifest naming the source
-#         revision, the store path and the SHA-256 of bin/id, and a
-#         SHA256SUMS file over both.
+#         revision, the store path, the SHA-256 of bin/id and of the world
+#         module, a copy of that module (world.wasm), and a SHA256SUMS file.
 #
 #   check --manifest FILE [--port PORT] [--timeout SECONDS]
 #         In a clean distribution image with the closure mounted at
 #         /nix and no Nix installed: identify the build (the manifest's
 #         revision and store path, and bin/id's SHA-256 recomputed here),
-#         launch it, serve a world on loopback, invite a guest, join as
-#         the guest, perform one known action (a chat line carrying a
-#         fresh nonce) and see it come back, read the world records,
-#         stop the host, and check every journal the host wrote with
-#         `id world journal check`. It prints one line:
+#         launch it, serve the bundled world module on loopback, invite a
+#         guest, join as the guest, chat a line carrying a fresh nonce and
+#         see it come back, send the module one known input and see its
+#         view change, read the world records, stop the host, and check
+#         the journal the host wrote with `id world journal check`. It prints one line:
 #           ORACLE verdict=PASS|FAIL distro=<id>-<version> rev=<sha> ...
 #
 # Not covered yet: the scoped file-provider refusal. `client.file.read`
@@ -35,7 +35,7 @@
 # Exit status: 0 PASS, 1 FAIL, 2 usage error. Arguments are parsed
 # strictly before any file, process or network use.
 #
-# Usage: linux-install-oracle.sh pack --store-path PATH --rev SHA OUTDIR
+# Usage: linux-install-oracle.sh pack --store-path PATH --rev SHA --module WASM OUTDIR
 #        linux-install-oracle.sh check --manifest FILE [--port PORT]
 #                                      [--timeout SECONDS]
 #        linux-install-oracle.sh --help
@@ -49,7 +49,7 @@ usage() {
 
 fail_usage() {
   printf '%s: usage error: %s\n' "$PROG" "$1" >&2
-  printf 'usage: %s pack --store-path PATH --rev SHA OUTDIR | check --manifest FILE [--port PORT] [--timeout SECONDS]\n' "$PROG" >&2
+  printf 'usage: %s pack --store-path PATH --rev SHA --module WASM OUTDIR | check --manifest FILE [--port PORT] [--timeout SECONDS]\n' "$PROG" >&2
   exit 2
 }
 
@@ -78,6 +78,7 @@ esac
 
 store_path=""
 rev=""
+module=""
 outdir=""
 manifest=""
 port=17011
@@ -85,7 +86,7 @@ timeout_s=120
 
 while [ $# -gt 0 ]; do
   case "$1" in
-  --store-path | --rev | --manifest | --port | --timeout)
+  --store-path | --rev | --module | --manifest | --port | --timeout)
     opt="$1"
     if [ $# -lt 2 ] || [ -z "$2" ]; then
       fail_usage "$opt requires a non-empty value"
@@ -93,7 +94,7 @@ while [ $# -gt 0 ]; do
     val="$2"
     shift 2
     ;;
-  --store-path=* | --rev=* | --manifest=* | --port=* | --timeout=*)
+  --store-path=* | --rev=* | --module=* | --manifest=* | --port=* | --timeout=*)
     opt="${1%%=*}"
     val="${1#*=}"
     [ -n "$val" ] || fail_usage "$opt requires a non-empty value"
@@ -111,6 +112,7 @@ while [ $# -gt 0 ]; do
   case "$mode:$opt" in
   pack:--store-path) store_path="$val" ;;
   pack:--rev) rev="$val" ;;
+  pack:--module) module="$val" ;;
   check:--manifest) manifest="$val" ;;
   check:--port) port="$val" ;;
   check:--timeout) timeout_s="$val" ;;
@@ -124,6 +126,7 @@ done
 if [ "$mode" = pack ]; then
   [ -n "$store_path" ] || fail_usage "pack needs --store-path"
   [ -n "$rev" ] || fail_usage "pack needs --rev"
+  [ -n "$module" ] || fail_usage "pack needs --module"
   [ -n "$outdir" ] || fail_usage "pack needs OUTDIR"
   is_store_path "$store_path" || fail_usage "--store-path is not a /nix/store path"
   [[ $rev =~ ^[0-9a-f]{40}$ ]] || fail_usage "--rev must be a 40-character commit SHA"
@@ -134,7 +137,12 @@ if [ "$mode" = pack ]; then
     printf '%s: no executable at %s/bin/id\n' "$PROG" "$store_path" >&2
     exit 1
   }
+  [ -f "$module" ] || {
+    printf '%s: no world module at %q\n' "$PROG" "$module" >&2
+    exit 1
+  }
   mkdir -p "$outdir"
+  cp "$module" "$outdir/world.wasm"
   mapfile -t closure < <(nix-store -qR "$store_path" | LC_ALL=C sort)
   [ "${#closure[@]}" -gt 0 ] || {
     printf '%s: empty closure for %s\n' "$PROG" "$store_path" >&2
@@ -155,10 +163,11 @@ if [ "$mode" = pack ]; then
     printf 'rev=%s\n' "$rev"
     printf 'store_path=%s\n' "$store_path"
     printf 'id_sha256=%s\n' "$id_sha"
+    printf 'module_sha256=%s\n' "$(sha256sum "$outdir/world.wasm" | cut -d' ' -f1)"
     printf 'closure_paths=%s\n' "${#closure[@]}"
     printf 'closure_bytes=%s\n' "$closure_bytes"
   } >"$outdir/manifest.txt"
-  (cd "$outdir" && sha256sum closure.tar.gz manifest.txt >SHA256SUMS)
+  (cd "$outdir" && sha256sum closure.tar.gz manifest.txt world.wasm >SHA256SUMS)
   printf 'PACK rev=%s store_path=%s closure_paths=%s closure_bytes=%s\n' \
     "$rev" "$store_path" "${#closure[@]}" "$closure_bytes"
   exit 0
@@ -182,11 +191,13 @@ distro="$(printf '%s' "$distro" | tr -c 'A-Za-z0-9._-' '_')"
 m_rev=""
 m_store=""
 m_sha=""
+m_module_sha=""
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
   rev=*) m_rev="${line#rev=}" ;;
   store_path=*) m_store="${line#store_path=}" ;;
   id_sha256=*) m_sha="${line#id_sha256=}" ;;
+  module_sha256=*) m_module_sha="${line#module_sha256=}" ;;
   closure_paths=* | closure_bytes=*) ;;
   *)
     printf '%s: unexpected manifest line\n' "$PROG" >&2
@@ -213,6 +224,10 @@ is_store_path "$m_store" || {
   verdict FAIL manifest "bad-sha"
   exit 1
 }
+[[ $m_module_sha =~ ^[0-9a-f]{64}$ ]] || {
+  verdict FAIL manifest "bad-module-sha"
+  exit 1
+}
 
 for tool in sha256sum mktemp date od tr sleep grep head tail wc dirname; do
   command -v "$tool" >/dev/null 2>&1 || {
@@ -236,6 +251,15 @@ id_bin="$m_store/bin/id"
 got_sha="$(sha256sum "$id_bin" | cut -d' ' -f1)"
 [ "$got_sha" = "$m_sha" ] || {
   verdict FAIL identify "sha-mismatch"
+  exit 1
+}
+world_module="$(cd "$(dirname "$manifest")" && pwd)/world.wasm"
+[ -f "$world_module" ] || {
+  verdict FAIL identify "no-module"
+  exit 1
+}
+[ "$(sha256sum "$world_module" | cut -d' ' -f1)" = "$m_module_sha" ] || {
+  verdict FAIL identify "module-sha-mismatch"
   exit 1
 }
 printf 'identify: rev %s, %s, bin/id sha256 %s\n' "$m_rev" "$m_store" "$got_sha"
@@ -283,7 +307,7 @@ export ID_WORLD_ADMIN_TOKEN
 
 # 3. serve a world on loopback.
 "$id_bin" --data-dir "$host_dir" serve --world --world-name "$world" \
-  --iroh-port "$port" --no-relay --no-gossip --no-mdns \
+  --world-module "$world_module" --iroh-port "$port" --no-relay --no-gossip --no-mdns \
   >"$serve_log" 2>&1 &
 serve_pid=$!
 
@@ -354,6 +378,26 @@ done
 [ "$seen" = 1 ] || fail act "nonce-not-echoed" "$join_out"
 printf 'act: chat %s came back from the host\n' "$nonce"
 
+# The module's own action: "inc" (hex 696e63) moves its view to count=1.
+printf '/input 696e63\n' >&"$join_in_fd" || fail act "write-input" "$join_err"
+seen=0
+deadline=$(($(date +%s) + timeout_s))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+  if IFS= read -r -t 5 frame <&"$join_out_fd"; then
+    printf '%s\n' "$frame" >>"$join_out"
+    case "$frame" in
+    *count=1*)
+      seen=1
+      break
+      ;;
+    esac
+  elif ! kill -0 "$join_pid" 2>/dev/null; then
+    break
+  fi
+done
+[ "$seen" = 1 ] || fail act "input-not-applied" "$join_out"
+printf 'act: input inc moved the world to count=1\n'
+
 printf '/quit\n' >&"$join_in_fd" || true
 deadline=$(($(date +%s) + 30))
 while kill -0 "$join_pid" 2>/dev/null; do
@@ -379,16 +423,15 @@ shopt -s globstar nullglob
 journals=("$run_dir"/**/journal.jsonl "$run_dir"/.id-worlds/**/journal.jsonl)
 shopt -u globstar nullglob
 [ "${#journals[@]}" -gt 0 ] || fail journal "none-written" "$serve_log"
-in_journal=0
+inputs=0
 for journal in "${journals[@]}"; do
   dir="$(dirname "$journal")"
   "$id_bin" world journal check "$dir" --json >"$run_dir/journal-check.json" 2>&1 ||
     fail journal "invalid" "$run_dir/journal-check.json"
-  if grep -q -- "$nonce" "$journal"; then
-    in_journal=1
-  fi
+  inputs=$((inputs + $(grep -c . "$journal" || true)))
 done
-printf 'journal: %s checked valid; action in journal: %s\n' "${#journals[@]}" "$([ "$in_journal" = 1 ] && echo yes || echo no)"
+[ "$inputs" -gt 0 ] || fail journal "empty" "$run_dir/journal-check.json"
+printf 'journal: %s checked valid, %s entries\n' "${#journals[@]}" "$inputs"
 
 trap - EXIT
-verdict PASS complete "journals=${#journals[@]},action_in_journal=$in_journal"
+verdict PASS complete "journals=${#journals[@]},entries=$inputs"

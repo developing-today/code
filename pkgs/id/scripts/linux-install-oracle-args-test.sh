@@ -46,6 +46,7 @@ sha40="$(printf 'a%.0s' {1..40})"
 hash32="$(printf 'b%.0s' {1..32})"
 sha64="$(printf 'c%.0s' {1..64})"
 store="/nix/store/$hash32-id-web-0.1.0"
+printf "\0asm" >"$tmp/w.wasm"
 
 expect_status 0 "--help" --help
 grep -q "clean-distro Linux installation oracle" "$tmp/out" || fail "--help prints the header"
@@ -58,16 +59,17 @@ expect_status 2 "empty value" check --manifest=
 expect_status 2 "pack flag on check" check --manifest x --rev "$sha40"
 expect_status 2 "check flag on pack" pack --manifest x
 expect_status 2 "extra positional on check" check --manifest x extra
-expect_status 2 "pack without store path" pack --rev "$sha40" "$tmp/out1"
-expect_status 2 "pack without rev" pack --store-path "$store" "$tmp/out1"
-expect_status 2 "pack without outdir" pack --store-path "$store" --rev "$sha40"
-expect_status 2 "pack two outdirs" pack --store-path "$store" --rev "$sha40" a b
-expect_status 2 "pack bad store path" pack --store-path /usr/bin --rev "$sha40" "$tmp/out1"
-expect_status 2 "pack store path with ..'" pack --store-path "/nix/store/$hash32-x/../../etc" --rev "$sha40" "$tmp/out1"
-expect_status 2 "pack short rev" pack --store-path "$store" --rev abc "$tmp/out1"
+expect_status 2 "pack without store path" pack --module "$tmp/w.wasm" --rev "$sha40" "$tmp/out1"
+expect_status 2 "pack without rev" pack --module "$tmp/w.wasm" --store-path "$store" "$tmp/out1"
+expect_status 2 "pack without outdir" pack --module "$tmp/w.wasm" --store-path "$store" --rev "$sha40"
+expect_status 2 "pack without module" pack --store-path "$store" --rev "$sha40" "$tmp/out1"
+expect_status 2 "pack two outdirs" pack --module "$tmp/w.wasm" --store-path "$store" --rev "$sha40" a b
+expect_status 2 "pack bad store path" pack --module "$tmp/w.wasm" --store-path /usr/bin --rev "$sha40" "$tmp/out1"
+expect_status 2 "pack store path with ..'" pack --module "$tmp/w.wasm" --store-path "/nix/store/$hash32-x/../../etc" --rev "$sha40" "$tmp/out1"
+expect_status 2 "pack short rev" pack --module "$tmp/w.wasm" --store-path "$store" --rev abc "$tmp/out1"
 mkdir -p "$tmp/full" && touch "$tmp/full/keep"
-expect_status 2 "pack into a non-empty outdir" pack --store-path "$store" --rev "$sha40" "$tmp/full"
-expect_status 1 "pack with no binary" pack --store-path "$store" --rev "$sha40" "$tmp/out1"
+expect_status 2 "pack into a non-empty outdir" pack --module "$tmp/w.wasm" --store-path "$store" --rev "$sha40" "$tmp/full"
+expect_status 1 "pack with no binary" pack --module "$tmp/w.wasm" --store-path "$store" --rev "$sha40" "$tmp/out1"
 expect_status 2 "check port zero" check --manifest x --port 0
 expect_status 2 "check port too large" check --manifest x --port 70000
 expect_status 2 "check timeout not a number" check --manifest x --timeout soon
@@ -75,7 +77,7 @@ expect_status 2 "check missing manifest file" check --manifest "$tmp/absent"
 [ ! -e "$TRACE" ] || fail "a rejected call ran nix-store"
 
 manifest() {
-  printf 'rev=%s\nstore_path=%s\nid_sha256=%s\n' "$1" "$2" "$3" >"$tmp/m.txt"
+  printf 'rev=%s\nstore_path=%s\nid_sha256=%s\nmodule_sha256=%s\n' "$1" "$2" "$3" "${4:-$sha64}" >"$tmp/m.txt"
 }
 manifest "$sha40" "$store" "$sha64"
 printf 'evil=1\n' >>"$tmp/m.txt"
@@ -89,5 +91,8 @@ grep -q 'reason=bad-store-path' "$tmp/out" || fail "bad store path names the rea
 manifest "$sha40" "$store" "xyz"
 expect_status 1 "manifest with a bad sha" check --manifest "$tmp/m.txt"
 grep -q 'reason=bad-sha' "$tmp/out" || fail "bad sha names the reason"
+manifest "$sha40" "$store" "$sha64" "nope"
+expect_status 1 "manifest with a bad module sha" check --manifest "$tmp/m.txt"
+grep -q 'reason=bad-module-sha' "$tmp/out" || fail "bad module sha names the reason"
 
 echo "linux-install-oracle-args-test: ok"

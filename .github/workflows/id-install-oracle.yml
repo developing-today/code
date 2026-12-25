@@ -7,9 +7,9 @@
 # matrix leg mounts that closure at /nix in a stock distribution image
 # that has no Nix and no network, and the same script identifies the
 # build (revision, store path, bin/id SHA-256), launches it, serves a
-# world on loopback, joins it as an invited guest, performs one chat
-# action and sees it come back, reads the records, and checks every
-# journal the host wrote. The scoped file-provider refusal belongs to the
+# world with the checked-in counter module on loopback, joins it as an
+# invited guest, chats a line and sends the module one input and sees
+# both come back, reads the records, and checks the host's journal. The scoped file-provider refusal belongs to the
 # native shell, a windowed client, and is not covered here yet.
 #
 # Main tier only: nightly schedule and manual dispatch (CI policy).
@@ -61,7 +61,8 @@ jobs:
           # runs (no duplicate test phase; the named flake checks keep that).
           out="$(nix build .#id-web --no-link --print-out-paths -L)"
           bash pkgs/id/scripts/linux-install-oracle.sh pack \
-            --store-path "$out" --rev "$GITHUB_SHA" install-oracle-bundle
+            --store-path "$out" --rev "$GITHUB_SHA" \
+            --module pkgs/id/examples/roc-counter/counter.wasm install-oracle-bundle
           cp pkgs/id/scripts/linux-install-oracle.sh install-oracle-bundle/
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
