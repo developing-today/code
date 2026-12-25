@@ -22,9 +22,17 @@ import lib.RocText
 # three rounds a beat, so failures cascade. The truck drives a segment every
 # other beat; if its segment is gone or its joint is no longer held up, it
 # falls.
+#
+# While building, a forecast solves the load for every truck position and
+# warns (DANGER) about members that would break, naming the weakest; Hint
+# explains what to strengthen. Reset after a launch returns to building
+# with the design kept, so a collapse is repaired rather than rebuilt;
+# Next after a crossing deals a new gap one level harder (after a fall,
+# the same level). The note field is transient feedback (hint text and
+# why an input was refused); snapshots hold seed, level and tape only.
 Model : {
     seed : U64, difficulty : U64, members : List(U64), stress : List(U64), spire : U64, cursor : U64, truck : U64,
-    clock : U64, used : U64, running : Bool, phase : Str, path : Str,
+    clock : U64, used : U64, running : Bool, phase : Str, path : Str, note : Str,
 }
 
 Game := {}.{
@@ -104,7 +112,7 @@ start = |seed, difficulty| {
     spot = Rng.park_miller_sample(s + 1, n - 3)
     {
         seed: s, difficulty, members: laid, stress: List.repeat(0, joints * 4), spire: (rows - 1) * (n + 1) + spot.index + 2,
-        cursor: 1, truck: 0, clock: 0, used: 0, running: Bool.False, phase: "in_progress", path: "",
+        cursor: 1, truck: 0, clock: 0, used: 0, running: Bool.False, phase: "in_progress", path: "", note: "",
     }
 }
 
@@ -240,7 +248,7 @@ tick = |m| {
                 { ..s, truck: moved, phase: (if moved == span(s.difficulty) { "won" } else { s.phase }) }
             } else { { ..s, phase: "lost" } }
         } else { s }
-    { ..stepped, clock: m.clock + 1 }
+    { ..stepped, clock: m.clock + 1, note: (if stepped.phase != m.phase { "" } else { m.note }) }
 }
 
 ## ---- play ----------------------------------------------------------------------
@@ -259,66 +267,159 @@ steer = |m, key| {
         else if key == "a" and x > 0 { m.cursor - 1 }
         else if key == "d" and x < n { m.cursor + 1 }
         else { missing }
-    if moved == missing { m } else { { ..m, cursor: moved, path: "${m.path}${key}" } }
+    if moved == missing {
+        { ..m, note: "Edge of the lattice — no joint that way from column ${x.to_str()} row ${y.to_str()}." }
+    } else {
+        { ..m, cursor: moved, path: "${m.path}${key}", note: "" }
+    }
 }
 
 ## H, U, R and L cycle the member from the cursor right, up, up-right or
-## up-left: none, beam, cable, none.
+## up-left: none, beam, cable, none. A refused cycle says why in the note
+## and leaves the bridge and the tape untouched.
 toggle : Model, U64, Str -> Model
 toggle = |m, k, key| {
     i = m.cursor * 4 + k
     o = far_end(m, i)
     kind = kind_of(m, i)
-    if o == missing or kind == deck or kind == broken or (anchored(m, m.cursor) and anchored(m, o)) { m }
-    else {
+    if o == missing {
+        { ..m, note: "No joint ${dir_name(k)} from here — nothing to join." }
+    } else if kind == deck {
+        { ..m, note: "Deck segments are fixed — brace them from above instead." }
+    } else if kind == broken {
+        { ..m, note: "That member is broken — [Reset] repairs the design." }
+    } else if anchored(m, m.cursor) and anchored(m, o) {
+        { ..m, note: "Both joints are anchors (#) — a member there carries nothing." }
+    } else {
         turned = if kind == nothing { beam } else if kind == beam { cable } else { nothing }
         tried = { ..m, members: List.set(m.members, i, turned) ?? m.members }
-        if cost(tried) > budget(m.difficulty) { m } else { { ..tried, path: "${m.path}${key}" } }
+        left = if cost(m) < budget(m.difficulty) { budget(m.difficulty) - cost(m) } else { 0 }
+        if cost(tried) > budget(m.difficulty) {
+            { ..m, note: "Over budget: a beam costs 3 but only ${left.to_str()} left. Cycle a member to a cable or remove it, or [Undo]." }
+        } else {
+            { ..tried, path: "${m.path}${key}", note: "" }
+        }
     }
 }
 
-## Buttons, words, arrows and capitals canonicalise to the tape byte.
+## Buttons, words, arrows and capitals canonicalise to the tape byte or
+## the plain command word, so the button deck, the text box and the
+## terminal all drive the same actions.
 canon : Str -> Str
 canon = |key|
-    if key == "W" or key == "up" { "w" }
-    else if key == "S" or key == "down" { "s" }
-    else if key == "A" or key == "left" { "a" }
-    else if key == "D" or key == "right" { "d" }
-    else if key == "H" or key == "member-right" { "h" }
-    else if key == "U" or key == "member-up" { "u" }
-    else if key == "R" or key == "member-up-right" { "r" }
-    else if key == "L" or key == "member-up-left" { "l" }
-    else if key == "X" or key == "send" or key == "truck" { "x" }
-    else if key == "V" or key == "level" { "v" }
+    if key == "W" or key == "up" or key == "[up]" or key == "[Up]" or key == "^" { "w" }
+    else if key == "S" or key == "down" or key == "[down]" or key == "[Down]" { "s" }
+    else if key == "A" or key == "left" or key == "[left]" or key == "[Left]" or key == "<" { "a" }
+    else if key == "D" or key == "right" or key == "[right]" or key == "[Right]" or key == ">" { "d" }
+    else if key == "H" or key == "member-right" or key == "[member-right]" { "h" }
+    else if key == "U" or key == "member-up" or key == "[member-up]" { "u" }
+    else if key == "R" or key == "member-up-right" or key == "[member-up-right]" { "r" }
+    else if key == "L" or key == "member-up-left" or key == "[member-up-left]" { "l" }
+    else if key == "X" or key == "send" or key == "[send]" or key == "[Send]" or key == "truck" or key == "launch" { "x" }
+    else if key == "V" or key == "level" or key == "[Level]" or key == "[level]" { "v" }
+    else if key == "hint" or key == "[Hint]" or key == "[hint]" { "hint" }
+    else if key == "next" or key == "[Next]" or key == "[next]" { "next" }
+    else if key == "reset" or key == "[Reset]" or key == "[reset]" or key == "retry" or key == "[Retry]" or key == "repair" { "reset" }
+    else if key == "undo" or key == "[Undo]" or key == "[undo]" { "undo" }
+    else if key == "help" or key == "[help]" or key == "[Help]" or key == "?" { "help" }
     else { key }
+
+help_text : Str
+help_text = "Help (?/help): goal — brace the deck within budget, then send the truck across. WASD/arrows move cursor | H/U/R/L cycle right/up/up-right/up-left member (beam cost 3 holds 24, cable cost 2 holds 16, press again for cable, again to remove) | X/send launch truck | Hint names the weakest member | V/level change level before building | undo last build input | reset clears while building, repairs the design after a launch | next after a result (harder after a win). DANGER line forecasts members that break under the truck; ! marks a member over 3/4 load."
 
 ## Undo one build input by replaying the tape without its last byte.
 undo : Model -> Model
 undo = |m|
-    if m.running or m.phase != "in_progress" or m.path == "" { m }
-    else {
+    if m.running {
+        { ..m, note: "Cannot undo while the truck rolls — [Reset] aborts back to building." }
+    } else if m.phase != "in_progress" {
+        { ..m, note: "Crossing over — [Reset] repairs this design; undo works while building." }
+    } else if m.path == "" {
+        { ..m, note: "Nothing to undo yet." }
+    } else {
         bytes = Str.to_utf8(m.path)
         kept = RocText.text_of(List.take_first(bytes, List.len(bytes) - 1))
         play(start(m.seed, m.difficulty), kept)
     }
 
+## The build inputs on the tape, up to the launch byte.
+build_prefix : Str -> Str
+build_prefix = |path| {
+    kept = List.fold(Str.to_utf8(path), { bytes: [], done: Bool.False }, |acc, b|
+        if acc.done or b == 120 { { bytes: acc.bytes, done: Bool.True } }
+        else { { bytes: List.append(acc.bytes, b), done: Bool.False } })
+    RocText.text_of(kept.bytes)
+}
+
+## Reset while building clears the gap; reset after a launch (rolling,
+## won or lost) returns to building with the design kept, by replaying
+## the build tape, so broken members are whole again and can be braced.
+retry : Model -> Model
+retry = |m| {
+    launched = m.running or m.phase != "in_progress"
+    base = if launched { play(start(m.seed, m.difficulty), build_prefix(m.path)) } else { start(m.seed, m.difficulty) }
+    note_text =
+        if launched { "Back to building with your design kept — strengthen the weak spots, then [send] again." }
+        else { "Gap reset — fresh deck, same seed and level. [Level]/V changes level before building." }
+    { ..base, note: note_text }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     key = canon(raw)
-    if key == "reset" { start(m.seed, m.difficulty) }
-    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
+    if key == "help" { m }
+    else if key == "hint" { { ..m, note: hint_text(m) } }
+    else if key == "reset" { retry(m) }
+    else if key == "next" {
+        if m.phase == "won" { start(m.seed + 1, if m.difficulty < 3 { m.difficulty + 1 } else { 3 }) }
+        else if m.phase == "lost" { start(m.seed + 1, m.difficulty) }
+        else { { ..m, note: "Finish this crossing first — [send] the truck, or [Reset] to restart the gap." } }
+    }
     else if key == "undo" { undo(m) }
-    else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
-    else if RocCap.is_beat(key) { if m.running { tick({ ..m, path: "${m.path}." }) } else { m } }
-    else if m.running { m }
-    else if key == "x" { tick({ ..m, running: Bool.True, used: cost(m), path: "${m.path}x" }) }
-    else if key == "v" { if m.path == "" { start(m.seed, 1 + m.difficulty % 3) } else { m } }
-    else if key == "h" { toggle(m, 0, key) }
-    else if key == "u" { toggle(m, 1, key) }
-    else if key == "r" { toggle(m, 2, key) }
-    else if key == "l" { toggle(m, 3, key) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
-    else { m }
+    else if m.phase != "in_progress" {
+        { ..m, note: "Crossing over — [Next] for a new gap or [Reset] to retry this design." }
+    }
+    else if RocCap.is_beat(key) {
+        if m.running and Str.count_utf8_bytes(m.path) < max_path { tick({ ..m, path: "${m.path}." }) }
+        else if m.running { { ..m, note: "Input tape full — [Reset] to repair the design." } }
+        else { { ..m, note: "Truck not launched yet — brace the deck, then [send]/X." } }
+    }
+    else if m.running {
+        { ..m, note: "Truck is rolling — building is locked. [Reset] aborts back to building." }
+    }
+    else if key == "x" {
+        if Str.count_utf8_bytes(m.path) >= max_path {
+            { ..m, note: "Input tape full — [Reset] to start the gap again." }
+        } else {
+            f = forecast(m)
+            launch_note =
+                if f.breaks > 0 { "DANGER: launching with ${f.breaks.to_str()} member(s) forecast to break!" }
+                else { "Forecast clear — truck rolling!" }
+            tick({ ..m, running: Bool.True, used: cost(m), path: "${m.path}x", note: launch_note })
+        }
+    }
+    else if key == "v" {
+        if cost(m) == 0 { start(m.seed, 1 + m.difficulty % 3) }
+        else { { ..m, note: "Level locked once you have built — [Reset] clears the bridge, then [Level]/V." } }
+    }
+    else if key == "h" or key == "u" or key == "r" or key == "l" or key == "w" or key == "a" or key == "s" or key == "d" {
+        ## Build and move inputs stop short of the tape cap so the launch
+        ## and the crossing beats always fit; the truck can never be
+        ## stranded mid-gap by a full tape.
+        if Str.count_utf8_bytes(m.path) >= max_path - 32 {
+            { ..m, note: "Input tape nearly full — [send] the truck or [Reset]." }
+        } else if key == "h" { toggle(m, 0, key) }
+        else if key == "u" { toggle(m, 1, key) }
+        else if key == "r" { toggle(m, 2, key) }
+        else if key == "l" { toggle(m, 3, key) }
+        else { steer(m, key) }
+    }
+    else if raw == "" {
+        { ..m, note: "Empty command — try help, [Hint], WASD/HURL/X." }
+    }
+    else {
+        { ..m, note: "Unknown command '${raw}' — try help, [Hint], WASD/HURL/X." }
+    }
 }
 
 wants : Model -> Str
@@ -328,6 +429,73 @@ wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250
 ## 50 for every segment the truck drove.
 points : Model -> U64
 points = |m| if m.phase == "won" { 1000 + 10 * (budget(m.difficulty) - m.used) } else { 50 * m.truck }
+
+## ---- forecast and hint ---------------------------------------------------------
+
+kind_name : U64 -> Str
+kind_name = |kind| if kind == beam { "beam" } else if kind == cable { "cable" } else if kind == deck { "deck" } else { "member" }
+
+dir_name : U64 -> Str
+dir_name = |k| if k == 0 { "right" } else if k == 1 { "up" } else if k == 2 { "up-right" } else { "up-left" }
+
+member_desc : Model, U64 -> Str
+member_desc = |m, i| {
+    j = i / 4
+    x = column(m, j)
+    y = row(m, j)
+    if kind_of(m, i) == deck {
+        "deck segment from column ${x.to_str()}"
+    } else {
+        "${kind_name(kind_of(m, i))} ${dir_name(i % 4)} from column ${x.to_str()} row ${y.to_str()}"
+    }
+}
+
+Forecast : { breaks : U64, worst : U64, worst_stress : U64 }
+
+## Solve the load with the truck on every segment: how many members peak
+## over what they hold, and which member is weakest (highest peak share
+## of its limit).
+forecast : Model -> Forecast
+forecast = |m| {
+    solved = List.map(RocList.indices(span(m.difficulty)), |j| solve({ ..m, truck: j }).stress)
+    List.fold(RocList.indices(List.len(m.members)), { breaks: 0, worst: missing, worst_stress: 0 }, |acc, i| {
+        kind = kind_of(m, i)
+        if !live(kind) { acc } else {
+            peak = List.fold(solved, 0, |best, stress| {
+                s = List.get(stress, i) ?? 0
+                if s > best { s } else { best }
+            })
+            worse = acc.worst == missing or peak * holds(kind_of(m, acc.worst)) > acc.worst_stress * holds(kind)
+            {
+                breaks: acc.breaks + (if peak > holds(kind) { 1 } else { 0 }),
+                worst: (if worse { i } else { acc.worst }),
+                worst_stress: (if worse { peak } else { acc.worst_stress }),
+            }
+        }
+    })
+}
+
+hint_text : Model -> Str
+hint_text = |m|
+    if m.phase == "won" {
+        "Hint: [Next] deals a new gap one level harder; [Reset] retries this design — trim members to save budget and score more."
+    } else if m.phase == "lost" {
+        "Hint: [Reset] repairs this design — strengthen where it broke (x), then send again. [Next] deals a new gap at this level."
+    } else if m.running {
+        "Hint: watch for ! (over 3/4 load) and x (broken). [Reset] aborts back to building with your design kept."
+    } else {
+        f = forecast(m)
+        spire_x = column(m, m.spire)
+        if f.breaks > 0 and cost(m) == 0 {
+            "Hint: hang deck joints from higher joints — cables (press H/U/R/L twice, cost 2) up-left and up-right toward the cliffs and the spire anchor (#, top row column ${spire_x.to_str()}). A short beam chord (cost 3) lets hangers share the load; watch the DANGER line fall."
+        } else if f.breaks > 0 {
+            worst_desc = member_desc(m, f.worst)
+            worst_holds = holds(kind_of(m, f.worst))
+            "Hint: weakest is the ${worst_desc}, peaking at ${f.worst_stress.to_str()}/${worst_holds.to_str()} under the truck; ${f.breaks.to_str()} member(s) forecast to break. Give its joints another supporter — a cable to a higher joint nearer an anchor (spire top column ${spire_x.to_str()}) — or turn a cable there into a beam."
+        } else {
+            "Hint: forecast clear — no member breaks under the truck. [send]/X launches; removing a member saves budget worth 10 pts each if it stays clear."
+        }
+    }
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -399,26 +567,31 @@ lattice = |m| "${joint_line(m, 2)}\n${brace_line(m, 1)}\n${joint_line(m, 1)}\n${
 
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "The truck made it across!" }
-    else if m.phase == "lost" { "The bridge gave way. Reset to try again." }
-    else if m.running { "The truck is crossing." }
-    else { "Brace the deck, then X sends the truck." }
+    if m.phase == "won" { "The truck made it across! [Next] for a harder gap, [Reset] to retry this design for a better score." }
+    else if m.phase == "lost" { "The bridge gave way. [Reset] repairs this design, [Next] deals a new gap." }
+    else if m.running { "The truck is crossing. [Reset] aborts back to building." }
+    else { "Brace the deck, then [send]/X sends the truck." }
 
 view : Model -> Str
 view = |m| {
     spent = if m.running { m.used } else { cost(m) }
     gone = List.count_if(m.members, |kind| kind == broken)
+    potential = 1000 + 10 * (budget(m.difficulty) - spent)
+    goal = "Goal: brace the deck within budget, then [send] the truck across all ${span(m.difficulty).to_str()} segments. Crossing scores ${potential.to_str()} pts (1000 + 10 per budget left); a fall scores 50 per segment. Winning, then [Next], deals a harder gap."
     status = "Budget ${spent.to_str()} of ${budget(m.difficulty).to_str()}  Truck ${truck_weight(m.difficulty).to_str()} at ${m.truck.to_str()} of ${span(m.difficulty).to_str()}  Broken ${gone.to_str()}"
-    hint =
-        if m.phase != "in_progress" { "[next] new gap  [reset] retry" }
-        else if m.running { "Watch the truck" }
-        else if m.path == "" { "[<][^][v][>] move  [member-right][member-up][member-up-right][member-up-left]  [send] truck  [undo]  WASD/HURL/X  V level" }
-        else { "[<][^][v][>] move  [member-right][member-up][member-up-right][member-up-left]  [send] truck  [undo]  WASD/HURL/X" }
-    forecast_breaks = List.count_if(RocList.indices(List.len(m.members)), |i|
-        live(kind_of(m, i)) and List.any(RocList.indices(span(m.difficulty)), |j|
-            (List.get(solve({ ..m, truck: j }).stress, i) ?? 0) > holds(kind_of(m, i))))
-    warn = if !m.running and m.phase == "in_progress" and forecast_breaks > 0 { "  WARNING ${forecast_breaks.to_str()} members break under the truck!" } else { "" }
-    "BRIDGE BUILDER  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts${warn}\n${status}\n${lattice(m)}\n${notice(m)}\n${hint}"
+    f = forecast(m)
+    danger =
+        if !m.running and m.phase == "in_progress" and f.breaks > 0 {
+            worst_desc = member_desc(m, f.worst)
+            worst_holds = holds(kind_of(m, f.worst))
+            "\nDANGER: ${f.breaks.to_str()} members break under the truck! Weakest: ${worst_desc} peaks ${f.worst_stress.to_str()}/${worst_holds.to_str()}."
+        } else { "" }
+    note_line = if m.note == "" { "" } else { "\n${m.note}" }
+    buttons =
+        if m.phase != "in_progress" { "[Next] new gap  [Reset] retry this design  [Hint]  [help]" }
+        else if m.running { "[Reset] abort to repair  [Hint]  [help]  (the truck rolls on its own)" }
+        else { "[left][up][down][right] move  [member-right][member-up][member-up-right][member-up-left] cycle  [send] truck  [Hint]  [Undo]  [Level]  [Reset]  [help]  WASD/HURL/X/V" }
+    "BRIDGE BUILDER  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${goal}\n${status}${danger}\n${lattice(m)}\n${notice(m)}${note_line}\n${buttons}\n${help_text}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -441,7 +614,8 @@ tape_key : Model, Str -> Model
 tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore rebuilds the bridge and replays the crossing.
+# build, move, launch and beat input, so restore rebuilds the bridge and
+# replays the crossing. The transient note (hint/feedback) is not saved.
 snapshot : Model -> Str
 snapshot = |m| Tape.write("BB1", m.seed, m.difficulty, m.path)
 
@@ -494,11 +668,13 @@ expect {
     cost(out) == 45 and Str.count_utf8_bytes(out.path) == 32
 }
 expect play(init(0), "xsh").path == "x" and play(init(0), ".").path == ""
-expect play(init(0), "dv").difficulty == 2 and update(init(0), 1, "v").difficulty == 3
+## Bug fix: moving the cursor no longer locks the level; only building
+## does, so "dv" now reaches Hard instead of silently staying Normal.
+expect play(init(0), "dv").difficulty == 3 and update(init(0), 1, "v").difficulty == 3
 expect restore("BB1") == init(0) and restore("BB1994") == init(0) and restore("BB1992") == init(89) and restore("XX1102") == init(0)
 expect {
     out = play(init(0), route_zero)
-    update(out, 1, "x") == out and update(out, 1, "tick") == out and wants(out) == wants(init(0))
+    update(out, 1, "x").path == out.path and update(out, 1, "tick").path == out.path and wants(out) == wants(init(0))
 }
 expect Str.contains(view(init(0)), "Budget 0 of 45  Truck 12 at 0 of 8  Broken 0")
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":1200")
@@ -506,6 +682,112 @@ expect update(init(0), 1, "member-up-left") == update(init(0), 1, "l") and updat
 expect {
     done = play(init(0), route_zero)
     nxt = update(done, 1, "next")
-    nxt.phase == "in_progress" and nxt.seed == 1 and update(init(0), 1, "next") == init(0) and update(play(start(0, 3), "l"), 1, "reset").difficulty == 3
+    nxt.phase == "in_progress" and nxt.seed == 1 and update(init(0), 1, "next").path == "" and update(play(start(0, 3), "l"), 1, "reset").difficulty == 3
 }
 expect Str.contains(view(init(0)), "break under the truck") and Str.contains(view(init(0)), "[send]")
+
+# Oracle: help, ?, and [help] are non-mutating across building, running, and
+# finished states (never touching path/undo/snapshot) and show rules in view.
+expect {
+    m0 = init(0)
+    building = play(m0, "ll")
+    running = play(m0, "${build_zero}x")
+    done = play(m0, route_zero)
+    v = view(m0)
+    update(m0, 1, "help") == m0
+    and update(m0, 1, "?") == m0
+    and update(m0, 1, "[help]") == m0
+    and update(building, 1, "help") == building
+    and update(running, 1, "?") == running
+    and update(done, 1, "help") == done
+    and snapshot(update(building, 1, "help")) == snapshot(building)
+    and update(building, 1, "help").path == "ll"
+    and Str.contains(v, "[help]")
+    and Str.contains(v, "Help (?/help):")
+    and Str.contains(v, "beam cost 3 holds 24")
+    and Str.contains(v, "cable cost 2 holds 16")
+}
+
+## Easy seed 0 wins too, so the level ladder is climbable from the bottom.
+expect {
+    out = play(start(0, 1), "lldlldrrddrraaaawrrdhdhx${beats(11)}")
+    out.phase == "won" and out.truck == 6 and out.clock == 12 and out.used == 16 and points(out) == 1140
+    and restore(snapshot(out)) == out
+}
+## A collapse is repaired, not rebuilt: reset after the fall keeps the
+## design (whole again), the missing bracing is added, and the truck
+## crosses. The snapshot of the repaired state restores it exactly,
+## apart from the transient note.
+expect {
+    lost = play(init(0), "llwrrdsllwhdsllwllx${beats(10)}")
+    repaired = update(lost, 1, "[Reset]")
+    done = play(repaired, "ddsrrdrrwhdsrrwhx${beats(15)}")
+    lost.phase == "lost" and lost.truck == 5
+    and repaired.phase == "in_progress" and repaired.truck == 0 and repaired.clock == 0
+    and repaired.path == "llwrrdsllwhdsllwll" and cost(repaired) == 13
+    and restore(snapshot(repaired)) == { ..repaired, note: "" }
+    and done.phase == "won" and done.used == 25 and points(done) == 1200
+}
+## Next escalates after a win (capped at Hard), holds the level after a
+## fall, and explains itself instead of silently doing nothing mid-game.
+expect {
+    done = play(init(0), route_zero)
+    harder = update(done, 1, "[Next]")
+    same = update(play(init(0), "x.."), 1, "next")
+    capped = update({ ..done, difficulty: 3 }, 1, "next")
+    early = update(init(0), 1, "next")
+    harder.seed == 1 and harder.difficulty == 3
+    and same.seed == 1 and same.difficulty == 2
+    and capped.difficulty == 3
+    and early.path == "" and Str.contains(early.note, "Finish this crossing")
+}
+## Hint names the spire and the weakest member, stays off the tape, and
+## reports a clear forecast once the bridge is sound. Refused inputs
+## explain themselves in the note and change nothing else.
+expect {
+    m0 = init(0)
+    hinted = update(m0, 1, "[Hint]")
+    ready = play(m0, build_zero)
+    Str.contains(hinted.note, "Hint:") and Str.contains(hinted.note, "spire")
+    and hinted.path == "" and snapshot(hinted) == snapshot(m0)
+    and Str.contains(update(ready, 1, "hint").note, "forecast clear")
+    and Str.contains(update(m0, 1, "h").note, "Deck segments are fixed")
+    and update(m0, 1, "h").members == m0.members
+    and Str.contains(play(m0, "aa").note, "Edge of the lattice") and play(m0, "aa").path == "a"
+    and Str.contains(update(m0, 1, "zzz").note, "Unknown command")
+    and Str.contains(update(m0, 1, "undo").note, "Nothing to undo")
+    and Str.contains(update(m0, 1, "tick").note, "not launched")
+}
+## Over-budget and level-lock refusals are explained, not silent.
+expect {
+    full = play(init(0), "wah${repeat("dh", 7)}wh${repeat("ah", 6)}ah")
+    refused = update(full, 1, "h")
+    built = play(init(0), "ll")
+    Str.contains(refused.note, "Over budget") and cost(refused) == 45 and refused.path == full.path
+    and Str.contains(update(built, 1, "v").note, "Level locked") and update(built, 1, "v").difficulty == 2
+    and update(play(init(0), "d"), 1, "[Level]").difficulty == 3
+}
+## Declared buttons and aliases drive the same actions as the keys,
+## including the bracketed forms the old view advertised but the old
+## canon dropped ([next], [reset], [undo]) and the [down] button that
+## used to collide with the V level key.
+expect update(init(0), 1, "[left]") == update(init(0), 1, "a")
+    and update(init(0), 1, "<") == update(init(0), 1, "a")
+    and update(play(init(0), "w"), 1, "[down]") == play(init(0), "ws")
+    and update(play(init(0), "ll"), 1, "[Undo]") == play(init(0), "l")
+    and update(init(0), 1, "[send]") == update(init(0), 1, "x")
+    and update(play(init(0), "x.."), 1, "retry") == update(play(init(0), "x.."), 1, "[Reset]")
+## The view carries a goal line, a DANGER forecast naming the weakest
+## member, and the declared button row.
+expect {
+    v = view(init(0))
+    Str.contains(v, "Goal:") and Str.contains(v, "DANGER: 6 members break under the truck!")
+    and Str.contains(v, "Weakest: deck segment from column 0 peaks 19/14")
+    and Str.contains(v, "[Hint]") and Str.contains(v, "[down]") and !Str.contains(v, "[v]")
+    and Str.contains(view(play(init(0), route_zero)), "[Next]")
+}
+## Launching into a forecast collapse warns; launching clear says so;
+## building while the truck rolls is refused with a reason.
+expect Str.contains(update(init(0), 1, "x").note, "DANGER")
+    and Str.contains(play(init(0), "${build_zero}x").note, "Forecast clear")
+    and Str.contains(update(play(init(0), "${build_zero}x"), 1, "h").note, "building is locked")

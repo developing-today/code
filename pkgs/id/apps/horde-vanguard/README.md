@@ -67,12 +67,15 @@ Each wave lasts **12 ticks** (`max_waves = 10`, plus infinite **Endless** mode):
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
 | `w`/`a`/`s`/`d` or `h`/`j`/`k`/`l`         | Move 1 tile & advance 1 survival tick                                                                       |
 | `.` / `wait` / `x`                         | Hold position & advance 1 tick                                                                              |
-| `dash [dir]` / `space`                     | Dash 3 tiles with 2 ticks of i-frames (4-tick cd, 3 with `swift_dash`)                                      |
-| `step N`                                   | Auto-advance `1..50` ticks (stops early on draft, death, or victory)                                        |
+| `dash [dir]` / `space`                     | Dash 3 tiles with 2 ticks of i-frames (4-tick cd, 3 with `swift_dash`); a bad direction spends no tick     |
+| `step N`                                   | Auto-advance `1..50` ticks (stops early on draft, death, or victory; bad/out-of-range N spends no tick)   |
 | `pick 1` / `2` / `3` (or bare `1`/`2`/`3`) | Choose level-up or chest draft option                                                                       |
 | `char <vanguard\|arcanist\|bulwark>`       | Select character at tick 0                                                                                  |
 | `heat <0..20>`                             | Set ascension/heat multiplier at tick 0                                                                     |
 | `shop` / `buy <perk_id>`                   | Spend Meta-Shards on permanent perks (`might_core`, `vitality`, `swift_dash`, `lucky_star`, `shard_magnet`) |
+| `hint` / `tip`                             | One concrete next action for the current phase (draft pick, dash-out, loot/heart heading, boss range)     |
+| `pause` / `resume`                         | Freeze a live run (movement answers with `[resume]`); drafts already freeze time                            |
+| `next`                                     | At run end: Victory → Endless Wave 11+, Death → fresh run on seed+1                                         |
 | `endless`                                  | Continue beyond Wave 10 after Victory                                                                       |
 | `reset` / `new <seed>`                     | Start a fresh run preserving Meta-Shards, Run History & ghost markers                                       |
 
@@ -90,7 +93,15 @@ Integrates:
 - `graph_records`: JSON array of ID-graph document operation lines for attempts and death ghosts
 - `meta`, `stats`, `history`, `evolutions`, `wave`, `kills`, `level`, `score`, `best_wave`, `best_kills`
 
-Snapshots use strict canonical format `HV1:<init_seed>:<char_idx>:<heat>:<ops>`.
+The view always shows the goal/score/wave-progress line, a `! DANGER:` banner
+(low HP, boss HP, winding charger, surround, enrage), and a declared
+`Buttons: [...]` row whose every bracket is a real command for the current
+phase (playing / draft / paused / victory / dead) — for the default-controls
+deck, text box, and Quake terminal alike; keyboard/text commands are unchanged.
+
+Snapshots use strict canonical format `HV1:<init_seed>:<char_idx>:<heat>:<ops>`
+(new ops: `I` hint, `P` pause, `U` resume; `next` canonicalizes to the legacy
+`E`/`N<seed>` tokens, so pre-existing snapshots restore exactly as before).
 Any malformed, truncated, out-of-range, or tampered snapshot safely falls back to `init(0)`.
 
 ## Verified Seed-0 Run
@@ -126,7 +137,7 @@ DRAFT:
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/horde-vanguard`):
+Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `primary_genre = "bullet-heaven"`, `genres = ["bullet-heaven", "survivors-like", "action-roguelike"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/horde-vanguard`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/horde-vanguard-web.wasm"`
@@ -138,6 +149,6 @@ Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `[program]
 From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
 
 ```sh
-roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 37 inline expect checks in game/Game.roc
+roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 49 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 ```

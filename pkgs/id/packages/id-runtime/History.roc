@@ -168,6 +168,30 @@ expect {
 }
 
 expect {
+    s = History.start("v0", 3) |> History.push("v1") |> History.push("v2") |> History.undo()
+    History.undo_depth(s) == 1 and
+    History.redo_depth(s) == 1 and
+    History.redo(s).current == "v2" and
+    History.redo_depth(History.redo(s)) == 0
+}
+
+expect {
+    s = History.start("v0", 3) |> History.push("v1") |> History.push("v2") |> History.undo()
+    History.peek_undo(s) == Ok("v0") and
+        History.peek_redo(s) == Ok("v2") and
+        History.undo_depth(s) == 1 and
+        History.redo_depth(s) == 1
+}
+
+expect {
+    empty = History.start("only", 2)
+    History.peek_undo(empty) == Err(Empty) and
+        History.peek_redo(empty) == Err(Empty) and
+        History.undo_depth(empty) == 0 and
+        History.redo_depth(empty) == 0
+}
+
+expect {
     s0 = History.start("v0", 3)
     s1 = s0 |> History.push("v1") |> History.push("v2") |> History.undo()
     History.is_empty(s0) and

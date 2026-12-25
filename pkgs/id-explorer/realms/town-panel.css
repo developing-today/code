@@ -210,9 +210,13 @@
 .bh-panel .bh-card > button:last-child {
   margin-top: auto;
 }
-.bh-panel button:enabled:hover,
 .bh-panel button:enabled:active {
   filter: brightness(1.13);
+}
+@media (hover: hover) {
+  .bh-panel button:enabled:hover {
+    filter: brightness(1.13);
+  }
 }
 .bh-panel :is(button, summary):focus-visible {
   outline: 3px solid #fac267;

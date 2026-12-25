@@ -191,7 +191,10 @@ fn future_record_version_is_unresolved_and_no_ceiling_cures_it() {
     registry.admit_record(&bytes).unwrap();
     // No schema ceiling resolves a record-version hold: it waits
     // for a reader built for that record version.
-    assert_eq!(registry.retry_unresolved(u64::MAX), [] as [namespace_definition::NamespaceId; 0]);
+    assert_eq!(
+        registry.retry_unresolved(u64::MAX),
+        [] as [namespace_definition::NamespaceId; 0]
+    );
     assert_eq!(registry.unresolved_records().len(), 1);
 }
 

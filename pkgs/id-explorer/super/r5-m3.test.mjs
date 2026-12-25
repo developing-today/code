@@ -1426,6 +1426,7 @@ test('R5-M3 i5 • archiveDetachedSession preserves synced/verified/verifyDone/v
       isPoolApp: () => false,
       isRunHosted: () => true,
       verifiedRunSyncOwner: () => 'u-' + 'a'.repeat(64),
+      activeRunConsent: () => ({privateArchive: true, publicGraph: true}),
       emitSyncState() {},
       Promise,
       Symbol,

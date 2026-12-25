@@ -10,9 +10,7 @@ use id_store::issuer_rotation::{
     ISSUER_ROTATION_KIND, IssuerRotation, RotationError, RotationMode, check_rotation,
     is_rotation_kind, issuer_id, recovery_commitment,
 };
-use id_store::license_evidence::{
-    LicenseDetection, LicenseEvidence, LicenseEvidenceStatus,
-};
+use id_store::license_evidence::{LicenseDetection, LicenseEvidence, LicenseEvidenceStatus};
 use p2panda_core::{Hash, SigningKey};
 use proptest::prelude::*;
 

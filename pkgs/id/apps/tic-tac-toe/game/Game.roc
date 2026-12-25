@@ -11,14 +11,25 @@ import lib.RocText
 # 0-8 as a string), click it (a pointer click on row 0 of the view,
 # #18751), send "n"/"enter"/"space" for the next round once a round is
 # over, toggle the solo CPU opponent with "c" before the match starts, or
-# send "reset" for a fresh match. Occupied cells, moves after a round
-# ends, and moves outside the board are ignored. In CPU mode the human is
+# send "reset"/"restart" for a fresh match (keeping the cpu/duo setup).
+# Whole-word and capitalised aliases ("Next", "Hint", "Auto", "Cpu",
+# "Reset") are accepted everywhere, so the declared button row
+# ([0]..[8] [Hint] [Auto] [Next] [Cpu] [Reset]) and the text/terminal
+# commands are the same commands. "hint" names the best cell for the
+# side to move without playing it; "auto" plays it. Occupied cells and
+# unknown text commands answer with a feedback note instead of silence;
+# pointer presses/drags/off-board clicks stay silent (they are part of
+# a click gesture, not commands). In CPU mode the human is
 # X and the CPU is O; the CPU replies inside the same update (and opens
 # the round itself when O starts), choosing deterministically: win, block,
 # center, corners, edges — except on its blunder window, when
 # (round + plays) % 4 == 0 at decision time and it plays the first empty
-# cell instead. The view warns "CPU: wobbly" when the next CPU move would
-# blunder, else "CPU: sharp".
+# cell instead. Difficulty escalates with the series: LEVEL 1 in rounds
+# 1-2 (blunder window % 4), LEVEL 2 from round 3 (% 6), LEVEL 3 at match
+# point (either side on 2 round wins: no blunder at all). The view warns
+# "CPU: wobbly" when the next CPU move would blunder, else "CPU: sharp",
+# and shows GOAL/POINTS (100 per round win, 25 per draw, per side), a
+# DANGER line when the opponent can win next move, and the hint cell.
 #
 # The first side to win 3 rounds is champion; draws score for neither.
 # Snapshots are "T2" plus the board, the three score digits, the round
@@ -37,6 +48,7 @@ Model : {
     starter : Str,
     mode : Str,
     champion : Str,
+    note : Str,
 }
 
 Game := {}.{
@@ -56,9 +68,11 @@ Game := {}.{
 }
 
 ## Field order: board, plays, winner, x_wins, o_wins, draws, round,
-## starter, mode, champion.
-build : Str, U64, Str, U64, U64, U64, U64, Str, Str, Str -> Model
-build = |board, plays, winner, x_wins, o_wins, draws, round, starter, mode, champion| {
+## starter, mode, champion, note. `note` is transient feedback (hint /
+## refused command); it is never snapshotted, so restore clears it and
+## the legacy T2 / bare-board snapshot formats are unchanged.
+build : Str, U64, Str, U64, U64, U64, U64, Str, Str, Str, Str -> Model
+build = |board, plays, winner, x_wins, o_wins, draws, round, starter, mode, champion, note| {
     board: board,
     plays: plays,
     winner: winner,
@@ -69,34 +83,65 @@ build = |board, plays, winner, x_wins, o_wins, draws, round, starter, mode, cham
     starter: starter,
     mode: mode,
     champion: champion,
+    note: note,
 }
 
 init : U64 -> Model
-init = |_seed| build("---------", 0, "", 0, 0, 0, 1, "X", "duo", "")
+init = |_seed| build("---------", 0, "", 0, 0, 0, 1, "X", "duo", "", "")
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
-    if trimmed == "reset" or trimmed == "RESET" {
-        init(0)
-    } else if is_next_round(trimmed) and round_over(model) and model.champion == "" {
-        next_round(model)
-    } else if is_mode_toggle(trimmed) and model.round == 1 and model.plays == 0 and model.x_wins == 0 and model.o_wins == 0 and model.draws == 0 {
-        toggle_mode(model)
+    if is_reset(trimmed) {
+        # Fresh match, but keep the chosen cpu/duo setup.
+        build("---------", 0, "", 0, 0, 0, 1, "X", model.mode, "", "")
+    } else if is_hint(trimmed) {
+        { ..model, note: hint_text(model) }
+    } else if is_next_round(trimmed) {
+        if model.champion != "" {
+            # Next after a champion starts the next match (same setup),
+            # so the [Next] button is never dead.
+            build("---------", 0, "", 0, 0, 0, 1, "X", model.mode, "", "")
+        } else if round_over(model) {
+            next_round(model)
+        } else if model.mode == "cpu" and turn_mark(model) == "O" {
+            # Unstick a restored CPU-turn snapshot: let the CPU move.
+            cpu_move(model)
+        } else {
+            { ..model, note: "Next: finish this round first (Hint for a move)" }
+        }
+    } else if is_mode_word(trimmed) {
+        if model.round == 1 and model.plays == 0 and model.x_wins == 0 and model.o_wins == 0 and model.draws == 0 {
+            set_mode(model, trimmed)
+        } else if model.mode == "cpu" and turn_mark(model) == "O" and !round_over(model) {
+            cpu_move(model)
+        } else {
+            { ..model, note: "Cpu/Duo can only change before the match starts" }
+        }
     } else {
-        cell = move_of(trimmed)
-        if cell > 8 or round_over(model) or model.champion != "" {
-            model
-        } else if model.mode == "cpu" and turn_mark(model) != "X" {
+        cell = if is_auto(trimmed) hint_cell(model) else move_of(trimmed)
+        if cell > 8 {
+            # Pointer JSON that is not a board click (press, drag, slow
+            # release, off-board) is gesture noise: stay silent. Any
+            # other unrecognised text gets feedback, never silence.
+            if trimmed == "" or Str.starts_with(trimmed, "{") model else { ..model, note: "Unknown command: use 0-8, Hint, Auto, Next, Cpu, or Reset" }
+        } else if model.champion != "" {
+            { ..model, note: "Match over: Next or Reset for a new match" }
+        } else if round_over(model) {
+            { ..model, note: "Round over: Next for the next round" }
+        } else if model.mode == "cpu" and turn_mark(model) != "X" and !is_auto(trimmed) {
             # The human is X; a digit on the CPU's turn is not a move.
             # (Only reachable from a restored snapshot: in live play the
-            # CPU always replies inside the update that hands it the turn.)
-            model
+            # CPU always replies inside the update that hands it the turn.
+            # Next/Cpu/Auto let the CPU move from such a snapshot.)
+            { ..model, note: "CPU to move: press Next or Cpu" }
         } else {
             after = apply_move(model, cell)
-            if after == model {
-                model
-            } else if model.mode == "cpu" and !round_over(after) {
+            if after.board == model.board {
+                # A tap on an occupied cell is gesture noise; a typed
+                # digit gets feedback.
+                if Str.starts_with(trimmed, "{") model else { ..model, note: "Cell ${cell.to_str()} is occupied: pick an empty cell (Hint helps)" }
+            } else if model.mode == "cpu" and !round_over(after) and turn_mark(after) == "O" {
                 cpu_move(after)
             } else {
                 after
@@ -105,11 +150,24 @@ update = |model, _pid, ev| {
     }
 }
 
-is_next_round : Str -> Bool
-is_next_round = |ev| ev == "n" or ev == "N" or ev == "enter" or ev == "space"
+## Every alias folds to the same command, so the declared buttons, the
+## text box, and the terminal all speak one language. (The terminal
+## maps an empty line to "enter"; the game itself ignores "" so a host
+## tick can never advance a round.)
+is_reset : Str -> Bool
+is_reset = |ev| ev == "reset" or ev == "Reset" or ev == "RESET" or ev == "restart" or ev == "Restart" or ev == "RESTART" or ev == "r" or ev == "R"
 
-is_mode_toggle : Str -> Bool
-is_mode_toggle = |ev| ev == "c" or ev == "C"
+is_next_round : Str -> Bool
+is_next_round = |ev| ev == "n" or ev == "N" or ev == "next" or ev == "Next" or ev == "NEXT" or ev == "enter" or ev == "Enter" or ev == "ENTER" or ev == "space" or ev == "Space" or ev == "SPACE"
+
+is_hint : Str -> Bool
+is_hint = |ev| ev == "h" or ev == "H" or ev == "hint" or ev == "Hint" or ev == "HINT" or ev == "help" or ev == "Help" or ev == "HELP" or ev == "?"
+
+is_auto : Str -> Bool
+is_auto = |ev| ev == "b" or ev == "B" or ev == "auto" or ev == "Auto" or ev == "AUTO"
+
+is_mode_word : Str -> Bool
+is_mode_word = |ev| ev == "c" or ev == "C" or ev == "cpu" or ev == "Cpu" or ev == "CPU" or ev == "duo" or ev == "Duo" or ev == "DUO"
 
 ## Place the turn mark on `cell`, scoring the round exactly once if this
 ## move ends it (a winning line, or the ninth play for a draw) and
@@ -131,7 +189,7 @@ apply_move = |model, cell| {
                 next_o_wins = if next_winner == "O" model.o_wins + 1 else model.o_wins
                 next_draws = if next_winner == "" and next_plays >= 9 model.draws + 1 else model.draws
                 next_champion = if next_x_wins >= 3 "X" else if next_o_wins >= 3 "O" else model.champion
-                build(bytes_to_str(updated, "---------"), next_plays, next_winner, next_x_wins, next_o_wins, next_draws, model.round, model.starter, model.mode, next_champion)
+                build(bytes_to_str(updated, "---------"), next_plays, next_winner, next_x_wins, next_o_wins, next_draws, model.round, model.starter, model.mode, next_champion, "")
             }
             Err(_) => model
         }
@@ -143,14 +201,23 @@ apply_move = |model, cell| {
 next_round : Model -> Model
 next_round = |model| {
     flipped = other_mark(model.starter)
-    base = build("---------", 0, "", model.x_wins, model.o_wins, model.draws, model.round + 1, flipped, model.mode, "")
+    base = build("---------", 0, "", model.x_wins, model.o_wins, model.draws, model.round + 1, flipped, model.mode, "", "")
     if model.mode == "cpu" and flipped == "O" cpu_move(base) else base
 }
 
-toggle_mode : Model -> Model
-toggle_mode = |model| {
-    new_mode = if model.mode == "cpu" "duo" else "cpu"
-    build(model.board, model.plays, model.winner, model.x_wins, model.o_wins, model.draws, model.round, model.starter, new_mode, model.champion)
+## "c" toggles; the words "cpu"/"duo" set that mode outright.
+set_mode : Model, Str -> Model
+set_mode = |model, word| {
+    new_mode = if word == "cpu" or word == "Cpu" or word == "CPU" {
+        "cpu"
+    } else if word == "duo" or word == "Duo" or word == "DUO" {
+        "duo"
+    } else if model.mode == "cpu" {
+        "duo"
+    } else {
+        "cpu"
+    }
+    build(model.board, model.plays, model.winner, model.x_wins, model.o_wins, model.draws, model.round, model.starter, new_mode, model.champion, "")
 }
 
 ## The CPU (O) moves now: deterministically, win first, then block X's
@@ -175,8 +242,21 @@ cpu_cell = |model| {
     }
 }
 
+## Series escalation: LEVEL 1 rounds 1-2 blunder on % 4, LEVEL 2 from
+## round 3 on % 6, LEVEL 3 at match point never blunders.
+level_of : Model -> U64
+level_of = |model|
+    if model.x_wins >= 2 or model.o_wins >= 2 3 else if model.round >= 3 2 else 1
+
 cpu_blunder_at : Model, U64 -> Bool
-cpu_blunder_at = |model, decision_plays| (model.round + decision_plays) % 4 == 0
+cpu_blunder_at = |model, decision_plays|
+    if level_of(model) >= 3 {
+        Bool.False
+    } else if level_of(model) == 2 {
+        (model.round + decision_plays) % 6 == 0
+    } else {
+        (model.round + decision_plays) % 4 == 0
+    }
 
 ## Would the CPU's next move blunder? If it is O's turn the decision is
 ## now; otherwise the human move first raises the ply count by one.
@@ -184,6 +264,53 @@ cpu_next_blunder : Model -> Bool
 cpu_next_blunder = |model| {
     decision_plays = if turn_mark(model) == "O" model.plays else model.plays + 1
     cpu_blunder_at(model, decision_plays)
+}
+
+## Arcade points, derived from the match score so snapshots need no
+## new fields: 100 per round win, 25 per draw, for each side.
+points_of : U64, U64 -> U64
+points_of = |wins, draws| wins * 100 + draws * 25
+
+## The best cell for the side to move: win, block, center, corners,
+## edges (the CPU's own sharp priority). 255 when no move exists.
+hint_cell : Model -> U64
+hint_cell = |model| {
+    cells = Str.to_utf8(model.board)
+    if round_over(model) or model.champion != "" {
+        255
+    } else {
+        winning = find_winning(cells, byte_of_mark(turn_mark(model)), 0)
+        blocking = find_winning(cells, byte_of_mark(other_mark(turn_mark(model))), 0)
+        if winning <= 8 winning else if blocking <= 8 blocking else first_empty_priority(cells, 0)
+    }
+}
+
+hint_text : Model -> Str
+hint_text = |model| {
+    cell = hint_cell(model)
+    if model.champion != "" {
+        "HINT: press Next or Reset for a new match"
+    } else if round_over(model) {
+        "HINT: press Next for round ${(model.round + 1).to_str()}"
+    } else if cell > 8 {
+        "HINT: no move available"
+    } else {
+        cells = Str.to_utf8(model.board)
+        winning = find_winning(cells, byte_of_mark(turn_mark(model)), 0)
+        blocking = find_winning(cells, byte_of_mark(other_mark(turn_mark(model))), 0)
+        reason = if winning == cell {
+            "winning move"
+        } else if blocking == cell {
+            "blocks ${other_mark(turn_mark(model))}"
+        } else if cell == 4 {
+            "take the center"
+        } else if cell == 0 or cell == 2 or cell == 6 or cell == 8 {
+            "take a corner"
+        } else {
+            "take an edge"
+        }
+        "HINT: ${turn_mark(model)} play ${cell.to_str()} (${reason})"
+    }
 }
 
 view : Model -> Str
@@ -202,18 +329,43 @@ view = |model| {
     row2 = grid_row(cells, model.winner, 6)
     match_line = "MATCH X ${model.x_wins.to_str()} - ${model.o_wins.to_str()} O  draws ${model.draws.to_str()}  round ${model.round.to_str()}  first to 3  mode ${model.mode}"
     cpu_label = if cpu_next_blunder(model) "wobbly" else "sharp"
+    match_point = if model.champion != "" {
+        ""
+    } else if model.x_wins >= 2 and model.o_wins >= 2 {
+        "  MATCH POINT both"
+    } else if model.x_wins >= 2 {
+        "  MATCH POINT X"
+    } else if model.o_wins >= 2 {
+        "  MATCH POINT O"
+    } else {
+        ""
+    }
+    goal_line = "GOAL first to 3  POINTS X ${points_of(model.x_wins, model.draws).to_str()} - ${points_of(model.o_wins, model.draws).to_str()} O  LEVEL ${level_of(model).to_str()}${match_point}"
+    threat = find_winning(cells, byte_of_mark(other_mark(turn_mark(model))), 0)
+    winning_now = find_winning(cells, byte_of_mark(turn_mark(model)), 0)
+    alert_line = if round_over(model) or model.champion != "" {
+        ""
+    } else if winning_now <= 8 {
+        "WINNING MOVE: ${turn_mark(model)} play ${winning_now.to_str()}\n"
+    } else if threat <= 8 {
+        "DANGER: ${other_mark(turn_mark(model))} can win at ${threat.to_str()} - block there\n"
+    } else {
+        "${hint_text(model)}\n"
+    }
+    note_line = if model.note == "" "" else "${model.note}\n"
+    buttons = "[0] [1] [2] [3] [4] [5] [6] [7] [8] [Hint] [Auto] [Next] [Cpu] [Reset]"
     status = if model.champion != "" {
-        "Champion ${model.champion}! reset for a new match"
+        "Champion ${model.champion}! reset for a new match (Next also works)"
     } else if model.winner != "" {
         "Round to ${model.winner} — N for next round"
     } else if model.plays >= 9 {
         "Round drawn — N for next round"
     } else if model.mode == "cpu" {
-        "0-8 or click to move  C cpu/duo (before match)  CPU: ${cpu_label}"
+        "0-8 or click to move  Hint/Auto help  C cpu/duo (before match)  CPU: ${cpu_label}"
     } else {
-        "0-8 or click to move  C cpu/duo (before match)"
+        "0-8 or click to move  Hint/Auto help  C cpu/duo (before match)"
     }
-    "${line1}\n${row0}\n${row1}\n${row2}\n${match_line}\n${status}"
+    "${line1}\n${row0}\n${row1}\n${row2}\n${match_line}\n${goal_line}\n${alert_line}${note_line}${status}\n${buttons}"
 }
 
 ## One rendered board row, e.g. "X | O | -". Winning-line cells are
@@ -268,6 +420,21 @@ result_summary = |model|
         "Round ${model.round.to_str()} in progress (${model.plays.to_str()} plays); match X ${model.x_wins.to_str()} - ${model.o_wins.to_str()} O, draws ${model.draws.to_str()}, mode ${model.mode}"
     }
 
+## Hint cell for records: 9 means no move (round/match over).
+hint_cell_or_none : Model -> U64
+hint_cell_or_none = |model| if hint_cell(model) <= 8 hint_cell(model) else 9
+
+## 1 when the opponent of the side to move can win on the next move.
+danger_flag : Model -> U64
+danger_flag = |model|
+    if round_over(model) or model.champion != "" {
+        0
+    } else if find_winning(Str.to_utf8(model.board), byte_of_mark(other_mark(turn_mark(model))), 0) <= 8 {
+        1
+    } else {
+        0
+    }
+
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
@@ -280,6 +447,11 @@ records = |model| encode_or_crash(
         { key: "round", value: RocJson.Number(model.round.to_str()) },
         { key: "mode", value: RocJson.String(model.mode) },
         { key: "champion", value: RocJson.String(model.champion) },
+        { key: "points_x", value: RocJson.Number(points_of(model.x_wins, model.draws).to_str()) },
+        { key: "points_o", value: RocJson.Number(points_of(model.o_wins, model.draws).to_str()) },
+        { key: "level", value: RocJson.Number(level_of(model).to_str()) },
+        { key: "hint_cell", value: RocJson.Number(hint_cell_or_none(model).to_str()) },
+        { key: "danger", value: RocJson.Number(danger_flag(model).to_str()) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -337,7 +509,7 @@ restore_legacy = |cells|
         x_wins = if win == "X" 1 else 0
         o_wins = if win == "O" 1 else 0
         draws = if win == "" and marks >= 9 1 else 0
-        build(bytes_to_str(cells, "---------"), marks, win, x_wins, o_wins, draws, 1, "X", "duo", "")
+        build(bytes_to_str(cells, "---------"), marks, win, x_wins, o_wins, draws, 1, "X", "duo", "", "")
     }
 
 restore_t2 : Str, List(U8) -> Model
@@ -364,7 +536,7 @@ restore_t2 = |text, bytes| {
     match_ok = !(x_wins == 3 and o_wins == 3) and equation_ok
     if shape_ok and digits_ok and match_ok and board_ok(cells, starter) {
         champion = if x_wins == 3 "X" else if o_wins == 3 "O" else ""
-        restored = build(bytes_to_str(cells, "---------"), marks, win, x_wins, o_wins, draws, round, starter, mode, champion)
+        restored = build(bytes_to_str(cells, "---------"), marks, win, x_wins, o_wins, draws, round, starter, mode, champion, "")
         if snapshot(restored) == text restored else init(0)
     } else {
         init(0)
@@ -464,7 +636,9 @@ move_of = |ev| {
 
 ## A primary click on the rendered board plays the cell under it (#18751).
 ## `view` draws the nine cells as columns 0-8 of row 0, and pointer
-## coordinates are surface cells, so column x of row 0 is cell x. Only the
+## coordinates are surface cells, so column x of row 0 is cell x. The
+## rendered grid rows 1-3 also map: cell columns sit at x = 0/4/8
+## ("X | O | -"), so a tap on a grid cell plays it too. Only the
 ## click-classified primary `release` counts: the press before it, drags,
 ## long presses, other buttons, and clicks off the board are not moves.
 click_cell : Str -> U64
@@ -474,7 +648,17 @@ click_cell = |ev| match RocJson.decode(ev) {
         is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
         x = RocJson.get_number_u64_or(doc, "x", 255)
         y = RocJson.get_number_u64_or(doc, "y", 255)
-        if is_click and y == 0 and x <= 8 x else 255
+        grid_base = if y == 1 0 else if y == 2 3 else if y == 3 6 else 255
+        grid_col = if x == 0 0 else if x == 4 1 else if x == 8 2 else 255
+        if !is_click {
+            255
+        } else if y == 0 and x <= 8 {
+            x
+        } else if grid_base <= 6 and grid_col <= 2 {
+            grid_base + grid_col
+        } else {
+            255
+        }
     }
     Err(_) => 255
 }
@@ -583,7 +767,7 @@ expect update(win_seq, 1, "reset") == init(0)
 expect restore("<<<malformed-not-json-snapshot>>>") == init(0)
 expect Str.contains(records(win_seq), "\"result_kind\":\"match\"")
 expect Str.contains(records(win_seq), "\"outcome\":\"X\"")
-expect view(win_seq) == "XXXOO----  plays=5 winner=X\nx | x | x\nO | O | -\n- | - | -\nMATCH X 1 - 0 O  draws 0  round 1  first to 3  mode duo\nRound to X — N for next round"
+expect view(win_seq) == "XXXOO----  plays=5 winner=X\nx | x | x\nO | O | -\n- | - | -\nMATCH X 1 - 0 O  draws 0  round 1  first to 3  mode duo\nGOAL first to 3  POINTS X 100 - 0 O  LEVEL 1\nRound to X — N for next round\n[0] [1] [2] [3] [4] [5] [6] [7] [8] [Hint] [Auto] [Next] [Cpu] [Reset]"
 
 # Next round: the starter flips to O, so O moves first.
 round2_open : Model
@@ -612,7 +796,7 @@ expect draw_seq.winner == "" and draw_seq.plays == 9 and draw_seq.board == "XOXX
 champion_seq : Model
 champion_seq = List.fold(["0", "3", "1", "4", "2", "n", "3", "0", "4", "1", "6", "2", "n", "0", "3", "1", "4", "2"], init(0), |m, mv| update(m, 1, mv))
 
-expect champion_seq.champion == "X" and champion_seq.x_wins == 3 and champion_seq.o_wins == 0 and champion_seq.round == 3 and update(champion_seq, 1, "n") == champion_seq and Str.contains(records(champion_seq), "\"champion\":\"X\"") and Str.contains(records(champion_seq), "\"score\":3") and Str.contains(view(champion_seq), "Champion X! reset for a new match")
+expect champion_seq.champion == "X" and champion_seq.x_wins == 3 and champion_seq.o_wins == 0 and champion_seq.round == 3 and update(champion_seq, 1, "n") == init(0) and update(champion_seq, 1, "Next").round == 1 and Str.contains(records(champion_seq), "\"champion\":\"X\"") and Str.contains(records(champion_seq), "\"score\":3") and Str.contains(view(champion_seq), "Champion X! reset for a new match")
 
 # CPU mode: "c" toggles before the match (and back), the human takes the
 # center, and the sharp CPU replies in the first corner. The toggle is
@@ -711,3 +895,106 @@ expect {
     and finished.plays == 5
     and records(finished) == records(win_seq)
 }
+
+# --- second-pass arcade expects -------------------------------------------
+
+# Declared button row, goal/points/level, and the opening hint are all
+# in the view; the buttons send exactly the words update accepts.
+expect Str.contains(view(init(0)), "[0] [1] [2] [3] [4] [5] [6] [7] [8] [Hint] [Auto] [Next] [Cpu] [Reset]") and Str.contains(view(init(0)), "GOAL first to 3  POINTS X 0 - 0 O  LEVEL 1") and Str.contains(view(init(0)), "HINT: X play 4 (take the center)")
+
+# DANGER + hint: X threatens the top row, O to move must block at 2.
+# Hint names the block without playing it; playing it blocks.
+expect {
+    danger = List.fold(["0", "3", "1"], init(0), |m, mv| update(m, 1, mv))
+    hinted = update(danger, 1, "Hint")
+    Str.contains(view(danger), "DANGER: X can win at 2 - block there")
+    and hinted.board == danger.board
+    and hinted.plays == 3
+    and Str.contains(view(hinted), "HINT: O play 2 (blocks X)")
+    and update(danger, 1, "2").board == "XXOO-----"
+    and Str.contains(records(danger), "\"danger\":1")
+    and Str.contains(records(danger), "\"hint_cell\":2")
+}
+
+# A winning move outranks the danger line.
+expect Str.contains(view(List.fold(["0", "3", "1", "4"], init(0), |m, mv| update(m, 1, mv))), "WINNING MOVE: X play 2")
+
+# Whole-word/capitalised aliases are the same commands as the keys,
+# empty input is Enter, and restart keeps the cpu setup.
+expect {
+    cpu = update(init(0), 1, "Cpu")
+    cpu.mode == "cpu"
+    and update(cpu, 1, "duo").mode == "duo"
+    and update(cpu, 1, "restart").mode == "cpu"
+    and update(init(0), 1, "Reset") == init(0)
+    and update(win_seq, 1, "Next").round == 2
+    and update(win_seq, 1, "enter").round == 2
+    and Str.contains(view(update(win_seq, 1, "hint")), "HINT: press Next for round 2")
+}
+
+# Refused commands give feedback instead of silence; pointer gesture
+# noise (press, above) still leaves the model untouched.
+expect {
+    occupied = update(update(init(0), 1, "4"), 1, "4")
+    unknown = update(init(0), 1, "frobnicate")
+    occupied.plays == 1
+    and Str.contains(view(occupied), "Cell 4 is occupied")
+    and unknown.board == "---------"
+    and Str.contains(view(unknown), "Unknown command")
+    and Str.contains(view(update(win_seq, 1, "5")), "Round over: Next")
+}
+
+# Auto plays the hinted cell for the side to move; in CPU mode the CPU
+# still replies inside the same update.
+expect update(init(0), 1, "Auto").board == "----X----" and update(update(init(0), 1, "Auto"), 1, "auto").board == "O---X----" and update(update(init(0), 1, "c"), 1, "auto").board == "O---X----" and update(update(init(0), 1, "c"), 1, "auto").plays == 2
+
+# A restored CPU-turn snapshot is not a dead end: a digit explains, and
+# Next/Auto let the CPU move (sharp corner reply to the center).
+expect {
+    stuck = restore("T2----X----0001XC")
+    snapshot(stuck) == "T2----X----0001XC"
+    and stuck.mode == "cpu"
+    and stuck.plays == 1
+    and Str.contains(view(update(stuck, 1, "5")), "CPU to move: press Next or Cpu")
+    and update(stuck, 1, "Next").board == "O---X----"
+    and update(stuck, 1, "Auto").board == "O---X----"
+    and update(stuck, 1, "Auto").plays == 2
+}
+
+# Difficulty escalation: at LEVEL 2 (round 3) and LEVEL 3 (match point)
+# the CPU no longer blunders into the first empty cell (2); it takes
+# the winning/blocking cell 8. The old % 4 window would have blundered
+# at this decision (round 3, plays 5).
+expect {
+    level2 = update(restore("T2O---O-XX-1103XC"), 1, "1")
+    level3_state = restore("T2O---O-XX-2003XC")
+    level3 = update(level3_state, 1, "1")
+    level2.board == "OX--O-XXO"
+    and level3.board == "OX--O-XXO"
+    and Str.contains(view(level3_state), "LEVEL 3")
+    and Str.contains(view(level3_state), "MATCH POINT X")
+    and Str.contains(view(level3_state), "CPU: sharp")
+}
+
+# Grid clicks: taps on the rendered grid rows play that cell too.
+expect update(init(0), 1, click_release("4", "2")).board == "----X----" and update(init(0), 1, click_release("8", "3")).board == "--------X" and update(init(0), 1, click_release("0", "1")).board == "X--------"
+
+# Solo win to completion: X beats the CPU 3-0 (blunder windows in
+# rounds 1-2, a fork at match point in round 3). Next/Reset then start
+# a fresh match keeping cpu mode.
+cpu_win_seq : Model
+cpu_win_seq = List.fold(["c", "0", "3", "6", "n", "0", "7", "3", "6", "n", "0", "7", "6", "8"], init(0), |m, mv| update(m, 1, mv))
+
+expect cpu_win_seq.champion == "X" and cpu_win_seq.x_wins == 3 and cpu_win_seq.o_wins == 0 and cpu_win_seq.round == 3 and cpu_win_seq.board == "X-OOO-XXX" and cpu_win_seq.mode == "cpu" and Str.contains(records(cpu_win_seq), "\"outcome\":\"X\"") and Str.contains(records(cpu_win_seq), "\"points_x\":300") and update(cpu_win_seq, 1, "Next").mode == "cpu" and update(cpu_win_seq, 1, "Next").round == 1 and update(cpu_win_seq, 1, "Reset").x_wins == 0
+
+# Solo loss to completion: careless X loses 0-3 to the CPU.
+cpu_lose_seq : Model
+cpu_lose_seq = List.fold(["c", "0", "1", "3", "n", "0", "2", "n", "0", "1", "3"], init(0), |m, mv| update(m, 1, mv))
+
+expect cpu_lose_seq.champion == "O" and cpu_lose_seq.o_wins == 3 and cpu_lose_seq.x_wins == 0 and cpu_lose_seq.board == "XXOXO-O--" and Str.contains(view(cpu_lose_seq), "Champion O!") and Str.contains(records(cpu_lose_seq), "\"outcome\":\"O\"") and Str.contains(records(cpu_lose_seq), "\"points_o\":300")
+
+# Duo loss to completion: O takes three rounds (middle row each time).
+duo_o_seq : Model
+duo_o_seq = List.fold(["0", "3", "1", "4", "8", "5", "n", "3", "0", "4", "1", "5", "n", "0", "3", "1", "4", "8", "5"], init(0), |m, mv| update(m, 1, mv))
+
+expect duo_o_seq.champion == "O" and duo_o_seq.o_wins == 3 and duo_o_seq.x_wins == 0 and duo_o_seq.round == 3 and update(duo_o_seq, 1, "next") == init(0)

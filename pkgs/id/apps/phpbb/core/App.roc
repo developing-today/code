@@ -135,11 +135,11 @@ update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_jso
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "board" or kind == "CreateBoard" {
-        id = str_field(doc, "id")
-        name = str_field(doc, "name")
-        parent = str_field(doc, "parent")
+        id = RocJson.get_string_or(doc, "id", "")
+        name = RocJson.get_string_or(doc, "name", "")
+        parent = RocJson.get_string_or(doc, "parent", "")
         if id == "" {
             { ..model, outcome: "bad_args" }
         } else {
@@ -149,35 +149,35 @@ apply_json_cmd = |model, doc| {
     } else if kind == "topic" or kind == "CreateTopic" {
         create_topic(
             model,
-            str_field(doc, "id"),
-            str_field(doc, "board"),
-            str_field(doc, "author"),
-            str_field(doc, "title"),
-            str_field(doc, "body"),
+            RocJson.get_string_or(doc, "id", ""),
+            RocJson.get_string_or(doc, "board", ""),
+            RocJson.get_string_or(doc, "author", ""),
+            RocJson.get_string_or(doc, "title", ""),
+            RocJson.get_string_or(doc, "body", ""),
         )
     } else if kind == "post" or kind == "reply" or kind == "Reply" {
         add_post(
             model,
-            str_field(doc, "id"),
-            str_field(doc, "topic_id"),
-            str_field(doc, "parent_ref"),
-            str_field(doc, "author"),
-            str_field(doc, "body"),
+            RocJson.get_string_or(doc, "id", ""),
+            RocJson.get_string_or(doc, "topic_id", ""),
+            RocJson.get_string_or(doc, "parent_ref", ""),
+            RocJson.get_string_or(doc, "author", ""),
+            RocJson.get_string_or(doc, "body", ""),
         )
     } else if kind == "poll" or kind == "CreatePoll" {
-        tid = str_field(doc, "topic_id")
-        q = str_field(doc, "question")
+        tid = RocJson.get_string_or(doc, "topic_id", "")
+        q = RocJson.get_string_or(doc, "question", "")
         opts = List.map(RocJson.get_array_or(doc, "options", []), |v| { label: as_str_or_empty(v), votes: 0 })
         pid_str = "poll-${U64.to_str(List.len(model.polls) + 1)}"
         { ..model, polls: List.append(model.polls, { id: pid_str, topic_id: tid, question: q, options: opts }), outcome: "poll-created" }
     } else if kind == "vote" or kind == "Vote" {
-        vote_poll(model, str_field(doc, "poll_id"), RocJson.get_number_u64_or(doc, "option", 0))
+        vote_poll(model, RocJson.get_string_or(doc, "poll_id", ""), RocJson.get_number_u64_or(doc, "option", 0))
     } else if kind == "moderate" or kind == "Moderate" {
-        moderate(model, str_field(doc, "topic_id"), str_field(doc, "post_id"), str_field(doc, "action"), str_field(doc, "moderator"), str_field(doc, "role"))
+        moderate(model, RocJson.get_string_or(doc, "topic_id", ""), RocJson.get_string_or(doc, "post_id", ""), RocJson.get_string_or(doc, "action", ""), RocJson.get_string_or(doc, "moderator", ""), RocJson.get_string_or(doc, "role", ""))
     } else if kind == "theme" or kind == "SetTheme" {
-        set_theme(model, str_field(doc, "name"), str_field(doc, "tokens"))
+        set_theme(model, RocJson.get_string_or(doc, "name", ""), RocJson.get_string_or(doc, "tokens", ""))
     } else if kind == "app_result" {
-        add_app_result(model, str_field(doc, "id"), str_field(doc, "app_id"), str_field(doc, "result_kind"), str_field(doc, "summary"), RocJson.get_bool_or(doc, "attested", Bool.False))
+        add_app_result(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "app_id", ""), RocJson.get_string_or(doc, "result_kind", ""), RocJson.get_string_or(doc, "summary", ""), RocJson.get_bool_or(doc, "attested", Bool.False))
     } else {
         model
     }
@@ -475,56 +475,56 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "BB1" {
+        if RocJson.get_string_or(doc, "v", "") != "BB1" {
             init(0)
         } else {
-            boards = List.map(RocJson.get_array_or(doc, "boards", []), |i| { id: str_field(i, "id"), name: str_field(i, "name"), parent: str_field(i, "parent") })
+            boards = List.map(RocJson.get_array_or(doc, "boards", []), |i| { id: RocJson.get_string_or(i, "id", ""), name: RocJson.get_string_or(i, "name", ""), parent: RocJson.get_string_or(i, "parent", "") })
             topics = List.map(RocJson.get_array_or(doc, "topics", []), |i| {
-                id: str_field(i, "id"),
-                board: str_field(i, "board"),
-                author: str_field(i, "author"),
-                title: str_field(i, "title"),
-                body: str_field(i, "body"),
+                id: RocJson.get_string_or(i, "id", ""),
+                board: RocJson.get_string_or(i, "board", ""),
+                author: RocJson.get_string_or(i, "author", ""),
+                title: RocJson.get_string_or(i, "title", ""),
+                body: RocJson.get_string_or(i, "body", ""),
                 pinned: RocJson.get_bool_or(i, "pinned", Bool.False),
                 locked: RocJson.get_bool_or(i, "locked", Bool.False),
                 post_seq: RocJson.get_number_u64_or(i, "post_seq", 0),
             })
             posts = List.map(RocJson.get_array_or(doc, "posts", []), |i| {
-                id: str_field(i, "id"),
-                topic_id: str_field(i, "topic_id"),
+                id: RocJson.get_string_or(i, "id", ""),
+                topic_id: RocJson.get_string_or(i, "topic_id", ""),
                 post_number: RocJson.get_number_u64_or(i, "post_number", 0),
-                parent_ref: str_field(i, "parent_ref"),
+                parent_ref: RocJson.get_string_or(i, "parent_ref", ""),
                 depth: RocJson.get_number_u64_or(i, "display_depth", 0),
-                author: str_field(i, "author"),
-                body: str_field(i, "body"),
+                author: RocJson.get_string_or(i, "author", ""),
+                body: RocJson.get_string_or(i, "body", ""),
                 hidden: RocJson.get_bool_or(i, "hidden", Bool.False),
             })
             audits = List.map(RocJson.get_array_or(doc, "audit_log", []), |i| {
                 seq: RocJson.get_number_u64_or(i, "seq", 0),
-                topic_id: str_field(i, "topic_id"),
-                post_id: str_field(i, "post_id"),
-                action: str_field(i, "action"),
-                moderator: str_field(i, "moderator"),
+                topic_id: RocJson.get_string_or(i, "topic_id", ""),
+                post_id: RocJson.get_string_or(i, "post_id", ""),
+                action: RocJson.get_string_or(i, "action", ""),
+                moderator: RocJson.get_string_or(i, "moderator", ""),
             })
             ars = List.map(RocJson.get_array_or(doc, "app_results", []), |i| {
-                id: str_field(i, "id"),
-                app_id: str_field(i, "app_id"),
-                result_kind: str_field(i, "result_kind"),
-                summary: str_field(i, "summary"),
-                badge: str_field(i, "badge"),
+                id: RocJson.get_string_or(i, "id", ""),
+                app_id: RocJson.get_string_or(i, "app_id", ""),
+                result_kind: RocJson.get_string_or(i, "result_kind", ""),
+                summary: RocJson.get_string_or(i, "summary", ""),
+                badge: RocJson.get_string_or(i, "badge", ""),
             })
             {
                 boards: if List.is_empty(boards) { init(0).boards } else { boards },
                 topics: topics,
                 posts: posts,
                 polls: [],
-                active_theme: str_field(doc, "theme"),
+                active_theme: RocJson.get_string_or(doc, "theme", ""),
                 audit_log: audits,
                 app_results: ars,
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
-                outcome: str_field(doc, "outcome"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY Forums",
             }
         }
@@ -534,9 +534,6 @@ restore = |text| match RocJson.decode(text) {
 
 bool_str : Bool -> Str
 bool_str = |b| if b { "true" } else { "false" }
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
@@ -556,14 +553,11 @@ tail_after_first_space = |s| {
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 skip_non_spaces : List(U8), U64, U64 -> U64
 skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 # --- Expect tests ----------------------------------------------------------
 

@@ -37,8 +37,13 @@ the code repository: its manifest deliberately carries the explicit target ID.
 For source publication in a Site-owned checkout, set the project identity using
 the Sites tooling and preserve existing access. Site MCP registration, owner
 publication/installation, and the existing Dot's read access remain separate
-checks. The Site worker only handles the fixed dummy probe, not a production
-mailbox or native inbound wake.
+checks. The Site worker (`site/worker/index.js`) forwards authenticated
+`POST /mcp` JSON-RPC requests (`oai-authenticated-user-id`, optional
+`OWNER_USER_ID`, max 64 KiB body) to `pkgs/message-bridge` at
+`${MESSAGE_BRIDGE_URL}/mcp/<token>` (default `https://bridge.security.cab`,
+token from `MESSAGE_BRIDGE_TOKEN` or R2 `config/message-bridge-token` in
+`BUCKET`), rather than a fixed dummy probe, though it still does not provide
+native inbound wake.
 
 Personal ChatGPT Pro's external custom MCP support is read/fetch only; this
 external write-tool backend is not a verified Pro chat write path. The native

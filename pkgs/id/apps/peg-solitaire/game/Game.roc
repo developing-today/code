@@ -6,7 +6,8 @@ import lib.RocList
 ## Peg Solitaire on the 33-hole English cross board. A peg jumps
 ## orthogonally over a neighbouring peg into the empty hole beyond, and the
 ## jumped peg is removed. The game ends when no jump is left; one peg left
-## in the centre is a perfect finish.
+## in the centre is a perfect finish. `next` deals the next start hole
+## (seed + 1), and the view warns when jumps run dangerously low.
 ##
 ## Cells are row-major indices on a 7x7 square whose four 2x2 corners are
 ## off the board; text commands use 1-based `row,col` coordinates. The seed
@@ -173,6 +174,34 @@ score = |model| {
     removed * 100 + bonus
 }
 
+goal_line : Str
+goal_line = "Goal: finish with 1 peg in the centre (4,4); 2-3 pegs is excellent, 4-5 is good."
+
+## Dead-end feedback: no moves left, every jump ending the game badly, or
+## only a jump or two left while many pegs remain. Empty when play is safe
+## (including a perfect or one-peg finish).
+warning : Model -> Str
+warning = |model| {
+    js = all_jumps(model)
+    n = peg_count(model)
+    if List.is_empty(js) {
+        if n <= 1 { "" } else { "No moves left - undo to backtrack, reset to retry this seed, or next for a new start hole." }
+    } else if n > 4 and List.all(js, |j| over(jump_move(model, j.from, j.to))) {
+        "DANGER: every jump ends the game with ${(n - 1).to_str()} pegs left - undo to backtrack."
+    } else if List.len(js) == 1 and n > 2 {
+        "DANGER: only 1 jump left with ${n.to_str()} pegs on the board - undo if it strands them."
+    } else if List.len(js) <= 2 and n > 5 {
+        "Warning: only ${List.len(js).to_str()} jumps left with ${n.to_str()} pegs on the board."
+    } else {
+        ""
+    }
+}
+
+## The next board: the next seed, so the empty hole moves on from the
+## centre start to the other holes in reading order and back.
+next_board : Model -> Model
+next_board = |model| deal(if model.seed >= 18446744073709551615 { 0 } else { model.seed + 1 })
+
 ## The jump that leaves the most jumps open, as a hint: select its peg
 ## and name it, so a stuck player has a way forward.
 hinted : Model -> Model
@@ -201,6 +230,8 @@ update = |model, _player, raw| {
         undo(model)
     } else if command == "hint" and List.len(args) == 1 {
         hinted(model)
+    } else if command == "next" and List.len(args) == 1 {
+        next_board(model)
     } else if command == "new" and List.len(args) == 2 {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(seed) => deal(seed)
@@ -278,10 +309,15 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         } else if button == "secondary" {
             undo(model)
         } else if y >= side {
-            # The button row under the board: [Undo] [Hint] [Reset]
+            # The declared button row under the board, one 7-wide band per
+            # button: [Undo] [Hint] [Next] [Reset]. Clicks past the row
+            # are ignored rather than resetting the game.
             if x <= 6 { undo(model) }
             else if x <= 13 { hinted(model) }
-            else if List.is_empty(model.history) { model } else { deal(model.seed) }
+            else if x <= 20 { next_board(model) }
+            else if x <= 27 {
+                if List.is_empty(model.history) { model } else { deal(model.seed) }
+            } else { model }
         } else if x >= side or !(on_board(y * side + x)) {
             model
         } else {
@@ -297,9 +333,9 @@ pointer_at = |model, button, i| {
         if button == "secondary" {
             undo(model)
         } else if i == model.selected {
-            { ..model, selected: none }
+            { ..model, selected: none, hint: "" }
         } else if peg_at(model, i) and !(List.is_empty(jumps_from(model, i))) {
-            { ..model, selected: i }
+            { ..model, selected: i, hint: "" }
         } else if model.selected != none {
             jump_move(model, model.selected, i)
         } else {
@@ -341,8 +377,10 @@ view = |model| {
         } else {
             "Score ${score(model).to_str()} - pegs ${peg_count(model).to_str()} - jumps ${List.len(all_jumps(model)).to_str()} - moves ${List.len(model.history).to_str()}${if model.hint == "" { "" } else { " - ${model.hint}" }}"
         }
-    help = "jump <row,col> <row,col>, hint, undo, reset, new <seed>\n[Undo] [Hint] [Reset]"
-    Str.join_with(List.concat(List.concat([title, numbers], List.map(RocList.range(0, side), line)), [status, help]), "\n")
+    help = "jump <row,col> <row,col>, hint, undo, reset, next, new <seed>\n[Undo] [Hint] [Next] [Reset]"
+    warn = warning(model)
+    tail = List.concat(if warn == "" { [status] } else { [status, warn] }, [goal_line, help])
+    Str.join_with(List.concat(List.concat([title, numbers], List.map(RocList.range(0, side), line)), tail), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -365,6 +403,8 @@ records = |model| RocJson.encode_or(
         { key: "perfect", value: RocJson.Bool(over(model) and perfect(model)) },
         { key: "tier", value: RocJson.String(tier(model)) },
         { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "warning", value: RocJson.String(warning(model)) },
+        { key: "next_seed", value: RocJson.Number((next_board(model).seed).to_str()) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -538,4 +578,49 @@ expect {
     h.hint != "" and h.selected != none and !(List.is_empty(jumps_from(h, h.selected)))
 }
 expect restore(snapshot(update(init(0), 0, "hint"))) == update(init(0), 0, "hint")
-expect Str.contains(view(init(0)), "[Undo] [Hint] [Reset]")
+expect Str.contains(view(init(0)), "[Undo] [Hint] [Next] [Reset]")
+
+# Second pass (lane UZ): goal/grade, DANGER and dead-end feedback, next
+# board, bounded button row, stale-hint clearing, play to completion.
+expect Str.contains(view(init(0)), "Goal: finish with 1 peg in the centre")
+expect warning(init(0)) == "" and Str.contains(records(init(0)), "\"next_seed\":1")
+expect update(init(0), 0, "next") == init(1) and update(init(32), 0, "next").start == centre
+expect {
+    done = play(init(0), solution)
+    back = update(done, 0, "undo")
+    warning(done) == ""
+    and peg_count(back) == 2 and !(over(back))
+    and update(back, 0, "jump 2,4 4,4") == done
+    and update(done, 0, "next") == init(1)
+    and update(done, 0, "reset") == init(0)
+}
+expect {
+    # Six jumps that strand 26 pegs: a real dead end, with guidance out.
+    dead = play(init(0), ["jump 4,2 4,4", "jump 4,5 4,3", "jump 2,4 4,4", "jump 5,4 3,4", "jump 7,4 5,4", "jump 4,7 4,5"])
+    over(dead) and peg_count(dead) == 26 and score(dead) == 600
+    and Str.contains(view(dead), "No moves left")
+    and Str.contains(records(dead), "No moves left")
+    and !(over(update(dead, 0, "undo")))
+    and update(dead, 0, "next") == init(1)
+    and restore(snapshot(dead)) == dead
+}
+expect {
+    # Nineteen jumps leaving 13 pegs and exactly one jump: DANGER.
+    tight = play(init(0), ["jump 4,2 4,4", "jump 6,3 4,3", "jump 6,5 6,3", "jump 4,4 6,4", "jump 5,6 5,4", "jump 6,4 4,4", "jump 5,1 5,3", "jump 4,4 4,2", "jump 2,4 4,4", "jump 6,3 4,3", "jump 3,1 5,1", "jump 4,3 4,1", "jump 3,6 5,6", "jump 3,5 5,5", "jump 2,3 4,3", "jump 5,1 3,1", "jump 5,6 5,4", "jump 4,4 4,2", "jump 3,1 3,3"])
+    peg_count(tight) == 13 and List.len(all_jumps(tight)) == 1
+    and Str.contains(warning(tight), "DANGER: only 1 jump left")
+    and Str.contains(view(tight), "DANGER")
+}
+expect {
+    g = play(init(0), ["jump 4,2 4,4"])
+    update(init(0), 0, Pointer.click("primary", 14, 7)) == init(1)
+    and update(g, 0, Pointer.click("primary", 21, 7)) == init(0)
+    and update(g, 0, Pointer.click("primary", 28, 7)) == g
+    and update(g, 0, Pointer.click("primary", 0, 7)) == init(0)
+    and update(init(0), 0, Pointer.click("primary", 7, 7)).selected != none
+}
+expect {
+    h = update(init(0), 0, "hint")
+    off = update(h, 0, Pointer.click("primary", h.selected % side, h.selected / side))
+    off.selected == none and off.hint == ""
+}

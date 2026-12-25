@@ -228,7 +228,7 @@ index_of : List(U8), U8 -> U64
 index_of = |bytes, b| List.fold(RocList.indices(List.len(bytes)), List.len(bytes), |found, i| if found == List.len(bytes) and (List.get(bytes, i) ?? 0) == b { i } else { found })
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |list| List.keep_if(RocList.indices(32), |c| holds(list, c))
+sort_cards = |list| List.keep_if(RocList.indices(32), |c| List.contains(list, c))
 
 card_points : U64 -> U64
 card_points = |c| at([0, 0, 0, 3, 4, 10, 11, 2], rank(c))
@@ -284,8 +284,8 @@ trump_order = |k| {
 matadors_of : List(U64), U64 -> U64
 matadors_of = |cards12, k| {
     order = trump_order(k)
-    top = holds(cards12, List.first(order) ?? 0)
-    run_len = List.fold(order, { n: 0.U64, going: Bool.True }, |acc, c| if acc.going and holds(cards12, c) == top { { n: acc.n + 1, going: Bool.True } } else { { n: acc.n, going: Bool.False } })
+    top = List.contains(cards12, List.first(order) ?? 0)
+    run_len = List.fold(order, { n: 0.U64, going: Bool.True }, |acc, c| if acc.going and List.contains(cards12, c) == top { { n: acc.n + 1, going: Bool.True } } else { { n: acc.n, going: Bool.False } })
     run_len.n
 }
 
@@ -563,7 +563,7 @@ do_discard = |model, seat, one, two| {
         fail(model, "not_now")
     } else if a >= 32 or b >= 32 or a == b {
         fail(model, "two_different_cards")
-    } else if !(holds(hand, a)) or !(holds(hand, b)) {
+    } else if !(List.contains(hand, a)) or !(List.contains(hand, b)) {
         fail(model, "not_in_hand")
     } else {
         away = log({ ..model, hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| c != a and c != b)), skat: [a, b], phase: "declare" }, "${seat_name(seat)} lays two cards away")
@@ -630,9 +630,9 @@ do_play = |model, seat, text| {
         fail(model, "not_playing")
     } else if c >= 32 {
         fail(model, "unknown_card")
-    } else if !(holds(hand, c)) {
+    } else if !(List.contains(hand, c)) {
         fail(model, "not_in_hand")
-    } else if !(holds(legal_cards(model, seat), c)) {
+    } else if !(List.contains(legal_cards(model, seat), c)) {
         fail(model, "must_follow")
     } else {
         placed = { ..model, hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |x| x != c)), trick: List.append(model.trick, { seat: seat, card: c }), played: List.append(model.played, c) }
@@ -734,7 +734,7 @@ ramsch_outcome = |model| {
     most = List.fold(pts, 0.U64, |a, b| if b > a { b } else { a })
     losers = List.keep_if(RocList.indices(seats), |s| at(pts, s) == most)
     names = Str.join_with(List.map(losers, seat_name), " ")
-    scores = List.map_with_index(model.scores, |sc, i| if holds(losers, i) { sc - most.to_i64_wrap() } else { sc })
+    scores = List.map_with_index(model.scores, |sc, i| if List.contains(losers, i) { sc - most.to_i64_wrap() } else { sc })
     { scores: scores, line: "ramsch: ${names} lose ${U64.to_str(most)}" }
 }
 
@@ -784,7 +784,7 @@ cpu_eval = |hand, k| {
         trumps = List.len(List.keep_if(hand, |c| is_trump(c, k))).to_i64_wrap()
         jacks = List.len(List.keep_if(hand, is_jack)).to_i64_wrap()
         # Matadors against raise the value, not the chance of winning.
-        mats = if holds(hand, card(3, 7)) { matadors_of(hand, k).to_i64_wrap() } else { 0 }
+        mats = if List.contains(hand, card(3, 7)) { matadors_of(hand, k).to_i64_wrap() } else { 0 }
         side_aces = List.len(List.keep_if(hand, |c| rank(c) == 6 and !(is_trump(c, k)))).to_i64_wrap()
         voids = List.len(List.keep_if(RocList.indices(4), |st| st != k and List.all(hand, |c| is_jack(c) or suit(c) != st))).to_i64_wrap()
         short = if k == grand and jacks < 2 { (2 - jacks) * 6 } else if k < 4 and trumps < 4 { (4 - trumps) * 6 } else { 0 }
@@ -1193,9 +1193,6 @@ hand_of = |model, seat| List.get(model.hands, seat) ?? []
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
 
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
-
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
@@ -1284,7 +1281,7 @@ card_tokens = |text| {
 
 ## Hidden cards: every card the records name has been played this hand.
 hides_hands : Model -> Bool
-hides_hands = |model| List.all(card_tokens(records(model)), |c| holds(model.played, c))
+hides_hands = |model| List.all(card_tokens(records(model)), |c| List.contains(model.played, c))
 
 ## Seat `p3` bids 18, `p2` holds, `p3` passes, `p1` passes: `p2` plays.
 won_auction : Model
@@ -1542,7 +1539,7 @@ expect !(restore("{\"v\":\"SKAT-1\",\"seed\":9,\"hands\":2,\"moves\":[],\"viewer
 expect {
     m = human_steps(run(init(5), ["new 42 2", "solo"]), 6)
     tokens = card_tokens(Str.join_with(projection(m, "p1"), " "))
-    visible = |c| holds(hand_of(m, 0), c) or holds(m.played, c) or (m.declarer == 0 and holds(m.skat, c))
+    visible = |c| List.contains(hand_of(m, 0), c) or List.contains(m.played, c) or (m.declarer == 0 and List.contains(m.skat, c))
     List.all(tokens, visible)
     and hides_hands(m)
     and run(m, ["as p2"]).last_msg == "ERROR: solo_view_is_p1"

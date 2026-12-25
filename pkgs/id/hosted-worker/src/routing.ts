@@ -310,6 +310,27 @@ export class RestrictedNamespaceCache {
     return this.cache.delete(ns);
   }
 
+  /** Non-mutating check for whether a jurisdiction handle is warm in cache. */
+  hasCachedJurisdiction(ns: ObjectNamespaceLike, jurisdiction: Jurisdiction): boolean {
+    return this.cache.get(ns)?.has(jurisdiction) ?? false;
+  }
+
+  /** Return currently cached jurisdictions for `ns` in canonical SUPPORTED_JURISDICTIONS order. */
+  cachedJurisdictions(ns: ObjectNamespaceLike): Jurisdiction[] {
+    const byJurisdiction = this.cache.get(ns);
+    if (!byJurisdiction) return [];
+    return SUPPORTED_JURISDICTIONS.filter((j) => byJurisdiction.has(j));
+  }
+
+  /** Evict a single cached jurisdiction handle while keeping other regions warm. */
+  evictJurisdiction(ns: ObjectNamespaceLike, jurisdiction: Jurisdiction): boolean {
+    const byJurisdiction = this.cache.get(ns);
+    if (!byJurisdiction) return false;
+    const deleted = byJurisdiction.delete(jurisdiction);
+    if (byJurisdiction.size === 0) this.cache.delete(ns);
+    return deleted;
+  }
+
   /** Pre-warm jurisdiction-restricted namespace handles on isolate startup. */
   warmJurisdictions(
     ns: ObjectNamespaceLike,
@@ -443,4 +464,14 @@ export class RestrictedNamespaceCache {
       "jurisdiction-restricted tenancy namespace unavailable; failing closed",
     );
   }
+}
+
+/** Non-throwing readiness diagnostic listing jurisdictions with configured R2 blob bindings. */
+export function configuredBlobsJurisdictions(env: BlobsEnv | null | undefined): Jurisdiction[] {
+  return SUPPORTED_JURISDICTIONS.filter((j) => Boolean(env?.[BLOBS_BINDING_FOR_JURISDICTION[j]]));
+}
+
+/** Non-throwing readiness diagnostic listing jurisdictions missing R2 blob bindings. */
+export function missingBlobsJurisdictions(env: BlobsEnv | null | undefined): Jurisdiction[] {
+  return SUPPORTED_JURISDICTIONS.filter((j) => !env?.[BLOBS_BINDING_FOR_JURISDICTION[j]]);
 }

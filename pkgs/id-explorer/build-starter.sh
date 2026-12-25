@@ -82,7 +82,7 @@ cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,co
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,run-replay.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,graph-sync,hold,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
+cp player/{saves,checkpoints,progress,graph-sync,hold,default-controls,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
 cp player/{boards,checklist,vault,replay}.css "$dest/player/"
 mkdir -p "$dest/player/locales/checklist"
 cp ../id/apps/checklist/locales/{catalogue.json,en-US.ftl,ar.example.ftl} "$dest/player/locales/checklist/"

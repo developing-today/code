@@ -319,7 +319,10 @@ proptest! {
 #[test]
 fn b19_and_b27_enum_schema_tables_are_distinct() {
     let assertions: Vec<&str> = Assertion::ALL.iter().map(|a| a.as_str()).collect();
-    assert_eq!(assertions, vec!["accepted", "retained_until", "verified_present"]);
+    assert_eq!(
+        assertions,
+        vec!["accepted", "retained_until", "verified_present"]
+    );
 
     let kinds: Vec<&str> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(kinds, vec!["claim", "reply"]);

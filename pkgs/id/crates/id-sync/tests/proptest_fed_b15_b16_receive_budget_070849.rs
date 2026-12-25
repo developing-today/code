@@ -3,8 +3,8 @@
 //! `federation::slices::b16_fanout_budget`, and `receive_budget`.
 //! Refs #4406, #20785.
 
-use std::collections::{BTreeMap, BTreeSet};
 use id_sync::federation::slices::b20_request_identity::RequestId;
+use std::collections::{BTreeMap, BTreeSet};
 
 use id_sync::federation::slices::b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SkipReason, StopReason, plan,

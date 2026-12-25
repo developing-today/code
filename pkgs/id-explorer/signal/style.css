@@ -425,11 +425,17 @@ html[data-id-theme][data-id-theme] body {
 html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: #77f5d7;
 }
-html[data-id-theme][data-id-theme] body button.primary,
-html[data-id-theme][data-id-theme] body button.primary:hover {
+html[data-id-theme][data-id-theme] body button.primary {
   background: #77f5d7;
   border-color: transparent;
   color: #052435;
+}
+@media (hover: hover) {
+  html[data-id-theme][data-id-theme] body button.primary:hover {
+    background: #77f5d7;
+    border-color: transparent;
+    color: #052435;
+  }
 }
 html[data-id-theme][data-id-theme] body :focus-visible {
   outline: 3px solid #ffce7e;

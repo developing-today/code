@@ -28,6 +28,7 @@ The repo carries these unit files:
 - `pm-host-health` (service and timer) — the host-health collector, on a 5-minute timer.
 - `pm-invariant-sweeper` (service and timer) — the invariant sweep across the Kaneo-synced repos.
 - `pm-kaneo-sync-guard` (service and timer) — the sync guard, hourly.
+- `pm-plan-reconcile` (service and timer) — daily plan reconciliation diff (`OnCalendar=*-*-* 06:15:00`, `RandomizedDelaySec=10min`, `TimeoutStartSec=120`; repo-shipped, tracked in `doc/fleet-schedule-registry.md`).
 - `pm-quota-watchdog` (service and timer)
 - `pm-console-expose` (service and timer)
 - `pm-console-redeploy` (service and timer)

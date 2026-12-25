@@ -10,6 +10,16 @@ Run it again with updated pages finished and available days to adjust your plan.
 
 The web, world and line hosts share the same pure Roc logic. Use `example` to load the sample or `reset` to clear it. A snapshot stores the last valid command in normalized form. Rejected inputs retain that save.
 
+## Challenge Mode
+
+Enter `challenge` to start a five-round goal loop. Each round shows a goal (minimum book length and pages finished, plus maximum days, pages today, and session minutes); meet it with a normal `read <pages> <done> <days> <pace>` plan. A missed goal gives a `Danger:` warning naming the first limit broken and counts as an attempt. Clearing a round scores up to 100 points (less 10 per earlier attempt in that round, minimum 50); the live score is shown above the plan. `hint` shows a known-good plan for the current round for 10 points. `next` advances after a cleared round (it will not skip an unfinished round), shows the final S/A/B/C grade after round 5 (S at 450+, A at 400+, B at 300+ of 500), and restarts the challenge once finished. `challenge` restarts at round 1 at any time, and `reset` clears everything. Challenge progress is not stored in snapshots, which keep the existing `read ...` format.
+
+The view ends with a button row for hosts that render declared controls:
+
+`[Challenge] [Hint] [Next] [Help] [Reset]`
+
+Text input (`read ...` and all workspace commands) works as before alongside the buttons.
+
 ## Workspace Commands
 
 - `preset save <name>` / `preset load <name>` / `preset del <name>` / `presets`
@@ -27,7 +37,7 @@ Declared in `app.toml` (`id = "reading-pace"`, `version = "0.1.0"`, `primary_gen
 - **Build & test:** From `pkgs/id/apps/reading-pace/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 13 inline expect checks in core/App.roc
+roc test core/main.roc  # 16 inline expect checks in core/App.roc
 bash program/build.sh   # outputs program/reading-pace.wasm
 bash web/build.sh       # outputs web/reading-pace-web.wasm
 bash stdio/build.sh     # outputs stdio/reading-pace-stdio

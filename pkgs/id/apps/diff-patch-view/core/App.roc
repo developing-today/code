@@ -1,3 +1,4 @@
+import lib.RocText
 import kit.Commands
 import kit.Panel
 import graph.Graph
@@ -42,10 +43,16 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| Panel.with_actions(panel(model), "Try an example", [
+    { id: "play", action: "play", label: "Play" },
+    { id: "guess", action: "guess", label: "Guess" },
+    { id: "hint", action: "hint", label: "Hint" },
+    { id: "next", action: "next", label: "Next" },
+    { id: "help", action: "help", label: "How to use" },
+])
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| "${Panel.text(panel(model))}\n[Play] [Guess] [Hint] [Next]"
 
 ## One hunk of a unified diff: its header ranges, what it adds and removes,
 ## and its lines as pasted, each with its leading mark.
@@ -62,7 +69,8 @@ Hunk : {
 }
 
 ## `diff` is the pasted text, one entry per line. `mode` is summary, hunk or
-## side, and `focus` the hunk shown, counted from 1.
+## side, and `focus` the hunk shown, counted from 1. The `game_` fields are
+## the arcade challenge: status 0 idle, 1 playing, 2 won, 3 lost.
 Model : {
     diff : List(Str),
     files : List(Str),
@@ -75,11 +83,19 @@ Model : {
     pinned : Bool,
     message : Str,
     ok : Bool,
+    game_level : U64,
+    game_score : U64,
+    game_lives : U64,
+    game_tries : U64,
+    game_status : U64,
+    game_hints : U64,
+    game_streak : U64,
+    game_pick : U64,
 }
 
 title = "Diff & Patch Hunk Viewer"
 app_id = "diff-patch-view"
-help = "Enter paste, then each line of a unified diff, then end. Then stats, hunk <n>, side <n>, next, prev, pin and unpin work. Try example."
+help = "Enter paste, then each line of a unified diff, then end. Then stats, hunk <n>, side <n>, next, prev, pin and unpin work. Try example. Or type play for the 8-round challenge: guess <n> or a bare number, + / - moves the pick (up/down = 10), hint (-15 award), score, next, again, quit."
 
 ## Bounds: lines per diff, bytes per pasted line, lines shown in one view.
 max_lines : U64
@@ -95,7 +111,7 @@ max_snapshot_bytes : U64
 max_snapshot_bytes = 65536
 
 init : U64 -> Model
-init = |_seed| { diff: [], files: [], hunks: [], pasting: Bool.False, pending: [], mode: "summary", focus: 0, rev: 0, pinned: Bool.False, message: help, ok: Bool.True }
+init = |_seed| { diff: [], files: [], hunks: [], pasting: Bool.False, pending: [], mode: "summary", focus: 0, rev: 0, pinned: Bool.False, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1 }
 
 ## One file, two hunks, five lines added and three removed, worked by hand.
 example_diff : List(Str)
@@ -135,7 +151,7 @@ update = |model, _pid, raw| {
             Multiline => { ..model, ok: Bool.False, message: "Enter paste first, then send the diff one line at a time and finish with end." }
             Help => { ..model, ok: Bool.True, message: "A unified diff has --- and +++ file lines, then hunks that start @@ -a,b +c,d @@ and lines marked with a space, + or -. ${help}" }
             Reset => init(0)
-            Example => example(model)
+            Example => if model.game_status == 1 { challenge_paused(model) } else { example(model) }
             Submit(words) => apply(model, words)
         }
     }
@@ -145,7 +161,35 @@ apply : Model, List(Str) -> Model
 apply = |model, words| {
     verb = Commands.arg(words, 0)
     count = List.len(words)
-    if verb == "paste" and count == 1 {
+    if (verb == "play" or verb == "Play" or verb == "start" or verb == "challenge" or verb == "again" or verb == "Again") and count == 1 {
+        challenge_start_cmd(model)
+    } else if verb == "next" and count == 1 and model.game_status != 0 {
+        challenge_next_cmd(model)
+    } else if verb == "Next" and count == 1 and model.game_status != 0 {
+        challenge_next_cmd(model)
+    } else if verb == "guess" or verb == "Guess" or verb == "answer" {
+        challenge_guess_cmd(model, words)
+    } else if (verb == "hint" or verb == "Hint" or verb == "clue") and count == 1 {
+        challenge_hint_cmd(model)
+    } else if verb == "score" and count == 1 {
+        { ..model, ok: Bool.True, message: challenge_score_text(model) }
+    } else if (verb == "quit" or verb == "Quit" or verb == "stop") and count == 1 {
+        challenge_quit(model)
+    } else if (verb == "+" or verb == "more") and count == 1 {
+        challenge_adjust(model, 1, Bool.True)
+    } else if verb == "up" and count == 1 {
+        challenge_adjust(model, 10, Bool.True)
+    } else if (verb == "-" or verb == "less") and count == 1 {
+        challenge_adjust(model, 1, Bool.False)
+    } else if verb == "down" and count == 1 {
+        challenge_adjust(model, 10, Bool.False)
+    } else if (verb == "enter" or verb == "go") and count == 1 {
+        challenge_guess(model, model.game_pick)
+    } else if model.game_status == 1 and count == 1 and number(Str.to_utf8(verb)) != bad {
+        challenge_guess_text(model, verb)
+    } else if model.game_status == 1 {
+        challenge_paused(model)
+    } else if verb == "paste" and count == 1 {
         { ..model, pasting: Bool.True, pending: [], ok: Bool.True, message: "Pasting. Send each line of the diff, then end. cancel keeps the previous diff." }
     } else if verb == "clear" and count == 1 {
         init(0)
@@ -217,12 +261,6 @@ without_cr = |text| {
     if (List.last(bytes) ?? 0) == 13 { Str.from_utf8_lossy(List.drop_last(bytes, 1)) } else { text }
 }
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 escaped_byte_len : U8 -> U64
 escaped_byte_len = |b|
     if b == 34 or b == 92 or b == 10 or b == 13 or b == 9 or b == 8 or b == 12 { 2 }
@@ -271,7 +309,7 @@ paste_line = |model, line| {
         } else if count >= max_lines {
             fail(model, "A diff can have up to ${max_lines.to_str()} lines here. The paste was dropped and the previous diff is kept.")
         } else {
-            next_pending = List.append(model.pending, bytes_to_str(bytes))
+            next_pending = List.append(model.pending, RocText.text_of(bytes))
             if !(lines_fit_snapshot_and_graph(next_pending)) {
                 fail(model, "Line ${(count + 1).to_str()} exceeds the ${max_snapshot_bytes.to_str()}-byte snapshot limit (after JSON escaping). The paste was dropped and the previous diff is kept.")
             } else {
@@ -488,7 +526,16 @@ capped = |rows| {
 }
 
 lines : Model -> List(Str)
-lines = |model| {
+lines = |model| if model.game_status == 1 {
+    challenge_lines(model)
+} else if model.game_status == 2 or model.game_status == 3 {
+    List.concat(challenge_lines(model), tool_lines(model))
+} else {
+    tool_lines(model)
+}
+
+tool_lines : Model -> List(Str)
+tool_lines = |model| {
     if List.is_empty(model.hunks) {
         []
     } else if model.mode == "summary" {
@@ -554,6 +601,344 @@ cell = |no, sign, text| "${pad_left(no.to_str(), 4)} ${sign}${text}"
 row : Str, Str -> Str
 row = |left, right| "${fit(left, cell_width)} | ${clip(right, cell_width)}"
 
+# --- Challenge mode --------------------------------------------------------------
+## Arcade challenge (game-quality pass, mirroring lane TY): eight escalating
+## rounds over built-in sample diffs. Guess the exact whole-number answer:
+## three tries a round, three lives a campaign, hints shave 15 off the
+## award, streaks raise it. Status: 0 idle, 1 playing, 2 won, 3 lost. The
+## viewer pauses while a round is live; quit leaves. Rounds 1-4 show their
+## sample diff in the view and ask for a count in it; rounds 5-8 summarise
+## bigger samples by their hunk headers, so the count is worked out from
+## the header arithmetic (old = context + removed, new = context + added).
+## Every answer is derived by running the sample through this app's own
+## `parse`, never written down separately.
+
+## A hunk body of `ctx` context, `dels` removed and `adds` added lines.
+sample_hunk : Str, U64, U64, U64 -> List(Str)
+sample_hunk = |hdr, ctx, dels, adds|
+    List.concat([hdr], List.concat(List.repeat(" context", ctx), List.concat(List.repeat("-old", dels), List.repeat("+new", adds))))
+
+challenge_sample : U64 -> List(Str)
+challenge_sample = |level| if level == 1 {
+    example_diff
+} else if level == 2 {
+    [
+        "diff --git a/notes.txt b/notes.txt",
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -1,4 +1,3 @@",
+        " title",
+        "-draft",
+        "-sketch",
+        "+final",
+        " end",
+        "@@ -8,3 +7,4 @@",
+        " alpha",
+        "-beta",
+        "+gamma",
+        "+delta",
+        " omega",
+        "diff --git a/todo.txt b/todo.txt",
+        "--- a/todo.txt",
+        "+++ b/todo.txt",
+        "@@ -1,5 +1,3 @@",
+        " keep",
+        "-old1",
+        "-old2",
+        "-old3",
+        "+new",
+        " tail",
+    ]
+} else if level == 3 {
+    [
+        "diff --git a/poem.txt b/poem.txt",
+        "--- a/poem.txt",
+        "+++ b/poem.txt",
+        "@@ -1,6 +1,7 @@",
+        " roses",
+        " violets",
+        "-sugar",
+        "+honey",
+        "+spice",
+        " are",
+        " nice",
+        " today",
+        "@@ -20,6 +21,5 @@",
+        " one",
+        " two",
+        "-three",
+        "-four",
+        "+3",
+        " five",
+        " six",
+    ]
+} else if level == 4 {
+    [
+        "diff --git a/run.sh b/run.sh",
+        "old mode 100644",
+        "new mode 100755",
+        "diff --git a/new.txt b/new.txt",
+        "--- /dev/null",
+        "+++ b/new.txt",
+        "@@ -0,0 +1,2 @@",
+        "+a",
+        "+b",
+        "diff --git a/old.txt b/old.txt",
+        "--- a/old.txt",
+        "+++ /dev/null",
+        "@@ -1,2 +0,0 @@",
+        "-gone",
+        "-away",
+        "diff --git a/main.txt b/main.txt",
+        "--- a/main.txt",
+        "+++ b/main.txt",
+        "@@ -1,3 +1,3 @@",
+        " head",
+        "-mid",
+        "+middle",
+        " tail",
+    ]
+} else if level == 5 {
+    sample_hunk("@@ -20,18 +20,25 @@", 12, 6, 13)
+} else if level == 6 {
+    List.concat(sample_hunk("@@ -1,22 +1,14 @@", 9, 13, 5), sample_hunk("@@ -40,26 +32,29 @@", 11, 15, 18))
+} else if level == 7 {
+    List.concat(
+        List.concat(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt"], sample_hunk("@@ -1,30 +1,33 @@", 18, 12, 15)),
+        List.concat(
+            List.concat(["diff --git a/b.txt b/b.txt", "--- a/b.txt", "+++ b/b.txt"], sample_hunk("@@ -1,25 +1,27 @@", 16, 9, 11)),
+            List.concat(["diff --git a/c.txt b/c.txt", "--- a/c.txt", "+++ b/c.txt"], sample_hunk("@@ -1,20 +1,22 @@", 13, 7, 9))
+        )
+    )
+} else if level == 8 {
+    List.concat(
+        sample_hunk("@@ -1,34 +1,39 @@", 20, 14, 19),
+        List.concat(sample_hunk("@@ -50,29 +55,34 @@", 18, 11, 16), sample_hunk("@@ -90,24 +95,28 @@", 15, 9, 13))
+    )
+} else {
+    []
+}
+
+challenge_prompt : U64 -> Str
+challenge_prompt = |level| if level == 1 {
+    "The greet.txt sample below: how many lines are added (+) in all?"
+} else if level == 2 {
+    "The two-file sample below: how many lines are removed (-) in all?"
+} else if level == 3 {
+    "The poem.txt sample below: how many context lines (leading space) are there in all?"
+} else if level == 4 {
+    "The sample below: how many files changed in all?"
+} else if level == 5 {
+    "A hunk @@ -20,18 +20,25 @@ removes 6 lines. How many lines does it add?"
+} else if level == 6 {
+    "Two hunks, @@ -1,22 +1,14 @@ with 9 context lines and @@ -40,26 +32,29 @@ with 11 context lines: how many lines are removed in all?"
+} else if level == 7 {
+    "Three files have hunks @@ -1,30 +1,33 @@ removing 12 lines, @@ -1,25 +1,27 @@ removing 9 and @@ -1,20 +1,22 @@ removing 7: how many context lines in all?"
+} else if level == 8 {
+    "Three hunks, @@ -1,34 +1,39 @@ with 20 context lines, @@ -50,29 +55,34 @@ with 18 context and @@ -90,24 +95,28 @@ with 15 context: how many lines changed in all (added + removed)?"
+} else {
+    "No round."
+}
+
+total_adds : List(Hunk) -> U64
+total_adds = |hunks| List.fold(hunks, 0, |a, h| a + h.adds)
+
+total_dels : List(Hunk) -> U64
+total_dels = |hunks| List.fold(hunks, 0, |a, h| a + h.dels)
+
+total_context : List(Hunk) -> U64
+total_context = |hunks|
+    List.fold(hunks, 0, |a, h| a + List.fold(h.body, 0, |n, line| if (List.first(Str.to_utf8(line)) ?? 0) == 32 { n + 1 } else { n }))
+
+## The round's answer, counted by this app's own parser over the sample.
+challenge_answer : U64 -> U64
+challenge_answer = |level| match parse(challenge_sample(level)) {
+    Parsed(found) =>
+        if level == 1 or level == 5 {
+            total_adds(found.hunks)
+        } else if level == 2 or level == 6 {
+            total_dels(found.hunks)
+        } else if level == 3 or level == 7 {
+            total_context(found.hunks)
+        } else if level == 4 {
+            List.len(found.files)
+        } else if level == 8 {
+            total_adds(found.hunks) + total_dels(found.hunks)
+        } else {
+            0
+        }
+    Bad(_) => 0
+}
+
+challenge_hint : U64 -> Str
+challenge_hint = |level| if level == 1 {
+    "The +++ line is a file header, not an addition. Count + lines inside the two hunks: 2 in the first."
+} else if level == 2 {
+    "The --- lines are file headers, not removals. The first file removes 3 lines across its two hunks."
+} else if level == 3 {
+    "Context lines start with a space and sit in both versions. The first hunk has 5."
+} else if level == 4 {
+    "A mode-only change still counts as a changed file, and so do a new file and a deleted file."
+} else if level == 5 {
+    "Context = old length - removed; added = new length - context."
+} else if level == 6 {
+    "Removed = old length - context, worked out per hunk and added together."
+} else if level == 7 {
+    "Context = old length - removed, per file. The first file has 18 context lines."
+} else if level == 8 {
+    "Per hunk, removed = old - context and added = new - context. The first hunk changes 33 lines."
+} else {
+    "No hint."
+}
+
+challenge_score_text : Model -> Str
+challenge_score_text = |m| if m.game_status == 1 {
+    "Score: ${m.game_score.to_str()}  Round: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Pick: ${m.game_pick.to_str()}"
+} else if m.game_status == 2 {
+    "YOU WIN! Final score: ${m.game_score.to_str()}. Type next to play again."
+} else if m.game_status == 3 {
+    "GAME OVER. Final score: ${m.game_score.to_str()}. Type next to retry."
+} else {
+    "No game running. Type play to start the 8-round challenge."
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |m| if m.game_status == 0 {
+    ["Challenge: type play for 8 rounds, guess the exact answer, hint helps, next restarts."]
+} else if m.game_status == 1 {
+    danger = if m.game_lives == 1 or m.game_tries == 1 { ["DANGER: last ${if m.game_lives == 1 { "life" } else { "try" }} - a wrong guess costs ${if m.game_tries == 1 { "a life" } else { "a try" }}!"] } else { [] }
+    sample = if m.game_level <= 4 { List.map(challenge_sample(m.game_level), |line| "  ${line}") } else { [] }
+    base = ["GOAL round ${m.game_level.to_str()}/8: ${challenge_prompt(m.game_level)}", challenge_score_text(m), "Guess with guess <n> or a bare number; + / - moves the pick by 1 (up/down = 10), guess commits it."]
+    List.concat(List.concat(base, sample), danger)
+} else {
+    [challenge_score_text(m)]
+}
+
+challenge_paused : Model -> Model
+challenge_paused = |model| { ..model, ok: Bool.False, message: "The diff viewer is paused during round ${model.game_level.to_str()}/8 - guess, hint, or quit first." }
+
+challenge_start : Model -> Model
+challenge_start = |m| { ..m, rev: m.rev + 1, game_level: 1, game_score: 0, game_lives: 3, game_tries: 3, game_status: 1, game_hints: 0, game_streak: 0, game_pick: 1, ok: Bool.True, message: "Round 1/8: ${challenge_prompt(1)} Guess the exact whole number." }
+
+challenge_start_cmd : Model -> Model
+challenge_start_cmd = |model| if model.game_status == 1 {
+    { ..model, ok: Bool.False, message: "Finish round ${model.game_level.to_str()}/8 first: guess, hint, or quit." }
+} else {
+    challenge_start(model)
+}
+
+challenge_next_cmd : Model -> Model
+challenge_next_cmd = |model| if model.game_status == 1 {
+    { ..model, ok: Bool.False, message: "Finish round ${model.game_level.to_str()}/8 first: guess, hint, or quit. Next restarts after a win or loss." }
+} else {
+    challenge_start(model)
+}
+
+challenge_quit : Model -> Model
+challenge_quit = |m| if m.game_status == 0 {
+    { ..m, ok: Bool.False, message: "No game running. Type play to start the 8-round challenge." }
+} else {
+    { ..m, rev: m.rev + 1, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, ok: Bool.True, message: "Left the challenge at round ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play to start again, or use the viewer." }
+}
+
+challenge_hint_cmd : Model -> Model
+challenge_hint_cmd = |m| if m.game_status != 1 {
+    { ..m, ok: Bool.False, message: "No round live. Type play to start the challenge." }
+} else {
+    { ..m, rev: m.rev + 1, game_hints: if m.game_hints < 99 { m.game_hints + 1 } else { 99 }, ok: Bool.True, message: "Hint (-15 award): ${challenge_hint(m.game_level)}" }
+}
+
+challenge_adjust : Model, U64, Bool -> Model
+challenge_adjust = |m, step, up| if m.game_status != 1 {
+    { ..m, ok: Bool.False, message: "No round live. Type play to start the challenge." }
+} else {
+    moved = if up { m.game_pick + step } else if m.game_pick > step { m.game_pick - step } else { 1 }
+    pick = if moved > 1000000 { 1000000 } else { moved }
+    { ..m, rev: m.rev + 1, game_pick: pick, ok: Bool.True, message: "Pick: ${pick.to_str()}. Type guess to commit it, or + / - to move it." }
+}
+
+challenge_guess : Model, U64 -> Model
+challenge_guess = |m, guess| {
+    if m.game_status != 1 {
+        { ..m, ok: Bool.False, message: "No round live. Type play to start the challenge, then guess <n>." }
+    } else if guess == challenge_answer(m.game_level) {
+        award = 60 + 20 * m.game_tries + 10 * m.game_level + 25 * m.game_streak
+        paid = if award > 15 * m.game_hints { award - 15 * m.game_hints } else { 40 }
+        score = m.game_score + paid
+        if m.game_level >= 8 {
+            { ..m, rev: m.rev + 1, game_score: score, game_status: 2, game_streak: m.game_streak + 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. YOU WIN! Final score: ${score.to_str()}. Type next to play again." }
+        } else {
+            next_level = m.game_level + 1
+            { ..m, rev: m.rev + 1, game_level: next_level, game_score: score, game_tries: 3, game_hints: 0, game_streak: m.game_streak + 1, game_pick: 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. Round ${next_level.to_str()}/8: ${challenge_prompt(next_level)}" }
+        }
+    } else {
+        answer = challenge_answer(m.game_level)
+        gap = if guess > answer { guess - answer } else { answer - guess }
+        near = if gap <= 2 or gap * 10 <= answer { "Close! " } else { "" }
+        direction = if guess < answer { "too low" } else { "too high" }
+        if m.game_tries > 1 {
+            tries = m.game_tries - 1
+            { ..m, rev: m.rev + 1, game_tries: tries, game_pick: if guess > 1000000 { 1000000 } else { guess }, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction}. ${tries.to_str()} tries left this round." }
+        } else if m.game_lives > 1 {
+            lives = m.game_lives - 1
+            { ..m, rev: m.rev + 1, game_lives: lives, game_tries: 3, game_hints: 0, game_streak: 0, game_pick: 1, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction} - round failed, the answer was ${answer.to_str()}. ${lives.to_str()} lives left; same round again: ${challenge_prompt(m.game_level)}" }
+        } else {
+            { ..m, rev: m.rev + 1, game_lives: 0, game_tries: 0, game_status: 3, game_streak: 0, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction} - the answer was ${answer.to_str()}. GAME OVER. Final score: ${m.game_score.to_str()}. Type next to retry." }
+        }
+    }
+}
+
+## A typed guess must be a whole number from 1; a bad one costs no try.
+challenge_guess_text : Model, Str -> Model
+challenge_guess_text = |model, text| {
+    n = number(Str.to_utf8(text))
+    if n == bad or n == 0 {
+        { ..model, ok: Bool.False, message: "Guess a whole number from 1, like guess 5. That costs no try." }
+    } else {
+        challenge_guess(model, n)
+    }
+}
+
+challenge_guess_cmd : Model, List(Str) -> Model
+challenge_guess_cmd = |model, words| if List.len(words) == 1 {
+    challenge_guess(model, model.game_pick)
+} else if List.len(words) == 2 {
+    challenge_guess_text(model, Commands.arg(words, 1))
+} else {
+    { ..model, ok: Bool.False, message: "Try guess <n> with a whole number, like guess 5. That costs no try." }
+}
+
+challenge_suffix : Model -> Str
+challenge_suffix = |m| if m.game_status == 0 {
+    ""
+} else {
+    "; game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_status.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_pick.to_str()}"
+}
+
+## Apply a validated "; game ..." snapshot suffix to a restored model.
+## Anything out of range leaves the model idle, as legacy snapshots do.
+## The message is not stored, so a restored campaign shows its score line.
+challenge_apply_suffix : Model, List(Str) -> Model
+challenge_apply_suffix = |m, words| {
+    level = number(Str.to_utf8(Commands.arg(words, 0)))
+    score = number(Str.to_utf8(Commands.arg(words, 1)))
+    lives = number(Str.to_utf8(Commands.arg(words, 2)))
+    tries = number(Str.to_utf8(Commands.arg(words, 3)))
+    status = number(Str.to_utf8(Commands.arg(words, 4)))
+    hints = number(Str.to_utf8(Commands.arg(words, 5)))
+    streak = number(Str.to_utf8(Commands.arg(words, 6)))
+    pick = number(Str.to_utf8(Commands.arg(words, 7)))
+    if List.len(words) == 8 and level >= 1 and level <= 8 and score <= 100000 and lives <= 3 and tries <= 3 and status >= 1 and status <= 3 and hints <= 99 and streak <= 8 and pick >= 1 and pick <= 1000000 and (status != 1 or (lives >= 1 and tries >= 1)) and (status != 2 or level == 8) and (status != 3 or lives == 0) {
+        applied = { ..m, game_level: level, game_score: score, game_lives: lives, game_tries: tries, game_status: status, game_hints: hints, game_streak: streak, game_pick: pick, ok: Bool.True }
+        { ..applied, message: challenge_score_text(applied) }
+    } else {
+        m
+    }
+}
+
+challenge_play : Model, List(Str) -> Model
+challenge_play = |model, cmds| List.fold(cmds, model, |acc, line| update(acc, 1, line))
+
 # --- Snapshots -----------------------------------------------------------------
 
 ## `dpv1 <mode> <focus> <lines>`: the lines joined by \n, with \ written \\.
@@ -585,12 +970,23 @@ workspace_snapshot_json = |model| jobj([
     "\"diff\":${jarr(List.map(model.diff, jq))}",
 ])
 
+## Challenge state rides as a "; game ..." suffix line, only while a
+## campaign exists (playing, won or lost), so an idle snapshot is
+## byte-for-byte the workspace JSON and legacy snapshots restore idle. If
+## the suffix would push a cliff-edge diff past the snapshot bound, the
+## diff alone is kept and the campaign is dropped rather than the diff.
 snapshot : Model -> Str
 snapshot = |m| {
-    if List.is_empty(m.hunks) and !m.pinned and m.rev == 0 {
+    base = if List.is_empty(m.hunks) and !m.pinned and m.rev == 0 {
         ""
     } else {
         workspace_snapshot_json(m)
+    }
+    if m.game_status == 0 {
+        base
+    } else {
+        combined = "${base}\n${challenge_suffix(m)}"
+        if Str.count_utf8_bytes(combined) <= max_snapshot_bytes { combined } else { base }
     }
 }
 
@@ -660,7 +1056,7 @@ decode_diff_lines = |arr|
                 Ok(s) => {
                     bs = Str.to_utf8(s)
                     if List.len(bs) <= max_line_bytes and !List.any(bs, |b| b < 32 and b != 9) {
-                        Ok(List.append(out, bytes_to_str(bs)))
+                        Ok(List.append(out, RocText.text_of(bs)))
                     } else {
                         Err(Bad)
                     }
@@ -731,6 +1127,25 @@ restore : Str -> Model
 restore = |raw| {
     if raw == "" or Str.count_utf8_bytes(raw) > max_snapshot_bytes {
         init(0)
+    } else {
+        parts = Str.split_on(raw, "\n; game ")
+        if List.len(parts) == 2 {
+            base = restore_base(Commands.arg(parts, 0))
+            if base == init(0) {
+                base
+            } else {
+                challenge_apply_suffix(base, Str.split_on(Commands.arg(parts, 1), " "))
+            }
+        } else {
+            restore_base(raw)
+        }
+    }
+}
+
+restore_base : Str -> Model
+restore_base = |raw| {
+    if raw == "" or Str.count_utf8_bytes(raw) > max_snapshot_bytes {
+        init(0)
     } else if Str.starts_with(raw, "{") {
         match RocJson.decode_bounded(raw, max_snapshot_bytes) {
             Ok(root) => restore_workspace_json(root)
@@ -786,6 +1201,7 @@ records = |model| {
         "\"app_id\":${jq(app_id)}",
         "\"message\":${jq(model.message)}",
         "\"ok\":${jbool(model.ok)}",
+        "\"game\":${jq(challenge_suffix(model))}",
         "\"lines\":${jarr(List.map(lines(model), jq))}",
         "\"workspace_schema\":\"id.workspace/v1\"",
         "\"persistence_hint\":${jq(hint)}",
@@ -1100,6 +1516,150 @@ expect {
     nul_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([0], Str.to_utf8("b"))))
     esc_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([27], Str.to_utf8("b"))))
     restore(nul_dpv1) == init(0) and restore(esc_dpv1) == init(0)
+}
+
+# Challenge: answers are counted by the app's own parser over the samples.
+expect [challenge_answer(1), challenge_answer(2), challenge_answer(3), challenge_answer(4), challenge_answer(5), challenge_answer(6), challenge_answer(7), challenge_answer(8)] == [5, 6, 9, 4, 13, 28, 47, 82]
+
+# Challenge: GOAL view, live HUD, sample diff shown, declared buttons.
+expect {
+    c1 = update(init(0), 1, "play")
+    c1.game_status == 1
+    and c1.game_level == 1
+    and c1.game_lives == 3
+    and c1.game_tries == 3
+    and Str.contains(view(c1), "GOAL round 1/8")
+    and Str.contains(view(c1), "Score: 0")
+    and Str.contains(view(c1), "Lives: 3")
+    and Str.contains(view(c1), "Tries: 3")
+    and Str.contains(view(c1), "greet.txt")
+    and Str.contains(view(c1), "Play")
+    and Str.contains(view(c1), "Guess")
+    and Str.contains(view(c1), "Hint")
+    and Str.contains(view(c1), "Next")
+    and Str.contains(stdio_view(c1), "[Play] [Guess] [Hint] [Next]")
+    and Str.contains(stdio_view(c1), "GOAL round 1/8")
+    and Str.contains(records(c1), "; game 1 0 3 3 1 0 0 1")
+}
+
+# Challenge: a full winning campaign (streak bonus included), then next
+# restarts. Perfect awards: 130+165+200+235+270+305+340+375 = 2020.
+expect {
+    won = challenge_play(init(0), ["play", "guess 5", "guess 6", "guess 9", "guess 4", "guess 13", "guess 28", "guess 47", "guess 82"])
+    again = update(won, 1, "next")
+    won.game_status == 2
+    and won.game_score == 2020
+    and won.game_streak == 8
+    and won.game_lives == 3
+    and Str.contains(view(won), "YOU WIN!")
+    and Str.contains(challenge_score_text(won), "YOU WIN")
+    and again.game_status == 1
+    and again.game_level == 1
+    and again.game_score == 0
+    and restore(snapshot(won)).game_status == 2
+    and restore(snapshot(won)).game_score == 2020
+    and snapshot(restore(snapshot(won))) == snapshot(won)
+}
+
+# Challenge: three wrong guesses fail the round for a life and retry it;
+# nine lose the campaign, and again restarts after the loss.
+expect {
+    failed = challenge_play(init(0), ["play", "guess 999999", "guess 999999", "guess 999999"])
+    lost = challenge_play(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    retry = update(lost, 1, "again")
+    failed.game_lives == 2
+    and failed.game_tries == 3
+    and failed.game_level == 1
+    and failed.game_streak == 0
+    and Str.contains(failed.message, "the answer was 5")
+    and lost.game_status == 3
+    and lost.game_lives == 0
+    and lost.game_tries == 0
+    and Str.contains(view(lost), "GAME OVER")
+    and retry.game_status == 1
+    and retry.game_level == 1
+    and retry.game_lives == 3
+}
+
+# Challenge: hint shaves 15 off the award, quit leaves and the viewer works
+# again, challenge state round-trips through snapshots alongside a loaded
+# diff (snapshot-string equality; the message is not stored), and legacy
+# snapshots (workspace JSON and dpv1, no suffix) restore idle.
+expect {
+    hinted = challenge_play(init(0), ["play", "hint", "guess 5"])
+    mid = challenge_play(example(init(0)), ["play", "guess 5", "hint"])
+    restored = restore(snapshot(mid))
+    quit_then_view = challenge_play(example(init(0)), ["play", "quit", "hunk 1"])
+    hinted.game_hints == 0
+    and hinted.game_score == 115
+    and Str.contains(challenge_play(init(0), ["play", "hint"]).message, "Hint (-15 award):")
+    and mid.game_hints == 1
+    and mid.game_score == 130
+    and Str.contains(snapshot(mid), "; game 2 130 3 3 1 1 1 1")
+    and snapshot(restored) == snapshot(mid)
+    and restored.game_status == 1
+    and restored.game_level == 2
+    and restored.game_score == 130
+    and restored.game_hints == 1
+    and restored.diff == example_diff
+    and restored.hunks == example(init(0)).hunks
+    and quit_then_view.game_status == 0
+    and quit_then_view.focus == 1
+    and restore(snapshot(example(init(0)))).game_status == 0
+    and restore("dpv1 side 1 @@ -1 +1 @@\\n-a\\n+b").game_status == 0
+    and restore("dpv1 side 1 @@ -1 +1 @@\\n-a\\n+b").mode == "side"
+    and restore("").game_status == 0
+    and !update(init(0), 1, "quit").ok
+    and !update(init(0), 1, "hint").ok
+    and !update(init(0), 1, "guess 5").ok
+}
+
+# Challenge: +/- pick with up/down, guess commits the pick, bare numbers
+# answer, too-low/too-high plus close feedback, DANGER on the last try,
+# and the viewer (paste, stats, hunk, example, next) paused mid-round with
+# the loaded diff and focus untouched.
+expect {
+    s0 = challenge_play(example(init(0)), ["hunk 2", "play"])
+    p1 = update(s0, 1, "+")
+    p2 = update(p1, 1, "up")
+    p3 = update(p2, 1, "-")
+    p4 = update(p3, 1, "down")
+    w1 = update(p4, 1, "guess")
+    w2 = update(w1, 1, "4")
+    high = update(s0, 1, "guess 9")
+    a1 = update(w2, 1, "5")
+    paused_stats = update(s0, 1, "stats")
+    paused_paste = update(s0, 1, "paste")
+    paused_example = update(s0, 1, "example")
+    next_mid = update(s0, 1, "next")
+    p1.game_pick == 2
+    and p2.game_pick == 12
+    and p3.game_pick == 11
+    and p4.game_pick == 1
+    and w1.game_tries == 2
+    and Str.contains(w1.message, "too low")
+    and w2.game_tries == 1
+    and Str.contains(w2.message, "Close!")
+    and Str.contains(w2.message, "too low")
+    and Str.contains(view(w2), "DANGER: last try")
+    and Str.contains(high.message, "too high")
+    and a1.game_level == 2
+    and a1.game_streak == 1
+    and a1.game_score == 90
+    and !paused_stats.ok
+    and !paused_paste.ok
+    and !paused_paste.pasting
+    and !paused_example.ok
+    and Str.contains(paused_stats.message, "paused during round 1/8")
+    and paused_stats.diff == example_diff
+    and paused_stats.focus == 2
+    and !next_mid.ok
+    and next_mid.focus == 2
+    and next_mid.game_level == 1
+    and next_mid.game_status == 1
+    and Str.contains(update(s0, 1, "score").message, "Score: 0")
+    and !update(s0, 1, "guess xyz").ok
+    and update(s0, 1, "guess xyz").game_tries == 3
 }
 
 jq : Str -> Str

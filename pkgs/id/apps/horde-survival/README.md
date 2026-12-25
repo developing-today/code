@@ -21,7 +21,7 @@ Using all `max_path = 3000` recorded inputs (beats included) ends an in-progress
 
 ## Records, Wants, and Snapshots
 
-- **`wants`**: Conditional 250 ms beat subscription via `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and List.len(m.offer) == 0, 250)` (`time.tick:250` only while active and not paused on an upgrade offer).
+- **`wants`**: Conditional 250 ms beat subscription via `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and List.len(m.offer) == 0 and !(paused(m)), 250)` (`time.tick:250` only while active, unpaused, and not on an upgrade offer).
 - **`records`**: Emits JSON with `seat` (`1`), `humans` (`1`), `cpu` (`false`), `score`/`p1` (`kills * 10 + beat`), `beat`, `hp`, `max_hp`, `level`, `xp`, `kills`, `wand`, `whip`, `garlic`, `magnet`, `offer`, `phase`, `board`, and `app_result` (`app_id: "horde-survival"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome` in `"in_progress" | "won" | "lost"`, `summary`).
 - **`snapshot` / `restore`**: Encodes `HS1<seed+10:2><path>` (`5..=3005` bytes, `seed` `0..=89` stored as `10..=99`, `.` per beat). `restore` replays the input tape and requires exact canonical equality with `snapshot`, falling back to `init(0)` on any invalid save.
 
@@ -29,13 +29,13 @@ Using all `max_path = 3000` recorded inputs (beats included) ends an in-progress
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `horde-survival` (`version = "0.1.0"`, web adapter route `/horde-survival`, `wasm_bundle = "web/horde-survival-web.wasm"`).
+- **App ID / Route**: `horde-survival` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/horde-survival`, `wasm_bundle = "web/horde-survival-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
 - **Purity & Permissions**: `purity = "impure"`, `permissions = ["time.tick"]`.
 
 Build and verification commands (from `pkgs/id/`):
 
-- `roc test apps/horde-survival/game/main.roc` — runs the 18 inline `expect` tests in `game/Game.roc`.
+- `roc test apps/horde-survival/game/main.roc` — runs the 21 inline `expect` tests in `game/Game.roc`.
 - `apps/horde-survival/program/build.sh` — builds the `roc-world` target.
 - `apps/horde-survival/web/build.sh` — builds `web/horde-survival-web.wasm`.
 - `apps/horde-survival/stdio/build.sh` — builds the `roc-stdio` binary.

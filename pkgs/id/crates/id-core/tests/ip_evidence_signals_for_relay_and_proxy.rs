@@ -33,7 +33,10 @@ fn relay_observation_yields_no_signals_even_with_trusted_proxy() {
         via_relay: true,
         observed_at: 500,
     };
-    assert_eq!(signals_for(&obs, &trust, &lookup), [] as [id_core::ip_evidence::IpVerdict; 0]);
+    assert_eq!(
+        signals_for(&obs, &trust, &lookup),
+        [] as [id_core::ip_evidence::IpVerdict; 0]
+    );
 }
 
 #[test]

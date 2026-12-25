@@ -3,6 +3,8 @@
 import argparse
 import json
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -82,6 +84,51 @@ def validate_catalog_metadata(
                 validate_store_asset_path(app_id, field, val, resolved_store_dir)
 
 
+def run_support(id_root: Path) -> dict:
+    """Derive replay, purity and command facts from app sources with the shared matrix.
+
+    Oracle: `roc-kit.py matrix`, the same source test/store-discovery.test.mjs
+    compares against, so a new challenge seed or command cannot leave a stale copy behind.
+    """
+    out = subprocess.run(
+        [sys.executable, "-I", str(id_root / "scripts/roc-kit.py"), "matrix", "--json"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    matrix = json.loads(out)
+    if matrix["errors"]:
+        raise ValueError(f"roc-kit matrix errors: {matrix['errors']}")
+    apps = sorted(matrix["apps"], key=lambda row: row["id"])
+
+    def having(field: str) -> list[str]:
+        return [a["id"] for a in apps if a["run_replay_support"][field]]
+
+    kinds: dict[str, list[str]] = {}
+    for a in apps:
+        support = a["run_replay_support"]
+        if support["has_app_result"]:
+            kinds.setdefault(support["result_kind"], []).append(a["id"])
+    if None in kinds:
+        raise ValueError(f"app_result without a result_kind: {kinds[None]}")
+    return {
+        "hasSeed": having("has_seed"),
+        "hasSettings": having("has_settings"),
+        "hasPauseNextTick": having("has_pause_next_tick"),
+        "impure": [a["id"] for a in apps if a["hosts"]["world"]["purity"] == "impure"],
+        "unsetPurity": [a["id"] for a in apps if a["hosts"]["world"]["purity"] is None],
+        "resultKind": dict(sorted(kinds.items())),
+        "lineModeOff": [
+            a["id"] for a in apps if a["hosts"]["stdio"]["line_mode"] is False
+        ],
+        "cliCommands": {
+            a["id"]: a["hosts"]["stdio"]["cli_commands"]
+            for a in apps
+            if a["hosts"]["stdio"]["cli_commands"]
+        },
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     root = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(allow_abbrev=False)
@@ -152,12 +199,22 @@ def main(argv: list[str] | None = None) -> int:
                     row[field] = meta[field]
     if not rows:
         raise ValueError("No packaged apps found")
+    support = run_support(root.parent / "id")
+    support_out = root / "src/run-support.json"
     out = root / "src/packaged.json"
     result = json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
     if args.write:
         out.write_text(result)
+        support_out.write_text(json.dumps(support, indent=2) + "\n")
     elif json.loads(out.read_text(encoding="utf-8")) != rows:
         raise SystemExit("Regenerate packaged.json with python3 catalog.py --write")
+    elif json.loads(support_out.read_text(encoding="utf-8")) != support:
+        # Every build and release runs --write first, so this copy never ships stale.
+        print(
+            "note: run-support.json is behind the app sources; refresh it with "
+            "python3 catalog.py --write",
+            file=sys.stderr,
+        )
     print(
         f"Found {len(rows)} ID apps ({sum(not r['service'] for r in rows)} Roc modules)"
     )

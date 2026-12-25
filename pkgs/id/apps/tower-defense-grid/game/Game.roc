@@ -26,6 +26,7 @@ Model : {
     cursor : U64, gold : U64, lives : U64, wave : U64, launched : U64,
     spawned : U64, foes : List(Foe), beat : U64, kills : U64, running : Bool,
     dist : List(U64), phase : Str, notice : Str, path : Str,
+    paused : Bool, show_help : Bool,
 }
 
 Game := {}.{
@@ -164,6 +165,7 @@ start = |seed, difficulty| {
         wave: 0, launched: 0, spawned: 0, foes: [], beat: 0, kills: 0, running: Bool.False,
         dist: field(rocks), phase: "in_progress",
         notice: "Build towers (X) beside the route (:), then F sends wave 1.", path: "",
+        paused: Bool.False, show_help: Bool.False,
     }
 }
 
@@ -355,22 +357,27 @@ capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { start(m.seed, m.difficulty) }
+    if key == "reset" or key == "RESET" { start(m.seed, m.difficulty) }
+    else if key == "help" or key == "Help" or key == "HELP" or key == "?" { { ..m, show_help: !m.show_help } }
     else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
+    else if key == "p" or key == "P" { { ..m, paused: !m.paused } }
+    else if key == "pause" or key == "Pause" or key == "PAUSE" { { ..m, paused: Bool.True } }
+    else if key == "resume" or key == "Resume" or key == "RESUME" { { ..m, paused: Bool.False } }
+    else if m.paused { m }
     else if RocCap.is_beat(key) { if m.running { capped(tick(m)) } else { m } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "up" { capped(steer(m, "w")) }
-    else if key == "a" or key == "left" { capped(steer(m, "a")) }
-    else if key == "s" or key == "down" { capped(steer(m, "s")) }
-    else if key == "d" or key == "right" { capped(steer(m, "d")) }
-    else if key == "x" or key == "build" { capped(build({ ..m, path: "${m.path}x" })) }
-    else if key == "z" or key == "sell" { capped(sell({ ..m, path: "${m.path}z" })) }
-    else if key == "f" or key == "wave" { capped(launch(m)) }
+    else if key == "w" or key == "up" { capped(steer({ ..m, show_help: Bool.False }, "w")) }
+    else if key == "a" or key == "left" { capped(steer({ ..m, show_help: Bool.False }, "a")) }
+    else if key == "s" or key == "down" { capped(steer({ ..m, show_help: Bool.False }, "s")) }
+    else if key == "d" or key == "right" { capped(steer({ ..m, show_help: Bool.False }, "d")) }
+    else if key == "x" or key == "build" { capped(build({ ..m, show_help: Bool.False, path: "${m.path}x" })) }
+    else if key == "z" or key == "sell" { capped(sell({ ..m, show_help: Bool.False, path: "${m.path}z" })) }
+    else if key == "f" or key == "wave" { capped(launch({ ..m, show_help: Bool.False })) }
     else { m }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 500)
+wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 500)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -408,11 +415,14 @@ under_cursor = |m| {
 
 view : Model -> Str
 view = |m| {
-    head = "TOWER DEFENSE  ${level_name(m)}  ${points(m).to_str()} pts\nWave ${m.wave.to_str()} of 6  Gold ${m.gold.to_str()}  Lives ${m.lives.to_str()}  Walkers ${List.len(m.foes).to_str()}"
-    hint = if m.phase != "in_progress" { "[Next] new field  [Reset] retry" }
-        else if m.path == "" { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F  V level before play" }
-        else { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F" }
-    "${head}\n${board(m)}\nCursor on ${under_cursor(m)}.\n${m.notice}\n${hint}"
+    paused_note = if m.paused { "  PAUSED" } else { "" }
+    head = "TOWER DEFENSE  ${level_name(m)}  ${points(m).to_str()} pts${paused_note}\nWave ${m.wave.to_str()} of 6  Gold ${m.gold.to_str()}  Lives ${m.lives.to_str()}  Walkers ${List.len(m.foes).to_str()}"
+    status = if m.paused { "PAUSED  [Resume] P/resume  [Reset] reset  [Help] ?" } else { m.notice }
+    help_line = if m.show_help { "\nHelp: WASD/arrows move cursor, X build/upgrade, Z sell, F send wave, V level before play, P pause, ? help, reset restarts." } else { "" }
+    hint = if m.phase != "in_progress" { "[Next] new field  [Reset] retry  [Help] ?" }
+        else if m.path == "" { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F  V level before play  P pause  ? help" }
+        else { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F  P pause  ? help" }
+    "${head}\n${board(m)}\nCursor on ${under_cursor(m)}.\n${status}${help_line}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -436,11 +446,20 @@ tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, k
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the rocks, towers, walkers and score.
+# TD2 preserves paused state without altering path.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("TD1", m.seed, m.difficulty, m.path)
+snapshot = |m| Tape.write(if m.paused { "TD2" } else { "TD1" }, m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "TD1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+restore = |text|
+    if Str.starts_with(text, "TD2") {
+        match Tape.replay(text, "TD2", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, |m| Tape.write("TD2", m.seed, m.difficulty, m.path)) {
+            Ok(m) => if m.phase == "in_progress" { { ..m, paused: Bool.True } } else { init(0) }
+            Err(_) => init(0)
+        }
+    } else {
+        Tape.replay(text, "TD1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+    }
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -498,3 +517,39 @@ expect {
 expect play(init(0), "xxz").gold == 20 and play(init(0), "z").notice == "No tower here to sell."
 expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "build") == update(init(0), 1, "x")
 expect update(play(init(0), route_zero), 1, "next") == start(1, 2) and update(init(0), 1, "next") == init(0)
+
+# Oracle: pause freezes ticks/cursor/build/sell/wave and drops time.tick without
+# altering path, round-trips via TD2 snapshot, rejects forged won TD2, and help toggles.
+expect {
+    running = play(init(0), "f.")
+    paused = update(running, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    helped = update(paused, 1, "help")
+    closed = update(helped, 1, "?")
+    out = play(init(0), route_zero)
+    forged_won = Tape.write("TD2", out.seed, out.difficulty, out.path)
+    paused.paused
+        and paused.path == running.path
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 1, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "x") == paused
+        and update(paused, 1, "a") == paused
+        and !Str.contains(wants(paused), "time.tick")
+        and Str.contains(wants(running), "time.tick:500")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and helped.paused and helped.show_help
+        and Str.contains(view(helped), "Help:")
+        and Str.contains(view(helped), "PAUSED")
+        and closed == paused
+        and restore(snapshot(paused)) == paused
+        and restore(forged_won) == init(0)
+        and restore("TD2102q") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(out, 1, "pause") == out
+}

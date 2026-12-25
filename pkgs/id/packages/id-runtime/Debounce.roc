@@ -253,6 +253,37 @@ Debounce := {}.{
         State.Idle => Bool.False
         State.Armed(started, _) => now >= started and now - started >= threshold
     }
+
+    ## Remaining monotonic ticks until due, or `0` when idle or already due.
+    remaining_or_zero : State, U64 -> U64
+    remaining_or_zero = |state, now| match remaining(state, now) {
+        Idle => 0
+        In(ticks) => ticks
+    }
+
+    ## True when armed and `now` is strictly past the debounce deadline.
+    is_overdue : State, U64 -> Bool
+    is_overdue = |state, now| match overdue_by(state, now) {
+        Idle => Bool.False
+        Overdue(ticks) => ticks > 0
+    }
+
+    ## Restart an armed debounce at `now` while preserving its configured delay; Idle stays Idle.
+    reset_clock : State, U64 -> State
+    reset_clock = |state, now| match state {
+        State.Idle => State.Idle
+        State.Armed(_, delay) => State.Armed(now, delay)
+    }
+
+    ## Advance an armed debounce's start timestamp by `delta`, saturating at U64 max; Idle stays Idle.
+    shift_start : State, U64 -> State
+    shift_start = |state, delta| match state {
+        State.Idle => State.Idle
+        State.Armed(started, delay) => {
+            next_started = if started > 18446744073709551615 - delta { 18446744073709551615 } else { started + delta }
+            State.Armed(next_started, delay)
+        }
+    }
 }
 
 expect !Debounce.is_armed(Debounce.idle) and !Debounce.is_due(Debounce.idle, 100)
@@ -385,92 +416,6 @@ expect {
     updated = Debounce.reschedule_if_armed(Debounce.arm(50, 25), 40)
     Debounce.deadline(updated) == Ok(90)
         and Debounce.is_idle(Debounce.reschedule_if_armed(Debounce.idle, 40))
-    ## Disarm any pending trailing-edge action.
-    cancel : State -> State
-    cancel = |_state| State.Idle
-
-    ## True when a trailing-edge timer is currently armed.
-    ## Convenience initial state with no pending trailing-edge action.
-    idle : State
-    idle = State.Idle
-
-    ## Disarm any pending action without firing.
-    cancel : State -> State
-    cancel = |_| State.Idle
-
-    ## True when a trailing-edge action is currently armed.
-    is_armed : State -> Bool
-    is_armed = |state| match state {
-        State.Idle => Bool.False
-        State.Armed(_, _) => Bool.True
-    }
-
-    ## True when an armed timer has reached or passed its deadline at `now`.
-    is_due : State, U64 -> Bool
-    is_due = |state, now| match state {
-        State.Idle => Bool.False
-        State.Armed(started, delay) => now >= started and now - started >= delay
-    }
-
-    ## Absolute firing timestamp for an armed timer, saturating at U64 max.
-    ## True when polling at `now` would fire the armed action.
-    is_due : State, U64 -> Bool
-    is_due = |state, now| poll(state, now).fire
-
-    ## Target monotonic timestamp for an armed timer, saturating at U64 max.
-    deadline : State -> [Idle, At(U64)]
-    deadline = |state| match state {
-        State.Idle => Idle
-        State.Armed(started, delay) => {
-            if delay > 18446744073709551615 - started {
-                At(18446744073709551615)
-            } else {
-                At(started + delay)
-            }
-            if delay > 18446744073709551615 - started { At(18446744073709551615) }
-            else { At(started + delay) }
-        }
-    }
-}
-
-expect {
-    armed = Debounce.arm(10, 25)
-    cancelled = Debounce.cancel(armed)
-    Debounce.is_armed(armed)
-        and !Debounce.is_armed(cancelled)
-        and !Debounce.is_due(armed, 34)
-        and Debounce.is_due(armed, 35)
-        and !Debounce.is_due(cancelled, 100)
-}
-
-expect match (Debounce.deadline(Debounce.arm(10, 25)), Debounce.deadline(Debounce.arm(18446744073709551610, 20)), Debounce.deadline(Debounce.State.Idle)) {
-    (At(35), At(18446744073709551615), Idle) => Bool.True
-    _ => Bool.False
-    !Debounce.is_armed(Debounce.idle) and !Debounce.is_due(Debounce.idle, 100)
-}
-
-expect {
-    armed = Debounce.arm(50, 20)
-    due_at_70 = Debounce.is_due(armed, 70)
-    not_due_early = !Debounce.is_due(armed, 69) and !Debounce.is_due(armed, 40)
-    cancelled = Debounce.cancel(armed)
-    Debounce.is_armed(armed) and due_at_70 and not_due_early and !Debounce.is_armed(cancelled)
-}
-
-expect {
-    at_70 = match Debounce.deadline(Debounce.arm(50, 20)) {
-        At(70) => Bool.True
-        _ => Bool.False
-    }
-    sat = match Debounce.deadline(Debounce.arm(18446744073709551610, 100)) {
-        At(18446744073709551615) => Bool.True
-        _ => Bool.False
-    }
-    idle_d = match Debounce.deadline(Debounce.idle) {
-        Idle => Bool.True
-        _ => Bool.False
-    }
-    at_70 and sat and idle_d
 }
 
 expect {
@@ -493,3 +438,26 @@ expect !Debounce.has_elapsed(Debounce.idle, 100, 0)
 expect !Debounce.has_elapsed(Debounce.arm(50, 25), 40, 0)
 expect Debounce.has_elapsed(Debounce.arm(50, 25), 65, 15)
 expect !Debounce.has_elapsed(Debounce.arm(50, 25), 64, 15)
+
+expect Debounce.remaining_or_zero(Debounce.idle, 100) == 0
+expect Debounce.remaining_or_zero(Debounce.arm(50, 25), 60) == 15
+expect Debounce.remaining_or_zero(Debounce.arm(50, 25), 75) == 0
+expect Debounce.remaining_or_zero(Debounce.arm(50, 25), 90) == 0
+expect !Debounce.is_overdue(Debounce.idle, 100)
+expect !Debounce.is_overdue(Debounce.arm(50, 25), 75)
+expect Debounce.is_overdue(Debounce.arm(50, 25), 76)
+expect {
+    restarted = Debounce.reset_clock(Debounce.arm(50, 25), 80)
+    Debounce.started_at(restarted) == Ok(80)
+        and Debounce.delay_of(restarted) == Ok(25)
+        and Debounce.deadline(restarted) == Ok(105)
+        and Debounce.is_idle(Debounce.reset_clock(Debounce.idle, 80))
+}
+expect {
+    shifted = Debounce.shift_start(Debounce.arm(50, 25), 15)
+    saturated = Debounce.shift_start(Debounce.arm(18446744073709551610, 5), 20)
+    Debounce.started_at(shifted) == Ok(65)
+        and Debounce.delay_of(shifted) == Ok(25)
+        and Debounce.started_at(saturated) == Ok(18446744073709551615)
+        and Debounce.is_idle(Debounce.shift_start(Debounce.idle, 15))
+}

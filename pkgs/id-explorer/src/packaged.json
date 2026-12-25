@@ -480,7 +480,7 @@
     "id": "atc-sequencing",
     "title": "Tower Control",
     "version": "0.1.0",
-    "description": "Sequence safe landings in a deterministic fuel-and-separation puzzle.",
+    "description": "Sequence safe landings through three shifts, then climb the endless tower on a faster clock.",
     "service": false,
     "permissions": [
       "time.tick"
@@ -1101,18 +1101,20 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -1416,18 +1418,20 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -1798,6 +1802,53 @@
     "qualityTier": "utility",
     "qualityScore": 69,
     "cabinetIcon": "/try/store/cabinet-icons/btu-sizing.svg"
+  },
+  {
+    "id": "bubble-keep",
+    "title": "Bubble Keep",
+    "version": "0.1.0",
+    "description": "Five-stage Bubble Bobble-inspired arcade platformer: trap Hoppers, Spitters, and Divers in drifting bubbles, bounce across floating bubbles, trigger chain-pop combos for fruit and Candy power-ups, outrun the Hurry ghost, and topple King Slime in Slime Citadel.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "platformer"
+    ],
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "platformer",
+      "real-time",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/bubble-keep.svg"
   },
   {
     "id": "bulls-and-cows",
@@ -2724,18 +2775,18 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -4822,18 +4873,18 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -5369,7 +5420,7 @@
     "id": "drift-salvage",
     "title": "Drift Salvage",
     "version": "0.1.0",
-    "description": "Pilot a salvage tug through moving rocks. Manage momentum while collecting lost cargo.",
+    "description": "Pilot a salvage tug through moving rocks, dock full holds, and climb sectors with less fuel and time.",
     "service": false,
     "permissions": [
       "time.tick"
@@ -5737,6 +5788,56 @@
     "qualityTier": "featured",
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/ember-engine-idle.svg"
+  },
+  {
+    "id": "ember-quest",
+    "title": "Ember Quest",
+    "version": "0.1.0",
+    "description": "Top-down action-adventure across the Ember Overworld and Keep Dungeon: slash slimes, block pebbles with your shield, throw the boomerang, blast cracked secret walls with bombs, solve switch and key puzzles, and defeat the Ember Warden to claim the Crown of Embers.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "adventure",
+    "genres": [
+      "adventure",
+      "action",
+      "rpg"
+    ],
+    "tags": [
+      "action",
+      "adventure",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "rpg",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "procedural-generation",
+      "resource-management",
+      "permadeath"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/ember-quest.svg"
   },
   {
     "id": "emberhold",
@@ -7155,6 +7256,53 @@
     "qualityTier": "arcade",
     "qualityScore": 90,
     "cabinetIcon": "/try/store/cabinet-icons/gin-rummy.svg"
+  },
+  {
+    "id": "girder-climb",
+    "title": "Girder Climb",
+    "version": "0.1.0",
+    "description": "Four-stage arcade girder platformer: dodge rolling barrels down sloped steel beams, wield Iron Hammers, cross Conveyor Factory tubs, ride Elevator Shafts past bouncing springs, and knock out 8 golden rivets at Rivet Summit.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "platformer"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "platformer",
+      "real-time",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/girder-climb.svg"
   },
   {
     "id": "glass-orchard",
@@ -8754,18 +8902,20 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "platform"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "platform",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -10199,7 +10349,9 @@
     "version": "0.1.0",
     "description": "Fixed-point Q16.16 descent lander with tilt rotation, directional thrust, wind gusts, authored terrain heightfields, scored landing pads, and multi-stage progression.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
@@ -10213,17 +10365,18 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "simulation"
     ],
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "real-time",
+      "simulation",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -10295,7 +10448,7 @@
     "id": "mancala",
     "title": "Mancala",
     "version": "0.1.0",
-    "description": "A two-player Roc world Mancala (Kalah) game.",
+    "description": "Mancala (Kalah) against a minimax CPU that deepens every round, or two-player hotseat.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -14328,7 +14481,7 @@
     "id": "reversi",
     "title": "Reversi",
     "version": "0.1.0",
-    "description": "A two-player Roc world Reversi game.",
+    "description": "Reversi vs a CPU rival that searches deeper every round, or two-player hotseat.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -15816,7 +15969,9 @@
     "version": "0.1.0",
     "description": "Simultaneous-move 8x8 AI duel snake arena with tail-vacation collisions, 2-ply safe-pellet pathfinding, round progression, and deterministic replay.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
@@ -15830,15 +15985,16 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "real-time",
       "solo",
       "strategy",
       "terminal-text",
@@ -15982,15 +16138,15 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "live-multiplayer",
       "multiplayer",
       "strategy",
@@ -16072,7 +16228,7 @@
     "id": "space-invaders",
     "title": "Space Invaders",
     "version": "0.1.0",
-    "description": "A single-player Roc world arcade game.",
+    "description": "Marching 4x8 alien formation shooter on a 40x20 field with accelerating waves, descending bombs, wave bonuses, extra lives, and deterministic replay.",
     "service": false,
     "permissions": [
       "time.tick"
@@ -16428,6 +16584,58 @@
     "cabinetIcon": "/try/store/cabinet-icons/star-sector-bbs.svg"
   },
   {
+    "id": "star-swarm",
+    "title": "Star Swarm",
+    "version": "0.1.0",
+    "description": "Galaga-inspired formation shooter with swooping Drones, Wasps, and Flagship Commanders, tractor-beam ship capture and Dual-Fighter rescue, non-lethal Challenge bonus stages, a multi-phase Swarm Queen boss, power-ups, EMP bombs, combo multipliers, sprite definitions, and adaptive MML chiptune music.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "shooter"
+    ],
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "shooter",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/star-swarm.svg"
+  },
+  {
     "id": "sticky-didit",
     "title": "Sticky Did-It",
     "version": "0.1.0",
@@ -16713,18 +16921,18 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "simulation"
     ],
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
+      "simulation",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -17113,17 +17321,17 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -17930,19 +18138,21 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "seeded",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -18644,19 +18854,21 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "platform",
+      "action"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "platform",
       "real-time",
       "seeded",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"

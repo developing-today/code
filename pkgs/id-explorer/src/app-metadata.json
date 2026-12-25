@@ -751,8 +751,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -764,16 +765,17 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -968,8 +970,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -981,16 +984,17 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -1240,6 +1244,40 @@
       "world"
     ],
     "title": "Room BTU & Heater Sizing"
+  },
+  "bubble-keep": {
+    "cabinetIcon": "/try/store/cabinet-icons/bubble-keep.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "platformer"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "bubble-keep",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "platformer",
+      "real-time",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "title": "Bubble Keep"
   },
   "bulls-and-cows": {
     "cabinetIcon": "/try/store/cabinet-icons/bulls-and-cows.svg",
@@ -1866,8 +1904,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -1879,16 +1917,16 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -3294,8 +3332,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -3307,16 +3345,16 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -3933,6 +3971,43 @@
       "world"
     ],
     "title": "Ember Engine"
+  },
+  "ember-quest": {
+    "cabinetIcon": "/try/store/cabinet-icons/ember-quest.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "adventure",
+      "action",
+      "rpg"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "ember-quest",
+    "mechanics": [
+      "procedural-generation",
+      "resource-management",
+      "permadeath"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "adventure",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "action",
+      "adventure",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "rpg",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "title": "Ember Quest"
   },
   "emberhold": {
     "cabinetIcon": "/try/store/cabinet-icons/emberhold.svg",
@@ -4903,6 +4978,40 @@
       "world"
     ],
     "title": "Gin Rummy"
+  },
+  "girder-climb": {
+    "cabinetIcon": "/try/store/cabinet-icons/girder-climb.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "platformer"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "girder-climb",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "platformer",
+      "real-time",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Girder Climb"
   },
   "glass-orchard": {
     "cabinetIcon": "/try/store/cabinet-icons/glass-orchard.svg",
@@ -5985,8 +6094,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "platform"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -5998,16 +6108,17 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "platform",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -6981,8 +7092,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "simulation"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -6994,15 +7105,16 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "real-time",
+      "simulation",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -10853,7 +10965,7 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -10866,13 +10978,14 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "real-time",
       "solo",
       "strategy",
       "terminal-text",
@@ -10957,7 +11070,7 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -10970,13 +11083,13 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1-4",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "live-multiplayer",
       "multiplayer",
       "strategy",
@@ -11269,6 +11382,40 @@
     ],
     "title": "Star Sector BBS"
   },
+  "star-swarm": {
+    "cabinetIcon": "/try/store/cabinet-icons/star-swarm.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "shooter"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "star-swarm",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "shooter",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "title": "Star Swarm"
+  },
   "sticky-didit": {
     "cabinetIcon": "/try/store/cabinet-icons/sticky-didit.svg",
     "category": "tool",
@@ -11452,8 +11599,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "simulation"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -11465,16 +11612,16 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
+      "simulation",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -11725,8 +11872,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -11738,15 +11885,15 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -12292,8 +12439,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -12305,17 +12453,18 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "seeded",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -12785,8 +12934,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "platform",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -12798,17 +12948,18 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "platform",
       "real-time",
       "seeded",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
