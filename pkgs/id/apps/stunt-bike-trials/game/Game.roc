@@ -1004,14 +1004,16 @@ restore_body = |text| match RocJson.decode(text) {
 
 ## The notice line rides along in the snapshot, so a world host that restores
 ## the snapshot publishes the same records (#32066). Older snapshots without
-## it restore as before.
+## it restore as before, and a refused one still restores the fresh game.
 snapshot : Model -> Str
 snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))
 
 restore : Str -> Model
 restore = |text| {
     model = restore_body(text)
-    { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
+    kept = { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
+    # A refused snapshot restores the fresh game as it is.
+    if snapshot(kept) == text { kept } else { model }
 }
 
 
@@ -1168,7 +1170,7 @@ expect {
     m = init(4)
     List.all(["", "step 0", "step 1001", "course 4", "course 1", "lean sideways", "tick", "pause", "retry", "fly", "gas please", "next"], |bad| {
         after = update(m, 0, bad)
-        after.time == m.time and after.history == m.history and hash(after) == hash(m) and snapshot(after) == snapshot(m) and Str.starts_with(after.notice, "NOTICE:")
+        after.time == m.time and after.history == m.history and hash(after) == hash(m) and snapshot_body(after) == snapshot_body(m) and Str.starts_with(after.notice, "NOTICE:")
     })
 }
 
