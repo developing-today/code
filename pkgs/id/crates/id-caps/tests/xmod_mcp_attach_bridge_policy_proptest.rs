@@ -90,7 +90,7 @@ proptest! {
         prop_assert!(session.verify_definitions(&defs).is_ok());
 
         let forbidden_name = FORBIDDEN_TOOL_NAMES[forbidden_idx];
-        let mut bad_defs = defs;
+        let mut bad_defs = defs.clone();
         bad_defs.push(ToolDefinition {
             name: forbidden_name.to_owned(),
             command: extra_desc,
