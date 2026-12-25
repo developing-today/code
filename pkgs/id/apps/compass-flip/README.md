@@ -17,7 +17,7 @@ Declared in `app.toml` (`id = "compass-flip"`, `version = "0.1.0"`, `primary_gen
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/compass-flip-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
-- **Tests:** 8 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
+- **Tests:** 13 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -46,3 +46,5 @@ Lane SF: `[<] [>] [Play] [Hint] [Auto] [Undo]` button row (left/right/enter/spac
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+Lane XF: declared verbatim button row in every state (e.g. `Buttons: [humans] [level] [left] [right] [play] [hint] [auto] [reset] [help]` at setup, `[cpu] ...` on computer turns, `[next] [undo] [reset] [help]` after a match) — the default-controls deck, text box and Quake terminal (`~`) all send the same commands, and capitalised/bracketed forms (`[Play]`, `PLAY`) canonicalise to them instead of dying silently. Rejected input (unknown command, wrong-state command, locked setup, illegal cell, empty undo) answers with a notice line; only the host `tick` heartbeat is silent. Cells play directly by coordinate (`c3`). The view always shows `GOAL stage N: A wins by M+` with grade pace and a `DANGER:` line (rival corner threat, rival lead, endgame), plus the selected cell and its flip count. Assists are priced into the S/A/B/C/D/F grade: 3 hints per match (spent only when the cursor actually moves), undo/auto/reset charged per use, and reset keeps the counters so it cannot wash a grade. `next` after a match escalates the stage and target margin when A won (banking the win) and retries the same stage after a loss/draw; Enter advances in every state. Snapshots are now `F2` (notice, assist counters, stage/wins in the header); legacy `F1` snapshots still restore with fresh counters.
