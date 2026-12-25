@@ -93,31 +93,31 @@ update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_jso
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "CreatePage" or kind == "page" {
-        title = str_field(doc, "title")
-        ext_id = str_field(doc, "external_id")
-        pol = str_field(doc, "policy")
+        title = RocJson.get_string_or(doc, "title", "")
+        ext_id = RocJson.get_string_or(doc, "external_id", "")
+        pol = RocJson.get_string_or(doc, "policy", "")
         add_page_idempotent(model, ext_id, if title == "" { "Untitled" } else { title }, if pol == "private" { "private" } else { "public" }, [])
     } else if kind == "OpenPage" or kind == "open" {
-        open_page(model, str_field(doc, "page_id"))
+        open_page(model, RocJson.get_string_or(doc, "page_id", ""))
     } else if kind == "AddBlock" or kind == "block" {
-        pid_str = str_field(doc, "page_id")
+        pid_str = RocJson.get_string_or(doc, "page_id", "")
         target_id = if pid_str == "" { model.active_page } else { pid_str }
-        bkind = normalize_block_kind(str_field(doc, "block_kind"))
-        btext = str_field(doc, "text")
+        bkind = normalize_block_kind(RocJson.get_string_or(doc, "block_kind", ""))
+        btext = RocJson.get_string_or(doc, "text", "")
         add_block(model, target_id, { kind: bkind, text: btext })
     } else if kind == "AddRow" or kind == "row" {
-        title = str_field(doc, "title")
-        status = str_field(doc, "status")
+        title = RocJson.get_string_or(doc, "title", "")
+        status = RocJson.get_string_or(doc, "status", "")
         pts = RocJson.get_number_u64_or(doc, "points", 0)
         add_row(model, title, if status == "" { "open" } else { status }, pts)
     } else if kind == "Filter" or kind == "filter" {
-        { ..model, filter_status: str_field(doc, "status"), outcome: "filtered" }
+        { ..model, filter_status: RocJson.get_string_or(doc, "status", ""), outcome: "filtered" }
     } else if kind == "ImportMarkdown" or kind == "import_md" {
-        title = str_field(doc, "title")
-        ext_id = str_field(doc, "external_id")
-        md = str_field(doc, "markdown")
+        title = RocJson.get_string_or(doc, "title", "")
+        ext_id = RocJson.get_string_or(doc, "external_id", "")
+        md = RocJson.get_string_or(doc, "markdown", "")
         blocks = parse_md_blocks(md)
         add_page_idempotent(model, ext_id, if title == "" { "Imported" } else { title }, "public", blocks)
     } else {
@@ -421,43 +421,40 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "NOT1" {
+        if RocJson.get_string_or(doc, "v", "") != "NOT1" {
             init(0)
         } else {
             pages = List.map(RocJson.get_array_or(doc, "pages", []), |item| {
-                id: str_field(item, "id"),
-                external_id: str_field(item, "external_id"),
-                title: str_field(item, "title"),
-                policy: str_field(item, "policy"),
+                id: RocJson.get_string_or(item, "id", ""),
+                external_id: RocJson.get_string_or(item, "external_id", ""),
+                title: RocJson.get_string_or(item, "title", ""),
+                policy: RocJson.get_string_or(item, "policy", ""),
                 blocks: List.map(RocJson.get_array_or(item, "blocks", []), |b| {
-                    kind: str_field(b, "kind"),
-                    text: str_field(b, "text"),
+                    kind: RocJson.get_string_or(b, "kind", ""),
+                    text: RocJson.get_string_or(b, "text", ""),
                 }),
             })
             rows = List.map(RocJson.get_array_or(doc, "rows", []), |item| {
-                id: str_field(item, "id"),
-                title: str_field(item, "title"),
-                status: str_field(item, "status"),
+                id: RocJson.get_string_or(item, "id", ""),
+                title: RocJson.get_string_or(item, "title", ""),
+                status: RocJson.get_string_or(item, "status", ""),
                 points: RocJson.get_number_u64_or(item, "points", 0),
             })
             {
                 pages: pages,
-                active_page: str_field(doc, "active"),
+                active_page: RocJson.get_string_or(doc, "active", ""),
                 rows: rows,
-                filter_status: str_field(doc, "filter"),
+                filter_status: RocJson.get_string_or(doc, "filter", ""),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
-                outcome: str_field(doc, "outcome"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY notion",
             }
         }
 }
 
 # --- Shared helpers --------------------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 first_word_of : Str -> Str
 first_word_of = |s| RocText.split_first_word(s).first

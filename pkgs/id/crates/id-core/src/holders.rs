@@ -306,7 +306,11 @@ impl ProviderTable {
     pub fn hash_count(&self, world: Option<&str>) -> usize {
         let guard = self.read_entries();
         let world_key = world.map(std::borrow::ToOwned::to_owned);
-        guard.worlds.get(&world_key).map(std::collections::HashMap::len).unwrap_or(0)
+        guard
+            .worlds
+            .get(&world_key)
+            .map(std::collections::HashMap::len)
+            .unwrap_or(0)
     }
 
     /// Remove entries older than `max_age`. Returns the number removed.
@@ -352,7 +356,11 @@ impl ProviderTable {
         guard
             .worlds
             .values()
-            .map(|wm| wm.values().map(std::collections::HashMap::len).sum::<usize>())
+            .map(|wm| {
+                wm.values()
+                    .map(std::collections::HashMap::len)
+                    .sum::<usize>()
+            })
             .sum()
     }
 

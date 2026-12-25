@@ -14,6 +14,10 @@ import lib.RocText
 ## - Safe malformed-line degradation to type `i` with `degraded: true` and zero ESC bytes.
 ## - Live fetches over `net.connect` (#21547): `dial <host> <port> [selector]`, or
 ##   following a menu item on another host, sends the selector and reads the reply.
+## - Arcade CHALLENGE mode (`challenge`): 6 escalating multiple-choice rounds
+##   about the Gopher protocol as implemented above, 3 lives, streak scoring,
+##   `hint` for -25 pts, `next` after game over for a harder banked run.
+##   Additive only: idle records/snapshots are byte-identical to the viewer.
 
 GopherItem : {
     item_type : Str,
@@ -22,6 +26,33 @@ GopherItem : {
     host : Str,
     port : U64,
     degraded : Bool,
+}
+
+## Arcade challenge state. `active` is False in the plain viewer; `phase`
+## is `play` or `over`; `round` is the 0-based current round (6 once the
+## last round is answered); `banked` is score carried from finished runs
+## and `level` is the run number (points multiply, choices rotate).
+Challenge : {
+    active : Bool,
+    phase : Str,
+    round : U64,
+    score : U64,
+    banked : U64,
+    level : U64,
+    lives : U64,
+    streak : U64,
+    correct : U64,
+    hint_used : Bool,
+    won : Bool,
+    grade : Str,
+}
+
+ChallengeQuestion : {
+    prompt : Str,
+    choices : List(Str),
+    correct : U64,
+    hint : Str,
+    explain : Str,
 }
 
 Model : {
@@ -36,6 +67,7 @@ Model : {
     steps : U64,
     last_msg : Str,
     net : NetState,
+    challenge : Challenge,
 }
 
 ## One live fetch over a raw socket. `stage` is `idle`, `connect` (the
@@ -150,6 +182,7 @@ init = |_seed| {
         steps: 0,
         last_msg: "READY / items=${U64.to_str(List.len(parsed.items))}",
         net: idle_net(0),
+        challenge: idle_challenge,
     }
 }
 
@@ -230,7 +263,16 @@ update = |model, pid, raw_ev| {
             "unstuff" => cmd_unstuff(model, split.rest)
             "back" => cmd_back(model)
             "dial" => cmd_dial(model, split.rest)
-            "quit" => with_msg(model, "BYE")
+            "challenge" => cmd_challenge(model, split.rest)
+            "answer" => cmd_answer(model, split.rest)
+            "1" => cmd_answer_n(model, 1, "1")
+            "2" => cmd_answer_n(model, 2, "2")
+            "3" => cmd_answer_n(model, 3, "3")
+            "4" => cmd_answer_n(model, 4, "4")
+            "hint" => cmd_hint(model)
+            "next" => cmd_next(model)
+            "help" => cmd_help(model)
+            "quit" => cmd_quit(model)
             _ => with_msg(model, "OK ev=${Line.format_line(split.cmd)}")
         }
     }
@@ -264,6 +306,7 @@ open_selector = |model, sel, push_hist| {
             steps: model.steps + 1,
             last_msg: "OPENED menu=/ items=${U64.to_str(List.len(parsed.items))}",
             net: model.net,
+            challenge: model.challenge,
         }
     } else if sel == "/dir/guides" {
         parsed = parse_gophermap(sample_guides_gophermap)
@@ -279,6 +322,7 @@ open_selector = |model, sel, push_hist| {
             steps: model.steps + 1,
             last_msg: "OPENED menu=/dir/guides items=${U64.to_str(List.len(parsed.items))}",
             net: model.net,
+            challenge: model.challenge,
         }
     } else if sel == "/doc/1" {
         lines = unstuff_gopher_text(sample_type0_doc)
@@ -294,6 +338,7 @@ open_selector = |model, sel, push_hist| {
             steps: model.steps + 1,
             last_msg: "OPENED doc=/doc/1 lines=${U64.to_str(List.len(lines))}",
             net: model.net,
+            challenge: model.challenge,
         }
     } else if Str.starts_with(sel, "/search") {
         embedded =
@@ -319,6 +364,7 @@ open_selector = |model, sel, push_hist| {
             steps: model.steps + 1,
             last_msg: "OPENED doc=${sel} lines=${U64.to_str(List.len(lines))}",
             net: model.net,
+            challenge: model.challenge,
         }
     }
 }
@@ -417,7 +463,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                 { ..m, net: idle_net(net.req) }
             } else if net.stage == "connect" {
                 socket = match RocJson.get(event, "value") {
-                    Ok(value) => json_u64_or(value, "socket", 0)
+                    Ok(value) => RocJson.get_digits_u64_or(value, "socket", 19, 0)
                     Err(_) => 0
                 }
                 next = { ..net, stage: "send", req: net.req + 1, socket: socket }
@@ -428,7 +474,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
             } else {
                 model
             }
-        } else if cap == "net" and net.socket != 0 and json_u64_or(event, "socket", 0) == net.socket {
+        } else if cap == "net" and net.socket != 0 and RocJson.get_digits_u64_or(event, "socket", 19, 0) == net.socket {
             kind = RocJson.get_string_or(event, "type", "")
             if kind == "data" {
                 chunk = b64_decode(RocJson.get_string_or(event, "data", ""))
@@ -530,6 +576,7 @@ open_search = |model, raw_query, history| {
             steps: model.steps + 1,
             last_msg: "SEARCH query=${q} items=${U64.to_str(List.len(parsed.items))}",
             net: model.net,
+            challenge: model.challenge,
         }
     }
 }
@@ -550,6 +597,7 @@ cmd_parse = |model, raw_menu| {
         steps: model.steps + 1,
         last_msg: "PARSED items=${U64.to_str(List.len(parsed.items))} degraded=${U64.to_str(parsed.degraded_count)}",
         net: model.net,
+        challenge: model.challenge,
     }
 }
 
@@ -569,6 +617,7 @@ cmd_unstuff = |model, raw_text| {
         steps: model.steps + 1,
         last_msg: "UNSTUFFED lines=${U64.to_str(List.len(lines))}",
         net: model.net,
+        challenge: model.challenge,
     }
 }
 
@@ -592,6 +641,7 @@ cmd_back = |model| {
             steps: model.steps,
             last_msg: model.last_msg,
             net: model.net,
+            challenge: model.challenge,
         }
         open_selector(m_trimmed, prev, Bool.False)
     }
@@ -610,6 +660,7 @@ with_msg = |model, msg| {
     steps: model.steps + 1,
     last_msg: msg,
     net: model.net,
+    challenge: model.challenge,
 }
 
 # --- RFC 1436 Gophermap Parser & Dot-Unstuffing ---
@@ -804,24 +855,54 @@ layout = |model, _width, _height| {
         Ui.section("Gophermap (${model.current_selector})", [Ui.list("ordered", menu_items)])
     }
 
+    challenge_nodes = if model.challenge.active {
+        [Ui.section("Challenge", List.map(challenge_view_lines(model), |ln| Ui.text(ln)))]
+    } else {
+        [Ui.section("Challenge", [Ui.text(idle_help_line)])]
+    }
+    challenge_actions = if model.challenge.active {
+        [
+            Ui.action("answer_1", "answer 1", "Answer 1"),
+            Ui.action("answer_2", "answer 2", "Answer 2"),
+            Ui.action("answer_3", "answer 3", "Answer 3"),
+            Ui.action("answer_4", "answer 4", "Answer 4"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
+            Ui.action("help", "help", "Help"),
+            Ui.action("challenge_off", "challenge off", "Challenge Off"),
+        ]
+    } else {
+        [
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("help", "help", "Help"),
+        ]
+    }
     doc = Ui.doc(
         "Gopher Viewer (${model.current_selector})",
         Ui.document([
-            Ui.page("Gopher Viewer", [
-                Ui.heading(1, "RFC 1436 Gopher Client"),
-                Ui.status_bar_text(
-                    "Gopher",
-                    "selector=${model.current_selector} mode=${model.view_mode} items=${U64.to_str(List.len(model.items))} degraded=${U64.to_str(model.degraded_count)}",
+            Ui.page(
+                "Gopher Viewer",
+                List.concat(
+                    [
+                        Ui.heading(1, "RFC 1436 Gopher Client"),
+                        Ui.status_bar_text(
+                            "Gopher",
+                            "selector=${model.current_selector} mode=${model.view_mode} items=${U64.to_str(List.len(model.items))} degraded=${U64.to_str(model.degraded_count)}",
+                        ),
+                        body_section,
+                    ],
+                    List.concat(challenge_nodes, [Ui.note(model.last_msg)]),
                 ),
-                body_section,
-                Ui.note(model.last_msg),
-            ]),
+            ),
         ]),
-        [
-            Ui.action("open_root", "open /", "Root Menu"),
-            Ui.action("open_doc", "open /doc/1", "Sample Doc"),
-            Ui.action("back", "back", "Back"),
-        ],
+        List.concat(
+            [
+                Ui.action("open_root", "open /", "Root Menu"),
+                Ui.action("open_doc", "open /doc/1", "Sample Doc"),
+                Ui.action("back", "back", "Back"),
+            ],
+            challenge_actions,
+        ),
     )
     Ui.render_json(doc)
 }
@@ -855,7 +936,8 @@ stdio_view = |model| {
             "[${idx_s}] (${it.item_type}:${tag}) ${it.display} -> ${it.selector}${deg}"
         })
     }
-    Line.format_lines(List.concat(header, body))
+    extra = if model.challenge.active { challenge_view_lines(model) } else { [idle_help_line] }
+    Line.format_lines(List.concat(List.concat(header, body), extra))
 }
 
 records : Model -> Str
@@ -871,39 +953,47 @@ records = |model| {
         ])
     })
     doc_json = List.map(model.doc_lines, |ln| RocJson.String(ln))
-    RocJson.encode_or(
-        RocJson.Object([
-            { key: "app_id", value: RocJson.String("gopher-viewer") },
-            { key: "selector", value: RocJson.String(model.current_selector) },
-            { key: "view_mode", value: RocJson.String(model.view_mode) },
-            { key: "items", value: RocJson.Array(items_json) },
-            { key: "doc_lines", value: RocJson.Array(doc_json) },
-            { key: "last_query", value: RocJson.String(model.last_query) },
-            { key: "degraded_count", value: RocJson.Number(U64.to_str(model.degraded_count)) },
-            { key: "history_len", value: RocJson.Number(U64.to_str(List.len(model.history))) },
-            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-            { key: "last_msg", value: RocJson.String(model.last_msg) },
-        ]),
-    "{}")
+    base_fields = [
+        { key: "app_id", value: RocJson.String("gopher-viewer") },
+        { key: "selector", value: RocJson.String(model.current_selector) },
+        { key: "view_mode", value: RocJson.String(model.view_mode) },
+        { key: "items", value: RocJson.Array(items_json) },
+        { key: "doc_lines", value: RocJson.Array(doc_json) },
+        { key: "last_query", value: RocJson.String(model.last_query) },
+        { key: "degraded_count", value: RocJson.Number(U64.to_str(model.degraded_count)) },
+        { key: "history_len", value: RocJson.Number(U64.to_str(List.len(model.history))) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "last_msg", value: RocJson.String(model.last_msg) },
+    ]
+    fields = if model.challenge.active {
+        List.append(base_fields, { key: "challenge", value: challenge_json(model.challenge) })
+    } else {
+        base_fields
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
     hist_json = List.map(model.history, |h| RocJson.String(h))
-    RocJson.encode_or(
-        RocJson.Object([
-            { key: "v", value: RocJson.Number("1") },
-            { key: "app", value: RocJson.String("gopher-viewer") },
-            { key: "current_selector", value: RocJson.String(model.current_selector) },
-            { key: "view_mode", value: RocJson.String(model.view_mode) },
-            { key: "raw_payload", value: RocJson.String(model.raw_payload) },
-            { key: "history", value: RocJson.Array(hist_json) },
-            { key: "last_query", value: RocJson.String(model.last_query) },
-            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-            { key: "last_msg", value: RocJson.String(model.last_msg) },
-            { key: "net_req", value: RocJson.Number(U64.to_str(model.net.req)) },
-        ]),
-    "{}")
+    base_fields = [
+        { key: "v", value: RocJson.Number("1") },
+        { key: "app", value: RocJson.String("gopher-viewer") },
+        { key: "current_selector", value: RocJson.String(model.current_selector) },
+        { key: "view_mode", value: RocJson.String(model.view_mode) },
+        { key: "raw_payload", value: RocJson.String(model.raw_payload) },
+        { key: "history", value: RocJson.Array(hist_json) },
+        { key: "last_query", value: RocJson.String(model.last_query) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "last_msg", value: RocJson.String(model.last_msg) },
+        { key: "net_req", value: RocJson.Number(U64.to_str(model.net.req)) },
+    ]
+    fields = if model.challenge.active {
+        List.append(base_fields, { key: "challenge", value: challenge_json(model.challenge) })
+    } else {
+        base_fields
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
 }
 
 restore : Str -> Model
@@ -916,6 +1006,7 @@ restore = |raw| {
             if app_tag != "gopher-viewer" or sel == "" {
                 init(0)
             } else {
+                restored_challenge = restore_challenge(obj)
                 vmode = RocJson.get_string_or(obj, "view_mode", "menu")
                 raw_payload = RocJson.get_string_or(obj, "raw_payload", sample_root_gophermap)
                 if vmode == "doc" {
@@ -929,9 +1020,10 @@ restore = |raw| {
                         history: json_str_list_or(obj, "history"),
                         last_query: RocJson.get_string_or(obj, "last_query", ""),
                         degraded_count: 0,
-                        steps: json_u64_or(obj, "steps", 0),
+                        steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                         last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
-                        net: idle_net(json_u64_or(obj, "net_req", 0)),
+                        net: idle_net(RocJson.get_digits_u64_or(obj, "net_req", 19, 0)),
+                        challenge: restored_challenge,
                     }
                 } else {
                     parsed = parse_gophermap(raw_payload)
@@ -944,9 +1036,10 @@ restore = |raw| {
                         history: json_str_list_or(obj, "history"),
                         last_query: RocJson.get_string_or(obj, "last_query", ""),
                         degraded_count: parsed.degraded_count,
-                        steps: json_u64_or(obj, "steps", 0),
+                        steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                         last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
-                        net: idle_net(json_u64_or(obj, "net_req", 0)),
+                        net: idle_net(RocJson.get_digits_u64_or(obj, "net_req", 19, 0)),
+                        challenge: restored_challenge,
                     }
                 }
             }
@@ -1055,9 +1148,6 @@ trim_end_idx = |bytes, end| {
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
-
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_array(v) {
@@ -1162,6 +1252,416 @@ b64_decode_loop = |bytes, idx, len, acc| {
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+
+# --- Arcade CHALLENGE mode ---
+#
+# Rules (also in README): `challenge` starts a run of 6 escalating
+# multiple-choice rounds about Gopher as implemented in this app.
+# Answer with `answer <n>` or a bare `1`-`4`. A wrong answer costs
+# 1 of 3 lives and advances to the next round; losing the last life
+# ends the run at once. Correct answers score escalating base points
+# (100/125/150/175/200/250) plus a 25-pt bonus per streak step beyond
+# the first, all multiplied by the level. `hint` costs 25 pts (score
+# floors at 0), once per round. Win by answering at least 4/6 correct:
+# grade S = 6/6, A = 5/6, B = 4/6 with score >= 600 x level, else C.
+# `next` mid-game is refused; after game over it banks the run score
+# and starts a harder level (points x level, choices rotated so
+# memorised positions fail). `challenge off` or `quit` exits to the
+# viewer. While idle, `answer`/`1`-`4`/`hint`/`next` keep their old
+# viewer behaviour (`OK ev=...`) and records/snapshots are unchanged.
+
+idle_challenge : Challenge
+idle_challenge = {
+    active: Bool.False,
+    phase: "play",
+    round: 0,
+    score: 0,
+    banked: 0,
+    level: 1,
+    lives: 3,
+    streak: 0,
+    correct: 0,
+    hint_used: Bool.False,
+    won: Bool.False,
+    grade: "",
+}
+
+fresh_challenge : U64, U64 -> Challenge
+fresh_challenge = |banked, level| {
+    active: Bool.True,
+    phase: "play",
+    round: 0,
+    score: 0,
+    banked: banked,
+    level: level,
+    lives: 3,
+    streak: 0,
+    correct: 0,
+    hint_used: Bool.False,
+    won: Bool.False,
+    grade: "",
+}
+
+idle_help_line : Str
+idle_help_line = "[Challenge] [Help] arcade quiz: type challenge (6 rounds, 3 lives, answer 4/6 to win) or help"
+
+challenge_button_row : Str
+challenge_button_row = "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]"
+
+challenge_msg : Model, Challenge, Str -> Model
+challenge_msg = |model, ch, msg| { ..model, challenge: ch, steps: model.steps + 1, last_msg: msg }
+
+cmd_help : Model -> Model
+cmd_help = |model| with_msg(model, "HELP open <selector> | follow <n> | search <query> | parse <raw> | unstuff <raw> | dial <host> <port> [selector] | back | challenge | answer 1-4 | hint (-25pts) | next | challenge off | quit")
+
+cmd_quit : Model -> Model
+cmd_quit = |model| if model.challenge.active { exit_challenge(model) } else { with_msg(model, "BYE") }
+
+exit_challenge : Model -> Model
+exit_challenge = |model| {
+    ch = model.challenge
+    challenge_msg(model, idle_challenge, "CHALLENGE OFF banked=${U64.to_str(ch.banked)} score=${U64.to_str(ch.score)} back to viewer selector=${model.current_selector}")
+}
+
+cmd_challenge : Model, Str -> Model
+cmd_challenge = |model, rest| {
+    sub = split_command_and_rest(rest)
+    ch = model.challenge
+    if sub.cmd == "off" {
+        if ch.active {
+            exit_challenge(model)
+        } else {
+            with_msg(model, "CHALLENGE already off - type challenge to start")
+        }
+    } else if sub.cmd == "help" {
+        cmd_help(model)
+    } else if sub.cmd == "" {
+        if !ch.active {
+            challenge_msg(model, fresh_challenge(0, 1), "CHALLENGE START goal=answer 4/6 correct lives=3 answer 1-4 (or answer <n>) hint=-25pts challenge off exits")
+        } else if ch.phase == "play" {
+            with_msg(model, "CHALLENGE active round=${U64.to_str(challenge_display_round(ch))}/6 score=${U64.to_str(ch.score)} lives=${U64.to_str(ch.lives)} streak=${U64.to_str(ch.streak)} (challenge off to exit)")
+        } else {
+            with_msg(model, "CHALLENGE over - next banks score into harder level ${U64.to_str(ch.level + 1)}, or challenge off then challenge for a fresh run")
+        }
+    } else {
+        with_msg(model, "ERR usage: challenge | challenge off")
+    }
+}
+
+cmd_answer : Model, Str -> Model
+cmd_answer = |model, rest| {
+    sub = split_command_and_rest(rest)
+    cmd_answer_n(model, RocText.digits_u64_or(sub.cmd, 19, 0), "answer")
+}
+
+cmd_answer_n : Model, U64, Str -> Model
+cmd_answer_n = |model, n, ev_name| {
+    ch = model.challenge
+    if !ch.active {
+        with_msg(model, "OK ev=${ev_name}")
+    } else if ch.phase != "play" {
+        with_msg(model, "ERR challenge_over use: next (harder run) or challenge off")
+    } else if n < 1 or n > 4 {
+        with_msg(model, "ERR usage: answer <1-4>")
+    } else {
+        q = challenge_question_at(ch.round)
+        right = challenge_displayed_correct(q, ch.level)
+        is_right = n == right
+        new_streak = if is_right { ch.streak + 1 } else { 0 }
+        streak_bonus = if new_streak > 1 { (new_streak - 1) * 25 } else { 0 }
+        points = if is_right { (challenge_base_points(ch.round) + streak_bonus) * ch.level } else { 0 }
+        new_score = ch.score + points
+        new_correct = if is_right { ch.correct + 1 } else { ch.correct }
+        new_lives = if is_right { ch.lives } else if ch.lives > 0 { ch.lives - 1 } else { 0 }
+        last_round = ch.round >= 5
+        over = new_lives == 0 or last_round
+        won_run = over and new_lives > 0 and new_correct >= 4
+        grade = if won_run { challenge_grade(new_correct, new_score, ch.level) } else { "" }
+        round_after = if over and !last_round { ch.round } else if last_round { 6 } else { ch.round + 1 }
+        phase_after = if over { "over" } else { "play" }
+        new_ch = {
+            ..ch,
+            phase: phase_after,
+            round: round_after,
+            score: new_score,
+            lives: new_lives,
+            streak: new_streak,
+            correct: new_correct,
+            hint_used: Bool.False,
+            won: won_run,
+            grade: grade,
+        }
+        verdict = if is_right {
+            "CORRECT +${U64.to_str(points)}pts streak=${U64.to_str(new_streak)} score=${U64.to_str(new_score)} ${q.explain}"
+        } else {
+            "WRONG correct answer was ${U64.to_str(right)} lives=${U64.to_str(new_lives)} score=${U64.to_str(new_score)} ${q.explain}"
+        }
+        danger = if !over and new_lives == 1 { "DANGER last life! " } else { "" }
+        suffix = if over {
+            if won_run {
+                " *** YOU WIN grade=${grade} correct=${U64.to_str(new_correct)}/6 score=${U64.to_str(new_score)} banked=${U64.to_str(ch.banked)} - next banks score into harder level ${U64.to_str(ch.level + 1)}, challenge off exits ***"
+            } else {
+                " *** GAME OVER correct=${U64.to_str(new_correct)}/6 score=${U64.to_str(new_score)} - next banks score into harder level ${U64.to_str(ch.level + 1)}, challenge off exits ***"
+            }
+        } else {
+            ""
+        }
+        challenge_msg(model, new_ch, "${danger}${verdict}${suffix}")
+    }
+}
+
+cmd_hint : Model -> Model
+cmd_hint = |model| {
+    ch = model.challenge
+    if !ch.active {
+        with_msg(model, "OK ev=hint")
+    } else if ch.phase != "play" {
+        with_msg(model, "ERR challenge_over use: next (harder run) or challenge off")
+    } else if ch.hint_used {
+        with_msg(model, "ERR hint already used this round")
+    } else {
+        q = challenge_question_at(ch.round)
+        new_score = if ch.score >= 25 { ch.score - 25 } else { 0 }
+        new_ch = { ..ch, score: new_score, hint_used: Bool.True }
+        challenge_msg(model, new_ch, "HINT -25pts score=${U64.to_str(new_score)}: ${q.hint}")
+    }
+}
+
+## `next` is refused mid-game; after game over it banks the score and
+## starts a harder level (points x level, choices rotated).
+cmd_next : Model -> Model
+cmd_next = |model| {
+    ch = model.challenge
+    if !ch.active {
+        with_msg(model, "OK ev=next")
+    } else if ch.phase == "play" {
+        with_msg(model, "ERR challenge_next_locked finish the run first (next unlocks after game over) or challenge off")
+    } else {
+        banked = ch.banked + ch.score
+        level = ch.level + 1
+        challenge_msg(model, fresh_challenge(banked, level), "LEVEL ${U64.to_str(level)} banked=${U64.to_str(banked)} points x${U64.to_str(level)} choices rotated lives=3 goal=answer 4/6 correct")
+    }
+}
+
+challenge_base_points : U64 -> U64
+challenge_base_points = |round| match round {
+    0 => 100
+    1 => 125
+    2 => 150
+    3 => 175
+    4 => 200
+    _ => 250
+}
+
+challenge_grade : U64, U64, U64 -> Str
+challenge_grade = |correct, score, level| {
+    if correct >= 6 {
+        "S"
+    } else if correct == 5 {
+        "A"
+    } else if correct == 4 and score >= 600 * level {
+        "B"
+    } else if correct == 4 {
+        "C"
+    } else {
+        "-"
+    }
+}
+
+challenge_display_round : Challenge -> U64
+challenge_display_round = |ch| if ch.round >= 6 { 6 } else { ch.round + 1 }
+
+## Choices rotate by one position per level above 1, so a harder run
+## cannot be replayed from memorised answer numbers.
+challenge_choice_offset : U64 -> U64
+challenge_choice_offset = |level| (if level == 0 { 0 } else { level - 1 }) % 4
+
+challenge_displayed_choices : ChallengeQuestion, U64 -> List(Str)
+challenge_displayed_choices = |q, level| {
+    offset = challenge_choice_offset(level)
+    List.map_with_index(q.choices, |_choice, i| List.get(q.choices, (i + offset) % 4) ?? "")
+}
+
+challenge_displayed_correct : ChallengeQuestion, U64 -> U64
+challenge_displayed_correct = |q, level| ((q.correct - 1 + 4 - challenge_choice_offset(level)) % 4) + 1
+
+challenge_question_at : U64 -> ChallengeQuestion
+challenge_question_at = |round| {
+    idx = if round > 5 { 5 } else { round }
+    List.get(challenge_questions, idx) ?? {
+        prompt: "What is the default Gopher port?",
+        choices: ["80", "70", "443", "21"],
+        correct: 2,
+        hint: "The sample menus point at gopher.local on this port.",
+        explain: "Gopher's default port is 70.",
+    }
+}
+
+## Six escalating rounds, derived from this app's parser, sample menus
+## and live-fetch code so every answer matches the implementation.
+challenge_questions : List(ChallengeQuestion)
+challenge_questions = [
+    {
+        prompt: "What is the default TCP port a Gopher server listens on (the port in every sample menu line here)?",
+        choices: ["80 (HTTP)", "70", "443 (HTTPS)", "21 (FTP)"],
+        correct: 2,
+        hint: "The sample menus point at gopher.local on this port.",
+        explain: "Gopher's default port is 70.",
+    },
+    {
+        prompt: "In the sample root menu, type 0 and type 1 items are:",
+        choices: [
+            "0 = directory, 1 = text document",
+            "0 = search selector, 1 = info line",
+            "0 = text document, 1 = directory/submenu",
+            "0 = image, 1 = binary bundle",
+        ],
+        correct: 3,
+        hint: "follow 2 opens a document; follow 3 opens the Guides submenu.",
+        explain: "Type 0 is a text document, type 1 a directory (submenu).",
+    },
+    {
+        prompt: "A type 7 menu item (Search Gopher Space in the root menu) is:",
+        choices: [
+            "An HTML link to a web page",
+            "A binary file to download",
+            "An informational line, not selectable",
+            "A search selector: send a query, get a result menu back",
+        ],
+        correct: 4,
+        hint: "Try it: search <query> echoes the query in a generated results menu.",
+        explain: "Type 7 is a search selector; the client sends a query and shows the result menu.",
+    },
+    {
+        prompt: "A Gophermap menu line is tab-separated. After the type character + display text, the fields are, in order:",
+        choices: [
+            "selector, host, port",
+            "host, port, selector",
+            "port, selector, host",
+            "selector, port, host",
+        ],
+        correct: 1,
+        hint: "Think of dial <host> <port> [selector]: the line carries where to ask and what to ask for.",
+        explain: "Menu lines are type+display TAB selector TAB host TAB port, ended by a lone dot line.",
+    },
+    {
+        prompt: "The sample root menu ends with types 9, g, I and h. They are:",
+        choices: [
+            "9 = info, g = text, I = directory, h = search",
+            "9 = binary, g = GIF image, I = image, h = HTML link",
+            "9 = error, g = directory, I = text, h = binary",
+            "9 = HTML link, g = image, I = GIF, h = info",
+        ],
+        correct: 2,
+        hint: "A bundle, a banner graphic, a diagram and a web portal, in that order.",
+        explain: "9 binary, g GIF, I image, h HTML link (its selector starts URL:).",
+    },
+    {
+        prompt: "Final round: which pairing is right for this viewer?",
+        choices: [
+            "Type 3 = search selector, fetched menus labelled gemini://host:70/selector",
+            "Type 3 = directory, fetched menus labelled https://host/selector",
+            "Type 3 = info line, fetched menus labelled gopher://host/selector (no port)",
+            "Type 3 = error, fetched menus labelled gopher://host:70/selector",
+        ],
+        correct: 4,
+        hint: "The parser accepts type 3 as a valid type, and a dialled menu's selector shows the scheme and port.",
+        explain: "Type 3 is an error item; Gopher URLs look like gopher://host:70/selector.",
+    },
+]
+
+challenge_hud_line : Challenge -> Str
+challenge_hud_line = |ch| "CHALLENGE goal=4/6 correct score=${U64.to_str(ch.score)} banked=${U64.to_str(ch.banked)} round=${U64.to_str(challenge_display_round(ch))}/6 lives=${U64.to_str(ch.lives)} streak=${U64.to_str(ch.streak)} level=${U64.to_str(ch.level)} correct=${U64.to_str(ch.correct)}/6"
+
+challenge_banner_line : Challenge -> Str
+challenge_banner_line = |ch| {
+    if ch.won {
+        "*** YOU WIN grade=${ch.grade} correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(ch.score)} banked=${U64.to_str(ch.banked)} - next banks score into harder level ${U64.to_str(ch.level + 1)}, challenge off exits ***"
+    } else {
+        "*** GAME OVER correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(ch.score)} banked=${U64.to_str(ch.banked)} - next banks score into harder level ${U64.to_str(ch.level + 1)}, challenge off exits ***"
+    }
+}
+
+## HUD + question/banner + declared button row, shared by the semantic
+## view and the stdio view while a challenge is active.
+challenge_view_lines : Model -> List(Str)
+challenge_view_lines = |model| {
+    ch = model.challenge
+    hud = challenge_hud_line(ch)
+    if ch.phase != "play" {
+        [hud, challenge_banner_line(ch), challenge_button_row]
+    } else {
+        q = challenge_question_at(ch.round)
+        danger_lines = if ch.lives == 1 {
+            ["DANGER last life - one more wrong answer ends the run!"]
+        } else {
+            []
+        }
+        choice_lines = List.map_with_index(
+            challenge_displayed_choices(q, ch.level),
+            |choice, i| "${U64.to_str(i + 1)}) ${choice}",
+        )
+        List.concat(
+            List.concat([hud], danger_lines),
+            List.concat(
+                ["Q${U64.to_str(challenge_display_round(ch))}/6 ${q.prompt}"],
+                List.concat(choice_lines, [challenge_button_row]),
+            ),
+        )
+    }
+}
+
+challenge_json : Challenge -> RocJson
+challenge_json = |ch| RocJson.Object([
+    { key: "active", value: RocJson.Bool(ch.active) },
+    { key: "phase", value: RocJson.String(ch.phase) },
+    { key: "round", value: RocJson.Number(U64.to_str(ch.round)) },
+    { key: "score", value: RocJson.Number(U64.to_str(ch.score)) },
+    { key: "banked", value: RocJson.Number(U64.to_str(ch.banked)) },
+    { key: "level", value: RocJson.Number(U64.to_str(ch.level)) },
+    { key: "lives", value: RocJson.Number(U64.to_str(ch.lives)) },
+    { key: "streak", value: RocJson.Number(U64.to_str(ch.streak)) },
+    { key: "correct", value: RocJson.Number(U64.to_str(ch.correct)) },
+    { key: "hint_used", value: RocJson.Bool(ch.hint_used) },
+    { key: "won", value: RocJson.Bool(ch.won) },
+    { key: "grade", value: RocJson.String(ch.grade) },
+])
+
+## Legacy snapshots have no `challenge` key and restore to the idle
+## viewer exactly as before.
+restore_challenge : RocJson -> Challenge
+restore_challenge = |obj| match RocJson.get(obj, "challenge") {
+    Err(_) => idle_challenge
+    Ok(cobj) => {
+        if !RocJson.get_bool_or(cobj, "active", Bool.False) {
+            idle_challenge
+        } else {
+            raw_round = RocJson.get_digits_u64_or(cobj, "round", 19, 0)
+            raw_lives = RocJson.get_digits_u64_or(cobj, "lives", 19, 3)
+            raw_correct = RocJson.get_digits_u64_or(cobj, "correct", 19, 0)
+            raw_level = RocJson.get_digits_u64_or(cobj, "level", 19, 1)
+            phase = if RocJson.get_string_or(cobj, "phase", "play") == "over" { "over" } else { "play" }
+            round = if raw_round > 6 { 6 } else { raw_round }
+            level = if raw_level == 0 { 1 } else { raw_level }
+            lives = if raw_lives > 3 { 3 } else { raw_lives }
+            correct = if raw_correct > 6 { 6 } else { raw_correct }
+            {
+                active: Bool.True,
+                phase: phase,
+                round: round,
+                score: RocJson.get_digits_u64_or(cobj, "score", 19, 0),
+                banked: RocJson.get_digits_u64_or(cobj, "banked", 19, 0),
+                level: level,
+                lives: lives,
+                streak: RocJson.get_digits_u64_or(cobj, "streak", 19, 0),
+                correct: correct,
+                hint_used: RocJson.get_bool_or(cobj, "hint_used", Bool.False),
+                won: RocJson.get_bool_or(cobj, "won", Bool.False),
+                grade: RocJson.get_string_or(cobj, "grade", ""),
+            }
+        }
+    }
+}
 
 # --- Inline expect tests ---
 
@@ -1381,4 +1881,169 @@ expect {
     resumed = restore(snapshot(m2))
     again = update(resumed, 1, "dial gopher.example.org 70")
     Str.contains(wants(again), "\"id\":\"net-2\"")
+}
+
+# Challenge: full WIN path (answers 2,3,4,1,2,4), HUD + button row in
+# both views, streak scoring 1000 base + 375 streak bonus = 1375, grade S.
+expect {
+    m_start = update(init(0), 1, "challenge")
+    m1 = update(m_start, 1, "2")
+    m2 = update(m1, 1, "answer 3")
+    m3 = update(m2, 1, "4")
+    m4 = update(m3, 1, "answer 1")
+    m5 = update(m4, 1, "2")
+    m_win = update(m5, 1, "answer 4")
+    m_start.challenge.active
+    and Str.contains(stdio_view(m_start), "CHALLENGE goal=4/6 correct score=0 banked=0 round=1/6 lives=3 streak=0")
+    and Str.contains(stdio_view(m_start), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and Str.contains(view(m_start), "[Answer 1]")
+    and m_win.challenge.phase == "over"
+    and m_win.challenge.won
+    and m_win.challenge.grade == "S"
+    and m_win.challenge.correct == 6
+    and m_win.challenge.lives == 3
+    and m_win.challenge.streak == 6
+    and m_win.challenge.score == 1375
+    and Str.contains(m_win.last_msg, "YOU WIN grade=S")
+    and Str.contains(stdio_view(m_win), "YOU WIN grade=S")
+    and Str.contains(stdio_view(m_win), "score=1375")
+    and !Line.has_escape(stdio_view(m_win))
+}
+
+# Challenge: full LOSE path - three wrong answers spend all 3 lives,
+# DANGER warning on the last life, run ends immediately.
+expect {
+    m_start = update(init(0), 1, "challenge")
+    m1 = update(m_start, 1, "answer 1")
+    m2 = update(m1, 1, "1")
+    m_lose = update(m2, 1, "answer 1")
+    m_after = update(m_lose, 1, "answer 4")
+    m1.challenge.lives == 2
+    and m2.challenge.lives == 1
+    and Str.contains(m2.last_msg, "DANGER last life!")
+    and Str.contains(stdio_view(m2), "DANGER last life")
+    and m_lose.challenge.phase == "over"
+    and !m_lose.challenge.won
+    and m_lose.challenge.lives == 0
+    and m_lose.challenge.correct == 0
+    and Str.contains(m_lose.last_msg, "GAME OVER")
+    and Str.contains(stdio_view(m_lose), "GAME OVER")
+    and Str.contains(m_after.last_msg, "ERR challenge_over")
+    and m_after.challenge.lives == 0
+}
+
+# Challenge: hint costs 25 pts (floored at 0), once per round.
+expect {
+    m_start = update(init(0), 1, "challenge")
+    m_floor = update(m_start, 1, "hint")
+    m1 = update(m_floor, 1, "2")
+    m_hint = update(m1, 1, "hint")
+    m_again = update(m_hint, 1, "hint")
+    m2 = update(m_again, 1, "3")
+    m_hint2 = update(m2, 1, "hint")
+    m_floor.challenge.score == 0
+    and m1.challenge.score == 100
+    and m_hint.challenge.score == 75
+    and Str.contains(m_hint.last_msg, "HINT -25pts score=75")
+    and Str.contains(m_hint.last_msg, "follow 2 opens a document")
+    and Str.contains(m_again.last_msg, "ERR hint already used")
+    and m_again.challenge.score == 75
+    and m2.challenge.score == 225
+    and m_hint2.challenge.score == 200
+}
+
+# Challenge: `next` is refused mid-game; after game over it banks the
+# score into a harder level (points x2, choices rotated: Q1's correct
+# answer moves from position 2 to position 1).
+expect {
+    play = |m0, cmds| List.fold(cmds, m0, |m, c| update(m, 1, c))
+    m_start = update(init(0), 1, "challenge")
+    m_locked = update(m_start, 1, "next")
+    m_win = play(init(0), ["challenge", "2", "3", "4", "1", "2", "4"])
+    m_level2 = update(m_win, 1, "next")
+    m_answer = update(m_level2, 1, "1")
+    Str.contains(m_locked.last_msg, "ERR challenge_next_locked")
+    and m_locked.challenge.round == 0
+    and m_locked.challenge.lives == 3
+    and m_level2.challenge.phase == "play"
+    and m_level2.challenge.level == 2
+    and m_level2.challenge.banked == 1375
+    and m_level2.challenge.score == 0
+    and m_level2.challenge.round == 0
+    and m_level2.challenge.lives == 3
+    and Str.contains(stdio_view(m_level2), "1) 70")
+    and m_answer.challenge.correct == 1
+    and m_answer.challenge.score == 200
+}
+
+# Challenge: snapshot round-trip mid-challenge restores exactly.
+expect {
+    m_mid = update(update(update(init(0), 1, "challenge"), 1, "2"), 1, "hint")
+    rt = restore(snapshot(m_mid))
+    Str.contains(snapshot(m_mid), "\"challenge\"")
+    and Str.contains(records(m_mid), "\"challenge\"")
+    and snapshot(rt) == snapshot(m_mid)
+    and records(rt) == records(m_mid)
+    and view(rt) == view(m_mid)
+    and rt.challenge.active
+    and rt.challenge.round == 1
+    and rt.challenge.score == 75
+    and rt.challenge.hint_used
+}
+
+# Challenge: legacy snapshots (no challenge key) restore as the plain
+# viewer, and idle records/snapshots carry no challenge key at all.
+expect {
+    legacy = "{\"v\":1,\"app\":\"gopher-viewer\",\"current_selector\":\"/doc/1\",\"view_mode\":\"doc\",\"raw_payload\":\"hello\\r\\n.\\r\\n\",\"history\":[],\"last_query\":\"\",\"steps\":3,\"last_msg\":\"READY\",\"net_req\":0}"
+    restored = restore(legacy)
+    restored.current_selector == "/doc/1"
+    and restored.doc_lines == ["hello"]
+    and restored.steps == 3
+    and !restored.challenge.active
+    and !Str.contains(snapshot(init(0)), "\"challenge\"")
+    and !Str.contains(records(init(0)), "\"challenge\"")
+    and snapshot(restore(snapshot(init(0)))) == snapshot(init(0))
+    and Str.contains(stdio_view(init(0)), "[Challenge]")
+    and Str.contains(view(init(0)), "[Challenge]")
+}
+
+# Challenge: `challenge off` / `quit` exit to the viewer; idle viewer
+# behaviour for bare digits, hint, next and quit is unchanged; an
+# out-of-range answer costs nothing.
+expect {
+    m_start = update(init(0), 1, "challenge")
+    m_bad = update(m_start, 1, "answer 9")
+    m_quit = update(m_start, 1, "quit")
+    m_off = update(update(m_start, 1, "2"), 1, "challenge off")
+    Str.contains(m_bad.last_msg, "ERR usage: answer <1-4>")
+    and m_bad.challenge.lives == 3
+    and m_bad.challenge.round == 0
+    and !m_quit.challenge.active
+    and m_quit.current_selector == "/"
+    and Str.contains(m_quit.last_msg, "CHALLENGE OFF")
+    and !m_off.challenge.active
+    and Str.contains(m_off.last_msg, "CHALLENGE OFF")
+    and update(init(0), 1, "1").last_msg == "OK ev=1"
+    and update(init(0), 1, "hint").last_msg == "OK ev=hint"
+    and update(init(0), 1, "next").last_msg == "OK ev=next"
+    and update(init(0), 1, "quit").last_msg == "BYE"
+    and Str.contains(update(init(0), 1, "help").last_msg, "challenge")
+}
+
+# Challenge: 4/6 wins with grade B, or C when hints drag the score
+# under 600; one life remains either way.
+expect {
+    play = |m0, cmds| List.fold(cmds, m0, |m, c| update(m, 1, c))
+    m_b = play(init(0), ["challenge", "2", "3", "1", "2", "2", "4"])
+    m_c = play(init(0), ["challenge", "hint", "2", "hint", "3", "hint", "4", "hint", "1", "hint", "1", "hint", "1"])
+    m_b.challenge.won
+    and m_b.challenge.correct == 4
+    and m_b.challenge.lives == 1
+    and m_b.challenge.score == 725
+    and m_b.challenge.grade == "B"
+    and m_c.challenge.won
+    and m_c.challenge.correct == 4
+    and m_c.challenge.lives == 1
+    and m_c.challenge.score == 575
+    and m_c.challenge.grade == "C"
 }

@@ -299,8 +299,11 @@ normalize = |key|
     else if key == "left" { "a" } else if key == "right" { "d" }
     else if key == "step" { "n" } else if key == "run" { "g" }
     else if key == "edit" { "e" } else if key == "level" { "v" }
-    else if key == "hint" { "h" }
+    else if key == "hint" { "h" } else if key == "[help]" { "help" }
     else { key }
+
+help_text : Str
+help_text = "Help (?/help): W/S/up/down pick policy row | A/D/left/right adjust | H/hint best nudge | N/step 1 tick | G/run whole day | E/edit rewind after end | V/level cycle difficulty before stepping | undo | next (after end) | reset"
 
 # Hint simulates the whole day for every one-step policy change and
 # applies the best improving nudge through the normal tape keys.
@@ -340,6 +343,7 @@ update = |m, _pid, key| step(m, normalize(key))
 step : Model, Str -> Model
 step = |m, key|
     if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "help" or key == "?" { m }
     else if key == "next" { if m.phase == "in_progress" { m } else { start(m.seed + 1, m.difficulty) } }
     else if key == "undo" {
         if m.path == "" { m }
@@ -434,7 +438,7 @@ view = |m| {
         else { "W/S pick  A/D change  H hint  N step  G run" }
     grade = if m.phase != "won" { "" } else if m.baseline - my_wait(m) >= 50 { " grade S" } else if m.baseline - my_wait(m) >= 25 { " grade A" } else if m.baseline - my_wait(m) >= 10 { " grade B" } else { " grade C" }
     danger = if m.phase == "in_progress" and longest_wait(m.riders, m.clock) >= 20 { "\nDANGER: a rider has waited ${longest_wait(m.riders, m.clock).to_str()} ticks!" } else { "" }
-    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts${grade}\n${tower}\n${rules}\n${status}\n${notice(m)}${danger}\n${hint}\n[Up] [Down] [Left] [Right] [Hint] [Step] [Run] [Edit] [Undo] [Next] [Level]"
+    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts${grade}\n${tower}\n${rules}\n${status}\n${notice(m)}${danger}\n${hint}\n[Up] [Down] [Left] [Right] [Hint] [Step] [Run] [Edit] [Undo] [Next] [Level] [Help]\n${help_text}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -527,4 +531,24 @@ expect {
     and update(play(init(0), route_zero), 1, "next") == start(1, 2)
     and Str.contains(view(play(init(0), route_zero)), "grade S")
     and update(play(start(3, 1), "g"), 1, "reset") == start(3, 1)
+}
+
+# Oracle: help, ?, and [help] are non-mutating across tuning, mid-day, and
+# finished states (never touching path/snapshot) and appear in view.
+expect {
+    m0 = init(0)
+    mid = play(m0, "sdnn")
+    done = play(m0, route_zero)
+    v = view(m0)
+    update(m0, 1, "help") == m0
+    and update(m0, 1, "?") == m0
+    and update(m0, 1, "[help]") == m0
+    and update(mid, 1, "help") == mid
+    and update(mid, 1, "?") == mid
+    and update(done, 1, "help") == done
+    and snapshot(update(mid, 1, "help")) == snapshot(mid)
+    and update(mid, 1, "help").path == "sdnn"
+    and Str.contains(v, "[Help]")
+    and Str.contains(v, "Help (?/help):")
+    and Str.contains(v, "H/hint best nudge")
 }

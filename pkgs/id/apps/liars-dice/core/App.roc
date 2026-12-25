@@ -776,9 +776,9 @@ restore = |raw| match RocJson.decode(raw) {
             names_ok = List.all(List.map_with_index(seats, |s, i| s.name == seat_name(i)), |ok| ok)
             seats_ok = List.all(seats, |s| s.count <= start_dice and (List.is_empty(s.dice) or List.len(s.dice) == s.count) and List.all(s.dice, |d| d >= 1 and d <= 6))
             phase = RocJson.get_string_or(obj, "phase", "roll")
-            turn = json_u64_or(obj, "turn", 0)
-            bid = { seat: json_u64_or(obj, "bid_seat", 0), qty: json_u64_or(obj, "bid_qty", 0), face: json_u64_or(obj, "bid_face", 0) }
-            seed = json_u64_or(obj, "seed", 0)
+            turn = RocJson.get_digits_u64_or(obj, "turn", 19, 0)
+            bid = { seat: RocJson.get_digits_u64_or(obj, "bid_seat", 19, 0), qty: RocJson.get_digits_u64_or(obj, "bid_qty", 19, 0), face: RocJson.get_digits_u64_or(obj, "bid_face", 19, 0) }
+            seed = RocJson.get_digits_u64_or(obj, "seed", 19, 0)
             cpu = RocJson.get_bool_or(obj, "cpu", Bool.False)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
             if n < 2 or n > max_seats or !names_ok or !seats_ok or !(List.any(["roll", "bid", "over"], |p| p == phase)) or turn >= n or bid.seat >= n or bid.face > 6 {
@@ -788,14 +788,14 @@ restore = |raw| match RocJson.decode(raw) {
                     seats: seats,
                     viewer: if cpu and viewer != "spectator" { "p1" } else if viewer == "spectator" or List.any(seats, |s| s.name == viewer) { viewer } else { "p1" },
                     phase: phase,
-                    round: json_u64_or(obj, "round", 1),
+                    round: RocJson.get_digits_u64_or(obj, "round", 19, 1),
                     turn: turn,
                     bid: bid,
                     has_bid: RocJson.get_bool_or(obj, "has_bid", Bool.False),
                     winner: RocJson.get_string_or(obj, "winner", ""),
                     seed: seed,
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY liars-dice")),
                     cpu: cpu,
                 }
@@ -808,7 +808,7 @@ restore_seat = |item| {
     dice_str = RocJson.get_string_or(item, "dice", "")
     {
         name: RocJson.get_string_or(item, "name", ""),
-        count: json_u64_or(item, "count", 99),
+        count: RocJson.get_digits_u64_or(item, "count", 19, 99),
         dice: parse_dice(dice_str),
         salt: RocJson.get_string_or(item, "salt", ""),
         commit: RocJson.get_string_or(item, "commit", ""),
@@ -949,9 +949,6 @@ short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {

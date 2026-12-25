@@ -226,7 +226,10 @@ mod tests {
         assert_eq!(heads([&old, &a, &b, &a, &alt], &owner, path)?, expected);
         assert_eq!(heads([&b, &alt, &a, &old], &owner, path)?, expected);
         assert_eq!(heads([&a, &next, &b], &owner, path)?, [verify(&next)?]);
-        assert_eq!(heads([&a], &owner, "apps/Checkers")?, [] as [crate::portable_graph::names::Binding; 0]);
+        assert_eq!(
+            heads([&a], &owner, "apps/Checkers")?,
+            [] as [crate::portable_graph::names::Binding; 0]
+        );
         Ok(())
     }
 

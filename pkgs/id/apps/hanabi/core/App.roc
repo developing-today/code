@@ -944,9 +944,9 @@ restore = |raw| match RocJson.decode(raw) {
         if RocJson.get_string_or(obj, "v", "") != "HANABI1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
+            seed = RocJson.get_digits_u64_or(obj, "seed", 19, 0)
             hands = List.map(json_array_or(obj, "hands"), |h| match RocJson.as_array(h) {
-                Ok(items) => List.map(items, |item| { card: json_u64_or(item, "card", 999), color_known: RocJson.get_bool_or(item, "c", Bool.False), number_known: RocJson.get_bool_or(item, "n", Bool.False) })
+                Ok(items) => List.map(items, |item| { card: RocJson.get_digits_u64_or(item, "card", 19, 999), color_known: RocJson.get_bool_or(item, "c", Bool.False), number_known: RocJson.get_bool_or(item, "n", Bool.False) })
                 Err(_) => []
             })
             n = List.len(hands)
@@ -958,9 +958,9 @@ restore = |raw| match RocJson.decode(raw) {
             cards_ok = List.all(loose, |c| c < deck_size) and List.all(RocList.indices(List.len(loose)), |i| List.count_if(loose, |c| c == (List.get(loose, i) ?? 999)) == 1)
             counted = List.len(loose) + List.fold(stacks, 0, |acc, x| acc + x) == deck_size
             phase = RocJson.get_string_or(obj, "phase", "play")
-            turn = json_u64_or(obj, "turn", 0)
-            clues = json_u64_or(obj, "clues", 99)
-            fuses = json_u64_or(obj, "fuses", 99)
+            turn = RocJson.get_digits_u64_or(obj, "turn", 19, 0)
+            clues = RocJson.get_digits_u64_or(obj, "clues", 19, 99)
+            fuses = RocJson.get_digits_u64_or(obj, "fuses", 19, 99)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
             viewer_ok = viewer == "spectator" or (match seat_index(viewer) {
                 Ok(i) => i < n
@@ -979,12 +979,12 @@ restore = |raw| match RocJson.decode(raw) {
                     fuses: fuses,
                     turn: turn,
                     last_round: RocJson.get_bool_or(obj, "last_round", Bool.False),
-                    turns_left: json_u64_or(obj, "turns_left", 0),
+                    turns_left: RocJson.get_digits_u64_or(obj, "turns_left", 19, 0),
                     phase: phase,
                     viewer: if viewer_ok { viewer } else { "p1" },
                     seed: seed,
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     cpu: RocJson.get_bool_or(obj, "cpu", Bool.False),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY hanabi")),
                 }
@@ -1002,9 +1002,6 @@ json_as_str = |v| match RocJson.as_string(v) {
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {

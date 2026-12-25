@@ -17,9 +17,7 @@ use id_sync::federation::slices::b19_signed_receipt::{
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, payload_digest, sign_envelope,
 };
-use id_sync::serving_limits::{
-    OwnerAggregateLimits, ShareServingLimits, plan_fetch,
-};
+use id_sync::serving_limits::{OwnerAggregateLimits, ShareServingLimits, plan_fetch};
 
 proptest! {
     #[test]

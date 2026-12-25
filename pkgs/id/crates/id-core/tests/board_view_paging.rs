@@ -186,7 +186,10 @@ fn cyclic_fixture_renders_back_references() {
     let back = &b.children[0];
     assert_eq!(back.back_reference, Some(oid(11)));
     assert_eq!(back.comment.object_id, oid(11));
-    assert_eq!(back.children, [] as [id_core::graph::board_view::CommentNode; 0]);
+    assert_eq!(
+        back.children,
+        [] as [id_core::graph::board_view::CommentNode; 0]
+    );
 }
 
 #[test]

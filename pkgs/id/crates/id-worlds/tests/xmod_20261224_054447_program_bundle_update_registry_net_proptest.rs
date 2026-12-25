@@ -4,9 +4,7 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_worlds::program_bundle::{
-    BUNDLE_MAGIC, ProgramBundle, ProgramSpec, export, fork,
-};
+use id_worlds::program_bundle::{BUNDLE_MAGIC, ProgramBundle, ProgramSpec, export, fork};
 use id_worlds::program_registry_net::{
     MAX_BUNDLE_FILE_BYTES, MAX_LIST_RECORDS, REGISTRY_ALPN, RegistryRequest, RegistryResponse,
 };
@@ -36,8 +34,7 @@ fn export_bundle(
         http_fetch_sources: &[],
         level: None,
     };
-    export(payload, spec, key)
-        .map_err(|err| TestCaseError::fail(format!("export failed: {err}")))
+    export(payload, spec, key).map_err(|err| TestCaseError::fail(format!("export failed: {err}")))
 }
 
 proptest! {

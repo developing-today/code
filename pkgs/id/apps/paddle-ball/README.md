@@ -14,22 +14,25 @@ Inputs are `w`/`s` (or `up`/`down`, arrow keys, buttons `[^][v]`) for
 the left paddle, `i`/`k` for the right one, `c` toggles a **CPU
 opponent** on the right paddle for solo play (tracks the ball on
 alternate ticks while it travels right; manual `i`/`k` still
-overrides), and `reset`. A click-classified primary pointer `release` on a court row
-(screen rows 1-20) moves the paddle on that half of the court to centre on
-it. The ball moves on `time.tick` events, which the program subscribes to at
-100 ms; a bare `tick` input advances the same step without a host clock.
+overrides), `p`/`pause`/`resume` toggles pause, `help`/`?` toggles
+controls help, and `reset`. A click-classified primary pointer `release` on a
+court row (screen rows 1-20) moves the paddle on that half of the court to
+centre on it. The ball moves on `time.tick` events, which the program subscribes
+to at 100 ms while active and unpaused (speeding up as points accrue); a bare
+`tick` input advances the same step without a host clock.
 
 It is the starter library's Pong-style witness for real-time play on the
 host tick clock (#21553): the court advances only on ticks, host timestamps
 never enter the state, and the serve and bounce directions come from a
 xorshift generator kept in the snapshot, so every peer replays the same rally.
 
-Records are published as JSON: both scores, the tick count, the winner, and
-an `app_result` block of kind `match`. A snapshot is fixed width: the paddles,
-the ball and its directions, the scores, the ticks, then the generator state
-and the seed. One that play could not leave (a paddle off the court, the ball
-on an edge column while play goes on, or both sides at five) restores a new
-game.
+Records are published as JSON: both scores, the tick count, `paused`, the
+winner, and an `app_result` block of kind `match`. A snapshot is fixed width:
+the paddles, the ball and its directions, the scores, the ticks, then the
+generator state and the seed, CPU flag (byte 62), and optional pause flag
+(byte 63 when paused). One that play could not leave (a paddle off the court,
+the ball on an edge column while play goes on, or both sides at five) restores
+a new game.
 
 ## Platforms and targets
 
@@ -38,8 +41,8 @@ with `mode = "adapter"` and `route = "/paddle-ball"`,
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
 `default_surface = "text"`, `line_mode = false`,
 `wasm_bundle = "web/paddle-ball-web.wasm"`, `purity = "impure"`, and
-`permissions = ["time.tick"]` (`wants` returns
-`{"v":1,"subscribe":["time.tick:100"],"requests":[]}`):
+`permissions = ["time.tick"]` (`wants` subscribes to `time.tick` while active
+and unpaused, returning `{}` when paused or over):
 
 - `roc-world` target: `program/main.roc` (`program/build.sh` -> `program/paddle-ball.wasm`)
 - `roc-web-wasm` target: `web/main.roc` (`web/build.sh` -> `web/paddle-ball-web.wasm`)

@@ -7,9 +7,7 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::*;
 
-use id_sync::pio::{
-    Interest, PioAnnouncement, bind_hash, overlap, read_cap_hash, reconcile,
-};
+use id_sync::pio::{Interest, PioAnnouncement, bind_hash, overlap, read_cap_hash, reconcile};
 use id_sync::receive_budget::{ReceiveBudget, ReceiveHeadroomMetrics, ReceivePause};
 use id_sync::serving_limits::{OwnerAggregateLimits, ShareServingLimits};
 use id_sync::snapshot_serving::{SnapshotReadContext, SnapshotServing};

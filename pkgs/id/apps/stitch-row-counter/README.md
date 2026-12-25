@@ -22,3 +22,23 @@ roc test core/main.roc
 bash web/build.sh
 bash verify.sh
 ```
+
+## Arcade pass (2026-12-24, lane TX)
+
+**Pattern Quest** (`challenge` command or the Challenge button) layers an exact-target knitting game over the counter without touching the saved gauge or counter: quest moves advance only quest progress, and with no challenge running the app — lines, records, buttons (plus the additive Challenge button) and the legacy snapshot — is unchanged. `challenge` (re)starts a fresh quest at round 1 with banked score 0; `reset` clears everything as before, and `example` still loads the plain example.
+
+Each of the 5 rounds asks for an exact row and stitch target within a move budget, with 3 lives. Moves are the counter's own verbs plus one new one: `row` (+1 row), `repeat` / `repeat <count>` (+the round's repeat size in rows per repeat), `stitch` (+1 stitch) and `increase` (+5 stitches). Overshooting either target frogs the move and costs a life; running out of moves or lives loses the round. A DANGER line warns at 1 life or 2 moves left. While a quest is active the button row is [Challenge] [Hint] [Next] [Help] [Reset] plus Add row / Add stitch / Increase +5 / Complete repeat.
+
+| Round | Target rows | Target stitches | Repeat size | Move budget |
+| --- | --- | --- | --- | --- |
+| 1 | 8 | 10 | 4 | 6 |
+| 2 | 14 | 17 | 6 | 11 |
+| 3 | 21 | 23 | 7 | 12 |
+| 4 | 30 | 28 | 10 | 13 |
+| 5 | 44 | 37 | 11 | 15 |
+
+Scoring: live score is banked score + 10 per quest row + 5 per quest stitch, minus hint penalties (floored at 0). `hint` costs 25 points and reports the rows/stitches remaining with a suggested move. Clearing a round banks progress points + 25 per unused move + 50 per remaining life (minus penalties) and shows a QUEST COMPLETE banner with a grade (S: no lives lost and at least 2 moves spare; A: either; B: 2 lives left; C: otherwise); losing shows QUEST FAILED and keeps the previously banked score. `next` after a win or a loss starts the next, harder round with the banked score kept; after round 5 it wraps to cycle 2, where round targets grow by 4 rows and 3 stitches and budgets by 2 per cycle. `next` mid-round, and `hint`/`next` with no challenge running, are rejected; counter moves are blocked once a round is won or lost until `next` or `challenge`.
+
+Snapshots encode the quest only while it is active, appended to the usual state as ` quest <status> <round> <cycle> <rows> <stitches> <moves-left> <lives> <banked> <penalty>` (status 1 playing, 2 won, 3 lost), so a quest with no saved gauge/counter snapshots as `state 0 0 0 0 0 0 0 0 quest …`. Inactive snapshots are byte-identical to the legacy format, and restore validates quest ranges and status consistency (a won round is exactly on target, a lost round is out of moves or lives, and so on) before accepting the appended form. The pass adds 54 inline `expect` tests (88 total) covering start, progress/scoring, overshoot and budget losses, DANGER, hint cost, clean and scrappy win grades, `next` after win/loss, cycle wrap, buttons/goal lines, snapshot round-trips, and legacy behaviour unchanged.
+
+Second pass (lane UL tranche DH): the view lines always declare the text button row `[Challenge] [Row] [Stitch] [Hint] [Next] [Example] [Help] [Reset]` (65 columns), and typing any button word (`challenge`, `row`, `stitch`, `hint`, `next`, `example`, `help`, `reset`) runs it in the state where it applies. `again` is an alias for `challenge`, restarting Pattern Quest at round 1 with the banked score cleared; the help text mentions both. Snapshot format is unchanged. The pass adds 11 inline `expect` tests (99 total) covering the button row in the view, the `again` restart, and each button command being accepted.

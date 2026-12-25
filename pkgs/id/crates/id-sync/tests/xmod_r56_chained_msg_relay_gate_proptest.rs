@@ -4,8 +4,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{
-    ChainedContent, ChainedEnvelope, DedupeSet, RelayedMessage, chain_contains_relay,
-    relay_refusal,
+    ChainedContent, ChainedEnvelope, DedupeSet, RelayedMessage, chain_contains_relay, relay_refusal,
 };
 use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, RelayGate};
 use proptest::prelude::*;

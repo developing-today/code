@@ -93,25 +93,25 @@ update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_jso
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "upload" or kind == "media" {
         add_media(
             model,
-            str_field(doc, "id"),
-            str_field(doc, "album"),
-            str_field(doc, "blake3"),
-            str_field(doc, "mime"),
+            RocJson.get_string_or(doc, "id", ""),
+            RocJson.get_string_or(doc, "album", ""),
+            RocJson.get_string_or(doc, "blake3", ""),
+            RocJson.get_string_or(doc, "mime", ""),
             RocJson.get_number_u64_or(doc, "size", 0),
-            str_field(doc, "caption"),
+            RocJson.get_string_or(doc, "caption", ""),
         )
     } else if kind == "album" {
-        add_album(model, str_field(doc, "id"), str_field(doc, "title"))
+        add_album(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "title", ""))
     } else if kind == "like" {
-        like_media(model, str_field(doc, "id"))
+        like_media(model, RocJson.get_string_or(doc, "id", ""))
     } else if kind == "comment" {
-        comment_media(model, str_field(doc, "id"), str_field(doc, "author"), str_field(doc, "text"))
+        comment_media(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "author", ""), RocJson.get_string_or(doc, "text", ""))
     } else if kind == "caption" {
-        add_caption_item(model, str_field(doc, "text"))
+        add_caption_item(model, RocJson.get_string_or(doc, "text", ""))
     } else {
         model
     }
@@ -335,37 +335,34 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "IG1" {
+        if RocJson.get_string_or(doc, "v", "") != "IG1" {
             init(0)
         } else {
-            albums = List.map(RocJson.get_array_or(doc, "albums", []), |i| { id: str_field(i, "id"), title: str_field(i, "title") })
+            albums = List.map(RocJson.get_array_or(doc, "albums", []), |i| { id: RocJson.get_string_or(i, "id", ""), title: RocJson.get_string_or(i, "title", "") })
             media = List.map(RocJson.get_array_or(doc, "media", []), |i| {
-                id: str_field(i, "id"),
-                album: str_field(i, "album"),
-                blake3: str_field(i, "blake3"),
-                mime: str_field(i, "mime"),
+                id: RocJson.get_string_or(i, "id", ""),
+                album: RocJson.get_string_or(i, "album", ""),
+                blake3: RocJson.get_string_or(i, "blake3", ""),
+                mime: RocJson.get_string_or(i, "mime", ""),
                 mime_valid: RocJson.get_bool_or(i, "mime_valid", Bool.False),
                 size: RocJson.get_number_u64_or(i, "size", 0),
-                caption: str_field(i, "caption"),
+                caption: RocJson.get_string_or(i, "caption", ""),
                 likes: RocJson.get_number_u64_or(i, "likes", 0),
-                comments: List.map(RocJson.get_array_or(i, "comments", []), |c| { author: str_field(c, "author"), text: str_field(c, "text") }),
+                comments: List.map(RocJson.get_array_or(i, "comments", []), |c| { author: RocJson.get_string_or(c, "author", ""), text: RocJson.get_string_or(c, "text", "") }),
             })
             {
                 albums: if List.is_empty(albums) { init(0).albums } else { albums },
                 media: media,
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
-                outcome: str_field(doc, "outcome"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY instagram",
             }
         }
 }
 
 # --- Shared helpers --------------------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 tail_after_first_space : Str -> Str
 tail_after_first_space = |s| {

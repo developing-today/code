@@ -11,6 +11,7 @@ Pure, deterministic Obsidian-style D5 polar radial graph explorer in Roc (`purit
 - Tracks `cuts: { budget, radius }`, per-node `more` truncation counter, `ignored_supersedes`, `skipped_unknown_verbs`, `claims_untrusted`, and `edited` badge on valid author supersede.
 - All 5 canonical intents (`identify`, `identify-link`, `open`, `inspect-link`, `focus`) where `frame_changes` is `true` only on `focus`.
 - §6 plain-text List/Tree floor with `<- reply:`, `-> quote:`, and `also linked:` markers and zero `0x1B` bytes.
+- Arcade challenge mode: five escalating rounds derived only from the visible (read-authority-filtered) frame — node/ring/edge counts, `more` + non-tree edges, then polar angles (combined counts and the angle sum at level 2+) — with a HUD (goal/score/banked/level/round/lives/tries/streak), declared button row in the view, and `DANGER` warnings on the last try/life. Private or unreadable objects never enter a question, hint, HUD, or record.
 
 ## Commands
 
@@ -24,6 +25,13 @@ Pure, deterministic Obsidian-style D5 polar radial graph explorer in Roc (`purit
 - `viewer <name>`
 - `since <iso|none>`
 - `quit`
+- `challenge` — start a 5-round run (goal 600 at level 1, +100/level; 3 lives, 3 tries per round). Frame-changing commands lock while playing; read-only commands still work.
+- `answer <n>` (or a bare number) — round base 100/150/200/250/300 (+50/level above 1) plus a 25-per-streak bonus; exhausting a round's tries costs a life. Win by finishing round 5 alive at or above the goal; grades S/A/B/C/D/F.
+- `hint` — graph-specific hint plus answer parity, costing 30 points (deducted from score, remainder carried as a penalty on the next correct award).
+- `next` — after a win, bank the score and start the next, harder level.
+- `off` / `challenge off` / `quit` — leave the challenge (banked score and level are kept; unbanked score is forfeited). Idle `quit` still replies `BYE`.
+
+Challenge state round-trips through snapshots (still `GE1`; legacy snapshots without challenge fields restore with the challenge off), and idle records/snapshots are byte-identical to the pre-challenge app.
 
 ## Build & Test
 

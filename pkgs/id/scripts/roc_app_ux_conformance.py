@@ -50,7 +50,18 @@ GAP_BUCKETS = (
     "non_game_missing_reset",
 )
 
-KIT_MARKER_RE = re.compile(r"(?:id-app-kit|id-utility-kit)")
+KIT_MARKER_RE = re.compile(r"(?:^|/)(?:id-app-kit|id-utility-kit)(?:/|$)")
+KIT_HEADER_START_RE = re.compile(
+    r"\A\s*(?:"
+    r"(?:app|package|module)\s+\[[^\]]*\]"
+    r'|platform\s+(?:"[^"]*"|[A-Za-z_][A-Za-z0-9_]*)[^{]*?\bpackages'
+    r"|packages"
+    r")\s*\{"
+)
+KIT_PACKAGE_ENTRY_RE = re.compile(
+    r'\b[A-Za-z_][A-Za-z0-9_]*\s*:\s*(?:platform\s+)?"([^"]+)"'
+)
+KIT_IMPORT_RE = re.compile(r'^import\s+(?:"([^"]+)"|([A-Za-z0-9_.-]+))')
 TIME_TICK_CODE_RE = re.compile(r'"time\.tick(?::[^"]*)?"')
 PAUSE_RE = re.compile(
     r"(?:"
@@ -244,6 +255,105 @@ def _iter_roc_files(app_dir: Path) -> tuple[list[Path], list[Path]]:
     return substantive, kit_files
 
 
+def _find_matching_brace(text: str, open_idx: int) -> int | None:
+    """Return index of the `}` matching `{` at open_idx, ignoring quoted strings."""
+    depth = 0
+    in_str = False
+    escaped = False
+    for idx in range(open_idx, len(text)):
+        ch = text[idx]
+        if escaped:
+            escaped = False
+            continue
+        if in_str:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return idx
+    return None
+
+
+def _bracket_delta(code_line: str) -> int:
+    """Return net `[` minus `]` count outside double-quoted strings."""
+    in_str = False
+    escaped = False
+    delta = 0
+    for ch in code_line:
+        if escaped:
+            escaped = False
+            continue
+        if in_str:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == "[":
+                delta += 1
+            elif ch == "]":
+                delta -= 1
+    return delta
+
+
+def declares_kit(uncommented: str) -> bool:
+    """Return True iff comment-stripped Roc source imports id-app-kit/id-utility-kit.
+
+    Only genuine Roc header package mappings (app/package/module/platform/packages)
+    and contiguous top-level import statements credit kit adoption; arbitrary string
+    literals, record literals, or body text do not.
+    """
+    rest = uncommented
+    header_match = KIT_HEADER_START_RE.match(uncommented)
+    if header_match is not None:
+        open_idx = header_match.end() - 1
+        close_idx = _find_matching_brace(uncommented, open_idx)
+        if close_idx is None:
+            return False
+        header_body = uncommented[open_idx + 1 : close_idx]
+        for entry in KIT_PACKAGE_ENTRY_RE.finditer(header_body):
+            if KIT_MARKER_RE.search(entry.group(1)):
+                return True
+        rest = uncommented[close_idx + 1 :]
+
+    in_import = False
+    bracket_depth = 0
+    for line in rest.splitlines():
+        if not line.strip():
+            continue
+        if in_import and (bracket_depth > 0 or line[0].isspace()):
+            bracket_depth = max(0, bracket_depth + _bracket_delta(line))
+            if bracket_depth == 0:
+                in_import = False
+            continue
+        if line[0].isspace():
+            break
+        imp_match = KIT_IMPORT_RE.match(line)
+        if imp_match is None:
+            break
+        quoted_path, module_name = imp_match.groups()
+        if quoted_path is not None and KIT_MARKER_RE.search(quoted_path):
+            return True
+        if module_name is not None and module_name.split(".", 1)[0] in (
+            "id-app-kit",
+            "id-utility-kit",
+        ):
+            return True
+        bracket_depth = max(0, _bracket_delta(line))
+        in_import = bracket_depth > 0 or line.rstrip().endswith(("exposing", ","))
+    return False
+
+
 def analyze_app(app_dir: Path, metadata: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Analyze a single app directory and return its UX conformance facts."""
     app_id = app_dir.name
@@ -271,7 +381,7 @@ def analyze_app(app_dir: Path, metadata: dict[str, dict[str, Any]]) -> dict[str,
         except (OSError, UnicodeDecodeError):
             continue
         uncommented = "\n".join(strip_roc_comment(line) for line in raw.splitlines())
-        if KIT_MARKER_RE.search(uncommented):
+        if declares_kit(uncommented):
             uses_kit = True
             break
 

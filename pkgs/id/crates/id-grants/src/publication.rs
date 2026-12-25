@@ -495,8 +495,7 @@ mod tests {
             );
         }
         // A canonically minted share id still parses and publishes.
-        let share: ShareId =
-            serde_json::from_str(&format!("\"{}\"", minted.as_str())).unwrap();
+        let share: ShareId = serde_json::from_str(&format!("\"{}\"", minted.as_str())).unwrap();
         assert!(book.publish(&mut grants, share, sample_request()).is_ok());
     }
 

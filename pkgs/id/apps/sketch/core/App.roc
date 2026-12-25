@@ -97,7 +97,7 @@ update = |model, pid, ev|
 
 apply_json_cmd : Model, U64, RocJson -> Model
 apply_json_cmd = |model, pid, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "BeginDraft" {
         pts = parse_draft_points(doc)
         {
@@ -117,14 +117,14 @@ apply_json_cmd = |model, pid, doc| {
             outcome: "preview-only",
         }
     } else if kind == "Redeliver" {
-        ref_id = str_field(doc, "ref")
+        ref_id = RocJson.get_string_or(doc, "ref", "")
         if ref_id != "" and List.any(model.folded, |e| e == ref_id) {
             { ..model, outcome: "already-folded" }
         } else {
             { ..model, outcome: "refused" }
         }
     } else {
-        ev_id = str_field(doc, "event")
+        ev_id = RocJson.get_string_or(doc, "event", "")
         if ev_id != "" and List.any(model.folded, |e| e == ev_id) {
             { ..model, outcome: "already-folded" }
         } else if kind == "ConfirmStroke" {
@@ -132,9 +132,9 @@ apply_json_cmd = |model, pid, doc| {
         } else if kind == "AddShape" {
             add_shape_cmd(model, pid, doc, ev_id)
         } else if kind == "UndoOwnStroke" {
-            undo_own_stroke(model, pid, str_field(doc, "id"), ev_id)
+            undo_own_stroke(model, pid, RocJson.get_string_or(doc, "id", ""), ev_id)
         } else if kind == "CopyOwnStroke" {
-            copy_own_stroke(model, pid, str_field(doc, "id"), str_field(doc, "copy_of"), ev_id)
+            copy_own_stroke(model, pid, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "copy_of", ""), ev_id)
         } else {
             { ..model, outcome: "refused" }
         }
@@ -143,17 +143,17 @@ apply_json_cmd = |model, pid, doc| {
 
 confirm_stroke : Model, U64, RocJson, Str -> Model
 confirm_stroke = |model, pid, doc, ev_id| {
-    id = str_field(doc, "id")
+    id = RocJson.get_string_or(doc, "id", "")
     if id == "" or has_stroke(model.strokes, id) {
         { ..model, outcome: "refused" }
     } else {
-        instrument = str_field(doc, "instrument")
+        instrument = RocJson.get_string_or(doc, "instrument", "")
         p_val = i64_field_or(doc, "pressure", -1)
         # Pressure honesty: only genuine stylus input with declared pressure records pressure.
         has_p = instrument == "stylus" and p_val >= 0
-        shape_raw = str_field(doc, "shape")
+        shape_raw = RocJson.get_string_or(doc, "shape", "")
         shape = normalize_shape(shape_raw)
-        label = str_field(doc, "label")
+        label = RocJson.get_string_or(doc, "label", "")
         pts = if List.is_empty(model.draft_points) { [{ x: 0, y: 0 }] } else { model.draft_points }
         stroke = {
             id: id,
@@ -180,16 +180,16 @@ confirm_stroke = |model, pid, doc, ev_id| {
 
 add_shape_cmd : Model, U64, RocJson, Str -> Model
 add_shape_cmd = |model, pid, doc, ev_id| {
-    id = str_field(doc, "id")
+    id = RocJson.get_string_or(doc, "id", "")
     if id == "" or has_stroke(model.strokes, id) {
         { ..model, outcome: "refused" }
     } else {
-        shape = normalize_shape(str_field(doc, "shape"))
+        shape = normalize_shape(RocJson.get_string_or(doc, "shape", ""))
         x1 = i64_field_or(doc, "x", 0)
         y1 = i64_field_or(doc, "y", 0)
         x2 = i64_field_or(doc, "x2", x1 + 40)
         y2 = i64_field_or(doc, "y2", y1 + 30)
-        label = str_field(doc, "label")
+        label = RocJson.get_string_or(doc, "label", "")
         stroke = {
             id: id,
             author: pid,
@@ -446,7 +446,7 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "SKT1" {
+        if RocJson.get_string_or(doc, "v", "") != "SKT1" {
             init(0)
         } else {
             strokes = List.map(RocJson.get_array_or(doc, "strokes", []), decode_stroke)
@@ -457,7 +457,7 @@ restore = |text| match RocJson.decode(text) {
                 draft_points: [],
                 strokes: strokes,
                 folded: folded,
-                outcome: str_field(doc, "outcome"),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY sketch",
             }
         }
@@ -465,12 +465,12 @@ restore = |text| match RocJson.decode(text) {
 
 decode_stroke : RocJson -> Stroke
 decode_stroke = |item| {
-    id: str_field(item, "id"),
+    id: RocJson.get_string_or(item, "id", ""),
     author: RocJson.get_number_u64_or(item, "author", 0),
-    shape: normalize_shape(str_field(item, "shape")),
+    shape: normalize_shape(RocJson.get_string_or(item, "shape", "")),
     points: List.map(RocJson.get_array_or(item, "points", []), decode_point),
-    label: str_field(item, "label"),
-    copy_of: str_field(item, "copy_of"),
+    label: RocJson.get_string_or(item, "label", ""),
+    copy_of: RocJson.get_string_or(item, "copy_of", ""),
     has_pressure: RocJson.get_bool_or(item, "has_pressure", Bool.False),
     pressure: i64_field_or(item, "pressure", 0),
     alive: RocJson.get_bool_or(item, "alive", Bool.False),
@@ -526,9 +526,6 @@ find_stroke = |strokes, id| match List.find_first(strokes, |s| s.id == id) {
 
 append_if_nonempty : List(Str), Str -> List(Str)
 append_if_nonempty = |xs, s| if s == "" { xs } else { List.append(xs, s) }
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {

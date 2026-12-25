@@ -90,16 +90,16 @@ update = |model, pid, ev| {
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "SaveNote" or kind == "save" {
-        name = str_field(doc, "name")
-        content = str_field(doc, "content")
-        pol = str_field(doc, "policy")
+        name = RocJson.get_string_or(doc, "name", "")
+        content = RocJson.get_string_or(doc, "content", "")
+        pol = RocJson.get_string_or(doc, "policy", "")
         note_name = if name == "" { free_note_name(model.notes, List.len(model.notes) + 1) } else { name }
         policy = if pol == "private" { "private" } else { "public" }
         save_note(model, note_name, content, policy)
     } else if kind == "Select" or kind == "open" {
-        name = str_field(doc, "name")
+        name = RocJson.get_string_or(doc, "name", "")
         if has_note(model.notes, name) {
             { ..model, active_note: name }
         } else {
@@ -523,13 +523,13 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "OBS1" {
+        if RocJson.get_string_or(doc, "v", "") != "OBS1" {
             init(0)
         } else {
             restored_notes = List.map(RocJson.get_array_or(doc, "notes", []), |item| {
-                name = str_field(item, "name")
-                content = str_field(item, "content")
-                pol = str_field(item, "policy")
+                name = RocJson.get_string_or(item, "name", "")
+                content = RocJson.get_string_or(item, "content", "")
+                pol = RocJson.get_string_or(item, "policy", "")
                 parsed = parse_markdown(content)
                 {
                     name: name,
@@ -541,19 +541,16 @@ restore = |text| match RocJson.decode(text) {
             })
             {
                 notes: restored_notes,
-                active_note: str_field(doc, "active"),
+                active_note: RocJson.get_string_or(doc, "active", ""),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
                 stdio_reply: "READY Vault",
             }
         }
 }
 
 # --- Shared wasm32-safe helpers --------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|

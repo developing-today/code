@@ -15,10 +15,7 @@ use id_sync::federation::slices::b23_routing_state::{
 use proptest::prelude::*;
 
 fn arb_status() -> impl Strategy<Value = LinkStatus> {
-    prop_oneof![
-        Just(LinkStatus::Reachable),
-        Just(LinkStatus::Unreachable),
-    ]
+    prop_oneof![Just(LinkStatus::Reachable), Just(LinkStatus::Unreachable),]
 }
 
 proptest! {

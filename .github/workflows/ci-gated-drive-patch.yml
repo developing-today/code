@@ -561,6 +561,19 @@ jobs:
                   print(tail)
                   errors.append(f"{kind} failed for {target_name}: {' '.join(cmd)} (rc={proc.returncode})")
 
+          # A touched app file must not paste back a helper that a shared Roc
+          # package already provides (#31400). Only the patch's own files are
+          # scanned, so an older copy elsewhere never blocks it.
+          touched_app_roc = sorted({
+              str(p)
+              for e in targets
+              if e.get("kind") == "app"
+              for p in e.get("touched_files", [])
+              if str(p).endswith(".roc") and Path(str(p)).is_file()
+          })
+          if not errors and touched_app_roc:
+              run_step("helper_guard", "touched apps", ["python3", "pkgs/id/scripts/roc_shared_helper_guard.py", *touched_app_roc])
+
           if not errors:
               for entry in targets:
                   kind = str(entry["kind"])
