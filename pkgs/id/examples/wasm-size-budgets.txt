@@ -8,6 +8,7 @@ aquarium-stocking 655360 # measured 576786 bytes, 2026-12-25
 archivists-conspiracy 655360 # measured 563559 bytes, 2026-12-23
 bastion-turn 917504 # measured 826461 bytes, 2026-12-23
 bloodline-ascent 20971520 # measured 19035302 bytes, 2026-12-25
+bridge 524288 # measured 427301 bytes, 2026-12-25
 burrow 524288 # measured 434853 bytes, 2026-12-25
 cal-personal 720896 # measured 621927 bytes, 2026-12-23
 calc-sci-rpn 524288 # measured 434922 bytes, 2026-12-23
@@ -29,12 +30,14 @@ dragon-inn-door 1310720 # measured 1164918 bytes, 2026-12-23
 ember-engine-idle 655360 # measured 588922 bytes, 2026-12-23
 fence-post-calc 786432 # measured 697291 bytes, 2026-12-25
 floor-pack 720896 # measured 606400 bytes, 2026-12-25
+focus-blocks 524288 # measured 475811 bytes, 2026-12-25
 frame-mitre-calc 655360 # measured 592729 bytes, 2026-12-25
 futoshiki 589824 # measured 493774 bytes, 2026-12-23
 ghost-armada 1441792 # measured 1258479 bytes, 2026-12-24
 gin-rummy 524288 # measured 458250 bytes, 2026-12-25
 grade-gpa-calc 589824 # measured 513492 bytes, 2026-12-25
 guildhall-frontier 2949120 # measured 2645126 bytes, 2026-12-23
+hanabi 524288 # measured 425735 bytes, 2026-12-25
 hearts 524288 # measured 420345 bytes, 2026-12-25
 heirloom-bazaar 2818048 # measured 2529373 bytes, 2026-12-25
 hex-tactics 655360 # measured 560223 bytes, 2026-12-25
@@ -47,7 +50,7 @@ loan-debt-amortizer 524288 # measured 426764 bytes, 2026-12-23
 markdown-table-pivot 524288 # measured 469939 bytes, 2026-12-23
 mini-crossword 524288 # measured 467221 bytes, 2026-12-25
 notebook 524288 # measured 437482 bytes, 2026-12-23
-pacifism 1245184 # measured 1124860 bytes, 2026-12-23
+pacifism 1441792 # measured 1275653 bytes, 2026-12-25
 riichi-mahjong 786432 # measured 677090 bytes, 2026-12-23
 shoe-size-convert 524288 # measured 428628 bytes, 2026-12-23
 skat 786432 # measured 698703 bytes, 2026-12-25

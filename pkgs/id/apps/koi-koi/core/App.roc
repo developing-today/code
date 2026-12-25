@@ -245,7 +245,7 @@ shown : U64 -> Str
 shown = |c| "${card_name(c)}:${List.get(pictures, c) ?? "?"}"
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |list| List.keep_if(RocList.indices(48), |c| holds(list, c))
+sort_cards = |list| List.keep_if(RocList.indices(48), |c| List.contains(list, c))
 
 cards_text : List(U64) -> Str
 cards_text = |list| if List.is_empty(list) { "(none)" } else { Str.join_with(List.map(list, shown), " ") }
@@ -262,13 +262,13 @@ has_four = |field| List.any(RocList.indices(12), |m| List.len(List.keep_if(field
 Yaku : { name : Str, points : U64 }
 
 count_in : List(U64), List(U64) -> U64
-count_in = |caps, wanted| List.len(List.keep_if(wanted, |c| holds(caps, c)))
+count_in = |caps, wanted| List.len(List.keep_if(wanted, |c| List.contains(caps, c)))
 
 ## The yaku a pile of captured cards makes.
 yaku_of : List(U64) -> List(Yaku)
 yaku_of = |caps| {
     lights = count_in(caps, brights)
-    rain = holds(caps, rain_man)
+    rain = List.contains(caps, rain_man)
     animals = List.len(List.keep_if(caps, |c| kind(c) == 1))
     ribbons = List.len(List.keep_if(caps, |c| kind(c) == 2))
     plain = List.len(List.keep_if(caps, |c| kind(c) == 3 or c == sake))
@@ -284,8 +284,8 @@ yaku_of = |caps| {
         []
     }
     cups = List.concat(
-        if holds(caps, curtain) and holds(caps, sake) { [{ name: "flower viewing", points: 5 }] } else { [] },
-        if holds(caps, moon) and holds(caps, sake) { [{ name: "moon viewing", points: 5 }] } else { [] },
+        if List.contains(caps, curtain) and List.contains(caps, sake) { [{ name: "flower viewing", points: 5 }] } else { [] },
+        if List.contains(caps, moon) and List.contains(caps, sake) { [{ name: "moon viewing", points: 5 }] } else { [] },
     )
     sets = List.concat(
         List.concat(
@@ -446,7 +446,7 @@ lay = |field, c, target| {
     if List.is_empty(took) {
         { field: sort_cards(List.append(field, c)), taken: [] }
     } else {
-        { field: List.keep_if(field, |f| !(holds(took, f))), taken: List.prepend(took, c) }
+        { field: List.keep_if(field, |f| !(List.contains(took, f))), taken: List.prepend(took, c) }
     }
 }
 
@@ -463,11 +463,11 @@ do_play = |model, seat, card_text, target_text| {
         fail(model, "say_koikoi_or_stop")
     } else if c >= 48 {
         fail(model, "unknown_card")
-    } else if !(holds(hand, c)) {
+    } else if !(List.contains(hand, c)) {
         fail(model, "not_in_hand")
     } else if List.len(found) == 2 and target_text == "" {
         fail(model, "choose_a_match")
-    } else if target_text != "" and !(holds(found, target)) {
+    } else if target_text != "" and !(List.contains(found, target)) {
         fail(model, "not_a_match")
     } else {
         first = lay(model.field, c, target)
@@ -578,7 +578,7 @@ caps_value : List(U64) -> U64
 caps_value = |caps| {
     plain_raw = List.len(List.keep_if(caps, |c| kind(c) == 3 or c == sake))
     plain = if plain_raw > 10 { 10 } else { plain_raw }
-    points_of(caps) * 100 + count_in(caps, brights) * 15 + List.len(List.keep_if(caps, |c| kind(c) == 1)) * 7 + List.len(List.keep_if(caps, |c| kind(c) == 2)) * 7 + plain * 3 + count_in(caps, ino) * 12 + count_in(caps, poetry) * 12 + count_in(caps, blues) * 12 + (if holds(caps, sake) { 10 } else { 0 })
+    points_of(caps) * 100 + count_in(caps, brights) * 15 + List.len(List.keep_if(caps, |c| kind(c) == 1)) * 7 + List.len(List.keep_if(caps, |c| kind(c) == 2)) * 7 + plain * 3 + count_in(caps, ino) * 12 + count_in(caps, poetry) * 12 + count_in(caps, blues) * 12 + (if List.contains(caps, sake) { 10 } else { 0 })
 }
 
 ## Score playing `c` (taking `target` when two field cards match) from a
@@ -926,9 +926,6 @@ hand_of = |model, seat| List.get(model.hands, seat) ?? []
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
 
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
-
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
@@ -1016,7 +1013,7 @@ card_tokens = |text| {
 hides_hands : Model -> Bool
 hides_hands = |model| {
     public = List.fold(model.captured, model.field, |acc, l| List.concat(acc, l))
-    List.all(card_tokens(records(model)), |c| holds(public, c))
+    List.all(card_tokens(records(model)), |c| List.contains(public, c))
 }
 
 # The deck: twelve months of four, five brights, nine animals, ten ribbons
@@ -1056,13 +1053,13 @@ expect {
     pick = run(m, ["as p1", "play 2c 2b"])
     all = run(m, ["as p1", "play 4d"])
     lone = run(m, ["as p1", "play 5c"])
-    list_at(one.captured, 0) == cards("1a 1c") and holds(one.field, parse_card("12b")) and one.turn == 1 and one.pile == cards("6a")
+    list_at(one.captured, 0) == cards("1a 1c") and List.contains(one.field, parse_card("12b")) and one.turn == 1 and one.pile == cards("6a")
     and hand_of(one, 0) == cards("2c 4d 5c")
     and run(m, ["as p1", "play 2c"]).last_msg == "ERROR: choose_a_match"
     and run(m, ["as p1", "play 2c 3c"]).last_msg == "ERROR: not_a_match"
-    and list_at(pick.captured, 0) == cards("2b 2c") and holds(pick.field, parse_card("2a"))
+    and list_at(pick.captured, 0) == cards("2b 2c") and List.contains(pick.field, parse_card("2a"))
     and list_at(all.captured, 0) == cards("4a 4b 4c 4d")
-    and list_at(lone.captured, 0) == [] and holds(lone.field, parse_card("5c"))
+    and list_at(lone.captured, 0) == [] and List.contains(lone.field, parse_card("5c"))
     and run(m, ["as p1", "play 9c"]).last_msg == "ERROR: not_in_hand"
     and run(m, ["as p1", "play 13a"]).last_msg == "ERROR: unknown_card"
     and run(m, ["as p2", "play 9c"]).last_msg == "ERROR: not_your_turn"
@@ -1182,7 +1179,7 @@ expect {
     and played.moves == ["p1 play 8a"] and played.phase == "decide"
     and Str.starts_with(played.last_msg, "CPU p1 play 8a")
     and pick.moves == ["p1 play 2c 2b"]
-    and discard.moves == ["p1 play 5c"] and holds(hand_of(discard, 0), parse_card("1a"))
+    and discard.moves == ["p1 play 5c"] and List.contains(hand_of(discard, 0), parse_card("1a"))
     and caps_value(cards("1a 3a 8a")) > caps_value(cards("1a 3a"))
 }
 

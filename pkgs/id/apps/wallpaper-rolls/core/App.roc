@@ -124,7 +124,7 @@ init = |_seed| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Measure every length in metres and opening area in square metres. Use 0 for an unpatterned or unbroken wall. ${help} Arcade: challenge starts 5 rooms; answer <rolls> the exact rolls to buy, hint (-25), next after a win/lose.", { reset: init, example, apply })
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Measure every length in metres and opening area in square metres. Use 0 for an unpatterned or unbroken wall. ${help} Arcade: challenge starts 5 rooms; answer <rolls> (or just <rolls> during a room) the exact rolls to buy, hint (-25), next or again after a win/lose; again otherwise starts a challenge.", { reset: init, example, apply })
 
 example : Model -> Model
 example = |model| apply(model, ["roll", "14", "2.4", "0.53", "10.05", "0.53", "1.5"])
@@ -139,8 +139,10 @@ largest_repeat = 100000
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     cmd = Commands.arg(words, 0)
-    if cmd == "challenge" or cmd == "answer" or cmd == "hint" or cmd == "next" {
+    if cmd == "challenge" or cmd == "answer" or cmd == "hint" or cmd == "next" or cmd == "again" {
         apply_challenge(model, words)
+    } else if model.ch_active and !model.ch_done and List.len(words) == 1 and Portions.amount(cmd, 0) != Portions.invalid {
+        ch_answer(model, ["answer", cmd])
     } else {
         apply_calc(model, words)
     }
@@ -303,9 +305,9 @@ ch_grade = |score|
 ch_prompt : Model -> Str
 ch_prompt = |m|
     if m.ch_done and m.ch_won {
-        "YOU WIN! All 5 rooms cleared. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next for a harder set (score banks)."
+        "YOU WIN! All 5 rooms cleared. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next or again for a harder set (score banks)."
     } else if m.ch_done {
-        "GAME OVER - out of lives. Score: ${m.ch_score.to_str()}. Type next for a new set (score banks)."
+        "GAME OVER - out of lives. Score: ${m.ch_score.to_str()}. Type next or again for a new set (score banks)."
     } else {
         r = ch_params(m.ch_set, m.ch_round)
         "Room ${(m.ch_round + 1).to_str()}/5: wall ${hundredths(r.length)} m long x ${hundredths(r.height)} m high, rolls ${hundredths(r.width)} m wide x ${hundredths(r.roll)} m long, pattern repeat ${hundredths(r.repeat)} m, openings ${hundredths(r.openings)} sq m. Enter answer <rolls>."
@@ -328,7 +330,9 @@ arcade_lines = |m| {
     buttons = "[Challenge] [Hint] [Next] [Example] [Help] [Reset]"
     if m.ch_active {
         status = "Challenge set ${m.ch_set.to_str()} - Room ${(if m.ch_round >= 5 { 5 } else { m.ch_round + 1 }).to_str()}/5  Score: ${m.ch_score.to_str()}  Banked: ${m.ch_banked.to_str()}  Lives: ${m.ch_lives.to_str()}"
-        danger = if !m.ch_done and m.ch_lives == 1 { ["DANGER: 1 life left!"] } else { [] }
+        life_danger = if !m.ch_done and m.ch_lives == 1 { ["DANGER: 1 life left!"] } else { [] }
+        pace_danger = if !m.ch_done and m.ch_round == 4 and m.ch_score + ch_points(4) < 650 { ["DANGER: final room - below win pace for an S grade (650 out of reach)."] } else { [] }
+        danger = List.concat(life_danger, pace_danger)
         hint_line = if m.ch_hinted and !m.ch_done { ["Hint: ${ch_hint_text(m)}"] } else { [] }
         List.concat([goal, status, ch_prompt(m)], List.concat(danger, List.concat(hint_line, [buttons])))
     } else {
@@ -372,6 +376,14 @@ apply_challenge = |model, words| {
             ch_start(model, model.ch_set + 1, model.ch_banked + model.ch_score)
         } else {
             { ..model, ok: Bool.False, message: "Finish the current challenge first (or type challenge to start one)." }
+        }
+    } else if cmd == "again" {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, message: "Type again after a win or lose for a harder set, or to start a challenge." }
+        } else if model.ch_active and model.ch_done {
+            ch_start(model, model.ch_set + 1, model.ch_banked + model.ch_score)
+        } else {
+            ch_start(model, 1, model.ch_banked)
         }
     } else if !model.ch_active or model.ch_done {
         { ..model, ok: Bool.False, message: "No challenge room in play. Type challenge to start, or next after a win/lose." }
@@ -788,4 +800,89 @@ expect {
         !restore("roll 14.00 2.40 0.53 10.05 0.53 1.50").ch_active and
         restore(snapshot(example(init(0)))) == example(init(0)) and
         snapshot(update(m2, 1, "reset")) == ""
+}
+
+## Arcade oracle: a bare number during a room answers it (room 1 needs
+## 5 rolls); outside a challenge it keeps the calculator error.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(m0, 1, "5")
+    wrong = update(m0, 1, "9")
+    outside = update(init(0), 1, "7")
+    m1.ok and
+        m1.ch_score == 100 and
+        m1.ch_round == 1 and
+        m1.ch_correct == 1 and
+        Str.contains(m1.message, "Correct! +100 points") and
+        !wrong.ok and
+        wrong.ch_lives == 2 and
+        wrong.ch_round == 0 and
+        Str.contains(wrong.message, "too many rolls") and
+        !outside.ok and
+        !outside.ch_active and
+        outside.ch_score == 0
+}
+
+## Arcade oracle: again starts a challenge when no set is finished
+## (including a mid-game restart) and acts as next after a win or lose,
+## banking the score into a harder set.
+expect {
+    started = update(init(0), 1, "again")
+    mid = update(update(started, 1, "answer 5"), 1, "again")
+    w1 = update(started, 1, "answer 5")
+    w2 = update(w1, 1, "answer 6")
+    w3 = update(w2, 1, "answer 8")
+    w4 = update(w3, 1, "answer 11")
+    w5 = update(w4, 1, "answer 15")
+    after_win = update(w5, 1, "again")
+    l1 = update(started, 1, "answer 99")
+    l2 = update(l1, 1, "answer 99")
+    l3 = update(l2, 1, "answer 99")
+    after_lose = update(l3, 1, "again")
+    started.ok and
+        started.ch_active and
+        started.ch_set == 1 and
+        started.ch_round == 0 and
+        mid.ok and
+        mid.ch_set == 1 and
+        mid.ch_round == 0 and
+        mid.ch_score == 0 and
+        mid.ch_lives == 3 and
+        after_win.ok and
+        after_win.ch_set == 2 and
+        after_win.ch_banked == 700 and
+        after_win.ch_score == 0 and
+        after_win.ch_round == 0 and
+        after_lose.ok and
+        after_lose.ch_set == 2 and
+        after_lose.ch_banked == 0 and
+        after_lose.ch_lives == 3 and
+        after_lose.ch_round == 0 and
+        !update(init(0), 1, "again please").ok
+}
+
+## Arcade oracle: final-room pace DANGER. Hinting every room reaches
+## room 5 on 445 points (0 floored, then 75, 170, 285 before each
+## answer), and 445 + 180 cannot reach the 650 S grade; a clean run
+## reaches it on 520 and shows no pace warning.
+expect {
+    h1 = update(update(init(0), 1, "challenge"), 1, "hint")
+    h2 = update(h1, 1, "answer 5")
+    h3 = update(h2, 1, "hint")
+    h4 = update(h3, 1, "answer 6")
+    h5 = update(h4, 1, "hint")
+    h6 = update(h5, 1, "answer 8")
+    h7 = update(h6, 1, "hint")
+    hinted = update(h7, 1, "answer 11")
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 5")
+    c3 = update(c2, 1, "answer 6")
+    c4 = update(c3, 1, "answer 8")
+    clean = update(c4, 1, "answer 11")
+    hinted.ch_round == 4 and
+        hinted.ch_score == 445 and
+        Str.contains(view(hinted), "DANGER: final room - below win pace for an S grade") and
+        clean.ch_round == 4 and
+        clean.ch_score == 520 and
+        !(Str.contains(view(clean), "DANGER: final room"))
 }

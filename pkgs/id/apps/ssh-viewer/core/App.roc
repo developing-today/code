@@ -18,6 +18,12 @@ import lib.RocText
 ##   (`raw_pty_granted: false`, `instance_bound: true`). `exec <cmd>` outputs
 ##   a clean OSC 133 JSON command block with ZERO raw ESC bytes; `pty raw`
 ##   without an explicit grant refuses with `ERROR: raw_pty_capability_required`.
+## - Arcade CHALLENGE mode (`challenge`): 6 escalating multiple-choice rounds
+##   about SSH (port 22, host keys / known_hosts, key types, auth methods,
+##   channels, agent-forwarding risk), 3 lives, streak scoring, hints at
+##   -25 pts, win at >= 4/6. Additive only: idle records/snapshots are
+##   byte-identical to the viewer-only format, and challenge state is stored
+##   in records/snapshot only while a challenge is active.
 
 HostKeyEntry : {
     host : Str,
@@ -28,6 +34,21 @@ CommandBlock : {
     command : Str,
     exit_status : U64,
     raw_pty_granted : Bool,
+}
+
+ChallengeState : {
+    is_active : Bool,
+    is_over : Bool,
+    is_won : Bool,
+    round : U64,
+    correct : U64,
+    lives : U64,
+    streak : U64,
+    best_streak : U64,
+    score : U64,
+    banked : U64,
+    level : U64,
+    hints_used : U64,
 }
 
 Model : {
@@ -48,6 +69,7 @@ Model : {
     last_error : Str,
     last_msg : Str,
     steps : U64,
+    challenge : ChallengeState,
 }
 
 App := {}.{
@@ -96,6 +118,23 @@ init = |_seed| {
     last_error: "",
     last_msg: "READY ssh-viewer banner=SSH-2.0-id-ssh-viewer display=text surface=osc133_command_blocks",
     steps: 0,
+    challenge: challenge_idle,
+}
+
+challenge_idle : ChallengeState
+challenge_idle = {
+    is_active: Bool.False,
+    is_over: Bool.False,
+    is_won: Bool.False,
+    round: 1,
+    correct: 0,
+    lives: 3,
+    streak: 0,
+    best_streak: 0,
+    score: 0,
+    banked: 0,
+    level: 1,
+    hints_used: 0,
 }
 
 wants : Model -> Str
@@ -113,6 +152,14 @@ update = |model, _pid, raw_ev| {
         "display" => handle_display(model, cmd)
         "exec" => handle_exec(model, cmd)
         "pty" => handle_pty(model, cmd)
+        "challenge" => handle_challenge(model, cmd)
+        "answer" => handle_answer_cmd(model, cmd)
+        "1" => handle_answer(model, 1)
+        "2" => handle_answer(model, 2)
+        "3" => handle_answer(model, 3)
+        "4" => handle_answer(model, 4)
+        "hint" => handle_hint(model)
+        "next" => handle_next(model)
         "disconnect" => {
             ..model,
             connected: Bool.False,
@@ -124,23 +171,19 @@ update = |model, _pid, raw_ev| {
             steps: model.steps + 1,
         }
         "status" => {
+            ch_suffix = if model.challenge.is_active { " ${challenge_hud(model.challenge)}" } else { "" }
             {
                 ..model,
                 steps: model.steps + 1,
-                last_msg: "STATUS banner=${model.banner} connected=${bool_str(model.connected)} host=${model.host} kexinit=${bool_str(model.kexinit_seen)} verified=${bool_str(model.host_key_verified)} display=${model.display_mode} surface=${model.surface} raw_pty=${bool_str(model.raw_pty_granted)}",
+                last_msg: "STATUS banner=${model.banner} connected=${bool_str(model.connected)} host=${model.host} kexinit=${bool_str(model.kexinit_seen)} verified=${bool_str(model.host_key_verified)} display=${model.display_mode} surface=${model.surface} raw_pty=${bool_str(model.raw_pty_granted)}${ch_suffix}",
             }
         }
         "help" => {
             ..model,
             steps: model.steps + 1,
-            last_msg: "COMMANDS: connect <host> <fingerprint> [raw_pty=true|false] [grant_pty=true|false] | pin <host> <fingerprint> | display <alternate|primary|text> | exec <cmd> | pty raw | disconnect | quit",
+            last_msg: "COMMANDS: connect <host> <fingerprint> [raw_pty=true|false] [grant_pty=true|false] | pin <host> <fingerprint> | display <alternate|primary|text> | exec <cmd> | pty raw | disconnect | challenge | answer <1-4> (or bare 1-4) | hint (-25 pts) | next (harder run after game over) | challenge off | quit [Challenge]",
         }
-        "quit" => {
-            ..model,
-            connected: Bool.False,
-            last_msg: "BYE ssh-viewer",
-            steps: model.steps + 1,
-        }
+        "quit" => handle_quit(model)
         _ => {
             ..model,
             last_error: "unknown_command",
@@ -361,6 +404,434 @@ handle_pty = |model, cmd| {
     }
 }
 
+# --- Arcade Challenge Mode -------------------------------------------------
+#
+# Rules (also in README): 6 multiple-choice rounds, 3 lives at level 1.
+# A wrong answer costs 1 life, resets the streak, and advances to the next
+# round (one try per round); running out of lives before round 6 ends the
+# run in a loss. Finishing round 6 with >= 4 correct wins (even if the last
+# answer spent the last life -- the goal was met). Correct answers score
+# (100 + 25 * current streak) * level. `hint` costs 25 * level pts (score
+# floors at 0) and does not advance the round. `next` is refused mid-game;
+# after game over it banks the run score and starts a harder run (level + 1:
+# fewer lives, pricier hints, multiplied points). `challenge off` or `quit`
+# while a challenge is active exits back to the viewer; `quit` while idle
+# keeps its original viewer behaviour.
+
+challenge_lives_for_level : U64 -> U64
+challenge_lives_for_level = |level|
+    if level <= 1 { 3 } else if level == 2 { 2 } else { 1 }
+
+challenge_hint_cost : ChallengeState -> U64
+challenge_hint_cost = |ch| 25 * ch.level
+
+challenge_total : ChallengeState -> U64
+challenge_total = |ch| ch.banked + ch.score
+
+challenge_grade : ChallengeState -> Str
+challenge_grade = |ch|
+    if !ch.is_won {
+        ""
+    } else if ch.score >= 900 * ch.level {
+        "S"
+    } else if ch.score >= 650 * ch.level {
+        "A"
+    } else if ch.score >= 500 * ch.level {
+        "B"
+    } else {
+        "C"
+    }
+
+challenge_hud : ChallengeState -> Str
+challenge_hud = |ch| {
+    danger = if ch.is_active and !ch.is_over and ch.lives == 1 {
+        " DANGER: last life!"
+    } else {
+        ""
+    }
+    "CHALLENGE goal=win>=4/6 score=${U64.to_str(challenge_total(ch))} (run=${U64.to_str(ch.score)} banked=${U64.to_str(ch.banked)}) round=${U64.to_str(ch.round)}/6 correct=${U64.to_str(ch.correct)} lives=${U64.to_str(ch.lives)} streak=${U64.to_str(ch.streak)} level=${U64.to_str(ch.level)}${danger}"
+}
+
+challenge_banner : ChallengeState -> Str
+challenge_banner = |ch|
+    if ch.is_won {
+        "*** CHALLENGE WIN *** grade=${challenge_grade(ch)} correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(challenge_total(ch))} lives_left=${U64.to_str(ch.lives)} best_streak=${U64.to_str(ch.best_streak)} -- 'next' banks the score into a harder run, 'challenge' restarts, 'challenge off' returns to the viewer"
+    } else {
+        "*** CHALLENGE LOSE *** correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(challenge_total(ch))} lives_left=${U64.to_str(ch.lives)} best_streak=${U64.to_str(ch.best_streak)} -- 'next' banks the score into a harder run, 'challenge' restarts, 'challenge off' returns to the viewer"
+    }
+
+# Declared button row / panel text shown in view (and stdio view) so the
+# default-controls deck can offer these as buttons; the same commands work
+# from the text box / Quake terminal.
+challenge_panel_text : Model -> Str
+challenge_panel_text = |model| {
+    ch = model.challenge
+    if !ch.is_active {
+        "[Challenge] Type 'challenge' to start the SSH arcade challenge: 6 rounds, 3 lives, win with >= 4/6 correct."
+    } else if ch.is_over {
+        Line.format_lines([
+            challenge_hud(ch),
+            challenge_banner(ch),
+            "[Next] [Challenge] [Help]",
+        ])
+    } else {
+        Line.format_lines([
+            challenge_hud(ch),
+            "Q${U64.to_str(ch.round)}/6: ${challenge_question(ch.round)}",
+            "1) ${challenge_option(ch.round, 1)}",
+            "2) ${challenge_option(ch.round, 2)}",
+            "3) ${challenge_option(ch.round, 3)}",
+            "4) ${challenge_option(ch.round, 4)}",
+            "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]",
+        ])
+    }
+}
+
+handle_challenge : Model, Line.Command -> Model
+handle_challenge = |model, cmd| {
+    sub = match Line.arg(cmd, 0) {
+        Ok(a) => lowercase_ascii(Line.format_line(a))
+        Err(_) => ""
+    }
+    if sub == "off" {
+        handle_challenge_off(model, "challenge off")
+    } else if sub == "" or sub == "start" or sub == "on" {
+        if model.challenge.is_active and !model.challenge.is_over {
+            {
+                ..model,
+                last_error: "challenge_already_active",
+                last_msg: "ERROR: challenge_already_active ${challenge_hud(model.challenge)}",
+                steps: model.steps + 1,
+            }
+        } else {
+            ch = { ..challenge_idle, is_active: Bool.True }
+            {
+                ..model,
+                challenge: ch,
+                last_error: "",
+                last_msg: "CHALLENGE START level=1 lives=3 goal=win>=4/6 -- answer with 'answer <1-4>' or bare 1-4, 'hint' costs 25 pts, 'challenge off' exits. ${challenge_hud(ch)}",
+                steps: model.steps + 1,
+            }
+        }
+    } else {
+        {
+            ..model,
+            last_error: "unknown_challenge_subcommand",
+            last_msg: "ERROR: unknown_challenge_subcommand ${sub}",
+            steps: model.steps + 1,
+        }
+    }
+}
+
+handle_challenge_off : Model, Str -> Model
+handle_challenge_off = |model, how| {
+    ch = model.challenge
+    if ch.is_active {
+        {
+            ..model,
+            challenge: challenge_idle,
+            last_error: "",
+            last_msg: "CHALLENGE OFF (${how}) score=${U64.to_str(challenge_total(ch))} correct=${U64.to_str(ch.correct)}/6 -- back to viewer",
+            steps: model.steps + 1,
+        }
+    } else {
+        {
+            ..model,
+            last_error: "no_challenge_active",
+            last_msg: "ERROR: no_challenge_active",
+            steps: model.steps + 1,
+        }
+    }
+}
+
+handle_quit : Model -> Model
+handle_quit = |model|
+    if model.challenge.is_active {
+        handle_challenge_off(model, "quit")
+    } else {
+        {
+            ..model,
+            connected: Bool.False,
+            last_msg: "BYE ssh-viewer",
+            steps: model.steps + 1,
+        }
+    }
+
+handle_answer_cmd : Model, Line.Command -> Model
+handle_answer_cmd = |model, cmd| {
+    raw = match Line.arg(cmd, 0) {
+        Ok(a) => Line.format_line(a)
+        Err(_) => ""
+    }
+    if raw == "1" {
+        handle_answer(model, 1)
+    } else if raw == "2" {
+        handle_answer(model, 2)
+    } else if raw == "3" {
+        handle_answer(model, 3)
+    } else if raw == "4" {
+        handle_answer(model, 4)
+    } else {
+        {
+            ..model,
+            last_error: "invalid_answer",
+            last_msg: "ERROR: invalid_answer (use 'answer <1-4>' or bare 1-4)",
+            steps: model.steps + 1,
+        }
+    }
+}
+
+handle_answer : Model, U64 -> Model
+handle_answer = |model, pick| {
+    ch = model.challenge
+    if !ch.is_active {
+        {
+            ..model,
+            last_error: "no_challenge_active",
+            last_msg: "ERROR: no_challenge_active (type 'challenge' to start) [Challenge]",
+            steps: model.steps + 1,
+        }
+    } else if ch.is_over {
+        {
+            ..model,
+            last_error: "challenge_over",
+            last_msg: "ERROR: challenge_over -- 'next' for a harder run or 'challenge' to restart. ${challenge_banner(ch)}",
+            steps: model.steps + 1,
+        }
+    } else {
+        right = challenge_correct_idx(ch.round)
+        is_right = pick == right
+        points = if is_right { (100 + 25 * ch.streak) * ch.level } else { 0 }
+        next_correct = if is_right { ch.correct + 1 } else { ch.correct }
+        next_lives = if is_right { ch.lives } else if ch.lives > 0 { ch.lives - 1 } else { 0 }
+        next_streak = if is_right { ch.streak + 1 } else { 0 }
+        next_best = if next_streak > ch.best_streak { next_streak } else { ch.best_streak }
+        finished = ch.round >= 6 or next_lives == 0
+        won = finished and ch.round >= 6 and next_correct >= 4
+        next_ch = {
+            ..ch,
+            is_over: finished,
+            is_won: won,
+            round: if finished { ch.round } else { ch.round + 1 },
+            correct: next_correct,
+            lives: next_lives,
+            streak: next_streak,
+            best_streak: next_best,
+            score: ch.score + points,
+        }
+        verdict = if is_right {
+            "CORRECT +${U64.to_str(points)} pts. ${challenge_explain(ch.round)}"
+        } else {
+            "WRONG (answer was ${U64.to_str(right)}) -1 life. ${challenge_explain(ch.round)}"
+        }
+        tail = if finished {
+            " ${challenge_banner(next_ch)}"
+        } else {
+            " ${challenge_hud(next_ch)}"
+        }
+        {
+            ..model,
+            challenge: next_ch,
+            last_error: "",
+            last_msg: "${verdict}${tail}",
+            steps: model.steps + 1,
+        }
+    }
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    ch = model.challenge
+    if !ch.is_active {
+        {
+            ..model,
+            last_error: "no_challenge_active",
+            last_msg: "ERROR: no_challenge_active (type 'challenge' to start) [Challenge]",
+            steps: model.steps + 1,
+        }
+    } else if ch.is_over {
+        {
+            ..model,
+            last_error: "challenge_over",
+            last_msg: "ERROR: challenge_over -- 'next' for a harder run or 'challenge' to restart. ${challenge_banner(ch)}",
+            steps: model.steps + 1,
+        }
+    } else {
+        cost = challenge_hint_cost(ch)
+        next_score = if ch.score >= cost { ch.score - cost } else { 0 }
+        next_ch = { ..ch, score: next_score, hints_used: ch.hints_used + 1 }
+        {
+            ..model,
+            challenge: next_ch,
+            last_error: "",
+            last_msg: "HINT (-${U64.to_str(cost)} pts) score=${U64.to_str(challenge_total(next_ch))}: ${challenge_hint(ch.round)} ${challenge_hud(next_ch)}",
+            steps: model.steps + 1,
+        }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    ch = model.challenge
+    if !ch.is_active {
+        {
+            ..model,
+            last_error: "no_challenge_active",
+            last_msg: "ERROR: no_challenge_active (type 'challenge' to start) [Challenge]",
+            steps: model.steps + 1,
+        }
+    } else if !ch.is_over {
+        {
+            ..model,
+            last_error: "next_available_after_game_over",
+            last_msg: "ERROR: next_available_after_game_over (finish this run first; 'challenge off' exits) ${challenge_hud(ch)}",
+            steps: model.steps + 1,
+        }
+    } else {
+        next_level = ch.level + 1
+        next_ch = {
+            ..challenge_idle,
+            is_active: Bool.True,
+            lives: challenge_lives_for_level(next_level),
+            banked: challenge_total(ch),
+            level: next_level,
+        }
+        {
+            ..model,
+            challenge: next_ch,
+            last_error: "",
+            last_msg: "CHALLENGE NEXT level=${U64.to_str(next_level)} banked=${U64.to_str(next_ch.banked)} lives=${U64.to_str(next_ch.lives)} hint_cost=${U64.to_str(challenge_hint_cost(next_ch))} pts -- harder run, same goal win>=4/6. ${challenge_hud(next_ch)}",
+            steps: model.steps + 1,
+        }
+    }
+}
+
+# Questions are grounded in SSH as implemented/documented by this app:
+# the SHA256: host-key fingerprint pin / known_hosts store and its loud
+# host_key_mismatch refusal are this viewer's own behaviour; the rest is
+# standard SSH (RFC 4250-4254) as summarised in the README challenge section.
+# Correct answers by round: 2, 3, 1, 4, 2, 3.
+
+challenge_question : U64 -> Str
+challenge_question = |round|
+    if round == 1 {
+        "What is the default TCP port an SSH server listens on?"
+    } else if round == 2 {
+        "This viewer pins host keys (host -> SHA256:... fingerprint, the known_hosts idea). A host presents a fingerprint that does NOT match the pinned one. What happens?"
+    } else if round == 3 {
+        "Which of these is the modern, compact SSH public-key type you would generate today (ssh-keygen -t ...)?"
+    } else if round == 4 {
+        "Which of these is NOT an SSH user-authentication method?"
+    } else if round == 5 {
+        "Once the encrypted SSH connection is up, what do SSH channels provide?"
+    } else {
+        "Why is SSH agent forwarding to an untrusted host dangerous?"
+    }
+
+challenge_option : U64, U64 -> Str
+challenge_option = |round, idx|
+    if round == 1 {
+        if idx == 1 { "21" } else if idx == 2 { "22" } else if idx == 3 { "23" } else { "443" }
+    } else if round == 2 {
+        if idx == 1 {
+            "Accept it and silently overwrite the pinned fingerprint"
+        } else if idx == 2 {
+            "Warn, but connect anyway with host_key_verified=true"
+        } else if idx == 3 {
+            "Refuse the connection: host_key_mismatch (possible man-in-the-middle)"
+        } else {
+            "Delete your own private key and retry"
+        }
+    } else if round == 3 {
+        if idx == 1 {
+            "ed25519"
+        } else if idx == 2 {
+            "des"
+        } else if idx == 3 {
+            "md5"
+        } else {
+            "rsa with a 512-bit key"
+        }
+    } else if round == 4 {
+        if idx == 1 {
+            "publickey (sign a challenge with your private key)"
+        } else if idx == 2 {
+            "password"
+        } else if idx == 3 {
+            "keyboard-interactive"
+        } else {
+            "agent forwarding"
+        }
+    } else if round == 5 {
+        if idx == 1 {
+            "A fresh TCP connection and handshake for every shell or forwarded port"
+        } else if idx == 2 {
+            "Multiple logical streams multiplexed over the one encrypted connection (shells, exec, port forwarding)"
+        } else if idx == 3 {
+            "A way to skip host-key verification after login"
+        } else {
+            "The ID_DISPLAY alternate/primary/text screen modes"
+        }
+    } else {
+        if idx == 1 {
+            "The remote host copies your private key files off your machine"
+        } else if idx == 2 {
+            "It turns off encryption for the rest of the session"
+        } else if idx == 3 {
+            "While you are connected, the remote host can ask your agent to sign and authenticate as you to other hosts"
+        } else {
+            "It deletes your known_hosts entries"
+        }
+    }
+
+challenge_correct_idx : U64 -> U64
+challenge_correct_idx = |round|
+    if round == 1 {
+        2
+    } else if round == 2 {
+        3
+    } else if round == 3 {
+        1
+    } else if round == 4 {
+        4
+    } else if round == 5 {
+        2
+    } else {
+        3
+    }
+
+challenge_hint : U64 -> Str
+challenge_hint = |round|
+    if round == 1 {
+        "It sits between FTP control (21) and Telnet (23)."
+    } else if round == 2 {
+        "This app's error string for exactly this case is host_key_mismatch, and it never connects."
+    } else if round == 3 {
+        "Two of the options are not key types at all, and a 512-bit RSA key is far too weak."
+    } else if round == 4 {
+        "One option forwards signing requests to your local agent; it authenticates nobody by itself."
+    } else if round == 5 {
+        "Think multiplexing: one connection, many streams -- like this app's separate OSC 133 command blocks vs a raw PTY."
+    } else {
+        "The private keys never leave your machine -- the risk is who gets to use the agent while the socket is forwarded."
+    }
+
+challenge_explain : U64 -> Str
+challenge_explain = |round|
+    if round == 1 {
+        "SSH servers listen on TCP 22 by default."
+    } else if round == 2 {
+        "A changed host key is refused (host_key_mismatch) until you verify and re-pin it; silently accepting it would defeat known_hosts."
+    } else if round == 3 {
+        "ed25519 is the modern default choice; ecdsa and larger rsa keys also exist, des/md5 are not SSH key types."
+    } else if round == 4 {
+        "publickey, password, and keyboard-interactive authenticate you; agent forwarding only relays signing requests."
+    } else if round == 5 {
+        "Channels multiplex shells, exec commands, and forwarded ports over the single encrypted connection."
+    } else {
+        "A forwarded agent can be used by the remote host to authenticate as you elsewhere while connected, even though the keys themselves are never copied."
+    }
+
 format_osc133_block : CommandBlock -> Str
 format_osc133_block = |blk| {
     RocJson.encode_or(
@@ -470,6 +941,7 @@ layout = |model, width, height| {
                 Ui.panel("Pinned Host Keys", [Ui.list("unordered", host_items)]),
                 Ui.panel("OSC 133 Command Blocks", [Ui.list("ordered", block_items)]),
             ]),
+            Ui.panel("Arcade Challenge", [Ui.text(challenge_panel_text(model))]),
             status_bar,
         ]),
     ])
@@ -478,6 +950,7 @@ layout = |model, width, height| {
         Ui.action("exec_ls", "exec ls -la", "Exec ls -la (OSC 133)"),
         Ui.action("display_text", "display text", "ID_DISPLAY=text"),
         Ui.action("disconnect", "disconnect", "Disconnect"),
+        Ui.action("challenge", "challenge", "Start arcade challenge [Challenge]"),
     ])
     Ui.render_json(doc)
 }
@@ -488,7 +961,11 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     host_s = if model.host == "" { "-" } else { model.host }
     header = "SSH banner=${model.banner} connected=${bool_str(model.connected)} host=${host_s} kexinit=${bool_str(model.kexinit_seen)} verified=${bool_str(model.host_key_verified)} display=${model.display_mode} surface=${model.surface} raw_pty=${bool_str(model.raw_pty_granted)}"
-    Line.format_lines([header, model.last_msg])
+    if model.challenge.is_active {
+        Line.format_lines([header, model.last_msg, challenge_panel_text(model)])
+    } else {
+        Line.format_lines([header, model.last_msg])
+    }
 }
 
 # --- Records, Snapshot, Restore --------------------------------------------
@@ -518,29 +995,54 @@ records = |model| {
             },
         ])
     })
-    RocJson.encode_or(
-        RocJson.Object([
-            { key: "app_id", value: RocJson.String("ssh-viewer") },
-            { key: "banner", value: RocJson.String(model.banner) },
-            { key: "protocol_version", value: RocJson.String(model.protocol_version) },
-            { key: "kexinit_code", value: RocJson.Number(U64.to_str(model.kexinit_code)) },
-            { key: "kexinit_seen", value: RocJson.Bool(model.kexinit_seen) },
-            { key: "handshake_state", value: RocJson.String(model.handshake_state) },
-            { key: "connected", value: RocJson.Bool(model.connected) },
-            { key: "host", value: RocJson.String(model.host) },
-            { key: "host_key_verified", value: RocJson.Bool(model.host_key_verified) },
-            { key: "known_hosts", value: RocJson.Array(hosts_j) },
-            { key: "display_mode", value: RocJson.String(model.display_mode) },
-            { key: "surface", value: RocJson.String(model.surface) },
-            { key: "raw_pty_granted", value: RocJson.Bool(model.raw_pty_granted) },
-            { key: "instance_bound", value: RocJson.Bool(model.instance_bound) },
-            { key: "command_blocks", value: RocJson.Array(blocks_j) },
-            { key: "last_error", value: RocJson.String(model.last_error) },
-            { key: "last_msg", value: RocJson.String(model.last_msg) },
-            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-        ]),
-    "{}")
+    base_fields = [
+        { key: "app_id", value: RocJson.String("ssh-viewer") },
+        { key: "banner", value: RocJson.String(model.banner) },
+        { key: "protocol_version", value: RocJson.String(model.protocol_version) },
+        { key: "kexinit_code", value: RocJson.Number(U64.to_str(model.kexinit_code)) },
+        { key: "kexinit_seen", value: RocJson.Bool(model.kexinit_seen) },
+        { key: "handshake_state", value: RocJson.String(model.handshake_state) },
+        { key: "connected", value: RocJson.Bool(model.connected) },
+        { key: "host", value: RocJson.String(model.host) },
+        { key: "host_key_verified", value: RocJson.Bool(model.host_key_verified) },
+        { key: "known_hosts", value: RocJson.Array(hosts_j) },
+        { key: "display_mode", value: RocJson.String(model.display_mode) },
+        { key: "surface", value: RocJson.String(model.surface) },
+        { key: "raw_pty_granted", value: RocJson.Bool(model.raw_pty_granted) },
+        { key: "instance_bound", value: RocJson.Bool(model.instance_bound) },
+        { key: "command_blocks", value: RocJson.Array(blocks_j) },
+        { key: "last_error", value: RocJson.String(model.last_error) },
+        { key: "last_msg", value: RocJson.String(model.last_msg) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    ]
+    # Challenge state appears in records only while a challenge is active,
+    # so idle records stay byte-identical to the viewer-only format.
+    fields = if model.challenge.is_active {
+        List.append(base_fields, { key: "challenge", value: challenge_json(model.challenge) })
+    } else {
+        base_fields
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
 }
+
+challenge_json : ChallengeState -> RocJson
+challenge_json = |ch|
+    RocJson.Object([
+        { key: "active", value: RocJson.Bool(ch.is_active) },
+        { key: "over", value: RocJson.Bool(ch.is_over) },
+        { key: "won", value: RocJson.Bool(ch.is_won) },
+        { key: "round", value: RocJson.Number(U64.to_str(ch.round)) },
+        { key: "correct", value: RocJson.Number(U64.to_str(ch.correct)) },
+        { key: "lives", value: RocJson.Number(U64.to_str(ch.lives)) },
+        { key: "streak", value: RocJson.Number(U64.to_str(ch.streak)) },
+        { key: "best_streak", value: RocJson.Number(U64.to_str(ch.best_streak)) },
+        { key: "score", value: RocJson.Number(U64.to_str(ch.score)) },
+        { key: "banked", value: RocJson.Number(U64.to_str(ch.banked)) },
+        { key: "total", value: RocJson.Number(U64.to_str(challenge_total(ch))) },
+        { key: "level", value: RocJson.Number(U64.to_str(ch.level)) },
+        { key: "hints_used", value: RocJson.Number(U64.to_str(ch.hints_used)) },
+        { key: "grade", value: RocJson.String(challenge_grade(ch)) },
+    ])
 
 snapshot : Model -> Str
 snapshot = |model| {
@@ -557,25 +1059,32 @@ snapshot = |model| {
             { key: "raw_pty_granted", value: RocJson.Bool(b.raw_pty_granted) },
         ])
     })
-    RocJson.encode_or(
-        RocJson.Object([
-            { key: "v", value: RocJson.String("SSH1") },
-            { key: "kexinit_seen", value: RocJson.Bool(model.kexinit_seen) },
-            { key: "handshake_state", value: RocJson.String(model.handshake_state) },
-            { key: "connected", value: RocJson.Bool(model.connected) },
-            { key: "host", value: RocJson.String(model.host) },
-            { key: "host_key_verified", value: RocJson.Bool(model.host_key_verified) },
-            { key: "known_hosts", value: RocJson.Array(hosts_j) },
-            { key: "display_mode", value: RocJson.String(model.display_mode) },
-            { key: "surface", value: RocJson.String(model.surface) },
-            { key: "raw_pty_granted", value: RocJson.Bool(model.raw_pty_granted) },
-            { key: "instance_bound", value: RocJson.Bool(model.instance_bound) },
-            { key: "command_blocks", value: RocJson.Array(blocks_j) },
-            { key: "last_error", value: RocJson.String(model.last_error) },
-            { key: "last_msg", value: RocJson.String(model.last_msg) },
-            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-        ]),
-    "{}")
+    base_fields = [
+        { key: "v", value: RocJson.String("SSH1") },
+        { key: "kexinit_seen", value: RocJson.Bool(model.kexinit_seen) },
+        { key: "handshake_state", value: RocJson.String(model.handshake_state) },
+        { key: "connected", value: RocJson.Bool(model.connected) },
+        { key: "host", value: RocJson.String(model.host) },
+        { key: "host_key_verified", value: RocJson.Bool(model.host_key_verified) },
+        { key: "known_hosts", value: RocJson.Array(hosts_j) },
+        { key: "display_mode", value: RocJson.String(model.display_mode) },
+        { key: "surface", value: RocJson.String(model.surface) },
+        { key: "raw_pty_granted", value: RocJson.Bool(model.raw_pty_granted) },
+        { key: "instance_bound", value: RocJson.Bool(model.instance_bound) },
+        { key: "command_blocks", value: RocJson.Array(blocks_j) },
+        { key: "last_error", value: RocJson.String(model.last_error) },
+        { key: "last_msg", value: RocJson.String(model.last_msg) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    ]
+    # Challenge state is appended only while active; an idle snapshot is
+    # byte-identical to the legacy SSH1 format, and legacy snapshots (no
+    # "challenge" key) restore with the challenge idle.
+    fields = if model.challenge.is_active {
+        List.append(base_fields, { key: "challenge", value: challenge_json(model.challenge) })
+    } else {
+        base_fields
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
 }
 
 restore : Str -> Model
@@ -607,6 +1116,7 @@ restore = |raw| match RocJson.decode(raw) {
                 last_error: RocJson.get_string_or(obj, "last_error", ""),
                 last_msg: RocJson.get_string_or(obj, "last_msg", "READY ssh-viewer banner=SSH-2.0-id-ssh-viewer display=text surface=osc133_command_blocks"),
                 steps: json_u64_or(obj, "steps", 0),
+                challenge: decode_challenge(obj),
             }
         }
 }
@@ -647,6 +1157,32 @@ decode_blocks = |obj| match RocJson.get(obj, "command_blocks") {
     }
     Err(_) => []
 }
+
+# Legacy snapshots have no "challenge" key and restore challenge-idle.
+decode_challenge : RocJson -> ChallengeState
+decode_challenge = |obj| match RocJson.get(obj, "challenge") {
+    Err(_) => challenge_idle
+    Ok(ch) => {
+        level_raw = json_u64_or(ch, "level", 1)
+        {
+            is_active: RocJson.get_bool_or(ch, "active", Bool.False),
+            is_over: RocJson.get_bool_or(ch, "over", Bool.False),
+            is_won: RocJson.get_bool_or(ch, "won", Bool.False),
+            round: clamp_u64(json_u64_or(ch, "round", 1), 1, 6),
+            correct: clamp_u64(json_u64_or(ch, "correct", 0), 0, 6),
+            lives: clamp_u64(json_u64_or(ch, "lives", 3), 0, 3),
+            streak: clamp_u64(json_u64_or(ch, "streak", 0), 0, 6),
+            best_streak: clamp_u64(json_u64_or(ch, "best_streak", 0), 0, 6),
+            score: json_u64_or(ch, "score", 0),
+            banked: json_u64_or(ch, "banked", 0),
+            level: if level_raw == 0 { 1 } else { level_raw },
+            hints_used: json_u64_or(ch, "hints_used", 0),
+        }
+    }
+}
+
+clamp_u64 : U64, U64, U64 -> U64
+clamp_u64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
 
@@ -833,4 +1369,147 @@ expect {
     and records(rt) == records(m3)
     and view(rt) == view(m3)
     and snapshot(bad) == snapshot(init(0))
+}
+
+# 8. Challenge WIN path to completion: correct answers 2,3,1,4,2,3 via a
+# mix of `answer <n>` and bare digits; perfect streak scores
+# 100+125+150+175+200+225 = 975 for grade S. Button row + HUD in view.
+expect {
+    m0 = init(0)
+    m1 = update(m0, 1, "challenge")
+    v1 = view(m1)
+    sv1 = stdio_view(m1)
+    m2 = update(m1, 1, "answer 2")
+    m3 = update(m2, 1, "3")
+    m4 = update(m3, 1, "answer 1")
+    m5 = update(m4, 1, "4")
+    m6 = update(m5, 1, "answer 2")
+    m7 = update(m6, 1, "answer 3")
+    m1.challenge.is_active
+    and m1.challenge.round == 1
+    and m1.challenge.lives == 3
+    and Str.contains(v1, "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and Str.contains(v1, "goal=win>=4/6")
+    and Str.contains(sv1, "Q1/6:")
+    and Str.contains(sv1, "streak=0")
+    and m7.challenge.is_over
+    and m7.challenge.is_won
+    and m7.challenge.correct == 6
+    and m7.challenge.lives == 3
+    and m7.challenge.streak == 6
+    and m7.challenge.score == 975
+    and Str.contains(m7.last_msg, "CHALLENGE WIN")
+    and Str.contains(m7.last_msg, "grade=S")
+    and Str.contains(view(m7), "[Next] [Challenge] [Help]")
+}
+
+# 9. Challenge LOSE path to completion: three wrong answers spend all
+# 3 lives (DANGER warning on the last life) and end the run early.
+expect {
+    m0 = init(0)
+    m1 = update(m0, 1, "challenge")
+    m2 = update(m1, 1, "answer 1")
+    m3 = update(m2, 1, "answer 1")
+    sv3 = stdio_view(m3)
+    m4 = update(m3, 1, "answer 2")
+    m2.challenge.lives == 2
+    and m2.challenge.round == 2
+    and m2.challenge.streak == 0
+    and Str.contains(m2.last_msg, "WRONG (answer was 2)")
+    and m3.challenge.lives == 1
+    and Str.contains(sv3, "DANGER: last life!")
+    and Str.contains(view(m3), "DANGER: last life!")
+    and m4.challenge.is_over
+    and !m4.challenge.is_won
+    and m4.challenge.lives == 0
+    and m4.challenge.correct == 0
+    and Str.contains(m4.last_msg, "CHALLENGE LOSE")
+}
+
+# 10. Hint costs 25 pts without advancing; `next` is refused mid-game;
+# snapshot round-trips mid-challenge; legacy snapshot restores exactly.
+expect {
+    m0 = init(0)
+    m1 = update(m0, 1, "challenge")
+    m2 = update(m1, 1, "answer 2")
+    m3 = update(m2, 1, "hint")
+    m4 = update(m3, 1, "next")
+    s1 = snapshot(m4)
+    rt = restore(s1)
+    legacy = "{\"v\":\"SSH1\",\"kexinit_seen\":true,\"handshake_state\":\"kexinit_exchanged\",\"connected\":true,\"host\":\"host1\",\"host_key_verified\":true,\"known_hosts\":[{\"host\":\"host1\",\"fingerprint\":\"SHA256:fp1\"}],\"display_mode\":\"text\",\"surface\":\"osc133_command_blocks\",\"raw_pty_granted\":false,\"instance_bound\":true,\"command_blocks\":[{\"command\":\"echo hello\",\"exit_status\":0,\"raw_pty_granted\":false}],\"last_error\":\"\",\"last_msg\":\"CONNECTED host1\",\"steps\":7}"
+    leg = restore(legacy)
+    m2.challenge.score == 100
+    and m3.challenge.score == 75
+    and m3.challenge.hints_used == 1
+    and m3.challenge.round == 2
+    and Str.contains(m3.last_msg, "HINT (-25 pts)")
+    and m4.challenge.round == 2
+    and m4.challenge.lives == 3
+    and m4.last_error == "next_available_after_game_over"
+    and Str.contains(s1, "\"challenge\"")
+    and snapshot(rt) == s1
+    and records(rt) == records(m4)
+    and view(rt) == view(m4)
+    and rt.challenge.score == 75
+    and rt.challenge.round == 2
+    and !leg.challenge.is_active
+    and leg.host == "host1"
+    and leg.steps == 7
+    and snapshot(leg) == legacy
+    and !Str.contains(records(m0), "\"challenge\"")
+    and !Str.contains(snapshot(m0), "\"challenge\"")
+}
+
+# 11. `next` after game over banks the score into a harder run (level 2:
+# 2 lives, 50-pt hints, doubled points); `challenge off` returns to viewer.
+expect {
+    m0 = init(0)
+    m1 = update(m0, 1, "challenge")
+    m2 = update(m1, 1, "answer 2")
+    m3 = update(m2, 1, "answer 3")
+    m4 = update(m3, 1, "answer 1")
+    m5 = update(m4, 1, "answer 4")
+    m6 = update(m5, 1, "answer 2")
+    m7 = update(m6, 1, "answer 3")
+    m8 = update(m7, 1, "next")
+    m9 = update(m8, 1, "answer 2")
+    m10 = update(m9, 1, "challenge off")
+    m7.challenge.is_over
+    and m8.challenge.is_active
+    and !m8.challenge.is_over
+    and m8.challenge.level == 2
+    and m8.challenge.banked == 975
+    and m8.challenge.score == 0
+    and m8.challenge.lives == 2
+    and m8.challenge.round == 1
+    and Str.contains(m8.last_msg, "CHALLENGE NEXT level=2 banked=975")
+    and m9.challenge.score == 200
+    and Str.contains(stdio_view(m9), "score=1175")
+    and !m10.challenge.is_active
+    and Str.contains(m10.last_msg, "CHALLENGE OFF")
+    and !Str.contains(records(m10), "\"challenge\"")
+}
+
+# 12. Idle guards + exits: answer/hint/next while idle refuse, help and
+# idle view advertise [Challenge], `quit` mid-challenge exits to the
+# viewer (session untouched), `quit` while idle keeps BYE behaviour.
+expect {
+    m0 = init(0)
+    a1 = update(m0, 1, "answer 2")
+    a2 = update(m0, 1, "hint")
+    a3 = update(m0, 1, "next")
+    a4 = update(m0, 1, "help")
+    c1 = update(m0, 1, "connect host1 SHA256:fp1")
+    c2 = update(c1, 1, "challenge")
+    c3 = update(c2, 1, "quit")
+    q1 = update(m0, 1, "quit")
+    a1.last_error == "no_challenge_active"
+    and a2.last_error == "no_challenge_active"
+    and a3.last_error == "no_challenge_active"
+    and Str.contains(a4.last_msg, "challenge")
+    and Str.contains(view(m0), "[Challenge]")
+    and c3.connected
+    and !c3.challenge.is_active
+    and Str.contains(c3.last_msg, "CHALLENGE OFF (quit)")
+    and q1.last_msg == "BYE ssh-viewer"
 }

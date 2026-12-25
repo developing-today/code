@@ -203,9 +203,9 @@ fill = |seed, salt, white, runs| {
         if !(bool_at(white, i)) {
             acc
         } else {
-            mine = List.keep_if(runs, |run| holds(run.cells, i))
+            mine = List.keep_if(runs, |run| List.contains(run.cells, i))
             used = flat_map(mine, |run| List.map(run.cells, |j| at(acc.digits, j)))
-            free = List.keep_if(List.map(RocList.indices(9), |d| d + 1), |d| !(holds(used, d)))
+            free = List.keep_if(List.map(RocList.indices(9), |d| d + 1), |d| !(List.contains(used, d)))
             next = Rng.step(acc.rng)
             pick = if List.is_empty(free) { 1 } else { List.get(free, (next / 1024) % List.len(free)) ?? 1 }
             { digits: RocList.replace_at(acc.digits, i, pick), rng: next }
@@ -474,7 +474,6 @@ score = |model| {
 grade : Model -> Str
 grade = |model| if model.hints == 0 { "S" } else if model.hints <= 2 { "A" } else if model.hints <= 5 { "B" } else { "C" }
 
-
 # --- Projection ----------------------------------------------------------------
 
 ## One cell, five characters wide.
@@ -649,9 +648,6 @@ bit = |d| at([0, 2, 4, 8, 16, 32, 64, 128, 256, 512], d)
 flat_map : List(a), (a -> List(b)) -> List(b)
 flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
 
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
@@ -669,7 +665,6 @@ digits = |bytes, start, count| {
         })
     }
 }
-
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -699,7 +694,7 @@ good_shape = |k| {
     cells = List.keep_if(RocList.indices(List.len(g.white)), |i| bool_at(g.white, i))
     List.len(g.white) == g.width * g.height
     and List.all(found, |r| List.len(r.cells) >= 2 and !(bool_at(g.white, r.clue)))
-    and List.all(cells, |i| List.len(List.keep_if(found, |r| r.across and holds(r.cells, i))) == 1 and List.len(List.keep_if(found, |r| !(r.across) and holds(r.cells, i))) == 1)
+    and List.all(cells, |i| List.len(List.keep_if(found, |r| r.across and List.contains(r.cells, i))) == 1 and List.len(List.keep_if(found, |r| !(r.across) and List.contains(r.cells, i))) == 1)
 }
 
 ## Every run of the dealt digits uses 1 to 9 once at most and adds up to

@@ -32,16 +32,24 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 | `tick`                                                                                         | Increment session counters across all live sessions                     |
 | `post <text>`                                                                                  | Append a sanitized `[chat] user: ...` entry to the stream               |
 | `step`                                                                                         | Advance step counter                                                    |
-| `quit`                                                                                         | Emit `BYE` status message                                               |
+| `challenge`                                                                                    | Start (or re-show) the challenge game below                             |
+| `answer <region-or-setting>`                                                                   | Answer the current challenge scenario                                   |
+| `hint`                                                                                         | Show a real clue for the current scenario, costing 5 points            |
+| `next`                                                                                         | After a win/loss, bank the score and start a harder round               |
+| `quit`                                                                                         | In the challenge, go back to the workspace; otherwise emit `BYE`       |
+
+## Challenge Game
+
+`challenge` starts a deterministic scenario quiz over this view's own domain: each round presents scenarios (e.g. "merged Recent + Recommendations + Live Activity — which region?", the smallest breakpoint, the command that advances session counters) and you reply `answer <region-or-setting>` (page aliases/numbers like `answer 3` work too). Correct answers score base points plus a streak bonus (`10 + 2 × streak` in round 1); wrong answers add a strike, reset the streak, and reveal the correct answer. Reaching the round goal wins; 3 strikes lose. `hint` shows a real clue for the current scenario for 5 points (charged once per scenario). `next` is available after a win or loss: it banks the round score and starts a harder round (goal `30 + 20 × (round − 1)`, base `10 + 5 × (round − 1)`, scenarios starting further into the bank). `quit` during the challenge returns to the workspace (unbanked round score is forfeited); outside it, `quit` still emits `BYE`. The semantic and stdio views always show `round`/`goal`/`score`/`banked`/`lives`/`streak`/`status`, the current scenario, and a `[Challenge] [Hint] [Next]` button row (also `Ui.action`s `challenge`/`hint`/`next`).
 
 ## Records & Snapshots
 
-- **Records (`records`)**: JSON object with `app_id`, `preset` (`"id_default_home"`), `purity` (`"pure"`), `breakpoint`, `active_page`, `active_page_idx`, `restarts`, `drawer_open`, `bg_count`, `sessions`, and `steps`.
-- **Snapshot / Restore**: Versioned JSON object (`"v": 1`) persisting `active_page`, `breakpoint`, `drawer_open`, `restarts`, `sessions`, `next_session_num`, `qotd`, `stream_entries`, `steps`, and `last_msg`. Malformed or non-`v: 1` payloads fall back to `init(0)`.
+- **Records (`records`)**: JSON object with `app_id`, `preset` (`"id_default_home"`), `purity` (`"pure"`), `breakpoint`, `active_page`, `active_page_idx`, `restarts`, `drawer_open`, `bg_count`, `sessions`, `steps`, `score` (banked + current challenge score), and `challenge_score`/`challenge_banked`/`challenge_goal`/`challenge_round`/`challenge_lives`/`challenge_streak`/`challenge_status`.
+- **Snapshot / Restore**: Versioned JSON object (`"v": 1`) persisting `active_page`, `breakpoint`, `drawer_open`, `restarts`, `sessions`, `next_session_num`, `qotd`, `stream_entries`, `steps`, `last_msg`, and additive `challenge_*` keys (active/status/round/score/banked/goal/lives/strikes/streak/q_idx/hint). Legacy pre-challenge snapshots without `challenge_*` keys restore with an idle challenge. Malformed or non-`v: 1` payloads fall back to `init(0)`.
 
 ## Adapters & Build
 
-All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 3 inline `expect` tests):
+All adapters wrap the shared pure package in `core/App.roc` (`core/main.roc`, 8 inline `expect` tests (including challenge win/lose, hint, next, and legacy restore)):
 
 - `program/main.roc` — pure `roc-world` entrypoint (`platform-pure.roc`, `App.program_pure`)
 - `web/main.roc` — `roc-web-wasm` entrypoint (`App.program`, builds `web/default-view-web.wasm`)

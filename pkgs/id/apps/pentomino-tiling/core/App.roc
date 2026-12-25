@@ -363,7 +363,7 @@ do_place = |model, piece_text, orient_text, row_text, col_text| {
         fail(model, "bad_orientation")
     } else if !(fits) {
         fail(model, "off_board")
-    } else if List.any(spots, |i| holds(taken, i)) {
+    } else if List.any(spots, |i| List.contains(taken, i)) {
         fail(model, "overlap")
     } else {
         put(model, p, spots, "PLACE ${letter(p)} ${U64.to_str(o)} at row ${U64.to_str(row)} col ${U64.to_str(col)}")
@@ -408,7 +408,7 @@ do_hint : Model -> Model
 do_hint = |model| {
     wrong = List.keep_if(model.placed, |pl| List.any(pl.cells, |i| wanted_at(model, i) != pl.piece))
     taken = covered(model)
-    empty = List.keep_if(RocList.indices(model.rows * model.cols), |i| !(holds(taken, i)))
+    empty = List.keep_if(RocList.indices(model.rows * model.cols), |i| !(List.contains(taken, i)))
     if model.phase != "tile" {
         fail(model, "tiled_say_next")
     } else {
@@ -442,13 +442,12 @@ score = |model| {
 grade : Model -> Str
 grade = |model| if model.hints == 0 { "S" } else if model.hints <= 2 { "A" } else if model.hints <= 5 { "B" } else { "C" }
 
-
 # --- Projection ----------------------------------------------------------------
 
 ## The piece on a cell, or a dot.
 owner : Model, U64 -> Str
 owner = |model, i| {
-    found = List.keep_if(model.placed, |pl| holds(pl.cells, i))
+    found = List.keep_if(model.placed, |pl| List.contains(pl.cells, i))
     match List.first(found) {
         Ok(pl) => letter(pl.piece)
         Err(_) => "."
@@ -596,14 +595,10 @@ log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line
 flat_map : List(a), (a -> List(b)) -> List(b)
 flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
 
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
-
 backwards : List(a) -> List(a)
 backwards = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
 
 # --- Tests ---------------------------------------------------------------------
 
