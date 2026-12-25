@@ -3480,8 +3480,22 @@ export function createAdapter(options) {
   if ("descriptor" in options && options.descriptor !== undefined) {
     return createPico8Adapter(options.descriptor);
   }
-  if ("systemId" in options) {
+  const isDescriptorLike =
+    "limits" in options ||
+    "capabilities" in options ||
+    "license" in options ||
+    "cabinetRoute" in options ||
+    "displayName" in options;
+  if (isDescriptorLike) {
     return createPico8Adapter(options);
+  }
+  if ("systemId" in options && options.systemId !== undefined) {
+    const rawId = options.systemId;
+    if (rawId !== "pico8") {
+      const label = typeof rawId === "string" ? rawId : typeof rawId;
+      throw new Error(`Unsupported systemId '${label}' for PICO-8 adapter`);
+    }
+    return createPico8Adapter();
   }
   return createPico8Adapter();
 }

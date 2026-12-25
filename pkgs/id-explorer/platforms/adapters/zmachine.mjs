@@ -1691,8 +1691,22 @@ export function createAdapter(options) {
   if ("descriptor" in options && options.descriptor !== undefined) {
     return createZmachineAdapter(options.descriptor);
   }
-  if ("systemId" in options) {
+  const isDescriptorLike =
+    "limits" in options ||
+    "capabilities" in options ||
+    "license" in options ||
+    "cabinetRoute" in options ||
+    "displayName" in options;
+  if (isDescriptorLike) {
     return createZmachineAdapter(options);
+  }
+  if ("systemId" in options && options.systemId !== undefined) {
+    const rawId = options.systemId;
+    if (rawId !== "zmachine") {
+      const label = typeof rawId === "string" ? rawId : typeof rawId;
+      throw new Error(`Unsupported systemId '${label}' for Z-machine adapter`);
+    }
+    return createZmachineAdapter();
   }
   return createZmachineAdapter();
 }

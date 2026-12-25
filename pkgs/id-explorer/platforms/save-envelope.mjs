@@ -14,6 +14,7 @@ const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const MAX_CLONE_NODES = 10_000;
 const MAX_CLONE_SLOTS = 262_144;
+const MAX_CLONE_BINARY_BYTES = 64 * 1024 * 1024;
 const MAX_VIEW_OWN_NAME_SCAN = 65_536;
 
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
@@ -67,7 +68,7 @@ function isCanonicalArrayIndex(key, length) {
   return Number.isInteger(idx) && idx >= 0 && idx < length;
 }
 
-function cloneBinaryView(view) {
+function cloneBinaryView(view, byteBudget) {
   for (const key of DANGEROUS_KEYS) {
     if (Object.prototype.hasOwnProperty.call(view, key)) {
       return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
@@ -161,6 +162,15 @@ function cloneBinaryView(view) {
     return { ok: false, code: "invalid_envelope", reason: "out-of-bounds binary view in save envelope" };
   }
 
+  if (byteBudget.bytes + byteLength > MAX_CLONE_BINARY_BYTES) {
+    return {
+      ok: false,
+      code: "payload_too_complex",
+      reason: `payload exceeds max clone binary bytes (${MAX_CLONE_BINARY_BYTES})`,
+    };
+  }
+  byteBudget.bytes += byteLength;
+
   const copied = new Uint8Array(byteLength);
   copied.set(new Uint8Array(buf, byteOffset, byteLength));
   if (isDataView) {
@@ -188,8 +198,9 @@ function snapshotSaveValue(root) {
   }
 
   try {
+    const byteBudget = { bytes: 0 };
     if (ArrayBuffer.isView(root)) {
-      return cloneBinaryView(root);
+      return cloneBinaryView(root, byteBudget);
     }
 
     const rootIsArray = Array.isArray(root);
@@ -329,7 +340,7 @@ function snapshotSaveValue(root) {
       }
 
       if (ArrayBuffer.isView(val)) {
-        const clonedView = cloneBinaryView(val);
+        const clonedView = cloneBinaryView(val, byteBudget);
         if (!clonedView.ok) return clonedView;
         if (frame.isArray) {
           frame.dst[key] = clonedView.value;
@@ -377,8 +388,22 @@ function snapshotSaveValue(root) {
 
     return { ok: true, value: rootInfo.dst };
   } catch (err) {
-    if (err instanceof RangeError) {
-      return { ok: false, code: "payload_too_complex", reason: err.message };
+    let isRange = false;
+    let msg = null;
+    try {
+      isRange = err instanceof RangeError;
+      if (err && typeof err === "object" && typeof err.message === "string") {
+        msg = err.message;
+      }
+    } catch {
+      msg = null;
+    }
+    if (isRange) {
+      return {
+        ok: false,
+        code: "payload_too_complex",
+        reason: msg || "payload exceeds complexity limits",
+      };
     }
     return { ok: false, code: "invalid_envelope", reason: "failed reading save envelope property" };
   }
@@ -446,8 +471,15 @@ export function createSaveEnvelope({
  * @returns {{ ok: true, value: object } | { ok: false, code: string, reason: string }}
  */
 export function validateSaveEnvelope(blob, expected = {}) {
-  if (!blob || typeof blob !== "object" || Array.isArray(blob) || ArrayBuffer.isView(blob)) {
+  if (!blob || typeof blob !== "object") {
     return { ok: false, code: "invalid_envelope", reason: "save envelope must be an object" };
+  }
+  try {
+    if (Array.isArray(blob) || ArrayBuffer.isView(blob)) {
+      return { ok: false, code: "invalid_envelope", reason: "save envelope must be an object" };
+    }
+  } catch {
+    return { ok: false, code: "invalid_envelope", reason: "failed reading save envelope property" };
   }
   let expSystemId;
   let expProfileId;
@@ -537,10 +569,37 @@ export function validateSaveEnvelope(blob, expected = {}) {
  * @param {object} blob
  * @param {{ currentVersion: number, migrations?: Record<number, (payload: any) => any> }} opts
  */
-export function migrateSaveEnvelope(blob, { currentVersion, migrations = {} } = {}) {
+export function migrateSaveEnvelope(blob, opts = {}) {
   const valid = validateSaveEnvelope(blob);
   if (!valid.ok) return valid;
   const snap = valid.value;
+
+  if (!opts || typeof opts !== "object") {
+    return {
+      ok: false,
+      code: "invalid_target_version",
+      reason: "migration options must be an object",
+    };
+  }
+  let currentVersion;
+  let migrations;
+  try {
+    if (Array.isArray(opts) || ArrayBuffer.isView(opts)) {
+      return {
+        ok: false,
+        code: "invalid_target_version",
+        reason: "migration options must be an object",
+      };
+    }
+    currentVersion = opts.currentVersion;
+    migrations = opts.migrations === undefined ? {} : opts.migrations;
+  } catch {
+    return {
+      ok: false,
+      code: "invalid_target_version",
+      reason: "failed reading migration options",
+    };
+  }
 
   if (!Number.isInteger(currentVersion) || currentVersion < 0) {
     return { ok: false, code: "invalid_target_version", reason: "currentVersion must be a non-negative integer" };
@@ -560,10 +619,19 @@ export function migrateSaveEnvelope(blob, { currentVersion, migrations = {} } = 
   let version = snap.stateVersion;
   let payload = initialPayload.value;
   while (version < currentVersion) {
-    const migrateFn =
-      migrations && typeof migrations === "object" && Object.hasOwn(migrations, String(version))
-        ? migrations[version]
-        : null;
+    let migrateFn = null;
+    try {
+      migrateFn =
+        migrations && typeof migrations === "object" && Object.hasOwn(migrations, String(version))
+          ? migrations[version]
+          : null;
+    } catch {
+      return {
+        ok: false,
+        code: "migration_failed",
+        reason: `failed reading migration handler for stateVersion ${version}`,
+      };
+    }
     if (typeof migrateFn !== "function") {
       return {
         ok: false,
@@ -577,13 +645,27 @@ export function migrateSaveEnvelope(blob, { currentVersion, migrations = {} } = 
     try {
       nextPayload = migrateFn(argClone.value);
     } catch (err) {
-      if (err instanceof RangeError) {
-        return { ok: false, code: "payload_too_complex", reason: err.message };
+      let isRange = false;
+      let errMsg = null;
+      try {
+        isRange = err instanceof RangeError;
+        if (err && typeof err === "object" && typeof err.message === "string") {
+          errMsg = err.message;
+        }
+      } catch {
+        errMsg = null;
+      }
+      if (isRange) {
+        return {
+          ok: false,
+          code: "payload_too_complex",
+          reason: errMsg || "migration exceeded complexity limits",
+        };
       }
       return {
         ok: false,
         code: "migration_failed",
-        reason: err && typeof err.message === "string" ? err.message : "migration threw an error",
+        reason: errMsg || "migration threw an error",
       };
     }
     const nextSnap = snapshotSaveValue(nextPayload);
@@ -629,7 +711,10 @@ export function createMemorySaveStore({ maxEntries = 128 } = {}) {
     },
     get(systemId, profileId, sha256) {
       const key = buildSaveKey(systemId, profileId, sha256);
-      return map.has(key) ? map.get(key) : null;
+      if (!map.has(key)) return null;
+      const cloned = snapshotSaveValue(map.get(key));
+      if (!cloned.ok) return null;
+      return deepFreeze(cloned.value);
     },
     has(systemId, profileId, sha256) {
       const key = buildSaveKey(systemId, profileId, sha256);

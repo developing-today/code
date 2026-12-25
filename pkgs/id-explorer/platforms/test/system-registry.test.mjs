@@ -255,3 +255,133 @@ test("deepFreeze handles 15,000-deep chains iteratively without stack overflow (
   assert.equal(Object.isFrozen(frozen), true);
   assert.equal(Object.isFrozen(cur), true);
 });
+
+test("validateSystemDescriptor reads Proxy array .length strictly once, fails closed on revoked Proxy, and deepFreeze traverses shallowly frozen containers (oracle: R2 single-read & immutability hardening)", async () => {
+  const { deepFreeze } = await import("../system-registry.mjs");
+
+  // 1. Flipping Proxy .length getter on capabilities.input and extensions must read .length strictly once.
+  let inputLenReads = 0;
+  const evilInput = new Proxy(["gamepad-4"], {
+    get(target, prop, receiver) {
+      if (prop === "length") {
+        inputLenReads += 1;
+        return inputLenReads === 1 ? 1 : 100_000;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  let extLenReads = 0;
+  const evilExt = new Proxy([".wasm"], {
+    get(target, prop, receiver) {
+      if (prop === "length") {
+        extLenReads += 1;
+        return extLenReads === 1 ? 1 : 50_000;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const res = validateSystemDescriptor(
+    sampleDescriptor({
+      extensions: evilExt,
+      capabilities: { ...BUILTIN_SYSTEMS[0].capabilities, input: evilInput },
+    }),
+  );
+  assert.equal(res.ok, true);
+  assert.equal(inputLenReads, 1, "capabilities.input.length must be read exactly once");
+  assert.equal(extLenReads, 1, "extensions.length must be read exactly once");
+  assert.equal(res.value.capabilities.input.length, 1);
+  assert.equal(res.value.extensions.length, 1);
+
+  // 2. Top-level revoked Proxy must fail closed with zero uncaught TypeError.
+  const { proxy: revoked, revoke } = Proxy.revocable(sampleDescriptor(), {});
+  revoke();
+  const revokedRes = validateSystemDescriptor(revoked);
+  assert.equal(revokedRes.ok, false);
+  assert.ok(Array.isArray(revokedRes.errors) && revokedRes.errors.length >= 1);
+
+  // 3. deepFreeze must descend into shallowly frozen objects and arrays.
+  const mutableLeaf = { x: 1 };
+  const mutableArr = [{ y: 2 }];
+  const shallowParent = Object.freeze({ child: mutableLeaf, items: Object.freeze(mutableArr) });
+  deepFreeze(shallowParent);
+  assert.equal(Object.isFrozen(mutableLeaf), true);
+  assert.equal(Object.isFrozen(mutableArr[0]), true);
+  assert.throws(() => {
+    mutableLeaf.x = 999;
+  }, TypeError);
+  assert.throws(() => {
+    mutableArr[0].y = 999;
+  }, TypeError);
+});
+
+test("all 20 registered systems support standard Contract #3 createAdapter call shapes and reject mismatched systemId (oracle: Contract #3 factory parity)", async () => {
+  const { assertAdapterContract } = await import("../adapter-contract.mjs");
+  const { createWasm4Adapter } = await import("../adapters/wasm4.mjs");
+
+  // wasm4 createWasm4Adapter must validate custom descriptors (never return silently corrupted adapter).
+  assert.throws(() => createWasm4Adapter({ systemId: "wasm4" }), /Invalid WASM-4 system descriptor/);
+  assert.throws(
+    () => createWasm4Adapter(defaultRegistry.get("tic80")),
+    /Unsupported systemId 'tic80' for WASM-4 adapter/,
+  );
+
+  const strictSystemIdChecks = new Set([
+    "wasm4",
+    "tic80",
+    "uxn",
+    "zmachine",
+    "glulx",
+    "pico8",
+    "microw8",
+    "vircon32",
+    "zzt",
+    "makecode-arcade",
+    "gb",
+    "gbc",
+    "gba",
+  ]);
+
+  for (const sys of defaultRegistry.list()) {
+    const relMod = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../");
+    const mod = await import(relMod);
+    assert.equal(typeof mod.createAdapter, "function", `${sys.systemId} must export createAdapter`);
+
+    for (const args of [
+      [],
+      [null],
+      [{}],
+      [{ seed: 99 }],
+      [{ systemId: sys.systemId }],
+      [{ descriptor: sys }],
+      [sys],
+    ]) {
+      const adapter = mod.createAdapter(...args);
+      const desc = assertAdapterContract(adapter);
+      if (args.length > 0 && args[0] && typeof args[0] === "object" && args[0].systemId === sys.systemId) {
+        if (sys.systemId === "superchip" || sys.systemId === "xochip") {
+          assert.equal(desc.profileId, sys.profileId);
+        } else {
+          assert.equal(desc.systemId, sys.systemId);
+        }
+      }
+    }
+
+    if (strictSystemIdChecks.has(sys.systemId)) {
+      assert.throws(
+        () => mod.createAdapter({ systemId: "wrong-system" }),
+        /Unsupported.*systemId/i,
+        `${sys.systemId} createAdapter must reject mismatched systemId`,
+      );
+      assert.throws(
+        () => mod.createAdapter({ systemId: Object.create(null) }),
+        Error,
+        `${sys.systemId} createAdapter must safely reject null-proto systemId`,
+      );
+      assert.throws(
+        () => mod.createAdapter({ systemId: Symbol("bad") }),
+        Error,
+        `${sys.systemId} createAdapter must safely reject Symbol systemId`,
+      );
+    }
+  }
+});

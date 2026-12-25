@@ -517,3 +517,110 @@ test("seeded PBT: TypedArray and plain payload cloning preserves values and isol
     assert.deepEqual(Array.from(validated.value.payload.u32), u32Before);
   }
 });
+
+test("save-envelope fails closed on revoked Proxy, hostile migrateSaveEnvelope opts/migrations/errors, store.get() mutation, and cumulative binary DAG bombs (oracle: R2 fail-closed boundary)", () => {
+  // 1. Top-level revoked Proxy must fail closed in validate, migrate, and store.put.
+  const { proxy: revokedBlob, revoke: revokeBlob } = Proxy.revocable({}, {});
+  revokeBlob();
+  assert.equal(validateSaveEnvelope(revokedBlob).ok, false);
+  assert.equal(validateSaveEnvelope(revokedBlob).code, "invalid_envelope");
+  assert.equal(migrateSaveEnvelope(revokedBlob, { currentVersion: 1 }).ok, false);
+  assert.equal(createMemorySaveStore().put(revokedBlob).ok, false);
+
+  // 2. migrateSaveEnvelope crash paths: null/revoked opts, hostile migrations Proxy, throwing error.message getter.
+  const baseEnv = createSaveEnvelope({
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/mig-hardening",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { x: 1 },
+  });
+  assert.equal(migrateSaveEnvelope(baseEnv, null).ok, false);
+  assert.equal(migrateSaveEnvelope(baseEnv, "bad-opts").ok, false);
+
+  const { proxy: revokedOpts, revoke: revokeOpts } = Proxy.revocable({ currentVersion: 2 }, {});
+  revokeOpts();
+  assert.equal(migrateSaveEnvelope(baseEnv, revokedOpts).ok, false);
+
+  const hostileMigrations = new Proxy(
+    {},
+    {
+      getOwnPropertyDescriptor() {
+        throw new Error("boom");
+      },
+    },
+  );
+  const hostileMigRes = migrateSaveEnvelope(baseEnv, {
+    currentVersion: 2,
+    migrations: hostileMigrations,
+  });
+  assert.equal(hostileMigRes.ok, false);
+  assert.equal(hostileMigRes.code, "migration_failed");
+
+  const hostileThrowRes = migrateSaveEnvelope(baseEnv, {
+    currentVersion: 2,
+    migrations: {
+      1: () => {
+        throw {
+          get message() {
+            throw new Error("msg boom");
+          },
+        };
+      },
+    },
+  });
+  assert.equal(hostileThrowRes.ok, false);
+  assert.equal(hostileThrowRes.code, "migration_failed");
+
+  // 3. createMemorySaveStore.get() returns defensive clones isolating stored TypedArrays & DataViews.
+  const store = createMemorySaveStore();
+  const dv = new DataView(new ArrayBuffer(4));
+  dv.setUint32(0, 0x11223344, false);
+  const binEnv = createSaveEnvelope({
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/store-clone",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { ram: new Uint8Array([11, 22]), dv },
+  });
+  assert.equal(store.put(binEnv).ok, true);
+  const fetched1 = store.get("wasm4", "wasm4-v1", SHA_A);
+  fetched1.payload.ram[0] = 0xff;
+  fetched1.payload.dv.setUint32(0, 0xdeadbeef, false);
+  const fetched2 = store.get("wasm4", "wasm4-v1", SHA_A);
+  assert.equal(fetched2.payload.ram[0], 11);
+  assert.equal(fetched2.payload.dv.getUint32(0, false), 0x11223344);
+  assert.notEqual(fetched1.payload.ram, fetched2.payload.ram);
+
+  // 4. Cumulative binary clone byte cap defeats DAG amplification bombs without OOM.
+  const oneMiB = new Uint8Array(1024 * 1024);
+  const bombList = [];
+  for (let i = 0; i < 65; i += 1) {
+    bombList.push(oneMiB);
+  }
+  const bombRes = validateSaveEnvelope({
+    schema: SAVE_SCHEMA,
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/bin-bomb",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { chunks: bombList },
+  });
+  assert.equal(bombRes.ok, false);
+  assert.equal(bombRes.code, "payload_too_complex");
+  assert.throws(
+    () =>
+      createSaveEnvelope({
+        systemId: "wasm4",
+        profileId: "wasm4-v1",
+        cartId: "wasm4/bin-bomb",
+        sha256: SHA_A,
+        stateVersion: 1,
+        payload: { chunks: bombList },
+      }),
+    RangeError,
+  );
+});

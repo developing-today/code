@@ -2032,4 +2032,49 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
   });
 }
 
-export const createAdapter = createGbaAdapter;
+export function createAdapter(options) {
+  if (options === undefined || options === null) {
+    return createGbaAdapter();
+  }
+  if (typeof options !== "object" || Array.isArray(options)) {
+    return createGbaAdapter(options);
+  }
+  if ("coreWasmBytes" in options || "systemDescriptor" in options) {
+    return createGbaAdapter(options);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    for (const key of Object.keys(options)) {
+      if (key !== "descriptor" && key !== "systemId" && key !== "seed") {
+        throw new Error(`Unknown createAdapter option '${key}' for GBA adapter`);
+      }
+    }
+    return createGbaAdapter({ systemDescriptor: options.descriptor });
+  }
+  const isDescriptorLike =
+    "limits" in options ||
+    "capabilities" in options ||
+    "license" in options ||
+    "cabinetRoute" in options ||
+    "displayName" in options;
+  if (isDescriptorLike) {
+    return createGbaAdapter(options);
+  }
+  if ("systemId" in options && options.systemId !== undefined) {
+    const rawId = options.systemId;
+    if (rawId !== "gba") {
+      const label = typeof rawId === "string" ? rawId : typeof rawId;
+      throw new Error(`Unsupported systemId '${label}' for GBA adapter`);
+    }
+    for (const key of Object.keys(options)) {
+      if (key !== "systemId" && key !== "seed") {
+        throw new Error(`Unknown createAdapter option '${key}' for GBA adapter`);
+      }
+    }
+    return createGbaAdapter();
+  }
+  const keys = Object.keys(options);
+  if (keys.length === 0 || keys.every((k) => k === "seed")) {
+    return createGbaAdapter();
+  }
+  return createGbaAdapter(options);
+}

@@ -1120,6 +1120,7 @@ export async function loadAdapterWorkload(adapterPath) {
     buildId: String(desc.buildId || "external"),
     budgetClass,
     fuelLimit,
+    requiresTypedFramebuffer: desc.capabilities?.display === "framebuffer",
     seed: DEFAULT_SEED_WASM4,
     fixtureBytes,
     fixtureDigest,
@@ -1284,6 +1285,7 @@ export function getBuiltinWorkloads() {
       runtimeVersion: "1.0.0",
       buildId: "builtin-chip8-micro-v1",
       budgetClass: "60hz",
+      requiresTypedFramebuffer: true,
       seed: DEFAULT_SEED_CHIP8,
       fixtureBytes: chip8Rom,
       fixtureDigest: chip8Digest,
@@ -1303,6 +1305,7 @@ export function getBuiltinWorkloads() {
       runtimeVersion: process.version,
       buildId: "builtin-wasm4-micro-v1",
       budgetClass: "60hz",
+      requiresTypedFramebuffer: true,
       seed: DEFAULT_SEED_WASM4,
       fixtureBytes: wasm4Bytes,
       fixtureDigest: wasm4Digest,
@@ -1317,7 +1320,12 @@ export function getBuiltinWorkloads() {
   ];
 }
 
-export function summarizeIterations(iterations, budgetProfile, fuelLimit = MAX_FUEL_PER_FRAME) {
+export function summarizeIterations(
+  iterations,
+  budgetProfile,
+  fuelLimit = MAX_FUEL_PER_FRAME,
+  opts = {},
+) {
   const allWarm = [];
   const allGuest = [];
   const p95SamplesMs = [];
@@ -1370,6 +1378,9 @@ export function summarizeIterations(iterations, budgetProfile, fuelLimit = MAX_F
   }
   if (!noSilentTickSkip) {
     reasons.push(`ticksSkipped ${ticksSkippedTotal} violates noSilentTickSkip`);
+  }
+  if (opts?.requiresTypedFramebuffer && iterations.some((it) => !it.lastFrameIsTypedArray)) {
+    reasons.push("framebuffer adapter returned non-TypedArray frame");
   }
 
   return {

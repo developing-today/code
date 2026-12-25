@@ -4,10 +4,16 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>System Console — ID Explorer</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f131a'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%2338bdf8' stroke-width='2'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-size='14' font-weight='bold' fill='%23f1f5f9'%3EVM%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="/try/system/system.css" />
     <script type="module" src="/try/system/system.mjs"></script>
   </head>
   <body data-state="loading">
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     <header class="console-header">
       <div class="console-brand">
         <a class="nav-link" href="/try/super/">Super Arcade</a>
@@ -22,7 +28,7 @@
 
     <nav class="system-switcher" aria-label="System console switcher" data-system-switcher></nav>
 
-    <main class="console-main">
+    <main id="main-content" class="console-main" tabindex="-1">
       <section class="stage-card" aria-label="Console display and controls">
         <div class="stage-meta">
           <p id="system-subtitle" class="subtitle"></p>

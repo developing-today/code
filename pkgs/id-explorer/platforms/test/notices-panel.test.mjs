@@ -95,3 +95,72 @@ test("notices-panel rejects javascript: URLs and provides non-empty fallback not
   const fallback = buildRegistryFallbackNotices();
   assert.equal(fallback.length, 17);
 });
+
+test("notices-panel validates noticesDocUrl and rejects control chars, backslashes, credentials, and traversal (oracle: R2 XSS & URL hardening)", () => {
+  const defaultDoc = "/try/platforms/notices/THIRD_PARTY_NOTICES.md";
+  const sample = [{ systemId: "wasm4", component: "WASM-4", spdx: "ISC" }];
+
+  for (const badDocUrl of [
+    "javascript:alert(1)",
+    "JAVASCRIPT:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "/try/../secret.md",
+    "/try/%2e%2e/secret.md",
+    "/try/platforms\\notices.md",
+    "/try/platforms/notices/\u0000foo",
+    "//evil.example/try/x",
+    "https://user:pass@example.com/notices.md",
+    "https://example.com/\u0000foo",
+    "https://example.com/a\\b",
+  ]) {
+    const doc = makeMockDocument();
+    const section = renderNoticesDom(sample, doc, { noticesDocUrl: badDocUrl });
+    const fullLink = section.children[1].children[0];
+    assert.equal(
+      fullLink.getAttribute("href"),
+      defaultDoc,
+      `expected fallback noticesDocUrl for hostile input ${JSON.stringify(badDocUrl)}`,
+    );
+  }
+
+  for (const goodDocUrl of [
+    "/try/platforms/notices/THIRD_PARTY_NOTICES.md",
+    "https://example.com/THIRD_PARTY_NOTICES.md",
+  ]) {
+    const doc = makeMockDocument();
+    const section = renderNoticesDom(sample, doc, { noticesDocUrl: goodDocUrl });
+    const fullLink = section.children[1].children[0];
+    assert.equal(fullLink.getAttribute("href"), goodDocUrl);
+  }
+
+  // Revoked Proxy options and entries fail safely.
+  const { proxy: revokedOpts, revoke: revokeOpts } = Proxy.revocable({}, {});
+  revokeOpts();
+  const doc = makeMockDocument();
+  const safeSection = renderNoticesDom(sample, doc, revokedOpts);
+  assert.equal(safeSection.children[1].children[0].getAttribute("href"), defaultDoc);
+
+  for (const badUrl of [
+    "https://example.com/\u0000foo",
+    "https://example.com/\nfoo",
+    "https://example.com/\u007ffoo",
+    "https://example.com/a\\b",
+    "https://user:pass@example.com/repo",
+    "https://user@example.com/repo",
+  ]) {
+    const entry = extractSafeNoticeEntry({
+      systemId: "wasm4",
+      component: "WASM-4",
+      spdx: "MIT",
+      upstreamUrl: badUrl,
+      sourceOfferUrl: badUrl,
+    });
+    assert.equal(entry.upstreamUrl, null, `upstreamUrl must reject ${JSON.stringify(badUrl)}`);
+    assert.equal(entry.sourceOfferUrl, null, `sourceOfferUrl must reject ${JSON.stringify(badUrl)}`);
+  }
+
+  const { proxy: revokedEntry, revoke: revokeEntry } = Proxy.revocable({}, {});
+  revokeEntry();
+  assert.equal(extractSafeNoticeEntry(revokedEntry), null);
+});

@@ -125,14 +125,13 @@ function isPlainRecord(value) {
 export function deepFreeze(value) {
   if (value === null || typeof value !== "object") return value;
   if (ArrayBuffer.isView(value)) return value;
-  if (Object.isFrozen(value)) return value;
   const visited = new WeakSet();
   const stack = [value];
   const postOrder = [];
   while (stack.length > 0) {
     const current = stack.pop();
     if (current === null || typeof current !== "object" || ArrayBuffer.isView(current)) continue;
-    if (visited.has(current) || Object.isFrozen(current)) continue;
+    if (visited.has(current)) continue;
     visited.add(current);
     postOrder.push(current);
     if (Array.isArray(current)) {
@@ -163,7 +162,9 @@ export function deepFreeze(value) {
     }
   }
   for (let i = postOrder.length - 1; i >= 0; i -= 1) {
-    Object.freeze(postOrder[i]);
+    if (!Object.isFrozen(postOrder[i])) {
+      Object.freeze(postOrder[i]);
+    }
   }
   return value;
 }
@@ -176,14 +177,13 @@ function isCanonicalArrayIndex(key, length) {
 }
 
 function snapshotPlainObject(root, maxNodes = MAX_DESCRIPTOR_NODES, maxSlots = MAX_DESCRIPTOR_SLOTS) {
-  if (!root || typeof root !== "object" || Array.isArray(root) || ArrayBuffer.isView(root)) {
+  if (!root || typeof root !== "object") {
     return { ok: false, error: "descriptor must be a plain object" };
   }
   try {
-    if (!isPlainRecord(root)) {
+    if (Array.isArray(root) || ArrayBuffer.isView(root) || !isPlainRecord(root)) {
       return { ok: false, error: "descriptor must be a plain object" };
     }
-    const rootOut = {};
     const ancestors = new Set([root]);
     let nodeCount = 1;
     let slotCount = 0;
@@ -210,7 +210,7 @@ function snapshotPlainObject(root, maxNodes = MAX_DESCRIPTOR_NODES, maxSlots = M
         }
         const indices = new Array(len);
         for (let i = 0; i < len; i += 1) indices[i] = i;
-        return { ok: true, keys: indices };
+        return { ok: true, keys: indices, dst: new Array(len) };
       }
       if (slotCount + ownNames.length > maxSlots) {
         return { ok: false, error: `descriptor exceeds max slots (${maxSlots})` };
@@ -226,11 +226,12 @@ function snapshotPlainObject(root, maxNodes = MAX_DESCRIPTOR_NODES, maxSlots = M
           copyKeys.push(name);
         }
       }
-      return { ok: true, keys: copyKeys };
+      return { ok: true, keys: copyKeys, dst: {} };
     };
 
     const rootKeysRes = inspectContainerKeys(root, false);
     if (!rootKeysRes.ok) return rootKeysRes;
+    const rootOut = rootKeysRes.dst;
 
     const stack = [{ src: root, dst: rootOut, keys: rootKeysRes.keys, index: 0, isArray: false }];
     while (stack.length > 0) {
@@ -277,7 +278,7 @@ function snapshotPlainObject(root, maxNodes = MAX_DESCRIPTOR_NODES, maxSlots = M
       }
       const childKeysRes = inspectContainerKeys(val, childIsArray);
       if (!childKeysRes.ok) return childKeysRes;
-      const childDst = childIsArray ? new Array(val.length) : {};
+      const childDst = childKeysRes.dst;
       if (frame.isArray) {
         frame.dst[key] = childDst;
       } else {

@@ -69,6 +69,7 @@ const CORE_WASM_PATHS = Object.freeze({
 });
 
 const CHIP8_SYSTEMS = new Set(["chip8", "superchip", "xochip"]);
+const SHA256_RE = /^[0-9a-f]{64}$/;
 const adapterModuleCache = new Map();
 const coreBytesCache = new Map();
 const saveStore = createMemorySaveStore({ maxEntries: 128 });
@@ -76,6 +77,7 @@ const saveStore = createMemorySaveStore({ maxEntries: 128 });
 let activeSystem = null;
 let activeAdapter = null;
 let activeCartEntry = null;
+let activeCartDigest = null;
 let runningTimer = null;
 let supportMode = "supported";
 let degradedReason = null;
@@ -85,28 +87,107 @@ let lastGuestMs = null;
 let lastRenderMs = null;
 let lastSaveMs = null;
 let switchSeq = 0;
+let activeLoadSeq = 0;
 
 function $(id) {
   return document.getElementById(id);
 }
 
 /**
- * Extract Super cabinet framing params (`return`, `cabinet`) before invoking
- * strict `parseConsoleRoute` (which only accepts `sha256`).
+ * Extract allowlisted Super cabinet framing params (`return=super`, `cabinet=1`)
+ * before invoking strict `parseConsoleRoute` (which only accepts `sha256`).
+ * Any untrusted values for `return` or `cabinet` are stripped and never reflected.
  */
-function stripCabinetFraming(search) {
+export function stripCabinetFraming(search) {
   if (!search) return { cleanSearch: "", framingParams: new URLSearchParams() };
   const raw = search.startsWith("?") ? search.slice(1) : search;
   const params = new URLSearchParams(raw);
   const framingParams = new URLSearchParams();
-  for (const key of ["return", "cabinet"]) {
-    if (params.has(key)) {
-      framingParams.set(key, params.get(key) || "");
-      params.delete(key);
+  if (params.has("return")) {
+    if (params.get("return") === "super") {
+      framingParams.set("return", "super");
     }
+    params.delete("return");
+  }
+  if (params.has("cabinet")) {
+    if (params.get("cabinet") === "1") {
+      framingParams.set("cabinet", "1");
+    }
+    params.delete("cabinet");
   }
   const rest = params.toString();
   return { cleanSearch: rest ? `?${rest}` : "", framingParams };
+}
+
+export function verifyShaPrefix(digest, requestedShaPrefix) {
+  if (!requestedShaPrefix) return { ok: true };
+  const prefix = String(requestedShaPrefix).toLowerCase();
+  const normalized = typeof digest === "string" ? digest.toLowerCase() : "";
+  if (!SHA256_RE.test(normalized)) {
+    return {
+      ok: false,
+      reason: `cannot verify deep-link sha256 '${requestedShaPrefix}': cartridge digest unavailable`,
+    };
+  }
+  if (!normalized.startsWith(prefix)) {
+    return {
+      ok: false,
+      reason: `deep-link sha256 '${requestedShaPrefix}' does not match cartridge digest`,
+    };
+  }
+  return { ok: true };
+}
+
+export function resolveSaveLookupIdentity({
+  adapter,
+  activeSystem: sys,
+  activeCartDigest: cartDigest,
+  activeCartEntry: cartEntry,
+}) {
+  const desc = adapter && typeof adapter.describe === "function" ? adapter.describe() || {} : {};
+  const diag =
+    adapter && typeof adapter.getDiagnostics === "function" ? adapter.getDiagnostics() || {} : {};
+  const systemId = desc.systemId || diag.systemId || sys?.systemId || null;
+  const profileId = desc.profileId || diag.profileId || sys?.profileId || null;
+  const candidates = [cartDigest, cartEntry?.sha256, diag.guestHash];
+  let sha256 = null;
+  for (const candidate of candidates) {
+    if (typeof candidate === "string") {
+      const lower = candidate.toLowerCase();
+      if (SHA256_RE.test(lower)) {
+        sha256 = lower;
+        break;
+      }
+    }
+  }
+  return { systemId, profileId, sha256 };
+}
+
+export function selectChip8CatalogEntry(allCarts, requestedSlug, maxDisplay = 12) {
+  const list = Array.isArray(allCarts) ? allCarts : [];
+  const defaultSlice = list.slice(0, maxDisplay);
+  if (!requestedSlug) {
+    return { matched: list[0] || null, displayedCarts: defaultSlice, notFound: false };
+  }
+  const idx = list.findIndex((c) => c && extractCartridgeSlug(c.cartridgeId) === requestedSlug);
+  if (idx < 0) {
+    return { matched: null, displayedCarts: defaultSlice, notFound: true };
+  }
+  const matched = list[idx];
+  const displayedCarts =
+    idx < maxDisplay
+      ? defaultSlice
+      : [matched, ...list.slice(0, Math.max(0, maxDisplay - 1))];
+  return { matched, displayedCarts, notFound: false };
+}
+
+export function selectStandardCartEntry(cartEntries, requestedSlug) {
+  const list = Array.isArray(cartEntries) ? cartEntries : [];
+  if (!requestedSlug) {
+    return { matched: list[0] || null, notFound: false };
+  }
+  const matched = list.find((c) => c && c.slug === requestedSlug) || null;
+  return { matched, notFound: matched === null };
 }
 
 function appendFraming(route, framingParams) {
@@ -167,7 +248,7 @@ function renderDiagnostics() {
     runtimeVersion: activeSystem?.license?.revision || "v1",
     systemId: activeSystem?.systemId || diag.systemId || null,
     profileId: activeSystem?.profileId || diag.profileId || null,
-    guestHash: diag.guestHash || activeCartEntry?.sha256 || null,
+    guestHash: activeCartDigest || diag.guestHash || activeCartEntry?.sha256 || null,
     fps: lastFrameMs && lastFrameMs > 0 ? Math.min(activeSystem?.limits?.targetHz || 60, 1000 / lastFrameMs) : null,
     budgetClass,
     targetFrameMs: targetFrameMsForClass(budgetClass),
@@ -407,7 +488,7 @@ async function tryInitChip8Host() {
     const host = {
       executionTier: "roc-wasm",
       dispatch(cmd) {
-        app.update(1n, cmd);
+        app.update(1, cmd);
         return app.records();
       },
       records: () => app.records(),
@@ -426,17 +507,17 @@ async function tryInitChip8Host() {
 
 async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq) {
   const mod = await importAdapterModule(sys);
-  let archiveCarts = [];
+  let allArchiveCarts = [];
   try {
     const resp = await fetch("/try/platforms/notices/chip8-archive.json");
     if (resp.ok) {
       const json = await resp.json();
       if (Array.isArray(json.cartridges)) {
-        archiveCarts = json.cartridges.slice(0, 12);
+        allArchiveCarts = json.cartridges;
       }
     }
   } catch {
-    archiveCarts = [];
+    allArchiveCarts = [];
   }
 
   if (seq !== switchSeq) return;
@@ -451,37 +532,59 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     executionTier: hostRes.ok ? "roc-wasm" : "degraded-preview",
   });
 
+  const { matched, displayedCarts, notFound } = selectChip8CatalogEntry(
+    allArchiveCarts,
+    requestedSlug,
+    12,
+  );
+
   if (!hostRes.ok) {
     supportMode = "degraded";
     degradedReason = hostRes.reason;
     setStatus(
-      `${sys.displayName} degraded preview (${hostRes.reason}). Catalog (${archiveCarts.length} shown of 40 CC0-1.0 cartridges), switcher, diagnostics, and notices remain active.`,
+      `${sys.displayName} degraded preview (${hostRes.reason}). Catalog (${displayedCarts.length} shown of ${allArchiveCarts.length || 40} CC0-1.0 cartridges), switcher, diagnostics, and notices remain active.`,
       "degraded",
     );
   } else {
     supportMode = "supported";
     degradedReason = null;
     setStatus(
-      `${sys.displayName} Roc WASM runtime ready (${profileSpec.width}x${profileSpec.height}, ${archiveCarts.length} preview cartridges).`,
+      `${sys.displayName} Roc WASM runtime ready (${profileSpec.width}x${profileSpec.height}, ${displayedCarts.length} of ${allArchiveCarts.length || 40} verified cartridges).`,
       "supported",
     );
   }
 
-  activeCartEntry = requestedSlug
-    ? archiveCarts.find((c) => extractCartridgeSlug(c.cartridgeId) === requestedSlug) || archiveCarts[0] || null
-    : archiveCarts[0] || null;
-  if (
-    requestedShaPrefix &&
-    activeCartEntry?.sha256 &&
-    !activeCartEntry.sha256.toLowerCase().startsWith(requestedShaPrefix.toLowerCase())
-  ) {
+  if (notFound) {
+    activeCartEntry = null;
+    activeCartDigest = null;
     supportMode = "degraded";
-    degradedReason = `deep-link sha256 '${requestedShaPrefix}' does not match '${activeCartEntry.cartridgeId}'`;
+    degradedReason = `unknown cartridge slug '${requestedSlug}' for '${sys.systemId}'`;
     setStatus(degradedReason, "degraded");
+  } else {
+    activeCartEntry = matched;
+    activeCartDigest =
+      typeof matched?.sha256 === "string" && SHA256_RE.test(matched.sha256.toLowerCase())
+        ? matched.sha256.toLowerCase()
+        : null;
+    if (requestedShaPrefix) {
+      const shaCheck = verifyShaPrefix(activeCartEntry?.sha256, requestedShaPrefix);
+      if (!shaCheck.ok) {
+        supportMode = "degraded";
+        degradedReason = activeCartEntry?.cartridgeId
+          ? `deep-link sha256 '${requestedShaPrefix}' does not match '${activeCartEntry.cartridgeId}'`
+          : shaCheck.reason;
+        setStatus(degradedReason, "degraded");
+      }
+    }
   }
 
-  renderCartridgeList(sys, archiveCarts, framingParams, async (entry) => {
+  renderCartridgeList(sys, displayedCarts, framingParams, async (entry) => {
+    if (seq !== switchSeq) return;
     activeCartEntry = entry;
+    activeCartDigest =
+      typeof entry?.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
+        ? entry.sha256.toLowerCase()
+        : null;
     setStatus(
       hostRes.ok
         ? `Selected ${entry.title} (${entry.spdx}) on ${sys.displayName}.`
@@ -534,10 +637,12 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
   const adapter = coreOpts ? mod.createAdapter(coreOpts) : mod.createAdapter();
   activeAdapter = adapter;
 
-  const loadCart = async (entry) => {
+  const loadCart = async (entry, expectedShaPrefix = null) => {
     stopRunLoop();
+    const loadId = (activeLoadSeq += 1);
     const loadStart = performance.now();
     const romResp = await fetch(entry.url);
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
     if (!romResp.ok) {
       supportMode = "degraded";
       degradedReason = `fixture ${entry.url} returned HTTP ${romResp.status}`;
@@ -546,6 +651,7 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
       return;
     }
     const romBytes = new Uint8Array(await romResp.arrayBuffer());
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
     const val = adapter.validate(romBytes, { cartId: entry.cartridgeId, profileId: sys.profileId });
     if (val && val.ok === false) {
       supportMode = "degraded";
@@ -554,10 +660,26 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
       renderDiagnostics();
       return;
     }
+    const validatedDigest =
+      typeof val?.digest === "string" && SHA256_RE.test(val.digest.toLowerCase())
+        ? val.digest.toLowerCase()
+        : null;
+    if (expectedShaPrefix) {
+      const shaCheck = verifyShaPrefix(validatedDigest, expectedShaPrefix);
+      if (!shaCheck.ok) {
+        supportMode = "degraded";
+        degradedReason = `deep-link sha256 '${expectedShaPrefix}' does not match '${entry.cartridgeId}'`;
+        setStatus(degradedReason, "degraded");
+        renderFrameToDom();
+        renderDiagnostics();
+        return;
+      }
+    }
     const loadRes = await adapter.load(romBytes, {
       cartId: entry.cartridgeId,
       profileId: sys.profileId,
     });
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
     if (loadRes && loadRes.ok === false) {
       supportMode = "degraded";
       degradedReason = `load failed: ${loadRes.code}`;
@@ -576,6 +698,15 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     lastColdLaunchMs = performance.now() - loadStart;
     lastFrameMs = lastGuestMs;
     activeCartEntry = entry;
+    const loadedDigest =
+      typeof loadRes?.digest === "string" && SHA256_RE.test(loadRes.digest.toLowerCase())
+        ? loadRes.digest.toLowerCase()
+        : null;
+    const manifestDigest =
+      typeof entry?.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
+        ? entry.sha256.toLowerCase()
+        : null;
+    activeCartDigest = loadedDigest || validatedDigest || manifestDigest || null;
     supportMode = "supported";
     degradedReason = null;
 
@@ -588,28 +719,38 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     renderDiagnostics();
   };
 
-  renderCartridgeList(sys, cartEntries, framingParams, loadCart);
+  renderCartridgeList(sys, cartEntries, framingParams, (entry) => loadCart(entry, null));
 
-  const initialCart = requestedSlug
-    ? cartEntries.find((c) => c.slug === requestedSlug) || cartEntries[0]
-    : cartEntries[0];
+  const { matched: initialCart, notFound } = selectStandardCartEntry(cartEntries, requestedSlug);
+  if (notFound) {
+    activeCartEntry = null;
+    activeCartDigest = null;
+    supportMode = "degraded";
+    degradedReason = `unknown cartridge slug '${requestedSlug}' for '${sys.systemId}'`;
+    setStatus(degradedReason, "degraded");
+    renderFrameToDom();
+    renderDiagnostics();
+    return;
+  }
 
   if (initialCart) {
-    if (
-      requestedShaPrefix &&
-      initialCart.sha256 &&
-      !initialCart.sha256.toLowerCase().startsWith(requestedShaPrefix.toLowerCase())
-    ) {
-      supportMode = "degraded";
-      degradedReason = `deep-link sha256 '${requestedShaPrefix}' does not match '${initialCart.cartridgeId}'`;
-      setStatus(degradedReason, "degraded");
-      renderFrameToDom();
-      renderDiagnostics();
-      return;
+    if (requestedShaPrefix && initialCart.sha256) {
+      const manifestCheck = verifyShaPrefix(initialCart.sha256, requestedShaPrefix);
+      if (!manifestCheck.ok) {
+        supportMode = "degraded";
+        degradedReason = `deep-link sha256 '${requestedShaPrefix}' does not match '${initialCart.cartridgeId}'`;
+        setStatus(degradedReason, "degraded");
+        renderFrameToDom();
+        renderDiagnostics();
+        return;
+      }
     }
-    await loadCart(initialCart);
-    lastColdLaunchMs = performance.now() - tStart;
-    renderDiagnostics();
+    await loadCart(initialCart, requestedShaPrefix);
+    if (seq !== switchSeq) return;
+    if (supportMode === "supported") {
+      lastColdLaunchMs = performance.now() - tStart;
+      renderDiagnostics();
+    }
   } else {
     supportMode = "degraded";
     degradedReason = "no bundled fixture configured";
@@ -648,6 +789,7 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
   activeSystem = sys;
   activeAdapter = null;
   activeCartEntry = null;
+  activeCartDigest = null;
   supportMode = "supported";
   degradedReason = null;
   lastColdLaunchMs = null;
@@ -761,6 +903,12 @@ function wireControls() {
       setStatus(`Snapshot unavailable: ${snap?.reason || snap?.code || "not loaded"}`, "degraded");
       return;
     }
+    if (
+      typeof snap.envelope.sha256 === "string" &&
+      SHA256_RE.test(snap.envelope.sha256.toLowerCase())
+    ) {
+      activeCartDigest = snap.envelope.sha256.toLowerCase();
+    }
     const put = saveStore.put(snap.envelope);
     lastSaveMs = performance.now() - t0;
     if (put.ok) {
@@ -773,13 +921,25 @@ function wireControls() {
 
   $("btn-restore")?.addEventListener("click", () => {
     if (!activeAdapter || !activeSystem || typeof activeAdapter.restore !== "function") return;
-    const diag = activeAdapter.getDiagnostics?.() || {};
-    const sha = diag.guestHash || activeCartEntry?.sha256;
-    if (!sha) {
+    const { systemId, profileId, sha256 } = resolveSaveLookupIdentity({
+      adapter: activeAdapter,
+      activeSystem,
+      activeCartDigest,
+      activeCartEntry,
+    });
+    if (!systemId || !profileId || !sha256) {
       setStatus("No active cartridge digest to restore.", "degraded");
+      renderDiagnostics();
       return;
     }
-    const stored = saveStore.get(activeSystem.systemId, activeSystem.profileId, sha);
+    let stored = null;
+    try {
+      stored = saveStore.get(systemId, profileId, sha256);
+    } catch {
+      setStatus("Invalid save key for active cartridge.", "degraded");
+      renderDiagnostics();
+      return;
+    }
     if (!stored) {
       setStatus("No saved state stored for this cartridge yet.", supportMode);
       return;
@@ -800,6 +960,7 @@ function wireControls() {
       activeAdapter.eject();
     }
     activeCartEntry = null;
+    activeCartDigest = null;
     renderFrameToDom();
     setStatus(`Ejected cartridge from ${activeSystem?.displayName || "console"}.`, supportMode);
     renderDiagnostics();
@@ -872,4 +1033,6 @@ async function boot() {
   });
 }
 
-void boot();
+if (typeof document !== "undefined" && typeof window !== "undefined") {
+  void boot();
+}

@@ -1794,8 +1794,22 @@ export function createAdapter(options) {
   if ("descriptor" in options && options.descriptor !== undefined) {
     return createZztAdapter(options.descriptor);
   }
-  if ("systemId" in options) {
+  const isDescriptorLike =
+    "limits" in options ||
+    "capabilities" in options ||
+    "license" in options ||
+    "cabinetRoute" in options ||
+    "displayName" in options;
+  if (isDescriptorLike) {
     return createZztAdapter(options);
+  }
+  if ("systemId" in options && options.systemId !== undefined) {
+    const rawId = options.systemId;
+    if (rawId !== "zzt") {
+      const label = typeof rawId === "string" ? rawId : typeof rawId;
+      throw new Error(`Unsupported systemId '${label}' for ZZT adapter`);
+    }
+    return createZztAdapter();
   }
   return createZztAdapter();
 }

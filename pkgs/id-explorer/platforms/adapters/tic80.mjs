@@ -3585,8 +3585,22 @@ export function createAdapter(options) {
   if ("descriptor" in options && options.descriptor !== undefined) {
     return createTic80Adapter(options.descriptor);
   }
-  if ("systemId" in options) {
+  const isDescriptorLike =
+    "limits" in options ||
+    "capabilities" in options ||
+    "license" in options ||
+    "cabinetRoute" in options ||
+    "displayName" in options;
+  if (isDescriptorLike) {
     return createTic80Adapter(options);
+  }
+  if ("systemId" in options && options.systemId !== undefined) {
+    const rawId = options.systemId;
+    if (rawId !== "tic80") {
+      const label = typeof rawId === "string" ? rawId : typeof rawId;
+      throw new Error(`Unsupported systemId '${label}' for TIC-80 adapter`);
+    }
+    return createTic80Adapter();
   }
   return createTic80Adapter();
 }

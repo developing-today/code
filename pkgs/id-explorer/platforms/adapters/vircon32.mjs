@@ -1278,8 +1278,22 @@ export function createAdapter(options) {
   if ("descriptor" in options && options.descriptor !== undefined) {
     return createVircon32Adapter(options.descriptor);
   }
-  if ("systemId" in options) {
+  const isDescriptorLike =
+    "limits" in options ||
+    "capabilities" in options ||
+    "license" in options ||
+    "cabinetRoute" in options ||
+    "displayName" in options;
+  if (isDescriptorLike) {
     return createVircon32Adapter(options);
+  }
+  if ("systemId" in options && options.systemId !== undefined) {
+    const rawId = options.systemId;
+    if (rawId !== "vircon32") {
+      const label = typeof rawId === "string" ? rawId : typeof rawId;
+      throw new Error(`Unsupported systemId '${label}' for Vircon32 adapter`);
+    }
+    return createVircon32Adapter();
   }
   return createVircon32Adapter();
 }

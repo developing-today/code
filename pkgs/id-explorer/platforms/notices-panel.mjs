@@ -6,7 +6,8 @@
 
 import { defaultRegistry } from "./system-registry.mjs";
 
-const SAFE_URL_RE = /^https?:\/\/[^\s"'<>]+$/i;
+const DEFAULT_NOTICES_DOC_URL = "/try/platforms/notices/THIRD_PARTY_NOTICES.md";
+const FORBIDDEN_URL_CHARS_RE = /[\u0000-\u001f\u007f\\\s"'<>]/;
 
 export const NOTICE_FILES = Object.freeze(
   Array.from(
@@ -31,7 +32,44 @@ function cleanString(value) {
 
 function safeHttpUrl(value) {
   const s = cleanString(value);
-  return s && SAFE_URL_RE.test(s) ? s : null;
+  if (!s || FORBIDDEN_URL_CHARS_RE.test(s)) return null;
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  if (parsed.username || parsed.password) return null;
+  return s;
+}
+
+function safeNoticesDocUrl(value) {
+  const s = cleanString(value);
+  if (!s || FORBIDDEN_URL_CHARS_RE.test(s)) {
+    return DEFAULT_NOTICES_DOC_URL;
+  }
+  if (s.startsWith("/try/")) {
+    if (s.startsWith("//")) return DEFAULT_NOTICES_DOC_URL;
+    const rawPath = s.split(/[?#]/)[0];
+    if (rawPath.split("/").some((seg) => seg === ".." || seg === ".")) {
+      return DEFAULT_NOTICES_DOC_URL;
+    }
+    let decoded;
+    try {
+      decoded = decodeURIComponent(rawPath);
+    } catch {
+      return DEFAULT_NOTICES_DOC_URL;
+    }
+    if (
+      FORBIDDEN_URL_CHARS_RE.test(decoded) ||
+      decoded.split("/").some((seg) => seg === ".." || seg === ".")
+    ) {
+      return DEFAULT_NOTICES_DOC_URL;
+    }
+    return s;
+  }
+  return safeHttpUrl(s) || DEFAULT_NOTICES_DOC_URL;
 }
 
 /**
@@ -39,24 +77,29 @@ function safeHttpUrl(value) {
  * Raw `evidence` audit prose is deliberately excluded.
  */
 export function extractSafeNoticeEntry(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const systemId = cleanString(raw.systemId);
-  const component = cleanString(raw.component);
-  const spdx = cleanString(raw.spdx);
-  const attribution = cleanString(raw.attribution);
-  if (!systemId || !spdx) return null;
-  return Object.freeze({
-    systemId,
-    component: component || systemId,
-    spdx,
-    attribution: attribution || "Project contributors",
-    upstreamUrl: safeHttpUrl(raw.upstreamUrl),
-    revision: cleanString(raw.revision),
-    sourceOfferUrl: safeHttpUrl(raw.sourceOfferUrl),
-    correspondingSourceNote: cleanString(raw.correspondingSourceNote),
-    shareAlikeNote: cleanString(raw.shareAlikeNote),
-    licenseText: cleanString(raw.licenseText),
-  });
+  if (!raw || typeof raw !== "object") return null;
+  try {
+    if (Array.isArray(raw)) return null;
+    const systemId = cleanString(raw.systemId);
+    const component = cleanString(raw.component);
+    const spdx = cleanString(raw.spdx);
+    const attribution = cleanString(raw.attribution);
+    if (!systemId || !spdx) return null;
+    return Object.freeze({
+      systemId,
+      component: component || systemId,
+      spdx,
+      attribution: attribution || "Project contributors",
+      upstreamUrl: safeHttpUrl(raw.upstreamUrl),
+      revision: cleanString(raw.revision),
+      sourceOfferUrl: safeHttpUrl(raw.sourceOfferUrl),
+      correspondingSourceNote: cleanString(raw.correspondingSourceNote),
+      shareAlikeNote: cleanString(raw.shareAlikeNote),
+      licenseText: cleanString(raw.licenseText),
+    });
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -125,14 +168,17 @@ export async function loadNotices(baseUrl = "/try/platforms/notices/", fetchImpl
 /**
  * Safe DOM builder using createElement + textContent exclusively (zero innerHTML).
  */
-export function renderNoticesDom(
-  entries,
-  doc,
-  { noticesDocUrl = "/try/platforms/notices/THIRD_PARTY_NOTICES.md" } = {},
-) {
+export function renderNoticesDom(entries, doc, opts = {}) {
   if (!doc || typeof doc.createElement !== "function") {
     throw new TypeError("renderNoticesDom requires a document with createElement");
   }
+  let rawDocUrl;
+  try {
+    rawDocUrl = opts && typeof opts === "object" ? opts.noticesDocUrl : undefined;
+  } catch {
+    rawDocUrl = undefined;
+  }
+  const validatedDocUrl = safeNoticesDocUrl(rawDocUrl);
   const list = Array.isArray(entries) && entries.length > 0 ? entries : buildRegistryFallbackNotices();
 
   const section = doc.createElement("section");
@@ -147,7 +193,7 @@ export function renderNoticesDom(
   const summaryP = doc.createElement("p");
   summaryP.textContent = `Commercial-safe license registry covering ${list.length} verified platform notices. `;
   const fullLink = doc.createElement("a");
-  fullLink.setAttribute("href", noticesDocUrl);
+  fullLink.setAttribute("href", validatedDocUrl);
   fullLink.textContent = "Full Third-Party Notices";
   summaryP.appendChild(fullLink);
   section.appendChild(summaryP);
