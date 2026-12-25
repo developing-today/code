@@ -16,7 +16,7 @@ Turso and Cloudflare already run together all over the fleet — but each pairin
 - T2 — temporary-surplus designs (drafted; the surplus-month frame has passed; Part A patterns read as standing practice).
 - T3 — the Turso + Cloudflare **idea engine**: a standing cron producing one buildable idea per run within the budget rules (free tiers first; Turso $5 + Cloudflare $5 in play; $25–30 maybe later; $75 out); 131 dated ideas 2026-10-20 → 2026-11-11, preserved in register Appendix A. Several early ideas visibly exist as live Workers (agent-inbox, webhook-gateway) though the log itself records no pickups.
 - T4 — Supabase → Turso migration wave (code#6581 executing #5690–#5693: agent append streams, mirror_* analytics, sheet-derived staging, ci.events webhook ledger → Turso).
-- T5 — Turso remedy ruling pending Drew (code#5468: prune/compact, scope sync, or raise the plan; live figure 2026-11-11: storage 45%, rows-read 2%).
+- T5 — Turso free-tier surge remedy (code#5468): closed/superseded by upgrading the `dezren39` org to the `scaler` plan (verified in the 2026-12-21 live audit below; active Turso→D1 migration tracking continues on #13844 and #22556).
 
 **Cloudflare side (C1–C9):**
 
@@ -41,7 +41,7 @@ Turso and Cloudflare already run together all over the fleet — but each pairin
 
 - [ ] This design ratified or amended by Drew.
 - [ ] Integration inventory: every live Turso↔Cloudflare pairing (Atlas publish/search, Ask-the-ledger, nix-cache, PM-stack mirror, CI webhook ledger, idea engine) listed with its join-contract fields (DB, bucket, fallback, credential scope).
-- [ ] T5 remedy ruling (code#5468) recorded and applied — it sizes the ledger side of every pairing.
+- [x] T5 remedy ruling (code#5468) recorded and applied — closed/superseded by the `scaler` plan (verified 2026-12-21 below); Turso→D1 migration tracking continues on #13844 and #22556.
 - [ ] T4 migration wave (#5690–#5693 via #6581) completed or explicitly re-scoped under this pattern.
 - [ ] nix-cache retention/LRU GC (C1's standing follow-up) designed under the storage program (P8) and scheduled.
 - [ ] The per-domain DNS/registrar classification owed under C6 delivered for Drew's picks.
@@ -50,7 +50,7 @@ Turso and Cloudflare already run together all over the fleet — but each pairin
 ## Open questions for Drew
 
 1. Is "ledger in Turso, edge on Cloudflare" the standing default for new pairings, with exceptions needing a note — or just a description of current practice?
-2. T5: prune/compact, scope sync, or raise the Turso plan (code#5468)?
+2. ~~T5: prune/compact, scope sync, or raise the Turso plan (code#5468)?~~ *(Resolved: `dezren39` org upgraded to `scaler` plan; #5468 closed/superseded per 2026-12-21 audit below.)*
 3. C5's billing choice for the grounded search plane: load ~$10 AI Gateway credits, BYOK, or hold?
 4. Should the idea engine's 131 unreviewed ideas get a one-time pickup pass under this program, or stay parked until individually 👍'd (the engine's current design)?
 
