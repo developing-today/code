@@ -65,3 +65,26 @@ parsing, permission denial, game-mod scope confinement, super-user graph
 commands from inside a game, alias persistence across cabinets and fresh
 buses, alias chains/cycles, settings gating, help filtering, malformed
 grants.
+
+## Host wiring (Lane QV, #31086)
+
+[`command-host.mjs`](command-host.mjs) is the host side, wired in
+`main.mjs`: the chat composer routes every typed line through
+`api.commands.route(line, {user, scope, target})` — cabinet channel
+means game scope for the current cabinet, otherwise super scope. Plain
+chat and channel prefixes (`/g /r /s /y /w /c`) stay chat; command
+output is shown locally, never broadcast. The auto text box, pop-out
+Quake terminal and on-screen buttons call the same `route()`.
+
+Adapters: aliases persist in localStorage keyed by user (carry across
+cabinets/sessions); `/set` writes live controls preferences through
+`controls.options()` validation (`/set chat-position top` moves the
+chat button) and cabinet settings into the profile store; `/mute`
+sets the `mute.<id>` flag the people list honours and `/block` records
+the blocked message, both forwarding to the safety/QN moderation hook
+when present (excluded from chat-log view/Cloudflare sync there).
+
+Super-users and seed grants live in
+[`command-config.mjs`](command-config.mjs). Drewry's account id was not
+found in app config/data, so `SUPER_USERS` ships empty with the exact
+one-line fill-in documented there — no id was invented.
