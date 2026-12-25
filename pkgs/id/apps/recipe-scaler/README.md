@@ -27,10 +27,10 @@ Plain legacy snapshots (starting with `servings `) remain accepted by `restore`,
 
 ## Hosts and checks
 
-Use `help` for command syntax, `example` to try a sample on an empty recipe, and `reset` to start over. From `app.toml` and `core/App.roc`:
+Use `help` for command syntax, `example` to try a sample on an empty recipe, and `reset` to start over. From `app.toml` (`id = "recipe-scaler"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `core/App.roc` (16 inline `expect` checks):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface and bundle**: `default_surface = "semantic"`, `line_mode = true`, web route `/recipe-scaler`, `wasm_bundle = "web/recipe-scaler-web.wasm"`
+- **Surface and bundle**: `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web]` `mode = "adapter"`, `route = "/recipe-scaler"`, `wasm_bundle = "web/recipe-scaler-web.wasm"`
 - **Capabilities**: `purity = "pure"`, `permissions = []`, `wants = "{}"`
 - **Snapshots**: a host can save the plain-text snapshot string; legacy `servings ` snapshots are capped at 4096 UTF-8 bytes on `restore`.
 

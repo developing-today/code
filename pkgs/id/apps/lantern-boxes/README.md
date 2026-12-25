@@ -31,12 +31,12 @@ In text mode, `+` marks posts, `[.]` marks the cursor, `(?)` marks a hint, `!` m
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "lantern-boxes"`, `version = "0.1.0"`):
+Declared in `app.toml` (`id = "lantern-boxes"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Web route**: `/lantern-boxes` (WASM bundle `web/lantern-boxes-web.wasm`)
-- **Surface**: `text` (`line_mode = true`)
-- **Capabilities**: `purity = "pure"`, `permissions = []`
+- **Web interface**: `mode = "adapter"`, `route = "/lantern-boxes"`, `wasm_bundle = "web/lantern-boxes-web.wasm"`
+- **Surface**: `default_surface = "text"`, `line_mode = true`
+- **Capabilities & tests**: `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, and 31 inline `expect` checks in `game/Game.roc`
 
 Build and test commands:
 
