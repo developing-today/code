@@ -150,7 +150,7 @@ Model : {
 
 title = "Recipe Scaler"
 app_id = "recipe-scaler"
-help = "Use scale 4 6 1.5 cups flour to add or replace an ingredient. Use servings 4 8 to rescale everything or remove cups flour to delete that ingredient. Type challenge for Banquet Rush: answer <value> (or a bare number), hint (30 pts), next, quit challenge. Calculator pauses mid-run."
+help = "Use scale 4 6 1.5 cups flour to add or replace an ingredient. Use servings 4 8 to rescale everything or remove cups flour to delete that ingredient. Type challenge for Banquet Rush: answer <value> (or a bare number), hint (costs points, more on later runs), next, quit challenge. Calculator pauses mid-run."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 empty_workspace : Workspace.State
@@ -523,12 +523,30 @@ compare_slots = |model| {
 
 RoundSpec : { base : U64, target : U64, amount : U64, correct : U64, label : Str }
 
-hint_cost : U64
-hint_cost = 30
+## Hints get pricier on later runs, where rounds pay more.
+hint_cost_for_run : U64 -> U64
+hint_cost_for_run = |run| RocNum.min_u64(30 + (if run == 0 { 0 } else { run - 1 }) * 15, 90)
 
-## Declared controls-deck row: every label shown is a valid command in the
-## current state (no dead Next mid-run, no Hint after game over or before
-## it is affordable, Quit always reachable while a run is on screen).
+## Four answer choices for the dealt round: the correct value plus three
+## decoys 7-16% away (always outside the answer tolerance, whose absolute
+## floor is small), one decoy omitted and the correct slot shuffled by a
+## seed/run/round hash so its position is not memorisable. The same round
+## always deals the same choices, including after a life is lost.
+choice_values : Game, RoundSpec -> List(U64)
+choice_values = |game, spec| {
+    decoys_all = [spec.correct * 86 / 100, spec.correct * 93 / 100, spec.correct * 107 / 100, spec.correct * 116 / 100]
+    hash = game.seed * 131 + game.run * 17 + game.round * 29
+    omit = hash % 4
+    decoys = List.concat(List.take_first(decoys_all, omit), List.drop_first(decoys_all, omit + 1))
+    pos = (hash / 4) % 4
+    List.concat(List.concat(List.take_first(decoys, pos), [spec.correct]), List.drop_first(decoys, pos))
+}
+
+## Declared controls-deck row: every label shown is a verbatim command
+## valid in the current state. Mid-run the answer choices are literal
+## `Answer <value>` commands, so a run can be won or lost button-only;
+## Hint appears only once paid for or affordable, Next only after a
+## finished run, Quit always reachable while a run is on screen.
 buttons_line : Model -> Str
 buttons_line = |model| {
     game = model.game
@@ -536,10 +554,11 @@ buttons_line = |model| {
         "Buttons: [Challenge] [Example] [Help]"
     } else if game.over {
         "Buttons: [Next] [Challenge] [Quit] [Help]"
-    } else if game.hint_used or game.score >= hint_cost {
-        "Buttons: [Hint] [Quit] [Help]"
     } else {
-        "Buttons: [Quit] [Help]"
+        spec = round_spec(game)
+        choices = Str.join_with(List.map(choice_values(game, spec), |value| "[Answer ${decimal(value)}]"), " ")
+        hint_part = if game.hint_used or game.score >= hint_cost_for_run(game.run) { "[Hint] " } else { "" }
+        "Buttons: ${choices} ${hint_part}[Quit] [Help]"
     }
 }
 
@@ -584,8 +603,10 @@ round_spec = |game| {
         if h1 % 3 == 0 { 3 } else if h1 % 3 == 1 { 4 } else { 6 }
     } else if difficulty <= 10 {
         6 + h1 % 4
-    } else {
+    } else if difficulty <= 16 {
         7 + h1 % 6
+    } else {
+        9 + h1 % 8
     }
     target = if difficulty <= 2 {
         base + 2 + (h2 % 2) * 2
@@ -593,8 +614,10 @@ round_spec = |game| {
         base + 1 + h2 % 5
     } else if difficulty <= 10 {
         base + 2 + h2 % 8
-    } else {
+    } else if difficulty <= 16 {
         base + 3 + h2 % 11
+    } else {
+        base + 4 + h2 % 17
     }
     amount = if difficulty <= 2 {
         500 + (h3 % 5) * 500
@@ -602,34 +625,61 @@ round_spec = |game| {
         250 + (h3 % 9) * 250
     } else if difficulty <= 10 {
         375 + (h3 % 13) * 125
-    } else {
+    } else if difficulty <= 16 {
         125 + (h3 % 17) * 125
+    } else {
+        175 + (h3 % 29) * 75
     }
     label = ingredient_label(seed + round_no * 3 + run * 5)
     correct = (amount * target + base / 2) / base
     { base, target, amount, correct, label }
 }
 
-## Accepted error: 2% (1% from run 3), with a small absolute floor so
-## tiny amounts stay answerable at three decimal places.
+## Accepted error: 2% (1% from run 3, 0.5% from run 7), with a small
+## absolute floor so tiny amounts stay answerable at three decimal
+## places. The floor stays well under the 7% nearest answer-choice
+## decoy, so a decoy is never accidentally within tolerance.
 tolerance : Game, U64 -> U64
 tolerance = |game, correct| {
-    pct = if game.run >= 3 { correct / 100 } else { correct * 2 / 100 }
-    floor_tol = if game.run >= 3 { 10 } else { 20 }
+    pct = if game.run >= 7 { correct / 200 } else if game.run >= 3 { correct / 100 } else { correct * 2 / 100 }
+    floor_tol = if game.run >= 7 { 3 } else if game.run >= 3 { 4 } else { 5 }
     RocNum.max_u64(pct, floor_tol)
 }
 
+## S needs a near-perfect run (first-try answers, streak kept, few
+## hints); winning sloppily lands in A/B, and a lost run caps at B no
+## matter how many points the cleared rounds banked.
 grade : Game -> Str
 grade = |game| {
-    if game.score >= game.goal * 85 {
+    raw = if game.score >= game.goal * 100 {
         "S"
-    } else if game.score >= game.goal * 68 {
+    } else if game.score >= game.goal * 80 {
         "A"
-    } else if game.score >= game.goal * 48 {
+    } else if game.score >= game.goal * 60 {
         "B"
     } else {
         "C"
     }
+    if game.over and !game.won and (raw == "S" or raw == "A") { "B" } else { raw }
+}
+
+## Exact score bounds for the cleared rounds: every correct answer pays
+## at least 50 + round*5 and at most that plus full streak and try
+## bonuses; hints are the only deduction, at most one per round and
+## never in round 1 (score starts at 0). Snapshot validation uses these
+## so forged scores - and a free hint - cannot restore; its paid-hint
+## allowance uses the old flat 30 so first-pass `game1` lines written
+## before hint costs scaled with the run still restore exactly.
+max_cleared_score : Game -> U64
+max_cleared_score = |game| game.cleared * 45 + 5 * game.cleared * (game.cleared + 1) + game.cleared * (tries_for_run(game.run) - 1) * 10
+
+min_cleared_score : Game -> U64
+min_cleared_score = |game| {
+    base_min = game.cleared * 50 + 5 * game.cleared * (game.cleared + 1) / 2
+    cleared_hints = if game.cleared == 0 { 0 } else { game.cleared - 1 }
+    current_hint = if game.hint_used and !game.won { 1 } else { 0 }
+    allowance = (cleared_hints + current_hint) * hint_cost_for_run(game.run)
+    if base_min > allowance { base_min - allowance } else { 0 }
 }
 
 start_run : Model, U64, U64 -> Model
@@ -652,7 +702,7 @@ start_run = |model, run, raw_seed| {
         cleared: 0,
         hint_used: Bool.False,
     }
-    { ..model, game, ok: Bool.True, message: "Banquet Rush run ${run.to_str()}! GOAL: clear ${goal.to_str()} rounds with ${game.lives.to_str()} lives, ${game.tries.to_str()} tries each. Type answer <value> or a bare number." }
+    { ..model, game, ok: Bool.True, message: "Banquet Rush run ${run.to_str()}! GOAL: clear ${goal.to_str()} rounds with ${game.lives.to_str()} lives, ${game.tries.to_str()} tries each. Type answer <value>, a bare number, or tap an Answer choice." }
 }
 
 game_error : Model, Str -> Model
@@ -682,18 +732,24 @@ wrong_answer = |model, spec, value| {
     direction = if value < spec.correct { "Too low." } else { "Too high." }
     diff = if value >= spec.correct { value - spec.correct } else { spec.correct - value }
     close = if diff <= tolerance(game, spec.correct) * 3 { " Close!" } else { "" }
-    tries_left = if game.tries == 0 { 0 } else { game.tries - 1 }
+    ## Picking a wrong menu choice burns an extra try: eliminating the
+    ## four choices by tapping would otherwise clear every round inside
+    ## one life. A typed miss that is not a menu value costs one try.
+    decoy = List.any(choice_values(game, spec), |choice| choice == value)
+    burn = if decoy { 2 } else { 1 }
+    extra_note = if decoy { " Wrong menu pick costs an extra try." } else { "" }
+    tries_left = if game.tries > burn { game.tries - burn } else { 0 }
     if tries_left > 0 {
         tries_word = if tries_left == 1 { "try" } else { "tries" }
-        { ..model, game: { ..game, tries: tries_left, streak: 0 }, ok: Bool.True, message: "${direction}${close} ${tries_left.to_str()} ${tries_word} left this round." }
+        { ..model, game: { ..game, tries: tries_left, streak: 0 }, ok: Bool.True, message: "${direction}${close}${extra_note} ${tries_left.to_str()} ${tries_word} left this round." }
     } else {
         lives_left = if game.lives == 0 { 0 } else { game.lives - 1 }
         if lives_left == 0 {
             finished = { ..game, over: Bool.True, won: Bool.False, lives: 0, tries: 0, streak: 0 }
-            { ..model, game: finished, ok: Bool.True, message: "${direction} Out of lives - the answer was ${decimal(spec.correct)} ${spec.label}. Final score ${game.score.to_str()}, grade ${grade(finished)}. Type next for a harder run or quit challenge." }
+            { ..model, game: finished, ok: Bool.True, message: "${direction}${extra_note} Out of lives - the answer was ${decimal(spec.correct)} ${spec.label}. Final score ${game.score.to_str()}, grade ${grade(finished)}. Type next for a harder run or quit challenge." }
         } else {
             lives_word = if lives_left == 1 { "life" } else { "lives" }
-            { ..model, game: { ..game, lives: lives_left, tries: tries_for_run(game.run), streak: 0 }, ok: Bool.True, message: "${direction}${close} Out of tries - a life is lost! ${lives_left.to_str()} ${lives_word} left. Same order again, ${tries_for_run(game.run).to_str()} fresh tries." }
+            { ..model, game: { ..game, lives: lives_left, tries: tries_for_run(game.run), streak: 0 }, ok: Bool.True, message: "${direction}${close}${extra_note} Out of tries - a life is lost! ${lives_left.to_str()} ${lives_word} left. Same order again, ${tries_for_run(game.run).to_str()} fresh tries." }
         }
     }
 }
@@ -732,27 +788,32 @@ hint_text = |spec| {
 hint_game : Model -> Model
 hint_game = |model| {
     game = model.game
+    cost = hint_cost_for_run(game.run)
     if !game.active {
         game_error(model, "No Banquet Rush round in play. Type challenge to start.")
     } else if game.over {
         game_error(model, "That run is over. Type next for a harder run or quit challenge.")
     } else if game.hint_used {
         { ..model, ok: Bool.True, message: "Hint (already paid): ${hint_text(round_spec(game))}." }
-    } else if game.score < hint_cost {
-        game_error(model, "Hint costs ${hint_cost.to_str()} pts - earn points first (score ${game.score.to_str()}).")
+    } else if game.score < cost {
+        game_error(model, "Hint costs ${cost.to_str()} pts - earn points first (score ${game.score.to_str()}).")
     } else {
-        score = game.score - hint_cost
-        { ..model, game: { ..game, score, hint_used: Bool.True }, ok: Bool.True, message: "Hint (-${hint_cost.to_str()} pts): ${hint_text(round_spec(game))}." }
+        score = game.score - cost
+        { ..model, game: { ..game, score, hint_used: Bool.True }, ok: Bool.True, message: "Hint (-${cost.to_str()} pts): ${hint_text(round_spec(game))}." }
     }
 }
 
 next_game : Model -> Model
 next_game = |model| {
     game = model.game
-    if game.over or (!game.active and game.run > 0) {
-        start_run(model, game.run + 1, game.seed)
+    if game.over {
+        ## A harder run is earned by finishing one, and it deals fresh
+        ## orders rather than reusing the finished run's seed.
+        start_run(model, game.run + 1, advance_seed(game.seed))
     } else if game.active {
         game_error(model, "Finish this run first - next starts a harder run after a win or loss.")
+    } else if game.run > 0 {
+        game_error(model, "That run was quit, not finished - challenge replays it; next unlocks after a win or loss.")
     } else {
         game_error(model, "No Banquet Rush run yet. Type challenge to start.")
     }
@@ -762,7 +823,7 @@ quit_game : Model -> Model
 quit_game = |model| {
     game = model.game
     if game.active {
-        { ..model, game: { ..game, active: Bool.False, over: Bool.False }, ok: Bool.True, message: "Banquet Rush closed at run ${game.run.to_str()}, score ${game.score.to_str()}. Back to the calculator - challenge replays this run, next goes harder." }
+        { ..model, game: { ..game, active: Bool.False, over: Bool.False }, ok: Bool.True, message: "Banquet Rush closed at run ${game.run.to_str()}, score ${game.score.to_str()}. Back to the calculator - challenge replays this run with fresh orders." }
     } else {
         game_error(model, "No Banquet Rush run to quit. Type challenge to start.")
     }
@@ -858,24 +919,25 @@ game_lines = |model| {
             "Type next for a harder run, challenge to retry this run, or quit challenge.",
         ]
     } else {
-        s_threshold = game.goal * 85
+        s_threshold = game.goal * 100
+        max_so_far = max_cleared_score(game)
         pace = if game.cleared == 0 {
             "ungraded"
-        } else if game.score >= game.cleared * 85 {
+        } else if game.score * 100 >= max_so_far * 90 {
             "S"
-        } else if game.score >= game.cleared * 68 {
+        } else if game.score * 100 >= max_so_far * 75 {
             "A"
-        } else if game.score >= game.cleared * 48 {
+        } else if game.score * 100 >= max_so_far * 55 {
             "B"
         } else {
             "C"
         }
         hint_line = if game.hint_used {
             "Hint paid for this round."
-        } else if game.score >= hint_cost {
-            "Hint available for ${hint_cost.to_str()} pts."
+        } else if game.score >= hint_cost_for_run(game.run) {
+            "Hint available for ${hint_cost_for_run(game.run).to_str()} pts."
         } else {
-            "Hint unlocks at ${hint_cost.to_str()} pts."
+            "Hint unlocks at ${hint_cost_for_run(game.run).to_str()} pts."
         }
         order = [
             header,
@@ -968,9 +1030,12 @@ game_state_ok = |game| {
         common = game.seed >= 1 and game.seed <= 996 and
             game.goal == 7 + RocNum.min_u64(game.run, 3) and
             game.round >= 1 and game.round <= game.goal and
-            game.cleared <= game.goal and game.lives <= 3 and game.tries <= 3 and
+            game.cleared <= game.goal and
+            game.lives <= lives_for_run(game.run) and game.tries <= tries_for_run(game.run) and
             game.streak <= game.cleared and game.best <= game.cleared and game.best >= game.streak and
-            game.score <= game.cleared * (65 + game.goal * 10)
+            (!game.hint_used or game.cleared >= 1) and
+            game.score >= min_cleared_score(game) and
+            game.score + (if game.hint_used { 30 } else { 0 }) <= max_cleared_score(game)
         phase = if game.active and !game.over {
             !game.won and game.cleared + 1 == game.round and game.lives >= 1 and game.tries >= 1
         } else if game.active and game.won {
@@ -1088,6 +1153,24 @@ play_correct = |model| {
 play_wrong : Model -> Model
 play_wrong = |model| update(model, 1, "9999")
 
+## Button-only oracles: press the literal `Answer <value>` label from
+## the Buttons row - the correct choice, or a decoy choice.
+play_choice_correct : Model -> Model
+play_choice_correct = |model| update(model, 1, "Answer ${decimal(round_spec(model.game).correct)}")
+
+play_choice_wrong : Model -> Model
+play_choice_wrong = |model| {
+    spec = round_spec(model.game)
+    decoy = match List.first(List.keep_if(choice_values(model.game, spec), |value| value != spec.correct)) {
+        Ok(value) => value
+        Err(_) => 9999000
+    }
+    update(model, 1, "Answer ${decimal(decoy)}")
+}
+
+choice_button_shown : Model -> Bool
+choice_button_shown = |model| Str.contains(view(model), "[Answer ${decimal(round_spec(model.game).correct)}]")
+
 ## Oracles: proportional quantities and stability after save and rescale.
 expect lines(example(init(0))) == ["For 6 servings", "2.25 cups flour"]
 expect lines(update(init(0), 1, "scale 3 1 1 cup milk")) == ["For 1 serving", "about 0.333 cup milk"]
@@ -1191,9 +1274,10 @@ expect {
     r8 = play_correct(r7)
     start.ok and start.game.active and start.game.run == 1 and start.game.goal == 8 and
         start.game.lives == 3 and start.game.tries == 3 and
-        Str.contains(view(start), "Buttons: [Quit] [Help]") and
+        choice_button_shown(start) and Str.contains(view(start), "[Quit] [Help]") and
+        !Str.contains(view(start), "[Hint]") and
         Str.contains(view(start), "GOAL: clear 8 rounds") and
-        Str.contains(view(r1), "Buttons: [Hint] [Quit] [Help]") and
+        Str.contains(view(r1), "[Hint] [Quit] [Help]") and
         Str.contains(view(start), "Score 0") and Str.contains(view(start), "round 1/8") and
         r1.game.cleared == 1 and r1.game.round == 2 and r1.game.streak == 1 and
         r8.game.over and r8.game.won and r8.game.cleared == 8 and r8.game.best == 8 and
@@ -1369,14 +1453,18 @@ expect {
 }
 
 ## Buttons row is state-valid, and escalation continues past run 3:
-## 2 tries from run 4, 2 lives from run 6.
+## 2 tries from run 4, 2 lives from run 6, pricier hints, tighter
+## tolerance from run 7. Next is earned by finishing a run (restored
+## wins stand in for played ones), never by quitting, and it re-seeds.
 expect {
+    won3 = restore("game1 1 1 1 11 3 10 10 3 3 900 2 5 10 0\nservings 1 1")
+    run4 = update(won3, 1, "next")
+    won5 = restore("game1 1 1 1 11 5 10 10 3 2 900 2 5 10 0\nservings 1 1")
+    run6 = update(won5, 1, "next")
     start = update(init(0), 1, "challenge")
-    run2 = update(update(start, 1, "quit challenge"), 1, "next")
-    run3 = update(update(run2, 1, "quit challenge"), 1, "next")
-    run4 = update(update(run3, 1, "quit challenge"), 1, "next")
-    run5 = update(update(run4, 1, "quit challenge"), 1, "next")
-    run6 = update(update(run5, 1, "quit challenge"), 1, "next")
+    quit_next = update(update(start, 1, "quit challenge"), 1, "next")
+    deep = restore("game1 1 0 0 11 6 4 10 2 2 200 3 3 3 0\nservings 1 1")
+    hinted = update(deep, 1, "hint")
     w1 = play_wrong(start)
     w2 = play_wrong(w1)
     w3 = play_wrong(w2)
@@ -1388,7 +1476,12 @@ expect {
     w9 = play_wrong(w8)
     Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Help]") and
         run4.game.run == 4 and run4.game.tries == 2 and run4.game.lives == 3 and
+        run4.game.seed != 11 and
         run6.game.run == 6 and run6.game.tries == 2 and run6.game.lives == 2 and
+        !quit_next.ok and !quit_next.game.active and quit_next.game.run == 1 and
+        hinted.game.score == 110 and Str.contains(hinted.message, "-90 pts") and
+        tolerance({ ..start.game, run: 7 }, 10000) == 50 and
+        tolerance(start.game, 10000) == 200 and
         Str.contains(view(w9), "Buttons: [Next] [Challenge] [Quit] [Help]") and
         !Str.contains(view(w9), "[Hint]")
 }
@@ -1398,4 +1491,61 @@ expect {
     a = update(init(42), 1, "challenge")
     b = update(init(43), 1, "challenge")
     round_spec(a.game) != round_spec(b.game)
+}
+
+## Button-only win: every round's correct choice is a literal Buttons
+## label, and pressing only those labels clears the run.
+expect {
+    start = update(init(0), 1, "challenge")
+    r1 = play_choice_correct(start)
+    r2 = play_choice_correct(r1)
+    r3 = play_choice_correct(r2)
+    r4 = play_choice_correct(r3)
+    r5 = play_choice_correct(r4)
+    r6 = play_choice_correct(r5)
+    r7 = play_choice_correct(r6)
+    r8 = play_choice_correct(r7)
+    choice_button_shown(start) and choice_button_shown(r1) and
+        choice_button_shown(r2) and choice_button_shown(r3) and
+        choice_button_shown(r4) and choice_button_shown(r5) and
+        choice_button_shown(r6) and choice_button_shown(r7) and
+        r8.game.over and r8.game.won and r8.game.cleared == 8 and
+        Str.contains(view(r8), "Buttons: [Next] [Challenge] [Quit] [Help]")
+}
+
+## Button-only loss: a wrong menu pick burns an extra try, so tapping
+## decoys costs a life every two presses and loses in six.
+expect {
+    start = update(init(0), 1, "challenge")
+    w1 = play_choice_wrong(start)
+    w2 = play_choice_wrong(w1)
+    w3 = play_choice_wrong(w2)
+    w4 = play_choice_wrong(w3)
+    w5 = play_choice_wrong(w4)
+    w6 = play_choice_wrong(w5)
+    w1.game.tries == 1 and w1.game.lives == 3 and
+        Str.contains(w1.message, "extra try") and
+        w2.game.lives == 2 and w2.game.tries == 3 and w2.game.round == 1 and
+        w4.game.lives == 1 and
+        w6.game.over and !w6.game.won and w6.game.lives == 0 and
+        Str.contains(view(w6), "Banquet lost.")
+}
+
+## Tightened snapshot validation: a free hint, run-6 extra life, a score
+## one point above the exact maximum, and a cheap forged win all reject;
+## a paid-hint state restores. Grades: a high-scoring loss caps at B and
+## a sloppy win is A, not S.
+expect {
+    forged_hint = restore("game1 1 0 0 11 1 1 8 3 3 0 0 0 0 1\nservings 1 1")
+    forged_life = restore("game1 1 0 0 11 6 1 10 3 2 0 0 0 0 0\nservings 1 1")
+    forged_score = restore("game1 1 0 0 11 1 2 8 3 3 76 1 1 1 0\nservings 1 1")
+    forged_win = restore("game1 1 1 1 11 1 8 8 3 3 100 0 8 8 0\nservings 1 1")
+    paid_hint = restore("game1 1 0 0 11 1 2 8 3 3 45 1 1 1 1\nservings 1 1")
+    lost = restore("game1 1 1 0 11 1 8 8 0 0 735 0 7 7 0\nservings 1 1")
+    sloppy_win = restore("game1 1 1 1 11 1 8 8 3 3 670 8 8 8 0\nservings 1 1")
+    !forged_hint.game.active and !forged_life.game.active and
+        !forged_score.game.active and !forged_win.game.active and
+        paid_hint.game.active and paid_hint.game.hint_used and
+        paid_hint.game.score == 45 and
+        grade(lost.game) == "B" and grade(sloppy_win.game) == "A"
 }

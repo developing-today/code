@@ -22,11 +22,14 @@ import lib.RocText
 ##   about SSH (port 22, host keys / known_hosts, key types, auth methods,
 ##   channels, agent-forwarding risk), 3 lives, streak scoring, hints at
 ##   -25 pts once per round (debt when broke, never free), win at >= 4/6.
-##   The seed rotates question order so replays differ; every rejection is
-##   a loud ERROR + DANGER notice and extra words are never ignored.
-##   Additive only: idle seed-0 records/snapshots are byte-identical to
-##   the viewer-only format, and challenge state is stored in
-##   records/snapshot only while a challenge is active.
+##   The seed rotates question order and option order so replays differ
+##   (variant 0 is the original order); hint debt survives restart /
+##   challenge-off / next, so hints are never free. Every rejection is
+##   a loud ERROR + DANGER notice, extra words are never ignored, and a
+##   failed connect/pty attempt changes no session state. Additive only:
+##   fresh idle seed-0 records/snapshots are byte-identical to the
+##   viewer-only format; challenge state is stored only while a run is
+##   active or carried debt/run-count remains.
 
 HostKeyEntry : {
     host : Str,
@@ -55,6 +58,7 @@ ChallengeState : {
     variant : U64,
     hint_round : U64,
     hint_debt : U64,
+    runs : U64,
 }
 
 Model : {
@@ -146,6 +150,7 @@ challenge_idle = {
     variant: 0,
     hint_round: 0,
     hint_debt: 0,
+    runs: 0,
 }
 
 wants : Model -> Str
@@ -302,8 +307,6 @@ handle_connect = |model, cmd| {
     } else if host == "" or fp == "" {
         {
             ..model,
-            connected: Bool.False,
-            host_key_verified: Bool.False,
             last_error: "missing_connect_args",
             last_msg: "ERROR: missing_connect_args",
             steps: model.steps + 1,
@@ -311,10 +314,6 @@ handle_connect = |model, cmd| {
     } else if !Str.starts_with(fp, "SHA256:") {
         {
             ..model,
-            connected: Bool.False,
-            host: host,
-            host_key_verified: Bool.False,
-            handshake_state: "host_key_mismatch",
             last_error: "host_key_mismatch",
             last_msg: "ERROR: host_key_mismatch host=${host}",
             steps: model.steps + 1,
@@ -332,11 +331,6 @@ handle_connect = |model, cmd| {
         match key_check {
             Err(_) => {
                 ..model,
-                connected: Bool.False,
-                host: host,
-                host_key_verified: Bool.False,
-                kexinit_seen: Bool.True,
-                handshake_state: "host_key_mismatch",
                 last_error: "host_key_mismatch",
                 last_msg: "ERROR: host_key_mismatch host=${host}",
                 steps: model.steps + 1,
@@ -347,15 +341,6 @@ handle_connect = |model, cmd| {
                 if req_raw and !grant_raw {
                     {
                         ..model,
-                        connected: Bool.False,
-                        host: host,
-                        known_hosts: updated_hosts,
-                        host_key_verified: Bool.True,
-                        kexinit_seen: Bool.True,
-                        handshake_state: "capability_refused",
-                        surface: "osc133_command_blocks",
-                        raw_pty_granted: Bool.False,
-                        instance_bound: Bool.True,
                         last_error: "raw_pty_capability_required",
                         last_msg: "ERROR: raw_pty_capability_required",
                         steps: model.steps + 1,
@@ -458,8 +443,6 @@ handle_pty = |model, cmd| {
         } else {
             {
                 ..model,
-                surface: "osc133_command_blocks",
-                raw_pty_granted: Bool.False,
                 last_error: "raw_pty_capability_required",
                 last_msg: "ERROR: raw_pty_capability_required",
                 steps: model.steps + 1,
@@ -482,8 +465,9 @@ handle_pty = |model, cmd| {
 # round (one try per round); running out of lives before round 6 ends the
 # run in a loss. Finishing round 6 with >= 4 correct wins (even if the last
 # answer spent the last life -- the goal was met). Correct answers score
-# (100 + 25 * current streak) * level. `hint` costs 25 * level pts (score
-# floors at 0) and does not advance the round. `next` is refused mid-game;
+# (100 + 25 * current streak) * level. `hint` costs 25 * level pts once
+# per round (shortfall becomes capped hint debt, which survives restart/
+# off/next) and does not advance the round. `next` is refused mid-game;
 # after game over it banks the run score and starts a harder run (level + 1:
 # fewer lives, pricier hints, multiplied points). `challenge off` or `quit`
 # while a challenge is active exits back to the viewer; `quit` while idle
@@ -509,33 +493,42 @@ challenge_total = |ch|
 challenge_net : ChallengeState -> U64
 challenge_net = |ch| if ch.score >= ch.hint_debt { ch.score - ch.hint_debt } else { 0 }
 
-# The seed (plus steps at start, so replays differ) rotates the question
-# order; `next` rotates it again. Variant 0 is the original fixed order,
-# so legacy/seed-0 runs and old snapshots play exactly as before.
+# The seed plus the count of runs started rotates the question order
+# (and, via variant % 4, the option order, so a memorised answer
+# sequence does not replay); `next`/`restart` rotate it again. Variant 0
+# is the original fixed order, so legacy/seed-0 first runs and old
+# snapshots play exactly as before. Deriving it from runs (not steps)
+# means spamming help/junk cannot farm a chosen variant.
 challenge_q : ChallengeState -> U64
 challenge_q = |ch| ((ch.round - 1 + ch.variant) % 6) + 1
 
 challenge_start_variant : Model -> U64
-challenge_start_variant = |model| (model.seed % 6 + model.steps % 6) % 6
+challenge_start_variant = |model| (model.seed + model.challenge.runs) % 6
 
 challenge_grade : ChallengeState -> Str
 challenge_grade = |ch|
-    if !ch.is_won {
+    if !ch.is_over {
         ""
+    } else if !ch.is_won {
+        "F"
     } else if challenge_net(ch) >= 900 * ch.level {
         "S"
     } else if challenge_net(ch) >= 650 * ch.level {
         "A"
     } else if challenge_net(ch) >= 500 * ch.level {
         "B"
-    } else {
+    } else if challenge_net(ch) >= 350 * ch.level {
         "C"
+    } else {
+        "D"
     }
 
 challenge_hud : ChallengeState -> Str
 challenge_hud = |ch| {
     danger = if ch.is_active and !ch.is_over and ch.lives == 1 {
         " DANGER: last life!"
+    } else if ch.is_active and !ch.is_over and ch.correct + (7 - ch.round) < 4 {
+        " DANGER: win out of reach -- playing for score!"
     } else {
         ""
     }
@@ -544,24 +537,43 @@ challenge_hud = |ch| {
 }
 
 challenge_banner : ChallengeState -> Str
-challenge_banner = |ch|
-    if ch.is_won {
-        "*** CHALLENGE WIN *** grade=${challenge_grade(ch)} correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(challenge_total(ch))} lives_left=${U64.to_str(ch.lives)} best_streak=${U64.to_str(ch.best_streak)} -- 'next' banks the score into a harder run, 'challenge' restarts, 'challenge off' returns to the viewer"
+challenge_banner = |ch| {
+    tail = if ch.level >= 20 {
+        "'challenge' restarts at level 1, 'challenge off' returns to the viewer"
     } else {
-        "*** CHALLENGE LOSE *** correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(challenge_total(ch))} lives_left=${U64.to_str(ch.lives)} best_streak=${U64.to_str(ch.best_streak)} -- 'next' banks the score into a harder run, 'challenge' restarts, 'challenge off' returns to the viewer"
+        "'next' banks the score into a harder run, 'challenge' restarts, 'challenge off' returns to the viewer"
     }
+    if ch.is_won {
+        "*** CHALLENGE WIN *** grade=${challenge_grade(ch)} correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(challenge_total(ch))} lives_left=${U64.to_str(ch.lives)} best_streak=${U64.to_str(ch.best_streak)} -- ${tail}"
+    } else {
+        "*** CHALLENGE LOSE *** grade=${challenge_grade(ch)} correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(challenge_total(ch))} lives_left=${U64.to_str(ch.lives)} best_streak=${U64.to_str(ch.best_streak)} -- ${tail}"
+    }
+}
 
 # Declared verbatim Buttons row: every label is an exact command the
 # parser accepts (case-insensitively), so the default-controls deck, the
 # text box, and the Quake terminal all drive the same commands. No dead
-# buttons: `next` only appears once the run is over, when it works.
+# buttons: `next` only appears once the run is over and below level 20,
+# `[hint]` only while this round's hint is unspent, `[disconnect]` only
+# while connected; layout actions mirror this row verbatim.
 challenge_buttons : Model -> Str
 challenge_buttons = |model| {
     ch = model.challenge
     if !ch.is_active {
-        "Buttons: [challenge] [help] [status]"
+        if model.connected {
+            "Buttons: [challenge] [help] [status] [exec ls -la] [display text] [disconnect]"
+        } else {
+            "Buttons: [challenge] [help] [status] [exec ls -la] [display text]"
+        }
     } else if ch.is_over {
-        "Buttons: [next] [challenge] [help] [challenge off]"
+        if ch.level >= 20 {
+            "Buttons: [challenge] [help] [challenge off]"
+        } else {
+            "Buttons: [next] [challenge] [help] [challenge off]"
+        }
+    } else if ch.hint_round == ch.round {
+        # This round's hint is spent: no dead [hint] button.
+        "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [help] [challenge off]"
     } else {
         "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [hint] [help] [challenge off]"
     }
@@ -571,26 +583,34 @@ challenge_panel_text : Model -> Str
 challenge_panel_text = |model| {
     ch = model.challenge
     if !ch.is_active {
+        danger = if ch.hint_debt > 0 {
+            "DANGER: hint_debt=${U64.to_str(ch.hint_debt)} carried over -- hints are never free; earned points repay it first."
+        } else {
+            "DANGER: a wrong answer costs 1 life; hints cost 25 pts once per round (debt if broke, and debt survives restart)."
+        }
         Line.format_lines([
             "GOAL: win the SSH arcade challenge with >= 4/6 correct before your 3 lives run out; streaks multiply points, hints cost 25 pts (debt if broke), 'next' after game over banks the score into a harder run.",
+            danger,
             challenge_buttons(model),
         ])
     } else if ch.is_over {
         Line.format_lines([
+            "GOAL: win>=4/6 -- bank the score with 'next' into a harder run, or restart fresh with 'challenge'.",
             challenge_hud(ch),
             challenge_banner(ch),
             challenge_buttons(model),
         ])
     } else {
         q = challenge_q(ch)
+        offset = ch.variant % 4
         Line.format_lines([
             "GOAL: >= 4/6 correct wins; a wrong answer costs 1 life.",
             challenge_hud(ch),
             "Q${U64.to_str(ch.round)}/6: ${challenge_question(q)}",
-            "1) ${challenge_option(q, 1)}",
-            "2) ${challenge_option(q, 2)}",
-            "3) ${challenge_option(q, 3)}",
-            "4) ${challenge_option(q, 4)}",
+            "1) ${challenge_option(q, ((0 + offset) % 4) + 1)}",
+            "2) ${challenge_option(q, ((1 + offset) % 4) + 1)}",
+            "3) ${challenge_option(q, ((2 + offset) % 4) + 1)}",
+            "4) ${challenge_option(q, ((3 + offset) % 4) + 1)}",
             challenge_buttons(model),
         ])
     }
@@ -619,7 +639,9 @@ handle_challenge = |model, cmd| {
 
 start_challenge : Model, Str -> Model
 start_challenge = |model, banner| {
-    ch = { ..challenge_idle, is_active: Bool.True, variant: challenge_start_variant(model) }
+    # Fresh level-1 run, but hint debt and the run count carry over:
+    # quitting/restarting never forgives debt or replays variant 0.
+    ch = { ..challenge_idle, is_active: Bool.True, variant: challenge_start_variant(model), hint_debt: model.challenge.hint_debt, runs: model.challenge.runs + 1 }
     {
         ..model,
         challenge: ch,
@@ -629,13 +651,25 @@ start_challenge = |model, banner| {
     }
 }
 
-# `restart` always starts a fresh level-1 run (viewer session untouched);
-# unlike `challenge` mid-run it is never refused, so a ruined run is
-# never a dead end.
+# `restart` re-runs the current level (viewer session, level, banked
+# score, and hint debt preserved; question/option order advances), so
+# it cannot farm an easier level or wipe debt. Unlike `challenge`
+# mid-run it is never refused, so a ruined run is never a dead end.
+# While idle it simply starts a fresh run.
 handle_restart : Model, Line.Command -> Model
 handle_restart = |model, cmd|
     if has_extra(cmd, 0) {
         reject_extra(model, "restart")
+    } else if model.challenge.is_active {
+        prev = model.challenge
+        ch = { ..challenge_idle, is_active: Bool.True, lives: challenge_lives_for_level(prev.level), banked: prev.banked, level: prev.level, variant: (prev.variant + 1) % 6, hint_debt: prev.hint_debt, runs: prev.runs + 1 }
+        {
+            ..model,
+            challenge: ch,
+            last_error: "",
+            last_msg: "CHALLENGE RESTART level=${U64.to_str(ch.level)} banked=${U64.to_str(ch.banked)} lives=${U64.to_str(ch.lives)} hint_debt=${U64.to_str(ch.hint_debt)} -- setup preserved, questions rotated, debt not forgiven. ${challenge_hud(ch)} ${challenge_buttons({ ..model, challenge: ch })}",
+            steps: model.steps + 1,
+        }
     } else {
         start_challenge(model, "CHALLENGE RESTART")
     }
@@ -644,11 +678,12 @@ handle_challenge_off : Model, Str -> Model
 handle_challenge_off = |model, how| {
     ch = model.challenge
     if ch.is_active {
+        idle_ch = { ..challenge_idle, hint_debt: ch.hint_debt, runs: ch.runs, variant: ch.variant }
         {
             ..model,
-            challenge: challenge_idle,
+            challenge: idle_ch,
             last_error: "",
-            last_msg: "CHALLENGE OFF (${how}) score=${U64.to_str(challenge_total(ch))} correct=${U64.to_str(ch.correct)}/6 -- back to viewer. Buttons: [challenge] [help] [status]",
+            last_msg: "CHALLENGE OFF (${how}) score=${U64.to_str(challenge_total(ch))} correct=${U64.to_str(ch.correct)}/6 hint_debt=${U64.to_str(ch.hint_debt)} carried over -- back to viewer. ${challenge_buttons({ ..model, challenge: idle_ch })}",
             steps: model.steps + 1,
         }
     } else {
@@ -714,8 +749,10 @@ handle_answer = |model, pick| {
         reject(model, "challenge_over", "ERROR: challenge_over DANGER: this run is finished -- 'next' for a harder run or 'challenge' to restart. ${challenge_banner(ch)} ${challenge_buttons(model)}")
     } else {
         q = challenge_q(ch)
-        right = challenge_correct_idx(q)
-        is_right = pick == right
+        offset = ch.variant % 4
+        right_orig = challenge_correct_idx(q)
+        right = ((right_orig + 3 - offset) % 4) + 1
+        is_right = ((pick - 1 + offset) % 4) + 1 == right_orig
         points = if is_right { (100 + 25 * ch.streak) * ch.level } else { 0 }
         # Earned points repay hint debt before they add to the score.
         repaid = if points >= ch.hint_debt { ch.hint_debt } else { points }
@@ -743,7 +780,7 @@ handle_answer = |model, pick| {
             "WRONG (answer was ${U64.to_str(right)}) -1 life. ${challenge_explain(q)}"
         }
         tail = if finished {
-            " ${challenge_banner(next_ch)} Buttons: [next] [challenge] [help] [challenge off]"
+            " ${challenge_banner(next_ch)} ${challenge_buttons({ ..model, challenge: next_ch })}"
         } else {
             " ${challenge_hud(next_ch)}"
         }
@@ -768,6 +805,8 @@ handle_hint = |model, cmd| {
         reject(model, "challenge_over", "ERROR: challenge_over DANGER: this run is finished -- 'next' for a harder run or 'challenge' to restart. ${challenge_banner(ch)} ${challenge_buttons(model)}")
     } else if ch.hint_round == ch.round {
         reject(model, "hint_already_used", "ERROR: hint_already_used DANGER: one hint per round, and this round's hint is spent -- answer 1-4. ${challenge_hud(ch)} ${challenge_buttons(model)}")
+    } else if ch.score < challenge_hint_cost(ch) and ch.hint_debt >= 150 * ch.level {
+        reject(model, "hint_debt_cap", "ERROR: hint_debt_cap DANGER: hint debt is capped at ${U64.to_str(150 * ch.level)} pts at this level -- earn points to repay it before borrowing another hint. ${challenge_hud(ch)} ${challenge_buttons(model)}")
     } else {
         cost = challenge_hint_cost(ch)
         paid = if ch.score >= cost { cost } else { ch.score }
@@ -805,9 +844,11 @@ handle_next = |model, cmd| {
             ..challenge_idle,
             is_active: Bool.True,
             lives: challenge_lives_for_level(next_level),
-            banked: challenge_total(ch),
+            banked: ch.banked + ch.score,
             level: next_level,
             variant: (ch.variant + 1) % 6,
+            hint_debt: ch.hint_debt,
+            runs: ch.runs + 1,
         }
         {
             ..model,
@@ -1063,12 +1104,29 @@ layout = |model, width, height| {
     # Actions mirror the declared Buttons row for the current state, so
     # every offered button is a command that works right now.
     actions = if model.challenge.is_active and !model.challenge.is_over {
+        if model.challenge.hint_round == model.challenge.round {
+            [
+                Ui.action("answer_1", "answer 1", "[answer 1]"),
+                Ui.action("answer_2", "answer 2", "[answer 2]"),
+                Ui.action("answer_3", "answer 3", "[answer 3]"),
+                Ui.action("answer_4", "answer 4", "[answer 4]"),
+                Ui.action("help", "help", "[help]"),
+                Ui.action("challenge_off", "challenge off", "[challenge off]"),
+            ]
+        } else {
+            [
+                Ui.action("answer_1", "answer 1", "[answer 1]"),
+                Ui.action("answer_2", "answer 2", "[answer 2]"),
+                Ui.action("answer_3", "answer 3", "[answer 3]"),
+                Ui.action("answer_4", "answer 4", "[answer 4]"),
+                Ui.action("hint", "hint", "[hint]"),
+                Ui.action("help", "help", "[help]"),
+                Ui.action("challenge_off", "challenge off", "[challenge off]"),
+            ]
+        }
+    } else if model.challenge.is_active and model.challenge.level >= 20 {
         [
-            Ui.action("answer_1", "answer 1", "[answer 1]"),
-            Ui.action("answer_2", "answer 2", "[answer 2]"),
-            Ui.action("answer_3", "answer 3", "[answer 3]"),
-            Ui.action("answer_4", "answer 4", "[answer 4]"),
-            Ui.action("hint", "hint", "[hint]"),
+            Ui.action("challenge", "challenge", "[challenge]"),
             Ui.action("help", "help", "[help]"),
             Ui.action("challenge_off", "challenge off", "[challenge off]"),
         ]
@@ -1081,20 +1139,20 @@ layout = |model, width, height| {
         ]
     } else if model.connected {
         [
-            Ui.action("exec_ls", "exec ls -la", "Exec ls -la (OSC 133)"),
-            Ui.action("display_text", "display text", "ID_DISPLAY=text"),
-            Ui.action("disconnect", "disconnect", "Disconnect"),
             Ui.action("challenge", "challenge", "[challenge]"),
             Ui.action("help", "help", "[help]"),
             Ui.action("status", "status", "[status]"),
+            Ui.action("exec_ls", "exec ls -la", "[exec ls -la]"),
+            Ui.action("display_text", "display text", "[display text]"),
+            Ui.action("disconnect", "disconnect", "[disconnect]"),
         ]
     } else {
         [
-            Ui.action("exec_ls", "exec ls -la", "Exec ls -la (OSC 133)"),
-            Ui.action("display_text", "display text", "ID_DISPLAY=text"),
             Ui.action("challenge", "challenge", "[challenge]"),
             Ui.action("help", "help", "[help]"),
             Ui.action("status", "status", "[status]"),
+            Ui.action("exec_ls", "exec ls -la", "[exec ls -la]"),
+            Ui.action("display_text", "display text", "[display text]"),
         ]
     }
     doc = Ui.doc("SSH Viewer", root, actions)
@@ -1157,9 +1215,10 @@ records = |model| {
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     ]
-    # Challenge state appears in records only while a challenge is active,
-    # so idle records stay byte-identical to the viewer-only format.
-    with_challenge = if model.challenge.is_active {
+    # Challenge state appears in records only while a challenge is active
+    # or carried debt/run-count remains, so fresh idle records stay
+    # byte-identical to the viewer-only format.
+    with_challenge = if model.challenge.is_active or model.challenge.hint_debt > 0 or model.challenge.runs > 0 {
         List.append(base_fields, { key: "challenge", value: challenge_json(model.challenge) })
     } else {
         base_fields
@@ -1191,6 +1250,7 @@ challenge_json = |ch|
         { key: "variant", value: RocJson.Number(U64.to_str(ch.variant)) },
         { key: "hint_round", value: RocJson.Number(U64.to_str(ch.hint_round)) },
         { key: "hint_debt", value: RocJson.Number(U64.to_str(ch.hint_debt)) },
+        { key: "runs", value: RocJson.Number(U64.to_str(ch.runs)) },
         { key: "grade", value: RocJson.String(challenge_grade(ch)) },
     ])
 
@@ -1226,10 +1286,10 @@ snapshot = |model| {
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     ]
-    # Challenge state is appended only while active; an idle snapshot is
-    # byte-identical to the legacy SSH1 format, and legacy snapshots (no
-    # "challenge" key) restore with the challenge idle.
-    with_challenge = if model.challenge.is_active {
+    # Challenge state is appended only while active or carrying debt/run
+    # count; a fresh idle snapshot is byte-identical to the legacy SSH1
+    # format, and legacy snapshots (no "challenge" key) restore idle.
+    with_challenge = if model.challenge.is_active or model.challenge.hint_debt > 0 or model.challenge.runs > 0 {
         List.append(base_fields, { key: "challenge", value: challenge_json(model.challenge) })
     } else {
         base_fields
@@ -1321,14 +1381,17 @@ decode_blocks = |obj| match RocJson.get(obj, "command_blocks") {
 # forged snapshot cannot mint score/banked/level/lives or a win that was
 # never earned: level <= 20, score <= perfect-run 975*level, banked <=
 # the most 19 perfect banked runs could hold, lives <= the level's
-# starting lives, streaks <= correct, hints <= 6, debt <= 6 hints' cost,
-# and `won` only for a finished round-6 run with >= 4 correct.
+# starting lives, streaks <= correct, hints <= 6, debt <= 3000 (the
+# level-20 cap; carried debt can exceed a lower level's cap), and
+# `won` only for a finished round-6 run with >= 4 correct.
 decode_challenge : RocJson -> ChallengeState
 decode_challenge = |obj| match RocJson.get(obj, "challenge") {
     Err(_) => challenge_idle
     Ok(ch) =>
         if !RocJson.get_bool_or(ch, "active", Bool.False) {
-            challenge_idle
+            # Idle but carrying hint debt / run count (additive keys):
+            # preserve exactly those, clamped; everything else idle.
+            { ..challenge_idle, variant: clamp_u64(json_u64_or(ch, "variant", 0), 0, 5), hint_debt: clamp_u64(json_u64_or(ch, "hint_debt", 0), 0, 3000), runs: clamp_u64(json_u64_or(ch, "runs", 0), 0, 1000000) }
         } else {
             level = clamp_u64(json_u64_or(ch, "level", 1), 1, 20)
             round = clamp_u64(json_u64_or(ch, "round", 1), 1, 6)
@@ -1350,7 +1413,8 @@ decode_challenge = |obj| match RocJson.get(obj, "challenge") {
                 hints_used: clamp_u64(json_u64_or(ch, "hints_used", 0), 0, 6),
                 variant: clamp_u64(json_u64_or(ch, "variant", 0), 0, 5),
                 hint_round: clamp_u64(json_u64_or(ch, "hint_round", 0), 0, 6),
-                hint_debt: clamp_u64(json_u64_or(ch, "hint_debt", 0), 0, 150 * level),
+                hint_debt: clamp_u64(json_u64_or(ch, "hint_debt", 0), 0, 3000),
+                runs: clamp_u64(json_u64_or(ch, "runs", 0), 0, 1000000),
             }
         }
 }
@@ -1473,7 +1537,8 @@ expect {
     and m2.instance_bound
 }
 
-# 2. Host-key mismatch loudly rejected with exact host_key_mismatch
+# 2. Host-key mismatch loudly rejected with exact host_key_mismatch and
+# zero session-state change
 expect {
     m0 = init(0)
     m1 = update(m0, 1, "pin dev.internal SHA256:expectedkey")
@@ -1481,7 +1546,7 @@ expect {
     !m2.connected
     and !m2.host_key_verified
     and m2.last_error == "host_key_mismatch"
-    and m2.handshake_state == "host_key_mismatch"
+    and m2.handshake_state == "idle"
     and Str.contains(m2.last_msg, "host_key_mismatch")
 }
 
@@ -1612,6 +1677,7 @@ expect {
     and m4.challenge.lives == 0
     and m4.challenge.correct == 0
     and Str.contains(m4.last_msg, "CHALLENGE LOSE")
+    and Str.contains(m4.last_msg, "grade=F")
 }
 
 # 10. Hint costs 25 pts without advancing; `next` is refused mid-game;
@@ -1650,7 +1716,8 @@ expect {
 
 # 11. `next` after game over banks the score into a harder run (level 2:
 # 2 lives, 50-pt hints, doubled points, rotated questions so round 1 is
-# the host-key question); `challenge off` returns to viewer.
+# the host-key question and its correct option has rotated to slot 2);
+# `challenge off` returns to viewer (run count persists additively).
 expect {
     m0 = init(0)
     m1 = update(m0, 1, "challenge")
@@ -1661,7 +1728,7 @@ expect {
     m6 = update(m5, 1, "answer 2")
     m7 = update(m6, 1, "answer 3")
     m8 = update(m7, 1, "next")
-    m9 = update(m8, 1, "answer 3")
+    m9 = update(m8, 1, "answer 2")
     m10 = update(m9, 1, "challenge off")
     m7.challenge.is_over
     and m8.challenge.is_active
@@ -1676,7 +1743,7 @@ expect {
     and Str.contains(stdio_view(m9), "score=1175")
     and !m10.challenge.is_active
     and Str.contains(m10.last_msg, "CHALLENGE OFF")
-    and !Str.contains(records(m10), "\"challenge\"")
+    and Str.contains(records(m10), "\"runs\"")
 }
 
 # 12. Idle guards + exits: answer/hint/next while idle refuse, help and
@@ -1729,13 +1796,14 @@ expect {
     and Str.contains(h2.last_msg, "DANGER:")
 }
 
-# 14. Seed rotates the question order (seed 1 starts on the host-key
-# question, answer 3); empty/unknown/disconnect-idle input is loud, not
+# 14. Seed rotates question and option order (seed 1 starts on the
+# host-key question, correct option rotated to slot 2 = b);
+# empty/unknown/disconnect-idle input is loud, not
 # silent; a forged snapshot is clamped to reachable states.
 expect {
     m0 = init(1)
     m1 = update(m0, 1, "challenge")
-    a1 = update(m1, 1, "c")
+    a1 = update(m1, 1, "b")
     e1 = update(m0, 1, "")
     u1 = update(m0, 1, "frobnicate")
     d1 = update(m0, 1, "disconnect")
@@ -1763,9 +1831,9 @@ expect {
     and f1.challenge.hint_debt == 3000
 }
 
-# 15. Lose to completion, then `next` rotates the question order for the
-# harder run; `restart` mid-run starts fresh without touching the viewer
-# session; connect rejects unknown/duplicated/non-boolean params.
+# 15. Lose to completion, then `next` rotates question/option order for
+# the harder run; `restart` re-runs the same level (setup and viewer
+# session preserved, variant advances); connect rejects bad params.
 expect {
     m0 = init(0)
     m1 = update(m0, 1, "challenge")
@@ -1773,7 +1841,7 @@ expect {
     m3 = update(m2, 1, "answer 1")
     m4 = update(m3, 1, "answer 2")
     n1 = update(m4, 1, "next")
-    a1 = update(n1, 1, "answer 3")
+    a1 = update(n1, 1, "answer 2")
     c1 = update(a1, 1, "connect host1 SHA256:fp1")
     r1 = update(c1, 1, "restart")
     p1 = update(m0, 1, "connect host1 SHA256:fp1 bogus=true")
@@ -1785,7 +1853,9 @@ expect {
     and n1.challenge.variant == 1
     and a1.challenge.correct == 1
     and a1.challenge.score == 200
-    and r1.challenge.level == 1
+    and r1.challenge.level == 2
+    and r1.challenge.lives == 2
+    and r1.challenge.variant == 2
     and r1.challenge.round == 1
     and r1.challenge.score == 0
     and r1.connected
@@ -1794,4 +1864,122 @@ expect {
     and p2.last_error == "invalid_connect_params"
     and p3.last_error == "invalid_connect_params"
     and !p1.connected
+}
+
+# 16. Hint debt is never forgiven: it survives `challenge off` (and its
+# snapshot round-trips), `next` after a debt-laden loss, and `restart`;
+# restart preserves level/banked and advances the variant.
+expect {
+    m0 = init(0)
+    m1 = update(m0, 1, "challenge")
+    m2 = update(m1, 1, "hint")
+    m3 = update(m2, 1, "challenge off")
+    s3 = snapshot(m3)
+    rt3 = restore(s3)
+    m4 = update(rt3, 1, "challenge")
+    w0 = init(0)
+    w1 = update(w0, 1, "challenge")
+    w2 = update(w1, 1, "hint")
+    w3 = update(w2, 1, "answer 1")
+    w4 = update(w3, 1, "answer 1")
+    w5 = update(w4, 1, "answer 2")
+    w6 = update(w5, 1, "next")
+    w7 = update(w6, 1, "answer 2")
+    p1 = update(init(0), 1, "challenge")
+    p2 = update(p1, 1, "answer 2")
+    p3 = update(p2, 1, "answer 3")
+    p4 = update(p3, 1, "answer 1")
+    p5 = update(p4, 1, "answer 4")
+    p6 = update(p5, 1, "answer 2")
+    p7 = update(p6, 1, "answer 3")
+    p8 = update(p7, 1, "next")
+    p9 = update(p8, 1, "restart")
+    m2.challenge.hint_debt == 25
+    and !m3.challenge.is_active
+    and m3.challenge.hint_debt == 25
+    and Str.contains(stdio_view(m3), "DANGER: hint_debt=25 carried over")
+    and snapshot(rt3) == s3
+    and rt3.challenge.hint_debt == 25
+    and m4.challenge.variant == 1
+    and m4.challenge.hint_debt == 25
+    and w5.challenge.is_over
+    and !w5.challenge.is_won
+    and w6.challenge.level == 2
+    and w6.challenge.banked == 0
+    and w6.challenge.hint_debt == 25
+    and w7.challenge.score == 175
+    and w7.challenge.hint_debt == 0
+    and p9.challenge.level == 2
+    and p9.challenge.banked == 975
+    and p9.challenge.lives == 2
+    and p9.challenge.variant == 2
+    and p9.challenge.score == 0
+}
+
+# 17. Button-only win and lose to completion; grade D win (4/6 with a
+# hint every round nets 325); spent hint leaves the Buttons row; level
+# 20 offers no dead [next]; failed connect changes no session state and
+# a refused raw-PTY connect does not pin the host key; hint debt cap.
+expect {
+    b1 = update(init(0), 1, "challenge")
+    b2 = update(b1, 1, "answer 2")
+    b3 = update(b2, 1, "answer 3")
+    b4 = update(b3, 1, "answer 1")
+    b5 = update(b4, 1, "answer 4")
+    b6 = update(b5, 1, "answer 2")
+    b7 = update(b6, 1, "answer 3")
+    b8 = update(b7, 1, "next")
+    b9 = update(b8, 1, "challenge off")
+    l1 = update(init(0), 1, "challenge")
+    l2 = update(l1, 1, "answer 1")
+    l3 = update(l2, 1, "answer 1")
+    l4 = update(l3, 1, "answer 2")
+    d1 = update(init(0), 1, "challenge")
+    d2 = update(d1, 1, "hint")
+    d3 = update(d2, 1, "answer 1")
+    d4 = update(d3, 1, "hint")
+    d5 = update(d4, 1, "answer 3")
+    d6 = update(d5, 1, "hint")
+    d7 = update(d6, 1, "answer 2")
+    d8 = update(d7, 1, "hint")
+    d9 = update(d8, 1, "answer 4")
+    d10 = update(d9, 1, "hint")
+    d11 = update(d10, 1, "answer 2")
+    d12 = update(d11, 1, "hint")
+    d13 = update(d12, 1, "answer 3")
+    h1 = update(update(init(0), 1, "challenge"), 1, "hint")
+    cap = restore("{\"v\":\"SSH1\",\"challenge\":{\"active\":true,\"round\":1,\"lives\":3,\"level\":1,\"score\":0,\"hint_debt\":150,\"runs\":1}}")
+    cap2 = update(cap, 1, "hint")
+    top = restore("{\"v\":\"SSH1\",\"challenge\":{\"active\":true,\"over\":true,\"won\":true,\"round\":6,\"correct\":6,\"lives\":1,\"level\":20,\"score\":19500,\"runs\":20}}")
+    top2 = update(top, 1, "next")
+    c1 = update(init(0), 1, "pin host2 SHA256:fp2")
+    c2 = update(c1, 1, "connect host1 SHA256:fp1")
+    c3 = update(c2, 1, "connect host2 SHA256:wrong")
+    c4 = update(c2, 1, "connect")
+    c5 = update(init(0), 1, "connect host3 SHA256:fp3 raw_pty=true grant_pty=false")
+    b7.challenge.is_won
+    and Str.contains(b7.last_msg, "grade=S")
+    and b8.challenge.level == 2
+    and !b9.challenge.is_active
+    and l4.challenge.is_over
+    and !l4.challenge.is_won
+    and Str.contains(l4.last_msg, "grade=F")
+    and d13.challenge.is_won
+    and d13.challenge.correct == 4
+    and challenge_net(d13.challenge) == 325
+    and Str.contains(d13.last_msg, "grade=D")
+    and Str.contains(stdio_view(h1), "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [help] [challenge off]")
+    and !Str.contains(stdio_view(h1), "[hint]")
+    and Str.contains(view(top), "Buttons: [challenge] [help] [challenge off]")
+    and top2.last_error == "max_level_reached"
+    and cap2.last_error == "hint_debt_cap"
+    and cap2.challenge.hint_debt == 150
+    and c3.connected
+    and c3.host == "host1"
+    and c3.host_key_verified
+    and c3.last_error == "host_key_mismatch"
+    and c4.connected
+    and c4.host == "host1"
+    and List.len(c5.known_hosts) == 0
+    and !c5.connected
 }
