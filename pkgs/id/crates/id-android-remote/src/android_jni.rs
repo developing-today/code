@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use anyhow::Context as _;
 use jni::JNIEnv;
-use jni::objects::{JObject, JString};
+use jni::objects::{JByteArray, JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -28,6 +28,7 @@ use zeroize::{Zeroize, Zeroizing};
 use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
+use crate::blobs::{BlobReceipt, blob_put_frame};
 use crate::chat::{ChatLine, ChatLog, chat_frame};
 use crate::documents::{DocumentText, DocumentsPage, document_text, documents_page};
 use crate::form::{ActiveForm, FormTracker, form_result_frame};
@@ -74,6 +75,9 @@ struct SessionSnapshot {
     /// The document the app last opened (#30953), or `None` before the
     /// first reply.
     document: Option<DocumentText>,
+    /// The last blob the world stored for the app (#32029), or `None`
+    /// before the first receipt.
+    blob: Option<BlobReceipt>,
 }
 
 struct SessionControl {
@@ -192,6 +196,7 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             records: None,
             documents: None,
             document: None,
+            blob: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
@@ -526,6 +531,12 @@ async fn drive_session(
                         snapshot.form = form;
                     }
                 }
+                RemoteSessionUpdate::BlobStored(receipt) => {
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        snapshot.notice = Some(format!("file put into the world ({} bytes)", receipt.size));
+                        snapshot.blob = Some(receipt);
+                    }
+                }
                 RemoteSessionUpdate::Records(frame) => {
                     let page = records_page(&frame, records_prefix.as_deref());
                     if let Ok(mut snapshot) = control.snapshot.lock() {
@@ -593,6 +604,7 @@ async fn drive_session(
                         snapshot.notice = Some(match refusal.event.as_str() {
                             "documents" => format!("documents not listed: {}", refusal.reason),
                             "document" => format!("document not opened: {}", refusal.reason),
+                            "blob_put" => format!("file not put: {}", refusal.reason),
                             _ => refusal.to_string(),
                         });
                     }
@@ -660,6 +672,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 records: None,
                 documents: None,
                 document: None,
+                blob: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -828,6 +841,27 @@ fn queue_outgoing(id: jlong, frame: anyhow::Result<Value>) -> jboolean {
     }
     outgoing.push_back(frame);
     1
+}
+
+/// Put a small file the user picked into the joined world's blob store
+/// (#32029): at most 4096 bytes, hashed and sent as one `blob_put`. The
+/// receipt lands in the snapshot's `blob`; a refusal, local or the host's,
+/// in its `notice`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativePutBlob<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    bytes: JByteArray<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let frame = env
+            .convert_byte_array(&bytes)
+            .context("read the picked file")
+            .and_then(|bytes| blob_put_frame(&bytes));
+        queue_outgoing(id, frame)
+    }))
+    .unwrap_or(0)
 }
 
 /// Send typed text to the live app as one `paste` frame (#29615).
