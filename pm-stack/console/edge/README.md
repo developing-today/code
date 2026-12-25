@@ -28,6 +28,7 @@ With the switch on and both tokens there (the usual state; see
 | Actions only a machine can do, safe to do late (answers, messages to agents, …)                               | a machine, relayed at once                                                                                            | held at the edge, run once when it is back, dropped after a day and said so                                                                                                  |
 | Actions only a machine can do, not safe to do late (units, unblock, …)                                        | a machine, relayed at once                                                                                            | refused, saying why                                                                                                                                                          |
 | The dashboard's own pages, logs                                                                               | a machine                                                                                                             | a plain notice with a link to the app                                                                                                                                        |
+| Front-door directory (`/pages`), `/projects` redirect, and unknown-page 404s                                  | edge (`src/entry.ts` + `src/route-manifest.ts`)                                                                       | unchanged: `/pages` lists the 38 target PM surfaces, `/projects` redirects (302) to `/program#projects-pool` preserving filter query params (#1497), and unknown HTML paths return a hosted 404 |
 | The signed Android build (`/console/pm-console.apk`)                                                          | GitHub's release first; else the laptop, and a copy at the edge                                                       | the release is served (checked against its own description of itself); with none published, the copy is, and the app says so when the copy is older than the laptop's newest |
 
 With the switch off, or a token missing, the edge reads and does
@@ -55,9 +56,10 @@ phone / browser
 Cloudflare Access ── sign-in (email code; Google once its client exists)
       │
 pm-console-edge (this Worker, on the hostname's route)
-  ├─ src/worker.ts   wiring: the object, the app's files, the laptop
-  ├─ src/entry.ts    what to do with a request
-  ├─ src/edge.ts     the state, in one Durable Object
+  ├─ src/worker.ts          wiring: the object, the app's files, the laptop
+  ├─ src/entry.ts           what to do with a request
+  ├─ src/route-manifest.ts  38-surface target route manifest, /pages, and 404s
+  ├─ src/edge.ts            the state, in one Durable Object
   └─ src/direct.ts   the console's own classes (Ops, Work, Plan) with
                      stand-ins for the fleet binary: GitHub's REST API
                      and the queue store, called from here
