@@ -50,7 +50,7 @@ public class HostedLinks0258zTest {
     @Test
     public void previewLinkStringFlagsNonGetCrossOriginRedirectsAndHandoffsSafely() {
         HostedLinks.LinkPreview compactFlagged = HostedLinks.previewLinkString(
-                "id:app/chess?method=POST&redirect=https://evil.example/steal");
+                "id:app/chess?method=POST&redirect=https%3A%2F%2Fevil.example%2Fsteal");
         assertEquals(HostedLinks.LinkKind.IN_LAUNCHPAD, compactFlagged.kind);
         assertTrue(compactFlagged.requiresExplicitConfirm);
         assertEquals("chess", compactFlagged.targetApp);
@@ -136,7 +136,7 @@ public class HostedLinks0258zTest {
         assertFalse(HostedLinks.embeddedImage(Catalog.STORE, validPng, false));
         assertFalse(HostedLinks.embeddedImage(HostedLinks.PAGES, "data:image/svg+xml;base64,PHN2Zz4=", false));
         // Unaligned base64 length (not divisible by 4).
-        assertFalse(HostedLinks.embeddedImage(HostedLinks.PAGES, "data:image/png;base64,iVBORw0KGgoA", false));
+        assertFalse(HostedLinks.embeddedImage(HostedLinks.PAGES, "data:image/png;base64,iVBORw0KGgoAA", false));
 
         // Exceeding 140 KiB decoded payload fails closed.
         StringBuilder oversized = new StringBuilder("data:image/png;base64,iVBORw0KGgo");
