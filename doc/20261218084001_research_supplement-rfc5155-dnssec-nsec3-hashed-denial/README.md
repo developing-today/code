@@ -26,3 +26,5 @@ RFC 5155 defines the **NSEC3** and **NSEC3PARAM** resource records as an alterna
 
 - Opt-Out NSEC3 records cover only hashed owner names or hashed next-closer names of insecure delegations, avoiding NSEC3 signing overhead for millions of unsigned delegations in TLD zones.
 - Trade-off: In an Opt-Out span, a validating resolver cannot distinguish between a nonexistent name and an unsigned delegation without additional context, weakening denial-of-existence guarantees for unsigned delegations.
+- **Primary Source**: B. Laurie, G. Sisson, R. Arends, and D. Blacka, *RFC 5155: DNS Security (DNSSEC) Hashed Authenticated Denial of Existence* (Standards Track, March 2008): https://www.rfc-editor.org/info/rfc5155/
+- **Iterations** (16-bit unsigned integer, 0..65535): Number of *additional* hash rounds performed beyond the initial hash.

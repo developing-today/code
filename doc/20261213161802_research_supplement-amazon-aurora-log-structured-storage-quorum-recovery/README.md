@@ -41,3 +41,8 @@ This supplement synthesizes the "log is the database" cloud-native relational st
 
 - [Amazon Aurora: Design Considerations for High Throughput Cloud-Native Relational Databases (Verbitski et al., SIGMOD 2017)](https://pages.cs.wisc.edu/~yxy/cs764-f20/papers/aurora-sigmod-17.pdf)
 - [Amazon Aurora Design Considerations -- All Things Distributed](https://www.allthingsdistributed.com/2017/05/amazon-aurora-design-considerations.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Misapplying 3-node (`2/3`) quorum intuition to multi-AZ durability | A 3-replica quorum loses write availability on a single AZ outage + 1 maintenance reboot | Use 6-way 3-AZ (`Vw=4/6`, `Vr=3/6`) or equivalent failure-domain-aware quorums when AZ+1 durability is required |
+| Network saturation from full-page writes in disaggregated storage | Shipping 8 KiB/16 KiB dirty pages + WAL + doublewrite buffers over the network | Push page materialization into the storage tier and transmit compact redo log records only |
+| Read-path tail latency amplification | Issuing full quorum reads on every cache miss even when durable LSN state is already known | Track segment durability watermarks on the compute head to serve normal-path reads from a single up-to-date replica |

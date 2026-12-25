@@ -29,3 +29,5 @@ Autopilot uses two core vertical-scaling recommenders:
 ## 3. Primary Sources
 
 - Rzadca et al., _Autopilot: Workload Autoscaling at Google_, EuroSys 2020: https://john.e-wilkes.com/papers/2020-EuroSys-Autopilot.pdf
+Autopilot (Rzadca et al., *EuroSys 2020*) is Google's primary internal autoscaler on Borg, structured as a **triple of closed-loop control systems**:
+- Rzadca et al., *Autopilot: Workload Autoscaling at Google*, EuroSys 2020: https://john.e-wilkes.com/papers/2020-EuroSys-Autopilot.pdf

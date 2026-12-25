@@ -40,3 +40,8 @@ This supplement synthesizes Clippy lint group semantics, `clippy.toml` discovery
 
 - [Clippy's Lints -- Rust Documentation](https://doc.rust-lang.org/clippy/lints.html)
 - [Configuring Clippy -- Rust Documentation](https://doc.rust-lang.org/clippy/configuration.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Contradictory lint failures across workspace crates | Enabling the entire `clippy::restriction` group globally | Enable `clippy::restriction` lints individually (e.g., `unwrap_used`, `expect_used`) in `[workspace.lints.clippy]` rather than enabling the group |
+| CI lint suggestions breaking MSRV builds | Clippy suggests newer stdlib APIs without an MSRV configured | Declare `package.rust-version` (and/or `msrv` in `clippy.toml`) so Clippy gates suggestions to the supported toolchain |
+| Unexplained suppression of real bugs | Applying crate-wide `#![allow(clippy::correctness)]` or `#![allow(clippy::suspicious)]` | Keep `correctness` at `deny`, scope any `#[allow]` to the exact item/expression, and attach a `reason` |

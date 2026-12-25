@@ -31,3 +31,4 @@
   2. Verify `MATCHSYNONYMS=true, KEEPORIG=true, KEEPSYNONYMS=false` normalizes both `word` and `syn2` to `{word}` deterministically.
   3. Verify `#` inline and full-line comments in `.rules` files are ignored without corrupting adjacent synonym entries.
   4. Verify `ts_lexize` returns `NULL` (not `{}`) for non-matching tokens so downstream stemmers still run.
+- **Primary Source**: PostgreSQL Documentation, *F.13. dict_xsyn -- example synonym full-text search dictionary* -- https://www.postgresql.org/docs/current/dict-xsyn.html

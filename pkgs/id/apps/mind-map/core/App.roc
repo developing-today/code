@@ -204,13 +204,16 @@ stdio_update = |model, raw_line| {
             lines = outline_lines(model.nodes, model.root, 0, 8)
             { ..model, stdio_reply: "OUTLINE ${Str.join_with(lines, " ; ")}" }
         }
-        "help" => {
-            ..model,
-            stdio_reply: "COMMANDS: rename <id> <name> | reparent <id> <parent> | link <src> <dst> | add <id> <parent> <name> | outline | quit",
-        }
+        "reset" => initial
+        "clear" => initial
+        "help" => { ..model, stdio_reply: help_text }
+        "usage" => { ..model, stdio_reply: help_text }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
 }
+
+help_text : Str
+help_text = "COMMANDS: rename <id> <name> | reparent <id> <parent> | link <src> <dst> | add <id> <parent> <name> | outline | reset | clear | help | usage | quit"
 
 stdio_view : Model -> Str
 stdio_view = |model| Line.format_line(model.stdio_reply)
@@ -514,4 +517,21 @@ expect {
     normal = restore("{\"root\":\"R\",\"nodes\":[{\"id\":\"R\",\"name\":\"root\",\"parent\":null,\"position\":[1,2]}]}")
     reordered = restore("{\"root\":\"R\",\"nodes\":[{\"position\":[1,2],\"parent\":null,\"name\":\"root\",\"id\":\"R\"}]}")
     List.len(normal.nodes) == 1 and reordered.nodes == normal.nodes
+}
+
+# Interactive help/usage enumerate real commands, reset/clear return initial state, invalid command reports error.
+expect {
+    m1 = stdio_update(stdio_update(init(0), "add X R Branch"), "link Q X")
+    helped = stdio_update(m1, "help")
+    used = stdio_update(m1, "usage")
+    bad = stdio_update(m1, "bogus")
+    Str.starts_with(stdio_view(helped), "COMMANDS:")
+    and Str.contains(stdio_view(helped), "add <id> <parent> <name>")
+    and Str.contains(stdio_view(helped), "reset")
+    and Str.contains(stdio_view(helped), "clear")
+    and stdio_view(used) == stdio_view(helped)
+    and List.len(helped.nodes) == 5
+    and stdio_update(m1, "reset") == init(0)
+    and stdio_update(m1, "clear") == init(0)
+    and Str.starts_with(stdio_view(bad), "ERR:")
 }

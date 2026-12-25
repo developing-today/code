@@ -30,3 +30,10 @@ EAT claims capture entity identity and posture -- including processor/chip make 
 - Enforce integer-only map keys when decoding CBOR EATs and reject string-keyed CBOR claim maps.
 - Distinguish untrusted attester Evidence from verifier-signed Attestation Results via explicit profile rules and issuer trust stores.
 - Validate COSE/JOSE signature integrity before parsing nested claim structures or software measurement payloads.
+| Property | Normative Rule in RFC 9711 |
+|---|---|
+| Base Formats | Every EAT in RFC 9711 is either a CWT (CBOR) or a JWT (JSON) carrying a Claims-Set. |
+| Claim Identifiers | Each claim defines both a unique text string name and an integer key; CBOR-encoded EATs MUST use integer keys exclusively. |
+| Security Protection | An EAT MUST carry authenticity and integrity protection (provided by COSE for CWT or JOSE for JWT). |
+| Protocol Identification | Enclosing protocols identify EAT payloads via media types (e.g., HTTP `Content-Type`) or CBOR tags. |
+| CDDL Extension Sockets | Top-level sockets `$CBOR-Tagged-Token`, `$EAT-CBOR-Untagged-Token`, and `$EAT-JSON-Token-Formats` (per RFC 8610 / RFC 9165) allow future IETF Standards Action token formats (including unsecured CWT/JWT Claims-Sets when transport provides integrity). |

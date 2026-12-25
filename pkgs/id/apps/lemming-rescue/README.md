@@ -8,10 +8,16 @@ The run's seed picks one of three levels, and every beat moves the lemmings in t
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/lemming-rescue-web.wasm"`.
+`app.toml` (`id = "lemming-rescue"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, web route `/lemming-rescue`) declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/lemming-rescue-web.wasm"`. In `game/Game.roc`, `wants` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)` (`time.tick:250` while a run is active) and defines 18 `expect` checks.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lemming-rescue-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"`.
+`game/Game.roc` includes 18 inline `expect` tests. From this app's directory inside the `pkgs/id` Nix development shell:
+Declared in `app.toml` (`id = "lemming-rescue"`, `name = "Lemming Rescue"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/lemming-rescue`):
 ```sh
 roc test game/main.roc
 bash program/build.sh

@@ -62,3 +62,10 @@ Primary references:
 3. **Verify Active CNI Enforcement in Cluster Smoke Tests**: Run a dedicated
    blocked-port connectivity probe during cluster bootstrap so a misconfigured
    CNI never leaves policies silently unenforced.
+| Pattern / Construct | YAML Structure | Enforcement Behavior |
+| --- | --- | --- |
+| **Default Deny All Ingress** | `podSelector: {}` + `policyTypes: [Ingress]` (no `ingress:` rules) | Isolates every Pod in the namespace for ingress; leaves egress unaffected |
+| **Default Deny All Egress** | `podSelector: {}` + `policyTypes: [Egress]` (no `egress:` rules) | Isolates every Pod in the namespace for egress -- **including DNS** unless explicitly allowed |
+| **Default Deny All (Both)** | `podSelector: {}` + `policyTypes: [Ingress, Egress]` | Baseline zero-trust posture per namespace; requires additive allow policies for app flows and DNS |
+| **Namespace Targeting** | `namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: <ns> } }` | Uses the immutable control-plane namespace label since NetworkPolicy has no raw namespace-name field |
+| **AND vs. OR Selectors** | Single list item (`- namespaceSelector: ...` + `podSelector: ...`) = **AND**; two `- ` list items = **OR** | A misplaced YAML dash widens an intended pod-in-namespace rule to allow all pods in that namespace OR matching pods in the local namespace |

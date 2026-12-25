@@ -188,8 +188,26 @@ auto_move = |m|
         }
     }
 
+# Button/word aliases canonicalise to the single keys; only roll/bank
+# decisions enter the snapshot path, so aliases replay identically.
+canonical : Str -> Str
+canonical = |key|
+    if key == "roll" { "x" }
+    else if key == "hold" { "z" }
+    else if key == "bank" { "f" }
+    else if key == "left" { "a" }
+    else if key == "right" { "d" }
+    else if key == "up" { "w" }
+    else if key == "down" { "s" }
+    else if key == "auto" { "b" }
+    else if key == "advance" { "c" }
+    else if key == "humans" { "u" }
+    else if key == "difficulty" { "v" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw| {
+    key = canonical(raw)
     if key == "reset" { init(m.seed) }
     else if m.done { m }
     else if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
@@ -205,6 +223,7 @@ update = |m, _pid, key|
     else if key == "d" { { ..m, cursor: (m.cursor + 1) % 5 } }
     else if key == "z" and m.rolls < 3 { { ..m, mask: toggle(m.mask, m.cursor) } }
     else { m }
+}
 
 view : Model -> Str
 view = |m| {
@@ -212,15 +231,19 @@ view = |m| {
     title = "VAULT DICE  ${round.to_str()}/6"
     dice = if m.rolls == 0 { "- - - - -" } else { Str.join_with(List.map(m.dice, |die| die.to_str()), " ") }
     locks = Str.join_with(List.map(slots, |i| if marked(m.mask, i) { "H" } else { "." }), " ")
-    line = "Die  ${(m.cursor + 1).to_str()}   Rolls  ${m.rolls.to_str()}"
+    line = "Die  ${(m.cursor + 1).to_str()}   Rolls  ${m.rolls.to_str()}/3"
     preview =
         if m.done { "All contracts complete" }
         else if m.rolls == 0 { "X roll  /  3 tries per turn" }
-        else { "W/S  ${name(m.target)} +${(List.get(card(m.dice), m.target) ?? 0).to_str()}   F bank" }
+        else {
+            values = card(m.dice)
+            best = List.fold(available(m), m.target, |prev, c| if (List.get(values, c) ?? 0) > (List.get(values, prev) ?? 0) { c } else { prev })
+            "W/S  ${name(m.target)} +${(List.get(values, m.target) ?? 0).to_str()}   Best ${name(best)} +${(List.get(values, best) ?? 0).to_str()}"
+        }
     hint =
         if m.done { "Final scores" }
-        else if m.rolls == 3 or m.mask == 31 { "Bank or choose a contract" }
-        else { "A/D die  Z hold  X roll" }
+        else if m.rolls == 3 or m.mask == 31 { "[Bank] or W/S choose  Type 'bank'" }
+        else { "[<][>] die  [Hold]  [Roll]  Type 'roll', 'hold' or 'bank'" }
     "${title}\n${standings(m)}\nDice  ${dice}\nLocks  ${locks}\n${line}\n${preview}\n${m.notice}\n${hint}\n${settings(m)}"
 }
 
@@ -365,3 +388,9 @@ expect finish.done and !cpu(finish) and finish.used == [63, 63, 63, 63] and fini
 expect play(finish, "wxsdcvbf") == finish and update(finish, 1, "reset") == init(2147483645)
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") == init(0)
 expect Str.contains(records(finish), "vault-dice") and Str.contains(view(finish), "Final scores")
+
+# Lane RA: word aliases equal the keys; best-contract preview shows.
+expect update(init(3), 1, "roll") == update(init(3), 1, "x")
+expect update(update(init(3), 1, "roll"), 1, "right") == update(update(init(3), 1, "x"), 1, "d")
+expect Str.contains(view(update(init(3), 1, "roll")), "Best ")
+expect restore(snapshot(update(update(init(3), 1, "roll"), 1, "bank"))) == update(update(init(3), 1, "x"), 1, "f")

@@ -57,3 +57,9 @@ capacity release.
 
 - Kubernetes Official Documentation -- Horizontal Pod Autoscaling (`spec.behavior`, `stabilizationWindowSeconds`, `policies`):
   https://v1-32.docs.kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/
+| Setting | Default Behavior (`autoscaling/v2`) | Tuning Guidance |
+| --- | --- | --- |
+| **`scaleUp.stabilizationWindowSeconds`** | `0` seconds (react immediately to bursts) | Keep `0` (or small `15-30s`) for latency-sensitive APIs so traffic spikes scale out immediately |
+| **`scaleDown.stabilizationWindowSeconds`** | `300` seconds (5 minutes; picks the **highest** recommendation observed in the window) | Raise to `300-600s` for services with warm JIT/cache state or bursty traffic waves |
+| **`policies` (`Percent` & `Pods`)** | Default `scaleUp`: `max(100% / 15s, 4 Pods / 15s)`; default `scaleDown`: `100% / 15s` | Combine a `Percent` policy and a `Pods` floor/cap over `periodSeconds` to bound step size |
+| **`selectPolicy`** | `Max` (default: pick the policy allowing the largest change) | Use `Min` on `scaleDown` to enforce the most conservative rate limit, or `Disabled` to temporarily freeze one direction |

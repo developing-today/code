@@ -192,6 +192,14 @@ apply_text_or_keys = |model, pid, ev|
         set_map(model, "archipelago")
     } else if ev == "map citadel" {
         set_map(model, "citadel")
+    } else if ev == "solo" {
+        if has_bots(model.seats) { model } else { add_bot(add_bot(model, "greedy", ""), "expander", "") }
+    } else if ev == "claim" {
+        List.fold(Key.parse(" "), model, |m, key| act_key(m, pid, key))
+    } else if ev == "fortify" {
+        List.fold(Key.parse("f"), model, |m, key| act_key(m, pid, key))
+    } else if ev == "capture" {
+        List.fold(Key.parse("c"), model, |m, key| act_key(m, pid, key))
     } else if ev == "reset" {
         init(model.seed)
     } else {
@@ -521,10 +529,10 @@ act_key = |model, pid, key| {
 step_key : Model, Seat, Key -> Model
 step_key = |model, seat, key|
     match key {
-        Left | Char("h") => if seat.x > 0 { go(model, seat, seat.x - 1, seat.y) } else { model }
-        Right | Char("l") => go(model, seat, seat.x + 1, seat.y)
-        Up | Char("k") => if seat.y > 0 { go(model, seat, seat.x, seat.y - 1) } else { model }
-        Down | Char("j") => go(model, seat, seat.x, seat.y + 1)
+        Left | Char("h") | Char("a") => if seat.x > 0 { go(model, seat, seat.x - 1, seat.y) } else { model }
+        Right | Char("l") | Char("d") => go(model, seat, seat.x + 1, seat.y)
+        Up | Char("k") | Char("w") => if seat.y > 0 { go(model, seat, seat.x, seat.y - 1) } else { model }
+        Down | Char("j") | Char("s") => go(model, seat, seat.x, seat.y + 1)
         Enter | Char(" ") => maybe_run_bots(claim_at(model, seat, seat.x, seat.y))
         Char("f") => maybe_run_bots(fortify_at(model, seat, seat.x, seat.y))
         Char("c") => maybe_run_bots(capture_at(model, seat, seat.x, seat.y))
@@ -716,10 +724,12 @@ view = |model| {
     bottom = [{ text: Screen.box_edge(18, ""), style: plain }]
     grid_rows = List.map(row_indices, |y| grid_row(model, y))
     free = claimable_free(model)
-    status = [{ text: "free=${free.to_str()} t=${model.turn.to_str()} [hjkl/spc/f/c]", style: plain }]
+    leader = leader_info(model)
+    goal = if is_match_over(model) { "WIN ${leader.name} ${leader.score.to_str()}pt [Reset]" } else if List.is_empty(model.seats) { "[Solo] bots - claim land!" } else { "free=${free.to_str()} t=${model.turn.to_str()} lead=${leader.name} ${leader.score.to_str()}pt" }
+    status = [[{ text: goal, style: plain }], [{ text: "[<][^][v][>] WASD/hjkl move", style: plain }], [{ text: "[Claim][Fortify][Capture]", style: plain }]]
     scores = List.map(model.seats, |seat| [{ text: seat_line(model, seat), style: mark_style(seat.mark) }])
-    rows = List.concat(List.concat([edge], grid_rows), List.concat([bottom, status], scores))
-    Screen.render_rows_json(28, 19, rows)
+    rows = List.concat(List.concat([edge], grid_rows), List.concat([bottom], List.concat(status, scores)))
+    Screen.render_rows_json(28, 20, rows)
 }
 
 layout : Model, U64, U64 -> Str
@@ -1195,3 +1205,11 @@ expect {
     }
     restored.map_preset == "open" and human_ok and bot_ok and snap_ok and rec_ok
 }
+
+expect {
+    solo = update(init(0), 7, "solo")
+    List.len(solo.seats) == 2 and has_bots(solo.seats) and update(solo, 7, "solo") == solo
+}
+expect total_claimed(update(init(0), 7, "claim")) == 1
+expect Str.contains(view(init(0)), "Solo")
+expect Str.contains(view(update(init(0), 7, "claim")), "Claim")

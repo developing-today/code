@@ -39,3 +39,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Arcade pass (lane RJ): word/button controls (`player`/`bank`/`tie`/`stake`/`deal`, enter/space deals), goal-progress and last-deal warnings in view, and `next` after a result starts a fresh shoe instead of replaying the same seed.

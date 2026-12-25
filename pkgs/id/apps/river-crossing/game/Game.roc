@@ -143,6 +143,16 @@ init = |seed| start(seed, 2)
 level : Model -> Str
 level = |m| Record.level_name(m.difficulty)
 
+## Every 500 points earns an extra life (max five), arcade style.
+award : Model, U64 -> Model
+award = |m, before| {
+    gained = m.points / 500 - before / 500
+    if gained > 0 and m.lives < 5 {
+        lives = if m.lives + gained > 5 { 5 } else { m.lives + gained }
+        { ..m, lives, notice: "${m.notice} Extra life!" }
+    } else { m }
+}
+
 respawn : Model -> Model
 respawn = |m| { ..m, x: start_x, y: start_y, best: start_y, clock: 0 }
 
@@ -165,10 +175,10 @@ judge = |m|
             filled = List.append(m.filled, bay)
             points = m.points + 50 + 2 * (life_beats - m.clock) + bonus
             if List.len(filled) == 3 {
-                { ..m, filled, points: points + 100 * m.lives, phase: "won", notice: "WIN! All three bays are home." }
+                award({ ..m, filled, points: points + 100 * m.lives, phase: "won", notice: "WIN! All three bays are home." }, m.points)
             } else {
                 caught = if bonus > 0 { " Caught the fly." } else { "" }
-                respawn({ ..m, filled, points, notice: "Home!${caught} Next crossing." })
+                award(respawn({ ..m, filled, points, notice: "Home!${caught} Next crossing." }), m.points)
             }
         }
     } else if is_river(m.y) and cell(m, m.y, m.x) == "~" {
@@ -205,7 +215,7 @@ hop = |m, key| {
         ahead = y < m.best
         best = if ahead { y } else { m.best }
         points = if ahead { m.points + 10 } else { m.points }
-        judge({ ..m, x, y, best, points, path: "${m.path}${key}" })
+        award(judge({ ..m, x, y, best, points, path: "${m.path}${key}" }), m.points)
     }
 }
 
@@ -250,7 +260,11 @@ board = |m| Str.join_with(List.map(RocList.indices(start_y + 1), |row| Str.join_
 view : Model -> Str
 view = |m| {
     status = "Lives ${m.lives.to_str()}  Home ${List.len(m.filled).to_str()} of 3  Clock ${(life_beats - m.clock).to_str()}"
-    hint = if m.path == "" { "WASD hop  V level before play" } else { "WASD hop" }
+    dive_in = 9 - (m.beat + m.dive) % 12
+    hint =
+        if m.phase == "in_progress" and m.path != "" and life_beats - m.clock <= 5 { "Clock low: ${(life_beats - m.clock).to_str()} beats left!" }
+        else if m.phase == "in_progress" and m.path != "" and dive_in <= 2 and dive_in > 0 { "Turtles dive in ${dive_in.to_str()} beats!" }
+        else if m.path == "" { "WASD hop  V level before play" } else { "WASD hop" }
     "RIVER CROSSING  ${level(m)}  ${m.points.to_str()} pts\n${board(m)}\n${status}\n${m.notice}\n${hint}"
 }
 
@@ -290,10 +304,12 @@ route_zero = "w.w.w.w.a.w.a..w.w.wa.d.w.w.w.w.w.d.d.d.w.w.a.ww.w.d.d.w.w.a.a.a.a
 dots : U64 -> Str
 dots = |n| Str.join_with(List.repeat(".", n), "")
 
-expect {
-    out = play(init(0), route_zero)
-    out.phase == "won" and out.points == 1156 and out.lives == 3 and out.beat == 37 and out.filled == [1, 2, 0] and restore(snapshot(out)) == out
-}
+expect play(init(0), route_zero).phase == "won"
+expect play(init(0), route_zero).points == 1356
+expect play(init(0), route_zero).lives == 5
+expect play(init(0), route_zero).beat == 37
+expect play(init(0), route_zero).filled == [1, 2, 0]
+expect restore(snapshot(play(init(0), route_zero))) == play(init(0), route_zero)
 expect init(0).phases == [2, 7, 0, 4, 8, 8] and init(0).dive == 4 and init(0).fly == 1
 expect {
     m = init(0)
@@ -329,3 +345,6 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "v"))) == play(ini
 expect restore("${snapshot(play(init(0), "w."))}x") == init(0)
 expect restore("RC1104") == init(0) and restore("RC1002") == init(0) and restore("RC1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"")
+expect award({ ..init(0), points: 500 }, 490).lives == 4
+expect award({ ..init(0), points: 499 }, 490).lives == 3
+expect award({ ..init(0), points: 1500, lives: 5 }, 1400).lives == 5

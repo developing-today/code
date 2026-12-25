@@ -22,3 +22,14 @@ Declared in `app.toml` (`id = "ant-colony-sim"`, `version = "0.1.0"`, `[program]
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/ant-colony-sim-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
 - **Surface & capabilities:** `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:200` while active and clears once the run ends).
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `ant-colony-sim` (web adapter route `/ant-colony-sim`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = false`
+- **WebAssembly bundle:** `web/ant-colony-sim-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:200"],"requests":[]}` until `over(model)` is true, then `{"v":1,"subscribe":[],"requests":[]}`.
+
+Build each target from `pkgs/id` using `bash apps/ant-colony-sim/program/build.sh`, `bash apps/ant-colony-sim/web/build.sh`, and `bash apps/ant-colony-sim/stdio/build.sh`.

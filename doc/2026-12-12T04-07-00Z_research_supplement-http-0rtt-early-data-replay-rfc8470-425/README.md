@@ -48,3 +48,8 @@ the handshake completes.
    protected by an explicit idempotency key and delayed until handshake completion.
 3. **Never Replay-Risk Auth or Billing Endpoints**: Disable early data entirely on
    token-exchange, password/passkey verification, and state-transition endpoints.
+| Mitigation | Layer | Behavior | Trade-Offs |
+| --- | --- | --- | --- |
+| **Reject Early Data at TLS Layer** | TLS / QUIC | Server declines 0-RTT during handshake; all early data is discarded and resent after 1-RTT | Cannot selectively reject per-request; loses 0-RTT latency benefit for safe `GET`s |
+| **Delay Processing Until Handshake Completes** | Server / Proxy | Buffers early-data request and executes it only after 1-RTT client Finished completes | Eliminates replay window on that connection without extra client round trip, at cost of buffering |
+| **Return `425 Too Early`** | HTTP (RFC 8470) | Signals that the server refuses to process an early-data request that might be replayed | Lets clients/proxies automatically retry after handshake completes while still accelerating safe reads |

@@ -1,7 +1,10 @@
 # github-ci Worker
 
 The GitHub webhook receiver (developing-today/code#5693). It writes
-only to Turso; it is the sole receiver for every fleet repo.
+over the libSQL `/v2/pipeline` client to Cloudflare D1 via the `D1GW`
+service binding (`d1-gateway` Worker, moved from Turso 2026-11-25 in
+`wrangler.toml`, with direct Turso HTTP still supported); it is the
+sole receiver for every fleet repo.
 
 ## Shape
 
@@ -49,7 +52,7 @@ agent token → 401 from the broker; both correct → the broker
 answers. Unsetting `EVENTS_BROKER_URL` reverts the sink to the
 direct-Turso INSERT fallback with no code change.
 
-## Writes (Turso only — no Postgres anywhere)
+## Writes (D1 via `D1GW` / libSQL — no Postgres anywhere)
 
 - `workflow_run` → `ci_events` in **fleet-platform**,
   `INSERT OR IGNORE` on `dedupe_key`, `id` unset (dedupe_key is

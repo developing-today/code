@@ -38,3 +38,8 @@ This supplement synthesizes the parallel execution model, local combiner optimiz
 
 - [MapReduce: Simplified Data Processing on Large Clusters (Dean & Ghemawat, OSDI 2004) -- Google Research](https://research.google/pubs/mapreduce-simplified-data-processing-on-large-clusters/)
 - [MapReduce OSDI 2004 Paper PDF -- Google Research Archive](https://static.googleusercontent.com/media/research.google.com/vi//archive/mapreduce-osdi04.pdf?hl=vi)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Incorrect aggregated results from combiner reuse | Attaching a non-associative or non-commutative reducer (e.g., arithmetic mean without `(sum, count)` tuples) as a combiner | Only use a combiner when partial reduction preserves algebraic equivalence across arbitrary partition groupings |
+| Corrupted outputs under speculative backup tasks or retries | Non-deterministic or side-effecting `map`/`reduce` functions writing directly to shared external stores | Keep task functions deterministic and commit outputs via atomic file renames managed by the coordinator |
+| Long-tail job latency on commodity fleets | Waiting indefinitely on degraded worker nodes without speculative re-execution | Enable bounded backup/speculative execution for trailing in-progress tasks once the bulk of a stage finishes |

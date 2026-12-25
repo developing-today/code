@@ -74,7 +74,7 @@ Overlay glyphs: `G` active ghost, `W` waiting ghost, `C` cleared ghost, `X` fail
 9. **Laser Lattice** (par 20) — Syncopated 4-laser corridor with safe pockets
 10. **Saw Canyon** (par 22) — Paired canyon saws & bounce escapes
 11. **Spire Ascent** (par 26) — Multi-hazard vertical climb
-12. **Apex Echo** (par 28) — Full gauntlet combining every hazard
+12. **Apex Echo** (par 14) — Full gauntlet combining every hazard
 
 ## ID-Graph Export (`records`)
 

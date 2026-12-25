@@ -119,6 +119,14 @@ sector_count = 12
 contract_goal : U64
 contract_goal = 2500
 
+# Contract deadline: meet the goal by this day or the charter is revoked.
+# This is what makes nextday-spam a loss instead of an interest farm.
+contract_deadline_day : U64
+contract_deadline_day = 14
+
+max_history : U64
+max_history = 2000
+
 start_credits : U64
 start_credits = 400
 
@@ -129,7 +137,7 @@ treasury_seed_pool : U64
 treasury_seed_pool = 200000
 
 bank_interest_bps : U64
-bank_interest_bps = 200
+bank_interest_bps = 25
 
 max_upgrade_level : U64
 max_upgrade_level = 5
@@ -380,9 +388,9 @@ sector_quotes = |seed, day, id| {
                 Sector.Port.Mine => { b: 68, s: 62 }
                 Sector.Port.Garden => { b: 78, s: 72 }
             }
-            ore_p = clamp_spread(q_ore.buy * 5 + d_ore, q_ore.sell * 5 + d_ore)
-            org_p = clamp_spread(q_food.buy * 5 + d_org, q_food.sell * 5 + d_org)
-            eq_p = clamp_spread(eq_base.b + d_eq, eq_base.s + d_eq)
+            ore_p = clamp_spread(q_ore.buy * 5 + d_ore, q_ore.sell * 5 + drift(seed, day, id, 11))
+            org_p = clamp_spread(q_food.buy * 5 + d_org, q_food.sell * 5 + drift(seed, day, id, 12))
+            eq_p = clamp_spread(eq_base.b + d_eq, eq_base.s + drift(seed, day, id, 13))
             { ore_buy: ore_p.buy, ore_sell: ore_p.sell, org_buy: org_p.buy, org_sell: org_p.sell, eq_buy: eq_p.buy, eq_sell: eq_p.sell }
         }
         Err(NotCore) => {
@@ -397,9 +405,9 @@ sector_quotes = |seed, day, id| {
                 11 => { ob: 12, os: 9, fb: 46, fs: 41, eb: 68, es: 62 }
                 _ => { ob: 44, os: 39, fb: 24, fs: 20, eb: 84, es: 78 }
             }
-            ore_p = clamp_spread(raw.ob + d_ore, raw.os + d_ore)
-            org_p = clamp_spread(raw.fb + d_org, raw.fs + d_org)
-            eq_p = clamp_spread(raw.eb + d_eq, raw.es + d_eq)
+            ore_p = clamp_spread(raw.ob + d_ore, raw.os + drift(seed, day, id, 11))
+            org_p = clamp_spread(raw.fb + d_org, raw.fs + drift(seed, day, id, 12))
+            eq_p = clamp_spread(raw.eb + d_eq, raw.es + drift(seed, day, id, 13))
             { ore_buy: ore_p.buy, ore_sell: ore_p.sell, org_buy: org_p.buy, org_sell: org_p.sell, eq_buy: eq_p.buy, eq_sell: eq_p.sell }
         }
     }
@@ -943,7 +951,7 @@ handle_bank = |m, args| match require_active(m) {
         [] => {
             cash = pilot_credits(m)
             sav = savings_balance(m)
-            reply(m, "Bank: cash ${cash.to_str()} CR | savings ${sav.to_str()} CR | 2%/day interest. Use: bank deposit|withdraw <amt>")
+            reply(m, "Bank: cash ${cash.to_str()} CR | savings ${sav.to_str()} CR | 0.25%/day interest. Use: bank deposit|withdraw <amt>")
         }
         [op_raw, amt_raw] => {
             op = lower_ascii(op_raw)
@@ -1073,12 +1081,18 @@ handle_nextday = |m| match require_active(m) {
                 { bank: m.bank, earned: 0 }
             }
         int_note = if bank_res.earned > 0 { " Bank interest +${bank_res.earned.to_str()} CR." } else { "" }
+        deadline_hit = m.day + 1 > contract_deadline_day and !m.contract_met
         next = {
             ..m,
             day: m.day + 1,
             turns_left: turns_per_day,
             bank: bank_res.bank,
-            notice: "Day ${(m.day + 1).to_str()} dawns! Turns refreshed to ${turns_per_day.to_str()}.${int_note} Markets updated.",
+            phase: if deadline_hit { "lost" } else { m.phase },
+            notice: if deadline_hit {
+                "Day ${(m.day + 1).to_str()}: charter revoked — contract goal ${contract_goal.to_str()} CR not met by day ${contract_deadline_day.to_str()}. Run reset."
+            } else {
+                "Day ${(m.day + 1).to_str()} dawns! Turns refreshed to ${turns_per_day.to_str()}.${int_note} Markets updated. Contract due day ${contract_deadline_day.to_str()}."
+            },
             log: append_log(m.log, "Day ${(m.day + 1).to_str()}: New day.${int_note}"),
         }
         check_contract(record_cmd(next, "nextday"))
@@ -1100,7 +1114,9 @@ update = |m, _player, raw_input| {
         # compiler does with a function that has one caller, they made 4.6 MB of
         # code in one piece, and the browser ran out of memory on the first command.
         apart = |step| RocApart.run(m.day == 1, m, step)
-        match cmd {
+        if List.len(m.history) >= max_history and !List.any(["reset", "records", "map", "m", "scan", "sc", "market", "mkt", "prices", "port", "status", "st", "graph", "help", "?", "legend", "route", "r"], |c| c == cmd) {
+            reply(m, "Command tape full (${max_history.to_str()}). Run reset for a new voyage.")
+        } else match cmd {
             "reset" => init(m.seed)
             "records" => { ..m, inspect: "records" }
             "map" | "m" => show(m, "map", "Star sector map (12 sectors).")
@@ -1346,7 +1362,7 @@ help_view = |m| {
         "  refuel [qty]        Top up fuel tank (1 turn)",
         "  repair [hp]         Repair hull integrity (1 turn)",
         "  upgrade <part>      Upgrade cargo | hull | engine | shields (1 turn)",
-        "  bank [deposit|withdraw <amt>]  Galactic Bank (2%/day interest)",
+        "  bank [deposit|withdraw <amt>]  Galactic Bank (0.25%/day interest)",
         "  callsign <name>     Change pilot handle (validated via id-social)",
         "  say <msg>           Post to Global subspace comms (id-social Chat)",
         "  nextday | status | graph | legend | help | records | reset",
@@ -1761,11 +1777,11 @@ expect {
         Currency.conserved(m.bank)
 }
 
-# Oracle 21: Day rollover refreshes turns and pays 2% bank interest from treasury (conserved!).
+# Oracle 21: Day rollover refreshes turns and pays 0.25% bank interest from treasury (conserved!).
 expect {
     m = run_cmds(init(0), ["bank deposit 300", "warp 2", "nextday"])
     m.day == 2 and m.turns_left == turns_per_day and
-        savings_balance(m) == 306 and Currency.conserved(m.bank)
+        savings_balance(m) == 300 and Currency.conserved(m.bank)
 }
 
 # Oracle 22: Exhausting turns blocks turn actions until nextday refreshes them.
@@ -1864,7 +1880,7 @@ expect {
         snapshot(restored) == snap and
         restored.seed == 77 and restored.sector == 2 and
         restored.day == 2 and restored.cargo.ore == 6 and
-        savings_balance(restored) == 153 and
+        savings_balance(restored) == 150 and
         Currency.conserved(restored.bank)
 }
 
@@ -1915,4 +1931,17 @@ expect {
 expect {
     m = run_cmds(init(123), ["warp 2", "buy ore 3", "reset"])
     snapshot(m) == "SS1:123:" and m.sector == 1 and m.cargo.ore == 0 and pilot_credits(m) == start_credits
+}
+
+# 35. Quarter-test regressions: deposit + nextday spam cannot win; the
+# charter deadline revokes instead. Sell drift moves independently.
+expect {
+    m = run_cmds(init(0), List.concat(["bank deposit 400"], List.repeat("nextday", 20)))
+    m.phase == "lost" and net_worth(m) < contract_goal
+}
+expect {
+    q1 = sector_quotes(7, 3, 1)
+    q2 = sector_quotes(7, 4, 1)
+    q1.ore_sell < q1.ore_buy and q2.ore_sell < q2.ore_buy and
+        ((q1.ore_buy - q1.ore_sell) != (q2.ore_buy - q2.ore_sell) or q1.org_sell != q2.org_sell)
 }

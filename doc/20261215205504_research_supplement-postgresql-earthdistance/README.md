@@ -46,3 +46,10 @@ The `point <@> point -> float8` operator takes `(longitude, latitude)` -- the re
 ## 5. Security and Schema Hygiene
 
 Install `cube` and `earthdistance` in a trusted schema controlled by administrators. PostgreSQL warns of installation-time security hazards if `earthdistance`'s target schema contains objects defined by an untrusted user.
+- **Primary Source**: PostgreSQL Documentation, *Appendix F.14: earthdistance -- calculate great-circle distances* (`https://www.postgresql.org/docs/current/earthdistance.html`)
+| Aspect | `cube`-Based (`earth` domain) | `point`-Based (`point` type) |
+| --- | --- | --- |
+| Storage | 3D Cartesian `(x, y, z)` point in `cube` from Earth center | 2D `(longitude, latitude)` in degrees |
+| Units | Meters by default (configurable via `earth()`) | Hardwired statute miles (`<@>` ignores `earth()`) |
+| Discontinuities | None at poles or +/-180 deg longitude | Edge conditions at poles and +/-180 deg longitude |
+| GiST Indexing | Supported via `earth_box()` and `cube @>` operator | No native spherical bounding-box helper |

@@ -55,3 +55,12 @@ As documented in `rustc-dev-guide`, proving an HRTB obligation such as `T: for<'
 
 - **Well-Formedness Implied Bounds**: Function signatures automatically add implied outlives bounds for all parameter and return types. A signature `fn f<'a, T>(x: &'a T)` implies `T: 'a` inside the body without requiring an explicit `where T: 'a` clause.
 - **Associated Type Normalization with HRTBs**: When combining `for<'a>` bounds with associated types or `async fn` futures, remember that `for<'a> F: Fn(&'a T) -> Fut` fixes `Fut` outside the `for<'a>` binder, preventing `Fut` from capturing `'a`. Use a helper trait with a GAT or `AsyncFn` (`Fn` + lifetime-parameterized output) when the returned future must borrow `'a`.
+| Bound Form | Meaning | Key Compiler Rule |
+| --- | --- | --- |
+| `T: Trait` | `T` implements `Trait` | Enables method calls, associated constants, and associated types in generic bodies. |
+| `T: ?Sized` | Relaxes the implicit `Sized` bound | Permitted only for `Sized`; allows dynamically sized types (`[T]`, `str`, `dyn Trait`). |
+| `'a: 'b` | Lifetime `'a` outlives `'b` | A reference `&'a ()` is valid wherever `&'b ()` is valid. |
+| `T: 'a` | All lifetime parameters inside `T` outlive `'a` | `i32: 'static` and `&'static str: 'a` hold; `Vec<&'a ()>: 'static` does not. |
+| `for<'a> T: Trait<'a>` | Higher-Ranked Trait Bound (HRTB) | Universal quantification: `T` satisfies the bound for **every** lifetime `'a`. |
+| `use<...>` | Precise capturing bound | Controls which generic parameters are captured by `impl Trait` return types. |
+When a generic item needs to call a trait method with a lifetime that is created *inside* the function body -- and therefore cannot be named as an outer generic lifetime parameter by the caller -- Rust uses universal lifetime quantification via `for<'a>`:

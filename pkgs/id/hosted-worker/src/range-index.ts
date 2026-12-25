@@ -64,6 +64,45 @@ export function flightAuthorSpans(msg: readonly RangeEntry[]): { from: string | 
   return spans;
 }
 
+/** Shape summary of a store's range buckets for diagnostics and telemetry. */
+export interface RangeBucketSummary {
+  bucketCount: number;
+  totalKeys: number;
+  uniqueAuthors: number;
+  maxBucketCount: number;
+  minBucketCount: number;
+}
+
+/** Summarize bucket counts and author fan-out in one linear pass. */
+export function summarizeRangeBuckets(buckets: readonly RangeBucket[]): RangeBucketSummary {
+  if (buckets.length === 0) {
+    return {
+      bucketCount: 0,
+      totalKeys: 0,
+      uniqueAuthors: 0,
+      maxBucketCount: 0,
+      minBucketCount: 0,
+    };
+  }
+  const authors = new Set<string>();
+  let totalKeys = 0;
+  let maxBucketCount = 0;
+  let minBucketCount = Number.POSITIVE_INFINITY;
+  for (const b of buckets) {
+    authors.add(b.author);
+    totalKeys += b.count;
+    if (b.count > maxBucketCount) maxBucketCount = b.count;
+    if (b.count < minBucketCount) minBucketCount = b.count;
+  }
+  return {
+    bucketCount: buckets.length,
+    totalKeys,
+    uniqueAuthors: authors.size,
+    maxBucketCount,
+    minBucketCount,
+  };
+}
+
 /** A range of at most this many keys is loaded and answered whole. */
 export const LOAD_LIMIT = 4096;
 
@@ -299,6 +338,7 @@ export class IndexedRangeParty {
     }
     return out;
   }
+
 }
 
 /** A store whose reads are asynchronous (the D1 store, #29782 slice 3). */

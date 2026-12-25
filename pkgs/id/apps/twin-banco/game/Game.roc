@@ -131,12 +131,13 @@ select_at = |m, choice, pick|
 update : Model, U64, Str -> Model
 update = |m, _pid, ev|
     if ev == "reset" { init(m.seed) }
+    else if ev == "next" and outcome(m) != "in_progress" { init(m.seed + 1) }
     else if outcome(m) != "in_progress" { m }
-    else if ev == "a" { select_at(m, 0, m.pick) }
-    else if ev == "d" { select_at(m, 1, m.pick) }
-    else if ev == "w" { select_at(m, 2, m.pick) }
-    else if ev == "s" { select_at(m, m.choice, 1 - m.pick) }
-    else if ev == "x" { deal(m) }
+    else if ev == "a" or ev == "player" or ev == "left" { select_at(m, 0, m.pick) }
+    else if ev == "d" or ev == "bank" or ev == "right" { select_at(m, 1, m.pick) }
+    else if ev == "w" or ev == "tie" or ev == "up" { select_at(m, 2, m.pick) }
+    else if ev == "s" or ev == "stake" or ev == "down" { select_at(m, m.choice, 1 - m.pick) }
+    else if ev == "x" or ev == "deal" or ev == "enter" or ev == " " { deal(m) }
     else { m }
 
 show : List(U64) -> Str
@@ -148,8 +149,10 @@ view = |m| {
     table = "Player ${show(m.player)}\nBank ${show(m.bank)}\nTrail ${m.trail}"
     stake = m.pick + 1
     result = outcome(m)
-    info = if result == "in_progress" { "Bet ${name(m.choice)} x${stake.to_str()}  Bank 6 pushes" } else { "${result}  reset to replay" }
-    "${head}\n${table}\n${m.status}\n${info}\nA Player  D Bank  W Tie\nS stake  X deal  Goal >6"
+    info = if result == "in_progress" { "Bet ${name(m.choice)} x${stake.to_str()}  Bank 6 pushes" } else { "${result}! [Next] new shoe  [Reset] replay" }
+    need = if m.chips > 6 { "ahead by ${(m.chips - 6).to_str()}" } else { "need ${(7 - m.chips).to_str()} more to win" }
+    last = if result == "in_progress" and m.rounds == 5 { "  LAST DEAL!" } else { "" }
+    "${head}\n${table}\n${m.status}\n${info}  Goal >6: ${need}${last}\n[Player][Bank][Tie] pick  [Stake] 1/2  [Deal] deal\nA/D/W pick  S stake  X/enter deal"
 }
 
 layout : Model, U64, U64 -> Str
@@ -244,3 +247,7 @@ expect {
 expect update(init(1), 1, "tick") == init(1) and update(init(0), 1, "?") == init(0)
 
 expect finish.trail == "BPBPBP"
+expect update(finish, 1, "next") == init(1) and update(init(0), 1, "next") == init(0)
+expect update(init(0), 1, "bank") == update(init(0), 1, "d")
+expect update(init(0), 1, "deal") == update(init(0), 1, "x")
+expect Str.contains(view(init(0)), "[Deal]") and Str.contains(view(finish), "[Next]")

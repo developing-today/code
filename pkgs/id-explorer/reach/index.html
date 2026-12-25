@@ -8,10 +8,17 @@
     />
     <meta name="theme-color" content="#14132b" />
     <title>Wake Rush · Aurora Reach</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f2738'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffd58a' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23fff4d8'%3EW%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./reach.css" />
     <script type="module" src="./app.mjs"></script>
   </head>
   <body class="surfing">
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <div id="main-content" tabindex="-1">
     <section id="surf" aria-label="Wake Rush">
       <div class="wakeHead">
         <div class="wakeBrand">
@@ -40,15 +47,15 @@
           </div>
         </div>
         <div class="wakeTools">
-          <button id="surfSound" aria-label="Sound" aria-pressed="true">
+          <button type="button" id="surfSound" aria-label="Sound" aria-pressed="true">
             <svg viewBox="0 0 24 24">
               <path d="M4 9h4l5-5v16l-5-5H4Z" fill="currentColor" />
               <path class="on" d="M16 8q4 4 0 8m3-11q6 7 0 14" />
               <path class="off" d="M16 9l6 6m0-6-6 6" />
             </svg>
           </button>
-          <button id="surfHelp" aria-label="How to play">?</button>
-          <button id="surfPause" aria-label="Pause" disabled>
+          <button type="button" id="surfHelp" aria-label="How to play">?</button>
+          <button type="button" id="surfPause" aria-label="Pause" disabled>
             <svg viewBox="0 0 24 24">
               <path d="M8 5v14M16 5v14" stroke-width="4" />
             </svg>
@@ -82,15 +89,15 @@
           </div>
         </div>
         <div class="wakeConsole">
-          <button id="surfResults" class="wakeGold" hidden>Show results</button>
+          <button type="button" id="surfResults" class="wakeGold" hidden>Show results</button>
           <div id="surfMessage" role="status">Fitting the engines…</div>
           <div id="surfChoice" hidden>
             <div class="wakeLevel" role="group" aria-label="Difficulty">
-              <button data-surf-level="0">Calm</button
-              ><button data-surf-level="1">Arcade</button
-              ><button data-surf-level="2">Storm</button>
+              <button type="button" data-surf-level="0">Calm</button
+              ><button type="button" data-surf-level="1">Arcade</button
+              ><button type="button" data-surf-level="2">Storm</button>
             </div>
-            <button id="surfStart" class="wakeGold">▶ &nbsp; Start run</button>
+            <button type="button" id="surfStart" class="wakeGold">▶ &nbsp; Start run</button>
           </div>
           <div id="surfLive" hidden>
             <div class="wakeMeter">
@@ -110,7 +117,7 @@
               </svg>
               <div id="nub"></div>
             </div>
-            <button id="surfDash" aria-label="Dash">
+            <button type="button" id="surfDash" aria-label="Dash">
               <span
                 ><svg viewBox="0 0 48 32">
                   <path
@@ -126,8 +133,8 @@
           </div>
           <div class="wakeFoot">
             <span>Best <b id="surfBest">—</b></span
-            ><button id="surfBoards" hidden>Scores</button
-            ><button id="surfRecords">Records &amp; paint</button>
+            ><button type="button" id="surfBoards" hidden>Scores</button
+            ><button type="button" id="surfRecords">Records &amp; paint</button>
           </div>
         </div>
       </div>
@@ -238,15 +245,15 @@
             ><b id="aboard">0 / 3</b>
           </div>
           <div id="crewList">
-            <button data-find="fox">
+            <button type="button" data-find="fox">
               <canvas height="68" width="68" aria-hidden="true"></canvas
               ><span><b>Pip</b><small>+2 jumps</small></span>
             </button>
-            <button data-find="rabbit">
+            <button type="button" data-find="rabbit">
               <canvas height="68" width="68" aria-hidden="true"></canvas
               ><span><b>Rue</b><small>+4 fuel</small></span>
             </button>
-            <button data-find="bear">
+            <button type="button" data-find="bear">
               <canvas height="68" width="68" aria-hidden="true"></canvas
               ><span><b>Bo</b><small>+1 hull</small></span>
             </button>
@@ -261,7 +268,7 @@
           </div>
           <div class="r-buttons">
             <div class="r-pad" aria-label="Steer">
-              <button data-sail="w" aria-label="North">
+              <button type="button" data-sail="w" aria-label="North">
                 <svg viewBox="0 0 28 28" aria-hidden="true">
                   <path
                     transform="rotate(0,14,14)"
@@ -270,7 +277,7 @@
                   />
                 </svg>
               </button>
-              <button data-sail="d" aria-label="East">
+              <button type="button" data-sail="d" aria-label="East">
                 <svg viewBox="0 0 28 28" aria-hidden="true">
                   <path
                     transform="rotate(90,14,14)"
@@ -279,7 +286,7 @@
                   />
                 </svg>
               </button>
-              <button data-sail="s" aria-label="South">
+              <button type="button" data-sail="s" aria-label="South">
                 <svg viewBox="0 0 28 28" aria-hidden="true">
                   <path
                     transform="rotate(180,14,14)"
@@ -288,7 +295,7 @@
                   />
                 </svg>
               </button>
-              <button data-sail="a" aria-label="West">
+              <button type="button" data-sail="a" aria-label="West">
                 <svg viewBox="0 0 28 28" aria-hidden="true">
                   <path
                     transform="rotate(270,14,14)"
@@ -297,10 +304,10 @@
                   />
                 </svg>
               </button>
-              <button id="rWait" title="Wait one turn (.)">Wait</button>
+              <button type="button" id="rWait" title="Wait one turn (.)">Wait</button>
             </div>
             <div class="r-actions">
-              <button
+              <button type="button"
                 id="rJump"
                 aria-pressed="false"
                 title="Select a direction to jump two spaces"
@@ -314,10 +321,10 @@
                   /></svg
                 ><span>Jump</span>
               </button>
-              <button id="rDock" title="Plot a course to the lighthouse">
+              <button type="button" id="rDock" title="Plot a course to the lighthouse">
                 <span>⚓</span> <span>Home<span id="homeCost"></span></span>
               </button>
-              <button id="rescueUndo" title="Rewind one turn (Z)">
+              <button type="button" id="rescueUndo" title="Rewind one turn (Z)">
                 <svg
                   aria-hidden="true"
                   focusable="false"
@@ -341,7 +348,7 @@
             <span
               ><span id="rRecord">Best </span
               ><strong id="rBest">—</strong></span
-            ><button id="logbook">Logbook &amp; races</button>
+            ><button type="button" id="logbook">Logbook &amp; races</button>
           </div>
         </div>
       </div>
@@ -498,32 +505,32 @@
             </p>
             <h3>Hull color</h3>
             <div class="swatches" role="group" aria-label="Hull color">
-              <button
+              <button type="button"
                 data-hull="0"
                 aria-label="Coral"
                 aria-pressed="true"
               ></button>
-              <button
+              <button type="button"
                 data-hull="1"
                 aria-label="Mint"
                 aria-pressed="false"
               ></button>
-              <button
+              <button type="button"
                 data-hull="2"
                 aria-label="Gold"
                 aria-pressed="false"
               ></button>
-              <button
+              <button type="button"
                 data-hull="3"
                 aria-label="Violet"
                 aria-pressed="false"
               ></button>
-              <button
+              <button type="button"
                 data-hull="4"
                 aria-label="Blue"
                 aria-pressed="false"
               ></button>
-              <button
+              <button type="button"
                 data-hull="5"
                 aria-label="Rose"
                 aria-pressed="false"
@@ -592,22 +599,22 @@
             ></canvas>
           </div>
           <div class="pad" role="group" aria-label="Hold to sail">
-            <button data-key="w" aria-label="North" aria-keyshortcuts="W">
+            <button type="button" data-key="w" aria-label="North" aria-keyshortcuts="W">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="m12 4 10 15-10-4-10 4z" />
               </svg>
             </button>
-            <button data-key="a" aria-label="West" aria-keyshortcuts="A">
+            <button type="button" data-key="a" aria-label="West" aria-keyshortcuts="A">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="m4 12 15-10-4 10 4 10z" />
               </svg>
             </button>
-            <button data-key="s" aria-label="South" aria-keyshortcuts="S">
+            <button type="button" data-key="s" aria-label="South" aria-keyshortcuts="S">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M12 20 2 5l10 4 10-4z" />
               </svg>
             </button>
-            <button data-key="d" aria-label="East" aria-keyshortcuts="D">
+            <button type="button" data-key="d" aria-label="East" aria-keyshortcuts="D">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M20 12 5 22l4-10L5 2z" />
               </svg>
@@ -641,6 +648,7 @@
           </p>
         </div>
       </main>
+    </div>
     </div>
   </body>
 </html>

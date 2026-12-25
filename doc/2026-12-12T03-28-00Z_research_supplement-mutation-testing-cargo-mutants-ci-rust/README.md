@@ -50,3 +50,9 @@ effective Rust teams scope `cargo-mutants` to keep feedback fast and actionable:
 3. **Exclude Pure Boilerplate Explicitly**: Use `#[mutants::skip]` sparingly and only
    with a brief comment explaining why a function (e.g., diagnostic formatting or
    non-deterministic telemetry) is intentionally exempt.
+| Dimension | Line / Branch Coverage | Mutation Testing (`cargo-mutants`) |
+| --- | --- | --- |
+| **What It Measures** | Whether a statement/branch executed during test runs | Whether tests actually fail when function behavior or return values are altered |
+| **Blind Spot Example** | A function writing a file and returning `Result<()>` gets 100% line coverage even if no test inspects the written file | Mutating the body to return `Ok(())` immediately exposes an **uncaught mutant** |
+| **Toolchain Setup** | Requires instrumentation flags (`-C instrument-coverage` / `llvm-cov`) | Runs standard `cargo` directly with no special compiler or toolchain setup |
+| **Runtime Cost** | Single test-suite run (very fast) | Re-compiles and runs tests per mutant; mitigated via parallel jobs and diff-scoping |

@@ -27,3 +27,11 @@ PostgreSQL also provides `pg_shmem_allocations_numa` to inspect per-NUMA-node di
 ## 4. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the PostgreSQL documentation URLs resolve.
+  - PostgreSQL Documentation, *pg_shmem_allocations*: <https://www.postgresql.org/docs/current/view-pg-shmem-allocations.html>
+  - PostgreSQL Documentation, *pg_shmem_allocations_numa*: <https://www.postgresql.org/docs/current/view-pg-shmem-allocations-numa.html>
+| Column | Type | Semantics |
+| --- | --- | --- |
+| `name` | `text` | Allocation name; `NULL` for unused free space, `<anonymous>` for direct `ShmemAlloc()` allocations. |
+| `off` | `int8` | Starting byte offset in the main shared memory segment (`NULL` for `<anonymous>` allocations). |
+| `size` | `int8` | Requested allocation size in bytes. |
+| `allocated_size` | `int8` | Actual size in bytes including alignment padding (equals `size` for `<anonymous>` and free space). |
