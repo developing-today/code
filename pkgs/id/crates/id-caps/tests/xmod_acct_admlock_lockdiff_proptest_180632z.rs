@@ -138,11 +138,12 @@ proptest! {
             roles.insert(role_b.clone());
         }
         let facts = AdmissionFacts {
-            account: key_bytes,
+            agent: key_bytes,
+            keys: BTreeSet::new(),
             roles,
             tags: BTreeSet::new(),
-            scopes: id_caps::world_scopes::WorldScopes::EMPTY,
-            delegator_account: None,
+            members: BTreeSet::new(),
+            scopes: Some(id_caps::world_scopes::WorldScopes::EMPTY),
         };
 
         let expr_a = LockExpr::Role(role_a);
@@ -178,22 +179,41 @@ proptest! {
         role_a in arb_role_name(),
         role_b in arb_role_name(),
     ) {
-        prop_assert_eq!(lock_or_pass(None), LockExpr::Const(true));
+        // lock_or_pass renders a missing lock as the pass constant.
+        let empty = BTreeMap::new();
+        prop_assert_eq!(lock_or_pass(&empty, verb), LockExpr::Const(true));
 
         let base = LockExpr::Role(role_a.clone());
-        let tighter = LockExpr::AllOf(vec![LockExpr::Role(role_a), LockExpr::Role(role_b)]);
+        let tighter = LockExpr::AllOf(vec![LockExpr::Role(role_a.clone()), LockExpr::Role(role_b.clone())]);
 
         let mut map_base = BTreeMap::new();
-        map_base.insert(verb, base.clone());
+        map_base.insert(verb, base);
         prop_assert!(diff_locks(&map_base, &map_base).is_empty());
 
-        let effect = assess_effect(Some(&base), Some(&tighter));
-        prop_assert!(matches!(
-            effect,
-            LockEffect::Unchanged | LockEffect::Tightened
-        ), "expected LockEffect::Unchanged");
+        let mut map_tighter = BTreeMap::new();
+        map_tighter.insert(verb, tighter);
 
-        let self_effect = assess_effect(Some(&base), Some(&base));
-        prop_assert_eq!(self_effect, LockEffect::Unchanged);
+        // Probes discriminating the two locks: role_a only (admitted by
+        // base, refused by the conjunction), both roles, and neither.
+        let probe = |roles: &[&String]| AdmissionFacts {
+            agent: [0u8; 32],
+            keys: BTreeSet::new(),
+            roles: roles.iter().map(|r| (*r).clone()).collect(),
+            tags: BTreeSet::new(),
+            members: BTreeSet::new(),
+            scopes: None,
+        };
+        let probes = [
+            probe(&[&role_a]),
+            probe(&[&role_a, &role_b]),
+            probe(&[]),
+        ];
+
+        // Adding an AllOf conjunct never widens admission.
+        let effect = assess_effect(&map_base, &map_tighter, verb, &probes);
+        prop_assert!(!effect.is_widening());
+
+        let self_effect = assess_effect(&map_base, &map_base, verb, &probes);
+        prop_assert_eq!(self_effect, LockEffect::Neutral);
     }
 }

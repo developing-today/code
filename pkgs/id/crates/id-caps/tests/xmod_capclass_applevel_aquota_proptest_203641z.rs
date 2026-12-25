@@ -48,10 +48,19 @@ fn arb_cap_source() -> impl Strategy<Value = CapSource> {
 fn arb_input_class() -> impl Strategy<Value = InputClass> {
     prop_oneof![
         Just(InputClass::Declared),
-        Just(InputClass::WorldState),
-        Just(InputClass::ClientDevice),
-        Just(InputClass::External),
+        Just(InputClass::Journal),
+        Just(InputClass::GraphSnapshot),
+        Just(InputClass::ExternalCaptures),
         Just(InputClass::PhaseRecords),
+    ]
+}
+
+fn arb_class_id() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just(CLASS_NONE.to_owned()),
+        Just(CLASS_UNKNOWN.to_owned()),
+        (0..CAP_CLASSES.len()).prop_map(|i| CAP_CLASSES[i].id.to_owned()),
+        "[a-z][a-z0-9.]{2,12}".prop_map(|s| s),
     ]
 }
 
@@ -60,36 +69,41 @@ fn arb_app_level() -> impl Strategy<Value = AppLevel> {
         prop::collection::btree_set(arb_input_class(), 0..=5),
         any::<bool>(),
     )
-        .prop_map(|(classes, outward)| AppLevel { classes, outward })
+        .prop_map(|(classes, outward)| AppLevel {
+            classes,
+            outward,
+            // The semilattice and declared-cover properties range over
+            // certified levels; uncertified levels have no rank and are
+            // never covered, and are exercised separately.
+            certified: true,
+        })
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
     #[test]
-    fn cap_class_table_and_resolution_invariants(id in 0u8..=u8::MAX) {
+    fn cap_class_table_and_resolution_invariants(id in arb_class_id()) {
         prop_assert_eq!(CAP_CLASS_TABLE_VERSION, 3);
+        let id = id.as_str();
         let resolved = resolve_cap_class(id);
         let known = is_known_cap_class(id);
         if known {
             prop_assert!(cap_class(id).is_some());
             prop_assert_eq!(resolved.id, id);
-            prop_assert!(!resolved.is_unknown());
-            prop_assert!(!resolved.is_reserved());
+            prop_assert_eq!(resolved.is_unknown(), id == CLASS_UNKNOWN);
         } else {
+            // Unknown ids fail closed onto the unknown class.
             prop_assert!(cap_class(id).is_none());
-            if id == CLASS_UNKNOWN {
-                prop_assert_eq!(resolved.id, UNKNOWN_CAP_CLASS.id);
-                prop_assert!(resolved.is_unknown());
-                prop_assert!(resolved.disclosing());
-            } else {
-                prop_assert!(resolved.is_reserved() || resolved.is_unknown());
-                prop_assert!(resolved.disclosing());
-            }
+            prop_assert_eq!(resolved.id, UNKNOWN_CAP_CLASS.id);
+            prop_assert!(resolved.is_unknown());
+            prop_assert!(resolved.disclosing());
         }
         if id == CLASS_NONE {
             prop_assert!(resolved.is_none());
             prop_assert!(!resolved.disclosing());
+        } else {
+            prop_assert!(resolved.disclosing());
         }
     }
 
@@ -123,7 +137,7 @@ proptest! {
         prop_assert!(ab.rank() >= b.rank());
 
         let pure = AppLevel::pure();
-        prop_assert_eq!(pure.rank(), 0);
+        prop_assert_eq!(pure.rank(), Some(0));
         prop_assert_eq!(a.union(&pure), a);
         prop_assert!(a.covers(&pure));
     }
@@ -157,13 +171,22 @@ proptest! {
     ) {
         let _ = src;
         prop_assert_eq!(source_of(&unknown_name), CapSource::Unknown);
-        let mut names = BTreeSet::new();
-        names.insert(unknown_name);
-        let derived = derive_level(&names, true);
+        // A used set carrying the analyzer's <unknown> token (the only
+        // unknown name the sealed UsedCaps constructor admits) derives
+        // an uncertified level.
+        let used = id_caps::used_caps::UsedCaps::new(
+            BTreeSet::from(["<unknown>".to_owned()]),
+            false,
+            BTreeSet::from(["main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .expect("the <unknown> token is a legal used name");
+        let derived = derive_level(&used, &PROVIDER_REGISTRY);
         prop_assert!(!derived.certified);
-        let embedded = embed_levels(&[derived.clone()]);
+        let embedded = embed_levels(derived.clone(), Vec::new());
         prop_assert!(!embedded.all_certified());
-        let integrated = integrate_levels(&[derived]);
+        let integrated = integrate_levels(&derived, &derived);
         prop_assert!(!integrated.certified);
     }
 

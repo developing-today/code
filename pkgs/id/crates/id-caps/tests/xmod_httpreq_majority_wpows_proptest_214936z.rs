@@ -106,7 +106,7 @@ proptest! {
             (safe_resp.to_ascii_uppercase(), val.clone()),
             (bad_header, "leaked".to_owned()),
         ];
-        let filtered = filter_response_headers(raw_headers.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        let filtered = filter_response_headers(raw_headers.iter().map(|(k, v)| (k.as_str(), v.as_bytes())));
         prop_assert_eq!(filtered.len(), 1);
         prop_assert_eq!(filtered.get(safe_resp).map(String::as_str), Some(val.as_str()));
 
@@ -132,10 +132,10 @@ proptest! {
         cadence in 1u64..=86_400u64,
         t0 in 1_000u64..=50_000u64,
     ) {
-        let mut reg = RoleRegistry::new();
+        let mut reg = RoleRegistry::new("world-maj");
         let visitor_role = starter_visitor_role();
         prop_assert_eq!(visitor_role.name, VISITOR_ROLE);
-        let _ = reg.create("owner-1", visitor_role, t0);
+        let _ = reg.upsert(visitor_role, "owner-1", t0);
 
         let mut store = ProfileStore::new("world-maj", "owner-1");
         prop_assert_eq!(store.version(), 0);
@@ -204,8 +204,8 @@ proptest! {
         }
 
         // Implied + effective powers are always subsets of all_recognized.
-        let implied = WorldPowers::implied_by(WorldScopes::ADMIN);
-        let eff = WorldPowers::effective(WorldScopes::ADMIN, a);
+        let implied = WorldPowers::implied_by(WorldScopes::all_recognized());
+        let eff = WorldPowers::effective(WorldScopes::all_recognized(), a);
         prop_assert!(eff.contains(implied));
         prop_assert!(eff.contains(a));
         prop_assert!(all.contains(eff));
