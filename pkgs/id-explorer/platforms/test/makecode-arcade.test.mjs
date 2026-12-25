@@ -283,4 +283,108 @@ test("Arcade restore validates inner varsJson/entitiesJson/fbBase64/errorCode/TO
   };
   assert.equal(adapter.restore(toctouEnv).ok, false);
   assert.equal(adapter.getDiagnostics().lastErrorCode, "invalid_payload");
+
+  // Oversized sprite / kind and non-string kind rejected in restore().
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.entitiesJson = JSON.stringify([{ id: "e0", sprite: "s".repeat(65), x: 0, y: 0, vx: 0, vy: 0, say: "" }]);
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.entitiesJson = JSON.stringify([{ id: "e0", sprite: "p", kind: "k".repeat(65), x: 0, y: 0, vx: 0, vy: 0, say: "" }]);
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.entitiesJson = JSON.stringify([{ id: "e0", sprite: "p", kind: 42, x: 0, y: 0, vx: 0, vy: 0, say: "" }]);
+  })).ok, false);
+});
+
+test("Arcade scene.text spam halts fast (<25ms), drawLine/bg charge proportional fuel, and sprite_dash stays under budget (oracle: proportional GPU fuel)", () => {
+  // Loop 1000 times drawing 32-char text inside a single frame (cost = 80 per call -> halts at ~625 calls, well before 1000).
+  const textDos = encJson({
+    schema: "id.arcade-bundle/v1",
+    title: "Text DoS",
+    sprites: {},
+    onStart: [],
+    onUpdate: [
+      {
+        op: "repeat",
+        count: 1000,
+        body: [{ op: "scene.text", text: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", x: 0, y: 0, color: 1 }],
+      },
+    ],
+  });
+  const aText = createMakeCodeArcadeAdapter();
+  assert.equal(aText.load(textDos).ok, true);
+  const t0 = performance.now();
+  const rText = aText.runFrame();
+  const elapsedMs = performance.now() - t0;
+  assert.equal(rText.ok, false);
+  assert.equal(rText.code, "fuel_exhausted");
+  assert.equal(elapsedMs < 25, true, `scene.text DoS took ${elapsedMs.toFixed(2)}ms (expected <25ms)`);
+
+  // scene.drawLine and scene.bg charge proportional fuel.
+  const drawBundle = encJson({
+    schema: "id.arcade-bundle/v1",
+    title: "Draw Fuel",
+    sprites: {},
+    onStart: [],
+    onUpdate: [
+      { op: "scene.bg", color: 1 },
+      { op: "scene.drawLine", x0: 0, y0: 0, x1: 159, y1: 119, color: 2 },
+    ],
+  });
+  const aDraw = createMakeCodeArcadeAdapter();
+  assert.equal(aDraw.load(drawBundle).ok, true);
+  const rDraw = aDraw.runFrame();
+  assert.equal(rDraw.ok, true);
+  // bg = 160*120/16 = 1200, line = ceil(160/4) = 40, plus op/expr fuel > 1240.
+  assert.equal(rDraw.fuelUsed >= 1240, true, `expected >=1240 fuel, got ${rDraw.fuelUsed}`);
+
+  // sprite_dash.mkcd stays comfortably under fuel budget.
+  const aDash = createMakeCodeArcadeAdapter();
+  assert.equal(aDash.load(spriteDash).ok, true);
+  const rDash = aDash.runFrame();
+  assert.equal(rDash.ok, true);
+  assert.equal(rDash.fuelUsed < 50_000, true, `sprite_dash used ${rDash.fuelUsed} fuel`);
+});
+
+test("Arcade offline filter rejects zero-width URLs, protocol-relative URLs, comment-bypass calls, and bracket member access (oracle: offline security)", () => {
+  const urlCases = [
+    "ht\u200btps://evil.example/x.js",
+    "\ufeffhttps://evil.example/x.js",
+    "ht\u00adtps://evil.example/x.js",
+    "//evil.example/x.js",
+    "src='//evil.example/x.js'",
+    "//\u200bevil.example/x.js",
+  ];
+  for (const s of urlCases) {
+    assert.equal(
+      parseArcadeBundle(encJson({ schema: "id.arcade-bundle/v1", title: s, sprites: {}, onStart: [], onUpdate: [] })).code,
+      "forbidden_url",
+      `expected forbidden_url for ${JSON.stringify(s)}`
+    );
+  }
+
+  const tokCases = [
+    "FETCH/*x*/('x')",
+    "FUNCTION/*x*/(){}",
+    "IMPORT/*x*/('fs')",
+    "REQUIRE/*x*/('fs')",
+    "window['location']",
+    "process['env']",
+  ];
+  for (const s of tokCases) {
+    assert.equal(
+      parseArcadeBundle(encJson({ schema: "id.arcade-bundle/v1", title: s, sprites: {}, onStart: [], onUpdate: [] })).code,
+      "forbidden_token",
+      `expected forbidden_token for ${JSON.stringify(s)}`
+    );
+  }
+
+  // Benign titles stay allowed.
+  for (const s of ["hello world", "a / b", "Open the window"]) {
+    assert.equal(
+      parseArcadeBundle(encJson({ schema: "id.arcade-bundle/v1", title: s, sprites: {}, onStart: [], onUpdate: [] })).ok,
+      true,
+      `expected ok for benign title ${JSON.stringify(s)}`
+    );
+  }
 });

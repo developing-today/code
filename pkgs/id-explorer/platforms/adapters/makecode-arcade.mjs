@@ -179,17 +179,26 @@ const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const IDENT_FIELDS = new Set(["op", "name", "id", "var", "sprite", "kind", "prop"]);
 const FORBIDDEN_TOP_KEYS = new Set(["extensions", "packages", "cloud", "dependencies", "pxt", "github", "url", "cdn"]);
 const FORBIDDEN_URL_RE = /(?:https?:|wss?:|ftp:|file:|vbscript:|blob:|javascript:|data:)/i;
+const FORBIDDEN_PROTO_REL_URL_RE = /(?:^|[\s"'(=])\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[/:?#\s"')>,;]|$)/i;
 const FORBIDDEN_TOKEN_RE = /\b(?:eval|Function|fetch|XMLHttpRequest|WebSocket|globalThis|localStorage|require|import|cookie)\b/;
-const FORBIDDEN_CALL_RE = new RegExp("\\b(?:eval|function|fetch|xmlhttprequest|websocket|globalthis|localstorage|require|import)\\s*\\(|\\b(?:window|document|process|globalthis|localstorage)\\s*\\.|\\b(?:eval|xmlhttprequest|websocket|globalthis|localstorage)\\b", "i");
+const FORBIDDEN_CALL_RE = /\b(?:eval|function|fetch|xmlhttprequest|websocket|globalthis|localstorage|require|import)\s*\(|\b(?:window|document|process|globalthis|localstorage)\s*[.\[]|\b(?:eval|xmlhttprequest|websocket|globalthis|localstorage)\b/i;
 const FORBIDDEN_IDENT_RE = /\b(?:window|document|process|eval|function|fetch|xmlhttprequest|websocket|globalthis|localstorage|require|import|cookie)\b/i;
 const HEX_ROW_RE = /^[0-9a-fA-F.]+$/;
 
 function hasForbiddenUrl(str) {
-  return FORBIDDEN_URL_RE.test(str.replace(/[\x00-\x1f\x7f\s]+/g, ""));
+  const noCtrl = str.replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "");
+  const compact = noCtrl.replace(/\s+/g, "");
+  return FORBIDDEN_URL_RE.test(compact) || FORBIDDEN_PROTO_REL_URL_RE.test(noCtrl);
 }
 
 function hasForbiddenToken(str) {
-  return FORBIDDEN_TOKEN_RE.test(str) || FORBIDDEN_CALL_RE.test(str);
+  const stripped = str.replace(/\p{Cf}+/gu, "").replace(/\/\*[\s\S]*?\*\//g, " ");
+  return (
+    FORBIDDEN_TOKEN_RE.test(str) ||
+    FORBIDDEN_CALL_RE.test(str) ||
+    FORBIDDEN_TOKEN_RE.test(stripped) ||
+    FORBIDDEN_CALL_RE.test(stripped)
+  );
 }
 
 function hasDangerousKeysRecursive(val, depth = 0) {
@@ -563,7 +572,7 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
     }
   }
 
-  function drawLine(x0, y0, x1, y1, col) {
+  function drawLine(x0, y0, x1, y1, col, budget = null) {
     let cx = x0 | 0;
     let cy = y0 | 0;
     const tx = x1 | 0;
@@ -574,6 +583,12 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
     const sy = cy < ty ? 1 : -1;
     let err = dx + dy;
     let guard = ARCADE_WIDTH + ARCADE_HEIGHT + 4;
+    if (budget) {
+      const steps = Math.min(guard, Math.max(dx, -dy) + 1);
+      const cost = Math.max(1, Math.ceil(steps / 4));
+      if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
+      budget.used += cost;
+    }
     while (guard-- > 0) {
       setPixel(cx, cy, col);
       if (cx === tx && cy === ty) break;
@@ -583,8 +598,13 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
     }
   }
 
-  function drawText(text, x, y, col) {
+  function drawText(text, x, y, col, budget = null) {
     const up = String(text).toUpperCase().slice(0, 32);
+    if (budget && up.length > 0) {
+      const cost = Math.max(1, Math.ceil((up.length * 20) / 8));
+      if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
+      budget.used += cost;
+    }
     let cx = x | 0;
     const cy = y | 0;
     for (let i = 0; i < up.length; i++) {
@@ -755,7 +775,11 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
           break;
         }
         case "scene.bg": {
-          state.bgColor = Number(evalExpr(cmd.color, budget)) & 0x0f;
+          const color = Number(evalExpr(cmd.color, budget)) & 0x0f;
+          const cost = Math.ceil((ARCADE_WIDTH * ARCADE_HEIGHT) / 16);
+          if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
+          budget.used += cost;
+          state.bgColor = color;
           state.fb.fill(state.bgColor);
           state.frameDirty = true;
           break;
@@ -796,7 +820,8 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
             evalExpr(cmd.y0, budget),
             evalExpr(cmd.x1, budget),
             evalExpr(cmd.y1, budget),
-            evalExpr(cmd.color, budget)
+            evalExpr(cmd.color, budget),
+            budget
           );
           break;
         }
@@ -805,7 +830,8 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
             evalExpr(cmd.text, budget),
             evalExpr(cmd.x, budget),
             evalExpr(cmd.y, budget),
-            evalExpr(cmd.color ?? 1, budget)
+            evalExpr(cmd.color ?? 1, budget),
+            budget
           );
           break;
         }
@@ -1106,6 +1132,8 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
             typeof e.id !== "string" ||
             DANGEROUS_KEYS.has(e.id) ||
             typeof e.sprite !== "string" ||
+            e.sprite.length > 64 ||
+            (e.kind !== undefined && (typeof e.kind !== "string" || e.kind.length > 64)) ||
             !Number.isFinite(e.x) ||
             !Number.isFinite(e.y) ||
             !Number.isFinite(e.vx) ||
@@ -1117,7 +1145,7 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
           nextEntities.set(e.id, {
             id: e.id,
             sprite: e.sprite,
-            kind: typeof e.kind === "string" ? e.kind : "player",
+            kind: e.kind ?? "player",
             x: e.x,
             y: e.y,
             vx: e.vx,

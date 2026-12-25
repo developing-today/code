@@ -389,7 +389,7 @@ function base64ToBytes(b64, maxLen = MAX_BOARD_B64_LEN) {
 }
 
 function sanitizeControlChars(str, maxLen = 56) {
-  return String(str).replace(/[\x00-\x1f\x7f]/g, "").slice(0, maxLen);
+  return String(str).replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, maxLen);
 }
 
 function clampStatValue(n) {
@@ -1598,7 +1598,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         typeof p.halted !== "boolean" ||
         typeof p.paused !== "boolean" ||
         !(p.errorCode === null || p.errorCode === undefined || (typeof p.errorCode === "string" && p.errorCode.length <= MAX_ERROR_CODE_LEN)) ||
-        (p.dialog !== undefined && !Array.isArray(p.dialog))
+        (p.dialog !== undefined && (!Array.isArray(p.dialog) || !p.dialog.every((line) => typeof line === "string")))
       ) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "ZZT save payload invalid" };

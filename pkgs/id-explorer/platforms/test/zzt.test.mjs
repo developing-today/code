@@ -388,13 +388,24 @@ test("ZZT restore validates inner boardsJson, b64 length, errorCode, dialog cont
     b[0].elemsB64 = "A".repeat(5000);
     e.payload.boardsJson = JSON.stringify(b);
   })).ok, false);
-  // Control/ANSI chars in restored dialog are sanitized.
+  // Control/ANSI (including C1 8-bit CSI \x9b) chars in restored dialog are sanitized.
   assert.equal(adapter.restore(cloneEnv((e) => {
-    e.payload.dialog = ["\x1b[31mHello\x00\nWorld"];
+    e.payload.dialog = ["\x1b[31mHello\x00\nWorld", "\x9b31mAlert\x7f\x9f!"];
   })).ok, true);
   const d0 = adapter.getTextScreen().dialog[0];
-  assert.equal(/[\x00-\x1f\x7f]/.test(d0), false);
+  const d1 = adapter.getTextScreen().dialog[1];
+  assert.equal(/[\x00-\x1f\x7f-\x9f]/.test(d0), false);
   assert.equal(d0, "[31mHelloWorld");
+  assert.equal(/[\x00-\x1f\x7f-\x9f]/.test(d1), false);
+  assert.equal(d1, "31mAlert!");
+
+  // Non-string entries in restored dialog are rejected rather than coerced.
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.dialog = ["ok", 42];
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.dialog = [null];
+  })).ok, false);
 
   // TOCTOU getter on envelope.payload must not bypass validation.
   let reads = 0;

@@ -36,7 +36,8 @@ export const V32_MEMCARD_WORDS = 16_384; // 64 KiB
 export const V32_MEMCARD_BYTES = V32_MEMCARD_WORDS * 4;
 export const V32_ROM_BASE_ADDR = 0x2000_0000;
 export const V32_DEFAULT_FUEL_PER_FRAME = 200_000;
-const V32_FUEL_CLEAR = Math.max(1000, Math.ceil((V32_WIDTH * V32_HEIGHT) / 64)); // 3600
+const V32_FUEL_CLEAR = Math.max(1000, Math.ceil((V32_WIDTH * V32_HEIGHT) / 8)); // 28800
+const V32_FUEL_PIXEL = 1;
 const MAX_ERROR_CODE_LEN = 64;
 const MAX_AUDIO_EVENTS = 256;
 const BUDGET_MS = 1000 / 60;
@@ -509,6 +510,12 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       state.fb.fill(color);
       state.frameDirty = true;
     } else if (cmd === V32_GPU_CMD.PIXEL) {
+      if (budget) {
+        if (budget.used + V32_FUEL_PIXEL > budget.limit) {
+          return { ok: false, code: "fuel_exhausted" };
+        }
+        budget.used += V32_FUEL_PIXEL;
+      }
       setPixel(state.gpuX0 | 0, state.gpuY0 | 0, color);
     } else if (cmd === V32_GPU_CMD.FILL_RECT) {
       const x0 = Math.max(0, state.gpuX0 | 0);
@@ -517,7 +524,7 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       const y1 = Math.min(V32_HEIGHT, (state.gpuY0 | 0) + Math.max(0, state.gpuH | 0));
       const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
       if (budget && area > 0) {
-        const cost = Math.ceil(area / 64);
+        const cost = Math.ceil(area / 8);
         if (budget.used + cost > budget.limit) {
           return { ok: false, code: "fuel_exhausted" };
         }
@@ -542,8 +549,21 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       let err = dx + dy;
       let steps = 0;
       const maxSteps = V32_WIDTH + V32_HEIGHT + 4;
+      const estimatedSteps = Math.min(maxSteps, Math.max(dx, -dy) + 1);
+      if (budget) {
+        const cost = Math.max(1, estimatedSteps);
+        if (budget.used + cost > budget.limit) {
+          return { ok: false, code: "fuel_exhausted" };
+        }
+        budget.used += cost;
+      }
+      const fb = state.fb;
+      let dirty = false;
       while (steps++ < maxSteps) {
-        setPixel(x0, y0, color);
+        if (x0 >= 0 && x0 < V32_WIDTH && y0 >= 0 && y0 < V32_HEIGHT) {
+          fb[y0 * V32_WIDTH + x0] = color;
+          dirty = true;
+        }
         if (x0 === x1 && y0 === y1) break;
         const e2 = err * 2;
         if (e2 >= dy) {
@@ -555,32 +575,35 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
           y0 += sy;
         }
       }
+      if (dirty) state.frameDirty = true;
     } else if (cmd === V32_GPU_CMD.BLIT_TEX) {
       const tex = state.textures[state.gpuTexId | 0];
       if (!tex) return { ok: false, code: "invalid_texture" };
       const bx = state.gpuX0 | 0;
       const by = state.gpuY0 | 0;
+      const texW = tex.width;
+      const texPixels = tex.pixels;
       const cx0 = Math.max(0, bx);
       const cy0 = Math.max(0, by);
-      const cx1 = Math.min(V32_WIDTH, bx + tex.width);
+      const cx1 = Math.min(V32_WIDTH, bx + texW);
       const cy1 = Math.min(V32_HEIGHT, by + tex.height);
       const area = Math.max(0, cx1 - cx0) * Math.max(0, cy1 - cy0);
       if (budget && area > 0) {
-        const cost = Math.ceil(area / 64);
+        const cost = Math.ceil(area / 8);
         if (budget.used + cost > budget.limit) {
           return { ok: false, code: "fuel_exhausted" };
         }
         budget.used += cost;
       }
+      const fb = state.fb;
       for (let py = cy0; py < cy1; py++) {
         const ty = py - by;
         const fbRow = py * V32_WIDTH;
-        const texRow = ty * tex.width;
+        const texRow = ty * texW;
         for (let px = cx0; px < cx1; px++) {
-          const tx = px - bx;
-          const c = tex.pixels[texRow + tx] >>> 0;
+          const c = texPixels[texRow + (px - bx)];
           if ((c & 0xff) === 0) continue; // transparent alpha
-          state.fb[fbRow + px] = c;
+          fb[fbRow + px] = c;
         }
       }
       state.frameDirty = true;

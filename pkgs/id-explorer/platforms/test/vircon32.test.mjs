@@ -293,3 +293,103 @@ test("Vircon32 restore validates errorCode/ip alignment/b64 cap/TOCTOU, step() r
   assert.equal(afterStep.halted, true);
   assert.equal(afterStep.code, "oob_memory_read");
 });
+
+function buildSyntheticV32WithTexture(programWords, texW, texH) {
+  const progBytes = programWords.length * 4;
+  const texBytes = 8 + texW * texH * 4;
+  const texOff = 128 + progBytes;
+  const out = new Uint8Array(texOff + texBytes);
+  const magic = "V32-CART";
+  for (let i = 0; i < magic.length; i++) out[i] = magic.charCodeAt(i);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0x08, 1, true); // version
+  dv.setUint32(0x50, 1, true); // numTextures
+  dv.setUint32(0x58, 128, true); // progOff
+  dv.setUint32(0x5c, progBytes, true);
+  dv.setUint32(0x60, texOff, true);
+  dv.setUint32(0x64, texBytes, true);
+  for (let i = 0; i < programWords.length; i++) {
+    dv.setUint32(128 + i * 4, programWords[i] >>> 0, true);
+  }
+  dv.setUint32(texOff, texW, true);
+  dv.setUint32(texOff + 4, texH, true);
+  for (let i = 0; i < texW * texH; i++) {
+    dv.setUint32(texOff + 8 + i * 4, 0xff00ff00, true);
+  }
+  return out;
+}
+
+test("Vircon32 GPU_CMD.LINE, FILL_RECT, and BLIT_TEX spam halt fast (<25ms) and PIXEL charges fuel (oracle: proportional GPU fuel)", async () => {
+  const { encodeV32Instruction, V32_OP, V32_PORT, V32_GPU_CMD, V32_WIDTH, V32_HEIGHT, V32_DEFAULT_FUEL_PER_FRAME } = await import("../adapters/vircon32.mjs");
+
+  // 1. LINE spam: full diagonal (0,0) -> (639,359) in tight loop.
+  const lineProg = [
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, 0, V32_PORT.GPU_X0),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, 0, V32_PORT.GPU_Y0),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_WIDTH - 1, V32_PORT.GPU_X1),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_HEIGHT - 1, V32_PORT.GPU_Y1),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_GPU_CMD.LINE, V32_PORT.GPU_CMD),
+    ...encodeV32Instruction(V32_OP.JMP, 0, 0, true, 8, 0),
+  ];
+  const aLine = createVircon32Adapter();
+  assert.equal(aLine.load(buildSyntheticV32(lineProg)).ok, true);
+  let t0 = performance.now();
+  const rLine = aLine.runFrame();
+  let elapsedMs = performance.now() - t0;
+  assert.equal(rLine.ok, false);
+  assert.equal(rLine.code, "fuel_exhausted");
+  assert.equal(elapsedMs < 25, true, `LINE DoS took ${elapsedMs.toFixed(2)}ms (expected <25ms)`);
+
+  // 2. FILL_RECT spam: full-screen 640x360 rect in tight loop.
+  const rectProg = [
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, 0, V32_PORT.GPU_X0),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, 0, V32_PORT.GPU_Y0),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_WIDTH, V32_PORT.GPU_W),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_HEIGHT, V32_PORT.GPU_H),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_GPU_CMD.FILL_RECT, V32_PORT.GPU_CMD),
+    ...encodeV32Instruction(V32_OP.JMP, 0, 0, true, 8, 0),
+  ];
+  const aRect = createVircon32Adapter();
+  assert.equal(aRect.load(buildSyntheticV32(rectProg)).ok, true);
+  t0 = performance.now();
+  const rRect = aRect.runFrame();
+  elapsedMs = performance.now() - t0;
+  assert.equal(rRect.ok, false);
+  assert.equal(rRect.code, "fuel_exhausted");
+  assert.equal(elapsedMs < 25, true, `FILL_RECT DoS took ${elapsedMs.toFixed(2)}ms (expected <25ms)`);
+
+  // 3. BLIT_TEX spam: 256x256 opaque texture in tight loop.
+  const blitProg = [
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, 0, V32_PORT.GPU_TEX_ID),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, 0, V32_PORT.GPU_X0),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, 0, V32_PORT.GPU_Y0),
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_GPU_CMD.BLIT_TEX, V32_PORT.GPU_CMD),
+    ...encodeV32Instruction(V32_OP.JMP, 0, 0, true, 6, 0),
+  ];
+  const aBlit = createVircon32Adapter();
+  assert.equal(aBlit.load(buildSyntheticV32WithTexture(blitProg, 256, 256)).ok, true);
+  t0 = performance.now();
+  const rBlit = aBlit.runFrame();
+  elapsedMs = performance.now() - t0;
+  assert.equal(rBlit.ok, false);
+  assert.equal(rBlit.code, "fuel_exhausted");
+  assert.equal(elapsedMs < 25, true, `BLIT_TEX DoS took ${elapsedMs.toFixed(2)}ms (expected <25ms)`);
+
+  // 4. PIXEL charges GPU fuel (1 instruction + 1 GPU fuel = 2 fuel per OUT GPU_CMD, PIXEL).
+  const pixProg = [
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_GPU_CMD.PIXEL, V32_PORT.GPU_CMD),
+    ...encodeV32Instruction(V32_OP.HLT),
+  ];
+  const aPix = createVircon32Adapter();
+  assert.equal(aPix.load(buildSyntheticV32(pixProg)).ok, true);
+  const rPix = aPix.runFrame();
+  assert.equal(rPix.ok, true);
+  assert.equal(rPix.fuelUsed, 3, "OUT PIXEL (2) + HLT (1) should charge 3 fuel");
+
+  // 5. beacon.v32 still runs comfortably under 200k fuel budget.
+  const aBeacon = createVircon32Adapter();
+  assert.equal(aBeacon.load(beacon).ok, true);
+  const rBeacon = aBeacon.runFrame();
+  assert.equal(rBeacon.ok, true);
+  assert.equal(rBeacon.fuelUsed < V32_DEFAULT_FUEL_PER_FRAME, true, `beacon.v32 used ${rBeacon.fuelUsed} fuel`);
+});
