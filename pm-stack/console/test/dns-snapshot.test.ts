@@ -127,6 +127,26 @@ describe("hosted /dns", () => {
     expect(html).toContain("$23.16/yr");
   });
 
+  test("oracle: accepted absent renewal prices render unknown, never invented zero or a crash", async () => {
+    // The structural DNS gate accepts an omitted price as well as null.
+    // Exercise both through stored JSON and the real D1 decoding path.
+    for (const price of [undefined, null, 0, 12.08]) {
+      const section = {
+        ...SECTION,
+        entries: [{ ...SECTION.entries[0], priceUsd: price }],
+      };
+      const row = { ...snapshotRow(FRESH), section_json: JSON.stringify(section) };
+      expect(dnsSnapshotFromRow(row)).not.toBeNull();
+      const api = await dnsPage(new Request("https://pm.security.cab/api/dns.json"), ioWith([row]));
+      expect(api?.status).toBe(200);
+      expect(((await api!.json()) as any).entries).toEqual(JSON.parse(JSON.stringify(section.entries)));
+      const html = await dnsPage(new Request("https://pm.security.cab/dns"), ioWith([row]));
+      expect(html?.status).toBe(200);
+      const expectedPrice = price == null ? "—" : `$${price.toFixed(2)}`;
+      expect(await html!.text()).toContain(`<td>${expectedPrice}</td>`);
+    }
+  });
+
   test("a missing snapshot is a visible 503, never an empty register", async () => {
     const html = await dnsPage(new Request("https://pm.security.cab/dns"), ioWith([]));
     expect(html?.status).toBe(503);

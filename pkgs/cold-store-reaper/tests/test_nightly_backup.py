@@ -8,8 +8,8 @@ Step isolation: one failing step must not starve the steps after it
 (the 2026-10-27 run lost prune-backups, sync-manifest, and status to a
 failed Turso export). The script still exits non-zero at the END so
 the cron reports the failure loudly, and guarded skips (no Turso
-token) are not failures. Stubs arrive via the COLD_STORE_BIN
-and EXPORT_TURSO_BIN seams.
+token) are not failures. Stubs arrive via the COLD_STORE_BIN,
+EXPORT_D1_GATEWAY_BIN and EXPORT_TURSO_BIN seams.
 
 Durable run log (#13115): the run's merged stdout+stderr is tee'd to
 $COLD_STORE_HOME/logs/nightly-<timestamp>.log so a failed night names
@@ -48,6 +48,16 @@ echo "turso export: all 0 database(s) filed"
 exit 0
 """
 
+STUB_EXPORT_D1_GATEWAY = r"""#!/usr/bin/env bash
+printf '%s\n' "export-d1-gateway" >> "${STUB_CAPTURE_DIR:?}/cold-store.log"
+if [[ "${STUB_FAIL_STEP:-}" == "export-d1-gateway" ]]; then
+  echo "stub export-d1-gateway: forced failure" >&2
+  exit 1
+fi
+echo "d1 gateway export: all 1 database(s) filed"
+exit 0
+"""
+
 
 class TestNightlyBackup(unittest.TestCase):
     def setUp(self):
@@ -63,6 +73,9 @@ class TestNightlyBackup(unittest.TestCase):
         turso = stubbin / "export-turso"
         turso.write_text(STUB_EXPORT_TURSO)
         turso.chmod(turso.stat().st_mode | stat.S_IEXEC)
+        d1_gateway = stubbin / "export-d1-gateway"
+        d1_gateway.write_text(STUB_EXPORT_D1_GATEWAY)
+        d1_gateway.chmod(d1_gateway.stat().st_mode | stat.S_IEXEC)
         self.env = {
             **os.environ,
             "STUB_CAPTURE_DIR": str(self.capture),
@@ -70,6 +83,7 @@ class TestNightlyBackup(unittest.TestCase):
             "R2_ACCESS_KEY_ID": "fake-r2-id",
             "R2_SECRET_ACCESS_KEY": "fake-r2-secret",
             "COLD_STORE_BIN": str(cold),
+            "EXPORT_D1_GATEWAY_BIN": str(d1_gateway),
             "EXPORT_TURSO_BIN": str(turso),
             "COLD_STORE_HOME": str(root / "cold-store-home"),
         }
@@ -115,6 +129,7 @@ class TestNightlyBackup(unittest.TestCase):
             self.calls(),
             [
                 "backup-d1",
+                "export-d1-gateway",
                 "export-turso",
                 "prune-backups --apply",
                 "sync-manifest",
@@ -131,6 +146,24 @@ class TestNightlyBackup(unittest.TestCase):
         self.assertIn("nightly-backup: all steps ok", result.stdout)
         self.assertIn("step prune-backups: ok", result.stdout)
         self.assertIn("step sync-manifest: ok", result.stdout)
+
+    def test_failing_d1_gateway_export_does_not_starve_later_steps(self):
+        env = {**self.env, "STUB_FAIL_STEP": "export-d1-gateway"}
+        result = self.run_script(env=env)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("step export-d1-gateway: FAILED (exit 1)", result.stdout)
+        self.assertIn("FAILED steps: export-d1-gateway", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            [
+                "backup-d1",
+                "export-d1-gateway",
+                "export-turso",
+                "prune-backups --apply",
+                "sync-manifest",
+                "status",
+            ],
+        )
 
     def test_long_status_output_still_ok_and_truncated(self):
         # Regression: status printing >20 lines must not trip pipefail/SIGPIPE.

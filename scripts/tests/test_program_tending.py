@@ -88,7 +88,7 @@ class ProgramTendingScaffoldTest(unittest.TestCase):
                 "response.read.return_value = b'[]'",
                 "response.headers.get.return_value = ''",
                 "sys.argv = ['program_tending.py', '--run', '--repo', 'developing-today/code']",
-                "with mock.patch('urllib.request.urlopen', return_value=response):",
+                "with mock.patch('urllib.request.OpenerDirector.open', return_value=response):",
                 f"    runpy.run_path({str(SCRIPT_DIR / 'program_tending.py')!r}, run_name='__main__')",
             ]
         )
@@ -159,34 +159,34 @@ class GhApiAuthHeaderTest(unittest.TestCase):
             def read(self):
                 return b"[]"
 
-        def fake_urlopen(req, timeout=None):
+        def fake_open(req):
             captured["req"] = req
             return FakeResp()
 
-        return captured, fake_urlopen
+        return captured, fake_open
 
     def test_authorization_sent_from_gh_token(self):
-        captured, fake_urlopen = self.capture_request()
+        captured, fake_open = self.capture_request()
         with mock.patch.dict(os.environ, {"GH_TOKEN": "test-token-6860"}, clear=True):
-            with mock.patch.object(pt.urllib.request, "urlopen", fake_urlopen):
+            with mock.patch.object(pt, "_gh_open", fake_open):
                 self.assertEqual(pt._gh_api("/repos/x/y/issues"), [])
         self.assertEqual(
             captured["req"].get_header("Authorization"), "Bearer test-token-6860"
         )
 
     def test_authorization_falls_back_to_github_token(self):
-        captured, fake_urlopen = self.capture_request()
+        captured, fake_open = self.capture_request()
         with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "fallback-6860"}, clear=True):
-            with mock.patch.object(pt.urllib.request, "urlopen", fake_urlopen):
+            with mock.patch.object(pt, "_gh_open", fake_open):
                 pt._gh_api("/repos/x/y/issues")
         self.assertEqual(
             captured["req"].get_header("Authorization"), "Bearer fallback-6860"
         )
 
     def test_no_authorization_without_token(self):
-        captured, fake_urlopen = self.capture_request()
+        captured, fake_open = self.capture_request()
         with mock.patch.dict(os.environ, {}, clear=True):
-            with mock.patch.object(pt.urllib.request, "urlopen", fake_urlopen):
+            with mock.patch.object(pt, "_gh_open", fake_open):
                 pt._gh_api("/repos/x/y/issues")
         self.assertIsNone(captured["req"].get_header("Authorization"))
 
@@ -530,7 +530,7 @@ class GhApiSingleObjectTest(unittest.TestCase):
             def read(self):
                 return b'{"number": 7, "state": "open"}'
 
-        with mock.patch.object(pt.urllib.request, "urlopen", return_value=FakeResp()):
+        with mock.patch.object(pt, "_gh_open", return_value=FakeResp()):
             self.assertEqual(
                 pt._gh_api("/repos/x/y/issues/7"),
                 [{"number": 7, "state": "open"}],
@@ -901,6 +901,55 @@ class Slice3LooseEndsTest(unittest.TestCase):
         with mock.patch.object(pt, "_gh_api", return_value=[]):
             log = pt.run(["developing-today/code"])
         self.assertEqual(log["slice"], 3)
+
+
+class GhNoRedirectTest(unittest.TestCase):
+    """#19278: credentialed GitHub helpers must never follow redirects —
+    urlopen's default handler re-sends the Authorization header to the
+    redirect target. The helpers route through _gh_open, which reuses
+    fleet_turso's NoRedirect opener and fails closed on any 3xx."""
+
+    def test_redirect_request_is_refused(self):
+        handler = pt.fleet_turso.NoRedirect()
+        req = pt.urllib.request.Request("https://api.github.com/repos/x/y")
+        self.assertIsNone(
+            handler.redirect_request(
+                req, io.BytesIO(b""), 302, "Found", {}, "https://example.invalid/"
+            )
+        )
+
+    def test_gh_open_fails_closed_on_3xx(self):
+        err = pt.urllib.error.HTTPError(
+            "https://api.github.com/x", 302, "Found", {}, io.BytesIO(b"")
+        )
+        with mock.patch.object(pt.fleet_turso, "open_request", side_effect=err):
+            with self.assertRaises(RuntimeError) as ctx:
+                pt._gh_open(pt.urllib.request.Request("https://api.github.com/x"))
+        self.assertIn("redirect", str(ctx.exception).lower())
+
+    def test_gh_open_reraises_non_3xx_http_errors(self):
+        err = pt.urllib.error.HTTPError(
+            "https://api.github.com/x", 404, "Not Found", {}, io.BytesIO(b"")
+        )
+        with mock.patch.object(pt.fleet_turso, "open_request", side_effect=err):
+            with self.assertRaises(pt.urllib.error.HTTPError):
+                pt._gh_open(pt.urllib.request.Request("https://api.github.com/x"))
+
+    def test_write_and_graphql_route_through_gh_open(self):
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return b"{}"
+
+        with mock.patch.object(pt, "_gh_open", return_value=FakeResp()) as opened:
+            self.assertEqual(pt._gh_write("/repos/x/y/issues/1/comments", {}), {})
+            self.assertEqual(pt._gh_graphql("query { viewer { login } }"), {})
+        self.assertEqual(opened.call_count, 2)
 
 
 if __name__ == "__main__":

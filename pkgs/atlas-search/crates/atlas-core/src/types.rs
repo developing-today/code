@@ -124,6 +124,14 @@ pub struct BranchPools {
     /// Empty for monolith-served pools (no shard provenance) and
     /// for candidates from unattributed shards.
     pub candidate_corpora: std::collections::HashMap<i64, String>,
+    /// The corpus watermark (#18630, design #9092 section 5.1) the
+    /// fan-out read from the attached stage registry: the monotonic
+    /// count of chunk-landing promotions, carried into the response
+    /// envelope as `versions.corpus_watermark`. `None` when no
+    /// stage registry is attached (monolith-served pools, local
+    /// runs) — absence is not an observation, and the envelope
+    /// reports null rather than an invented value.
+    pub corpus_watermark: Option<i64>,
 }
 
 /// The branch inputs, mirroring `run_search`'s per-mode state.
@@ -137,6 +145,11 @@ pub struct BranchQuery {
     pub shard_top_k: usize,
     pub global_top_k: usize,
     pub vector_backend: crate::VectorBackend,
+    /// The raw query text, when the caller has it. The mixed-model
+    /// shard fan-out (#18634) needs it to embed the query once per
+    /// embedding model present in the scanned set; single-model
+    /// paths ignore it.
+    pub query_text: Option<String>,
 }
 
 impl BranchQuery {
@@ -224,6 +237,7 @@ mod tests {
     #[test]
     fn vector_pool_limit_is_the_min_of_pool_and_topk_knobs() {
         let q = |pool, shard_top_k, global_top_k| BranchQuery {
+            query_text: None,
             match_expr: None,
             query_vector: None,
             pool,

@@ -11,7 +11,7 @@ use p2panda_core::Hash;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::{CreateRule, GroupSpec, Object, PolicySpec, ServerConfig, UserSpec};
+use super::{CreateRule, GroupSpec, Object, PolicySpec, ServerConfig, StoragePolicy, UserSpec};
 use id_directory::directory::{hex_to_array, normalize_key};
 use id_events::groups::{Key, Role};
 use id_events::pull_policy::PullPolicy;
@@ -174,6 +174,7 @@ struct Raw {
     create: Option<RawCreate>,
     policy: Option<RawPolicy>,
     budgets: Option<RawBudgets>,
+    storage: Option<RawStorage>,
     #[serde(default)]
     users: Vec<RawUser>,
     #[serde(default)]
@@ -202,9 +203,17 @@ struct RawBudgets {
     app_outbound_bytes_per_hour: Option<u64>,
     per_peer_bytes_per_hour: Option<u64>,
     per_peer_burst_bytes_per_minute: Option<u64>,
+    per_world_bytes_per_hour: Option<u64>,
+    per_world_burst_bytes_per_minute: Option<u64>,
     per_ip_bytes_per_hour: Option<u64>,
     #[serde(default)]
     counterparty: Vec<RawCounterparty>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStorage {
+    fetched_blob_cache_bytes: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -343,6 +352,11 @@ pub(super) fn parse(text: &str) -> Result<ServerConfig, ConfigError> {
         None => id_core::abuse::BudgetPolicy::default(),
         Some(raw_budgets) => budget_policy(raw_budgets, &names)?,
     };
+    let storage = raw
+        .storage
+        .map_or_else(StoragePolicy::default, |storage| StoragePolicy {
+            fetched_blob_cache_bytes: storage.fetched_blob_cache_bytes,
+        });
     let boundaries = super::boundaries::parse(&raw.boundaries, raw.residency.as_ref(), |key| {
         matches!(names.get(key), Some(Object::User(_)))
     })?;
@@ -352,13 +366,14 @@ pub(super) fn parse(text: &str) -> Result<ServerConfig, ConfigError> {
         create,
         policy,
         budgets,
+        storage,
         boundaries,
         names,
         aliases,
     })
 }
 
-/// The #2247 budgets from their `[budgets]` table. Every field the
+/// The #2247/#2262 budgets from their `[budgets]` table. Every field the
 /// table leaves unset keeps its code default, so a table that sets
 /// one knob changes only that knob. Counterparty `peer` names a
 /// declared user key or a raw 64-hex public key; each peer may have
@@ -404,6 +419,15 @@ fn budget_policy(
     }
     if let Some(v) = checked("per_peer_bytes_per_hour", raw.per_peer_bytes_per_hour)? {
         policy.per_peer[1] = BudgetLimit::bytes(3_600_000, v);
+    }
+    if let Some(v) = checked(
+        "per_world_burst_bytes_per_minute",
+        raw.per_world_burst_bytes_per_minute,
+    )? {
+        policy.per_world[0] = BudgetLimit::bytes(60_000, v);
+    }
+    if let Some(v) = checked("per_world_bytes_per_hour", raw.per_world_bytes_per_hour)? {
+        policy.per_world[1] = BudgetLimit::bytes(3_600_000, v);
     }
     if let Some(v) = checked("per_ip_bytes_per_hour", raw.per_ip_bytes_per_hour)? {
         policy.per_ip[0] = BudgetLimit::bytes(3_600_000, v);
@@ -669,7 +693,9 @@ mod tests {
 
     use ed25519_dalek::SigningKey;
 
-    use crate::server_config::{ConfigError, CreateRule, Object, PolicySpec, ServerConfig};
+    use crate::server_config::{
+        ConfigError, CreateRule, Object, PolicySpec, ServerConfig, StoragePolicy,
+    };
     use id_events::groups::{Key, Role};
     use id_events::pull_policy::PullPolicy;
     use id_worlds::world::hex_encode;
@@ -728,6 +754,26 @@ mod tests {
             id_directory::seitan::DEFAULT_WINDOW
         );
         assert_eq!(config.policy(), PolicySpec::default());
+    }
+
+    #[test]
+    fn test_fetched_blob_cache_is_opt_in_and_reads_its_byte_cap() {
+        assert_eq!(config("").unwrap().storage(), StoragePolicy::default());
+        assert_eq!(
+            config("\n[storage]\nfetched_blob_cache_bytes = 4096\n")
+                .unwrap()
+                .storage()
+                .fetched_blob_cache_bytes,
+            Some(4096)
+        );
+    }
+
+    #[test]
+    fn test_storage_table_rejects_unknown_fields() {
+        assert!(matches!(
+            config("\n[storage]\nunknown = 1\n"),
+            Err(ConfigError::Parse(_))
+        ));
     }
 
     #[test]
@@ -1131,7 +1177,29 @@ mod tests {
         let defaults = id_core::abuse::BudgetPolicy::default();
         assert_eq!(budgets.app_inbound, defaults.app_inbound);
         assert_eq!(budgets.per_peer[0], defaults.per_peer[0]);
+        assert_eq!(budgets.per_world, defaults.per_world);
         assert_eq!(budgets.per_ip, defaults.per_ip);
+    }
+
+    #[test]
+    fn test_budgets_table_configures_world_range_windows() {
+        let parsed = config(
+            "[budgets]\nper_world_burst_bytes_per_minute = 1024\nper_world_bytes_per_hour = 4096\n",
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.budgets().per_world,
+            vec![
+                id_core::abuse::BudgetLimit::bytes(60_000, 1024),
+                id_core::abuse::BudgetLimit::bytes(3_600_000, 4096),
+            ]
+        );
+        assert!(matches!(
+            config("[budgets]\nper_world_bytes_per_hour = 0\n"),
+            Err(ConfigError::ZeroBudget {
+                field: "per_world_bytes_per_hour"
+            })
+        ));
     }
 
     #[test]

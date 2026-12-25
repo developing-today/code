@@ -128,7 +128,19 @@ pub fn decode_varint(bytes: &[u8]) -> Option<(u64, usize)> {
 /// is Quarter Stream ID (0 — HTTP/1.1 has exactly one stream),
 /// Context ID (0 — the payload is the UDP datagram itself), then
 /// the payload.
-pub fn encode_datagram_capsule(udp_payload: &[u8], out: &mut Vec<u8>) {
+///
+/// Returns `false` — framing nothing — when the payload is too
+/// large to ever be a legal capsule on this hop: the framed
+/// datagram (payload plus the two one-byte varint fields) would
+/// exceed [`MAX_DATAGRAM_BYTES`], the cap the receiving parser
+/// enforces. Oversized datagrams are dropped, never re-encoded
+/// into an over-cap capsule (#24813, RFC 9297 §3.2); on a QUIC
+/// carrier this is also what preserves DPLPMTUD's signal instead
+/// of manufacturing a frame the next hop must refuse.
+pub fn encode_datagram_capsule(udp_payload: &[u8], out: &mut Vec<u8>) -> bool {
+    if udp_payload.len() + 2 > MAX_DATAGRAM_BYTES {
+        return false;
+    }
     let mut datagram = Vec::with_capacity(udp_payload.len() + 2);
     datagram.push(0); // Quarter Stream ID 0 (varint)
     datagram.push(0); // Context ID 0 (varint)
@@ -136,6 +148,7 @@ pub fn encode_datagram_capsule(udp_payload: &[u8], out: &mut Vec<u8>) {
     encode_varint(CAPSULE_TYPE_DATAGRAM, out);
     encode_varint(datagram.len() as u64, out);
     out.extend_from_slice(&datagram);
+    true
 }
 
 /// Incremental parser for one connection's capsule stream.
@@ -181,11 +194,17 @@ impl CapsuleParser {
             if self.buf.len() - head < len {
                 return Ok(None); // value not fully buffered yet
             }
+            if capsule_type != CAPSULE_TYPE_DATAGRAM {
+                // Unknown/extension capsules are skipped per
+                // RFC 9297 §3.2 — drained in place, without first
+                // copying the (up-to-cap-sized) value out (#24813:
+                // the length cap is enforced before the payload is
+                // buffered anywhere else).
+                self.buf.drain(..head + len);
+                continue;
+            }
             let value: Vec<u8> = self.buf[head..head + len].to_vec();
             self.buf.drain(..head + len);
-            if capsule_type != CAPSULE_TYPE_DATAGRAM {
-                continue; // unknown capsules are skipped, per RFC 9297
-            }
             let (quarter, m1) =
                 decode_varint(&value).ok_or("datagram missing quarter stream id")?;
             if quarter != 0 {
@@ -751,7 +770,12 @@ impl UdpProxyClient {
     /// Send one UDP datagram to the session's target.
     pub fn send(&mut self, payload: &[u8]) -> std::io::Result<()> {
         let mut framed = Vec::with_capacity(payload.len() + 16);
-        encode_datagram_capsule(payload, &mut framed);
+        if !encode_datagram_capsule(payload, &mut framed) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "datagram exceeds the capsule relay cap",
+            ));
+        }
         self.writer.write_all(&framed)?;
         self.writer.flush()
     }
@@ -811,7 +835,12 @@ pub struct UdpProxySender {
 impl UdpProxySender {
     pub fn send(&mut self, payload: &[u8]) -> std::io::Result<()> {
         let mut framed = Vec::with_capacity(payload.len() + 16);
-        encode_datagram_capsule(payload, &mut framed);
+        if !encode_datagram_capsule(payload, &mut framed) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "datagram exceeds the capsule relay cap",
+            ));
+        }
         self.writer.write_all(&framed)?;
         self.writer.flush()
     }
@@ -944,6 +973,23 @@ mod tests {
             got.push(d);
         }
         assert_eq!(got, payloads);
+    }
+
+    #[test]
+    fn oversized_payload_is_dropped_not_framed() {
+        // Oracle (#24813): a payload whose framed datagram would
+        // exceed MAX_DATAGRAM_BYTES is dropped — nothing is
+        // framed — while the largest legal payload still frames
+        // and round-trips through the parser.
+        let mut out = Vec::new();
+        let too_big = vec![0u8; MAX_DATAGRAM_BYTES - 1];
+        assert!(!encode_datagram_capsule(&too_big, &mut out));
+        assert!(out.is_empty());
+        let largest = vec![0u8; MAX_DATAGRAM_BYTES - 2];
+        assert!(encode_datagram_capsule(&largest, &mut out));
+        let mut parser = CapsuleParser::new();
+        parser.push(&out);
+        assert_eq!(parser.next_datagram().unwrap(), Some(largest));
     }
 
     #[test]

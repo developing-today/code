@@ -297,14 +297,15 @@ fn read_journal<R: BufRead>(
         .unwrap_or(u64::MAX)
         .saturating_add(1);
     loop {
-        line += 1;
+        line = line.saturating_add(1);
         buf.clear();
         let read = journal.by_ref().take(cap).read_until(b'\n', &mut buf)?;
         if read == 0 {
             break;
         }
+        let read_bytes = u64::try_from(read).unwrap_or(u64::MAX);
         let terminated = buf.last() == Some(&b'\n');
-        if buf.len() > MAX_JOURNAL_LINE_BYTES || (!terminated && read as u64 == cap) {
+        if buf.len() > MAX_JOURNAL_LINE_BYTES || (!terminated && read_bytes == cap) {
             return Err(IndexError::OversizedLine {
                 world_id: world_id.to_owned(),
                 line,
@@ -314,7 +315,7 @@ fn read_journal<R: BufRead>(
             world.torn_tail = true;
             break;
         }
-        world.journal_bytes = world.journal_bytes.saturating_add(read as u64);
+        world.journal_bytes = world.journal_bytes.saturating_add(read_bytes);
         let text = buf.strip_suffix(b"\n").unwrap_or(&buf);
         if text.is_empty() {
             continue;
@@ -324,7 +325,7 @@ fn read_journal<R: BufRead>(
                 world_id: world_id.to_owned(),
                 line,
             })?;
-        world.journal_entries += 1;
+        world.journal_entries = world.journal_entries.saturating_add(1);
         if !header {
             let JournalEntry::Created {
                 world_id: found,
@@ -364,7 +365,7 @@ fn read_journal<R: BufRead>(
             }
             JournalEntry::Committed { event } | JournalEntry::System { event } => {
                 if let WorldEventKind::ProgramInstalled { module_hash, .. } = event.kind {
-                    world.installs += 1;
+                    world.installs = world.installs.saturating_add(1);
                     installed.insert(module_hash.clone());
                     world.active_module = Some(module_hash);
                 }
@@ -648,6 +649,8 @@ mod tests {
                 licence: None,
                 description,
                 categories,
+                http_fetch_sources: &[],
+                level: None,
             },
             by,
         )
@@ -1068,5 +1071,171 @@ mod tests {
         let index = build(&f, 42);
         let json = index.to_json().unwrap();
         assert_eq!(AuthorIndex::from_json(&json).unwrap(), index);
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn world_id_strategy() -> impl Strategy<Value = String> {
+            "[a-z][a-z0-9-]{0,12}"
+        }
+
+        fn synthetic_index(
+            author: String,
+            built_at_ms: u64,
+            worlds_map: &BTreeMap<String, u64>,
+        ) -> AuthorIndex {
+            let worlds = worlds_map
+                .iter()
+                .map(|(world_id, bytes)| WorldEntry {
+                    world_id: world_id.clone(),
+                    journal_bytes: *bytes,
+                    journal_entries: 1,
+                    journal_version: 1,
+                    torn_tail: false,
+                    installs: 0,
+                    active_module: None,
+                    last_activity_ms: None,
+                })
+                .collect();
+            AuthorIndex {
+                schema_version: AUTHOR_INDEX_SCHEMA_VERSION,
+                author,
+                built_at_ms,
+                worlds,
+                programs: Vec::new(),
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(64))]
+
+            #[test]
+            fn prop_author_index_builder_normalizes_valid_hex_and_rejects_invalid(
+                valid_hex in "[0-9a-f]{64}",
+                bad_key in "[^0-9a-fA-F]{1,8}|[0-9a-f]{0,63}|[0-9a-f]{65,72}",
+                built_at_ms in any::<u64>(),
+            ) {
+                let index = AuthorIndexBuilder::new(&valid_hex, built_at_ms)
+                    .unwrap()
+                    .finish();
+                prop_assert_eq!(index.author, valid_hex.to_ascii_lowercase());
+                let upper = valid_hex.to_ascii_uppercase();
+                if upper != valid_hex {
+                    prop_assert!(matches!(
+                        AuthorIndexBuilder::new(&upper, built_at_ms),
+                        Err(IndexError::Author)
+                    ));
+                }
+                prop_assert_eq!(index.built_at_ms, built_at_ms);
+                prop_assert_eq!(index.schema_version, AUTHOR_INDEX_SCHEMA_VERSION);
+
+                prop_assert!(matches!(
+                    AuthorIndexBuilder::new(&bad_key, built_at_ms),
+                    Err(IndexError::Author)
+                ));
+            }
+
+            #[test]
+            fn prop_staleness_partitions_indexed_and_current_worlds_disjointly(
+                indexed in prop::collection::btree_map(world_id_strategy(), any::<u64>(), 0..10),
+                current in prop::collection::btree_map(world_id_strategy(), any::<u64>(), 0..10),
+            ) {
+                let index = synthetic_index(my_key(), 100, &indexed);
+                let staleness = index.staleness(&current);
+
+                let changed: BTreeSet<&str> = staleness.changed.iter().map(String::as_str).collect();
+                let added: BTreeSet<&str> = staleness.added.iter().map(String::as_str).collect();
+                let removed: BTreeSet<&str> = staleness.removed.iter().map(String::as_str).collect();
+
+                // Strictly sorted without duplicates and pairwise disjoint.
+                prop_assert!(staleness.changed.windows(2).all(|w| w[0] < w[1]));
+                prop_assert!(staleness.added.windows(2).all(|w| w[0] < w[1]));
+                prop_assert!(staleness.removed.windows(2).all(|w| w[0] < w[1]));
+                prop_assert!(changed.is_disjoint(&added));
+                prop_assert!(changed.is_disjoint(&removed));
+                prop_assert!(added.is_disjoint(&removed));
+
+                for (k, v) in &indexed {
+                    match current.get(k) {
+                        None => prop_assert!(removed.contains(k.as_str())),
+                        Some(cv) if cv != v => prop_assert!(changed.contains(k.as_str())),
+                        Some(_) => {
+                            prop_assert!(!changed.contains(k.as_str()));
+                            prop_assert!(!removed.contains(k.as_str()));
+                        }
+                    }
+                }
+                for k in current.keys() {
+                    if !indexed.contains_key(k) {
+                        prop_assert!(added.contains(k.as_str()));
+                    }
+                }
+                prop_assert_eq!(staleness.is_fresh(), indexed == current);
+            }
+
+            #[test]
+            fn prop_json_roundtrip_and_fresh_or_rebuild_decision_matrix(
+                indexed in prop::collection::btree_map(world_id_strategy(), any::<u64>(), 0..8),
+                current in prop::collection::btree_map(world_id_strategy(), any::<u64>(), 0..8),
+                built_at_ms in any::<u64>(),
+            ) {
+                let author = my_key();
+                let index = synthetic_index(author.clone(), built_at_ms, &indexed);
+                let json = index.to_json().unwrap();
+                prop_assert_eq!(AuthorIndex::from_json(&json).unwrap(), index.clone());
+
+                let rebuild = || Ok::<_, IndexError>(synthetic_index(author.clone(), built_at_ms.wrapping_add(1), &current));
+
+                let (_, missing_status) = fresh_or_rebuild(None, &author, &current, rebuild).unwrap();
+                prop_assert_eq!(missing_status, IndexStatus::Rebuilt(RebuildReason::Missing));
+
+                let other_author = encode_hex(&someone_else().verifying_key().to_bytes());
+                let (_, other_status) = fresh_or_rebuild(Some(&json), &other_author, &current, rebuild).unwrap();
+                prop_assert_eq!(other_status, IndexStatus::Rebuilt(RebuildReason::OtherAuthor));
+
+                let (resolved, status) = fresh_or_rebuild(Some(&json), &author, &current, rebuild).unwrap();
+                if indexed == current {
+                    prop_assert_eq!(status, IndexStatus::Fresh);
+                    prop_assert_eq!(resolved, index);
+                } else {
+                    prop_assert!(matches!(
+                        status,
+                        IndexStatus::Rebuilt(RebuildReason::Stale(ref s)) if !s.is_fresh()
+                    ));
+                }
+            }
+
+            #[test]
+            fn prop_search_orders_are_permutations_of_by_world_union(
+                order_idx in 0_usize..3,
+            ) {
+                let f = fixture();
+                let index = build(&f, 42);
+                let order = match order_idx {
+                    0 => IndexOrder::Name,
+                    1 => IndexOrder::World,
+                    _ => IndexOrder::RecentActivity,
+                };
+                let results = index.search(&IndexQuery {
+                    order,
+                    ..IndexQuery::default()
+                });
+                let mut from_search: Vec<(String, String, u64)> = results
+                    .iter()
+                    .map(|p| (p.world_id.clone(), p.program.name.clone(), p.program.version))
+                    .collect();
+                let mut from_groups: Vec<(String, String, u64)> = index
+                    .by_world()
+                    .into_values()
+                    .flatten()
+                    .map(|p| (p.world_id.clone(), p.program.name.clone(), p.program.version))
+                    .collect();
+                from_search.sort();
+                from_groups.sort();
+                prop_assert_eq!(from_search, from_groups);
+            }
+        }
     }
 }

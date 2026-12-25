@@ -9,7 +9,7 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "es2024",
-    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers", "node"],
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types", "node"],
     "verbatimModuleSyntax": true
   },
   "include": ["src", "test", "cloudflare.config.ts", "vitest.config.ts"]

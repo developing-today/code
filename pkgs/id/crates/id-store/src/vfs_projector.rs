@@ -28,6 +28,12 @@
 //!   sealed, and swaps the cursor at the same value. A retried upload
 //!   writes the same bytes (Ed25519 is deterministic); different bytes
 //!   already at that key are a divergence.
+//! - **Diffs (IDEA-0540, #22863).** [`ScopeState::fold_with_diff`] folds
+//!   like [`ScopeState::fold`] and also returns the row-level
+//!   [`RowChange`]s of the locations the record touched, so a
+//!   [`MaterializedRows`] view (or a live subscription) stays equal to
+//!   [`ScopeState::rows`] by applying diffs, never by re-projecting the
+//!   whole scope.
 //! - **Traceability (§5.2).** [`audit`] checks every row against the
 //!   records a sealed chain folded: a live row is backed by the latest
 //!   snapshot asserting it and no later tombstone; a stale or deleted
@@ -57,7 +63,7 @@ use crate::vfs_manifest::{
     PreviousManifest,
 };
 use crate::vfs_rebuild::BucketObjects;
-use crate::vfs_rows::{PresentationTable, VfsRow, project_rows, projection_digest};
+use crate::vfs_rows::{PresentationTable, VfsRow, project_row, project_rows, projection_digest};
 
 /// The format of a reference signal (H3 §5.3).
 pub const REFERENCE_FORMAT: &str = "atlas.vfs-reference/v1";
@@ -360,6 +366,108 @@ pub struct Rejection {
     pub error: ProjectError,
 }
 
+/// One row-level change a fold made to the `vfs_locations` projection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowChange {
+    /// A location gained a row.
+    Inserted(VfsRow),
+    /// A location's row changed.
+    Updated {
+        /// The row before the fold.
+        before: Box<VfsRow>,
+        /// The row after it.
+        after: Box<VfsRow>,
+    },
+    /// A location lost its row.
+    Removed(VfsRow),
+}
+
+type RowKey = (String, String, String, String);
+
+fn owned_key(row: &VfsRow) -> RowKey {
+    let (namespace, tenant_scope, content_id, locator) = row.primary_key();
+    (
+        namespace.to_owned(),
+        tenant_scope.to_owned(),
+        content_id.to_owned(),
+        locator.to_owned(),
+    )
+}
+
+/// A `vfs_locations` view kept current from fold diffs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MaterializedRows {
+    rows: BTreeMap<RowKey, VfsRow>,
+}
+
+impl MaterializedRows {
+    /// An empty view.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A view seeded from a full projection, such as a loaded scope's
+    /// [`ScopeState::rows`].
+    #[must_use]
+    pub fn from_rows(rows: Vec<VfsRow>) -> Self {
+        Self {
+            rows: rows.into_iter().map(|row| (owned_key(&row), row)).collect(),
+        }
+    }
+
+    /// Apply one fold's changes. Returns `false`, changing nothing, if a
+    /// change does not fit the view (an insert over an existing row, or an
+    /// update or removal whose `before` is not the row held): the view has
+    /// drifted from the scope and should be reseeded.
+    pub fn apply(&mut self, changes: &[RowChange]) -> bool {
+        let fits = changes.iter().all(|change| match change {
+            RowChange::Inserted(row) => !self.rows.contains_key(&owned_key(row)),
+            RowChange::Updated { before, .. } => self.holds(before),
+            RowChange::Removed(before) => self.holds(before),
+        });
+        if !fits {
+            return false;
+        }
+        for change in changes {
+            match change {
+                RowChange::Inserted(row) => {
+                    self.rows.insert(owned_key(row), row.clone());
+                }
+                RowChange::Updated { after, .. } => {
+                    self.rows.insert(owned_key(after), (**after).clone());
+                }
+                RowChange::Removed(row) => {
+                    self.rows.remove(&owned_key(row));
+                }
+            }
+        }
+        true
+    }
+
+    fn holds(&self, row: &VfsRow) -> bool {
+        self.rows.get(&owned_key(row)) == Some(row)
+    }
+
+    /// The rows, sorted by primary key as [`ScopeState::rows`] sorts them.
+    #[must_use]
+    pub fn rows(&self) -> Vec<VfsRow> {
+        self.rows.values().cloned().collect()
+    }
+
+    /// How many rows the view holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Whether the view is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
 /// What one batch did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectOutcome {
@@ -457,6 +565,46 @@ impl ScopeState {
         self.previous.as_ref()
     }
 
+    /// The presentation table the rows project from.
+    #[must_use]
+    pub const fn presentations(&self) -> &PresentationTable {
+        &self.presentations
+    }
+
+    /// Every folded record's id, by fold position: the persisted
+    /// form a store writes so a reloaded projector still recognizes
+    /// a replayed record as already folded.
+    #[must_use]
+    pub const fn folded(&self) -> &BTreeMap<EpochKey, String> {
+        &self.folded
+    }
+
+    /// Reassembles a state from its persisted parts, as a store's
+    /// load returns it: the index rebuilt from the §3.1 tables, the
+    /// presentations, the folded record ids, the unsealed records,
+    /// the outbox and the last sealed manifest. The layout is
+    /// derived from the index's scope.
+    #[must_use]
+    pub fn from_parts(
+        index: LocationIndex,
+        presentations: PresentationTable,
+        folded: BTreeMap<EpochKey, String>,
+        unsealed: Vec<ManifestRecord>,
+        outbox: Vec<ReferenceSignal>,
+        previous: Option<PreviousManifest>,
+    ) -> Self {
+        let layout = Layout::new(index.namespace_id(), index.tenant_scope());
+        Self {
+            layout,
+            index,
+            presentations,
+            folded,
+            unsealed,
+            outbox,
+            previous,
+        }
+    }
+
     /// Drops the delivered signals from the outbox.
     pub fn acknowledge(&mut self, delivered: &[ReferenceSignal]) {
         self.outbox.retain(|signal| {
@@ -539,6 +687,51 @@ impl ScopeState {
         self.folded.insert(order, id);
         self.unsealed.push(entry);
         Ok(Fold::Applied { signals })
+    }
+
+    /// Folds one record as [`Self::fold`] does and returns the row-level
+    /// changes it made. Only the locations the record names are
+    /// re-projected: a snapshot touches only its own assertions and a
+    /// tombstone only its target, so these are every row that can change.
+    /// An already folded record changes nothing and returns no changes.
+    ///
+    /// # Errors
+    ///
+    /// [`ProjectError`]; nothing changed.
+    pub fn fold_with_diff(
+        &mut self,
+        record: &FoldRecord,
+        dispatch: &ProfileDispatch,
+    ) -> Result<(Fold, Vec<RowChange>), ProjectError> {
+        let identities = record.identities().map_err(ProjectError::Fold)?;
+        let before: Vec<Option<VfsRow>> = identities
+            .iter()
+            .map(|(content_id, locator)| {
+                project_row(&self.index, &self.presentations, content_id, locator)
+            })
+            .collect();
+        let fold = self.fold(record, dispatch)?;
+        if fold == Fold::AlreadyFolded {
+            return Ok((fold, Vec::new()));
+        }
+        let changes = identities
+            .iter()
+            .zip(before)
+            .filter_map(|((content_id, locator), before)| {
+                let after = project_row(&self.index, &self.presentations, content_id, locator);
+                match (before, after) {
+                    (None, None) => None,
+                    (None, Some(row)) => Some(RowChange::Inserted(row)),
+                    (Some(row), None) => Some(RowChange::Removed(row)),
+                    (Some(before), Some(after)) if before == after => None,
+                    (Some(before), Some(after)) => Some(RowChange::Updated {
+                        before: Box::new(before),
+                        after: Box::new(after),
+                    }),
+                }
+            })
+            .collect();
+        Ok((fold, changes))
     }
 
     /// Folds records in order, stopping at the first one that does not

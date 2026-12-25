@@ -33,6 +33,20 @@ bucket_name = "id-hosted-blobs-test-eu"
 binding = "BLOBS_FEDRAMP"
 bucket_name = "id-hosted-blobs-test-fedramp"
 
+# #9935: world-owned test bytes use separate jurisdiction buckets rather
+# than sharing the user-blob test bindings above.
+[[r2_buckets]]
+binding = "WORLD_BLOBS_US"
+bucket_name = "id-world-blobs-test-us"
+
+[[r2_buckets]]
+binding = "WORLD_BLOBS_EU"
+bucket_name = "id-world-blobs-test-eu"
+
+[[r2_buckets]]
+binding = "WORLD_BLOBS_FEDRAMP"
+bucket_name = "id-world-blobs-test-fedramp"
+
 # Slice B (#9955): a generous ceiling for the harness so the usage
 # read path reports a configured ceiling without tripping it; the
 # at-cap behavior itself is proven in test/usage.test.ts.

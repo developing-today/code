@@ -10,6 +10,7 @@ on:
     paths:
       - "pkgs/cf-container-hello/**"
       - ".github/workflows/cf-container-hello-deploy.yml"
+  workflow_dispatch: {}
 
 permissions:
   contents: write

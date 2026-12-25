@@ -3,6 +3,7 @@ package api_test
 import (
 	"flag"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/api"
@@ -28,5 +29,28 @@ func TestPluginOpsAreGenerated(t *testing.T) {
 	}
 	if string(got) != want {
 		t.Errorf("%s is stale; regenerate it with\n  go test ./internal/api -run TestPluginOpsAreGenerated -update", pluginOpsPath)
+	}
+}
+
+func TestPluginIntentClientCarriesProviderAndModel(t *testing.T) {
+	// Oracle: generated intent's method type comes from the shared operation
+	// parameters, and the typed arguments are forwarded unchanged to invoke.
+	generated := api.PluginTS()
+	start := strings.Index(generated, "intent(args:")
+	if start < 0 {
+		t.Fatal("generated plugin has no intent method")
+	}
+	end := strings.Index(generated[start:], "\n  }\n")
+	if end < 0 {
+		t.Fatal("generated plugin intent method has no body")
+	}
+	method := generated[start : start+end]
+	for _, field := range []string{"provider?: string", "model?: string"} {
+		if !strings.Contains(method, field) {
+			t.Errorf("generated intent method omits %q:\n%s", field, method)
+		}
+	}
+	if !strings.Contains(method, `this.invoke("intent", args, opts)`) {
+		t.Errorf("generated intent method does not forward args unchanged:\n%s", method)
 	}
 }

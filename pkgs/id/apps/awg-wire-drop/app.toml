@@ -1,0 +1,23 @@
+[app]
+id = "awg-wire-drop"
+name = "Wire Gauge Ampacity & Voltage-Drop Calculator"
+version = "0.1.0"
+description = "Look up an AWG or mm² wire in copper or aluminium: area, resistance per metre, NEC 310.16 ampacity, and the voltage drop over a run at a given current, with the thinnest size that keeps the drop within a limit."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/awg-wire-drop"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/awg-wire-drop-web.wasm"
+purity = "pure"
+permissions = []

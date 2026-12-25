@@ -1,0 +1,6 @@
+exec(open('/home/user/.local/share/opencode/tmp/opencode/any-n-27727/pr1938-1944/fetch.py').read().split('jobs=[]')[0])
+jobs=[]
+for n in [1913,1917,1823]:
+ for suffix,ep in [('issue',f'issues/{n}'),('comments-p1',f'issues/{n}/comments?per_page=100&page=1')]: jobs.append((f'issue-{n}-{suffix}',f'repos/{repo}/{ep}'))
+with concurrent.futures.ThreadPoolExecutor(max_workers=6) as e:
+ for r in e.map(get,jobs):print(r,flush=True)

@@ -426,12 +426,13 @@ export class PmNotify {
       if (pending) state = await this.attemptNotify(state, pending, true);
       state = await this.flushNotify(state, false);
       await this.save(state);
-      const record = state.notifyDeliveries[state.notifyDeliveries.length - 1] ?? null;
+      const record =
+        [...state.notifyDeliveries].reverse().find((delivery) => delivery.eventId === parsed.value.eventId) ?? null;
       return json({
         ok: true,
-        outcome: record && record.eventId === parsed.value.eventId ? record.outcome : "held",
+        outcome: record?.outcome ?? "held",
         eventId: parsed.value.eventId,
-        delivery: record && record.eventId === parsed.value.eventId ? record : null,
+        delivery: record,
         pendingNotify: state.pendingNotify.length,
       });
     }

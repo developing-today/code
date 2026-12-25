@@ -101,7 +101,7 @@ export function defaultCandidatePaths(home = requireHome("the OpenCode store can
   ];
 }
 
-const iso = (ms) => (ms == null ? null : new Date(ms).toISOString());
+const iso = (ms) => (ms == null || !Number.isFinite(ms) ? null : new Date(ms).toISOString());
 const zeroTokens = () => ({ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
 /** A message's cost or token count: a finite number, else 0. A string
  * or object there would otherwise concatenate into the totals. */
@@ -194,11 +194,14 @@ export function resolveStore({ candidates, previousPath = null, now = Date.now()
         `candidate stores exist but none has session_v2/session_message: ${probes.map((p) => p.path).join(", ")}`,
       );
     }
-    const newest = Math.max(...probes.filter((p) => p.newestUpdated != null).map((p) => p.newestUpdated));
+    const timestamps = probes.filter((p) => p.newestUpdated != null).map((p) => p.newestUpdated);
+    const newest = timestamps.length > 0 ? Math.max(...timestamps) : null;
+    const newestNote =
+      newest == null ? "no recorded activity in any candidate store" : `newest activity ${iso(newest)}`;
     throw new ExportError(
       "store-stale",
       4,
-      `no candidate store has session_v2 activity within ${Math.round(freshMs / 3600000)}h; newest activity ${iso(newest)} — the live store may have moved; candidates: ${candidates.join(", ")}`,
+      `no candidate store has session_v2 activity within ${Math.round(freshMs / 3600000)}h; ${newestNote} — the live store may have moved; candidates: ${candidates.join(", ")}`,
     );
   }
   const moved =

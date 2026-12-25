@@ -1,6 +1,8 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
+import kit.Commands
 
 ## Instagram / Photo & Media Feed.
 ##
@@ -87,22 +89,7 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -114,7 +101,7 @@ apply_json_cmd = |model, doc| {
             str_field(doc, "album"),
             str_field(doc, "blake3"),
             str_field(doc, "mime"),
-            u64_field(doc, "size"),
+            RocJson.get_number_u64_or(doc, "size", 0),
             str_field(doc, "caption"),
         )
     } else if kind == "album" {
@@ -171,7 +158,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "comment" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             m1 = comment_media(model, sp.first, "guest", sp.rest)
             { ..m1, stdio_reply: "COMMENT_OK ${sp.first} outcome=${m1.outcome}" }
         }
@@ -276,11 +263,17 @@ view = |model| {
         [Ui.note("No photos uploaded yet.")]
     } else {
         List.map(model.media, |m| {
-            Ui.card("${m.id} (${m.album})", [
-                Ui.image("/api/instagram/media/${m.id}", m.caption),
-                Ui.text(m.caption),
-                Ui.note("blake3=${m.blake3} mime=${m.mime} likes=${U64.to_str(m.likes)} comments=${U64.to_str(List.len(m.comments))}"),
-            ])
+            # A caption created on this device has no backing image bytes.
+            counts = "likes=${U64.to_str(m.likes)} comments=${U64.to_str(List.len(m.comments))}"
+            if m.size == 0 {
+                Ui.card("Caption (${m.album})", [Ui.text(m.caption), Ui.note(counts)])
+            } else {
+                Ui.card("${m.id} (${m.album})", [
+                    Ui.image("/api/instagram/media/${m.id}", m.caption),
+                    Ui.text(m.caption),
+                    Ui.note("blake3=${m.blake3} mime=${m.mime} ${counts}"),
+                ])
+            }
         })
     }
     doc = Ui.doc(
@@ -345,23 +338,23 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "IG1" {
             init(0)
         } else {
-            albums = List.map(arr_field(doc, "albums"), |i| { id: str_field(i, "id"), title: str_field(i, "title") })
-            media = List.map(arr_field(doc, "media"), |i| {
+            albums = List.map(RocJson.get_array_or(doc, "albums", []), |i| { id: str_field(i, "id"), title: str_field(i, "title") })
+            media = List.map(RocJson.get_array_or(doc, "media", []), |i| {
                 id: str_field(i, "id"),
                 album: str_field(i, "album"),
                 blake3: str_field(i, "blake3"),
                 mime: str_field(i, "mime"),
-                mime_valid: bool_field(i, "mime_valid"),
-                size: u64_field(i, "size"),
+                mime_valid: RocJson.get_bool_or(i, "mime_valid", Bool.False),
+                size: RocJson.get_number_u64_or(i, "size", 0),
                 caption: str_field(i, "caption"),
-                likes: u64_field(i, "likes"),
-                comments: List.map(arr_field(i, "comments"), |c| { author: str_field(c, "author"), text: str_field(c, "text") }),
+                likes: RocJson.get_number_u64_or(i, "likes", 0),
+                comments: List.map(RocJson.get_array_or(i, "comments", []), |c| { author: str_field(c, "author"), text: str_field(c, "text") }),
             })
             {
                 albums: if List.is_empty(albums) { init(0).albums } else { albums },
                 media: media,
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY instagram",
@@ -371,38 +364,8 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-bool_field : RocJson, Str -> Bool
-bool_field = |val, key| match RocJson.as_bool(field(val, key)) {
-    Ok(b) => b
-    Err(_) => Bool.False
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 tail_after_first_space : Str -> Str
 tail_after_first_space = |s| {
@@ -411,19 +374,7 @@ tail_after_first_space = |s| {
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
+    if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64
@@ -436,12 +387,6 @@ skip_non_spaces = |bytes, idx, len|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -460,6 +405,7 @@ expect {
     m_bad_mime.outcome == "refused-mime"
     and m_big.outcome == "refused-oversize"
     and m_ok.outcome == "uploaded"
+    and Str.contains(view(m_ok), "/api/instagram/media/p1")
     and m_liked.outcome == "liked"
 }
 
@@ -467,4 +413,6 @@ expect {
     m1 = stdio_update(stdio_init(0), "caption Beach")
     restored = restore(snapshot(m1))
     List.len(restored.media) == 1 and restore("bad").events == 0
+    and Str.contains(view(restored), "Beach")
+    and !(Str.contains(view(restored), "/api/instagram/media/"))
 }

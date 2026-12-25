@@ -61,7 +61,10 @@ export function parseUploadOutput(text) {
 }
 
 export function uploadVersion(output) {
-  // Verified shape from cf@1.0.0-beta.32's structured versions-upload emitter.
+  // Verified shape from cf's structured versions-upload emitter: first verified
+  // against cf@1.0.0-beta.32, re-verified against the pinned cf@1.0.0-rc.7 —
+  // pkarr-worker-auto-release parses this same record via `upload-id` on every
+  // main release (post-#20576 run 47773867033 succeeded through this parser).
   if (output?.type !== "version-upload" || output.version !== 1 ||
       output.worker_name !== WORKER || output.worker_name_overridden !== false ||
       !matches(uuid, output.version_id)) fail("invalid pkarr upload response");

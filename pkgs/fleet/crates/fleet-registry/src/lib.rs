@@ -105,6 +105,13 @@ pub enum Capability {
     /// server whose tools are this build's effective domain set
     /// (design #10405 D1, slice S1). Full only.
     McpServe,
+    /// `fleet remote …` — named connections to other fleet instances
+    /// (design #10393 D3, slice S2). Full only.
+    Remote,
+    /// `fleet deploy …` — deployable-unit ownership registry checks and
+    /// deterministic affected-unit planning (`deploy-units/v1`, `fu-hash/1`).
+    /// Full only.
+    Deploy,
 }
 
 impl Capability {
@@ -138,6 +145,8 @@ impl Capability {
             Capability::Id => "id",
             Capability::Tools => "tools",
             Capability::McpServe => "mcp-serve",
+            Capability::Remote => "remote",
+            Capability::Deploy => "deploy",
         }
     }
 
@@ -170,6 +179,8 @@ impl Capability {
         Capability::Id,
         Capability::Tools,
         Capability::McpServe,
+        Capability::Remote,
+        Capability::Deploy,
     ];
 }
 
@@ -311,7 +322,7 @@ impl Domain {
 pub const DOMAINS: &[Domain] = &[
     Domain {
         name: "queue",
-        summary: "Repo work queue: enqueue, claim, and complete tasks through the queue broker.",
+        summary: "Repo work queue: enqueue, claim, and complete tasks through the queue broker; session inspect reads stored placement and coordinator claim diagnostics without dispatch.",
         capabilities: &[Capability::Queue],
         primary: Capability::Queue,
         aliases: &["repo-queue"],
@@ -498,6 +509,14 @@ pub const DOMAINS: &[Domain] = &[
         ],
     },
     Domain {
+        name: "deploy",
+        summary: "Deployable-unit ownership registry checks and deterministic affected-unit planning (deploy-units/v1, deploy-plan/v1, fu-hash/1).",
+        capabilities: &[Capability::Deploy],
+        primary: Capability::Deploy,
+        aliases: &[],
+        subcommands: &["plan", "registry"],
+    },
+    Domain {
         name: "id",
         summary: "Iroh-native ID transport (design #10391 pass 2): session-key mints this session's NodeId stamp (FLEET_ID_NODE_ID / FLEET_ID_SECRET, §4.1); proxy-mode reports the §4.2 mode rule and proxy moves bytes to an ID peer (modes 1-2; mode 3 is the initiator surface); serve-ws serves the §4.5 conversion envelope over WebSocket.",
         capabilities: &[Capability::Id],
@@ -538,11 +557,19 @@ pub const DOMAINS: &[Domain] = &[
     },
     Domain {
         name: "mcp",
-        summary: "Fleet as an MCP server (design #10405): serve --standalone speaks MCP over stdio, one tool per command of this build's effective domain set, named fleet_<domain>_<verb>; --attach-id / --attach-mcpx <endpoint> add another stdio MCP server's tools as id_<tool> / mcpx_<tool>, re-read on its list_changed, fleet_mcp_refresh or SIGHUP. The default mode (register into mcpx) is a later slice and refuses, naming --standalone.",
+        summary: "Fleet as an MCP server (design #10405): serve --standalone speaks MCP over stdio, one tool per command of this build's effective domain set, named fleet_<domain>_<verb>; --attach-id / --attach-mcpx <endpoint> add another stdio MCP server's tools as id_<tool> / mcpx_<tool>, re-read on its list_changed, fleet_mcp_refresh or SIGHUP. Without --standalone (design #10393) it registers fleet into mcpx as fleet or fleet_<hostname> and becomes mcpx serve, exiting 69 naming --standalone when mcpx cannot be reached.",
         capabilities: &[Capability::McpServe],
         primary: Capability::McpServe,
         aliases: &[],
         subcommands: &["serve"],
+    },
+    Domain {
+        name: "remote",
+        summary: "Named connections to other fleet instances (design #10393 D3): add, remove, list, show and stats. Each remote holds an endpoint (ssh://, an http(s) URL or an iroh node ID), the fleet secret route that authenticates it (the name, never the value), a pinned peer identity that fails closed, and a promotable flag. ssh remotes dial today; running any subcommand on them with --on is a later slice.",
+        capabilities: &[Capability::Remote],
+        primary: Capability::Remote,
+        aliases: &[],
+        subcommands: &["add", "remove", "list", "show", "stats"],
     },
     Domain {
         name: "agent",

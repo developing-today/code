@@ -68,7 +68,6 @@ fn model_canonical(
     out.extend_from_slice(receipt_id);
     out.push(kind);
     match kind {
-        1 => {}
         2 => out.extend_from_slice(&until.to_be_bytes()),
         3 => {
             out.extend_from_slice(challenge);
@@ -121,7 +120,7 @@ fn model_verify(body: &ExistsAck, signature: &[u8; 64], now: u64) -> Result<(), 
     Ok(())
 }
 
-fn err_class(error: &AckError) -> &'static str {
+const fn err_class(error: &AckError) -> &'static str {
     match error {
         AckError::Malformed => "malformed",
         AckError::UnknownAssertion(_) => "unknown_assertion",
@@ -143,7 +142,7 @@ fn responder() -> Responder {
     Responder::new("responder-a", SigningKey::from_bytes(&[3u8; 32]), [9u8; 32])
 }
 
-fn ctx() -> AckContext {
+const fn ctx() -> AckContext {
     AckContext {
         receipt_id: [1u8; 32],
         recipient_key: [5u8; 32],
@@ -263,7 +262,7 @@ fn answer_verify_and_check_presence() {
     );
     // The right digest with a response over other content also fails:
     // the response binds challenge AND content, not the digest alone.
-    let mut forged = ack.body.clone();
+    let mut forged = ack.body;
     forged.response = model_presence(&CHALLENGE, b"other bytes");
     assert_eq!(
         check_presence(&forged, CONTENT),
@@ -291,11 +290,11 @@ fn signed_fields_are_bound_by_the_signature() {
     // responder, subject digest, scope, policy epoch, observation
     // time — the exact list the slice names.
     let mut by_responder = ack.clone();
-    by_responder.body.responder = "responder-b".to_string();
+    by_responder.body.responder = "responder-b".to_owned();
     let mut by_digest = ack.clone();
     by_digest.body.subject_digest = [2u8; 32];
     let mut by_scope = ack.clone();
-    by_scope.body.scope = "tenant-a/other".to_string();
+    by_scope.body.scope = "tenant-a/other".to_owned();
     let mut by_epoch = ack.clone();
     by_epoch.body.epoch = 43;
     let mut by_time = ack.clone();
@@ -391,7 +390,7 @@ fn encode_decode_round_trip_and_wire_refusals() {
     }
 
     // A tag outside the three B19 kinds is unknown, not wrong.
-    let mut unknown = wire.clone();
+    let mut unknown = wire;
     let tag_at = MODEL_RECEIPT_DOMAIN.len() + 32;
     unknown[tag_at] = 9;
     assert_eq!(
@@ -409,7 +408,7 @@ fn stored_unverified_never_proves_present() {
     let observation = StoredUnverifiedObservation {
         subject_digest: subject_digest(CONTENT),
         observed_at: 1_700_000_100,
-        location: "laptop/store".to_string(),
+        location: "laptop/store".to_owned(),
     };
     let evidence = ExistenceEvidence::StoredUnverified(observation);
     assert!(!evidence.proves_present());

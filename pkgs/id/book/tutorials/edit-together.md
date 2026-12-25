@@ -14,7 +14,7 @@ id --new collab serve --web
 
 To let a second person on another machine in, both changes are needed: bind a non-loopback address with `--bind` or a repeatable `--web-listen <IP:PORT>`, and set a gate token with `--web-token` (environment variable name `ID_WEB_TOKEN`). The token is a secret value and is never printed in this book — only its name is. A visitor supplies it once; the server accepts it as the cookie named `id_token`, as an `Authorization: Bearer` header, or as a `?token=` query parameter, which sets the cookie and redirects to the clean path. The flag `--web-cookie-secure` marks the cookies `Secure` for deployments behind a TLS-terminating proxy.
 
-One build requirement: the binary must have the `web` feature. The Nix `id-web` package (the default package) is built with `web + sandbox + ssh + world`; a plain default Cargo build is not — its defaults are `sandbox` and `world` only.
+One build requirement: the binary must have the `web` feature. The Nix `id-web` package (the default package) is built with `web`, `sandbox-exec`, `ssh`, and `world-state` (from `composition/variants.toml`); a plain default Cargo build is not — its defaults are `world-state` and `sandbox-exec` only.
 
 ## Step 2: create the document
 
@@ -63,10 +63,12 @@ The list shows `meeting-notes.md`, and `cat` prints the final merged text, inclu
 
 ## One failure shape
 
-Start the web UI on a binary built without the `web` feature — a plain default Cargo build, whose features are `sandbox` and `world`:
+Start the web UI on a binary built without the `web` feature — a plain default Cargo build, whose features are `world-state` and `sandbox-exec`:
 
 ```sh
 id serve --web
 ```
 
-Startup fails before anything is served, with the error `the web interface was requested (--web/--web-listen/--port/--bind), but this id binary was built without the web feature; rebuild with --features web to serve it`, and exit code 1. The same guard fires when `--web-listen`, or an explicitly set `--port` or `--bind`, is given without `--web`. Rebuild with `--features web` or use the Nix `id-web` package, and re-run Step 1.
+Startup fails before anything is served, with the error ``the web interface was requested (--web/--web-listen/--port/--bind), but this id binary was built without the `web` feature; rebuild with `--features web` to serve it``, and exit code 1. The same guard fires when `--web-listen`, or an explicitly set `--port` or `--bind`, is given without `--web`. Rebuild with `--features web` or use the Nix `id-web` package, and re-run Step 1.
+One build requirement: the binary must have the `web` feature. The Nix `id-web` package (the default package) is built with `web + sandbox-exec + ssh + world-state` (read from `composition/variants.toml`); a plain default Cargo build is not — its defaults are `world-state` and `sandbox-exec` only.
+Startup fails before anything is served, with the error ``the web interface was requested (--web/--web-listen/--port/--bind), but this id binary was built without the `web` feature; rebuild with `--features web` to serve it``, and exit code 1. The same guard fires when `--web-listen` or an explicitly set `--port` is given without `--web`, or when `--bind` is set explicitly without any non-web listener (`--world-ssh-port`, `--html-port`, `--gopher-port`, `--gemini-port`, or `--telnet-port`). Rebuild with `--features web` or use the Nix `id-web` package, and re-run Step 1.

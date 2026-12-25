@@ -641,8 +641,9 @@ func (s *Server) handleAskBegin(w http.ResponseWriter, r *http.Request) {
 			raw, err = s.reg.ReadResourceAsk(ctx, id, req.Server, req.URI, cc)
 		}
 		if err != nil {
-			f := &tasks.Fault{Code: http.StatusBadGateway, Message: err.Error()}
-			if up := callErrorBody(err).Upstream; up != nil {
+			body := callErrorBody(err)
+			f := &tasks.Fault{Code: http.StatusBadGateway, Message: err.Error(), ClientFaultCode: body.ClientFaultCode}
+			if up := body.Upstream; up != nil {
 				f.Data = up
 			}
 			return nil, f
@@ -759,6 +760,9 @@ func (s *Server) handleAskPoll(w http.ResponseWriter, r *http.Request) {
 			out["error"] = err.Error()
 		case fault != nil:
 			out["error"] = fault.Message
+			if fault.ClientFaultCode != 0 {
+				out["clientFaultCode"] = fault.ClientFaultCode
+			}
 			if up, ok := fault.Data.(*UpstreamError); ok {
 				out["upstream"] = up
 			}

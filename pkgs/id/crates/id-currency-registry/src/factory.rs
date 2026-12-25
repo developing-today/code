@@ -90,10 +90,11 @@ impl AccountKind {
     }
 }
 
-/// The creation-fixed account flags the factory sets, mirroring the
-/// `TigerBeetle` account flags the design names (section 3.2).
-/// (`linked` is a batching flag, not an account property the
-/// factory decides, so it is not represented here.)
+/// The creation-fixed account flags the factory sets.
+///
+/// They mirror the `TigerBeetle` account flags the design names
+/// (section 3.2). (`linked` is a batching flag, not an account
+/// property the factory decides, so it is not represented here.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AccountFlags {
     /// Reject a transfer that would make debits exceed credits
@@ -256,6 +257,30 @@ pub struct CurrencyAccounts {
     pub liquidity: Vec<(String, u128)>,
 }
 
+impl CurrencyAccounts {
+    /// Look up the derived liquidity account id for `direction`, if
+    /// present in this currency's liquidity set.
+    #[must_use]
+    pub fn liquidity_for(&self, direction: &str) -> Option<u128> {
+        self.liquidity
+            .iter()
+            .find(|(dir, _)| dir == direction)
+            .map(|(_, id)| *id)
+    }
+
+    /// All derived account ids in creation order: issuer, fee, burn,
+    /// followed by each liquidity account id.
+    #[must_use]
+    pub fn all_account_ids(&self) -> Vec<u128> {
+        let mut ids = Vec::with_capacity(3 + self.liquidity.len());
+        ids.push(self.issuer);
+        ids.push(self.fee);
+        ids.push(self.burn);
+        ids.extend(self.liquidity.iter().map(|(_, id)| *id));
+        ids
+    }
+}
+
 /// The deterministic account factory (section 3.3). Stateless: all
 /// identity is derived, so one instance serves every currency.
 #[derive(Debug, Default, Clone, Copy)]
@@ -374,6 +399,45 @@ pub mod transfer_code {
         Unreserved,
     }
 
+    impl TransferClass {
+        /// Stable lowercase label for this transfer class.
+        #[must_use]
+        pub const fn as_str(self) -> &'static str {
+            match self {
+                Self::Issuance => "issuance",
+                Self::HolderTransfer => "holder_transfer",
+                Self::ConversionLeg => "conversion_leg",
+                Self::Fee => "fee",
+                Self::Correction => "correction",
+                Self::PendingHoldRedemption => "pending_hold_redemption",
+                Self::Unreserved => "unreserved",
+            }
+        }
+
+        /// The inclusive reserved `(start, end)` `u16` range for this
+        /// class, or `None` for [`Self::Unreserved`].
+        #[must_use]
+        pub const fn range(self) -> Option<(u16, u16)> {
+            match self {
+                Self::Issuance => Some((ISSUANCE_START, ISSUANCE_END)),
+                Self::HolderTransfer => Some((HOLDER_TRANSFER_START, HOLDER_TRANSFER_END)),
+                Self::ConversionLeg => Some((CONVERSION_LEG_START, CONVERSION_LEG_END)),
+                Self::Fee => Some((FEE_START, FEE_END)),
+                Self::Correction => Some((CORRECTION_START, CORRECTION_END)),
+                Self::PendingHoldRedemption => {
+                    Some((PENDING_HOLD_REDEMPTION_START, PENDING_HOLD_REDEMPTION_END))
+                }
+                Self::Unreserved => None,
+            }
+        }
+
+        /// Whether this class occupies a reserved transfer-code range.
+        #[must_use]
+        pub const fn is_reserved(self) -> bool {
+            !matches!(self, Self::Unreserved)
+        }
+    }
+
     /// First issuance (mint) code.
     pub const ISSUANCE_START: u16 = 0x0001;
     /// Last issuance (mint) code.
@@ -414,5 +478,156 @@ pub mod transfer_code {
             }
             _ => TransferClass::Unreserved,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::transfer_code::{self, TransferClass};
+    use super::*;
+    use crate::registry::{CurrencyStatus, SupplyPolicy};
+
+    #[derive(Debug, Default)]
+    struct MockCluster {
+        created: BTreeSet<u128>,
+        fail_message: Option<String>,
+    }
+
+    impl AccountCluster for MockCluster {
+        fn create_account(&mut self, spec: &AccountSpec) -> Result<CreateOutcome, ClusterError> {
+            if let Some(msg) = &self.fail_message {
+                return Err(ClusterError {
+                    message: msg.clone(),
+                });
+            }
+            if self.created.insert(spec.id) {
+                Ok(CreateOutcome::Created)
+            } else {
+                Ok(CreateOutcome::Exists)
+            }
+        }
+    }
+
+    fn sample_currency_record() -> CurrencyRecord {
+        CurrencyRecord {
+            ledger_id: 0x0010_0001,
+            currency_id: "usd-test".to_owned(),
+            name: "Test Dollar".to_owned(),
+            symbol: "USDX".to_owned(),
+            scale: 2,
+            issuer_id: "issuer-1".to_owned(),
+            supply_policy: SupplyPolicy {
+                mintable: true,
+                cap: None,
+                policy_uri: None,
+            },
+            status: CurrencyStatus::Active,
+            graph_object_id: None,
+        }
+    }
+
+    #[test]
+    fn derive_account_id_is_deterministic_and_length_prefixed() {
+        let a = derive_account_id(0x0010_0001, AccountKind::Holder, "ab", "c");
+        let b = derive_account_id(0x0010_0001, AccountKind::Holder, "a", "bc");
+        let a_repeat = derive_account_id(0x0010_0001, AccountKind::Holder, "ab", "c");
+        assert_eq!(a, a_repeat);
+        assert_ne!(a, b);
+        assert_ne!(
+            derive_account_id(0x0010_0001, AccountKind::Holder, "ab", "c"),
+            derive_account_id(0x0010_0002, AccountKind::Holder, "ab", "c")
+        );
+    }
+
+    #[test]
+    fn account_kind_flags_match_policy() {
+        assert!(!AccountKind::Issuer.flags().debits_must_not_exceed_credits);
+        assert!(!AccountKind::Liquidity.flags().history);
+        assert!(AccountKind::Fee.flags().debits_must_not_exceed_credits);
+        assert!(!AccountKind::Fee.flags().history);
+        assert!(AccountKind::Burn.flags().debits_must_not_exceed_credits);
+        assert!(AccountKind::Holder.flags().debits_must_not_exceed_credits);
+        assert!(AccountKind::Holder.flags().history);
+    }
+
+    #[test]
+    fn ensure_currency_accounts_is_idempotent_and_queryable() -> Result<(), FactoryError> {
+        let mut cluster = MockCluster::default();
+        let currency = sample_currency_record();
+
+        let first = Factory::ensure_currency_accounts(
+            &mut cluster,
+            &currency,
+            "lp-main",
+            &["inbound", "outbound"],
+        )?;
+        let second = Factory::ensure_currency_accounts(
+            &mut cluster,
+            &currency,
+            "lp-main",
+            &["inbound", "outbound"],
+        )?;
+        assert_eq!(first, second);
+        assert_eq!(cluster.created.len(), 5);
+        assert_eq!(
+            first.liquidity_for("inbound"),
+            Some(derive_account_id(
+                currency.ledger_id,
+                AccountKind::Liquidity,
+                "lp-main",
+                "inbound",
+            ))
+        );
+        assert_eq!(first.liquidity_for("missing"), None);
+        assert_eq!(first.all_account_ids().len(), 5);
+        assert_eq!(first.all_account_ids()[0], first.issuer);
+        assert_eq!(first.all_account_ids()[1], first.fee);
+        assert_eq!(first.all_account_ids()[2], first.burn);
+
+        cluster.fail_message = Some("timeout".to_owned());
+        let err = Factory::ensure_account(
+            &mut cluster,
+            currency.ledger_id,
+            "holder-1",
+            AccountKind::Holder,
+            "",
+        );
+        assert_eq!(
+            err,
+            Err(FactoryError::Cluster(ClusterError {
+                message: "timeout".to_owned(),
+            }))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn transfer_class_ranges_and_labels_roundtrip() {
+        let reserved = [
+            TransferClass::Issuance,
+            TransferClass::HolderTransfer,
+            TransferClass::ConversionLeg,
+            TransferClass::Fee,
+            TransferClass::Correction,
+            TransferClass::PendingHoldRedemption,
+        ];
+        for class in reserved {
+            assert!(class.is_reserved());
+            assert!(!class.as_str().is_empty());
+            if let Some((start, end)) = class.range() {
+                assert_eq!(transfer_code::classify(start), class);
+                assert_eq!(transfer_code::classify(end), class);
+            } else {
+                assert!(class.range().is_some());
+            }
+        }
+        assert!(!TransferClass::Unreserved.is_reserved());
+        assert_eq!(TransferClass::Unreserved.range(), None);
+        assert_eq!(TransferClass::Unreserved.as_str(), "unreserved");
+        assert_eq!(transfer_code::classify(0x0000), TransferClass::Unreserved);
+        assert_eq!(transfer_code::classify(0x0500), TransferClass::Unreserved);
+        assert_eq!(transfer_code::classify(0xEFFF), TransferClass::Unreserved);
     }
 }

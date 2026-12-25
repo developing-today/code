@@ -94,7 +94,10 @@ function asR2Bucket(backend: MapBackend): R2ListableBucket {
       await backend.put(key, value instanceof Uint8Array ? value : new Uint8Array(value));
     },
     delete: (key: string) => backend.delete(key),
-    list: (prefix: string) => backend.list(prefix),
+    list: async ({ prefix }) => ({
+      objects: (await backend.list(prefix)).map((key) => ({ key })),
+      truncated: false,
+    }),
   };
 }
 
@@ -277,7 +280,11 @@ function workerEnv(world: ReturnType<typeof publicPlaneWorld>, withPlane = true)
   } as never;
 }
 
-function call(env: never, path: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
+function call(
+  env: never,
+  path: string,
+  init: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
+): Promise<Response> {
   return worker.fetch(
     new Request(`https://hosted.test${path}`, {
       method: init.method ?? "POST",
@@ -286,6 +293,7 @@ function call(env: never, path: string, init: { method?: string; body?: unknown 
         authorization: `Bearer ${CALLER_TOKEN}`,
         "x-binding-id": PUBLISHER,
         "x-jurisdiction": "us",
+        ...(init.headers ?? {}),
       },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     }),
@@ -345,10 +353,23 @@ test("publication flow through the Worker entry point (#12807)", async () => {
   await verifyReadCapability(KEY, contentId, US_PUBLIC, capability, new Date().toISOString());
 
   // Read through the route: bytes served via the publication
-  // reference alone.
+  // reference alone, with revalidating cache headers and ETag.
   const readRes = await call(env, `/v1/publications/read/${contentId}`, { method: "GET" });
   assert.equal(readRes.status, 200);
+  assert.equal(readRes.headers.get("cache-control"), "public, max-age=60, must-revalidate");
+  assert.equal(readRes.headers.get("x-content-type-options"), "nosniff");
+  const expectedEtag = `"${contentId}"`;
+  assert.equal(readRes.headers.get("etag"), expectedEtag);
   assert.deepEqual(new Uint8Array(await readRes.arrayBuffer()), PAYLOAD);
+
+  // Conditional GET returns 304 while the publication is live.
+  const notMod = await call(env, `/v1/publications/read/${contentId}`, {
+    method: "GET",
+    headers: { "if-none-match": expectedEtag },
+  });
+  assert.equal(notMod.status, 304);
+  assert.equal(notMod.headers.get("etag"), expectedEtag);
+  assert.equal((await notMod.arrayBuffer()).byteLength, 0);
 
   // The R2 adapter declares no CDN-eligible replica class, so the
   // CDN-path route on this plane refuses explicitly (409) — the
@@ -358,12 +379,17 @@ test("publication flow through the Worker entry point (#12807)", async () => {
   assert.equal(cdnRes.status, 409, await cdnRes.clone().text());
   assert.equal(((await cdnRes.json()) as { error: string }).error, "cdn_not_eligible");
 
-  // Unpublish through the route: new minting stops at once.
+  // Unpublish through the route: new minting and conditional reads stop at once.
   const unpublishRes = await call(env, "/v1/publications/unpublish", {
     body: { publication_id: published.publication_id },
   });
   assert.equal(unpublishRes.status, 200, await unpublishRes.clone().text());
   assert.equal(((await unpublishRes.json()) as { removed: boolean }).removed, true);
+  const afterUnpub = await call(env, `/v1/publications/read/${contentId}`, {
+    method: "GET",
+    headers: { "if-none-match": expectedEtag },
+  });
+  assert.equal(afterUnpub.status, 403);
   const remintRes = await call(env, "/v1/publications/mint", { body: { content_id: contentId } });
   assert.equal(remintRes.status, 403);
   assert.equal(((await remintRes.json()) as { error: string }).error, "not_published");
@@ -372,10 +398,9 @@ test("publication flow through the Worker entry point (#12807)", async () => {
   // epoch with it (the stale-path consequence is pinned in the
   // CDN-eligible test below).
   await worker.scheduled({ cron: "23 */6 * * *" }, env);
-  const epochRow = world
-    .dbs.get("us")!
-    .prepare("SELECT epoch FROM publication_cdn_epoch WHERE id = 1")
-    .get() as { epoch: number };
+  const epochRow = world.dbs.get("us")!.prepare("SELECT epoch FROM publication_cdn_epoch WHERE id = 1").get() as {
+    epoch: number;
+  };
   assert.equal(epochRow.epoch, 1);
 });
 
@@ -416,10 +441,9 @@ test("CDN path through the entry point, staled by the GC sweep schedule (#12807)
   });
   assert.equal(unpublishRes.status, 200, await unpublishRes.clone().text());
   await worker.scheduled({ cron: "23 */6 * * *" }, env);
-  const epochRow = world
-    .dbs.get("us")!
-    .prepare("SELECT epoch FROM publication_cdn_epoch WHERE id = 1")
-    .get() as { epoch: number };
+  const epochRow = world.dbs.get("us")!.prepare("SELECT epoch FROM publication_cdn_epoch WHERE id = 1").get() as {
+    epoch: number;
+  };
   assert.equal(epochRow.epoch, 1);
   const staleRes = await call(env, "/v1/publications/verify-cdn", { body: { url: cdn.url } });
   assert.equal(staleRes.status, 410);
@@ -448,7 +472,9 @@ test("publication routes fail closed: unknown route, missing binding, missing pu
   assert.equal(unauthenticated.status, 401);
   assert.equal(((await unauthenticated.json()) as { error: string }).error, "unauthenticated_caller");
 
-  const unconfigured = await call(workerEnv(world, false), "/v1/publications/mint", { body: { content_id: "ab".repeat(32) } });
+  const unconfigured = await call(workerEnv(world, false), "/v1/publications/mint", {
+    body: { content_id: "ab".repeat(32) },
+  });
   assert.equal(unconfigured.status, 503);
   assert.equal(((await unconfigured.json()) as { error: string }).error, "publication_unavailable");
 
@@ -494,4 +520,49 @@ test("publication routes fail closed: unknown route, missing binding, missing pu
   );
   assert.equal(keylessRes.status, 503);
   assert.equal(((await keylessRes.json()) as { error: string }).error, "publication_unavailable");
+});
+
+test("public plane fails closed on malformed read contentId, non-numeric content-length, and oversized bodies", async () => {
+  const world = publicPlaneWorld();
+  await seed(world);
+  const stub = publicPlaneStub(world.ns as never, "us");
+
+  // Malformed contentId on GET /v1/publications/read/<bad> fails closed 400 before ETag/If-None-Match handling.
+  const badRead = await stub.fetch(
+    new Request("https://hosted.internal/v1/publications/read/not-a-sha256", {
+      method: "GET",
+      headers: { [HDR_PUBLICATION_PUBLISHER]: PUBLISHER, "if-none-match": "*" },
+    }),
+  );
+  assert.equal(badRead.status, 400);
+
+  // Non-numeric content-length fails closed with 400 invalid_body (not 413).
+  const badLen = await stub.fetch(
+    new Request("https://hosted.internal/v1/publications/mint", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": "abc",
+        [HDR_PUBLICATION_PUBLISHER]: PUBLISHER,
+      },
+      body: JSON.stringify({ content_id: "ab".repeat(32) }),
+    }),
+  );
+  assert.equal(badLen.status, 400);
+  assert.equal(((await badLen.json()) as { error: string }).error, "invalid_body");
+
+  // Declared content-length above 4096 bytes fails closed with 413 body_too_large.
+  const overLen = await stub.fetch(
+    new Request("https://hosted.internal/v1/publications/mint", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": "4097",
+        [HDR_PUBLICATION_PUBLISHER]: PUBLISHER,
+      },
+      body: "{}",
+    }),
+  );
+  assert.equal(overLen.status, 413);
+  assert.equal(((await overLen.json()) as { error: string }).error, "body_too_large");
 });

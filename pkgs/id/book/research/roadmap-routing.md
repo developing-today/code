@@ -1,6 +1,6 @@
 # Route each open issue to its next proof
 
-Use the [Current ID issue map](current-issue-map.md) for the latest published issue census and blocker changes.
+Start with the [ordered pickup list](ordered-pickup.md) and [five-year roadmap](five-year-roadmap.md) for current work. The [issue map](current-issue-map.md) records earlier ranks and blocker changes.
 
 The saved November 23, 7:41 a.m. Central issue map contains **216 distinct open issues**. [Issue routes](evidence/issue-routes.csv) assigns one primary chapter and one proposed proof or decision to each row. The rows keep the original issue numbers, rank, status, priority, gate text, native and body dependencies, latest-comment links and PR evidence. No issues changed rank or ownership as a result. The program tracker #13240 remains above the label-filtered census. The [Integrated implementation plan](implementation-plan.md) and [Current ID issue map](current-issue-map.md) serve different purposes: the former sequences program work and the latter records the live open census and dependency graph for each issue.
 

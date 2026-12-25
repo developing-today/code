@@ -49,6 +49,13 @@ export const CANONICAL_CEILING: Readonly<Record<Ceiling, string>> = {
   "secret-bearing": "sensitive",
 };
 
+/** Parse a legacy or canonical ceiling name into its legacy runtime rung. */
+export function ceilingFromName(value: unknown): Ceiling | null {
+  if (typeof value !== "string") return null;
+  if ((CEILINGS as readonly string[]).includes(value)) return value as Ceiling;
+  return CEILINGS.find((ceiling) => CANONICAL_CEILING[ceiling] === value) ?? null;
+}
+
 /**
  * True when a service-reported `effective_ceiling` names exactly the
  * rung `ceiling`, in either spelling. Any other value, including a
@@ -73,6 +80,19 @@ const CORPUS_ID = /^[A-Za-z0-9._-]{1,128}$/;
 /** True for a well-formed corpus id. */
 export function isCorpusId(value: unknown): value is string {
   return typeof value === "string" && CORPUS_ID.test(value);
+}
+
+/**
+ * Launchpad user identities (#30921): the signed-in user's graph
+ * identity as the Launchpad door states it — the same shape the
+ * search service accepts (`atlas_core::launchpad`): 1–128 chars
+ * of `[A-Za-z0-9._:-]` (hex graph keys and login-shaped ids).
+ */
+const LAUNCHPAD_USER = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** True for a well-formed Launchpad user identity. */
+export function isLaunchpadUser(value: unknown): value is string {
+  return typeof value === "string" && LAUNCHPAD_USER.test(value);
 }
 
 /**

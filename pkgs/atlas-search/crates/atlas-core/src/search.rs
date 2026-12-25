@@ -17,7 +17,11 @@ use crate::embed::QueryEmbedder;
 use crate::error::{Error, Result};
 use crate::filters::{Filters, Sensitivity};
 use crate::fusion::{FusedEntry, fts_match_expr, fuse_with_parameters};
-use crate::trace::{TraceContext, TraceSink, build_trace_record, new_query_id};
+use crate::launchpad::{CandidateFacts, LaunchpadScope};
+use crate::query_embed::{QueryEmbedInput, QueryEmbedStore};
+use crate::trace::{
+    Provenance, TraceContext, TraceSink, build_trace_record, new_query_id, rfc3339_utc,
+};
 use crate::types::{
     BranchPools, BranchQuery, ChunkDetail, DEFAULT_MODEL, NeighborRow, VectorBackend, round6,
 };
@@ -93,6 +97,15 @@ pub struct SearchOptions {
     /// state its surface's context gets the strictest outbound
     /// treatment. Front-ends state their context explicitly.
     pub context: DisclosureContext,
+    /// The Launchpad per-user scope (#30921): when present, the
+    /// output boundary additionally requires every candidate to
+    /// satisfy the scope's classification policy (public GitHub +
+    /// graph-internal + the scoped user's own data), and
+    /// full-content payloads (parent message, hydration, neighbor
+    /// expansion) are withheld, since they carry text beyond the
+    /// classified chunk. Absent for every pre-Launchpad caller —
+    /// behavior is then unchanged byte for byte.
+    pub launchpad: Option<LaunchpadScope>,
 }
 
 impl Default for SearchOptions {
@@ -111,6 +124,7 @@ impl Default for SearchOptions {
             vector_backend: VectorBackend::Scan,
             parameters: SearchParametersV1::default(),
             context: DisclosureContext::PublicSurface,
+            launchpad: None,
         }
     }
 }
@@ -176,6 +190,11 @@ pub struct TraceJob<'a> {
     pub sink: &'a dyn TraceSink,
     pub ctx: TraceContext,
     pub query_id: String,
+    /// The G2 query-embed store (#18608), when the front-end
+    /// attached one: the query vector the vector branch computed
+    /// is persisted through it before the trace record is built,
+    /// behind the same fail-closed discipline.
+    pub embed_store: Option<&'a QueryEmbedStore>,
 }
 
 /// [`run_search`] with query-trace capture (issue #9973, design
@@ -198,6 +217,33 @@ pub fn run_search_traced(
         &BackendBranchExecutor::new(backend),
         sink,
         ctx,
+    )
+}
+
+/// [`run_search_traced`] with the G2 query-embed store attached
+/// (#18608): the query vector is persisted as
+/// `atlas-query-embed/v1` (or withheld by the section 3.3
+/// retention gate) and the trace record carries the outcome in
+/// its `query_embed` key.
+#[allow(clippy::too_many_arguments)]
+pub fn run_search_traced_with_query_embeds(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    sink: &dyn TraceSink,
+    ctx: TraceContext,
+    embed_store: &QueryEmbedStore,
+) -> Result<Json> {
+    run_search_with_executor_traced_impl(
+        backend,
+        embedder,
+        filters,
+        opts,
+        &BackendBranchExecutor::new(backend),
+        sink,
+        ctx,
+        Some(embed_store),
     )
 }
 
@@ -227,10 +273,53 @@ pub fn run_search_with_executor_traced(
     sink: &dyn TraceSink,
     ctx: TraceContext,
 ) -> Result<Json> {
+    run_search_with_executor_traced_impl(
+        backend, embedder, filters, opts, executor, sink, ctx, None,
+    )
+}
+
+/// [`run_search_with_executor_traced`] with the G2 query-embed
+/// store attached (#18608); see
+/// [`run_search_traced_with_query_embeds`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_search_with_executor_traced_with_query_embeds(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    executor: &dyn BranchPoolExecutor,
+    sink: &dyn TraceSink,
+    ctx: TraceContext,
+    embed_store: &QueryEmbedStore,
+) -> Result<Json> {
+    run_search_with_executor_traced_impl(
+        backend,
+        embedder,
+        filters,
+        opts,
+        executor,
+        sink,
+        ctx,
+        Some(embed_store),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_search_with_executor_traced_impl(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    executor: &dyn BranchPoolExecutor,
+    sink: &dyn TraceSink,
+    ctx: TraceContext,
+    embed_store: Option<&QueryEmbedStore>,
+) -> Result<Json> {
     let job = TraceJob {
         sink,
         ctx,
         query_id: new_query_id(),
+        embed_store,
     };
     run_search_impl(backend, embedder, filters, opts, executor, Some(&job))
 }
@@ -308,8 +397,11 @@ fn run_search_impl(
     }
     let pools = executor.branch_pools(
         &BranchQuery {
+            query_text: Some(opts.query.clone()),
             match_expr,
-            query_vector: qvec,
+            // The traced path keeps its own handle on the vector
+            // for the G2 query-embed store (#18608).
+            query_vector: qvec.clone(),
             pool: opts.pool,
             shard_top_k: opts.parameters.shard_top_k,
             global_top_k: opts.parameters.global_top_k,
@@ -390,13 +482,44 @@ fn run_search_impl(
     // `span_filter_payload`).
     let all_ids: Vec<i64> = ranked.iter().map(|e| e.chunk_id).collect();
     let all_details = details_map(backend, &all_ids)?;
+    // The Launchpad scope's owner facts (#30921): read once for
+    // the whole candidate set, only when a scope is present — an
+    // unscoped search pays nothing and changes nothing.
+    let owner_map = match &opts.launchpad {
+        Some(_) => backend.chunk_owners(&all_ids)?,
+        None => std::collections::HashMap::new(),
+    };
     let mut permitted: std::collections::HashSet<i64> = std::collections::HashSet::new();
     let mut withheld = 0usize;
+    let mut launchpad_withheld = 0usize;
     for e in &ranked {
         // No detail row: the candidate renders nowhere (the
         // flat/grouped paths already skip it), and it is not a
         // disclosure decision, so it is not counted as withheld.
         if let Some(d) = all_details.get(&e.chunk_id) {
+            if let Some(scope) = &opts.launchpad {
+                // Scoped surface (#30921): the scope predicate is
+                // the boundary rule. It is strictly narrower than
+                // the hosted-per-user context for shared content,
+                // and its one widening — the owner's own `private`
+                // content — is the owner case, restricted to
+                // chunks stamped with the requester's identity.
+                // The context intersection is not applied on top:
+                // its `internal` cap would silently empty the own
+                // class the scope exists to serve.
+                let owners = owner_map.get(&e.chunk_id).cloned().unwrap_or_default();
+                let facts = CandidateFacts::from_detail(
+                    d,
+                    pools.candidate_corpora.get(&e.chunk_id).map(String::as_str),
+                    owners,
+                );
+                if scope.admits(&facts) {
+                    permitted.insert(e.chunk_id);
+                } else {
+                    launchpad_withheld += 1;
+                }
+                continue;
+            }
             let class = chunk_classification(d.eff_sensitivity.as_deref());
             if opts
                 .context
@@ -417,18 +540,37 @@ fn run_search_impl(
             filters.max_sensitivity.name(),
         ));
     }
+    if launchpad_withheld > 0 {
+        notes.push(format!(
+            "disclosure: launchpad scope withheld {} candidate(s) (classes public-github + graph-internal + own; secret tier and other users' private content are never served)",
+            launchpad_withheld,
+        ));
+    }
     // Full-content payloads (the parent message, hydration)
     // carry text beyond the classified chunk itself; a public
     // surface cannot safely filter them at chunk granularity,
     // so they are withheld there outright (design section 4:
     // "if an output cannot be safely filtered, withhold it").
-    let withhold_full_content = opts.context == DisclosureContext::PublicSurface
-        && (opts.with_message || opts.parameters.hydrate > 0);
+    let withhold_full_content = opts.launchpad.is_some()
+        || (opts.context == DisclosureContext::PublicSurface
+            && (opts.with_message || opts.parameters.hydrate > 0));
     if withhold_full_content {
-        notes.push(
-            "disclosure: context public-surface withholds full-content message/hydration payloads"
-                .to_string(),
-        );
+        if opts.launchpad.is_some()
+            && (opts.with_message || opts.parameters.hydrate > 0 || opts.expand > 0)
+        {
+            notes.push(
+                "disclosure: launchpad scope withholds full-content message/hydration/expansion payloads"
+                    .to_string(),
+            );
+        }
+        if opts.context == DisclosureContext::PublicSurface
+            && (opts.with_message || opts.parameters.hydrate > 0)
+        {
+            notes.push(
+                "disclosure: context public-surface withholds full-content message/hydration payloads"
+                    .to_string(),
+            );
+        }
     }
 
     let mut out = if opts.parameters.raw_mode == RawMode::Branches {
@@ -546,6 +688,24 @@ fn run_search_impl(
             .expect("envelope is an object")
             .insert("vector".into(), Json::Object(v));
     }
+    // Query-as-data (#18607, design section 6.3): every response
+    // envelope carries the `versions` short form next to
+    // `query_id`, gathered once from the same provenance the
+    // trace record carries, so a caller can cite the versions
+    // that produced an answer without fetching the record.
+    let provenance = Provenance::gather(opts, &pools);
+    out.as_object_mut()
+        .expect("envelope is an object")
+        .insert("versions".into(), provenance.versions_short_form());
+    // The Launchpad scope is always stated on its answer (#30921):
+    // a scoped envelope names the user and the classes it ran
+    // under, so a served answer can never be mistaken for an
+    // unscoped one downstream.
+    if let Some(scope) = &opts.launchpad {
+        out.as_object_mut()
+            .expect("envelope is an object")
+            .insert("launchpad".into(), scope.describe());
+    }
     if let (Some(job), Some((instant, started_ms))) = (trace, trace_started) {
         // Trace capture (issue #9973): resolve details for EVERY
         // pool entrant (not only the served top-k), build the
@@ -557,6 +717,26 @@ fn run_search_impl(
         let details = &all_details;
         let mut served: Vec<i64> = Vec::new();
         collect_served(out.get("results"), &mut served);
+        // Query-embed store (#18608, design section 3.1): the
+        // vector the vector branch computed is persisted once
+        // per distinct query — or withheld by the section 3.3
+        // retention gate — before the trace record carries its
+        // outcome. Behind the same fail-closed discipline as
+        // the trace: a store failure fails the search. FTS-only
+        // searches computed no vector; their embeds arrive via
+        // the section 3.2 async path, so the key stays null.
+        let query_embed = match (job.embed_store, &qvec) {
+            (Some(store), Some(vector)) => Some(store.record(&QueryEmbedInput {
+                query: &opts.query,
+                model: &opts.model,
+                vector,
+                first_query_id: &job.query_id,
+                ts: &rfc3339_utc(started_ms),
+                context: opts.context,
+                retain_query_text: job.ctx.retain_query_text,
+            })?),
+            _ => None,
+        };
         let record = build_trace_record(
             &job.query_id,
             &job.ctx,
@@ -571,6 +751,8 @@ fn run_search_impl(
             &vec_dist,
             details,
             &served,
+            &provenance,
+            query_embed.as_ref(),
         );
         job.sink.write_trace(&record)?;
         out.as_object_mut()
@@ -666,7 +848,7 @@ pub fn run_get_chunk(backend: &dyn SearchBackend, chunk_id: i64, neighbors: usiz
         chunk_id,
         neighbors,
         DisclosureContext::LocalOwner,
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
     )
 }
 
@@ -744,6 +926,45 @@ pub fn run_get_chunk_with_context(
     Ok(Json::Object(out))
 }
 
+/// The by-id lookup under a Launchpad scope (#30921): the chunk
+/// must satisfy the scope predicate, and a withheld chunk reads
+/// exactly like a missing one — the lookup must not confirm that
+/// classified content exists. Neighbor expansion is withheld
+/// under a scope (neighbor text is classified by sensitivity
+/// only, so it cannot be safely filtered by source/owner class);
+/// the served payload is the admitted chunk itself, under the
+/// local-owner context like the unscoped explicit-id path.
+pub fn run_get_chunk_scoped(
+    backend: &dyn SearchBackend,
+    chunk_id: i64,
+    scope: &LaunchpadScope,
+    grant: Sensitivity,
+) -> Result<Json> {
+    let details = backend.chunk_details(&[chunk_id])?;
+    let Some(d) = details.iter().find(|d| d.chunk_id == chunk_id) else {
+        return Err(Error::fatal(format!("chunk {chunk_id} not found")));
+    };
+    let owners = backend
+        .chunk_owners(&[chunk_id])?
+        .remove(&chunk_id)
+        .unwrap_or_default();
+    let facts = CandidateFacts::from_detail(d, None, owners);
+    if !scope.admits(&facts) {
+        return Err(Error::fatal(format!("chunk {chunk_id} not found")));
+    }
+    // `grant` bounds the derived payloads (occurrence
+    // provenance) exactly as on the unscoped path: the scope
+    // narrows what may be served, it never widens the caller's
+    // ceiling.
+    run_get_chunk_with_context(
+        backend,
+        chunk_id,
+        0,
+        DisclosureContext::LocalOwner,
+        grant,
+    )
+}
+
 fn details_map(backend: &dyn SearchBackend, ids: &[i64]) -> Result<HashMap<i64, ChunkDetail>> {
     let rows = backend.chunk_details(ids)?;
     Ok(rows.into_iter().map(|d| (d.chunk_id, d)).collect())
@@ -804,9 +1025,12 @@ fn session_obj(d: &ChunkDetail) -> Json {
     );
     s.insert(
         "sensitivity".into(),
-        d.eff_sensitivity
-            .as_ref()
-            .map_or(Json::Null, |v| Json::String(v.clone())),
+        d.eff_sensitivity.as_ref().map_or(Json::Null, |v| {
+            Json::String(
+                Sensitivity::from_published_name(v)
+                    .map_or_else(|| v.clone(), |rung| rung.canonical_name().to_owned()),
+            )
+        }),
     );
     Json::Object(s)
 }
@@ -848,7 +1072,14 @@ fn entry_chunk_extras(
     if let Some(Some(dist)) = vec_dist.get(&e.chunk_id) {
         entry.insert("vector_distance".into(), json!(round6(*dist)));
     }
-    if opts.expand > 0 {
+    // Under a Launchpad scope (#30921) both payloads below are
+    // withheld outright: neighbor text and the parent message
+    // carry content beyond the classified chunk, and the span /
+    // neighbor filters classify by sensitivity only — they
+    // cannot apply the scope's source/owner classes. An output
+    // that cannot be safely filtered is withheld (design
+    // section 4); the withholding is noted at the boundary.
+    if opts.expand > 0 && opts.launchpad.is_none() {
         entry.insert(
             "context".into(),
             neighbor_map(backend, d, opts.expand, opts.context, grant)?,
@@ -860,7 +1091,7 @@ fn entry_chunk_extras(
     // contexts gate it on the served chunk's own classification
     // via the disclosure pass that admitted the chunk, and
     // span-filter it per sibling chunk (#12624).
-    if opts.with_message && opts.context != DisclosureContext::PublicSurface {
+    if opts.with_message && opts.context != DisclosureContext::PublicSurface && opts.launchpad.is_none() {
         entry.insert(
             "message".into(),
             message_obj(backend, d, opts.context, grant, record)?,
@@ -1255,6 +1486,7 @@ mod trace_tests {
                 }],
                 candidate_models: Default::default(),
                 candidate_corpora: Default::default(),
+                corpus_watermark: None,
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -1379,6 +1611,93 @@ mod trace_tests {
         let mut stripped = out.clone();
         stripped.as_object_mut().unwrap().remove("query_id");
         assert_eq!(stripped, plain);
+    }
+
+    #[test]
+    fn traced_search_with_query_embed_store_persists_the_query_vector() {
+        // Oracle (#18608, design section 3): a vector search
+        // with the store attached persists its query vector as
+        // atlas-query-embed/v1, the trace carries the outcome,
+        // a repeat reuses the embed_id without a second line,
+        // and the section 3.3 retention gate withholds the
+        // vector (stored: false) when the surface may not keep
+        // the query text.
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-search-embed-store-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = QueryEmbedStore::new(dir.clone());
+        let sink = VecSink::default();
+        let opts = SearchOptions {
+            mode: SearchMode::Vector,
+            context: DisclosureContext::LocalOwner,
+            ..SearchOptions::new("backup database")
+        };
+        let mut ctx = TraceContext::new("cli", "user", "test");
+        ctx.retain_query_text = true;
+        for _ in 0..2 {
+            run_search_traced_with_query_embeds(
+                &StubBackend,
+                &StubEmbedder,
+                &local_filters(),
+                &opts,
+                &sink,
+                ctx.clone(),
+                &store,
+            )
+            .unwrap();
+        }
+        let embed_lines: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("atlas-query-embeds-")
+            })
+            .flat_map(|e| {
+                std::fs::read_to_string(e.path())
+                    .unwrap()
+                    .lines()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(embed_lines.len(), 1, "one line per distinct query");
+        let embed_rec: Json = serde_json::from_str(&embed_lines[0]).unwrap();
+        assert_eq!(embed_rec["schema"], "atlas-query-embed/v1");
+        assert_eq!(embed_rec["dims"], 2);
+        assert_eq!(embed_rec["classification"], "secret-bearing");
+        let records = sink.records.lock().unwrap();
+        assert_eq!(records.len(), 2);
+        for rec in records.iter() {
+            assert_eq!(rec["query_embed"]["stored"], true);
+            assert_eq!(
+                rec["query_embed"]["embed_id"], embed_rec["embed_id"],
+                "repeat queries reuse the embed_id"
+            );
+            assert_eq!(rec["query_embed"]["model"], rec["query_embedding_model"]);
+        }
+        drop(records);
+        // Retention gate: retain_query_text = false stores no
+        // vector and the trace says so.
+        let gated_ctx = TraceContext::new("service-api", "agent", "test");
+        run_search_traced_with_query_embeds(
+            &StubBackend,
+            &StubEmbedder,
+            &local_filters(),
+            &opts,
+            &sink,
+            gated_ctx,
+            &store,
+        )
+        .unwrap();
+        let records = sink.records.lock().unwrap();
+        let gated = records.last().unwrap();
+        assert_eq!(gated["query_embed"]["stored"], false);
+        assert_eq!(gated["query_embed"]["embed_id"], Json::Null);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1574,6 +1893,7 @@ mod jaccard_tests {
                 vector: vec![],
                 candidate_models: Default::default(),
                 candidate_corpora: Default::default(),
+                corpus_watermark: None,
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -1663,5 +1983,259 @@ mod jaccard_tests {
         let notes = on["notes"].to_string();
         assert!(notes.contains("jaccard rescore"), "{notes}");
         assert!(notes.contains("1 near-exact"), "{notes}");
+    }
+}
+
+#[cfg(test)]
+mod session_obj_tests {
+    use super::*;
+
+    fn detail(sensitivity: Option<&str>) -> ChunkDetail {
+        ChunkDetail {
+            chunk_id: 1,
+            text: "text".into(),
+            chunk_idx: 0,
+            message_id: "m1".into(),
+            m_role: None,
+            session_id: "s1".into(),
+            s_title: None,
+            s_client: None,
+            s_created_at: None,
+            l_kind: None,
+            l_topics: None,
+            l_projects: None,
+            eff_sensitivity: sensitivity.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn session_obj_emits_canonical_sensitivity() {
+        // Oracle: the four-rung golden correspondence is
+        // shareable->public, personal->internal, local-only->private,
+        // and secret-bearing->sensitive. Published labels can already
+        // carry either spelling, so both forms must emit that same name.
+        let cases = [
+            ("shareable", "public"),
+            ("personal", "internal"),
+            ("local-only", "private"),
+            ("secret-bearing", "sensitive"),
+            ("public", "public"),
+            ("internal", "internal"),
+            ("private", "private"),
+            ("sensitive", "sensitive"),
+        ];
+
+        for (stored, expected) in cases {
+            let detail = detail(Some(stored));
+            let session = session_obj(&detail);
+            assert_eq!(
+                session["sensitivity"].as_str(),
+                Some(expected),
+                "stored {stored:?} should emit canonical {expected:?}"
+            );
+            assert_eq!(detail.eff_sensitivity.as_deref(), Some(stored));
+        }
+    }
+
+    #[test]
+    fn session_obj_preserves_unknown_and_absent_sensitivity() {
+        let unknown = session_obj(&detail(Some("unclassified")));
+        assert_eq!(unknown["sensitivity"].as_str(), Some("unclassified"));
+
+        let absent = session_obj(&detail(None));
+        assert_eq!(absent["sensitivity"], Json::Null);
+    }
+}
+
+#[cfg(test)]
+mod launchpad_tests {
+    use super::*;
+    use crate::types::{BranchHit, MessageRow, NeighborRow};
+
+    const ALICE: &str = "alice-graph-id";
+    const BOB: &str = "bob-graph-id";
+
+    /// The #30921 design supplement section 5 matrix as a stub
+    /// corpus. Chunk ids and their classification:
+    ///   1  public GitHub comment            -> serve (class a)
+    ///   2  Bob's internal graph forum post  -> serve (class b)
+    ///   3  Alice's own private chat         -> serve (class c)
+    ///   4  Bob's private chat               -> WITHHOLD
+    ///   5  secret-tier chunk (GitHub signal)-> WITHHOLD
+    ///   6  untiered chunk stamped Alice     -> WITHHOLD (fail closed)
+    ///   7  GitHub content at internal       -> WITHHOLD
+    ///   8  Alice's excluded personal life   -> WITHHOLD
+    ///   9  Bob's private graph content      -> WITHHOLD
+    ///  10  Alice's own public profile       -> serve (own class)
+    struct LaunchpadStub;
+
+    fn lp_detail(id: i64, client: &str, sensitivity: Option<&str>) -> ChunkDetail {
+        ChunkDetail {
+            chunk_id: id,
+            text: format!("chunk {id} text"),
+            chunk_idx: 0,
+            message_id: format!("m{id}"),
+            m_role: Some("user".to_string()),
+            session_id: format!("s{id}"),
+            s_title: None,
+            s_client: Some(client.to_string()),
+            s_created_at: None,
+            l_kind: Some("chat".to_string()),
+            l_topics: None,
+            l_projects: None,
+            eff_sensitivity: sensitivity.map(str::to_string),
+        }
+    }
+
+    impl SearchBackend for LaunchpadStub {
+        fn name(&self) -> &'static str {
+            "local"
+        }
+        fn vec_table(&self) -> &str {
+            "vec_stub"
+        }
+        fn notes(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn branch_pools(&self, _q: &BranchQuery, _f: &Filters) -> Result<BranchPools> {
+            Ok(BranchPools {
+                fts: (1..=10)
+                    .map(|chunk_id| BranchHit {
+                        chunk_id,
+                        dist: None,
+                    })
+                    .collect(),
+                vector: Vec::new(),
+                candidate_models: Default::default(),
+                candidate_corpora: Default::default(),
+                corpus_watermark: None,
+            })
+        }
+        fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
+            Ok(ids
+                .iter()
+                .filter_map(|&id| {
+                    Some(match id {
+                        1 => lp_detail(1, "github-comments", Some("public")),
+                        2 => lp_detail(2, "id", Some("internal")),
+                        3 => lp_detail(3, "claude-code", Some("private")),
+                        4 => lp_detail(4, "claude-code", Some("private")),
+                        5 => lp_detail(5, "github-issues", Some("sensitive")),
+                        6 => lp_detail(6, "claude-code", None),
+                        7 => lp_detail(7, "github-issues", Some("internal")),
+                        8 => lp_detail(8, "claude-code", Some("excluded_personal_life")),
+                        9 => lp_detail(9, "id", Some("private")),
+                        10 => lp_detail(10, "claude-code", Some("public")),
+                        _ => return None,
+                    })
+                })
+                .collect())
+        }
+        fn chunk_owners(
+            &self,
+            _ids: &[i64],
+        ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+            Ok([
+                (2, vec![BOB.to_string()]),
+                (3, vec![ALICE.to_string()]),
+                (4, vec![BOB.to_string()]),
+                (6, vec![ALICE.to_string()]),
+                (8, vec![ALICE.to_string()]),
+                (9, vec![BOB.to_string()]),
+                (10, vec![ALICE.to_string()]),
+            ]
+            .into_iter()
+            .collect())
+        }
+        fn neighbors(&self, _m: &str, _i: i64, _n: i64) -> Result<Vec<NeighborRow>> {
+            Ok(Vec::new())
+        }
+        fn message(&self, _m: &str) -> Result<Option<MessageRow>> {
+            Ok(None)
+        }
+    }
+
+    struct LpEmbedder;
+    impl QueryEmbedder for LpEmbedder {
+        fn embed_query(&self, _t: &str, _trunc: usize) -> Result<Vec<f32>> {
+            Ok(vec![0.1, 0.2])
+        }
+    }
+
+    fn lp_filters() -> Filters {
+        // The pool bound the Launchpad door runs under: the
+        // widest SQL pre-filter, with the scope predicate as the
+        // deciding rule at the boundary.
+        Filters::new(vec![], vec![], vec![], vec![], "secret-bearing", None, None)
+            .expect("filters")
+    }
+
+    fn served_ids(out: &Json) -> Vec<i64> {
+        let mut ids: Vec<i64> = out["results"]
+            .as_array()
+            .expect("results array")
+            .iter()
+            .filter_map(|e| e["chunk_id"].as_i64())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn launchpad_scope_serves_exactly_the_three_classes() {
+        // Oracle: the #30921 spec — a query as Alice returns her
+        // own chats/comments + public GitHub + graph-internal,
+        // and NOT Bob's private content, secret-tier content, or
+        // any fail-closed edge (design supplement section 5).
+        let scope = LaunchpadScope::new(ALICE).expect("valid identity");
+        let opts = SearchOptions {
+            mode: SearchMode::Fts,
+            k: 10,
+            context: DisclosureContext::HostedPerUser,
+            launchpad: Some(scope),
+            ..SearchOptions::new("atlas")
+        };
+        let out = run_search(&LaunchpadStub, &LpEmbedder, &lp_filters(), &opts).unwrap();
+        assert_eq!(served_ids(&out), vec![1, 2, 3, 10]);
+        assert_eq!(out["launchpad"]["user"], ALICE);
+        let notes = out["notes"].to_string();
+        assert!(
+            notes.contains("launchpad scope withheld 6 candidate(s)"),
+            "withholding is on the record: {notes}"
+        );
+    }
+
+    #[test]
+    fn unscoped_search_keeps_the_context_rule_unchanged() {
+        // Oracle: without a scope the boundary is the pre-#30921
+        // context rule alone — the local owner's ceiling serves
+        // everything but the excluded chunk, and no launchpad
+        // block appears on the envelope.
+        let opts = SearchOptions {
+            mode: SearchMode::Fts,
+            k: 10,
+            context: DisclosureContext::LocalOwner,
+            ..SearchOptions::new("atlas")
+        };
+        let out = run_search(&LaunchpadStub, &LpEmbedder, &lp_filters(), &opts).unwrap();
+        assert_eq!(served_ids(&out), vec![1, 2, 3, 4, 5, 6, 7, 9, 10]);
+        assert!(out.get("launchpad").is_none());
+    }
+
+    #[test]
+    fn scoped_get_chunk_applies_the_same_predicate() {
+        // Oracle: the by-id path under a scope serves an admitted
+        // chunk and reads every withheld chunk — Bob's private,
+        // secret-tier, untiered — exactly like a missing one.
+        let scope = LaunchpadScope::new(ALICE).expect("valid identity");
+        let own = run_get_chunk_scoped(&LaunchpadStub, 3, &scope, Sensitivity::Sensitive);
+        assert!(own.is_ok(), "Alice's own private chunk serves: {own:?}");
+        let public =
+            run_get_chunk_scoped(&LaunchpadStub, 1, &scope, Sensitivity::Sensitive);
+        assert!(public.is_ok(), "public GitHub serves: {public:?}");
+        for id in [4, 5, 6, 9] {
+            let miss = run_get_chunk_scoped(&LaunchpadStub, id, &scope, Sensitivity::Sensitive);
+            assert!(miss.is_err(), "chunk {id} must be withheld under the scope");
+        }
     }
 }

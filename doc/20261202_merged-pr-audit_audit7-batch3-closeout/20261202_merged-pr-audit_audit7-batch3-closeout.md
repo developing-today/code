@@ -6,15 +6,15 @@ Closeout record for batch 3 of the Lane 4 merged-PR audit (tracking #13879, umbr
 
 All 250 entries in the authoritative batch 3 snapshot (`doc/2026-11-24T00-47-16Z_audit_merged-pr-audit-lane4/supplements/packets/developing-today-code-b3.json`, `payload.slice.pr_numbers`) are merged PRs, and each now has exactly one recorded PR-vs-issue verdict and exactly one `audit:*` outcome label, read back on 2026-12-02.
 
-| Outcome label | PRs |
-|---|---:|
-| `audit:complete` | 177 |
-| `audit:completed-later` | 30 |
-| `audit:partial` | 26 |
-| `audit:no-issue` | 15 |
-| `audit:gap-filed` | 1 |
-| `audit:bug-filed` | 1 |
-| **Total** | **250** |
+| Outcome label           |     PRs |
+| ----------------------- | ------: |
+| `audit:complete`        |     177 |
+| `audit:completed-later` |      30 |
+| `audit:partial`         |      26 |
+| `audit:no-issue`        |      15 |
+| `audit:gap-filed`       |       1 |
+| `audit:bug-filed`       |       1 |
+| **Total**               | **250** |
 
 ## What this closeout did
 
@@ -25,14 +25,14 @@ All 250 entries in the authoritative batch 3 snapshot (`doc/2026-11-24T00-47-16Z
 
 ## The six PRs audited here
 
-| PR | Spawning issue | Verdict | Basis |
-|---|---|---|---|
-| #7888 | #5973 | `audit:complete` | Follow-on clarification to the #7708 world-governance record: `threshold_auto` is an explicit, expiring opt-in and library ownership is attributed to #5969. #5973 is closed as completed. |
-| #7934 | #6840 | `audit:complete` | Adds the hard page bound and the node-shape guard that were the remainder of #6840 after #6574, with tests. #6840 is closed as completed. |
-| #7936 | #5771 (via batch #7297, task 14078) | `audit:completed-later` | Salvaged the Nix container-images workstream. Its docs said the Containerfile prototype was removed while the files and their CI consumers were still on main; #7999 completed that. |
-| #7999 | #5771 | `audit:completed-later` | Retired the superseded Dockerfiles and moved release and tier-2 CI to the Nix images (workstreams A–C). The rest landed in #8369 and #10421, and #5771 is closed as completed. |
-| #8009 | #5821 | `audit:complete` | Delivers the result-shaping and cursor-pagination decision record that #5821 asked for. #5821 was closed as completed against it. |
-| #8035 | #4951 | `audit:completed-later` | Makes the coverage join treat open fix PRs as in-flight, with tests. The merge-watch recheck named in its title landed later in #12743, and #4951 is closed as completed. |
+| PR    | Spawning issue                      | Verdict                 | Basis                                                                                                                                                                                      |
+| ----- | ----------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| #7888 | #5973                               | `audit:complete`        | Follow-on clarification to the #7708 world-governance record: `threshold_auto` is an explicit, expiring opt-in and library ownership is attributed to #5969. #5973 is closed as completed. |
+| #7934 | #6840                               | `audit:complete`        | Adds the hard page bound and the node-shape guard that were the remainder of #6840 after #6574, with tests. #6840 is closed as completed.                                                  |
+| #7936 | #5771 (via batch #7297, task 14078) | `audit:completed-later` | Salvaged the Nix container-images workstream. Its docs said the Containerfile prototype was removed while the files and their CI consumers were still on main; #7999 completed that.       |
+| #7999 | #5771                               | `audit:completed-later` | Retired the superseded Dockerfiles and moved release and tier-2 CI to the Nix images (workstreams A–C). The rest landed in #8369 and #10421, and #5771 is closed as completed.             |
+| #8009 | #5821                               | `audit:complete`        | Delivers the result-shaping and cursor-pagination decision record that #5821 asked for. #5821 was closed as completed against it.                                                          |
+| #8035 | #4951                               | `audit:completed-later` | Makes the coverage join treat open fix PRs as in-flight, with tests. The merge-watch recheck named in its title landed later in #12743, and #4951 is closed as completed.                  |
 
 No new gaps or bugs were found, so nothing was filed.
 

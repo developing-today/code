@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Super · ID</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23252237'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffb361' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23fff0c4'%3ES%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./hotel.css" />
+    <link rel="stylesheet" href="./fixtures.css" />
+    <link
+      rel="preload"
+      href="/try/store/api"
+      as="fetch"
+      crossorigin="anonymous"
+      fetchpriority="high"
+    />
+    <link rel="modulepreload" href="./main.mjs" fetchpriority="high" />
+    <link rel="modulepreload" href="./camera.mjs" />
+    <link rel="modulepreload" href="./controls.mjs" />
+    <link rel="modulepreload" href="./walk.mjs" />
+    <link rel="modulepreload" href="./cabinet.mjs" />
+    <link rel="modulepreload" href="./expressions.mjs" />
+    <link rel="modulepreload" href="./avatars/actions.mjs" />
+    <link rel="modulepreload" href="./labels.mjs" />
+    <link rel="modulepreload" href="./contacts.mjs" />
+    <link rel="modulepreload" href="./places.mjs" />
+    <link rel="modulepreload" href="./room-text.mjs" />
+    <link rel="modulepreload" href="./postcards.mjs" />
+    <link rel="modulepreload" href="./curation.mjs" />
+    <link rel="modulepreload" href="./events.mjs" />
+    <link rel="modulepreload" href="../community/portraits.mjs" />
+    <link rel="modulepreload" href="./floor.mjs" />
+    <link rel="modulepreload" href="./play.mjs" />
+    <link rel="modulepreload" href="./touch.mjs" />
+    <link rel="modulepreload" href="./art.mjs" />
+    <link rel="modulepreload" href="./tube.mjs" />
+    <link rel="modulepreload" href="./atmosphere.mjs" />
+    <link rel="modulepreload" href="./backroom.mjs" />
+    <link rel="modulepreload" href="./safety.mjs" />
+    <link rel="modulepreload" href="./sync.mjs" />
+    <link rel="modulepreload" href="./history.mjs" />
+    <link rel="modulepreload" href="./wardrobe.mjs" />
+    <link rel="modulepreload" href="./boards.mjs" />
+    <link rel="modulepreload" href="./forums.mjs" />
+    <link rel="modulepreload" href="./chat-log.mjs" />
+    <link rel="modulepreload" href="./command-host.mjs" />
+    <link rel="modulepreload" href="./commands.mjs" />
+    <link rel="modulepreload" href="./command-config.mjs" />
+    <link rel="modulepreload" href="./lanterns.mjs" />
+    <link rel="modulepreload" href="./rally.mjs" />
+    <link rel="modulepreload" href="../player/club/identity.mjs" />
+    <link rel="modulepreload" href="./sdk.mjs" />
+    <link rel="modulepreload" href="./scores.mjs" />
+    <link rel="modulepreload" href="./arcade-games.mjs" />
+    <link rel="modulepreload" href="./cabinet-registry.mjs" />
+    <link rel="modulepreload" href="./cards.mjs" />
+    <link rel="modulepreload" href="./theme-dag.mjs" />
+    <link rel="modulepreload" href="./music-jukebox.mjs" />
+    <link rel="modulepreload" href="./graph-sync.mjs" />
+    <script type="module" src="./main.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
+      <h1 class="sr-only">Super Hotel</h1>
+      <canvas
+        id="world"
+        tabindex="0"
+        aria-label="Super hotel. Walk with arrows or WASD. X interacts, Space jumps, Shift runs, Enter chats, R reads the room."
+      ></canvas>
+    </main>
+    <header id="hud">
+      <div class="sign">
+        <b>SUPER</b>
+        <div>
+          <strong id="room">Reception</strong
+          ><small id="status">Arriving…</small>
+        </div>
+      </div>
+      <button type="button" id="recover" hidden>Go back online</button>
+      <button
+        id="profile"
+        type="button"
+        aria-label="Profile and linked accounts"
+        hidden
+      >
+        <span class="profile-avatar" aria-hidden="true"></span>
+        <span class="profile-name"></span>
+      </button>
+      <button type="button" id="talk" aria-label="Chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 4h16v12H10l-6 5zM8 8h8m-8 4h5" />
+        </svg>
+        <span>Chat</span>
+      </button>
+      <button type="button" id="settings" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M10 2h4l.7 3 2 .9 2.7-1.4 2 3.5-2.3 2v4l2.3 2-2 3.5-2.7-1.4-2 .9-.7 3h-4l-.7-3-2-.9-2.7 1.4-2-3.5 2.3-2v-4L2.6 8l2-3.5 2.7 1.4 2-.9z"
+          />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+      <button type="button" id="menu" aria-label="Hotel menu" title="Hotel menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
+    </header>
+    <div id="hint" role="status"></div>
+    <div id="motion-note" role="status" aria-live="polite" hidden></div>
+    <div id="spoken" role="log" aria-live="polite" aria-atomic="true"></div>
+    <footer id="controls" aria-label="Movement and actions">
+      <div id="stick" role="group" aria-label="Drag to move">
+        <i aria-hidden="true"></i>
+        <svg viewBox="0 0 100 100" aria-hidden="true">
+          <path d="M45 12l5-5 5 5M45 88l5 5 5-5M12 45l-5 5 5 5M88 45l5 5-5 5" />
+        </svg>
+      </div>
+      <div id="commands" role="group" aria-label="Actions">
+        <button type="button" id="run" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 5l7 7-7 7m8-14 7 7-7 7" />
+          </svg>
+          Run
+        </button>
+        <button type="button" id="jump">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 10l6-6 6 6m-6-5v12M5 21h14" />
+          </svg>
+          Jump
+        </button>
+        <button type="button" id="act"><b>X</b><span>Action</span></button>
+      </div>
+    </footer>
+    <div id="keys">
+      WASD · Move　 Shift · Run　 Space · Jump　 X · Action　 Enter · Chat　 R ·
+      Read room
+    </div>
+    <dialog id="panel">
+      <header>
+        <h2 id="title"></h2>
+        <button type="button" id="exit" aria-label="Close">×</button>
+      </header>
+      <div id="content"></div>
+    </dialog>
+    <form id="compose" hidden>
+      <input
+        aria-label="Public room message"
+        placeholder="Say something to the room…"
+        maxlength="160"
+        autocomplete="off"
+      /><button type="submit">Send</button><button type="button" id="cancel">×</button
+      ><small
+        >Public chat and activity are recorded. Keep personal information
+        private.</small
+      >
+    </form>
+  </body>
+</html>

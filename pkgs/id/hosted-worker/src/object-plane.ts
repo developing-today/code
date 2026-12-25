@@ -187,15 +187,33 @@ export function capabilityBindingString(cap: Omit<ObjectReadCapability, "mac">):
   ].join("|");
 }
 
+const TEXT_ENCODER = new TextEncoder();
+const HMAC_KEY_CACHE = new WeakMap<Uint8Array, Promise<CryptoKey>>();
+
+function assertCapabilityKey(key: Uint8Array): void {
+  if (!(key instanceof Uint8Array) || key.byteLength === 0) {
+    throw new FailClosed(400, "invalid_capability_key", "capability HMAC key must be a non-empty Uint8Array");
+  }
+}
+
+function importHmacKey(key: Uint8Array): Promise<CryptoKey> {
+  assertCapabilityKey(key);
+  let cached = HMAC_KEY_CACHE.get(key);
+  if (cached === undefined) {
+    cached = crypto.subtle
+      .importKey("raw", key as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+      .catch((error) => {
+        HMAC_KEY_CACHE.delete(key);
+        throw error;
+      });
+    HMAC_KEY_CACHE.set(key, cached);
+  }
+  return cached;
+}
+
 async function hmacHex(key: Uint8Array, message: string): Promise<string> {
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    key as BufferSource,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message) as BufferSource);
+  const cryptoKey = await importHmacKey(key);
+  const sig = await crypto.subtle.sign("HMAC", cryptoKey, TEXT_ENCODER.encode(message) as BufferSource);
   return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -217,6 +235,7 @@ export async function mintReadCapability(
     rangeEnd?: number;
   },
 ): Promise<ObjectReadCapability> {
+  assertCapabilityKey(key);
   const contentId = parseContentId(input.contentId);
   if (Number.isNaN(Date.parse(input.expiresAt))) {
     throw new FailClosed(400, "invalid_capability_expiry", "capability expiresAt is not a parseable timestamp");
@@ -225,15 +244,15 @@ export async function mintReadCapability(
     if (
       input.rangeStart === undefined ||
       input.rangeEnd === undefined ||
-      !Number.isInteger(input.rangeStart) ||
-      !Number.isInteger(input.rangeEnd) ||
+      !Number.isSafeInteger(input.rangeStart) ||
+      !Number.isSafeInteger(input.rangeEnd) ||
       input.rangeStart < 0 ||
       input.rangeEnd <= input.rangeStart
     ) {
       throw new FailClosed(
         400,
         "invalid_capability_range",
-        "capability range must be integer [start, end) with end > start >= 0",
+        "capability range must be safe integer [start, end) with end > start >= 0",
       );
     }
   }
@@ -260,6 +279,7 @@ export async function verifyReadCapability(
   capability: ObjectReadCapability,
   now: string,
 ): Promise<void> {
+  assertCapabilityKey(key);
   const expectedContent = parseContentId(contentId);
   if (capability.operation !== "read") {
     throw new FailClosed(403, "capability_wrong_operation", "capability does not grant read");
@@ -281,7 +301,26 @@ export async function verifyReadCapability(
   if (nowMs >= expiresMs) {
     throw new FailClosed(401, "capability_expired", "capability has expired");
   }
+  if (capability.rangeStart !== undefined || capability.rangeEnd !== undefined) {
+    if (
+      typeof capability.rangeStart !== "number" ||
+      typeof capability.rangeEnd !== "number" ||
+      !Number.isSafeInteger(capability.rangeStart) ||
+      !Number.isSafeInteger(capability.rangeEnd) ||
+      capability.rangeStart < 0 ||
+      capability.rangeEnd <= capability.rangeStart
+    ) {
+      throw new FailClosed(
+        400,
+        "invalid_capability_range",
+        "capability range bounds must be non-negative integers with rangeEnd > rangeStart",
+      );
+    }
+  }
   const { mac, ...unsigned } = capability;
+  if (typeof mac !== "string" || !/^[0-9a-f]{64}$/.test(mac)) {
+    throw new FailClosed(401, "capability_bad_mac", "capability MAC is missing or malformed");
+  }
   const recomputed = await hmacHex(key, capabilityBindingString(unsigned));
   if (mac.length !== recomputed.length || !timingSafeEqualHex(mac, recomputed)) {
     throw new FailClosed(401, "capability_bad_mac", "capability MAC does not verify");

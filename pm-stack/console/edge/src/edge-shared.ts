@@ -248,11 +248,16 @@ export interface EdgeOptions {
   ownTree?: string | null;
   /** Reaches the sign-in issuer's keys and the push services. */
   fetchImpl?: typeof fetch;
+  /** Authenticated read-only decision-events Worker binding. */
+  decisionEvents?: { secret?: string; fetch: (request: Request) => Promise<Response> };
   /** What the edge does itself: the switch, the two tokens, and the
    * fetch its own reads and writes use. */
   direct?: {
     enabled: boolean;
     githubToken?: string;
+    githubAppId?: string;
+    githubAppPrivateKey?: string;
+    githubAppInstallationId?: string;
     queueToken?: string;
     /** The PM stack's own bridge credential and the bridge Worker's
      * service binding (#14373): with both, `message.send` and the

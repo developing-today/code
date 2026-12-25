@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import pdf.Pdf
+import lib.RocText
 
 ## Pure Multi-Platform Docs / Books / PDF Viewer.
 ##
@@ -156,8 +157,8 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "page" {
         doc = parse_markdown(model.markdown)
         total = section_count(doc)
-        arg_str = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
-        wanted = parse_u64_or(arg_str, 1)
+        arg_str = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
+        wanted = RocText.digits_u64_or(arg_str, 19, 1)
         clamped = clamp_page(wanted, total)
         {
             markdown: model.markdown,
@@ -172,22 +173,23 @@ update = |model, _pid, raw_ev| {
             last_msg: "PAGE ${U64.to_str(clamped)}/${U64.to_str(total)}",
         }
     } else if cmd == "toc" {
+        show = RocText.text_of(lowercase_bytes(trim_ascii_ws(rest_bytes))) != "off"
         doc = parse_markdown(model.markdown)
         titles = List.map(doc.sections, |s| "${U64.to_str(s.page)}. ${s.title}")
         {
             markdown: model.markdown,
             page: model.page,
             search_query: model.search_query,
-            show_toc: Bool.True,
+            show_toc: show,
             exported_pdf: model.exported_pdf,
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
             steps: model.steps + 1,
-            last_msg: "TOC (${U64.to_str(List.len(doc.sections))}): ${Str.join_with(titles, " | ")}",
+            last_msg: if show { "TOC (${U64.to_str(List.len(doc.sections))}): ${Str.join_with(titles, " | ")}" } else { "TOC hidden" },
         }
     } else if cmd == "search" {
-        query = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
+        query = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
         doc = parse_markdown(model.markdown)
         hits = search_document(doc, query)
         {
@@ -216,7 +218,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "SEARCH cleared",
         }
     } else if cmd == "load" {
-        decoded_md = bytes_to_str(unescape_newlines_bytes(trim_edge_spaces(rest_bytes)))
+        decoded_md = RocText.text_of(unescape_newlines_bytes(trim_edge_spaces(rest_bytes)))
         new_md = if decoded_md == "" { default_markdown } else { decoded_md }
         doc = parse_markdown(new_md)
         total = section_count(doc)
@@ -374,7 +376,7 @@ parse_markdown = |md| {
                         has_cur: Bool.True,
                     }
                 } else {
-                    line_str = Line.format_line(bytes_to_str(trimmed))
+                    line_str = Line.format_line(RocText.text_of(trimmed))
                     if acc.has_cur {
                         {
                             doc_title: acc.doc_title,
@@ -421,7 +423,7 @@ parse_heading_bytes = |bytes| {
     len = List.len(bytes)
     if hashes >= 1 and hashes <= 6 and hashes < len and byte_at(bytes, hashes) == 32 {
         title_bytes = trim_ascii_ws(List.sublist(bytes, { start: hashes + 1, len: len - hashes - 1 }))
-        title = Line.format_line(bytes_to_str(title_bytes))
+        title = Line.format_line(RocText.text_of(title_bytes))
         lvl = hashes.to_u8_wrap()
         { level: lvl, title: if title == "" { "Section" } else { title } }
     } else {
@@ -524,15 +526,15 @@ classify_line = |line| {
     bytes = Str.to_utf8(line)
     len = List.len(bytes)
     if len >= 2 and (byte_at(bytes, 0) == 45 or byte_at(bytes, 0) == 42) and byte_at(bytes, 1) == 32 {
-        body = bytes_to_str(trim_ascii_ws(List.sublist(bytes, { start: 2, len: len - 2 })))
+        body = RocText.text_of(trim_ascii_ws(List.sublist(bytes, { start: 2, len: len - 2 })))
         { kind: "bullet", body: body }
     } else {
         dot_pos = find_numbered_prefix(bytes, 0, len)
         if dot_pos > 0 and dot_pos + 1 < len and byte_at(bytes, dot_pos) == 46 and byte_at(bytes, dot_pos + 1) == 32 {
-            body = bytes_to_str(trim_ascii_ws(List.sublist(bytes, { start: dot_pos + 2, len: len - dot_pos - 2 })))
+            body = RocText.text_of(trim_ascii_ws(List.sublist(bytes, { start: dot_pos + 2, len: len - dot_pos - 2 })))
             { kind: "numbered", body: body }
         } else {
-            { kind: "paragraph", body: bytes_to_str(bytes) }
+            { kind: "paragraph", body: RocText.text_of(bytes) }
         }
     }
 }
@@ -632,7 +634,9 @@ render_semantic = |model, _w, _h| {
         []
     } else {
         hit_items = List.map(hits, |h| {
-            Ui.item_text("Page ${U64.to_str(h.page)} [${h.section_title}]: ${h.snippet}")
+            page_number = U64.to_str(h.page)
+            label = "Page ${page_number} [${h.section_title}]: ${h.snippet}"
+            Ui.item([Ui.link_action("#page-${page_number}", label, "page ${page_number}")])
         })
         [
             Ui.section(
@@ -662,13 +666,13 @@ render_semantic = |model, _w, _h| {
         [
             Ui.button("prev", "Prev Page"),
             Ui.button("next", "Next Page"),
-            Ui.button("toc", "Table of Contents"),
+            Ui.button(if model.show_toc { "toc off" } else { "toc on" }, if model.show_toc { "Hide Contents" } else { "Show Contents" }),
             Ui.button("export_pdf", "Export PDF 1.4"),
         ],
     )
 
     main_col = Ui.panel("Document", List.concat([page_card], List.concat(search_nodes, List.concat(parse_nodes, pdf_nodes))))
-    body = Ui.split("h", [30.U16, 70.U16], [toc_nav, main_col])
+    body = if model.show_toc { Ui.split("h", [30.U16, 70.U16], [toc_nav, main_col]) } else { main_col }
 
     status = Ui.status_bar_text(
         "Status",
@@ -682,7 +686,7 @@ render_semantic = |model, _w, _h| {
     actions = [
         Ui.action("prev", "prev", "Previous Page"),
         Ui.action("next", "next", "Next Page"),
-        Ui.action("toc", "toc", "Show Table of Contents"),
+        Ui.action("toc", if model.show_toc { "toc off" } else { "toc on" }, if model.show_toc { "Hide Contents" } else { "Show Contents" }),
         Ui.action("export_pdf", "export_pdf", "Export Deterministic PDF 1.4"),
     ]
 
@@ -696,11 +700,9 @@ stdio_view = |model| {
     cur_p = clamp_page(model.page, total)
     sec = current_section(doc, cur_p)
     toc_entries = List.map(doc.sections, |s| "${U64.to_str(s.page)}.${s.title}")
-    header = [
-        "DOCS_VIEWER title=${doc.doc_title} page=${U64.to_str(cur_p)}/${U64.to_str(total)}",
-        "TOC: ${Str.join_with(toc_entries, " | ")}",
-        "SECTION [${U64.to_str(sec.page)}]: ${sec.title}",
-    ]
+    page_header = ["DOCS_VIEWER title=${doc.doc_title} page=${U64.to_str(cur_p)}/${U64.to_str(total)}"]
+    toc_lines = if model.show_toc { ["TOC: ${Str.join_with(toc_entries, " | ")}"] } else { [] }
+    header = List.concat(List.concat(page_header, toc_lines), ["SECTION [${U64.to_str(sec.page)}]: ${sec.title}"])
     body = List.map(sec.lines, |ln| "  ${ln}")
     footer = [model.last_msg]
     Line.format_lines(List.concat(header, List.concat(body, footer)))
@@ -736,7 +738,7 @@ records = |model| {
         0
     }
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("docs-viewer") },
             { key: "doc_title", value: RocJson.String(doc.doc_title) },
@@ -754,12 +756,12 @@ records = |model| {
             { key: "parse_error", value: RocJson.String(model.parse_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "markdown", value: RocJson.String(model.markdown) },
@@ -773,7 +775,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -782,7 +784,7 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            md = json_str_or(obj, "markdown", "")
+            md = RocJson.get_string_or(obj, "markdown", "")
             if ver != 1 or md == "" {
                 init(0)
             } else {
@@ -792,14 +794,14 @@ restore = |raw| {
                 {
                     markdown: md,
                     page: p,
-                    search_query: json_str_or(obj, "search_query", ""),
-                    show_toc: json_bool_or(obj, "show_toc", Bool.True),
-                    exported_pdf: json_bool_or(obj, "exported_pdf", Bool.False),
-                    parse_status: json_str_or(obj, "parse_status", "idle"),
-                    parse_kind: json_str_or(obj, "parse_kind", ""),
-                    parse_error: json_str_or(obj, "parse_error", ""),
+                    search_query: RocJson.get_string_or(obj, "search_query", ""),
+                    show_toc: RocJson.get_bool_or(obj, "show_toc", Bool.True),
+                    exported_pdf: RocJson.get_bool_or(obj, "exported_pdf", Bool.False),
+                    parse_status: RocJson.get_string_or(obj, "parse_status", "idle"),
+                    parse_kind: RocJson.get_string_or(obj, "parse_kind", ""),
+                    parse_error: RocJson.get_string_or(obj, "parse_error", ""),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
         }
@@ -825,7 +827,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = bytes_to_str(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -979,76 +981,11 @@ trim_end_ws = |bytes, end| {
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            if acc > 1000000000000000000 {
-                fallback
-            } else {
-                parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-            }
-        } else {
-            fallback
-        }
-    }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests
@@ -1158,4 +1095,42 @@ expect {
     and records(rt) == records(m1)
     and bad.page == 1
     and bad.search_query == ""
+}
+
+expect {
+    visible = update(init(0), 1, "load # Opening\\nFirst body is retained.\\n# Next\\nSecond body is retained.")
+    hidden = update(visible, 1, "toc off")
+    paged = update(hidden, 1, "next")
+    resumed = restore(snapshot(paged))
+    shown = update(resumed, 1, "toc on")
+    bare = update(resumed, 1, "toc")
+    Str.contains(view(visible), "Table of Contents")
+    and !Str.contains(view(hidden), "Table of Contents")
+    and Str.contains(view(hidden), "First body is retained.")
+    and !Str.contains(stdio_view(hidden), "TOC:")
+    and Str.contains(records(hidden), "\"toc\":")
+    and !resumed.show_toc
+    and resumed.page == paged.page
+    and Str.contains(view(resumed), "Second body is retained.")
+    and !Str.contains(stdio_view(resumed), "TOC:")
+    and Str.contains(view(shown), "Table of Contents")
+    and Str.contains(stdio_view(shown), "TOC:")
+    and shown.page == resumed.page
+    and bare.show_toc
+}
+
+expect {
+    loaded = update(init(0), 1, "load # Opening\\nIntroduction only.\\n# Recipes\\nNeedle in the recipe.\\n# Notes\\nThe other needle.")
+    hidden = update(loaded, 1, "toc off")
+    searched = update(hidden, 1, "search needle")
+    hits = view(searched)
+    opened = update(searched, 1, "page 3")
+    opened_doc = parse_markdown(opened.markdown)
+    opened_section = current_section(opened_doc, opened.page)
+    !Str.contains(hits, "Table of Contents")
+    and Str.contains(hits, "\"kind\":\"link\",\"attrs\":{\"to\":\"#page-2\",\"label\":\"Page 2 [Recipes]: Needle in the recipe.\",\"action\":\"page 2\"}")
+    and Str.contains(hits, "\"kind\":\"link\",\"attrs\":{\"to\":\"#page-3\",\"label\":\"Page 3 [Notes]: The other needle.\",\"action\":\"page 3\"}")
+    and opened.page == 3 and opened_section.title == "Notes"
+    and opened.search_query == "needle" and !opened.show_toc
+    and Str.contains(view(opened), "\"action\":\"page 2\"")
 }

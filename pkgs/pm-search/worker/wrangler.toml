@@ -1,0 +1,57 @@
+# pm-search-door (#30595): the PM app's unified-search backend.
+# Conventions follow pkgs/fleet/drive-door + r2-drive-mover: bindings
+# in this file, every credential a Worker secret installed by vault
+# name at deploy time — never values in this file:
+#   ATLAS_GATE_TOKEN     (vault: atlas.search-worker-gate-token)
+#   CF_API_TOKEN         (vault: cloudflare.api-token-account-wide)
+#   GITHUB_TOKEN         (vault: github.project-token)
+#   DRIVE_DOOR_TOKEN     (vault: drive-door.caller-token)
+#   CALLER_TOKEN_SHA256  JSON table { "<sha256hex>": { "label": "...",
+#                        "routes": ["pm:search"], "active": true } };
+#                        the PM app token's plaintext is vaulted as
+#                        pm-search.app-token. A second row scoped
+#                        ["launchpad:search"] is the ID Launchpad
+#                        app's door credential (#31062); its
+#                        plaintext is vaulted as
+#                        pm-search.launchpad-app-token and reaches
+#                        the app as the LAUNCHPAD_ATLAS_DOOR_TOKEN
+#                        build secret (id-explorer-deploy.yml ->
+#                        build-release.sh -> -PlaununchpadAtlasDoorToken).
+#                        ABSENT here on purpose: an unconfigured
+#                        deployment fails closed (503).
+name = "pm-search-door"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+# Sibling Workers are called through service bindings: a plain
+# fetch() to another Worker's workers.dev URL from inside a Worker
+# fails with Cloudflare error 1042. The bindings reach them
+# account-internally.
+[[services]]
+binding = "DRIVE_DOOR_SVC"
+service = "drive-door"
+
+# atlas-search: the hosted search surface over Atlas's Turso
+# embedded servers (pkgs/atlas-search/worker, #6788).
+[[services]]
+binding = "ATLAS_SEARCH_SVC"
+service = "atlas-search"
+
+# Drive listings snapshot (#30686): KV is globally replicated, so a
+# search in any colo reads warm listings; the per-colo Cache API it
+# replaces left phone callers on a ~26 s cold path. Refreshed by the
+# Worker's scheduled handler below and stale-while-revalidate reads.
+[[kv_namespaces]]
+binding = "DRIVE_LISTINGS_KV"
+id = "b28655b021c445849fe1297f3c3423a8"
+
+# Keep the Drive listings snapshot fresh (see worker.js `scheduled`).
+[triggers]
+crons = ["*/10 * * * *"]
+
+[observability]
+enabled = true
+
+[version_metadata]
+binding = "CF_VERSION_METADATA"

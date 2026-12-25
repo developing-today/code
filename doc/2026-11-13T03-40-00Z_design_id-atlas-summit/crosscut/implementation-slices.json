@@ -446,7 +446,7 @@
         },
         {
           "path": "pkgs/id/crates/id-events/src/admission.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9110-06"
         },
         {
@@ -503,6 +503,10 @@
           {
             "path": "pkgs/id/crates/id-store/src/admission.rs",
             "commit": "f000d4f569c658be69c6d48cd62920f450a93bd5"
+          },
+          {
+            "path": "pkgs/id/crates/id-events/src/admission.rs",
+            "commit": "70b7874fd28a261060704f6554aa0749e4f94732"
           },
           {
             "path": "pkgs/id/crates/id-sync/src/admission.rs",
@@ -579,12 +583,12 @@
       "owned_files": [
         {
           "path": "pkgs/id/crates/id-transport-nats/src/lib.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9110-08"
         },
         {
           "path": "pkgs/id/tests/nats_stream_contract.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9110-08"
         }
       ],
@@ -616,7 +620,20 @@
       "research_evidence": [
         "doc/2026-11-13T00-41-00Z_design_id-atlas-primitives-federation-namespaces/note.md",
         "doc/2026-11-13T03-40-00Z_design_id-atlas-summit/crosscut/research.md"
-      ]
+      ],
+      "delivery": {
+        "state": "delivered",
+        "evidence": [
+          {
+            "path": "pkgs/id/crates/id-transport-nats/src/lib.rs",
+            "commit": "4274c3ba1c6dc536cba75cc19817fc2744ed0204"
+          },
+          {
+            "path": "pkgs/id/tests/nats_stream_contract.rs",
+            "commit": "4274c3ba1c6dc536cba75cc19817fc2744ed0204"
+          }
+        ]
+      }
     },
     {
       "id": "9110-09",
@@ -1082,12 +1099,12 @@
       "owned_files": [
         {
           "path": "pkgs/id/crates/id-config/src/planes.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9111-03"
         },
         {
           "path": "pkgs/id/tests/config_planes.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9111-03"
         }
       ],
@@ -1126,7 +1143,20 @@
       "research_evidence": [
         "doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-b/versioned-design.md",
         "doc/2026-11-13T03-40-00Z_design_id-atlas-summit/baseline/seam-map.md"
-      ]
+      ],
+      "delivery": {
+        "state": "delivered",
+        "evidence": [
+          {
+            "path": "pkgs/id/crates/id-config/src/planes.rs",
+            "commit": "50e6d46923838cc6959940534c53b07728db38c5"
+          },
+          {
+            "path": "pkgs/id/tests/config_planes.rs",
+            "commit": "50e6d46923838cc6959940534c53b07728db38c5"
+          }
+        ]
+      }
     },
     {
       "id": "9111-04",

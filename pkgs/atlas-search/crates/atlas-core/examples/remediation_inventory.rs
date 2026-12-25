@@ -20,7 +20,8 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::filters::Sensitivity;
 use atlas_core::remediation::{
-    inventory, is_valid_vector_table_identifier, read_run, validate_resume, write_run,
+    build_purge_dry_run_plan, inventory, is_valid_vector_table_identifier, read_run,
+    validate_resume, write_run,
 };
 use atlas_core::shards::{LocalShardTransport, ShardLister, ShardLocation, TursoApiLister};
 use atlas_core::turso::HttpTransport;
@@ -83,6 +84,16 @@ fn ensure_new_output(path: &Path) -> Result<(), String> {
 }
 
 const SECRET_DATABASE: &str = "atlas-core-secret-main-01";
+
+fn print_purge_dry_run(report: &atlas_core::remediation::InventoryReport) {
+    match build_purge_dry_run_plan(report) {
+        Ok(plan) => println!(
+            "purge_dry_run=eligible candidate_count={} applied=false",
+            plan.candidate_source_ids.len()
+        ),
+        Err(_) => println!("purge_dry_run=blocked candidate_count=0 applied=false"),
+    }
+}
 
 fn listed_secret_host() -> Result<String, String> {
     let endpoints = TursoApiLister::from_env("dezren39")
@@ -155,7 +166,7 @@ fn main() {
             &secret,
             &format!("file://{}", canonical_path.display()),
             &format!("turso://{actual_secret_host}/{SECRET_DATABASE}"),
-            Sensitivity::SecretBearing,
+            Sensitivity::Sensitive,
             &args.vec_table,
         )
         .expect("inventory failed");
@@ -175,6 +186,7 @@ fn main() {
             report.destination_complete(),
             report.run_id,
         );
+        print_purge_dry_run(&report);
         println!("report: {}", args.out.display());
         return;
     }
@@ -196,7 +208,7 @@ fn main() {
         &secret,
         &format!("turso://{monolith_host}/atlas"),
         &format!("turso://{actual_secret_host}/{SECRET_DATABASE}"),
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
         &args.vec_table,
     )
     .expect("inventory failed");
@@ -216,6 +228,7 @@ fn main() {
         report.destination_complete(),
         report.run_id,
     );
+    print_purge_dry_run(&report);
     println!("report: {}", args.out.display());
 }
 

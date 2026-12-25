@@ -310,11 +310,17 @@ export function getTests() {
         ctx.assert.assert(idxA >= 0 && idxB >= 0 && idxA < idxB, 'tie-break (source_append_seq, source_id) puts src-a before src-b');
 
         // Viewer petname overrides self-claimed display name (#9128 §4)
+        const rSetProf = await ctx.probes.http.httpRequest(`${baseUrl}/api/twitter/profile`, {
+          method: 'POST',
+          body: { did: 'did:plc:alice', display_name: 'SelfClaimedAlice' },
+        });
+        ctx.assert.assertEqual(rSetProf.status, 200, 'twitter profile upsert succeeds');
         await ctx.probes.http.httpRequest(`${baseUrl}/api/twitter/petname`, {
           method: 'POST',
           body: { viewer: 'bob', target_did: 'did:plc:alice', petname: 'Alice (Verified Peer)' },
         });
         const rProf = await ctx.probes.http.httpRequest(`${baseUrl}/api/twitter/profile?viewer=bob&did=did:plc:alice`);
+        ctx.assert.assertEqual(rProf.json().self_claimed_name, 'SelfClaimedAlice', 'self-claimed profile preserved');
         ctx.assert.assertEqual(rProf.json().rendered_name, 'Alice (Verified Peer)', 'viewer petname overrides self-claimed display name');
         ctx.assert.assertEqual(rProf.json().is_petname, true, 'petname flag set');
 
@@ -1072,6 +1078,12 @@ export function getTests() {
           body: { adapter_name: 'slack-default-ro', envelope: { channel: 'dev', downgrade_attempt: true } },
         });
         ctx.assert.assertEqual(rDown.status, 403, 'downgrade attack rejected');
+
+        const rRevSetup = await ctx.probes.http.httpRequest(`${baseUrl}/api/proxy/revoke`, {
+          method: 'POST',
+          body: { token: 'revoked-token-1' },
+        });
+        ctx.assert.assertEqual(rRevSetup.status, 200, 'proxy token revocation succeeds');
 
         const rRev = await ctx.probes.http.httpRequest(`${baseUrl}/api/proxy/inbound`, {
           method: 'POST',

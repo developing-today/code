@@ -3,6 +3,8 @@ id = "chip8"
 name = "CHIP-8 VM"
 version = "0.1.0"
 description = "A pure CHIP-8 bytecode VM and debugger with 64x32 framebuffer and halt diagnostics."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"
@@ -19,3 +21,12 @@ line_mode = true
 wasm_bundle = "web/chip8-web.wasm"
 purity = "pure"
 permissions = []
+
+# Accessibility declaration (IDEA-0511): what this app requires of
+# its participant, disclosed before they join. Audited against the
+# app's sources by pkgs/id/accessibility/gate.py.
+[accessibility]
+input_modalities = ["keypad"]
+timing_pressure = "blocking-wait"
+colour_dependence = "none"
+text_alternatives = "full"

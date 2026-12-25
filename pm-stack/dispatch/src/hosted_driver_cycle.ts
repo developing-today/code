@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { outboundTimeout } from "./fetchTimeout.ts";
 
-export const DEFAULT_PM_DISPATCH_HOSTED_URL =
-  "https://pm-dispatch-hosted.developing-today.workers.dev";
+export const DEFAULT_PM_DISPATCH_HOSTED_URL = "https://pm-dispatch-hosted.developing-today.workers.dev";
 
 export type DoorBody = Record<string, unknown>;
 export type DoorFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -21,9 +20,7 @@ export interface LaptopDriverProbeResult {
 }
 
 function objectBody(value: unknown): DoorBody {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as DoorBody)
-    : {};
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as DoorBody) : {};
 }
 
 async function doorRequest(
@@ -58,9 +55,7 @@ async function doorRequest(
  * counts mark it as a control-plane probe rather than a wake evaluation.
  * The hosted Worker remains authoritative and refuses pre-emption.
  */
-export async function runLaptopDriverProbe(
-  options: LaptopDriverProbeOptions,
-): Promise<LaptopDriverProbeResult> {
+export async function runLaptopDriverProbe(options: LaptopDriverProbeOptions): Promise<LaptopDriverProbeResult> {
   const baseUrl = (options.baseUrl ?? DEFAULT_PM_DISPATCH_HOSTED_URL).replace(/\/+$/, "");
   const token = options.token.trim();
   if (!token) return { status: 503, body: { error: "laptop driver token is empty" } };

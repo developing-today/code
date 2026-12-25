@@ -575,7 +575,17 @@ func TestRestartRestartsEveryTime(t *testing.T) {
 // server's own stderr and a non-zero exit, instead of on the next call.
 func TestRestartReportsAServerThatDoesNotComeBack(t *testing.T) {
 	e := newEnv(t, oneServer)
-	e.setenv("FAKEMCP_FAIL_START=1")
+	scriptPath := filepath.Join(e.dir, "fake-start.json")
+	if err := os.WriteFile(scriptPath, []byte(`{"failStart":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.setenv("FAKEMCP_SCRIPT_FILE=" + scriptPath)
+	if out, err := e.try("call", "demo.echo", `{"message":"before"}`); err != nil {
+		t.Fatalf("start the instance before testing its replacement:\n%s\n%v", out, err)
+	}
+	if err := os.WriteFile(scriptPath, []byte(`{"failStart":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	out, err := e.try("restart", "demo")
 	if err == nil {
 		t.Fatalf("restart of a server that cannot start exited 0:\n%s", out)

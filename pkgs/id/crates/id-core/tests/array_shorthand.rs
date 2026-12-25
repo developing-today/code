@@ -60,6 +60,7 @@ fn definition(name: &str, core: CoreKind) -> NamespaceDefinition {
         write_policy: Token::new("write", "owner").unwrap(),
         shorthand_policy: Token::new("shorthand", "configured").unwrap(),
         schema_version: 1,
+        store_profile: Token::new("store_profile", "redb").unwrap(),
     }
 }
 

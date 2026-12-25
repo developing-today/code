@@ -20,6 +20,86 @@ import {
 } from "./image-upload";
 
 // ============================================================================
+// Fake XMLHttpRequest transport
+// ============================================================================
+
+// The upload transport is XHR (fetch cannot report upload progress,
+// #26191), so tests drive a fake XHR: instances record what was sent
+// and settle only when the test says so.
+class FakeXMLHttpRequest {
+  static instances: FakeXMLHttpRequest[] = [];
+
+  static reset(): void {
+    FakeXMLHttpRequest.instances = [];
+  }
+
+  method = "";
+  url = "";
+  status = 0;
+  responseText = "";
+  sentBody: unknown = null;
+  aborted = false;
+  upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null };
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+
+  constructor() {
+    FakeXMLHttpRequest.instances.push(this);
+  }
+
+  open(method: string, url: string): void {
+    this.method = method;
+    this.url = url;
+  }
+
+  send(body?: unknown): void {
+    this.sentBody = body ?? null;
+  }
+
+  abort(): void {
+    this.aborted = true;
+    this.onabort?.();
+  }
+
+  // Test drivers ------------------------------------------------------------
+
+  progress(loaded: number, total: number): void {
+    this.upload.onprogress?.({ lengthComputable: true, loaded, total } as ProgressEvent);
+  }
+
+  respond(status: number, body: string): void {
+    this.status = status;
+    this.responseText = body;
+    this.onload?.();
+  }
+
+  respondJson(payload: unknown): void {
+    this.respond(200, JSON.stringify(payload));
+  }
+
+  failNetwork(): void {
+    this.onerror?.();
+  }
+
+  fileName(): string {
+    const file = (this.sentBody as FormData | null)?.get("file") as File | null;
+    return file?.name ?? "";
+  }
+}
+
+function installFakeXHR(): void {
+  FakeXMLHttpRequest.reset();
+  vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);
+}
+
+function xhrFor(fileName: string): FakeXMLHttpRequest {
+  const xhr = FakeXMLHttpRequest.instances.find((instance) => instance.fileName() === fileName);
+  if (!xhr) throw new Error(`no upload started for ${fileName}`);
+  return xhr;
+}
+
+// ============================================================================
 // Constants
 // ============================================================================
 
@@ -231,49 +311,79 @@ describe("createImageUploadPlugin", () => {
 describe("uploadImageFile", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    installFakeXHR();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("sends FormData with file to /api/upload", async () => {
-    const mockResponse = {
-      ok: true,
-      json: () => Promise.resolve({ hash: "abc123", name: "photo.png", url: "/blob/abc123?filename=photo.png" }),
-    };
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(mockResponse as Response);
-
     const file = new File(["fake image data"], "photo.png", { type: "image/png" });
-    const result = await uploadImageFile(file);
+    const promise = uploadImageFile(file);
 
-    expect(fetchSpy).toHaveBeenCalledOnce();
-    const [url, options] = fetchSpy.mock.calls[0];
-    expect(url).toBe("/api/upload");
-    expect(options?.method).toBe("POST");
-    expect(options?.body).toBeInstanceOf(FormData);
+    expect(FakeXMLHttpRequest.instances).toHaveLength(1);
+    const xhr = FakeXMLHttpRequest.instances[0];
+    expect(xhr.method).toBe("POST");
+    expect(xhr.url).toBe("/api/upload");
+    expect(xhr.sentBody).toBeInstanceOf(FormData);
+    expect((xhr.sentBody as FormData).get("file")).toBe(file);
 
+    xhr.respondJson({ hash: "abc123", name: "photo.png", url: "/blob/abc123?filename=photo.png" });
+    const result = await promise;
     expect(result.hash).toBe("abc123");
     expect(result.name).toBe("photo.png");
     expect(result.url).toBe("/blob/abc123?filename=photo.png");
   });
 
   it("throws on non-ok response", async () => {
-    const mockResponse = {
-      ok: false,
-      status: 400,
-      text: () => Promise.resolve("Invalid file type"),
-    };
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(mockResponse as Response);
-
     const file = new File(["not an image"], "test.txt", { type: "text/plain" });
-    await expect(uploadImageFile(file)).rejects.toThrow("Upload failed (400): Invalid file type");
+    const promise = uploadImageFile(file);
+    FakeXMLHttpRequest.instances[0].respond(400, "Invalid file type");
+    await expect(promise).rejects.toThrow("Upload failed (400): Invalid file type");
   });
 
   it("throws on network error", async () => {
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network error"));
-
     const file = new File(["data"], "photo.png", { type: "image/png" });
-    await expect(uploadImageFile(file)).rejects.toThrow("Network error");
+    const promise = uploadImageFile(file);
+    FakeXMLHttpRequest.instances[0].failNetwork();
+    await expect(promise).rejects.toThrow("Network error");
   });
 
-  // Regression (#7823): a wrong-shape 200 must reject at the fetch
+  // Progress/cancel (#26191): the reason the transport is XHR at all.
+  it("reports upload progress fractions in order", async () => {
+    const seen: number[] = [];
+    const file = new File(["fake image data"], "photo.png", { type: "image/png" });
+    const promise = uploadImageFile(file, { onProgress: (fraction) => seen.push(fraction) });
+    const xhr = FakeXMLHttpRequest.instances[0];
+    xhr.progress(25, 100);
+    xhr.progress(50, 100);
+    xhr.progress(100, 100);
+    xhr.respondJson({ hash: "abc123", name: "photo.png", url: "/blob/abc123" });
+    await promise;
+    expect(seen).toEqual([0.25, 0.5, 1]);
+  });
+
+  it("rejects with AbortError and aborts the transfer when the signal aborts", async () => {
+    const controller = new AbortController();
+    const file = new File(["data"], "photo.png", { type: "image/png" });
+    const promise = uploadImageFile(file, { signal: controller.signal });
+    controller.abort();
+    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    expect(FakeXMLHttpRequest.instances[0].aborted).toBe(true);
+  });
+
+  it("rejects before sending when the signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const file = new File(["data"], "photo.png", { type: "image/png" });
+    await expect(uploadImageFile(file, { signal: controller.signal })).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(FakeXMLHttpRequest.instances).toHaveLength(0);
+  });
+
+  // Regression (#7823): a wrong-shape 200 must reject at the transport
   // boundary so the caller takes the upload-failure path; pre-fix these
   // payloads resolved and inserted an image node with src undefined
   // (or made the caller deref null and report "Insertion failed").
@@ -288,14 +398,10 @@ describe("uploadImageFile", () => {
     ["non-string url", { hash: "abc123", name: "photo.png", url: 123 }],
     ["non-string hash", { hash: 42, name: "photo.png", url: "/blob/abc123" }],
   ])("rejects a malformed /api/upload payload: %s", async (_label, payload) => {
-    const mockResponse = {
-      ok: true,
-      json: () => Promise.resolve(payload),
-    };
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(mockResponse as Response);
-
     const file = new File(["fake image data"], "photo.png", { type: "image/png" });
-    await expect(uploadImageFile(file)).rejects.toThrow("Upload failed: malformed /api/upload response");
+    const promise = uploadImageFile(file);
+    FakeXMLHttpRequest.instances[0].respondJson(payload);
+    await expect(promise).rejects.toThrow("Upload failed: malformed /api/upload response");
   });
 });
 
@@ -303,6 +409,9 @@ describe("uploadImageFile", () => {
 // handlePaste / handleDrop size filtering (#1321)
 // ============================================================================
 
+// Oracle: mixed image input uploads accepted files and names skipped oversized
+// siblings; oversized-only paste stays unclaimed, while an oversized-only drop
+// is handled without uploading so the browser cannot navigate to the file.
 describe("handlePaste/handleDrop oversized filtering", () => {
   const plugin = createImageUploadPlugin(richSchema);
   if (!plugin) throw new Error("rich schema must have an image node");
@@ -318,7 +427,13 @@ describe("handlePaste/handleDrop oversized filtering", () => {
 
   function stubView() {
     const tr = { setMeta: vi.fn().mockReturnThis() };
+    const container = document.createElement("div");
+    const dom = document.createElement("div");
+    container.appendChild(dom);
+    document.body.appendChild(container);
     return {
+      container,
+      dom,
       state: { tr, selection: { from: 0 } },
       dispatch: vi.fn(),
       posAtCoords: vi.fn().mockReturnValue(null),
@@ -329,15 +444,20 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     return { clipboardData: { files }, preventDefault: vi.fn() };
   }
 
-  function dropEvent(files: File[]) {
-    return { dataTransfer: { files }, preventDefault: vi.fn(), clientX: 10, clientY: 20 };
+  function dropEvent(files: File[], types = ["Files"]) {
+    return { dataTransfer: { files, types }, preventDefault: vi.fn(), clientX: 10, clientY: 20 };
   }
 
   beforeEach(() => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     // Uploads never settle, so dispatch counts stay at the synchronous
     // placeholder insert for accepted files.
-    vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
+    installFakeXHR();
+  });
+
+  afterEach(() => {
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
   });
 
   it("oversized-only paste is not claimed: returns false, no preventDefault, no dispatch", () => {
@@ -352,11 +472,30 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(result).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(view.dispatch).not.toHaveBeenCalled();
+    expect(view.container.querySelector("[role='status']")).toBeNull();
   });
 
-  it("oversized-only drop is not claimed: returns false, no preventDefault, no dispatch", () => {
+  it("oversized-only image drop is handled to prevent native file navigation without upload", () => {
     const view = stubView();
     const event = dropEvent([oversizedFile()]);
+    const result = handleDrop.call(
+      plugin,
+      view as unknown as EditorView,
+      event as unknown as DragEvent,
+      undefined as unknown as Slice,
+      false,
+    );
+    expect(result).toBe(true);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(view.dispatch).not.toHaveBeenCalled();
+    expect(view.posAtCoords).not.toHaveBeenCalled();
+    expect(view.container.querySelector("[role='status']")).toBeNull();
+    expect(FakeXMLHttpRequest.instances).toHaveLength(0);
+  });
+
+  it("non-image file drops remain unclaimed", () => {
+    const view = stubView();
+    const event = dropEvent([new File(["text"], "notes.txt", { type: "text/plain" })]);
     const result = handleDrop.call(
       plugin,
       view as unknown as EditorView,
@@ -367,12 +506,45 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(result).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(view.dispatch).not.toHaveBeenCalled();
-    expect(view.posAtCoords).not.toHaveBeenCalled();
   });
 
-  it("mixed paste uploads only the valid file and still claims the event", () => {
+  it.each(["text/plain", "text/html"])("drops with %s payload remain unclaimed", (type) => {
     const view = stubView();
-    const event = pasteEvent([oversizedFile(), new File(["ok"], "ok.png", { type: "image/png" })]);
+    const event = dropEvent([oversizedFile()], ["Files", type]);
+    const result = handleDrop.call(
+      plugin,
+      view as unknown as EditorView,
+      event as unknown as DragEvent,
+      undefined as unknown as Slice,
+      false,
+    );
+    expect(result).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(view.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("drops with no image files remain unclaimed", () => {
+    const view = stubView();
+    const event = dropEvent([]);
+    const result = handleDrop.call(
+      plugin,
+      view as unknown as EditorView,
+      event as unknown as DragEvent,
+      undefined as unknown as Slice,
+      false,
+    );
+    expect(result).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(view.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("mixed paste announces every oversized file and uploads only valid files", () => {
+    const view = stubView();
+    const event = pasteEvent([
+      oversizedFile("too-big.png"),
+      new File(["ok"], "ok.png", { type: "image/png" }),
+      oversizedFile("also-too-big.png"),
+    ]);
     const result = handlePaste.call(
       plugin,
       view as unknown as EditorView,
@@ -383,9 +555,14 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(event.preventDefault).toHaveBeenCalledOnce();
     // One synchronous placeholder dispatch, for the one accepted file.
     expect(view.dispatch).toHaveBeenCalledTimes(1);
+    const notice = view.container.querySelector<HTMLElement>("[role='status']");
+    expect(notice?.getAttribute("aria-live")).toBe("polite");
+    expect(notice?.textContent).toContain("too-big.png");
+    expect(notice?.textContent).toContain("also-too-big.png");
+    expect(notice?.textContent).toContain("10 MiB");
   });
 
-  it("mixed drop uploads only the valid file and still claims the event", () => {
+  it("mixed drop announces skipped oversized files and uploads valid files", () => {
     const view = stubView();
     const event = dropEvent([new File(["ok"], "ok.png", { type: "image/png" }), oversizedFile()]);
     const result = handleDrop.call(
@@ -398,6 +575,10 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(result).toBe(true);
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(view.dispatch).toHaveBeenCalledTimes(1);
+    const notice = view.container.querySelector<HTMLElement>("[role='status']");
+    expect(notice?.getAttribute("aria-live")).toBe("polite");
+    expect(notice?.textContent).toContain("big.png");
+    expect(notice?.textContent).toContain("10 MiB");
   });
 });
 
@@ -411,24 +592,8 @@ describe("handlePaste batch ordering (#1323)", () => {
   const handlePaste = plugin.props.handlePaste;
   if (!handlePaste) throw new Error("plugin must define a paste handler");
 
-  interface Deferred<T> {
-    promise: Promise<T>;
-    resolve: (value: T) => void;
-    reject: (err: unknown) => void;
-  }
-  function deferred<T>(): Deferred<T> {
-    let resolve!: (value: T) => void;
-    let reject!: (err: unknown) => void;
-    const promise = new Promise<T>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    return { promise, resolve, reject };
-  }
-
   let view: EditorView | null = null;
   let container: HTMLElement | null = null;
-  const uploads = new Map<string, Deferred<Response>>();
 
   function createView(): EditorView {
     container = document.createElement("div");
@@ -454,22 +619,13 @@ describe("handlePaste batch ordering (#1323)", () => {
     expect(result).toBe(true);
   }
 
-  function okResponse(name: string): Response {
-    return {
-      ok: true,
-      json: () => Promise.resolve({ hash: name, name, url: `/blob/${name}` }),
-    } as Response;
+  function okPayload(name: string): { hash: string; name: string; url: string } {
+    return { hash: name, name, url: `/blob/${name}` };
   }
 
   beforeEach(() => {
-    uploads.clear();
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
-      const file = (init?.body as FormData | undefined)?.get("file") as File;
-      const d = deferred<Response>();
-      uploads.set(file.name, d);
-      return d.promise;
-    });
+    installFakeXHR();
   });
 
   afterEach(() => {
@@ -478,6 +634,7 @@ describe("handlePaste batch ordering (#1323)", () => {
     container?.remove();
     container = null;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("inserts a pasted batch in clipboard order when uploads finish out of order", async () => {
@@ -486,53 +643,53 @@ describe("handlePaste batch ordering (#1323)", () => {
       new File(["a"], "first.png", { type: "image/png" }),
       new File(["b"], "second.png", { type: "image/png" }),
     ]);
-    expect(uploads.size).toBe(2);
+    expect(FakeXMLHttpRequest.instances).toHaveLength(2);
 
     // The second upload completes first; nothing may be inserted yet,
     // because first.png's slot comes first in the batch.
-    uploads.get("second.png")!.resolve(okResponse("second.png"));
-    await vi.waitFor(() => {
-      expect(uploads.get("second.png")).toBeDefined();
-    });
+    xhrFor("second.png").respondJson(okPayload("second.png"));
     await new Promise((r) => setTimeout(r, 20));
     expect(imageAlts(v)).toEqual([]);
 
-    uploads.get("first.png")!.resolve(okResponse("first.png"));
+    xhrFor("first.png").respondJson(okPayload("first.png"));
     await vi.waitFor(() => {
-      expect(imageAlts(v)).toEqual(["first.png", "second.png"]);
+      expect(imageAlts(v)).toEqual(["first", "second"]);
     });
   });
 
-  it("a failed upload mid-batch removes only its placeholder; survivors keep order", async () => {
+  it("a failed upload mid-batch keeps only its placeholder; survivors keep order", async () => {
     const v = createView();
     paste(v, [
       new File(["a"], "one.png", { type: "image/png" }),
       new File(["b"], "bad.png", { type: "image/png" }),
       new File(["c"], "three.png", { type: "image/png" }),
     ]);
-    expect(uploads.size).toBe(3);
+    expect(FakeXMLHttpRequest.instances).toHaveLength(3);
 
     // Complete in reverse order, with the middle upload failing.
-    uploads.get("three.png")!.resolve(okResponse("three.png"));
-    uploads.get("bad.png")!.reject(new Error("boom"));
+    xhrFor("three.png").respondJson(okPayload("three.png"));
+    xhrFor("bad.png").failNetwork();
     await new Promise((r) => setTimeout(r, 20));
     expect(imageAlts(v)).toEqual([]);
 
-    uploads.get("one.png")!.resolve(okResponse("one.png"));
+    xhrFor("one.png").respondJson(okPayload("one.png"));
     await vi.waitFor(() => {
-      expect(imageAlts(v)).toEqual(["one.png", "three.png"]);
+      expect(imageAlts(v)).toEqual(["one", "three"]);
     });
+    // The failed upload's placeholder stays as the retry surface (#26191).
+    const failed = container!.querySelector(".image-upload-placeholder-failed");
+    expect(failed).not.toBeNull();
   });
 
   it("does not dispatch or warn when a successful upload completes after view destruction", async () => {
     const v = createView();
     const dispatchSpy = vi.spyOn(v, "dispatch");
     paste(v, [new File(["a"], "after-destroy.png", { type: "image/png" })]);
-    expect(uploads.has("after-destroy.png")).toBe(true);
+    expect(FakeXMLHttpRequest.instances).toHaveLength(1);
 
     v.destroy();
     view = null;
-    uploads.get("after-destroy.png")!.resolve(okResponse("after-destroy.png"));
+    xhrFor("after-destroy.png").respondJson(okPayload("after-destroy.png"));
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     // Only the synchronous placeholder insertion may dispatch. A successful
@@ -546,11 +703,11 @@ describe("handlePaste batch ordering (#1323)", () => {
     const dispatchSpy = vi.spyOn(v, "dispatch");
     const warnSpy = vi.mocked(console.warn);
     paste(v, [new File(["a"], "failed-after-destroy.png", { type: "image/png" })]);
-    expect(uploads.has("failed-after-destroy.png")).toBe(true);
+    expect(FakeXMLHttpRequest.instances).toHaveLength(1);
 
     v.destroy();
     view = null;
-    uploads.get("failed-after-destroy.png")!.reject(new Error("upload failed"));
+    xhrFor("failed-after-destroy.png").failNetwork();
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     // The upload failure is real and may be logged, but dead-view cleanup
@@ -590,11 +747,7 @@ describe("upload completing after the document shrank (#1379)", () => {
     });
     const view = new EditorView(container, { state });
 
-    let resolveFetch!: (value: Response) => void;
-    const fetchPromise = new Promise<Response>((res) => {
-      resolveFetch = res;
-    });
-    vi.spyOn(globalThis, "fetch").mockImplementation(() => fetchPromise);
+    installFakeXHR();
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     try {
@@ -617,10 +770,7 @@ describe("upload completing after the document shrank (#1379)", () => {
       const smallDoc = richSchema.node("doc", null, [richSchema.node("paragraph", null, [richSchema.text("x")])]);
       view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, smallDoc.content));
 
-      resolveFetch({
-        ok: true,
-        json: () => Promise.resolve({ hash: "shrunk", name: "shrunk.png", url: "/blob/shrunk.png" }),
-      } as Response);
+      xhrFor("shrunk.png").respondJson({ hash: "shrunk", name: "shrunk.png", url: "/blob/shrunk.png" });
 
       const alts: string[] = [];
       await vi.waitFor(() => {
@@ -629,7 +779,7 @@ describe("upload completing after the document shrank (#1379)", () => {
           if (node.type.name === "image") alts.push(String(node.attrs.alt));
           return true;
         });
-        expect(alts).toEqual(["shrunk.png"]);
+        expect(alts).toEqual(["shrunk"]);
       });
       // Neither an upload failure nor an insertion failure was logged:
       // the upload succeeded and the image landed.
@@ -638,6 +788,144 @@ describe("upload completing after the document shrank (#1379)", () => {
       view.destroy();
       container.remove();
       vi.restoreAllMocks();
+      vi.unstubAllGlobals();
     }
+  });
+});
+
+// ============================================================================
+// Progress, cancel and retry (#26191)
+// ============================================================================
+
+// Oracle: the acceptance of #26191 — an upload shows live progress,
+// cancel stops it without inserting a broken image node, and retry with
+// the same file succeeds after a simulated failure.
+describe("upload progress, cancel and retry (#26191)", () => {
+  const plugin = createImageUploadPlugin(richSchema);
+  if (!plugin) throw new Error("rich schema must have an image node");
+  const handlePaste = plugin.props.handlePaste;
+  if (!handlePaste) throw new Error("plugin must define a paste handler");
+
+  let view: EditorView | null = null;
+  let container: HTMLElement | null = null;
+
+  function createView(): EditorView {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    const doc = richSchema.node("doc", null, [richSchema.node("paragraph")]);
+    const state = EditorState.create({ schema: richSchema, doc, plugins: [plugin!] });
+    view = new EditorView(container, { state });
+    return view;
+  }
+
+  function imageAlts(v: EditorView): string[] {
+    const alts: string[] = [];
+    v.state.doc.descendants((node) => {
+      if (node.type.name === "image") alts.push(String(node.attrs.alt));
+      return true;
+    });
+    return alts;
+  }
+
+  function paste(v: EditorView, files: File[]): void {
+    const event = { clipboardData: { files }, preventDefault: vi.fn() };
+    const result = handlePaste!.call(plugin!, v, event as unknown as ClipboardEvent, undefined as unknown as Slice);
+    expect(result).toBe(true);
+  }
+
+  function placeholder(): HTMLElement | null {
+    return container!.querySelector(".image-upload-placeholder");
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    installFakeXHR();
+  });
+
+  afterEach(() => {
+    view?.destroy();
+    view = null;
+    container?.remove();
+    container = null;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows live progress in the placeholder while uploading", async () => {
+    const v = createView();
+    paste(v, [new File(["data"], "progress.png", { type: "image/png" })]);
+    const xhr = xhrFor("progress.png");
+
+    xhr.progress(1, 4);
+    const el = placeholder();
+    expect(el).not.toBeNull();
+    expect(el!.querySelector(".image-upload-progress-label")?.textContent).toBe("25%");
+    const bar = el!.querySelector<HTMLElement>(".image-upload-progress-bar");
+    expect(bar?.style.width).toBe("25%");
+
+    xhr.progress(4, 4);
+    expect(el!.querySelector(".image-upload-progress-label")?.textContent).toBe("100%");
+
+    xhr.respondJson({ hash: "progress", name: "progress.png", url: "/blob/progress.png" });
+    await vi.waitFor(() => {
+      expect(imageAlts(v)).toEqual(["progress"]);
+    });
+    expect(placeholder()).toBeNull();
+  });
+
+  it("cancel stops the upload without inserting an image and without a failure warning", async () => {
+    const v = createView();
+    paste(v, [new File(["data"], "cancel.png", { type: "image/png" })]);
+    const xhr = xhrFor("cancel.png");
+
+    const cancelButton = placeholder()?.querySelector<HTMLButtonElement>(".image-upload-cancel");
+    expect(cancelButton).not.toBeNull();
+    cancelButton!.click();
+
+    expect(xhr.aborted).toBe(true);
+    await vi.waitFor(() => {
+      expect(placeholder()).toBeNull();
+    });
+    expect(imageAlts(v)).toEqual([]);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("retry with the same file succeeds after a simulated failure", async () => {
+    const v = createView();
+    paste(v, [new File(["data"], "retry.png", { type: "image/png" })]);
+    xhrFor("retry.png").failNetwork();
+
+    // The failure leaves a retry surface instead of silently dropping
+    // the upload, and inserts nothing.
+    await vi.waitFor(() => {
+      expect(placeholder()?.classList.contains("image-upload-placeholder-failed")).toBe(true);
+    });
+    expect(imageAlts(v)).toEqual([]);
+    expect(console.warn).toHaveBeenCalledTimes(1);
+
+    placeholder()!.querySelector<HTMLButtonElement>(".image-upload-retry")!.click();
+    expect(FakeXMLHttpRequest.instances).toHaveLength(2);
+    const second = FakeXMLHttpRequest.instances[1];
+    expect(second.fileName()).toBe("retry.png");
+    second.respondJson({ hash: "retry", name: "retry.png", url: "/blob/retry.png" });
+
+    await vi.waitFor(() => {
+      expect(imageAlts(v)).toEqual(["retry"]);
+    });
+    expect(placeholder()).toBeNull();
+  });
+
+  it("remove dismisses a failed upload without inserting", async () => {
+    const v = createView();
+    paste(v, [new File(["data"], "dismiss.png", { type: "image/png" })]);
+    xhrFor("dismiss.png").failNetwork();
+
+    await vi.waitFor(() => {
+      expect(placeholder()?.classList.contains("image-upload-placeholder-failed")).toBe(true);
+    });
+    placeholder()!.querySelector<HTMLButtonElement>(".image-upload-remove")!.click();
+    expect(placeholder()).toBeNull();
+    expect(imageAlts(v)).toEqual([]);
+    expect(FakeXMLHttpRequest.instances).toHaveLength(1);
   });
 });

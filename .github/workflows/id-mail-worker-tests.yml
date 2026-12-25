@@ -14,11 +14,10 @@ name: id-mail worker tests
 # signal.
 #
 # This workflow runs the package's own test script (npm test =
-# node --test deploy.test.mjs runtime.test.mjs) on pushes to main
-# that touch nixos/services/id-mail/worker/ and on dispatch,
-# following the house pattern for test workflows
-# (id-hosted-worker-tests.yml, bin-tests.yml). Main tier only: not
-# a merge gate.
+# node --test deploy.test.mjs runtime.test.mjs) on a nightly
+# schedule (17 7 * * *, 07:17 UTC) and on workflow_dispatch
+# (switched off push triggers on 2026-11-16 per .github/ci-policy.md
+# "Nightly main CI"). Main tier only: not a merge gate.
 #
 # The run step first fails if the suites or the package manifest
 # are missing, so a green run can never be a silently skipped suite.
@@ -34,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: id-mail-worker-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: id-mail-worker-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,9 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Run the id-mail worker suites

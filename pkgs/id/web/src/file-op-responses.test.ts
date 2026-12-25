@@ -5,6 +5,7 @@ import {
   isRenameFileResponse,
   isSaveFileResponse,
   isSendFileResponse,
+  mapFileOpError,
 } from "./file-op-responses";
 
 // Regression tests for #7837: the /api/save, /api/new, /api/rename and
@@ -132,5 +133,69 @@ describe("isCopyFileResponse", () => {
     }
     expect(isCopyFileResponse({ name: "copy.md", hash: 123 })).toBe(false);
     expect(isCopyFileResponse({ hash: "abc123" })).toBe(false);
+  });
+});
+
+// Oracle: #26223 — every response class maps to its documented UI
+// message, including both /api/restore error codes from WEB.md
+// ("404 if missing, 409 if not deleted", as restore_handler implements).
+describe("mapFileOpError", () => {
+  it("maps restore 404 to the restore-missing message, not the generic 404", () => {
+    const error = mapFileOpError(404, "restore");
+    expect(error.kind).toBe("restore-missing");
+    expect(error.message).toContain("not found");
+    expect(error.retryable).toBe(false);
+  });
+
+  it("maps restore 409 to the restore-not-deleted message, not the generic conflict", () => {
+    const error = mapFileOpError(409, "restore");
+    expect(error.kind).toBe("restore-not-deleted");
+    expect(error.message).toContain("not deleted");
+    expect(error.retryable).toBe(false);
+  });
+
+  it("maps forbidden responses for restore and generic operations", () => {
+    for (const operation of ["restore", "save", "delete"] as const) {
+      expect(mapFileOpError(403, operation)).toEqual({
+        kind: "forbidden",
+        message: "Permission denied.",
+        retryable: false,
+      });
+    }
+    expect(mapFileOpError(401, "save").kind).toBe("forbidden");
+  });
+
+  it("maps a network failure (no response) for any operation", () => {
+    for (const operation of ["restore", "save", "send"] as const) {
+      const error = mapFileOpError(null, operation);
+      expect(error.kind).toBe("network-failure");
+      expect(error.message).toContain("Connection lost");
+      expect(error.retryable).toBe(true);
+    }
+  });
+
+  it("pins the generic classes the batch UI already shows", () => {
+    expect(mapFileOpError(400, "new").message).toBe("Check the submitted details.");
+    expect(mapFileOpError(404, "save").message).toBe("File no longer available.");
+    expect(mapFileOpError(409, "rename").message).toBe("A different file already uses this name at the destination.");
+    expect(mapFileOpError(429, "copy")).toEqual({
+      kind: "rate-limited",
+      message: "Rate limited. Try again later.",
+      retryable: true,
+    });
+    expect(mapFileOpError(503, "delete")).toEqual({
+      kind: "unavailable",
+      message: "Service unavailable.",
+      retryable: true,
+    });
+  });
+
+  it("names unexpected statuses and only retries server errors", () => {
+    expect(mapFileOpError(418, "save")).toEqual({
+      kind: "unexpected",
+      message: "Could not confirm the operation (HTTP 418).",
+      retryable: false,
+    });
+    expect(mapFileOpError(500, "restore").retryable).toBe(true);
   });
 });

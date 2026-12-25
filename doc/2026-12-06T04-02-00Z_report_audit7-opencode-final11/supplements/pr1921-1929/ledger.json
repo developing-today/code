@@ -1,0 +1,118 @@
+{
+  "lane": "any-n",
+  "task": 27727,
+  "slice": 308,
+  "repository": "developing-today-forks/opencode",
+  "exact_pr_set": [1921, 1922, 1925, 1929],
+  "method": "Read-only audit; all GitHub reads via fleet gh api. Read every full PR body, files patch, raw diff, PR issue comments, review comments and reviews, and each spawning issue plus every comment. No GitHub mutations, repository edits, labels or new issues. No census or other PR detail reads.",
+  "material_completeness": {
+    "pr_file_counts": { "1921": 2, "1922": 1, "1925": 2, "1929": 5 },
+    "patch_verification": "Every individual API patch addition/deletion count exactly matches its file metadata. Raw diff fallback downloaded for all four; raw diff file counts exactly match changed_files and API file counts. No truncated or missing patches.",
+    "pagination": "All file and comment requests use per_page=100&page=1. Counts below 100; spawning issue comments count-confirmed. All four PRs report zero issue/review comments, and all fetched comments/reviews arrays are empty.",
+    "spawning_issue_comment_counts": { "1897": 10, "1889": 13, "1892": 15, "1891": 19 },
+    "additional_context_issue": {
+      "1887": {
+        "comments_expected": 15,
+        "comments_fetched": 15,
+        "purpose": "Independently verify that the base-prompt pointer was explicitly owned by this separate issue, not an untracked remainder of PR1925."
+      }
+    },
+    "additional_merged_content": ["pr1921-merged-quota-tests.ts", "pr1921-merged-quota-types.ts"],
+    "uncertainty": "Static source/evidence audit, not a fresh runtime or test execution. Historical test results are attributed to PR bodies/issue notes. No completion or bug requiring a later-PR search was identified; no other PR details were inspected. Background workshop references are context, not additional closure targets."
+  },
+  "prs": [
+    {
+      "pr": 1921,
+      "url": "https://github.com/developing-today-forks/opencode/pull/1921",
+      "verdict": "audit:complete",
+      "spawning_issues": [1897],
+      "issue_url": "https://github.com/developing-today-forks/opencode/issues/1897",
+      "reason": "Both requests_daily and tokens_minute now compute a published remaining count with Math.min(remaining, limit) before calculating usedPercent and valueLabel, so all window fields consistently use the clamped figure. The code records the whole-window-clamp disposition allowed by issue1897. Added assertions cover both over-limit pairs, including usedPercent=0, remainingPercent=100, and clamped labels. Independently fetched merged quota tests retain the in-range 100/40 => usedPercent60 control. Independently fetched merged types.ts confirms the Groq inventory describes only reset-duration parsing and inline window construction, not the over-limit disposition; its conditional update requirement therefore does not trigger.",
+      "acceptance_coverage": [
+        "Explicit whole-window disposition in both windows",
+        "Impossible remaining/limit label removed",
+        "Both over-limit examples plus existing in-range control",
+        "Conditional inventory requirement checked against merged file"
+      ],
+      "test_evidence": "PR body reports targeted Groq suite 9 pass/0 fail, including pre-existing1793 cases; not rerun during read-only audit.",
+      "evidence": [
+        "https://github.com/developing-today-forks/opencode/pull/1921/files",
+        "https://github.com/developing-today-forks/opencode/issues/1897#issuecomment-6702766102"
+      ],
+      "remainder": [],
+      "uncertainty": "No identified acceptance gap. The existing in-range control asserts usedPercent/reset but not all three label/percent fields; issue did not require every field in the control."
+    },
+    {
+      "pr": 1922,
+      "url": "https://github.com/developing-today-forks/opencode/pull/1922",
+      "verdict": "audit:complete",
+      "spawning_issues": [1889],
+      "issue_url": "https://github.com/developing-today-forks/opencode/issues/1889",
+      "reason": "The only changed file is subagent.ts, as required. Description adds directory inheritance; model/route inheritance with agent-configured-model precedence and explicit override; default depth5 and max_depth qualification; unprompted synthetic-turn completion/error delivery; and foreground/detached question-stall warning with record-and-continue guidance. The context hook additionally traverses parent/fork links, guards cycles and emits current depth/remaining nesting count; lookup failure safely omits the line. This implements all final acceptance bullets, not merely static default-depth wording.",
+      "acceptance_coverage": [
+        "Inheritance and precedence explicitly documented",
+        "Configured depth cap plus dynamic launching-session depth/remaining",
+        "Background success/error synthetic delivery without polling",
+        "Detached/foreground question-stall warning",
+        "Single required source-file scope"
+      ],
+      "test_evidence": "PR body and issue1889 final release note report17 targeted tests and typecheck passing; not rerun.",
+      "evidence": [
+        "https://github.com/developing-today-forks/opencode/pull/1922/files",
+        "https://github.com/developing-today-forks/opencode/issues/1889#issuecomment-6703848639"
+      ],
+      "remainder": [],
+      "uncertainty": "The earlier Desired text asks to confirm the actual effective child directory/model. This implementation explicitly says the result only confirms sessionID and documents the inheritance rule/agent override rather than returning concrete resolved values. Final acceptance criteria permit the description approach and specifically enumerate inheritance, so verdict is complete against final scope; parent may retain this narrower-vs-original-desire qualification. No new return-value functionality is claimed. No new dedicated dynamic-depth tests were included."
+    },
+    {
+      "pr": 1925,
+      "url": "https://github.com/developing-today-forks/opencode/pull/1925",
+      "verdict": "audit:complete",
+      "spawning_issues": [1892],
+      "issue_url": "https://github.com/developing-today-forks/opencode/issues/1892",
+      "reason": "Both native mcpx descriptions now name built-in comms and msg/topics/sessions, no-argument discovery appends the namespace, and namespace=comms is answered locally without asking daemon/CLI for a built-in namespace they cannot serve. Tests assert descriptions, each entry point, listing discoverability and zero daemon types calls for comms. Message delivery code is unchanged. Plain-tool msg was explicitly evaluated and rejected with rationale in the PR, satisfying the issue's 'consider' wording. The issue final criteria allow discoverability from prompt OR tool surface. Preimplementation triage expressly delegates the separate base-prompt pointer to1887; that is not a missing requirement of this PR.",
+      "acceptance_coverage": [
+        "No-prior-knowledge pointer from native tool descriptions/listing",
+        "All three comms entry points named",
+        "Local valid-namespace path avoids blind daemon retry",
+        "Delivery behavior unchanged",
+        "Optional plain registration evaluated explicitly"
+      ],
+      "test_evidence": "PR reports16 mcpx tests,31 messaging/schema tests and typecheck passing; not rerun.",
+      "evidence": [
+        "https://github.com/developing-today-forks/opencode/pull/1925/files",
+        "https://github.com/developing-today-forks/opencode/issues/1892#issuecomment-6703181243",
+        "https://github.com/developing-today-forks/opencode/issues/1892#issuecomment-6704699072"
+      ],
+      "related_separately_owned_work": ["https://github.com/developing-today-forks/opencode/issues/1887"],
+      "remainder": [],
+      "uncertainty": "Separate1887 comments reference follow-on prompt PR2201, but that PR was not inspected or audited and no independent completion claim is made for it. Complete here is the explicitly allocated tool-surface scope and final OR acceptance, not a claim that1925 edited the base prompt."
+    },
+    {
+      "pr": 1929,
+      "url": "https://github.com/developing-today-forks/opencode/pull/1929",
+      "verdict": "audit:complete",
+      "spawning_issues": [1891],
+      "issue_url": "https://github.com/developing-today-forks/opencode/issues/1891",
+      "reason": "Adds a session-filtered newest-first route_attempt query, pure per-attempt serving readout and newest-assistant-message failover derivation, and wires both structured and human-readable serving data into the existing sanctioned route_usage surface when a session is named. Provider/model/variant and attempted-versus-served leaf come from recorded attempts, not the declared session model, so an external API model switch does not stale the readout. Tests cover failover, one-leaf/no-history behavior, older-turn isolation and another-session exclusion. All changes are readout/derivation/tests; routing behavior is untouched. The final issue criteria explicitly permit an on-request route_attempt-backed surface rather than requiring session-info specifically.",
+      "acceptance_coverage": [
+        "On-request sanctioned per-step/provider/model readout",
+        "Serving leaf distinct from declared model ref",
+        "Attempted-to-served failover reported",
+        "Named session SQL filtering plus isolation test",
+        "No routing-behavior changes"
+      ],
+      "test_evidence": "PR reports88 targeted tests and typecheck passing. Later issue1891 comments describe production consumption by code8176/8178 and correct an initially conflated deployment-pin claim; treated as attributed downstream corroboration only, not independent external-PR audit.",
+      "evidence": [
+        "https://github.com/developing-today-forks/opencode/pull/1929/files",
+        "https://github.com/developing-today-forks/opencode/issues/1891#issuecomment-6704685420",
+        "https://github.com/developing-today-forks/opencode/issues/1891#issuecomment-6774199207"
+      ],
+      "remainder": [],
+      "uncertainty": "No fresh live model-switch scenario or runtime test was run. Named-session filtering establishes no accidental row mixing; it is not a new authorization boundary preventing an operator from naming another session."
+    }
+  ],
+  "mutations": [],
+  "new_gap_or_bug_suggestions": [],
+  "keep_open": ["developing-today/code#13879", "developing-today/code#13871"]
+}

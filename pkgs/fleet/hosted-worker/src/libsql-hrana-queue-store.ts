@@ -50,6 +50,7 @@ import type {
   NoteRow,
   StackRow,
   ReprioritizeSyncRow,
+  ResolutionBackfillResult,
   QueueStore,
   TaskPageFilter,
   TaskRow,
@@ -66,7 +67,11 @@ import {
   REPRIORITIZE_SYNC_INSERT_COLS,
   encodeReprioritizeSyncValue,
   readReprioritizeSync,
+  RESOLUTION_BACKFILL_UPDATES,
+  RESOLUTION_CENSUS_SQL,
+  RESOLUTION_RESOLVED_SQL,
   TASK_COLS,
+  TASK_EXTENSION_TEXT_COLS,
   TASK_INSERT_COLS,
   encodeNoteLinkValue,
   STACK_COLS,
@@ -82,6 +87,10 @@ import {
   outboxListSql,
   readOutbox,
   taskPageSql,
+  recheckSql,
+  SESSION_TASK_SQL,
+  readSessionTask,
+  guardRecheck,
   leaseRowsSql,
   needsUserRowsSql,
   readLaneShareRow,
@@ -277,6 +286,16 @@ export class HranaQueueStore implements QueueStore {
           args: [],
         });
       }
+      // The #18274 store extension (resume_session_id + the
+      // resolution family), same additive pattern.
+      for (const col of TASK_EXTENSION_TEXT_COLS) {
+        if (!cols.rows.some((c) => c["name"] === col)) {
+          await this.client.execute({
+            sql: `ALTER TABLE tasks ADD COLUMN ${col} TEXT`,
+            args: [],
+          });
+        }
+      }
     })();
     return this.schemaReady;
   }
@@ -316,6 +335,16 @@ export class HranaQueueStore implements QueueStore {
 
   async allTasks(): Promise<TaskRow[]> {
     const { rows } = await this.exec(`SELECT ${TASK_COLS} FROM tasks ORDER BY id ASC`);
+    return rows.map((r) => readTask(r as Record<string, unknown>));
+  }
+
+  async latestSessionTask(sessionId: string) {
+    const { rows } = await this.exec(SESSION_TASK_SQL, sessionId, sessionId);
+    return readSessionTask(rows[0]);
+  }
+
+  async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {
+    const { rows } = await this.exec(recheckSql(kind), Math.max(0, limit));
     return rows.map((r) => readTask(r as Record<string, unknown>));
   }
 
@@ -525,7 +554,12 @@ export class HranaQueueStore implements QueueStore {
     return rows.map((r) => readLaneShareRow(r as Record<string, unknown>));
   }
 
-  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
+  async conditionalUpdateTask(
+    id: number,
+    guard: Partial<TaskRow>,
+    set: Partial<TaskRow>,
+    recheck?: { leaseFree: true; quarantineEventId?: number },
+  ): Promise<boolean> {
     const grec = guard as Record<string, unknown>;
     const srec = set as Record<string, unknown>;
     const setCols = Object.keys(srec);
@@ -535,6 +569,7 @@ export class HranaQueueStore implements QueueStore {
     const guardCols = Object.keys(grec);
     const conds: string[] = ["id = ?"];
     const condArgs: SqlParam[] = [id];
+    if (recheck) guardRecheck(conds, condArgs, recheck);
     for (const c of guardCols) {
       const v = grec[c] ?? null;
       if (v === null) {
@@ -843,6 +878,29 @@ export class HranaQueueStore implements QueueStore {
     return readReprioritizeSync(rows[0] as Record<string, unknown>);
   }
 
+  async resolutionBackfill(): Promise<ResolutionBackfillResult> {
+    const count = async (sql: string): Promise<number> => {
+      const { rows } = await this.exec(sql);
+      const n = rows[0]?.["n"];
+      return typeof n === "number" ? n : typeof n === "bigint" ? Number(n) : 0;
+    };
+    const census = await count(RESOLUTION_CENSUS_SQL);
+    const counts: number[] = [];
+    for (const sql of RESOLUTION_BACKFILL_UPDATES) {
+      const res = await this.exec(sql);
+      counts.push(res.affectedRowCount);
+    }
+    const [verified, alreadySolved, duplicates] = counts as [number, number, number];
+    const resolved = await count(RESOLUTION_RESOLVED_SQL);
+    return {
+      census,
+      proved: verified + alreadySolved + duplicates,
+      verified,
+      already_solved: alreadySolved,
+      duplicates,
+      unresolved: census - resolved,
+    };
+  }
 
   async stackIntents(stackId: string): Promise<StackRow[]> {
     const { rows } = await this.exec(
@@ -875,7 +933,13 @@ export class HranaQueueStore implements QueueStore {
     const res = await this.exec(
       "UPDATE merge_intents SET state = ?, pr_number = ?, conflict_detail = ?, updated_at = ? " +
         "WHERE stack_id = ? AND position = ? AND state = ?",
-      set.state, set.pr_number, set.conflict_detail, set.updated_at, stackId, position, expectedState,
+      set.state,
+      set.pr_number,
+      set.conflict_detail,
+      set.updated_at,
+      stackId,
+      position,
+      expectedState,
     );
     return res.affectedRowCount === 1;
   }
@@ -890,7 +954,14 @@ export class HranaQueueStore implements QueueStore {
     const res = await this.exec(
       "UPDATE merge_intents SET base_branch = ?, head_sha = ?, base_head_sha = ?, updated_at = ? " +
         "WHERE stack_id = ? AND position = ? AND base_branch = ? AND state = ?",
-      set.base_branch, set.head_sha, set.base_head_sha, set.updated_at, stackId, position, expectedBase, expectedState,
+      set.base_branch,
+      set.head_sha,
+      set.base_head_sha,
+      set.updated_at,
+      stackId,
+      position,
+      expectedBase,
+      expectedState,
     );
     return res.affectedRowCount === 1;
   }

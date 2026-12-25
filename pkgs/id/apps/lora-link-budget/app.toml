@@ -1,0 +1,23 @@
+[app]
+id = "lora-link-budget"
+name = "LoRa Link Budget"
+version = "0.1.0"
+description = "Work out a radio link budget, free-space path loss and range, received power and margin, and Fresnel-zone clearance from transmit power, antenna gains, sensitivity and frequency."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/lora-link-budget"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/lora-link-budget-web.wasm"
+purity = "pure"
+permissions = []

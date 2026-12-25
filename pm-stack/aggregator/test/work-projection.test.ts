@@ -18,6 +18,7 @@ const GEN = "2026-11-25T12:00:00Z";
 const base: WorkProjectionInput = {
   work: { authority_id: "fleet-authority", work_id: "9468" },
   generated_at: GEN,
+  broker_observed_at: GEN,
 };
 
 describe("pm_work_view/v1 golden shape and provenance", () => {

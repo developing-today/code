@@ -15,9 +15,9 @@ name: openai-cred-watchdog tests
 # recipe, so the next provider rename would break the watchdog the
 # same way with no signal.
 #
-# This workflow runs the suite on pushes to main that touch the
-# watchdog service and on dispatch, following the house pattern for
-# test workflows (dispatch plus the shared concurrency pattern).
+# This workflow runs the suite on the nightly schedule and on
+# workflow_dispatch, following the house pattern for nightly CI
+# test workflows.
 # Main tier only: not a merge gate.
 #
 # The run step checks the suite file exists and fails if it is
@@ -34,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: openai-cred-watchdog-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: openai-cred-watchdog-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run the openai-cred-watchdog suite
         working-directory: nixos/services/openai-cred-watchdog
         run: |

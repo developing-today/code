@@ -32,7 +32,54 @@ Guardians are the recovery path. A guardian set with a threshold is recorded by 
 - `id keyset recovery status <REQUEST> --relay <FILE>` — read the request state.
 - `id keyset recovery complete <REQUEST> --relay <FILE>` — finish the recovery.
 
-The library code is in `id-directory`: `keyset`, `keyset_file`, `recovery`, `recovery_flow`, `recovery_relay`, `recovery_view` and `restored_key`. The fuller ceremony designs — guardian social recovery record formats and successor-key authority (#2382), the keyset authorization log ADR (#2380), and the delegation and cross-signing ceremony — are design records carried in [Design: identity, directory, groups and delegation](../design/identity-directory-groups.md).
+The library code is in `id-directory`: `keyset`, `keyset_explain`, `keyset_file`, `keyset_pairing` (offline QR/invite pairing for enrolment and revocation), `recovery`, `recovery_flow`, `recovery_relay`, `recovery_view` and `restored_key`. The fuller ceremony designs — guardian social recovery record formats and successor-key authority (#2382), the keyset authorization log ADR (#2380), and the delegation and cross-signing ceremony — are design records carried in [Design: identity, directory, groups and delegation](../design/identity-directory-groups.md).
+
+## Choosing a recovery path
+
+The relay-file flow above exchanges signed requests, approvals, cancellations
+and keyset records. The [relay implementation](../../crates/id-directory/src/recovery_relay.rs)
+records first-seen times and persists them across restart; it does not decide
+whether a recovery is authorized. A relay can delay delivery and see the
+records it carries. Do not describe it as a private mailbox or proof of
+independent guardian consent.
+
+For a future multi-device recovery screen, offer different actions for
+different failures. This is a design recommendation, not evidence that any
+web or Android recovery screen is shipped.
+
+| Situation                                       | First action to offer                                                                                | Boundary and verification                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One device missing, another still trusted       | Revoke the missing device from the trusted device.                                                   | Show the affected identity and device before confirmation. A disconnected device may not have seen the new keyset yet; do not claim revocation has propagated until the receiving host verifies it.                                                                                                                                                |
+| No trusted device, enrolled guardians reachable | Request a new successor key through delayed, cancellable approvals.                                  | A quorum authorizes a transition; it does not reconstruct an old key. Distinguish waiting for approvals from waiting for the delay. A missing relay or missing approval must not look like success.                                                                                                                                                |
+| Offline recovery materials available            | Open the locally held recovery material and verify the recovered identity before replacing anything. | [SLIP-0039](https://github.com/satoshilabs/slips/blob/master/slip-0039.md) illustrates splitting recovery material into threshold shares. It does not provide a waiting period, cancellation, or an ID compatibility claim. An unavailable backup must not suppress the guardian path.                                                             |
+| Supported passkey credential still available    | Consider a device-tested passkey-wrapped backup as a separate option.                                | The [WebAuthn PRF extension](https://www.w3.org/TR/webauthn-3/#prf-extension) provides a credential-associated derivation. Test support and actual restore on the target device before enrollment; never transmit a client-only wrapping key to the server. PRF support alone does not prove that a backup can be recovered on a different device. |
+| An offline device reconnects with unsynced work | Preserve a clearly named local copy before requesting a fresh authorization context.                 | A journal writer fence and a document conflict answer different questions. Do not auto-resubmit signed changes under the revoked identity or pretend that fencing reconciles document contents. The [collaboration issue](https://github.com/developing-today/code/issues/26263) owns the editor behavior.                                         |
+
+First verify a two-device drill with synthetic identities: rotate or revoke
+from the trusted device, reopen the other device offline, then reconnect with
+unsent edits. The old pending copy and current accepted head must both survive
+a cancelled recovery; a newly authorized submit should require an explicit
+action. Separately, run the guardian drill with a stalled relay and a cancelled
+request. Record which state survives restart, not just whether the recovery
+dialog closed. Historical readability is a separate check: changing signing
+authority neither supplies missing decryption material nor proves old content
+was wiped.
+
+A recovery status should keep three claims separate: **identity updated**
+(the successor can act), **history linked** (verified lineage links the old
+and successor envelopes), and **older content opened** (an authorized
+restore actually read and authenticated the selected older version).
+Do not infer the third from the first two. If a key or artifact is unavailable,
+show which check remains unverified without discarding a surviving local copy
+or silently switching the selection to the latest version.
+
+For a recovery drill, use synthetic old and new versions with different
+contents. After rotation, reopen after restart and confirm that the UI
+identifies the selected version, reports an authorized old-version read only
+after it succeeds, and does not substitute the current content when the older
+material is unavailable. The [sealed blob conformance tests](../reference/data-stores.md#sealed-blob-migration-conformance)
+cover local format and lineage boundaries; they are not a completed
+cross-device recovery drill.
 
 ## The directory
 
@@ -42,9 +89,23 @@ The directory persists as a journal: `directory.jsonl`, one JSON `DirectoryEntry
 
 Supporting types are fixed. A directory `Member` is one of two kinds, tagged `account` or `group`. Access levels are `Level`: `access`, `read`, `write`, `manage`, `moderator`, `admin`. Account tiers are `Tier`: `anonymous`, `registered`, `verified`. Account secrets enter the directory only as SHA-256 digests, and the account key domain is `id-account-v1`. Directory groups are the directory's own group records (`group_created` and its sibling entries); they are distinct from the event-log groups in the next section.
 
-Admission to a directory runs through seitan, in `id-directory` (modules `seitan` with accept, admit, derive, freshness and token parts). The seitan V2 admission protocol derives invites with HMAC-SHA512 and a scrypt stretch. Invite records carry the magic `IDINV` (V2). The web surface exposes the same flow at `POST /api/seitan/invite` and `POST /api/seitan/admit`. World invites are a separate minting path with their own shape: `id world invite <NODE> --name <NAME>` requires the participant display name, takes `--role` from `spectator`, `observer`, `player`, `guest`, `delegator`, `builder`, `moderator` (documented default `guest`), `--expires-in` (documented default 7 days, maximum 30 days) and `--uses <N>` (at least 1; omitted means unlimited).
+Admission to a directory runs through seitan, in `id-directory` (modules `seitan` with accept, admit, derive, freshness and token parts). The seitan V2 admission protocol derives invites with HMAC-SHA512 and a scrypt stretch. Invite records carry the magic `IDINV` (V2). The web surface exposes the same flow at `POST /api/seitan/invite` and `POST /api/seitan/admit`. Separately, `id-directory`'s `invites` module handles pasted `EndpointTicket` strings, `id:join?group=G&ticket=T&by=K` links, and inviter-signed invite events with delegation terms. World invites are a separate minting path with their own shape: `id world invite <NODE> --name <NAME>` requires the participant display name, takes `--role` from `spectator`, `observer`, `player`, `guest`, `delegator`, `builder`, `moderator` (documented default `guest`), `--expires-in` (documented default 7 days, maximum 30 days) and `--uses <N>` (at least 1; omitted means unlimited).
 
 Operator provisioning writes directory state at serve startup. The `--server-config` TOML names `[[users]]` entries (a key name, a 64-hex Ed25519 public key as `id`, an optional alias) and `[[groups]]` entries (key, name, a creator user key who becomes Admin, optional alias, and `[[groups.members]]` rows with roles from `pull`, `read`, `write`, `manage`, `admin`). Provisioning is idempotent. The full key list is in [Configuration and environment](../reference/configuration.md).
+
+## Namespace resolution context
+
+`id_store::namespace_registry::RegistryState::resolve_context` resolves a currently defined namespace and returns an owned `NamespaceResolutionContext`. Its equality key includes the normalized server authority supplied by the caller, local `RegistryId`, namespace ID, handler token, handler schema version and captured registry generation. A captured context does not change when the registry mutates; callers needing freshness compare it with a newly resolved context. This is a resolution snapshot, not a cache integration, authorization decision or write-policy enforcement. The method follows `resolve` definition-presence semantics; time-aware reads continue to use `resolve_live`, where expired leases are absent.
+
+## Graph-native upstream name bindings
+
+`id_core::graph::namespace_binding::NamespaceBinding` is the signed `id.ns.binding/v1` payload for an upstream name opinion. It binds an upstream namespace graph and original path components to an opaque stable `LogicalObjectId`, with an explicit comparison mode, `FollowCurrent` or `Pinned` version policy, and required `lease_expires_at`. `open` verifies canonical payload bytes, the envelope signature and domain/context, that the envelope graph matches the namespace, and that the envelope predecessor matches `supersedes`. A verified publisher key is not by itself an authorization decision: the selected upstream's signer policy must admit it.
+
+Time is caller-supplied Unix seconds; a binding is live exactly when `now < lease_expires_at`. `OpenedNamespaceBinding::renew` appends a successor from the same publisher key before expiry, extends the prior expiry, and preserves path, target and pinned version. Expiry changes whether the name is live, never the identity of an existing logical-object bookmark.
+
+`id_store::namespace_binding_resolution` composes these verified records with ordered priority and k-of-n quorum. Callers supply the requested namespace graph, a `NamePath`, `now`, and an explicit publisher-key allowlist for every upstream. Only live bindings with the matching namespace/path/profile and an allowed envelope signer enter the policy; the selector returns every collision from the first matching priority upstream or every candidate for a quorum-winning target. This is a pure selection layer, not network retrieval, persistent caching, curation, dispute trails or target-rebind UI.
+
+`id_core::graph::namespace_delegation::NamespaceDelegation` is the graph-native signed `id.ns.delegation/v1` record. It grants one delegate publisher key a finite, renewable lease over a non-empty component prefix in one namespace graph and comparison profile. `OpenedNamespaceDelegation::covers_binding` requires both records to be live at caller-supplied `now`, graph and comparison-profile equality, the binding publisher key to equal the delegate key, and component-wise prefix containment under the selected comparison profile. The prefix check compares typed components (NFKC then Unicode lowercase for `NfkcCaseFold`), never string prefixes. Only the delegator key may append a renewal, and the namespace binding consumer remains responsible for authorizing the delegator itself.
 
 ## Event-log groups
 
@@ -52,15 +113,15 @@ The second group system lives in the signed event log. The model — group recor
 
 The CLI writes group actions to a log file: the global flag `--groups-log <FILE>`, with runtime default `groups.jsonl` in the data directory. `id group --json` prints one JSON object per action, and an array for `list`. A refused action exits non-zero, and its event stays in the log.
 
-Group creation takes a template. `id group create --template <normal|friendship>` defaults to `normal`. A friendship group requires `--with <ACCOUNT>`, has exactly two members, and rejects `--max`: the error is `a friendship has two members, so it takes no --max`. A normal group takes `--max <N>` and `--admins-on-create`.
+Group creation takes a template. `id group create --template <normal|friendship>` defaults to `normal`. A normal group makes its creator Admin and optionally takes `--max <N>`. A friendship group requires `--with <ACCOUNT>`, has exactly two members, has no Admin unless `--admins-on-create` is passed (which makes both friends Admin), and rejects `--max`: the error is `a friendship has two members, so it takes no --max`.
 
 Membership commands are `id group add <GROUP> <MEMBER>` with `--role` defaulting to `read`, `id group role <GROUP> <MEMBER> <ROLE>`, `id group remove <GROUP> <MEMBER>`, `id group policy <GROUP>` and `id group list`. Removal takes `--mode` from `server-default`, `revoke`, `transfer`, `keep-prior`, `reassign-to-group`; the successor flags `--successor-kind` and `--successor <ACCOUNT>` require `--mode transfer`.
 
-One command is a stub, and the book states it plainly. `id group join <INVITE>` parses the invitation ticket, then always fails: `group join is unavailable: invitation parsing works, but admission and network acceptance are not implemented yet; no group membership was recorded`. No group membership is recorded by that command. Disagreement CLI-9: the top-level help text lists join among the group verbs, while the verb's own help and handler record it as unavailable. The handler is the correct side.
+One command is a stub, and the book states it plainly. `id group join <INVITE>` parses the invitation ticket, then always fails: `group join is unavailable: invitation parsing works, but admission and network acceptance are not implemented yet; no group membership was recorded`. No group membership is recorded by that command. The top-level clap help (`crates/id-cli/src/cli/mod.rs`) once listed `join` among the `group` verbs (disagreement CLI-9, resolved — it now lists only `create`, `policy`, `add`, `remove`, `set roles`, and `list`), while the verb's own help and handler record it as unavailable.
 
 ## Delegation and revocation
 
-Delegation is two top-level commands over the group log. `id delegate <GROUP> <GRANTEE>` grants a role: `--scope <ROLE>` defaults to `read`, `--redelegate` permits the grantee to delegate further, and `--mode` takes `keep_prior`, `cascade` or `transfer`. The command prints the delegation's event ID. `id revoke <GROUP> <GRANT>` revokes, where the grant argument is the event ID that `delegate` printed. Both commands accept `--json`.
+Delegation is two top-level commands over the group log. `id delegate <GROUP> <GRANTEE>` grants a role: `--scope <ROLE>` defaults to `read`, `--redelegate` permits the grantee to delegate further, `--expires-at <UNIX_SECONDS>` sets an optional signed expiry bound, and `--mode` takes `keep_prior`, `cascade` or `transfer`. The command prints the delegation's event ID. `id revoke <GROUP> <GRANT>` revokes, where the grant argument is the event ID that `delegate` printed. Both commands accept `--json`.
 
 The same delegation vocabulary is present in the event store's group projection (`id_events::groups::delegation`) and in the world layer's agent delegation (`id_caps::agent_delegation`, with `Delegation`, `JoinGrant` and `verify_join`). The generic invite-delegation design — encoding, depth, leakage and group live-set semantics — is a design record, carried in [Design: identity, directory, groups and delegation](../design/identity-directory-groups.md).
 

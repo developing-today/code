@@ -144,11 +144,15 @@ pub fn private_key_der(bytes: &[u8], algorithm: AlgorithmId) -> Result<Vec<u8>> 
             algorithm.name()
         ))
     })?;
-    if matches!(algorithm, AlgorithmId::Rsa2048 | AlgorithmId::Rsa4096) {
+    if matches!(
+        algorithm,
+        AlgorithmId::Rsa2048 | AlgorithmId::Rsa4096 | AlgorithmId::Rsa8192
+    ) {
         let actual_bits = rsa_public_key_bits(&public_key)?;
         let expected_bits = match algorithm {
             AlgorithmId::Rsa2048 => 2048,
             AlgorithmId::Rsa4096 => 4096,
+            AlgorithmId::Rsa8192 => 8192,
             _ => unreachable!("RSA-only branch"),
         };
         if actual_bits != expected_bits {
@@ -325,12 +329,17 @@ mod tests {
 
     #[test]
     fn round_trips_every_registered_algorithm() {
+        // Every engine-supported algorithm (RSA-8192 is registered
+        // but unsupported in this build, so it cannot self-sign).
         for algo in [
             AlgorithmId::Ed25519,
             AlgorithmId::P256,
+            AlgorithmId::P384,
             AlgorithmId::Rsa2048,
             AlgorithmId::Rsa4096,
             AlgorithmId::MlDsa44,
+            AlgorithmId::MlDsa65,
+            AlgorithmId::MlDsa87,
         ] {
             let der = self_signed_der(algo);
             let pem = convert(&der, Encoding::Pem).expect("der to pem");

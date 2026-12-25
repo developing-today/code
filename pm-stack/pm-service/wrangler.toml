@@ -1,11 +1,20 @@
 # pm-service Worker (CF-5c, #14969): the hosted edition of the PM
 # service's read API (#12828), served from the tenant plane's
-# Turso/libSQL DB through the async store layer.
+# jurisdiction-selected D1 store.
 #
-# Worker secrets are managed separately; values never belong in
-# this file. Set with `wrangler secret put`:
-#   PM_TENANT_DB_URL    tenant DB base URL (libsql:// or https://)
-#   PM_TENANT_DB_TOKEN  tenant DB auth token
+# Deployment secrets (PM_OAUTH_CLIENT_SECRET) are managed separately in
+# Cloudflare Worker secrets; non-secret D1 database IDs and OAuth provider
+# metadata live here so pm-service-deploy.yml keeps them on every upload:
+#   PM_AUTH_DB          D1 storage for pending OAuth state, sessions, audit
+#   TENANCY_DB          central identity/role/tenant-registry D1 binding
+#   PM_TENANT_US_D1     US tenant-store D1 binding
+#   PM_TENANT_EU_D1     (optional until EU plane provisioned)
+#   PM_TENANT_FEDRAMP_D1 (optional until FedRAMP plane provisioned)
+#   PM_OAUTH_CLIENT_SECRET (secret) provider client secret
+# Without these bindings/config values (or PM_OAUTH_CLIENT_SECRET) the
+# Worker fails closed with 503; there is no global single-tenant fallback.
+# Google authenticates a linked subject. D1 supplies live PM grants.
+# The devtoday provider signs its own account/client-scoped binding_id.
 # VERSION is a plain var stamped by the deploy workflow with the
 # full commit SHA on every versions upload (design §4); /health
 # reports it and the deploy's health gate requires the match.
@@ -21,3 +30,31 @@ class_name = "BoardDO"
 [[migrations]]
 tag = "v1-board-do"
 new_sqlite_classes = ["BoardDO"]
+
+[[d1_databases]]
+binding = "TENANCY_DB"
+database_name = "id-hosted-tenancy"
+database_id = "daf46d3c-3961-4ed7-8318-cf0bec6d2294"
+
+[[d1_databases]]
+binding = "PM_AUTH_DB"
+database_name = "pm-auth"
+database_id = "d135a720-4d99-427e-aa8e-2258b0f1412b"
+
+[[d1_databases]]
+binding = "PM_TENANT_US_D1"
+database_name = "pm-service"
+database_id = "62ba1f0d-1a49-4542-81f0-273685f986fd"
+
+[vars]
+# The PM schema is per-tenant. Never authorize a second tenant merely
+# because it uses the same jurisdiction as a configured Worker binding.
+PM_BROWSER_BINDING_ID = "00000000000000000000000000014969"
+PM_BROWSER_DATABASE_ID = "62ba1f0d-1a49-4542-81f0-273685f986fd"
+PM_BROWSER_JURISDICTION = "us"
+PM_OAUTH_ISSUER = "https://accounts.google.com"
+PM_OAUTH_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
+PM_OAUTH_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+PM_OAUTH_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+PM_OAUTH_CLIENT_ID = "709345419199-91gorg3mupd3m093vc1v7kiu7fv6546m.apps.googleusercontent.com"
+PM_OAUTH_REDIRECT_URI = "https://pm.security.cab/oauth/callback"

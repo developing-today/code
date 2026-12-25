@@ -1,0 +1,12 @@
+# Isolated, temporary Worker used by fleet-hosted-kv-nonprod.yml.
+# The reserved .invalid endpoints and generated, short-lived secrets verify
+# configuration and health reporting only; they cannot reach any database.
+# No production service, D1, KV namespace, route, or secret binding is copied.
+name = "fleet-hosted-kv-validation"
+main = "src/worker.ts"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+KV_LIBSQL_URL = "libsql://primary-validation.invalid"
+KV_GROUP_LIBSQL_URLS = '{"validation-group":"libsql://group-validation.invalid"}'

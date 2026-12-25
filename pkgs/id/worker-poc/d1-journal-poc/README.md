@@ -6,19 +6,34 @@ From `pkgs/id/worker-poc`, run the whole smoke with:
 node d1-journal-poc/smoke.mjs
 ```
 
-It needs Node.js 22 or newer and `wrangler` available on `PATH`. The harness
+It needs Node.js 22 or newer and `wrangler` available on `PATH`, and takes zero
+CLI arguments (any supplied argument exits with status `2`). The harness
 starts its own local Wrangler Worker on a free ephemeral port, gives it a
 unique temporary D1 persistence directory, and stops/removes both on exit. Its
-separate config is always used with `--local`; the placeholder database ID is
-not a remote database configuration. It does not use the existing Worker-PoC
-Wrangler config or its Durable Object database.
+separate `wrangler.toml` is always used with `--local`; its three placeholder
+database IDs (`DB`, `TENANT_A_DB`, and `TENANT_B_DB`) are not remote database
+configurations. It does not use the existing Worker-PoC Wrangler config or its
+Durable Object database.
 
-The Worker stores submitted newline-terminated JSONL bytes directly as a D1
-BLOB, assigning a per-world ordinal with an explicit `ORDER BY ordinal ASC`
-when reading snapshots and tails. The smoke uses one synthetic world and the
-current journal header version 1 (`created` and `caps_granted` entries). It
-checks that a bookmark from an append is carried to a separate request and
-that snapshot bytes plus a later tail are exactly the submitted JSONL bytes.
+The Worker (`worker.mjs`) exercises two local D1 seams:
+
+- **Journal-fit seam (`DB` binding, `journal_entries` table):** exposes
+  `GET /health`, `POST /append`, `GET /snapshot`, and `GET /tail?after=<n>`.
+  It stores submitted newline-terminated JSONL bytes directly as a D1 BLOB,
+  assigning a per-world ordinal with an explicit `ORDER BY ordinal ASC` when
+  reading snapshots and tails. The smoke uses one synthetic world
+  (`d1-journal-poc-world`) and journal header version 1 (`created` and
+  `caps_granted` entries), checking that a D1 session bookmark
+  (`x-d1-bookmark`) from an append is carried to a separate request and that
+  snapshot bytes plus a later tail are exactly the submitted JSONL bytes.
+- **Per-tenant binding-isolation seam (#15538 slice 3, `TENANT_A_DB` and
+  `TENANT_B_DB` bindings, `bridge_events` and `bridge_chains` tables):**
+  exposes `POST /tenant-append?tenant=a|b`,
+  `GET /tenant-event?tenant=a|b&author=<hex>&seq=<n>`, and
+  `GET /tenant-head?tenant=a|b&author=<hex>`. The smoke appends an event
+  through tenant A's binding, reads back the event and chain head, and
+  verifies that tenant B's binding returns `404` for `/tenant-event` and
+  `{ next_seq: 0, head: null }` for `/tenant-head`.
 
 ## Scope and limits
 
@@ -36,3 +51,7 @@ that snapshot bytes plus a later tail are exactly the submitted JSONL bytes.
   and [D1 read replication](https://developers.cloudflare.com/d1/best-practices/read-replication/).
   Local Wrangler cannot prove regional replica routing, production
   `served_by_region`/`served_by_primary`, or production replica behavior.
+
+## Schedule & CI registry alignment
+
+- **Worker cron triggers:** none (`wrangler.toml` for `id-d1-journal-poc` declares no `[triggers]` / `crons` and binds only local `--persist-to` D1 databases `DB`, `TENANT_A_DB`, and `TENANT_B_DB`). This Worker is a local-only smoke proof of concept that is never deployed to Cloudflare, so it has no Surface 7 row in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).

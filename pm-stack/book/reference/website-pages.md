@@ -2,7 +2,7 @@
 
 The aggregator dashboard is a Bun application: routing in `pm-stack/aggregator/src/server.ts`, the page manifest in `pm-stack/aggregator/src/pages.ts`, renderers in `pm-stack/aggregator/src/render.ts`. It binds `127.0.0.1:4870` and the tailnet address. In public it sits behind the console gate at `pm.security.cab`: the console proxies non-`/console` GET and HEAD paths to the dashboard for a signed-in owner.
 
-This chapter covers all 33 aggregator routes: the 26 manifest pages in `PAGES` (`pages.ts`) and the 7 detail and sub-routes under them. (The original survey census of 2026-11-23 counted 23 pages and 29 routes; the census was re-verified against `pages.ts` on 2026-11-30, #17260.) Manifest entries carry a navigation group from `PAGE_GROUPS` in the same file — Overview, Work, Ops, System — and a curation flag, `nav: primary` or `nav: dropdown` (the #1497 curation). Every entry below follows the same shape: what the page is, its inputs, its defaults where the survey gives them, its behaviour, and its failure shapes where the survey records them. The HTTP and API surface behind these pages is in [Aggregator HTTP routes and API](aggregator-routes.md); the phone surface is in [The console, view by view](console-views.md).
+On 2026-12-24 the dashboard had **35 page routes**. The manifest in `pages.ts` supplies 28 pages, including `/outcomes`. Seven more routes render details or preferences. The `/projects` redirect is listed separately. The four navigation groups are Overview, Work, Ops and System. Each manifest entry appears in the primary navigation or a dropdown. See [Aggregator HTTP routes and API](aggregator-routes.md) for the underlying endpoints and [The console, view by view](console-views.md) for the phone interface.
 
 ## `/` — Overview
 
@@ -131,6 +131,13 @@ This chapter covers all 33 aggregator routes: the 26 manifest pages in `PAGES` (
 - **Behaviour:** The HTML page links to its twin.
 - **Failure shapes:** None recorded in the survey.
 
+## `/outcomes` — Outcomes
+
+- **What it is** — A summary of recorded outcomes, grouped by kind, with curated links between issues, pull requests and supporting evidence. Find it in the Work dropdown.
+- **Inputs** — The server reads the outcome ledger and the quality links file. The page and `/api/outcomes.json` share the same data.
+- **Behaviour** — Check the timestamp, attribution version and state before using the totals. An empty ledger and incomplete source coverage have distinct messages. To see the underlying facts for a job, use `/api/outcomes.json?drill=job&key=JOB_KEY` with its key.
+- **Errors** — A drill query on the HTML page returns HTTP 400. A corrupt ledger or quality links file returns HTTP 500 on both endpoints.
+
 ## `/comments` — Comments queue
 
 - **What it is:** Dashboard comments still waiting on a loop (#1210): awaiting triage, GitHub comments pending and failed, kind and state counts, and the last error per failed item. Manifest group Work, `nav: dropdown`.
@@ -144,6 +151,13 @@ This chapter covers all 33 aggregator routes: the 26 manifest pages in `PAGES` (
 - **Inputs:** The manifest names the twin `/api/prompt/threads`. The full prompt route family is in [Aggregator HTTP routes and API](aggregator-routes.md).
 - **Behaviour:** A prompt submitted with notifications on receives a `prompt`-class push when it is answered or fails.
 - **Failure shapes:** A failed prompt is one of the two events that trigger the `prompt`-class push.
+
+## `/ask` — Ask
+
+- **What it is:** The grounded conversational surface (#1255 v1 slice 1, #18557): read-only answers from registered aggregator sources only, every factual item carrying its canonical citation plus observedAt/freshness; no action can be submitted from here. Manifest group Work, `nav: dropdown`.
+- **Inputs:** Machine twin: `/api/ask.json`. The answer service (`src/ask.ts`) may read only registered aggregator sources (the registered readers are projects and board); it imports no store, no fetch, and no actions surface.
+- **Behaviour:** Every factual answer item carries a canonical citation (ref, title, url) plus the source's `observedAt` and freshness state, taken from the source read itself, never inferred. A turn is a pure function of the registered readers' current reads: the server persists nothing in the ask path, so a read-only turn structurally cannot submit an action.
+- **Failure shapes:** Fixture-backed, stale, missing, and unavailable sources are named explicitly in the answer. Unknown sources and unmatched questions are refused with an explanation (or a clarification request) instead of an answer filled from model memory.
 
 ## `/program` — Program status
 
@@ -184,7 +198,7 @@ This chapter covers all 33 aggregator routes: the 26 manifest pages in `PAGES` (
 
 - **What it is:** The `pages.ts` manifest rendered as a page: every registered view in one place. Manifest group System, `nav: dropdown`.
 - **Inputs:** `pages.ts` declares no twin for this page.
-- **Behaviour:** This page is the manifest's self-listing; this chapter's 26 manifest entries are its content.
+- **Behaviour** — The page lists the entries from `PAGES`, including itself.
 - **Failure shapes:** None recorded in the survey.
 
 ## `/item/&lt;subject&gt;` — Item detail
@@ -241,7 +255,7 @@ This chapter covers all 33 aggregator routes: the 26 manifest pages in `PAGES` (
 
 - **What it is:** Not a page. The route redirects to the projects-pool section of `/program` (manifest comment in `pages.ts`; route branch in `server.ts`).
 - **Inputs:** The redirect preserves the `view`, `viewer`, and `vf.*` parameters. Its machine twin `/api/projects.json` still serves.
-- **Behaviour:** Included in the census as the sixth sub-route so the redirect is on record; it renders no page of its own.
+- **Behaviour** — This redirect renders no page and is excluded from the page count.
 - **Failure shapes:** None recorded in the survey.
 
 Sources: PM-SURVEY website census (`pm-stack/aggregator/src/pages.ts`, `pm-stack/aggregator/src/server.ts`, `pm-stack/aggregator/src/render.ts`, `pm-stack/aggregator/src/decisions.ts`, `pm-stack/aggregator/src/notifications.ts`, `pm-stack/aggregator/src/alerts.ts`), survey files `website-pages.md`, `push.md`, and `disagreements.md` (D7, D8, D14), census date 2026-11-23.

@@ -4,7 +4,7 @@
 //!
 //! A bundle holds the payload (the program), a manifest stating the D1
 //! identity (author key, name, version, content hash), the F12.7 ABI
-//! descriptor, fork lineage, and two Ed25519 signatures by the author:
+//! descriptor, fork lineage, and Ed25519 signatures by the author (two required, one optional):
 //!
 //! - the **bundle signature** over the exact manifest bytes and the payload,
 //!   so neither can change without breaking provenance (D2, D3: lineage is
@@ -12,7 +12,9 @@
 //! - the **module signature**, the F12.17 world-module signature over the
 //!   payload ([`module_signing_message`]), so a sideloaded bundle installs
 //!   into a world that keeps a publisher trust list without a second signing
-//!   step.
+//!   step; and
+//! - the optional **release proof signature**, which binds the exact manifest
+//!   bytes and SHA-256 of the installed payload for browser-side preflight.
 //!
 //! Everything here is a pure function over bytes: export, verify and fork
 //! need no server, registry or network (invariant 1, "sideloading always
@@ -32,8 +34,11 @@
 //! never depends on re-serialising it. Both JSON segments refuse duplicated
 //! keys (#8794) and unknown fields.
 
+use std::collections::BTreeSet;
+
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
+use sha2::{Digest, Sha256};
 
 use crate::world_session::{
     MAX_WORLD_MODULE_BYTES, ModuleSignature, decode_hex, encode_hex, module_hash,
@@ -47,12 +52,17 @@ pub const BUNDLE_MAGIC: &[u8] = b"developing-today/id-program-bundle/v1\n";
 /// prefix, the BLAKE3 digest of the exact manifest bytes, then the BLAKE3
 /// digest of the payload.
 const BUNDLE_SIGNING_DOMAIN: &[u8] = b"developing-today/id-program-bundle/v1\0";
+/// Browser-verifiable signature over the exact manifest and SHA-256 of the
+/// installed module bytes. The ordinary bundle signature remains the server
+/// verifier's BLAKE3-based record; this signature lets the browser bind the
+/// same signed declaration to fetched bytes without trusting the host hash.
+const RELEASE_PROOF_SIGNING_DOMAIN: &[u8] = b"developing-today/id-program-release-proof/v1\0";
 
 /// Largest manifest segment accepted, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
-/// Largest seal segment accepted, in bytes. Two hex signatures and their
-/// field names fit in far less.
+/// Largest seal segment accepted, in bytes. Two required hex signatures,
+/// an optional release proof signature, and their field names fit in far less.
 const MAX_SEAL_BYTES: usize = 1024;
 
 /// Most ancestors a lineage may name. A fork of a fork carries the whole
@@ -69,6 +79,9 @@ pub const MAX_LICENCE_BYTES: usize = 4096;
 /// Longest discovery description, in bytes.
 pub const MAX_DESCRIPTION_BYTES: usize = 4096;
 
+/// Longest signed author changelog, in bytes (#8546, design v2 §6).
+pub const MAX_CHANGELOG_BYTES: usize = 4096;
+
 /// Most categories one manifest may assert.
 pub const MAX_CATEGORIES: usize = 8;
 
@@ -81,6 +94,149 @@ pub const PLAZA_ABI_FAMILY: &str = "plaza";
 
 /// The guest ABI version programs target today; `plaza_abi_version` returns it.
 pub const PLAZA_ABI_VERSION: u32 = 1;
+
+/// The compiler dialect of the pinned guest/library profile (IDEA-0010,
+/// #22064): Roc source compiled for the plaza platform.
+pub const PLAZA_COMPILER_DIALECT: &str = "roc-v1";
+
+/// Guest ABI value returned by `plaza_compiler_dialect_version` for
+/// [`PLAZA_COMPILER_DIALECT`].
+pub const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
+
+/// The state codec of the pinned guest/library profile (IDEA-0010,
+/// #22064): `plaza_snapshot` bytes are UTF-8 text, per
+/// `examples/roc-world/ABI.md`.
+pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
+
+/// Pre-v2 tagged JSON viewer identity reserved for future viewer-scoped
+/// Plaza projection entrypoints (`examples/roc-world/ABI.md`). Plaza ABI v1
+/// has no viewer-scoped projection exports; defining this wire value does
+/// not enable or negotiate ABI v2.
+///
+/// This is a projection selector, not an authentication witness: callers must
+/// derive it from the authenticated world session before calling a guest.
+/// The explicit tagged JSON shape keeps the wire contract independent of Roc's
+/// internal tag representation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Viewer {
+    /// A participant seat identified by its world participant id.
+    Seat { pid: u64 },
+    /// A participant acting under an app-defined role.
+    Role { pid: u64, role: String },
+    /// A live spectator projection.
+    Spectator,
+    /// A public archive projection, which may have different disclosure rules
+    /// from a live spectator.
+    PublicArchive,
+}
+
+// Custom Deserialize avoids serde's silent ignoring of unknown fields on unit
+// variants of internally tagged enums (serde-rs/serde#1703).
+impl<'de> Deserialize<'de> for Viewer {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            Kind,
+            Pid,
+            Role,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Kind {
+            Seat,
+            Role,
+            Spectator,
+            PublicArchive,
+        }
+
+        struct ViewerVisitor;
+
+        impl<'de> de::Visitor<'de> for ViewerVisitor {
+            type Value = Viewer;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a tagged Viewer object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut kind: Option<Kind> = None;
+                let mut pid: Option<u64> = None;
+                let mut role: Option<String> = None;
+
+                while let Some(field) = map.next_key::<Field>()? {
+                    match field {
+                        Field::Kind => {
+                            if kind.is_some() {
+                                return Err(de::Error::duplicate_field("kind"));
+                            }
+                            kind = Some(map.next_value::<Kind>()?);
+                        }
+                        Field::Pid => {
+                            if pid.is_some() {
+                                return Err(de::Error::duplicate_field("pid"));
+                            }
+                            pid = Some(map.next_value::<u64>()?);
+                        }
+                        Field::Role => {
+                            if role.is_some() {
+                                return Err(de::Error::duplicate_field("role"));
+                            }
+                            role = Some(map.next_value::<String>()?);
+                        }
+                    }
+                }
+
+                match kind.ok_or_else(|| de::Error::missing_field("kind"))? {
+                    Kind::Seat => {
+                        if role.is_some() {
+                            return Err(de::Error::unknown_field("role", &["kind", "pid"]));
+                        }
+                        Ok(Viewer::Seat {
+                            pid: pid.ok_or_else(|| de::Error::missing_field("pid"))?,
+                        })
+                    }
+                    Kind::Role => Ok(Viewer::Role {
+                        pid: pid.ok_or_else(|| de::Error::missing_field("pid"))?,
+                        role: role.ok_or_else(|| de::Error::missing_field("role"))?,
+                    }),
+                    Kind::Spectator => {
+                        if pid.is_some() {
+                            return Err(de::Error::unknown_field("pid", &["kind"]));
+                        }
+                        if role.is_some() {
+                            return Err(de::Error::unknown_field("role", &["kind"]));
+                        }
+                        Ok(Viewer::Spectator)
+                    }
+                    Kind::PublicArchive => {
+                        if pid.is_some() {
+                            return Err(de::Error::unknown_field("pid", &["kind"]));
+                        }
+                        if role.is_some() {
+                            return Err(de::Error::unknown_field("role", &["kind"]));
+                        }
+                        Ok(Viewer::PublicArchive)
+                    }
+                }
+            }
+        }
+
+        deserializer.deserialize_map(ViewerVisitor)
+    }
+}
+
+/// Guest ABI value returned by `plaza_state_codec_version` for
+/// [`PLAZA_STATE_CODEC`].
+pub const PLAZA_STATE_CODEC_VERSION: u32 = 1;
 
 /// A program's portable identity (D1): author key, per-author name, the
 /// author's version claim, and the content hash that is the fact.
@@ -127,6 +283,35 @@ impl AbiDescriptor {
     }
 }
 
+/// The named guest/library profile a payload was built for (IDEA-0010,
+/// #22064): the compiler dialect and state codec that, together with the
+/// manifest's [`AbiDescriptor`] and D1 identity, pin what this build
+/// hosts. A bundle that states no profile is a legacy bundle, admitted
+/// under the recorded legacy profile — the same rule as a guest without
+/// the `plaza_abi_version` getter. A bundle that states a profile this
+/// build does not host is refused at the profile check.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuestProfile {
+    /// The compiler dialect the payload was compiled from.
+    pub compiler_dialect: String,
+    /// The codec `plaza_snapshot` bytes are written in: the replay codec.
+    pub state_codec: String,
+}
+
+impl GuestProfile {
+    /// The profile every current guest targets: Roc source compiled for
+    /// the plaza platform, with UTF-8 snapshot text as the state codec
+    /// (`examples/roc-world/ABI.md`).
+    #[must_use]
+    pub fn plaza_v1() -> Self {
+        Self {
+            compiler_dialect: PLAZA_COMPILER_DIALECT.to_owned(),
+            state_codec: PLAZA_STATE_CODEC.to_owned(),
+        }
+    }
+}
+
 /// The signed statement a bundle makes about its payload.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,6 +324,10 @@ pub struct BundleManifest {
     pub version: u64,
     /// BLAKE3 of the payload, lower-case hex.
     pub content_hash: String,
+    /// SHA-256 of the same payload, for clients that can verify the release
+    /// proof with Web Crypto but do not ship a BLAKE3 implementation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_sha256: Option<String>,
     /// The guest ABI the payload targets.
     pub abi: AbiDescriptor,
     /// Every ancestor this program was forked from, oldest first; empty for
@@ -151,10 +340,80 @@ pub struct BundleManifest {
     /// manifest, so a registry may index it but never alter it (v2 §1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Author speech: optional signed changelog for this release (#8546,
+    /// design v2 §6). Covered by the bundle signature over raw manifest
+    /// bytes so any alteration breaks verification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changelog: Option<String>,
     /// Discovery metadata: the author's categories, signed with the
     /// manifest. An operator's own tags are a separate overlay (v3 G2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
+    /// The `http.fetch` sources this program declares it may fetch
+    /// from (#18746), signed with the manifest: host entries in the
+    /// operator allowlist's exact-match form, each with an optional
+    /// capture lifetime. A fetch is admitted only when a declared
+    /// source and the operator allowlist both admit it, so the
+    /// declaration narrows — never widens — what an operator grants.
+    /// Absent (the default) means the program declares no set and the
+    /// allowlist alone decides, as before #18746.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub http_fetch_sources: Vec<crate::world_caps::HttpFetchSource>,
+    /// The purity level this program declares for itself (#18744),
+    /// signed with the manifest: the input classes a fresh re-run
+    /// needs and whether the program has outward effects. Absent (the
+    /// default) declares nothing and no level check applies. A present
+    /// declaration is checked against the level derived from the
+    /// program's used-capability scan by [`check_declared_level`] at
+    /// install, and a declaration that does not cover the derived
+    /// level refuses the install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<id_caps::app_level::DeclaredLevel>,
+    /// Optional, derived capability declaration for connect-time disclosure.
+    /// Missing means the release is unknown to the browser and must be held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_release: Option<CapabilityReleaseDeclaration>,
+    /// The named guest/library profile this program was built for
+    /// (IDEA-0010, #22064), signed with the manifest: the compiler
+    /// dialect and state codec, pinned alongside the ABI descriptor
+    /// and the D1 identity. Absent (the default) states no profile and
+    /// the bundle is admitted as a legacy bundle; a stated profile that
+    /// differs from [`GuestProfile::plaza_v1`] refuses the install at
+    /// the profile check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<GuestProfile>,
+}
+
+/// Authoritative release inputs. `requested` comes from the signed program
+/// build declaration; the platform bound is always derived from the shipped
+/// provider registry, never supplied by the caller.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CapabilityReleaseInputs {
+    /// Names requested by the program release.
+    pub requested: BTreeSet<String>,
+    /// Names the release marks optional.
+    pub optional: BTreeSet<String>,
+}
+
+/// Signed, versioned capability declaration for one immutable bundle module.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityReleaseDeclaration {
+    /// Module content identity this declaration describes.
+    #[serde(rename = "module_hash")]
+    pub release_identity: String,
+    /// Version of the class table used to derive `message_set`.
+    pub table_version: u32,
+    /// Named provider profile whose complete bound is embedded below.
+    pub platform_profile: String,
+    /// Requested provider names from the release build metadata.
+    pub requested: Vec<String>,
+    /// Full platform provider bound, generated from the shipped provider table.
+    pub platform_bound: Vec<String>,
+    /// Requested names excluded from disclosure as optional.
+    pub optional: Vec<String>,
+    /// Sorted maximal class ids derived from requested ∪ platform_bound.
+    pub message_set: Vec<String>,
 }
 
 impl BundleManifest {
@@ -182,6 +441,8 @@ impl BundleManifest {
 struct Seal {
     bundle_signature: String,
     module_signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    release_proof_signature: Option<String>,
 }
 
 /// What the author states when exporting or forking a program.
@@ -197,6 +458,20 @@ pub struct ProgramSpec<'a> {
     pub description: Option<&'a str>,
     /// Discovery categories, each lower-case ASCII letters, digits and `-`.
     pub categories: &'a [&'a str],
+    /// The `http.fetch` sources the author declares for this program
+    /// (#18746 authoring plumbing): carried into the signed manifest
+    /// exactly as stated and checked there by
+    /// `check_http_fetch_sources`, so an author can make the
+    /// declaration the manifest field has carried since the first
+    /// slice. Empty (the common case) declares no set, and the
+    /// operator allowlist alone decides admission.
+    pub http_fetch_sources: &'a [crate::world_caps::HttpFetchSource],
+    /// The purity level the author declares for this program
+    /// (#18744 authoring plumbing): carried into the signed manifest
+    /// exactly as stated and checked there by
+    /// [`check_declared_level`] against the used-capability scan at
+    /// install. `None` (the common case) declares no level.
+    pub level: Option<&'a id_caps::app_level::DeclaredLevel>,
 }
 
 /// The check a bundle failed. Every refusal names exactly one.
@@ -211,6 +486,9 @@ pub enum BundleError {
     /// The manifest names an ABI this build does not host.
     #[error("bundle refused at the abi check: {0}")]
     Abi(String),
+    /// The manifest states a guest/library profile this build does not host.
+    #[error("bundle refused at the profile check: {0}")]
+    Profile(String),
     /// The fork lineage is malformed.
     #[error("bundle refused at the lineage check: {0}")]
     Lineage(String),
@@ -227,6 +505,10 @@ pub enum BundleError {
         /// The hash of the payload in the file.
         actual: String,
     },
+    /// The manifest's declared level does not cover the level derived
+    /// from the program's used-capability scan (#18744).
+    #[error("bundle refused at the declared_level check: {0}")]
+    DeclaredLevel(String),
     /// The bundle signature does not verify under the manifest's author key.
     #[error(
         "bundle refused at the bundle_signature check: the manifest and payload are not signed by the stated author"
@@ -247,9 +529,11 @@ impl BundleError {
             Self::Framing(_) => "framing",
             Self::Manifest(_) => "manifest",
             Self::Abi(_) => "abi",
+            Self::Profile(_) => "profile",
             Self::Lineage(_) => "lineage",
             Self::Payload(_) => "payload",
             Self::ContentHash { .. } => "content_hash",
+            Self::DeclaredLevel(_) => "declared_level",
             Self::BundleSignature => "bundle_signature",
             Self::ModuleSignature => "module_signature",
         }
@@ -270,6 +554,10 @@ pub struct BundleRecord {
     pub manifest: String,
     /// The bundle signature, lower-case hex.
     pub bundle_signature: String,
+    /// Browser-verifiable release proof signature, if the bundle has a
+    /// complete capability declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_proof_signature: Option<String>,
 }
 
 impl BundleRecord {
@@ -301,6 +589,31 @@ impl BundleRecord {
                 &signature,
             )
             .map_err(|_| BundleError::BundleSignature)?;
+        match (
+            &manifest.payload_sha256,
+            &manifest.capability_release,
+            &self.release_proof_signature,
+        ) {
+            (Some(payload_sha256), Some(declaration), Some(signature)) => {
+                check_capability_release(&manifest, declaration).map_err(BundleError::Manifest)?;
+                let payload_digest = parse_hex::<32>(payload_sha256).ok_or_else(|| {
+                    BundleError::Manifest("payload_sha256 is malformed".to_owned())
+                })?;
+                let signature = parse_signature(signature).ok_or(BundleError::BundleSignature)?;
+                author
+                    .verify_strict(
+                        &release_proof_signing_message(self.manifest.as_bytes(), &payload_digest),
+                        &signature,
+                    )
+                    .map_err(|_| BundleError::BundleSignature)?;
+            }
+            (None, None, None) => {}
+            _ => {
+                return Err(BundleError::Manifest(
+                    "release proof fields are incomplete".to_owned(),
+                ));
+            }
+        }
         Ok(manifest)
     }
 
@@ -317,6 +630,9 @@ pub enum BundleInstallError {
     /// The bundle itself failed verification; the error names the check.
     #[error(transparent)]
     Bundle(BundleError),
+    /// The bundle matches an active tombstone and cannot be installed.
+    #[error(transparent)]
+    Tombstoned(crate::program_gallery_admission::TombstoneError),
     /// The bundle verified, but the world refused the install exactly as it
     /// would refuse the same signed upload.
     #[error("the verified bundle was not installed: {0:?}")]
@@ -376,6 +692,36 @@ impl ProgramBundle {
         author
             .verify_strict(&module_signing_message(payload), &module_signature)
             .map_err(|_| BundleError::ModuleSignature)?;
+        match (
+            &manifest.payload_sha256,
+            &manifest.capability_release,
+            &seal.release_proof_signature,
+        ) {
+            (Some(payload_sha256), Some(declaration), Some(signature)) => {
+                check_capability_release(&manifest, declaration).map_err(BundleError::Manifest)?;
+                let payload_digest = parse_hex::<32>(payload_sha256).ok_or_else(|| {
+                    BundleError::Manifest("payload_sha256 is malformed".to_owned())
+                })?;
+                if Sha256::digest(payload).as_slice() != payload_digest {
+                    return Err(BundleError::Manifest(
+                        "payload_sha256 does not match module bytes".to_owned(),
+                    ));
+                }
+                let signature = parse_signature(signature).ok_or(BundleError::BundleSignature)?;
+                author
+                    .verify_strict(
+                        &release_proof_signing_message(manifest_bytes, &payload_digest),
+                        &signature,
+                    )
+                    .map_err(|_| BundleError::BundleSignature)?;
+            }
+            (None, None, None) => {}
+            _ => {
+                return Err(BundleError::Manifest(
+                    "release proof fields are incomplete".to_owned(),
+                ));
+            }
+        }
         Ok(Self {
             manifest,
             manifest_bytes: manifest_bytes.to_vec(),
@@ -389,7 +735,11 @@ impl ProgramBundle {
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
-            BUNDLE_MAGIC.len() + self.manifest_bytes.len() + self.payload.len() + 256,
+            BUNDLE_MAGIC
+                .len()
+                .saturating_add(self.manifest_bytes.len())
+                .saturating_add(self.payload.len())
+                .saturating_add(256),
         );
         out.extend_from_slice(BUNDLE_MAGIC);
         push_segment(&mut out, &self.manifest_bytes);
@@ -424,6 +774,7 @@ impl ProgramBundle {
         BundleRecord {
             manifest: String::from_utf8_lossy(&self.manifest_bytes).into_owned(),
             bundle_signature: self.seal.bundle_signature.clone(),
+            release_proof_signature: self.seal.release_proof_signature.clone(),
         }
     }
 
@@ -444,8 +795,53 @@ impl ProgramBundle {
             lineage: self.manifest.lineage.clone(),
             licence: self.manifest.licence.clone(),
             bundle_signature: self.seal.bundle_signature.clone(),
+            release_manifest: Some(String::from_utf8_lossy(&self.manifest_bytes).into_owned()),
+            release_proof_signature: self.seal.release_proof_signature.clone(),
+            module_signature: Some(self.seal.module_signature.clone()),
+            publisher_trust: None,
+            capability_audit: None,
             policy: crate::world::InstallPolicy::Pinned,
         }
+    }
+
+    /// Build the world-local install record with capability evidence from a
+    /// scan of this exact bundle. The resulting audit is persisted with the
+    /// install event; it does not itself authorize admission or grants.
+    ///
+    /// # Errors
+    /// Refuses bundles without a requested-capability declaration, invalid
+    /// derived usage, or serialization failure.
+    pub fn provenance_with_capability_scan(
+        &self,
+        used: &id_caps::used_caps::UsedCaps,
+        analyzer: [u8; 32],
+    ) -> Result<crate::world::BundleProvenance, BundleError> {
+        use id_caps::cap_disclosure::{
+            BoundCapabilityScan, ReleaseAuditTarget, ReleaseCapabilityDisclosure,
+        };
+
+        let declaration = self.manifest.capability_release.as_ref().ok_or_else(|| {
+            BundleError::Manifest(
+                "capability scan requires a signed requested-capability declaration".to_owned(),
+            )
+        })?;
+        let target = ReleaseAuditTarget {
+            release: *blake3::hash(&self.manifest_bytes).as_bytes(),
+            program: *blake3::hash(&self.payload).as_bytes(),
+        };
+        let scan = BoundCapabilityScan {
+            target,
+            analyzer,
+            used,
+        };
+        let requested = declaration.requested.iter().cloned().collect();
+        let audit = ReleaseCapabilityDisclosure::from_bound_scan(target, requested, Some(scan))
+            .map_err(|error| BundleError::Manifest(format!("capability audit: {error:?}")))?;
+        let capability_audit = serde_json::to_value(audit)
+            .map_err(|error| BundleError::Manifest(error.to_string()))?;
+        let mut provenance = self.provenance();
+        provenance.capability_audit = Some(capability_audit);
+        Ok(provenance)
     }
 
     /// The F12.17 signature to present when installing the payload into a
@@ -470,7 +866,52 @@ pub fn export(
     spec: ProgramSpec<'_>,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), author)
+    seal(payload, spec, Vec::new(), None, author, None, None)
+}
+
+/// Export an original program (empty lineage) with an optional signed author
+/// changelog (#8546, design v2 §6).
+///
+/// # Errors
+///
+/// The spec, changelog or payload fails the same checks
+/// [`ProgramBundle::decode`] applies; nothing is signed in that case.
+pub fn export_with_changelog(
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    changelog: Option<&str>,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    seal(payload, spec, Vec::new(), changelog, author, None, None)
+}
+
+/// Export an original program stating the guest/library profile it was
+/// built for (IDEA-0010, #22064). The stated profile is signed with the
+/// manifest and checked by the same [`check_manifest`] [`ProgramBundle::decode`]
+/// applies, so a profile this build does not host is refused before signing.
+///
+/// # Errors
+///
+/// The spec, payload or stated profile fails the checks
+/// [`ProgramBundle::decode`] applies; nothing is signed in that case.
+pub fn export_with_profile(
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    profile: GuestProfile,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    seal(payload, spec, Vec::new(), None, author, None, Some(profile))
+}
+
+/// Export a bundle with a capability release declaration derived from its
+/// requested inputs and the full shipped platform bound.
+pub fn export_with_capability_release(
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    inputs: CapabilityReleaseInputs,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    seal(payload, spec, Vec::new(), None, author, Some(inputs), None)
 }
 
 /// Fork `parent` as a new program signed by `author` (D3).
@@ -494,25 +935,72 @@ pub fn fork(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, author)
+    seal(payload, spec, lineage, None, author, None, None)
+}
+
+/// Fork `parent` as a new program signed by `author` with an optional signed
+/// author changelog (#8546, design v2 §6).
+///
+/// # Errors
+///
+/// The lineage would exceed [`MAX_LINEAGE_DEPTH`], or the spec, changelog or
+/// payload fails the checks [`ProgramBundle::decode`] applies.
+pub fn fork_with_changelog(
+    parent: &ProgramBundle,
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    changelog: Option<&str>,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    let mut lineage = parent.manifest.lineage.clone();
+    lineage.push(parent.identity());
+    seal(payload, spec, lineage, changelog, author, None, None)
+}
+
+/// Fork a bundle while deriving a fresh, signed capability declaration for
+/// the new payload. The parent declaration is never copied across code bytes.
+pub fn fork_with_capability_release(
+    parent: &ProgramBundle,
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    inputs: CapabilityReleaseInputs,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    let mut lineage = parent.manifest.lineage.clone();
+    lineage.push(parent.identity());
+    seal(payload, spec, lineage, None, author, Some(inputs), None)
 }
 
 fn seal(
     payload: Vec<u8>,
     spec: ProgramSpec<'_>,
     lineage: Vec<ProgramIdentity>,
+    changelog: Option<&str>,
     author: &SigningKey,
+    release_inputs: Option<CapabilityReleaseInputs>,
+    profile: Option<GuestProfile>,
 ) -> Result<ProgramBundle, BundleError> {
+    let content_hash = module_hash(&payload);
+    let payload_sha256 = encode_hex(Sha256::digest(&payload).as_slice());
+    let capability_release = release_inputs
+        .map(|inputs| derive_capability_release(&content_hash, inputs))
+        .transpose()?;
     let manifest = BundleManifest {
         author: encode_hex(&author.verifying_key().to_bytes()),
         name: spec.name.to_owned(),
         version: spec.version,
-        content_hash: module_hash(&payload),
+        content_hash,
+        payload_sha256: capability_release.as_ref().map(|_| payload_sha256),
         abi: AbiDescriptor::plaza_v1(),
         lineage,
         licence: spec.licence.map(str::to_owned),
         description: spec.description.map(str::to_owned),
+        changelog: changelog.map(str::to_owned),
         categories: spec.categories.iter().map(|c| (*c).to_owned()).collect(),
+        http_fetch_sources: spec.http_fetch_sources.to_vec(),
+        level: spec.level.cloned(),
+        capability_release,
+        profile,
     };
     check_manifest(&manifest)?;
     check_payload(&payload)?;
@@ -531,6 +1019,23 @@ fn seal(
                 .to_bytes(),
         ),
         module_signature: encode_hex(&author.sign(&module_signing_message(&payload)).to_bytes()),
+        release_proof_signature: manifest
+            .payload_sha256
+            .as_ref()
+            .map(|payload_sha256| {
+                parse_hex::<32>(payload_sha256)
+                    .map(|digest| {
+                        encode_hex(
+                            &author
+                                .sign(&release_proof_signing_message(&manifest_bytes, &digest))
+                                .to_bytes(),
+                        )
+                    })
+                    .ok_or_else(|| {
+                        BundleError::Manifest("the payload SHA-256 is not valid hex".to_owned())
+                    })
+            })
+            .transpose()?,
     };
     Ok(ProgramBundle {
         manifest,
@@ -538,6 +1043,81 @@ fn seal(
         seal,
         payload,
     })
+}
+
+fn derive_capability_release(
+    content_hash: &str,
+    inputs: CapabilityReleaseInputs,
+) -> Result<CapabilityReleaseDeclaration, BundleError> {
+    use id_caps::world_caps::PROVIDER_REGISTRY;
+
+    // The release proof uses the full platform catalog, including providers
+    // currently excluded by a world ceiling: an administrator may enable
+    // them later, so the browser's bound must not omit them.
+    let platform_bound = PROVIDER_REGISTRY.catalog_names();
+    let declared: BTreeSet<String> = inputs.requested.union(&platform_bound).cloned().collect();
+    let message_set =
+        id_caps::cap_diff::message_set(&PROVIDER_REGISTRY, &declared, &inputs.optional);
+    Ok(CapabilityReleaseDeclaration {
+        release_identity: content_hash.to_owned(),
+        table_version: id_caps::cap_class::CAP_CLASS_TABLE_VERSION,
+        platform_profile: "id-world-default-v1".to_owned(),
+        requested: inputs.requested.into_iter().collect(),
+        platform_bound: platform_bound.into_iter().collect(),
+        optional: inputs.optional.into_iter().collect(),
+        message_set: message_set.into_iter().map(str::to_owned).collect(),
+    })
+}
+
+fn check_capability_release(
+    manifest: &BundleManifest,
+    declaration: &CapabilityReleaseDeclaration,
+) -> Result<(), String> {
+    if declaration.release_identity != manifest.content_hash {
+        return Err("capability release identity does not match the module hash".to_owned());
+    }
+    if declaration.table_version != id_caps::cap_class::CAP_CLASS_TABLE_VERSION {
+        return Err("capability release uses an unsupported class table".to_owned());
+    }
+    if declaration.platform_profile != "id-world-default-v1" {
+        return Err("capability release uses an unsupported platform profile".to_owned());
+    }
+    let requested: BTreeSet<String> = declaration.requested.iter().cloned().collect();
+    let optional: BTreeSet<String> = declaration.optional.iter().cloned().collect();
+    if requested.len() != declaration.requested.len()
+        || optional.len() != declaration.optional.len()
+    {
+        return Err("capability release inputs must be sorted and unique".to_owned());
+    }
+    let derived = derive_capability_release(
+        &manifest.content_hash,
+        CapabilityReleaseInputs {
+            requested,
+            optional,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    if &derived != declaration {
+        return Err("capability message set does not match its release inputs".to_owned());
+    }
+    Ok(())
+}
+
+fn release_proof_signing_message(manifest_bytes: &[u8], payload_sha256: &[u8; 32]) -> Vec<u8> {
+    let mut message = RELEASE_PROOF_SIGNING_DOMAIN.to_vec();
+    let manifest_len = u64::try_from(manifest_bytes.len()).unwrap_or(u64::MAX);
+    message.extend_from_slice(&manifest_len.to_le_bytes());
+    message.extend_from_slice(manifest_bytes);
+    message.extend_from_slice(payload_sha256);
+    message
+}
+
+/// Identify the exact signed manifest bytes that describe a release.
+/// The executable payload hash alone is insufficient because a new signed
+/// capability declaration can describe the same module bytes.
+#[must_use]
+pub fn release_manifest_identity(manifest: &str) -> String {
+    encode_hex(Sha256::digest(manifest.as_bytes()).as_slice())
 }
 
 fn bundle_signing_message(manifest_bytes: &[u8], payload: &[u8]) -> Vec<u8> {
@@ -627,10 +1207,32 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
         )));
     }
     check_discovery(manifest).map_err(BundleError::Manifest)?;
+    check_http_fetch_sources(manifest).map_err(BundleError::Manifest)?;
+    if let Some(declaration) = &manifest.capability_release {
+        if manifest
+            .payload_sha256
+            .as_deref()
+            .and_then(parse_hex::<32>)
+            .is_none()
+        {
+            return Err(BundleError::Manifest(
+                "capability release requires a SHA-256 payload digest".to_owned(),
+            ));
+        }
+        check_capability_release(manifest, declaration).map_err(BundleError::Manifest)?;
+    }
     if manifest.abi != AbiDescriptor::plaza_v1() {
         return Err(BundleError::Abi(format!(
             "the payload targets {} v{}; this build hosts {PLAZA_ABI_FAMILY} v{PLAZA_ABI_VERSION}",
             manifest.abi.family, manifest.abi.version
+        )));
+    }
+    if let Some(profile) = &manifest.profile
+        && profile != &GuestProfile::plaza_v1()
+    {
+        return Err(BundleError::Profile(format!(
+            "the payload targets dialect {} with state codec {}; this build hosts dialect {PLAZA_COMPILER_DIALECT} with state codec {PLAZA_STATE_CODEC}",
+            profile.compiler_dialect, profile.state_codec
         )));
     }
     if manifest.lineage.len() > MAX_LINEAGE_DEPTH {
@@ -646,6 +1248,13 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
         if *ancestor == own {
             return Err(BundleError::Lineage(format!(
                 "ancestor {index} is this program's own identity"
+            )));
+        }
+        // The lineage depth is already bounded. Compare full identities
+        // rather than channels: distinct releases by one author are valid.
+        if manifest.lineage[..index].contains(ancestor) {
+            return Err(BundleError::Lineage(format!(
+                "ancestor {index} repeats an earlier identity"
             )));
         }
     }
@@ -676,6 +1285,17 @@ fn check_discovery(manifest: &BundleManifest) -> Result<(), String> {
             description.len()
         ));
     }
+    if let Some(changelog) = &manifest.changelog {
+        if changelog.trim().is_empty() {
+            return Err("changelog must not be empty when present".to_owned());
+        }
+        if changelog.len() > MAX_CHANGELOG_BYTES {
+            return Err(format!(
+                "changelog is {} bytes; the limit is {MAX_CHANGELOG_BYTES}",
+                changelog.len()
+            ));
+        }
+    }
     if manifest.categories.len() > MAX_CATEGORIES {
         return Err(format!(
             "{} categories; the limit is {MAX_CATEGORIES}",
@@ -693,6 +1313,56 @@ fn check_discovery(manifest: &BundleManifest) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The declared `http.fetch` source set's bounds (#18746): at most
+/// [`MAX_HTTP_FETCH_SOURCES`](crate::world_caps::MAX_HTTP_FETCH_SOURCES)
+/// sources, each a valid entry in the allowlist's exact-match form,
+/// and no two entries that canonicalize to the same spelling.
+fn check_http_fetch_sources(manifest: &BundleManifest) -> Result<(), String> {
+    if manifest.http_fetch_sources.len() > crate::world_caps::MAX_HTTP_FETCH_SOURCES {
+        return Err(format!(
+            "{} http fetch sources; the limit is {}",
+            manifest.http_fetch_sources.len(),
+            crate::world_caps::MAX_HTTP_FETCH_SOURCES
+        ));
+    }
+    let mut canonical: Vec<String> = Vec::new();
+    for (index, source) in manifest.http_fetch_sources.iter().enumerate() {
+        let entry = crate::world_caps::validate_http_fetch_entry(&source.entry)
+            .map_err(|reason| format!("http fetch source {index}: {reason}"))?;
+        if canonical.contains(&entry) {
+            return Err(format!("http fetch source {entry:?} is repeated"));
+        }
+        canonical.push(entry);
+    }
+    Ok(())
+}
+
+/// The install-time declared-level check (#18744, criterion 3): a
+/// bundle whose manifest declares a level is admitted only when that
+/// declaration covers the level derived from the program's
+/// used-capability scan. The refusal carries the stable
+/// [`id_caps::app_level::DECLARED_LEVEL_UNCOVERED`] reason and names
+/// what the declaration omits; an uncertified scan is refused too, so
+/// the check fails closed. A manifest with no declaration is admitted
+/// on this check, as before #18744.
+///
+/// # Errors
+///
+/// [`BundleError::DeclaredLevel`] when the declaration does not cover
+/// the derived level.
+pub fn check_declared_level(
+    manifest: &BundleManifest,
+    used: &id_caps::used_caps::UsedCaps,
+    registry: &crate::world_caps::ProviderRegistry,
+) -> Result<(), BundleError> {
+    let Some(declared) = &manifest.level else {
+        return Ok(());
+    };
+    let derived = id_caps::app_level::derive_level(used, registry);
+    id_caps::app_level::check_declared(declared, &derived)
+        .map_err(|refusal| BundleError::DeclaredLevel(refusal.to_string()))
 }
 
 fn check_payload(payload: &[u8]) -> Result<(), BundleError> {
@@ -730,11 +1400,66 @@ mod tests {
             licence: Some("MIT"),
             description: None,
             categories: &[],
+            http_fetch_sources: &[],
+            level: None,
         }
     }
 
     fn original() -> ProgramBundle {
         export(PAYLOAD.to_vec(), spec("chess", 3), &alice()).unwrap()
+    }
+
+    #[test]
+    fn projection_viewer_wire_shape_is_tagged_and_round_trips() {
+        // Oracle: the negotiated contract's four literal JSON fixtures. The
+        // fixture strings, not serde's own output, define the public wire form.
+        let fixtures = [
+            (
+                r#"{"kind":"seat","pid":18446744073709551615}"#,
+                Viewer::Seat { pid: u64::MAX },
+            ),
+            (
+                r#"{"kind":"role","pid":7,"role":"観客"}"#,
+                Viewer::Role {
+                    pid: 7,
+                    role: "観客".to_owned(),
+                },
+            ),
+            (r#"{"kind":"spectator"}"#, Viewer::Spectator),
+            (r#"{"kind":"public_archive"}"#, Viewer::PublicArchive),
+        ];
+
+        for (wire, viewer) in fixtures {
+            assert_eq!(serde_json::from_str::<Viewer>(wire).unwrap(), viewer);
+            assert_eq!(serde_json::to_string(&viewer).unwrap(), wire);
+        }
+    }
+
+    #[test]
+    fn projection_viewer_wire_rejects_unknown_or_ambiguous_fields() {
+        for wire in [
+            r#"{"kind":"seat","pid":1,"role":"dealer"}"#,
+            r#"{"kind":"spectator","pid":1}"#,
+            r#"{"kind":"administrator"}"#,
+            r#"{"kind":"public_archive","pid":1}"#,
+            r#"{"kind":"public_archive","role":"dealer"}"#,
+            r#"{"kind":"spectator","role":"dealer"}"#,
+            r#"{"kind":"spectator","extra":true}"#,
+            r#"{"pid":1,"kind":"spectator"}"#,
+            r#"{"kind":"spectator","kind":"spectator"}"#,
+            r#"{"kind":"seat","pid":1,"pid":2}"#,
+            r#"{"kind":"role","pid":7,"role":"a","role":"b"}"#,
+            r#"{"kind":"seat","pid":"1"}"#,
+            r#"{"kind":"role","pid":7,"role":42}"#,
+            r#"{"kind":"seat"}"#,
+            r#"{"kind":"role","pid":7}"#,
+            r#"{"pid":1}"#,
+            r#"{}"#,
+            r#"[]"#,
+            r#""spectator""#,
+        ] {
+            assert!(serde_json::from_str::<Viewer>(wire).is_err(), "{wire}");
+        }
     }
 
     #[test]
@@ -803,6 +1528,232 @@ mod tests {
     }
 
     #[test]
+    fn manifest_http_fetch_sources_are_checked_and_back_compatible() {
+        // Oracle (#18746): a manifest may declare fetch sources;
+        // each must be a valid exact-match entry, duplicates after
+        // canonicalization are refused, and a manifest written
+        // before the field existed reads back with no declaration.
+        let mut manifest = original().manifest().clone();
+        assert!(manifest.http_fetch_sources.is_empty());
+        let legacy = serde_json::to_value(&manifest).unwrap();
+        assert!(
+            legacy.get("http_fetch_sources").is_none(),
+            "an empty declaration is not serialised"
+        );
+        let restored: BundleManifest = serde_json::from_value(legacy).unwrap();
+        assert_eq!(restored, manifest);
+
+        manifest.http_fetch_sources = vec![
+            crate::world_caps::HttpFetchSource {
+                entry: "api.example.com:8443".to_owned(),
+                capture_lifetime_ms: Some(30_000),
+            },
+            crate::world_caps::HttpFetchSource {
+                entry: "example.com".to_owned(),
+                capture_lifetime_ms: None,
+            },
+        ];
+        assert!(check_manifest(&manifest).is_ok());
+        let round_tripped: BundleManifest =
+            serde_json::from_value(serde_json::to_value(&manifest).unwrap()).unwrap();
+        assert_eq!(round_tripped, manifest);
+
+        manifest
+            .http_fetch_sources
+            .push(crate::world_caps::HttpFetchSource {
+                entry: "EXAMPLE.com.".to_owned(),
+                capture_lifetime_ms: None,
+            });
+        assert_eq!(
+            check_manifest(&manifest).unwrap_err().check(),
+            "manifest",
+            "a source repeated under another spelling is refused"
+        );
+        manifest.http_fetch_sources[2].entry = "https://example.com/".to_owned();
+        assert_eq!(
+            check_manifest(&manifest).unwrap_err().check(),
+            "manifest",
+            "a url is not a source entry"
+        );
+    }
+
+    fn scan(names: &[&str], certified: bool) -> id_caps::used_caps::UsedCaps {
+        // #25003: certified records are analyzer-sealed; tests simulate a
+        // genuine scan result through id-caps' test-support feature.
+        id_caps::used_caps::UsedCaps::new_for_test(
+            names.iter().map(|name| (*name).to_owned()).collect(),
+            certified,
+            std::collections::BTreeSet::from(["main.program".to_owned()]),
+            false,
+            std::collections::BTreeSet::new(),
+        )
+        .unwrap()
+    }
+
+    fn declared_level(
+        classes: &[id_caps::app_level::InputClass],
+        outward: bool,
+    ) -> id_caps::app_level::DeclaredLevel {
+        id_caps::app_level::DeclaredLevel {
+            classes: classes.iter().copied().collect(),
+            outward,
+        }
+    }
+
+    #[test]
+    fn manifest_level_is_optional_and_round_trips() {
+        // Oracle (#18744 criterion 1, second half): the bundle
+        // manifest carries an optional declared level; a manifest
+        // written before the field existed reads back with no
+        // declaration, and a stated declaration round-trips exactly.
+        let mut manifest = original().manifest().clone();
+        assert!(manifest.level.is_none());
+        let legacy = serde_json::to_value(&manifest).unwrap();
+        assert!(
+            legacy.get("level").is_none(),
+            "an absent declaration is not serialised"
+        );
+        let restored: BundleManifest = serde_json::from_value(legacy).unwrap();
+        assert_eq!(restored, manifest);
+
+        manifest.level = Some(declared_level(
+            &[id_caps::app_level::InputClass::Journal],
+            true,
+        ));
+        let round_tripped: BundleManifest =
+            serde_json::from_value(serde_json::to_value(&manifest).unwrap()).unwrap();
+        assert_eq!(round_tripped, manifest);
+    }
+
+    #[test]
+    fn export_carries_the_declared_level_into_the_signed_manifest() {
+        // Oracle (#18744 authoring plumbing): what an author states
+        // in the spec is what the signed manifest carries, and the
+        // bundle record verifies with the declaration intact.
+        let level = declared_level(&[id_caps::app_level::InputClass::Journal], false);
+        let mut stated = spec("chess", 3);
+        stated.level = Some(&level);
+        let bundle = export(PAYLOAD.to_vec(), stated, &alice()).unwrap();
+        assert_eq!(bundle.manifest().level, Some(level));
+        assert_eq!(
+            bundle.record().verify().unwrap().level,
+            bundle.manifest().level
+        );
+    }
+
+    #[test]
+    fn the_declared_level_check_refuses_what_the_declaration_omits() {
+        // Oracle (#18744 criterion 3): install refuses a declaration
+        // whose classes do not include every class the scan derives,
+        // with the stable reason code; a covering declaration and no
+        // declaration at all are admitted; an uncertified scan is
+        // refused even by a declaration naming every class.
+        let registry = &crate::world_caps::PROVIDER_REGISTRY;
+        let mut manifest = original().manifest().clone();
+        // No declaration: the check does not apply.
+        assert!(check_declared_level(&manifest, &scan(&["kv.get"], true), registry).is_ok());
+
+        // kv.get derives the journal class; declaring it covers.
+        manifest.level = Some(declared_level(
+            &[id_caps::app_level::InputClass::Journal],
+            false,
+        ));
+        assert!(check_declared_level(&manifest, &scan(&["kv.get"], true), registry).is_ok());
+
+        // An empty declaration does not cover a journal-derived level.
+        manifest.level = Some(declared_level(&[], false));
+        let err = check_declared_level(&manifest, &scan(&["kv.get"], true), registry).unwrap_err();
+        assert_eq!(err.check(), "declared_level");
+        assert!(
+            err.to_string()
+                .contains(id_caps::app_level::DECLARED_LEVEL_UNCOVERED),
+            "{err}"
+        );
+        assert!(err.to_string().contains("journal"), "{err}");
+
+        // An uncertified scan fails closed, however full the declaration.
+        manifest.level = Some(declared_level(
+            &[
+                id_caps::app_level::InputClass::Declared,
+                id_caps::app_level::InputClass::Journal,
+                id_caps::app_level::InputClass::GraphSnapshot,
+                id_caps::app_level::InputClass::ExternalCaptures,
+                id_caps::app_level::InputClass::PhaseRecords,
+            ],
+            true,
+        ));
+        let err = check_declared_level(
+            &manifest,
+            &scan(
+                &["kv.get", id_caps::world_caps::UNKNOWN_CAP_USAGE_KEY],
+                false,
+            ),
+            registry,
+        )
+        .unwrap_err();
+        assert_eq!(err.check(), "declared_level");
+    }
+
+    #[test]
+    fn export_carries_declared_http_fetch_sources_into_the_signed_manifest() {
+        // Oracle (#18746 authoring plumbing): what an author states
+        // in the spec is what the signed manifest carries — for an
+        // original and for a fork — and the bundle record verifies
+        // with the declaration intact. A spec stating no sources
+        // exports with no declaration, exactly as before.
+        let sources = [
+            crate::world_caps::HttpFetchSource {
+                entry: "api.example.com:8443".to_owned(),
+                capture_lifetime_ms: Some(30_000),
+            },
+            crate::world_caps::HttpFetchSource {
+                entry: "example.com".to_owned(),
+                capture_lifetime_ms: None,
+            },
+        ];
+        let stated = ProgramSpec {
+            http_fetch_sources: &sources,
+            level: None,
+            ..spec("chess", 3)
+        };
+        let bundle = export(PAYLOAD.to_vec(), stated, &alice()).unwrap();
+        assert_eq!(bundle.manifest().http_fetch_sources, sources);
+        let decoded = ProgramBundle::decode(&bundle.to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().http_fetch_sources, sources);
+        let verified = bundle.record().verify().unwrap();
+        assert_eq!(verified.http_fetch_sources, sources);
+
+        let forked = fork(&bundle, PAYLOAD.to_vec(), stated, &bob()).unwrap();
+        assert_eq!(forked.manifest().http_fetch_sources, sources);
+
+        let undeclared = original();
+        assert!(undeclared.manifest().http_fetch_sources.is_empty());
+    }
+
+    #[test]
+    fn export_refuses_an_invalid_declared_http_fetch_source() {
+        // Oracle (#18746 authoring plumbing): a spec entry that is
+        // not a host in the allowlist's exact-match form fails the
+        // same manifest check a hand-written manifest fails, and
+        // nothing is signed.
+        let sources = [crate::world_caps::HttpFetchSource {
+            entry: "https://example.com/".to_owned(),
+            capture_lifetime_ms: None,
+        }];
+        let stated = ProgramSpec {
+            http_fetch_sources: &sources,
+            level: None,
+            ..spec("chess", 3)
+        };
+        assert_eq!(
+            export(PAYLOAD.to_vec(), stated, &alice())
+                .unwrap_err()
+                .check(),
+            "manifest"
+        );
+    }
+
+    #[test]
     fn export_round_trips_through_decode_offline() {
         let bundle = original();
         let bytes = bundle.to_bytes();
@@ -821,6 +1772,125 @@ mod tests {
         assert_eq!(decoded.manifest().lineage, [] as [ProgramIdentity; 0]);
         assert_eq!(decoded.manifest().licence.as_deref(), Some("MIT"));
         assert_eq!(decoded.manifest().abi, AbiDescriptor::plaza_v1());
+    }
+
+    #[test]
+    fn capability_release_classes_are_derived_and_bound_to_payload_bytes() {
+        let inputs = CapabilityReleaseInputs {
+            requested: BTreeSet::from(["chat.say".to_owned()]),
+            optional: BTreeSet::new(),
+        };
+        let bundle =
+            export_with_capability_release(PAYLOAD.to_vec(), spec("chess", 3), inputs, &alice())
+                .unwrap();
+        let declaration = bundle.manifest().capability_release.as_ref().unwrap();
+        assert_eq!(declaration.release_identity, bundle.manifest().content_hash);
+        assert_eq!(
+            declaration.table_version,
+            id_caps::cap_class::CAP_CLASS_TABLE_VERSION
+        );
+        assert!(declaration.requested.contains(&"chat.say".to_owned()));
+        assert_eq!(
+            declaration.platform_bound.len(),
+            id_caps::world_caps::PROVIDER_REGISTRY.catalog_names().len()
+        );
+        assert_eq!(
+            declaration.message_set,
+            vec![
+                "app.ipc".to_owned(),
+                "chat.read".to_owned(),
+                "chat.write".to_owned(),
+                "device.clipboard.read".to_owned(),
+                "device.clipboard.write".to_owned(),
+                "device.form".to_owned(),
+                "device.keyboard".to_owned(),
+                "device.location".to_owned(),
+                "device.microphone.capture".to_owned(),
+                "device.notify".to_owned(),
+                "device.screen".to_owned(),
+                "device.speaker".to_owned(),
+                "exec.python".to_owned(),
+                "fs.read.selected".to_owned(),
+                "fs.sandbox".to_owned(),
+                "layout.background".to_owned(),
+                "layout.integrate".to_owned(),
+                "net.out".to_owned(),
+                "stream.write".to_owned(),
+                "world.notify".to_owned(),
+                "world.portal".to_owned(),
+                "world.presence".to_owned(),
+                "world.records".to_owned(),
+                "world.schedule".to_owned(),
+                "world.storage".to_owned(),
+            ],
+            "classes come from the requested names and full shipped platform bound"
+        );
+        let decoded = ProgramBundle::decode(&bundle.to_bytes()).unwrap();
+        assert_eq!(decoded.manifest(), bundle.manifest());
+        assert_eq!(decoded.payload(), bundle.payload());
+        assert_eq!(bundle.record().verify().unwrap(), *bundle.manifest());
+
+        let mut underdeclared = bundle.manifest().clone();
+        underdeclared
+            .capability_release
+            .as_mut()
+            .unwrap()
+            .message_set = vec!["chat.read".to_owned()];
+        assert!(
+            check_manifest(&underdeclared).is_err(),
+            "a caller-supplied class list cannot override the derived input set"
+        );
+
+        let mut tampered = bundle.to_bytes();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert_eq!(
+            ProgramBundle::decode(&tampered).unwrap_err().check(),
+            "content_hash",
+            "the signed proof cannot be replayed against different module bytes"
+        );
+    }
+
+    #[test]
+    fn capability_audit_is_bound_to_and_persisted_with_bundle_provenance() {
+        let inputs = CapabilityReleaseInputs {
+            requested: BTreeSet::from(["chat.say".to_owned()]),
+            optional: BTreeSet::new(),
+        };
+        let bundle =
+            export_with_capability_release(PAYLOAD.to_vec(), spec("chess", 3), inputs, &alice())
+                .unwrap();
+        let used = id_caps::used_caps::UsedCaps::new_for_test(
+            BTreeSet::from(["chat.say".to_owned()]),
+            true,
+            BTreeSet::from(["Main.main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let provenance = bundle
+            .provenance_with_capability_scan(&used, [3; 32])
+            .unwrap();
+        let audit = provenance.capability_audit.as_ref().unwrap();
+        assert_eq!(audit["format"], "id.release-capability-audit.v1");
+        assert_eq!(
+            audit["disclosure"]["discovered_used"],
+            serde_json::json!({"state":"certified","caps":["chat.say"]}),
+        );
+        assert_eq!(audit["analyzer_blake3"], "03".repeat(32));
+
+        let event = crate::world::ModuleProvenance::Bundle(provenance.clone());
+        let restored: crate::world::ModuleProvenance =
+            serde_json::from_value(serde_json::to_value(event).unwrap()).unwrap();
+        assert_eq!(restored, crate::world::ModuleProvenance::Bundle(provenance));
+    }
+
+    #[test]
+    fn legacy_bundle_without_capability_release_remains_unverified() {
+        let bundle = original();
+        let decoded = ProgramBundle::decode(&bundle.to_bytes()).unwrap();
+        assert!(decoded.manifest().capability_release.is_none());
+        assert!(decoded.manifest().payload_sha256.is_none());
+        assert!(decoded.record().release_proof_signature.is_none());
     }
 
     #[test]
@@ -953,6 +2023,65 @@ mod tests {
     }
 
     #[test]
+    fn test_profile_pin_admitted_and_foreign_profiles_refused() {
+        // Oracle: the pinned plaza v1 profile in examples/roc-world/ABI.md
+        // (dialect roc-v1, state codec utf8-text-v1). A separately changed
+        // dialect or codec gets the expected refusal.
+        let key = alice();
+        let pinned = export_with_profile(
+            PAYLOAD.to_vec(),
+            spec("chess", 3),
+            GuestProfile::plaza_v1(),
+            &key,
+        )
+        .unwrap();
+        assert_eq!(pinned.manifest().profile, Some(GuestProfile::plaza_v1()));
+        let decoded = ProgramBundle::decode(&pinned.to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().profile, Some(GuestProfile::plaza_v1()));
+        assert_eq!(
+            decoded.record().verify().unwrap().profile,
+            Some(GuestProfile::plaza_v1())
+        );
+
+        for foreign in [
+            GuestProfile {
+                compiler_dialect: PLAZA_COMPILER_DIALECT.to_owned(),
+                state_codec: "cbor-v1".to_owned(),
+            },
+            GuestProfile {
+                compiler_dialect: "zig-v1".to_owned(),
+                state_codec: PLAZA_STATE_CODEC.to_owned(),
+            },
+        ] {
+            let error =
+                export_with_profile(PAYLOAD.to_vec(), spec("chess", 3), foreign, &key).unwrap_err();
+            assert_eq!(error.check(), "profile", "{error}");
+        }
+
+        let bytes = pinned.to_bytes();
+        let (range, _) = layout(&bytes);
+        let manifest = std::str::from_utf8(&bytes[range]).unwrap();
+        let edited = manifest.replacen(
+            r#""state_codec":"utf8-text-v1""#,
+            r#""state_codec":"cbor-v1""#,
+            1,
+        );
+        assert_ne!(edited, manifest);
+        let error = ProgramBundle::decode(&with_manifest(&bytes, edited.as_bytes())).unwrap_err();
+        assert_eq!(error.check(), "profile", "{error}");
+        assert!(error.to_string().contains("cbor-v1"), "{error}");
+    }
+
+    #[test]
+    fn test_legacy_bundle_without_profile_still_admitted() {
+        // Oracle: ABI.md's legacy rule, applied to profiles: a bundle that
+        // states no profile is a legacy bundle and verifies as before.
+        let decoded = ProgramBundle::decode(&original().to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().profile, None);
+        assert_eq!(decoded.record().verify().unwrap().profile, None);
+    }
+
+    #[test]
     fn export_refuses_bad_specs_and_payloads_before_signing() {
         let key = alice();
         let check = |payload: &[u8], spec: ProgramSpec<'_>| {
@@ -1033,6 +2162,8 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             &bob(),
         )
@@ -1052,6 +2183,26 @@ mod tests {
             "the fork is the forking author's work"
         );
         assert_ne!(decoded.identity(), parent.identity());
+    }
+
+    #[test]
+    fn manifest_lineage_requires_distinct_full_identities() {
+        let parent = original();
+        let child = fork(&parent, PAYLOAD.to_vec(), spec("chess", 1), &bob()).unwrap();
+        let current = fork(&child, PAYLOAD.to_vec(), spec("chess", 2), &bob()).unwrap();
+
+        let a = parent.identity();
+        let b = child.identity();
+        assert!(check_manifest(current.manifest()).is_ok());
+        for ancestors in [vec![a.clone(), a.clone()], vec![a.clone(), b, a]] {
+            // Exercise the shared validator directly; no signed test
+            // artifact needs to be produced from an invalid manifest.
+            let mut manifest = current.manifest().clone();
+            manifest.lineage = ancestors;
+            let error = check_manifest(&manifest).unwrap_err();
+            assert_eq!(error.check(), "lineage");
+            assert!(error.to_string().contains("repeats an earlier identity"));
+        }
     }
 
     #[test]
@@ -1102,5 +2253,240 @@ mod tests {
         let parent = original();
         let error = fork(&parent, PAYLOAD.to_vec(), spec("chess", 3), &alice()).unwrap_err();
         assert_eq!(error.check(), "lineage", "{error}");
+    }
+
+    #[test]
+    fn signed_changelog_round_trips_and_refuses_tampering_and_bounds() {
+        let notes = "Fix off-by-one in endgame scoring.\n- Preserves saved board state.";
+        let with_notes =
+            export_with_changelog(PAYLOAD.to_vec(), spec("chess", 2), Some(notes), &alice())
+                .unwrap();
+        let decoded = ProgramBundle::decode(&with_notes.to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().changelog.as_deref(), Some(notes));
+        assert_eq!(
+            with_notes.record().verify().unwrap().changelog.as_deref(),
+            Some(notes)
+        );
+
+        let forked = fork_with_changelog(
+            &with_notes,
+            b"bob's fork payload".to_vec(),
+            spec("chess-fork", 1),
+            Some("Fork release notes"),
+            &bob(),
+        )
+        .unwrap();
+        let decoded_fork = ProgramBundle::decode(&forked.to_bytes()).unwrap();
+        assert_eq!(
+            decoded_fork.manifest().changelog.as_deref(),
+            Some("Fork release notes")
+        );
+        assert_eq!(decoded_fork.manifest().lineage, vec![with_notes.identity()]);
+
+        // Backward compatibility: omitting changelog produces identical raw
+        // manifest bytes without a `"changelog"` key, and a legacy signed
+        // manifest omitting `"changelog"` verifies cleanly with `None`.
+        let without_notes = export(PAYLOAD.to_vec(), spec("chess", 1), &alice()).unwrap();
+        let without_notes_opt =
+            export_with_changelog(PAYLOAD.to_vec(), spec("chess", 1), None, &alice()).unwrap();
+        assert_eq!(without_notes.to_bytes(), without_notes_opt.to_bytes());
+        assert!(
+            !without_notes.record().manifest.contains("\"changelog\""),
+            "absent changelog is omitted from signed manifest JSON"
+        );
+        assert_eq!(without_notes.record().verify().unwrap().changelog, None);
+
+        // Tamper 1: mutate signed changelog text.
+        let bytes = with_notes.to_bytes();
+        let (range, _) = layout(&bytes);
+        let mut manifest: BundleManifest = serde_json::from_slice(&bytes[range]).unwrap();
+        manifest.changelog = Some("Tampered release notes".to_owned());
+        let mutated_manifest = serde_json::to_vec(&manifest).unwrap();
+        assert_eq!(
+            ProgramBundle::decode(&with_manifest(&bytes, &mutated_manifest))
+                .unwrap_err()
+                .check(),
+            "bundle_signature"
+        );
+        let mutated_record = BundleRecord {
+            manifest: String::from_utf8(mutated_manifest).unwrap(),
+            ..with_notes.record()
+        };
+        assert_eq!(
+            mutated_record.verify().unwrap_err().check(),
+            "bundle_signature"
+        );
+
+        // Tamper 2: strip signed changelog.
+        manifest.changelog = None;
+        let stripped_manifest = serde_json::to_vec(&manifest).unwrap();
+        assert_eq!(
+            ProgramBundle::decode(&with_manifest(&bytes, &stripped_manifest))
+                .unwrap_err()
+                .check(),
+            "bundle_signature"
+        );
+        let stripped_record = BundleRecord {
+            manifest: String::from_utf8(stripped_manifest).unwrap(),
+            ..with_notes.record()
+        };
+        assert_eq!(
+            stripped_record.verify().unwrap_err().check(),
+            "bundle_signature"
+        );
+
+        // Tamper 3: inject changelog into a bundle signed without one.
+        let legacy_bytes = without_notes.to_bytes();
+        let (legacy_range, _) = layout(&legacy_bytes);
+        let mut legacy_manifest: BundleManifest =
+            serde_json::from_slice(&legacy_bytes[legacy_range]).unwrap();
+        legacy_manifest.changelog = Some("Injected by registry".to_owned());
+        let injected_manifest = serde_json::to_vec(&legacy_manifest).unwrap();
+        assert_eq!(
+            ProgramBundle::decode(&with_manifest(&legacy_bytes, &injected_manifest))
+                .unwrap_err()
+                .check(),
+            "bundle_signature"
+        );
+        let injected_record = BundleRecord {
+            manifest: String::from_utf8(injected_manifest).unwrap(),
+            ..without_notes.record()
+        };
+        assert_eq!(
+            injected_record.verify().unwrap_err().check(),
+            "bundle_signature"
+        );
+
+        // Bounds: empty, whitespace-only, and over MAX_CHANGELOG_BYTES fail.
+        assert_eq!(
+            export_with_changelog(PAYLOAD.to_vec(), spec("chess", 2), Some(""), &alice())
+                .unwrap_err()
+                .check(),
+            "manifest"
+        );
+        assert_eq!(
+            export_with_changelog(
+                PAYLOAD.to_vec(),
+                spec("chess", 2),
+                Some("  \n\t  "),
+                &alice()
+            )
+            .unwrap_err()
+            .check(),
+            "manifest"
+        );
+        let oversized = "x".repeat(MAX_CHANGELOG_BYTES + 1);
+        assert_eq!(
+            export_with_changelog(
+                PAYLOAD.to_vec(),
+                spec("chess", 2),
+                Some(&oversized),
+                &alice()
+            )
+            .unwrap_err()
+            .check(),
+            "manifest"
+        );
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn viewer_strategy() -> impl Strategy<Value = Viewer> {
+        prop_oneof![
+            any::<u64>().prop_map(|pid| Viewer::Seat { pid }),
+            (any::<u64>(), "[a-zA-Z0-9_-]{0,24}")
+                .prop_map(|(pid, role)| Viewer::Role { pid, role }),
+            Just(Viewer::Spectator),
+            Just(Viewer::PublicArchive),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn is_portable_category_matches_exact_grammar(candidate in ".{0,80}") {
+            let expected = !candidate.is_empty()
+                && candidate.len() <= MAX_CATEGORY_BYTES
+                && candidate
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            prop_assert_eq!(is_portable_category(&candidate), expected);
+        }
+
+        #[test]
+        fn parse_hex_32_roundtrips_lowercase_and_rejects_uppercase_or_wrong_len(
+            bytes in any::<[u8; 32]>(),
+            extra in "[0-9a-f]{1,4}",
+        ) {
+            let encoded = encode_hex(&bytes);
+            prop_assert_eq!(parse_hex::<32>(&encoded), Some(bytes));
+
+            let upper = encoded.to_ascii_uppercase();
+            if upper != encoded {
+                prop_assert_eq!(parse_hex::<32>(&upper), None);
+            }
+
+            let shorter = &encoded[..encoded.len() - 2];
+            prop_assert_eq!(parse_hex::<32>(shorter), None);
+
+            let longer = format!("{encoded}{extra}");
+            prop_assert_eq!(parse_hex::<32>(&longer), None);
+        }
+
+        #[test]
+        fn viewer_json_roundtrips_for_all_variants(viewer in viewer_strategy()) {
+            let wire = serde_json::to_string(&viewer).unwrap();
+            let decoded: Viewer = serde_json::from_str(&wire).unwrap();
+            prop_assert_eq!(decoded, viewer);
+        }
+
+        #[test]
+        fn decode_never_panics_on_arbitrary_bytes(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+            let _ = ProgramBundle::decode(&bytes);
+        }
+
+        #[test]
+        fn export_decode_roundtrip_and_single_byte_tamper_rejected(
+            payload in prop::collection::vec(any::<u8>(), 1..128),
+            name in "[a-z][a-z0-9_-]{0,15}",
+            version in any::<u64>(),
+            key_seed in any::<[u8; 32]>(),
+            tamper_selector in any::<usize>(),
+        ) {
+            let key = SigningKey::from_bytes(&key_seed);
+            let spec = ProgramSpec {
+                name: &name,
+                version,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            };
+            let bundle = export(payload.clone(), spec, &key).unwrap();
+            let encoded = bundle.to_bytes();
+            let decoded = ProgramBundle::decode(&encoded).unwrap();
+
+            prop_assert_eq!(decoded.identity(), bundle.identity());
+            prop_assert_eq!(decoded.payload(), payload.as_slice());
+
+            let record = decoded.record();
+            let verified = record.verify().unwrap();
+            prop_assert_eq!(verified.identity(), bundle.identity());
+            prop_assert!(record.describes(&decoded));
+
+            let manifest_id = release_manifest_identity(&record.manifest);
+            prop_assert_eq!(manifest_id.len(), 64);
+            prop_assert!(parse_hex::<32>(&manifest_id).is_some());
+
+            let idx = tamper_selector % encoded.len();
+            let mut tampered = encoded;
+            tampered[idx] ^= 0x01;
+            prop_assert!(ProgramBundle::decode(&tampered).is_err());
+        }
     }
 }

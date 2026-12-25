@@ -1,0 +1,90 @@
+#pair-box {
+  color: var(--text);
+  border: 1px solid #344960;
+  border-radius: 12px;
+  padding: 0.62rem 0.8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  margin: 9px 0;
+  background: linear-gradient(115deg, #142c3d, #182038);
+}
+#pair-box summary {
+  color: #93ead9;
+  font-weight: 700;
+  cursor: pointer;
+}
+#pair-box[data-live] {
+  border-color: #527f86;
+}
+#pair-box p {
+  line-height: 1.42;
+  font-size: 0.9rem;
+  color: #dce9ff;
+}
+#pair-box #pair-note {
+  color: #ffdc96;
+}
+#pair-note:empty {
+  display: none;
+}
+#pair-box small {
+  display: block;
+  color: #bfd0e6;
+}
+#pair-box .row {
+  margin: 0.62rem 0;
+  flex-wrap: wrap;
+}
+#pair-box button {
+  min-height: 44px;
+}
+#pair-box #pair-resume-iroh,
+#pair-box #pair-resume-local {
+  background: #1d443f;
+  color: #a9f5da;
+  border-color: #579c8b;
+}
+#pair-box :is(#pair-host, #pair-join) {
+  color: #8ff6d1;
+  border-color: #5e9e90;
+}
+#pair-box #pair-leave {
+  color: #fec3a8;
+  border-color: #996452;
+}
+#pair-url {
+  flex: 1 1 145px;
+  font:
+    16px ui-monospace,
+    monospace;
+  min-width: 0;
+  width: 100%;
+}
+[data-paired] :is(#slot, #resume, #save, #manage-slots, #deal, #progress, #copies, #seats, #status),
+[data-paired="guest"] :is(#restart, #step, #pause),
+[data-focus] #pair-box {
+  display: none !important;
+}
+[data-paired="host"] #keys .pair-second,
+[data-paired="guest"] #keys .pair-first {
+  display: none;
+}
+[data-paired] #keys:has(.pair-first) {
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+}
+
+#pair-rooms select {
+  max-width: 100%;
+  min-height: 44px;
+  margin-top: 0.5rem;
+}
+#pair-rooms [role="status"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+:is(#pair-box, #pair-rooms) :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

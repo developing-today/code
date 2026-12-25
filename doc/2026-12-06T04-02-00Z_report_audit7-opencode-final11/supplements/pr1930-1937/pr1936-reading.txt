@@ -1,0 +1,33 @@
+{
+  "number": 1936,
+  "body": "Fixes #1909\n\nFlips the two stale KNOWN-LOSSY rows in the quota window-contract parser inventory (`packages/ai/src/quota/types.ts`) to conforming, matching current code:\n\n- antigravity: `parseBucket` / `transformSummary` / `transformModels` are exported pure transforms (not module-private); #1768 landed \u2014 unrecognized window strings skipped, same-label collisions keep-first, missing remainingFraction propagates as null.\n- mistral: `parseBudget` derives `usedAmount` from the clamped percent, so a window's fields agree (rule 5); #1785 landed.\n\nThe shared probe matrix header in `packages/ai/test/quota.test.ts` no longer lists #1768 / #1785 as known-lossy-not-asserted. Per the triage decision on #1909 (dedicated describes are the rule-7 pins), the header now names their dedicated describes in that file \u2014 \"antigravity quota bucket labelling (#1768)\" and \"mistral console budget mapping\" \u2014 as their pins instead of joining the shared matrix.\n\nNo production behaviour changes (comment-only). Verify: `bun test test/quota.test.ts` on the laptop \u2014 126 pass / 0 fail.\n",
+  "changed_files": 2,
+  "files": [
+    {
+      "sha": "e2167f722e3e5be635341ff694484353edbf959f",
+      "filename": "packages/ai/src/quota/types.ts",
+      "status": "modified",
+      "additions": 9,
+      "deletions": 7,
+      "changes": 16,
+      "blob_url": "https://github.com/developing-today-forks/opencode/blob/4b1c8d8f52511c858c25868f7124fe277f9aea31/packages%2Fai%2Fsrc%2Fquota%2Ftypes.ts",
+      "raw_url": "https://github.com/developing-today-forks/opencode/raw/4b1c8d8f52511c858c25868f7124fe277f9aea31/packages%2Fai%2Fsrc%2Fquota%2Ftypes.ts",
+      "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Ftypes.ts?ref=4b1c8d8f52511c858c25868f7124fe277f9aea31",
+      "patch": "@@ -61,10 +61,11 @@\n  * provider parsing resets through the shared converter, so no\n  * consumer can publish a 1969/1970 resetAt or fields derived from one.\n  *\n- *   antigravity \u2014 fetch-only for exported purposes: its transforms\n- *     parseBucket / transformSummary / transformModels are\n- *     module-private. KNOWN-LOSSY: #1768 (substring-derived labels,\n- *     last-wins bucket assignment, missing remainingFraction as 1).\n+ *   antigravity \u2014 parseBucket / transformSummary / transformModels\n+ *     (all exported pure transforms). Conforming (unrecognized\n+ *     window strings skipped, same-label collisions keep-first,\n+ *     missing remainingFraction propagates as null, #1768; pinned\n+ *     by its dedicated describe in quota.test.ts, per rule 7).\n  *   claude \u2014 toClaudeUsage (exported pure transform);\n  *     findClaudeCredential (credential lookup, not a window parser).\n  *     KNOWN-LOSSY: #1781 (unconditional addWindow overwrites\n@@ -95,9 +96,10 @@\n      A zero or negative limit drops only that window (rule 4),\n      pinned by the matrix (#1849).\n  *   mistral \u2014 parseMistralBudget (exported; wraps the module-private\n- *     parseBudget). KNOWN-LOSSY: #1785 (usedPercent clamped while\n- *     usedAmount is derived from the raw percentage, so a window's\n- *     fields can disagree \u2014 rule 5).\n+ *     parseBudget). Conforming (usedPercent clamped and usedAmount\n+ *     derived from the clamped percent, so a window's fields agree\n+ *     \u2014 rule 5, #1785; pinned by the mistral console budget mapping\n+ *     describe in quota.test.ts).\n  *   opencode-go \u2014 parseOpenCodeGoUsage, parseConsoleGoUsage,\n  *     parseConsoleBillingBalance (all exported). KNOWN-LOSSY:\n  *     #1725 (unpinned remainder; a window is dropped when resetAt"
+    },
+    {
+      "sha": "fc803e11bab2910a9302864b2314ec1289e15f32",
+      "filename": "packages/ai/test/quota.test.ts",
+      "status": "modified",
+      "additions": 9,
+      "deletions": 5,
+      "changes": 14,
+      "blob_url": "https://github.com/developing-today-forks/opencode/blob/4b1c8d8f52511c858c25868f7124fe277f9aea31/packages%2Fai%2Ftest%2Fquota.test.ts",
+      "raw_url": "https://github.com/developing-today-forks/opencode/raw/4b1c8d8f52511c858c25868f7124fe277f9aea31/packages%2Fai%2Ftest%2Fquota.test.ts",
+      "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=4b1c8d8f52511c858c25868f7124fe277f9aea31",
+      "patch": "@@ -1187,11 +1187,15 @@ describe(\"quota window contract \u2014 shared probe matrix (#1795, design #1794 pha\n   // codex (via provider.fetchQuota), command-code\n   // parseCommandCodeCredits, and meta parseBillingBanner /\n   // parseSubscriptionQuota's conforming cases. Known-lossy parsers\n-  // are NOT asserted as conforming: antigravity (#1768), meta's\n-  // collision sites (#1777), claude duplicates (#1781), mistral field\n-  // consistency (#1785), and opencode-go + openrouter (#1725) live in\n-  // the types.ts inventory as known-lossy until their own issues land\n-  // and flip their rows. If a conforming parser's disposition changes\n+  // are NOT asserted as conforming: meta's collision sites (#1777),\n+  // claude duplicates (#1781), and opencode-go + openrouter (#1725)\n+  // live in the types.ts inventory as known-lossy until their own\n+  // issues land and flip their rows. Antigravity (#1768) and mistral\n+  // (#1785) have landed and flipped to conforming: they are not in\n+  // this matrix \u2014 their rule-7 pins are their dedicated describes\n+  // in this file (the antigravity quota bucket labelling (#1768)\n+  // describe and the mistral console budget mapping describe). If a\n+  // conforming parser's disposition changes\n   // without the contract changing, a case here must fail.\n \n   const reset = 1893456000"
+    }
+  ],
+  "comments": [],
+  "reviews": []
+}

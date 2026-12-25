@@ -23,14 +23,16 @@
 //! it; the allowlist is the minimal, safe default for the existing CLI.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::Path,
     sync::{Arc, RwLock},
+    time::Instant,
 };
 
+use crate::abuse::{AbuseEvaluator, AbusePolicy, BudgetPolicy};
 use iroh_base::EndpointId;
 use iroh_blobs::provider::events::{
-    AbortReason, ConnectMode, EventMask, EventSender, ProviderMessage, RequestMode,
+    AbortReason, ConnectMode, EventMask, EventSender, ProviderMessage, RequestMode, ThrottleMode,
 };
 use tracing::{debug, warn};
 
@@ -92,6 +94,13 @@ impl AccessPolicy {
         }
     }
 
+    /// Revoke a previously allowed writer at runtime.
+    ///
+    /// Returns `true` if `id` was present in the explicit allowlist and removed.
+    pub fn revoke(&self, id: &EndpointId) -> bool {
+        self.inner.writers.write().is_ok_and(|mut w| w.remove(id))
+    }
+
     /// Snapshot of explicitly allowed writers (sorted for stable output).
     pub fn writers(&self) -> Vec<EndpointId> {
         let mut v: Vec<EndpointId> = self
@@ -106,12 +115,18 @@ impl AccessPolicy {
 }
 
 /// Parse a node-ID list: one ID per line, `#` comments and blank lines ignored.
+///
+/// Strips a leading UTF-8 BOM (`\u{FEFF}`) if present and deduplicates repeated
+/// node IDs while preserving first-seen order.
 pub fn parse_allowed_nodes(text: &str) -> Vec<EndpointId> {
-    text.lines()
+    let mut seen = HashSet::new();
+    text.strip_prefix('\u{FEFF}')
+        .unwrap_or(text)
+        .lines()
         .map(|l| l.split('#').next().unwrap_or("").trim())
         .filter(|l| !l.is_empty())
         .filter_map(|l| match l.parse::<EndpointId>() {
-            Ok(id) => Some(id),
+            Ok(id) => seen.insert(id).then_some(id),
             Err(e) => {
                 warn!("ignoring invalid node id {l:?} in allow list: {e}");
                 None
@@ -188,6 +203,72 @@ pub fn blobs_events(policy: AccessPolicy) -> EventSender {
         }
     });
     EventSender::new(tx, mask)
+}
+
+/// Build a blobs event handler for an ungated server: writes follow
+/// `policy`, local readers bypass transfer budgets, and every other
+/// outgoing chunk is charged to the peer windows in `budgets`.
+pub fn blobs_events_with_range_budgets(
+    policy: AccessPolicy,
+    budgets: BudgetPolicy,
+    local_readers: BTreeSet<EndpointId>,
+) -> EventSender {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<ProviderMessage>(64);
+    let mask = EventMask {
+        connected: ConnectMode::Notify,
+        push: RequestMode::Intercept,
+        throttle: ThrottleMode::Intercept,
+        ..EventMask::DEFAULT
+    };
+    tokio::spawn(async move {
+        let mut peers: HashMap<u64, Option<EndpointId>> = HashMap::new();
+        let mut range_budgets =
+            AbuseEvaluator::with_budgets(AbusePolicy::default(), [0; 32], budgets);
+        while let Some(msg) = rx.recv().await {
+            match msg {
+                ProviderMessage::ClientConnectedNotify(m) => {
+                    peers.insert(m.connection_id, m.endpoint_id);
+                }
+                ProviderMessage::ConnectionClosed(m) => {
+                    peers.remove(&m.connection_id);
+                }
+                ProviderMessage::PushRequestReceived(m) => {
+                    let remote = peers.get(&m.connection_id).copied().flatten();
+                    let allowed = remote.is_some_and(|id| policy.can_write(&id));
+                    if !allowed {
+                        debug!("denied blob push from {remote:?}");
+                    }
+                    let verdict = if allowed {
+                        Ok(())
+                    } else {
+                        Err(AbortReason::Permission)
+                    };
+                    let _ = m.tx.send(verdict).await;
+                }
+                ProviderMessage::Throttle(m) => {
+                    let verdict = match peers.get(&m.connection_id).copied().flatten() {
+                        Some(endpoint) if local_readers.contains(&endpoint) => Ok(()),
+                        Some(endpoint) => {
+                            let now_ms = range_budget_now_ms();
+                            range_budgets.prune_budget_state(now_ms);
+                            range_budgets
+                                .check_range_budget(*endpoint.as_bytes(), &[], m.size, now_ms)
+                                .map_err(|_| AbortReason::RateLimited)
+                        }
+                        None => Err(AbortReason::RateLimited),
+                    };
+                    let _ = m.tx.send(verdict).await;
+                }
+                _ => {}
+            }
+        }
+    });
+    EventSender::new(tx, mask)
+}
+
+fn range_budget_now_ms() -> u64 {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    u64::try_from(EPOCH.get_or_init(Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
@@ -337,5 +418,25 @@ mod tests {
             lines.iter().any(|l| l.contains(ALLOWED_NODES_FILE)),
             "unreadable file must be named in a diagnostic: {lines:?}"
         );
+    }
+
+    #[test]
+    fn revoke_removes_writer_across_all_clones() {
+        let p = AccessPolicy::restricted([id(1), id(2)]);
+        let q = p.clone();
+        assert!(q.can_write(&id(1)));
+        assert!(p.revoke(&id(1)));
+        assert!(!q.can_write(&id(1)));
+        assert!(q.can_write(&id(2)));
+        assert!(!p.revoke(&id(1)));
+        assert!(!p.revoke(&id(9)));
+    }
+
+    #[test]
+    fn parse_allowed_nodes_strips_utf8_bom_and_deduplicates() {
+        let a = id(4);
+        let b = id(5);
+        let text = format!("\u{FEFF}{a}\n{b}\n{a}\n");
+        assert_eq!(parse_allowed_nodes(&text), vec![a, b]);
     }
 }

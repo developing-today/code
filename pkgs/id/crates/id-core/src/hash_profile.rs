@@ -55,7 +55,7 @@ impl CompiledVerifier {
 
     /// The profile token this verifier answers to.
     #[must_use]
-    pub fn token(&self) -> &'static str {
+    pub const fn token(&self) -> &'static str {
         self.profile.token()
     }
 
@@ -128,6 +128,15 @@ const ATLAS_NOT_UTF8: IdShapeError = IdShapeError::InvalidProfileParameters {
 };
 
 impl DigestState {
+    /// The hash profile this incremental digest computes.
+    #[must_use]
+    pub const fn profile(&self) -> HashProfile {
+        match self.0 {
+            Inner::RawBlake3(_) => HashProfile::RawBlake3_256,
+            Inner::AtlasSha256Utf8 { .. } => HashProfile::AtlasChunkSha256Utf8,
+        }
+    }
+
     /// Feeds the next bytes of content.
     ///
     /// # Errors
@@ -209,6 +218,12 @@ impl VerifyError {
             Self::Io(_) => None,
         }
     }
+
+    /// Whether this verification failed due to an underlying I/O error.
+    #[must_use]
+    pub const fn is_io(&self) -> bool {
+        matches!(self, Self::Io(_))
+    }
 }
 
 impl fmt::Display for VerifyError {
@@ -263,6 +278,18 @@ impl ProfileDispatch {
     #[must_use]
     pub const fn policy(&self) -> ParsePolicy {
         self.policy
+    }
+
+    /// The maximum number of content bytes allowed per verification.
+    #[must_use]
+    pub const fn max_content_bytes(&self) -> u64 {
+        self.max_content_bytes
+    }
+
+    /// Whether this dispatch configuration admits `profile`.
+    #[must_use]
+    pub const fn admits(&self, profile: HashProfile) -> bool {
+        self.policy.admits(profile)
     }
 
     /// The compiled verifier for `profile`, if this node admits it.
@@ -345,12 +372,111 @@ impl ProfileDispatch {
         }
     }
 
-    /// [`ProfileDispatch::verify_content`] over an in-memory slice.
+    /// [`ProfileDispatch::verify_content`] over an in-memory slice,
+    /// hashing directly without allocating a streaming read buffer.
     ///
     /// # Errors
     ///
     /// As [`ProfileDispatch::verify_content`]; never [`VerifyError::Io`].
     pub fn verify_bytes(&self, id: &ContentId, content: &[u8]) -> Result<Verified, VerifyError> {
-        self.verify_content(id, content)
+        let verifier = self.resolve(id.profile())?;
+        let total = content.len() as u64;
+        if total > self.max_content_bytes {
+            return Err(VerifyError::Rejected(IdShapeError::ResourceLimit {
+                limit: "content bytes per verification",
+                actual: content.len(),
+            }));
+        }
+        let mut state = verifier.start();
+        state.update(content)?;
+        if state.finish()? == *id.digest() {
+            Ok(Verified {
+                profile: verifier.profile,
+                bytes: total,
+            })
+        } else {
+            Err(VerifyError::Rejected(IdShapeError::DigestMismatch))
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_bytes_succeeds_for_both_profiles() {
+        let dispatch = ProfileDispatch::default();
+        assert_eq!(dispatch.max_content_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+        assert!(dispatch.admits(HashProfile::RawBlake3_256));
+        assert!(dispatch.admits(HashProfile::AtlasChunkSha256Utf8));
+
+        let raw_payload = b"hello blake3";
+        let raw_id = ContentId::of_bytes(HashProfile::RawBlake3_256, raw_payload).unwrap();
+        let raw_verified = dispatch.verify_bytes(&raw_id, raw_payload).unwrap();
+        assert_eq!(
+            raw_verified,
+            Verified {
+                profile: HashProfile::RawBlake3_256,
+                bytes: raw_payload.len() as u64,
+            }
+        );
+
+        let atlas_payload = "hello utf8".as_bytes();
+        let atlas_id =
+            ContentId::of_bytes(HashProfile::AtlasChunkSha256Utf8, atlas_payload).unwrap();
+        let atlas_verified = dispatch.verify_bytes(&atlas_id, atlas_payload).unwrap();
+        assert_eq!(
+            atlas_verified,
+            Verified {
+                profile: HashProfile::AtlasChunkSha256Utf8,
+                bytes: atlas_payload.len() as u64,
+            }
+        );
+    }
+
+    #[test]
+    fn verify_bytes_enforces_policy_budget_and_digest() {
+        let raw_only = ProfileDispatch::new(ParsePolicy::only(HashProfile::RawBlake3_256), 4);
+        assert!(raw_only.admits(HashProfile::RawBlake3_256));
+        assert!(!raw_only.admits(HashProfile::AtlasChunkSha256Utf8));
+        assert_eq!(raw_only.max_content_bytes(), 4);
+
+        let atlas_id = ContentId::of_bytes(HashProfile::AtlasChunkSha256Utf8, b"ok").unwrap();
+        let err = raw_only.verify_bytes(&atlas_id, b"123456").unwrap_err();
+        assert!(!err.is_io());
+        assert!(matches!(
+            err.rejection(),
+            Some(IdShapeError::UnsupportedProfile { .. })
+        ));
+
+        let raw_id = ContentId::of_bytes(HashProfile::RawBlake3_256, b"12345").unwrap();
+        let budget_err = raw_only.verify_bytes(&raw_id, b"12345").unwrap_err();
+        assert_eq!(
+            budget_err.rejection(),
+            Some(&IdShapeError::ResourceLimit {
+                limit: "content bytes per verification",
+                actual: 5,
+            })
+        );
+
+        let short_id = ContentId::of_bytes(HashProfile::RawBlake3_256, b"abcd").unwrap();
+        let mismatch_err = raw_only.verify_bytes(&short_id, b"abce").unwrap_err();
+        assert_eq!(
+            mismatch_err.rejection(),
+            Some(&IdShapeError::DigestMismatch)
+        );
+    }
+
+    #[test]
+    fn digest_state_reports_profile_and_verify_error_reports_io() {
+        for verifier in &COMPILED_VERIFIERS {
+            let state = verifier.start();
+            assert_eq!(state.profile(), verifier.profile());
+        }
+        let io_err = VerifyError::Io(io::Error::other("boom"));
+        assert!(io_err.is_io());
+        assert!(io_err.rejection().is_none());
     }
 }

@@ -3,7 +3,7 @@
 // control shapes parse; every malformed shape fails closed (null)
 // instead of being rendered, coerced, or treated as "no tags".
 import { describe, expect, it } from "vitest";
-import { parseTagsResponse, parseTagWsEvent } from "./tags-response";
+import { fileOrigin, parseTagsResponse, parseTagWsEvent, shortId, tagProvenance } from "./tags-response";
 
 describe("parseTagsResponse control shapes", () => {
   it("parses the object form and keeps string and null values", () => {
@@ -48,8 +48,62 @@ describe("parseTagsResponse fails closed on wrong shapes", () => {
     ["object value", [{ key: "note", value: { a: 1 } }]],
     ["numeric value", [{ key: "note", value: 7 }]],
     ["bare string entry", ["project"]],
+    ["numeric author", [{ key: "note", value: "x", author: 7 }]],
+    ["empty author", [{ key: "note", value: "x", author: "" }]],
+    ["string timestamp", [{ key: "note", value: "x", timestamp: "1700000000000000" }]],
+    ["negative timestamp", [{ key: "note", value: "x", timestamp: -1 }]],
+    ["fractional timestamp", [{ key: "note", value: "x", timestamp: 1.5 }]],
   ])("rejects %s", (_name, raw) => {
     expect(parseTagsResponse(raw)).toBeNull();
+  });
+});
+
+// Provenance and upload origin (#26228). Oracle: the GET /api/tags wire
+// shape from id-web's TagResponse — subject, key, value, timestamp in
+// microseconds since the epoch, and the writing author's id.
+const AUTHOR = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+describe("tag provenance and upload origin (#26228)", () => {
+  it("keeps author and timestamp when the server sends them", () => {
+    expect(
+      parseTagsResponse([
+        { subject: "a.md", key: "project", value: "alpha", timestamp: 1765929600000000, author: AUTHOR },
+      ]),
+    ).toEqual([{ key: "project", value: "alpha", timestamp: 1765929600000000, author: AUTHOR }]);
+  });
+
+  it("leaves provenance out when the server sends none", () => {
+    const [tag] = parseTagsResponse([{ key: "project", value: "alpha" }]) ?? [];
+    expect(tag).toEqual({ key: "project", value: "alpha" });
+    expect("author" in tag).toBe(false);
+    expect("timestamp" in tag).toBe(false);
+    expect(tagProvenance(tag)).toBeNull();
+  });
+
+  it("describes who applied a tag and when, in UTC", () => {
+    expect(tagProvenance({ key: "k", value: null, author: AUTHOR, timestamp: 1765929600000000 })).toBe(
+      "set by a1b2c3d4… on 2025-12-17 00:00 UTC",
+    );
+    expect(tagProvenance({ key: "k", value: null, author: "node-alpha" })).toBe("set by node-alpha");
+    expect(tagProvenance({ key: "k", value: null, timestamp: 1765929660000000 })).toBe("on 2025-12-17 00:01 UTC");
+    expect(tagProvenance({ key: "k", value: null, timestamp: 0 })).toBeNull();
+  });
+
+  it("finds the upload origin and ignores an empty one", () => {
+    expect(
+      fileOrigin([
+        { key: "project", value: "alpha" },
+        { key: "origin", value: "node-alpha" },
+      ]),
+    ).toBe("node-alpha");
+    expect(fileOrigin([{ key: "project", value: "alpha" }])).toBeNull();
+    expect(fileOrigin([{ key: "origin", value: null }])).toBeNull();
+    expect(fileOrigin([{ key: "origin", value: "" }])).toBeNull();
+  });
+
+  it("shortens only long ids", () => {
+    expect(shortId(AUTHOR)).toBe("a1b2c3d4…");
+    expect(shortId("node-alpha")).toBe("node-alpha");
   });
 });
 

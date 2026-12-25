@@ -11,7 +11,8 @@ This crate is the authority for which u32 means what.
 
 ## What is here
 
-- `migrations/0001_currency_registry.up.sql` — the Postgres schema:
+- `migrations/0001_currency_registry.up.sql` / `0001_currency_registry.down.sql`
+  (`MIGRATION_0001_UP` / `MIGRATION_0001_DOWN`) — the Postgres schema:
   - `ledger_allocation` — the u32 allocator's ledger (design §2.1),
     with the ratified range split as a check constraint
     (`1..=0xFFFFF` tenancy/system, `0x100000..` currencies), the
@@ -24,12 +25,45 @@ This crate is the authority for which u32 means what.
     (§2.4).
   - `currency_issuer` — issuer/minter grants, drafted from §4.2.
   - `account` — the index of deterministic factory accounts,
-    drafted from §3. (Derivation itself is F2.)
-- `src/` — the allocator and registry semantics over a `Store`
-  seam, with an in-memory store enforcing the same constraints, so
-  the behaviour is testable without a database. Production writes
-  go through the gateway's signed path (design §2.5); this crate
-  states the registry rules that path must enforce.
+    drafted from §3 (derivation itself is implemented in
+    `src/factory.rs`, slice F2, issue #2318).
+- `migrations/0002_grants.up.sql` / `0002_grants.down.sql`
+  (`MIGRATION_0002_UP` / `MIGRATION_0002_DOWN`, slice G1, #2294) —
+  the `grant_record` table for refundable pending-transfer grants
+  (states `pending`, `posted`, `voided`, `expired`,
+  `clawback_pending`, `clawback_settled`, `debt`; `correction_of`
+  lineage; partial unique index `grant_record_live_key_hash`
+  enforcing at most one live non-voided grant per `steam_key_hash`, plus
+  `grant_record_user` on `(user_id, id)` and partial index
+  `grant_record_pending_window` on `(window_ends_at)` where `state = 'pending'`).
+- `src/` — six public modules: `allocator`, `registry`, and `store`
+  (the `Store` seam and in-memory store enforcing registry
+  constraints without a database; production writes go through the
+  gateway's signed path, design §2.5), `factory` (slice F2, #2318:
+  BLAKE3 `derive_account_id`, idempotent `Factory::ensure_account` /
+  `ensure_currency_accounts`, and `factory::transfer_code` submodule),
+  `grants` (slice G1, #2294: `Grant`, `GrantConfig`, `GrantService`,
+  `GrantState`, `GrantStore`, `InMemoryGrantStore`, `PendingLedger`,
+  `StubLedger`, and `steam_key_hash`), and feature-gated `postgres`.
+  The crate root also exports `LedgerKind`, `SYSTEM_RANGE_END`,
+  `CURRENCY_RANGE_START`, and `LEDGER_ID_MAX`.
+- `src/postgres.rs` (feature `postgres`) — `PostgresStore`, the
+  same seam written through to the migration `0001` tables and
+  loaded back on open (#10070 item 1). It vets each write with the
+  in-memory store's rules first, so refusals match, and assumes it
+  is the single writer to its database.
+- `tests/` — fourteen integration test suites covering acceptance,
+  contract, oracle, and Postgres verification:
+  - Acceptance suites: `tests/acceptance.rs` (slice F1, #2317),
+    `tests/factory_acceptance.rs` (slice F2, #2318),
+    `tests/grants_acceptance.rs` (slice G1, #2294), and
+    `tests/postgres_store.rs` (feature `postgres`, #10070 item 1).
+  - Contract suites: `tests/allocator_contract.rs`,
+    `tests/factory_contract.rs`, `tests/grants_contract.rs`,
+    `tests/registry_contract.rs`, and `tests/store_contract.rs`.
+  - B93 oracle suites: `tests/b93_allocator_oracle.rs`,
+    `tests/b93_factory_oracle.rs`, `tests/b93_grants_oracle.rs`,
+    `tests/b93_registry_oracle.rs`, and `tests/b93_store_oracle.rs`.
 
 ## Decisions applied
 
@@ -37,7 +71,7 @@ From the ledger item `currency-registry-decisions-2317` (answered
 2026-11-16, recorded on issue #2317):
 
 1. Registry store: **Postgres**.
-2. Ledger u32: **bigint + `0..4294967295` check**; the design §6
+2. Ledger u32: **bigint + `0..=4294967295` (`BETWEEN 0 AND 4294967295`) check**; the design §6
    range split is ratified.
 3. `currency_id` **globally unique**; `symbol` unique **per issuer**.
 4. The `currency_issuer` / `account` columns the design does not
@@ -48,5 +82,7 @@ From the ledger item `currency-registry-decisions-2317` (answered
 
 ```sh
 cargo test -p id-currency-registry
-scripts/test-migration.sh   # needs initdb/pg_ctl/psql on PATH
+cargo test -p id-currency-registry --features postgres
+scripts/test-migration.sh       # migration 0001; needs initdb/pg_ctl/psql on PATH
+scripts/test-postgres-store.sh  # needs initdb/pg_ctl on PATH
 ```

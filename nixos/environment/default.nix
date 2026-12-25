@@ -502,54 +502,8 @@ let
   };
 in
 {
-  nixpkgs.overlays = [
-    # antigravity-cli (agy) from the auto-tracking flake (flake.nix
-    # input antigravity-cli-nix): newest upstream (1.5.20 as of
-    # 2026-11-29) in place of the fleet nixpkgs pin's 1.4.8. Drew's
-    # order: agy tracks the newest Google release, not the pin.
-    inputs.antigravity-cli-nix.overlays.default
-    # zulip-term: 4 tests fail on nixpkgs master 2026-08-21 (upstream test breakage)
-    (final: prev: {
-      zulip-term = prev.zulip-term.overridePythonAttrs (_: {
-        doCheck = false;
-      });
-    })
-    # neovim nightly: treesitter functional tests fail (nightly flakiness)
-    (final: prev: {
-      neovim-unwrapped = prev.neovim-unwrapped.overrideAttrs (_: {
-        doCheck = false;
-      });
-    })
-    # mise: 29 unit tests fail in sandbox (network-dependent tests)
-    (final: prev: {
-      mise = prev.mise.overrideAttrs (_: {
-        doCheck = false;
-      });
-    })
-    # cargo-llvm-cov 0.9.0: its integration tests spawn LLVM-instrumented
-    # test binaries that SIGSEGV under the pinned Rust 1.99 toolchain in
-    # the sandbox (14 tests fail, verified 2026-11-14 against the drv
-    # log); the tool itself builds and runs — the failing suite is
-    # upstreams, not the fleets.
-    (final: prev: {
-      cargo-llvm-cov = prev.cargo-llvm-cov.overrideAttrs (_: {
-        doCheck = false;
-      });
-    })
-    # vtk 9.5.2 (FreeCAD's dependency): nixos-unstable 2026-10-10 added a
-    # postPatch that renames VTK's vendored pegtl module from VTK::pegtl to
-    # VTK::vtkpegtl, but left the 9.5.x CMake switch on the old module name.
-    # The switch is then ignored, VTK looks for an external PEGTL that is not
-    # there, and configure dies with "Could not find the PEGTL external
-    # dependency". Disable the external lookup for the renamed module too.
-    (final: prev: {
-      vtk = prev.vtk.overrideAttrs (old: {
-        cmakeFlags = (old.cmakeFlags or [ ]) ++ [
-          "-DVTK_MODULE_USE_EXTERNAL_VTK_vtkpegtl=OFF"
-        ];
-      });
-    })
-  ];
+  # Package overrides belong in nixos/nixpkgs/default.nix: this module's
+  # nixpkgs.overlays option is ignored because that module assigns nixpkgs.pkgs.
   environment = {
     sessionVariables = {
       NIXOS_OZONE_WL = "1"; # This variable fixes electron apps in wayland
@@ -623,8 +577,9 @@ in
     ]
     ++ (with inputs; [
       #rose-pine-hyprcursor.packages.${pkgs.system}.default
-      nix-output-monitor.packages.${system}.default
-      ssh-to-age.packages.${system}.default
+      # nix-output-monitor and ssh-to-age now come from the pinned nixpkgs
+      # (the same versions) instead of dedicated flake inputs; see the
+      # notes in flake.nix.
       nix-search.packages.${system}.default
       zenBidi # zen + structural WebDriver BiDi on 127.0.0.1:19226 (code#5924)
       #hyprland-qtutils.packages.${system}.hyprland-qtutils
@@ -669,6 +624,7 @@ in
     # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
     ++ (with pkgs; [
       age
+      ssh-to-age # convert ssh ed25519 keys to age keys
       wpa_supplicant_gui
       # Cloudflare Workers CLI; available as a native nixpkgs package.
       wrangler
@@ -681,7 +637,6 @@ in
       # Embedded development: ESP32/ESP8266, Arduino, RP2040, AVR, ARM and RISC-V
       esptool
       esptool-ck
-      espflash
       espflash # was cargo-espflash, renamed upstream
       cargo-espmonitor
       espup
@@ -942,7 +897,7 @@ in
       antigravity-ide # google agentic IDE (unfree). `antigravity` is an alias.
       # antigravity-cli moved out of this list: the nixpkgs-unstable package
       # here is unoverlaid 1.4.8. Taken from pkgs instead, where
-      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.20 -- see the
+      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.25 -- see the
       # `++ (with pkgs; [ antigravity-cli ])` block just below.
       # gemini-cli: nixpkgs carries a removal notice ("Unpaid tier and Google AI
       # Pro/Ultra users: Gemini CLI was replaced by Antigravity CLI"), which is
@@ -1068,10 +1023,8 @@ in
       # kubernetes-helm-wrapped
       # helmfile-wrapped
       helmsman
-      helmsman
       helm-docs
       helm-dashboard
-      helm-docs
       kustomize-sops
       kustomize
       kubernetes-code-generator
@@ -1116,7 +1069,6 @@ in
       asciinema
       awesome
       banner
-      bc
       binutils
       brillo
       bsdgames
@@ -1157,7 +1109,6 @@ in
       timg
       tiny
       tmux
-      wayland
       zig # For Web support, used to build roc wasm static library
       expect # unbuffer
       figlet
@@ -1198,7 +1149,6 @@ in
       hledger
       hledger-iadd
       hledger-interest
-      usbutils
       usbtop
       usbrip
       usbview
@@ -1235,10 +1185,8 @@ in
       kittysay
       lf
       libsixel
-      libusb1
       libusb-compat-0_1
       pkg-config
-      libusb1
       hidapi
       lightdm
       llvmPackages.bintools
@@ -1259,7 +1207,6 @@ in
       ncurses
       neovim
       nerd-font-patcher
-      nerdfix
       nerdfix
       #nerdfonts
       nh
@@ -1286,12 +1233,10 @@ in
       elmPackages.elm-format
       go_1_27 # highest released Go, matching the devshell and mcpx's go.mod
       haskellPackages.ormolu
-      nushell
       nvd
       oils-for-unix # todo: osh default shell?
       opentofu
       pixcat
-      playerctl
       python312Packages.pycritty
       rPackages.fortunes
       ranger
@@ -1336,7 +1281,6 @@ in
       # https://github.com/DeterminateSystems/nix-netboot-serve
       ubootTools
       # uboot<raspberryModel>
-      statix
       syslinux
       tailscale
       taoup
@@ -1350,9 +1294,7 @@ in
       # xdg-desktop-portal-hyprland
       # xorg.xcursorthemes
       xwayland
-      yazi
       yq
-      zathura
       zathura
       magic-wormhole-rs
       wormhole-william
@@ -1386,7 +1328,6 @@ in
       vlc
       wineWow64Packages.stable # renamed from wineWowPackages
       #fontconfig
-      font-manager
 
       # Printers and drivers
       brlaser # printer driver
@@ -1450,9 +1391,6 @@ in
       yad # I use yad-calendar with polybar
       xdotool
       #google-chrome
-
-      # PDF viewer
-      zathura
 
       # Music and entertainment
       spotify

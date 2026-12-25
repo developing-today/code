@@ -22,6 +22,14 @@ export interface RoadmapAnnotation {
   createdAt: string;
 }
 
+/** The canonical append-only remote used when Turso is the selected backend. */
+export interface RoadmapAnnotationsRemote {
+  loadAll(): Promise<RoadmapAnnotation[]>;
+  loadAliases(): Promise<Record<string, string>>;
+  insertAnnotations(annotations: readonly RoadmapAnnotation[]): Promise<void>;
+  insertAliases(aliases: readonly { aliasRef: string; stableRef: string }[]): Promise<void>;
+}
+
 export interface NewRoadmapAnnotation {
   objectRef: string;
   kind: RoadmapAnnotationKind;
@@ -103,7 +111,10 @@ export class RoadmapAnnotationsStore {
   private writeChain: Promise<void> = Promise.resolve();
   private writeSeq = 0;
 
-  constructor(private readonly file: string) {}
+  constructor(
+    private readonly file: string,
+    private readonly remote?: RoadmapAnnotationsRemote,
+  ) {}
 
   async load(): Promise<void> {
     if (!this.loadPromise) this.loadPromise = this.doLoad();
@@ -111,6 +122,19 @@ export class RoadmapAnnotationsStore {
   }
 
   private async doLoad(): Promise<void> {
+    if (this.remote) {
+      const [annotations, aliases] = await Promise.all([this.remote.loadAll(), this.remote.loadAliases()]);
+      if (!annotations.every(isAnnotation)) {
+        throw new Error("[roadmap-annotations] Turso returned an invalid annotation row");
+      }
+      if (!Object.entries(aliases).every(([alias, stable]) => isObjectRef(alias) && isObjectRef(stable))) {
+        throw new Error("[roadmap-annotations] Turso returned an invalid alias row");
+      }
+      this.annotations = [...annotations];
+      this.aliases = { ...aliases };
+      return;
+    }
+
     let raw: string;
     try {
       raw = await readFile(this.file, "utf8");
@@ -205,8 +229,13 @@ export class RoadmapAnnotationsStore {
       body: input.body,
       createdAt: new Date().toISOString(),
     };
-    this.annotations.push(annotation);
-    await this.persist();
+    if (this.remote) {
+      await this.remote.insertAnnotations([annotation]);
+      this.annotations.push(annotation);
+    } else {
+      this.annotations.push(annotation);
+      await this.persist();
+    }
     return annotation;
   }
 
@@ -221,8 +250,13 @@ export class RoadmapAnnotationsStore {
     if (this.aliases[aliasRef] && this.resolveRef(aliasRef) !== canonical) {
       throw new Error("aliasRef already points to a different stable ref");
     }
-    this.aliases[aliasRef] = canonical;
-    await this.persist();
+    if (this.remote) {
+      await this.remote.insertAliases([{ aliasRef, stableRef: canonical }]);
+      this.aliases[aliasRef] = canonical;
+    } else {
+      this.aliases[aliasRef] = canonical;
+      await this.persist();
+    }
   }
 
   async aliasEntries(): Promise<Record<string, string>> {

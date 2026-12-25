@@ -112,11 +112,13 @@ apply_json_cmd = |model, pid, doc| {
         id = u64_field(doc, "id")
         if id == 0 {
             { ..model, outcome: "refused" }
+        } else if has_issue(model.issues, id) {
+            { ..model, outcome: "already-exists" }
         } else {
             title_raw = str_field(doc, "title")
             prio_raw = str_field(doc, "priority")
             sprint = str_field(doc, "sprint")
-            labels = List.map(arr_field(doc, "labels"), as_str_or_empty)
+            labels = List.map(RocJson.get_array_or(doc, "labels", []), as_str_or_empty)
             issue = {
                 id: id,
                 key: "ISS-${U64.to_str(id)}",
@@ -126,14 +128,9 @@ apply_json_cmd = |model, pid, doc| {
                 sprint: sprint,
                 labels: labels,
             }
-            next_issues = if has_issue(model.issues, id) {
-                List.map(model.issues, |i| if i.id == id { issue } else { i })
-            } else {
-                List.append(model.issues, issue)
-            }
             {
                 ..model,
-                issues: next_issues,
+                issues: List.append(model.issues, issue),
                 audit_count: model.audit_count + 1,
                 outcome: "created",
             }
@@ -238,8 +235,10 @@ stdio_update = |model, raw_line| {
             key = Line.arg(cmd, 0) ?? ""
             if key == "" {
                 { ..model, stdio_reply: "ERR: missing_issue_key" }
+            } else if List.any(model.stdio_issues, |i| i.key == key) {
+                { ..model, stdio_reply: "ERR: issue_already_exists" }
             } else {
-                updated = upsert_str_issue(model.stdio_issues, key, "backlog")
+                updated = List.append(model.stdio_issues, { key: key, status: "backlog" })
                 { ..model, stdio_issues: updated, audit_count: model.audit_count + 1, stdio_reply: "CREATED ${key} status=backlog" }
             }
         }
@@ -248,8 +247,12 @@ stdio_update = |model, raw_line| {
             st = Line.arg(cmd, 1) ?? ""
             if key == "" or st == "" {
                 { ..model, stdio_reply: "ERR: usage move <key> <status>" }
+            } else if !List.any(model.stdio_issues, |i| i.key == key) {
+                { ..model, stdio_reply: "ERR: issue_not_found" }
+            } else if status_rank(st) == 255 {
+                { ..model, stdio_reply: "ERR: unknown_status" }
             } else {
-                updated = upsert_str_issue(model.stdio_issues, key, st)
+                updated = List.map(model.stdio_issues, |i| if i.key == key { { ..i, status: st } } else { i })
                 { ..model, stdio_issues: updated, audit_count: model.audit_count + 1, stdio_reply: "MOVED ${key} status=${st}" }
             }
         }
@@ -293,14 +296,6 @@ stdio_update = |model, raw_line| {
 
 stdio_view : Model -> Str
 stdio_view = |model| Line.format_line(model.stdio_reply)
-
-upsert_str_issue : List(StrIssue), Str, Str -> List(StrIssue)
-upsert_str_issue = |issues, key, status|
-    if List.any(issues, |i| i.key == key) {
-        List.map(issues, |i| if i.key == key { { key: key, status: status } } else { i })
-    } else {
-        List.append(issues, { key: key, status: status })
-    }
 
 # --- DAG reachability (BFS with visited set & fuel bound) ------------------
 
@@ -459,17 +454,17 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "JIR1" {
             init(0)
         } else {
-            issues = List.map(arr_field(doc, "issues"), |item| {
+            issues = List.map(RocJson.get_array_or(doc, "issues", []), |item| {
                 id: u64_field(item, "id"),
                 key: str_field(item, "key"),
                 title: str_field(item, "title"),
                 status: str_field(item, "status"),
                 priority: str_field(item, "priority"),
                 sprint: str_field(item, "sprint"),
-                labels: List.map(arr_field(item, "labels"), as_str_or_empty),
+                labels: List.map(RocJson.get_array_or(item, "labels", []), as_str_or_empty),
             })
-            hard = List.map(arr_field(doc, "dag_edges"), decode_edge)
-            soft = List.map(arr_field(doc, "soft_links"), decode_edge)
+            hard = List.map(RocJson.get_array_or(doc, "dag_edges", []), decode_edge)
+            soft = List.map(RocJson.get_array_or(doc, "soft_links", []), decode_edge)
             {
                 issues: issues,
                 dag_edges: hard,
@@ -502,17 +497,8 @@ decode_edge = |val| match RocJson.as_array(val) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
@@ -530,13 +516,7 @@ as_u64 = |val| match RocJson.as_number(val) {
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| as_u64(field(val, key))
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
-}
+u64_field = |val, key| as_u64(RocJson.get_or_null(val, key))
 
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|
@@ -592,4 +572,38 @@ expect {
     m1 = update(init(1), 1, "{\"kind\":\"Create\",\"id\":1}")
     restored = restore(snapshot(m1))
     List.len(restored.issues) == 1 and restore("bad").audit_count == 0
+}
+
+expect {
+    seeded = stdio_update(stdio_init(0), "create ISS-1")
+    missing = stdio_update(seeded, "move ISS-2 review")
+    wrong_column = stdio_update(seeded, "move ISS-1 imaginary")
+    moved = stdio_update(wrong_column, "move ISS-1 review")
+    board = stdio_update(moved, "board")
+    stdio_view(missing) == "ERR: issue_not_found"
+    and missing.stdio_issues == seeded.stdio_issues
+    and missing.audit_count == seeded.audit_count
+    and stdio_view(wrong_column) == "ERR: unknown_status"
+    and wrong_column.stdio_issues == seeded.stdio_issues
+    and wrong_column.audit_count == seeded.audit_count
+    and stdio_view(moved) == "MOVED ISS-1 status=review"
+    and moved.stdio_issues == [{ key: "ISS-1", status: "review" }]
+    and moved.audit_count == seeded.audit_count + 1
+    and stdio_view(board) == "BOARD issues=1 edges=0"
+}
+
+expect {
+    created = update(init(0), 1, "{\"kind\":\"Create\",\"id\":1,\"title\":\"Original\",\"priority\":\"high\",\"sprint\":\"S1\",\"labels\":[\"keep\"]}")
+    moved = update(created, 1, "{\"kind\":\"Move\",\"id\":1,\"status\":\"todo\"}")
+    replay = update(moved, 1, "{\"kind\":\"Create\",\"id\":1,\"title\":\"New title\"}")
+    line_created = stdio_update(stdio_init(0), "create ISS-1")
+    line_moved = stdio_update(line_created, "move ISS-1 review")
+    line_replay = stdio_update(line_moved, "create ISS-1")
+    created.outcome == "created" and moved.outcome == "moved"
+    and replay.outcome == "already-exists"
+    and replay.issues == moved.issues and replay.audit_count == moved.audit_count
+    and stdio_view(line_created) == "CREATED ISS-1 status=backlog"
+    and stdio_view(line_replay) == "ERR: issue_already_exists"
+    and line_replay.stdio_issues == [{ key: "ISS-1", status: "review" }]
+    and line_replay.audit_count == line_moved.audit_count
 }

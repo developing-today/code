@@ -30,7 +30,7 @@ use super::deletion::{DeletionEvidence, DeletionStateMachine, TransitionOutcome}
 
 /// Evidence actions that record a true delete on the originating server.
 pub const TRUE_DELETE_ACTIONS: [&str; 3] = [
-    "delete_granted",
+    "delete_request_granted",
     "true_deleted_on_this_server",
     "policy_deleted_on_clear",
 ];
@@ -51,7 +51,7 @@ pub enum FederatedDeleteMode {
 }
 
 impl FederatedDeleteMode {
-    fn label(&self) -> &'static str {
+    const fn label(&self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::CoServers(_) => "co-servers",
@@ -213,10 +213,11 @@ pub fn apply_foreign_delete(
 mod tests {
     use super::{
         DeleteAuthorities, FederatedDeleteMode, FederatedDeleteRefusal, ForeignDelete,
-        apply_foreign_delete,
+        TRUE_DELETE_ACTIONS, apply_foreign_delete,
     };
     use crate::graph::deletion::{
         DeletionAction, DeletionState, DeletionStateMachine, TransitionOutcome,
+        sign_request_delivery,
     };
     use p2panda_core::SigningKey;
     use proptest::prelude::*;
@@ -244,14 +245,25 @@ mod tests {
     /// The origin server's chain: a reasoned request, then a delete by
     /// `deleter` (an admin true delete).
     fn origin_chain(deleter: u8) -> Vec<crate::graph::deletion::DeletionEvidence> {
-        let mut origin = DeletionStateMachine::new(OBJECT);
+        let delivery = key(10);
+        let recipient = vec![pk(1)];
+        let mut origin =
+            DeletionStateMachine::with_delivery_authority(OBJECT, &delivery.verifying_key());
         origin
             .apply(
                 "requester",
                 DeletionAction::RequestReasoned {
                     request_id: 7,
                     reason: "posted by mistake".to_owned(),
-                    delivered_to: vec!["author".to_owned()],
+                    delivery_signature: sign_request_delivery(
+                        OBJECT,
+                        7,
+                        "posted by mistake",
+                        &recipient,
+                        &delivery,
+                    )
+                    .unwrap(),
+                    delivered_to: recipient,
                 },
                 &key(4),
             )
@@ -297,11 +309,12 @@ mod tests {
 
     fn assert_untouched(state: &DeletionStateMachine) {
         assert_eq!(state.state(), &DeletionState::Available);
-        assert!(state.evidence().is_empty());
+        assert_eq!(state.evidence(), []);
     }
 
     #[test]
     fn default_mode_honors_no_foreign_delete() {
+        assert!(TRUE_DELETE_ACTIONS.contains(&"delete_request_granted"));
         assert_eq!(FederatedDeleteMode::default(), FederatedDeleteMode::Off);
         let (state, out) = apply(&FederatedDeleteMode::Off, &foreign(9, 1));
         assert_eq!(out, Err(FederatedDeleteRefusal::FederationOff));

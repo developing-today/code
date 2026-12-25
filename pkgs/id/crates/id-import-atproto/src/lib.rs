@@ -1,4 +1,4 @@
-//! Read-only AT Protocol ingestion for `id` — slice 1 of #13787.
+//! Read-only AT Protocol ingestion for `id` — slices 1–5 of #13787.
 //!
 //! What this crate does, end to end:
 //!
@@ -42,14 +42,27 @@
 //!    `subscribeRepos` firehose frames and Jetstream JSON events into
 //!    normalized repo ops and apply them into the same store —
 //!    per-account filtered, CID-checked, `rev`/`seq`-monotonic, with
-//!    deletions honoured. Live ops are not commit-signature verified;
-//!    the full CAR ingest remains the verification anchor (see the
-//!    [`live`] module docs for the trust posture).
+//!    deletions honoured. Firehose commits can also be verified
+//!    ([`live_verify`]): given the account's signing key, each commit's
+//!    signature is checked and every op is looked up in the signed MST
+//!    before it is applied. Jetstream events carry no proof and stay on
+//!    the light, CID-checked path, and the full CAR ingest remains the
+//!    anchor for completeness (see the [`live`] and [`live_verify`]
+//!    module docs for the trust posture). The follow's
+//!    progress — last applied `rev` and resume cursor — is persisted
+//!    per DID in the file store, separately from the verified
+//!    snapshot manifest, so a restarted follow resumes its ordering
+//!    boundary instead of re-accepting older deliveries.
 //!
 //! Transport is injected throughout, so the crate does no network I/O
 //! itself; the binary reads its CAR, PLC-log and DID-document inputs
 //! from files the caller fetched, and its live frames from a frames
 //! file the caller's websocket transport captured.
+//!
+//! Foundational primitives shared across the pipeline live in [`cbor`]
+//! (canonical DAG-CBOR encoder and strict decoder), [`cid`] (CIDv1
+//! handling for `dag-cbor` and `raw` codecs), [`did`] (AT Protocol DID
+//! keys and documents), and [`error`] (crate [`Error`] and [`Result`]).
 
 pub mod apply;
 pub mod blobs;
@@ -59,6 +72,7 @@ pub mod cid;
 pub mod did;
 pub mod error;
 pub mod live;
+pub mod live_verify;
 pub mod manifest;
 pub mod mst;
 pub mod pds;
@@ -72,7 +86,8 @@ pub use blobs::{BlobFetchReport, BlobReference, BlobStore};
 pub use cid::Cid;
 pub use did::AtprotoKey;
 pub use error::{Error, Result};
-pub use live::{LiveEvent, LiveFollow, LiveReport};
+pub use live::{LiveEvent, LiveFollow, LiveFollowProgress, LiveReport};
+pub use live_verify::{VerifiedCommit, verify_firehose_commit};
 pub use manifest::ProvenanceManifest;
 pub use repo::VerifiedRepo;
 pub use resolve::ResolvedIdentity;

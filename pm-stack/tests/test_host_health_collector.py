@@ -23,6 +23,28 @@ EARLIER_ISO = "2026-11-20T20:00:00+00:00"
 DONE_ISO = "2026-11-20T21:00:10+00:00"
 
 
+class ShowUnitTimeoutTests(unittest.TestCase):
+    """A hung systemctl must not stall the snapshot (#21325)."""
+
+    def test_a_timed_out_show_is_an_unknown_unit(self):
+        def hang(cmd, **kwargs):
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+        with patch.object(COLLECTOR.subprocess, "run", side_effect=hang) as run:
+            record = COLLECTOR.show_unit(UNIT)
+        self.assertEqual(
+            record, {"state": "unknown", "detail": "systemctl show timed out"}
+        )
+        self.assertEqual(
+            run.call_args.kwargs.get("timeout"), COLLECTOR.SHOW_TIMEOUT_SECONDS
+        )
+        self.assertGreater(COLLECTOR.SHOW_TIMEOUT_SECONDS, 0)
+
+    def test_the_unit_bounds_the_run_too(self):
+        unit = (SCRIPT.parent / "systemd" / "pm-host-health.service").read_text()
+        self.assertRegex(unit, r"(?m)^TimeoutStartSec=\S+")
+
+
 class HostHealthCollectorTests(unittest.TestCase):
     def read(self, props=None, *, returncode=0):
         lines = "\n".join(f"{key}={value}" for key, value in (props or {}).items())

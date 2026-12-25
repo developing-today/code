@@ -1,0 +1,792 @@
+import kit.Commands
+import kit.Panel
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+## `table` holds every row, the first being the header, and `before` the
+## table as it was before the last change, for undo.
+Model : { table : List(List(Str)), before : List(List(Str)), shape : Shape, message : Str, ok : Bool }
+
+Shape : [Markdown, Csv, Tsv]
+
+## A signed number in millionths, with the decimal places it was written with.
+Amount : { negative : Bool, micros : U64, places : U64 }
+
+title = "Markdown Table & CSV Pivot"
+app_id = "markdown-table-pivot"
+help = "Enter row and a line of CSV, TSV or a Markdown table row, once per row; the first row is the header. Then transpose, pivot <group column> <value column> [sum|count|min|max], sort <column> [desc], undo, clear, or as markdown|csv|tsv."
+
+limit : U64
+limit = 2048
+
+max_rows : U64
+max_rows = 200
+
+max_columns : U64
+max_columns = 30
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+panel : Model -> Panel.Data
+panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+
+layout : Model, U64, U64 -> Str
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+
+stdio_view : Model -> Str
+stdio_view = |model| Panel.text(panel(model))
+
+records : Model -> Str
+records = |model| Panel.records(panel(model))
+
+lines : Model -> List(Str)
+lines = |model| emit(model.table, model.shape)
+
+init : U64 -> Model
+init = |_seed| { table: [], before: [], shape: Markdown, message: help, ok: Bool.True }
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw| match Commands.read(raw, limit) {
+    TooLong => Commands.fail(model, "Use at most 2048 bytes per line. Enter help for an example.")
+    Multiline => Commands.fail(model, "Enter one row at a time, each after row and a space.")
+    Help => { ..model, ok: Bool.True, message: help }
+    Reset => init(0)
+    Example => {
+        loaded = List.fold(["region,sales", "North,100", "South,250", "North,50"], init(0), |m, text| add_row(m, text))
+        apply(loaded, line_of(raw), ["pivot", "region", "sales"])
+    }
+    Submit(words) => apply(model, line_of(raw), words)
+}
+
+## Replace the table, keeping the old one for undo.
+change : Model, List(List(Str)), Str -> Model
+change = |model, table, message| { ..model, table, before: model.table, ok: Bool.True, message }
+
+apply : Model, Str, List(Str) -> Model
+apply = |model, line, words| match words {
+    ["row", ..] => add_row(model, after_words(line, 1))
+    ["transpose"] => transposed(model)
+    ["pivot", group_name, value_name] => pivot(model, group_name, value_name, "sum")
+    ["pivot", group_name, value_name, how] => pivot(model, group_name, value_name, how)
+    ["sort", name] => sorted(model, name, Bool.False)
+    ["sort", name, "asc"] => sorted(model, name, Bool.False)
+    ["sort", name, "desc"] => sorted(model, name, Bool.True)
+    ["undo"] => {
+        if model.before == model.table {
+            Commands.fail(model, "There is nothing to undo.")
+        } else {
+            { ..model, table: model.before, before: model.table, ok: Bool.True, message: "Undid the last change. Enter undo again to redo it." }
+        }
+    }
+    ["clear"] => change(model, [], "Cleared the table. Enter undo to bring it back.")
+    ["as", name] => match shape_of(name) {
+        Ok(shape) => { ..model, shape, ok: Bool.True, message: "Showing the table as ${shape_title(shape)}." }
+        Err(_) => Commands.fail(model, "Choose as markdown, as csv or as tsv.")
+    }
+    _ => Commands.fail(model, help)
+}
+
+shape_of : Str -> Try(Shape, [Unknown])
+shape_of = |name| match name {
+    "markdown" => Ok(Markdown)
+    "md" => Ok(Markdown)
+    "csv" => Ok(Csv)
+    "tsv" => Ok(Tsv)
+    _ => Err(Unknown)
+}
+
+shape_title : Shape -> Str
+shape_title = |shape| match shape {
+    Markdown => "Markdown"
+    Csv => "CSV"
+    Tsv => "TSV"
+}
+
+shape_word : Shape -> Str
+shape_word = |shape| match shape {
+    Markdown => "markdown"
+    Csv => "csv"
+    Tsv => "tsv"
+}
+
+## The raw line without its LF or CRLF terminator.
+line_of : Str -> Str
+line_of = |raw| {
+    bytes = Str.to_utf8(raw)
+    no_lf = if (List.last(bytes) ?? 0) == 10 { List.drop_last(bytes, 1) } else { bytes }
+    Str.from_utf8_lossy(if (List.last(no_lf) ?? 0) == 13 { List.drop_last(no_lf, 1) } else { no_lf })
+}
+
+## The text after `count` space-separated words and the one space that
+## follows the last of them; later spaces belong to the text.
+after_words : Str, U64 -> Str
+after_words = |line, count| Str.from_utf8_lossy(skip_words(Str.to_utf8(line), count))
+
+skip_words : List(U8), U64 -> List(U8)
+skip_words = |bytes, count| {
+    if count == 0 {
+        bytes
+    } else {
+        rest = drop_word(drop_spaces(bytes))
+        if count == 1 {
+            match List.first(rest) {
+                Ok(32) => List.drop_first(rest, 1)
+                _ => rest
+            }
+        } else {
+            skip_words(rest, count - 1)
+        }
+    }
+}
+
+drop_spaces : List(U8) -> List(U8)
+drop_spaces = |bytes| match List.first(bytes) {
+    Ok(32) => drop_spaces(List.drop_first(bytes, 1))
+    _ => bytes
+}
+
+drop_word : List(U8) -> List(U8)
+drop_word = |bytes| match List.first(bytes) {
+    Ok(32) => bytes
+    Ok(_) => drop_word(List.drop_first(bytes, 1))
+    Err(_) => bytes
+}
+
+# --- Reading rows ---
+
+add_row : Model, Str -> Model
+add_row = |model, text| {
+    trimmed = Str.trim(text)
+    bytes = Str.to_utf8(trimmed)
+    cells = if List.first(bytes) == Ok(124) {
+        markdown_cells(bytes)
+    } else if List.contains(bytes, 9) {
+        Ok(List.map(Str.split_on(trimmed, "\t"), Str.trim))
+    } else {
+        csv_cells(bytes)
+    }
+    header_size = List.len(List.first(model.table) ?? [])
+    count = List.len(model.table)
+    match cells {
+        Err(Unclosed) => Commands.fail(model, "A quoted cell is never closed. Write a quote inside a quoted cell as two quotes, like \"say \"\"hi\"\"\".")
+        Err(StrayQuote(at)) => Commands.fail(model, "A quote at character ${(at + 1).to_str()} is inside an unquoted cell. Quote the whole cell, like \"5\"\" tall\".")
+        Err(Separator) => { ..model, ok: Bool.True, message: "Skipped the Markdown separator row; it is written for you." }
+        Ok(row) => {
+            if trimmed == "" {
+                Commands.fail(model, "Enter row and the cells, like row North,100.")
+            } else if List.len(row) > max_columns {
+                Commands.fail(model, "A row can have at most 30 cells; this one has ${List.len(row).to_str()}.")
+            } else if count >= max_rows {
+                Commands.fail(model, "The table can have at most 200 rows.")
+            } else if count == 0 {
+                change(model, [row], "Added the header with ${plural(List.len(row), "column")}. Add each data row the same way.")
+            } else if List.len(row) != header_size {
+                Commands.fail(model, "This row has ${plural(List.len(row), "cell")} but the header has ${header_size.to_str()}. Leave a cell empty with two commas in a row, like a,,c.")
+            } else {
+                change(model, List.append(model.table, row), "Added row ${(count + 1).to_str()}.")
+            }
+        }
+    }
+}
+
+plural : U64, Str -> Str
+plural = |n, word| if n == 1 { "1 ${word}" } else { "${n.to_str()} ${word}s" }
+
+## CSV in the RFC 4180 style. Unquoted cells are trimmed; quoted cells
+## keep their spaces and write a quote as two quotes.
+csv_cells : List(U8) -> Try(List(Str), [Unclosed, StrayQuote(U64), Separator])
+csv_cells = |bytes| {
+    start = { cells: [], cell: [], mode: Start, problem: None, at: 0 }
+    after = List.fold(bytes, start, csv_step)
+    match (after.problem, after.mode) {
+        (Stray(at), _) => Err(StrayQuote(at))
+        (None, Quoted) => Err(Unclosed)
+        (None, Plain) => Ok(List.append(after.cells, Str.trim(Str.from_utf8_lossy(after.cell))))
+        (None, _) => Ok(List.append(after.cells, Str.from_utf8_lossy(after.cell)))
+    }
+}
+
+Scan : { cells : List(Str), cell : List(U8), mode : [Start, Plain, Quoted, Closed], problem : [None, Stray(U64)], at : U64 }
+
+csv_step : Scan, U8 -> Scan
+csv_step = |scan, b| {
+    next = { ..scan, at: scan.at + 1 }
+    match (scan.problem, scan.mode) {
+        (Stray(_), _) => next
+        (_, Start) => {
+            if b == 34 {
+                { ..next, mode: Quoted }
+            } else if b == 44 {
+                { ..next, cells: List.append(scan.cells, "") }
+            } else if b == 32 {
+                next
+            } else {
+                { ..next, mode: Plain, cell: [b] }
+            }
+        }
+        (_, Plain) => {
+            if b == 44 {
+                { ..next, mode: Start, cells: List.append(scan.cells, Str.trim(Str.from_utf8_lossy(scan.cell))), cell: [] }
+            } else if b == 34 {
+                { ..next, problem: Stray(scan.at) }
+            } else {
+                { ..next, cell: List.append(scan.cell, b) }
+            }
+        }
+        (_, Quoted) => if b == 34 { { ..next, mode: Closed } } else { { ..next, cell: List.append(scan.cell, b) } }
+        (_, Closed) => {
+            if b == 34 {
+                { ..next, mode: Quoted, cell: List.append(scan.cell, 34) }
+            } else if b == 44 {
+                { ..next, mode: Start, cells: List.append(scan.cells, Str.from_utf8_lossy(scan.cell)), cell: [] }
+            } else if b == 32 {
+                next
+            } else {
+                { ..next, problem: Stray(scan.at) }
+            }
+        }
+    }
+}
+
+## A Markdown table row: cells between pipes, `\|` for a pipe in a cell.
+markdown_cells : List(U8) -> Try(List(Str), [Unclosed, StrayQuote(U64), Separator])
+markdown_cells = |bytes| {
+    inner = List.drop_first(bytes, 1)
+    escaped_end = List.len(inner) >= 2 and List.get(inner, List.len(inner) - 2) == Ok(92)
+    body = if List.last(inner) == Ok(124) and !escaped_end { List.drop_last(inner, 1) } else { inner }
+    cells = split_pipes(body, [], [], Bool.False)
+    if !List.is_empty(cells) and List.all(cells, is_separator) { Err(Separator) } else { Ok(cells) }
+}
+
+split_pipes : List(U8), List(Str), List(U8), Bool -> List(Str)
+split_pipes = |bytes, done, cell, escaping| match List.first(bytes) {
+    Err(_) => List.append(done, Str.trim(Str.from_utf8_lossy(cell)))
+    Ok(b) => {
+        rest = List.drop_first(bytes, 1)
+        if escaping {
+            kept = if b == 124 { [124] } else { [92, b] }
+            split_pipes(rest, done, List.concat(cell, kept), Bool.False)
+        } else if b == 92 {
+            split_pipes(rest, done, cell, Bool.True)
+        } else if b == 124 {
+            split_pipes(rest, List.append(done, Str.trim(Str.from_utf8_lossy(cell))), [], Bool.False)
+        } else {
+            split_pipes(rest, done, List.append(cell, b), Bool.False)
+        }
+    }
+}
+
+is_separator : Str -> Bool
+is_separator = |cell| {
+    bytes = Str.to_utf8(cell)
+    core = List.drop_last(List.drop_first(bytes, if List.first(bytes) == Ok(58) { 1 } else { 0 }), if List.last(bytes) == Ok(58) and List.len(bytes) > 1 { 1 } else { 0 })
+    !List.is_empty(core) and List.all(core, |b| b == 45)
+}
+
+# --- Columns and numbers ---
+
+## A column by its header, ignoring ASCII case, or by its number from 1.
+column_of : List(List(Str)), Str -> Try(U64, Str)
+column_of = |table, name| {
+    header = List.first(table) ?? []
+    wanted = lowered(name)
+    by_name = position(header, wanted, 0)
+    by_number = match digits_value(Str.to_utf8(name)) {
+        Ok(n) if n >= 1 and n <= List.len(header) => Ok(n - 1)
+        _ => Err(None)
+    }
+    match (by_name, by_number) {
+        (Ok(i), _) => Ok(i)
+        (_, Ok(i)) => Ok(i)
+        _ => Err("No column is named ${name}. The columns are ${Str.join_with(header, ", ")}; a number from 1 to ${List.len(header).to_str()} works too.")
+    }
+}
+
+position : List(Str), Str, U64 -> Try(U64, [None])
+position = |cells, wanted, index| match List.get(cells, index) {
+    Ok(cell) => if lowered(cell) == wanted { Ok(index) } else { position(cells, wanted, index + 1) }
+    Err(_) => Err(None)
+}
+
+lowered : Str -> Str
+lowered = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+digits_value : List(U8) -> Try(U64, [Invalid])
+digits_value = |bytes| {
+    if !List.is_empty(bytes) and List.len(bytes) <= 18 and List.all(bytes, |b| b >= 48 and b <= 57) {
+        Ok(List.fold(bytes, 0, |acc, b| acc * 10 + (b - 48).to_u64()))
+    } else {
+        Err(Invalid)
+    }
+}
+
+## A decimal like 12, -3.5 or +0.25: at most 10 digits before the point
+## and 6 after.
+amount : Str -> Try(Amount, [Invalid])
+amount = |text| {
+    bytes = Str.to_utf8(text)
+    sign = List.first(bytes) ?? 0
+    negative = sign == 45
+    body = if sign == 45 or sign == 43 { List.drop_first(bytes, 1) } else { bytes }
+    parts = Str.split_on(Str.from_utf8_lossy(body), ".")
+    pieces = match parts {
+        [whole] => Ok((whole, ""))
+        [whole, fraction] if fraction != "" => Ok((whole, fraction))
+        _ => Err(Invalid)
+    }
+    match pieces {
+        Ok((whole, fraction)) => {
+            places = Str.count_utf8_bytes(fraction)
+            if Str.count_utf8_bytes(whole) > 10 or places > 6 {
+                Err(Invalid)
+            } else {
+                match (digits_value(Str.to_utf8(whole)), digits_value(Str.to_utf8(Str.concat(fraction, Str.join_with(List.repeat("0", 6 - places), ""))))) {
+                    (Ok(w), Ok(f)) => {
+                        micros = w * 1000000 + f
+                        Ok({ negative: negative and micros != 0, micros, places })
+                    }
+                    _ => Err(Invalid)
+                }
+            }
+        }
+        Err(_) => Err(Invalid)
+    }
+}
+
+is_amount : Str -> Bool
+is_amount = |text| match amount(text) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
+powers : List(U64)
+powers = [1, 10, 100, 1000, 10000, 100000, 1000000]
+
+## Written with `places` decimals, which every summed value fits.
+shown : Amount -> Str
+shown = |value| {
+    whole = value.micros / 1000000
+    scale = List.get(powers, 6 - value.places) ?? 1
+    fraction = (value.micros % 1000000) / scale
+    digits = fraction.to_str()
+    used = Str.count_utf8_bytes(digits)
+    pad = if used >= value.places { 0 } else { value.places - used }
+    filled = Str.concat(Str.join_with(List.repeat("0", pad), ""), digits)
+    sign = if value.negative { "-" } else { "" }
+    if value.places == 0 { "${sign}${whole.to_str()}" } else { "${sign}${whole.to_str()}.${filled}" }
+}
+
+total : List(Amount) -> Amount
+total = |values| {
+    sums = List.fold(values, { up: 0, down: 0, places: 0 }, |acc, v| {
+        places = if v.places > acc.places { v.places } else { acc.places }
+        if v.negative { { ..acc, down: acc.down + v.micros, places } } else { { ..acc, up: acc.up + v.micros, places } }
+    })
+    if sums.up >= sums.down {
+        { negative: Bool.False, micros: sums.up - sums.down, places: sums.places }
+    } else {
+        { negative: Bool.True, micros: sums.down - sums.up, places: sums.places }
+    }
+}
+
+## Before when `a` is smaller.
+order_amounts : Amount, Amount -> [Before, Same, After]
+order_amounts = |a, b| {
+    if a.negative and !b.negative {
+        Before
+    } else if !a.negative and b.negative {
+        After
+    } else if a.micros == b.micros {
+        Same
+    } else if (a.micros < b.micros) != a.negative {
+        Before
+    } else {
+        After
+    }
+}
+
+order_text : List(U8), List(U8), U64 -> [Before, Same, After]
+order_text = |first, second, index| match (List.get(first, index), List.get(second, index)) {
+    (Err(_), Err(_)) => Same
+    (Err(_), Ok(_)) => Before
+    (Ok(_), Err(_)) => After
+    (Ok(a), Ok(b)) => if a < b { Before } else if a > b { After } else { order_text(first, second, index + 1) }
+}
+
+cell_at : List(Str), U64 -> Str
+cell_at = |row, index| List.get(row, index) ?? ""
+
+## A column is numeric when it has a value and every non-empty cell is a number.
+numeric : List(List(Str)), U64 -> Bool
+numeric = |body, index| {
+    filled = List.keep_if(List.map(body, |row| cell_at(row, index)), |cell| cell != "")
+    !List.is_empty(filled) and List.all(filled, is_amount)
+}
+
+# --- Changes ---
+
+transposed : Model -> Model
+transposed = |model| {
+    width = List.len(List.first(model.table) ?? [])
+    if List.is_empty(model.table) {
+        Commands.fail(model, "Add rows before transposing. ${help}")
+    } else {
+        flipped = List.map_with_index(List.repeat(0, width), |_, c| List.map(model.table, |row| cell_at(row, c)))
+        change(model, flipped, "Transposed ${plural(List.len(model.table), "row")} by ${plural(width, "column")} into ${plural(width, "row")} by ${plural(List.len(model.table), "column")}.")
+    }
+}
+
+pivot : Model, Str, Str, Str -> Model
+pivot = |model, group_name, value_name, how| {
+    body = List.drop_first(model.table, 1)
+    header = List.first(model.table) ?? []
+    if List.is_empty(body) {
+        Commands.fail(model, "Add a header and at least one data row before pivoting.")
+    } else if how != "sum" and how != "count" and how != "min" and how != "max" {
+        Commands.fail(model, "Pivot with sum, count, min or max, like pivot region sales sum.")
+    } else {
+        match (column_of(model.table, group_name), column_of(model.table, value_name)) {
+            (Err(e), _) => Commands.fail(model, e)
+            (_, Err(e)) => Commands.fail(model, e)
+            (Ok(g), Ok(v)) => {
+                checked = check_values(body, v, how, cell_at(header, v), 0)
+                match checked {
+                    Err(e) => Commands.fail(model, e)
+                    Ok(_) => {
+                        keys = List.fold(body, [], |acc, row| if List.contains(acc, cell_at(row, g)) { acc } else { List.append(acc, cell_at(row, g)) })
+                        result = List.map(keys, |key| {
+                            members = List.keep_if(body, |row| cell_at(row, g) == key)
+                            [key, combined(List.map(members, |row| cell_at(row, v)), how)]
+                        })
+                        label = if how == "count" { "count" } else { "${cell_at(header, v)} (${how})" }
+                        doing = match how {
+                            "count" => "counting rows"
+                            "min" => "taking the smallest ${cell_at(header, v)}"
+                            "max" => "taking the largest ${cell_at(header, v)}"
+                            _ => "summing ${cell_at(header, v)}"
+                        }
+                        change(model, List.prepend(result, [cell_at(header, g), label]), "Pivoted ${plural(List.len(body), "row")} into ${plural(List.len(keys), "group")} by ${cell_at(header, g)}, ${doing}.")
+                    }
+                }
+            }
+        }
+    }
+}
+
+## Every value a sum, min or max reads must be a number or empty.
+check_values : List(List(Str)), U64, Str, Str, U64 -> Try({}, Str)
+check_values = |body, column, how, name, index| match List.get(body, index) {
+    Err(_) => Ok({})
+    Ok(row) => {
+        cell = cell_at(row, column)
+        if how == "count" or cell == "" or is_amount(cell) {
+            check_values(body, column, how, name, index + 1)
+        } else {
+            Err("Data row ${(index + 1).to_str()} has ${name} '${cell}', which is not a number. Numbers look like 12, -3.5 or 0.25, with at most 10 digits before the point and 6 after; use count to count rows instead.")
+        }
+    }
+}
+
+## The value of one group: a row count, or the sum, smallest or largest
+## of its non-empty numbers.
+combined : List(Str), Str -> Str
+combined = |cells, how| {
+    values = List.keep_oks(List.keep_if(cells, |cell| cell != ""), amount)
+    if how == "count" {
+        List.len(cells).to_str()
+    } else if how == "sum" {
+        shown(total(values))
+    } else {
+        picked = List.fold(values, Err(None), |best, value| match best {
+            Err(_) => Ok(value)
+            Ok(current) => {
+                order = order_amounts(value, current)
+                better = if how == "min" { order_name(order) == "before" } else { order_name(order) == "after" }
+                if better { Ok(value) } else { Ok(current) }
+            }
+        })
+        match picked {
+            Ok(value) => shown(value)
+            Err(_) => ""
+        }
+    }
+}
+
+sorted : Model, Str, Bool -> Model
+sorted = |model, name, descending| {
+    body = List.drop_first(model.table, 1)
+    if List.is_empty(body) {
+        Commands.fail(model, "Add a header and at least one data row before sorting.")
+    } else {
+        match column_of(model.table, name) {
+            Err(e) => Commands.fail(model, e)
+            Ok(c) => {
+                by_number = numeric(body, c)
+                indexed = List.map_with_index(body, |row, i| { row, i })
+                ordered = List.sort_with(indexed, |a, b| compare_rows(a, b, c, by_number, descending))
+                header = List.first(model.table) ?? []
+                kind = if by_number { "as numbers" } else { "as text, ignoring case" }
+                direction = if descending { "largest first" } else { "smallest first" }
+                change(model, List.prepend(List.map(ordered, |entry| entry.row), header), "Sorted ${plural(List.len(body), "row")} by ${cell_at(header, c)} ${kind}, ${direction}; empty cells go last.")
+            }
+        }
+    }
+}
+
+## Empty cells last, then by value, then in their original order.
+compare_rows : { row : List(Str), i : U64 }, { row : List(Str), i : U64 }, U64, Bool, Bool -> [Before, Same, After]
+compare_rows = |a, b, column, by_number, descending| {
+    x = cell_at(a.row, column)
+    y = cell_at(b.row, column)
+    first = if x == "" and y == "" {
+        Same
+    } else if x == "" {
+        After
+    } else if y == "" {
+        Before
+    } else {
+        raw = if by_number {
+            match (amount(x), amount(y)) {
+                (Ok(p), Ok(q)) => order_amounts(p, q)
+                _ => Same
+            }
+        } else {
+            match order_text(Str.to_utf8(lowered(x)), Str.to_utf8(lowered(y)), 0) {
+                Same => order_text(Str.to_utf8(x), Str.to_utf8(y), 0)
+                other => other
+            }
+        }
+        if descending { flip(raw) } else { raw }
+    }
+    match first {
+        Same => if a.i < b.i { Before } else if a.i > b.i { After } else { Same }
+        other => other
+    }
+}
+
+order_name : [Before, Same, After] -> Str
+order_name = |order| match order {
+    Before => "before"
+    Same => "same"
+    After => "after"
+}
+
+flip : [Before, Same, After] -> [Before, Same, After]
+flip = |order| match order {
+    Before => After
+    After => Before
+    Same => Same
+}
+
+# --- Writing tables ---
+
+emit : List(List(Str)), Shape -> List(Str)
+emit = |table, shape| {
+    if List.is_empty(table) {
+        []
+    } else {
+        match shape {
+            Markdown => markdown(table)
+            Csv => List.map(table, csv_row)
+            Tsv => List.map(table, |row| Str.join_with(List.map(row, |cell| Str.from_utf8_lossy(List.map(Str.to_utf8(cell), |b| if b == 9 { 32 } else { b }))), "\t"))
+        }
+    }
+}
+
+csv_row : List(Str) -> Str
+csv_row = |row| Str.join_with(List.map(row, csv_cell), ",")
+
+## Quote a cell that holds a comma, a quote or spaces at either end.
+csv_cell : Str -> Str
+csv_cell = |cell| {
+    bytes = Str.to_utf8(cell)
+    edge = List.first(bytes) == Ok(32) or List.last(bytes) == Ok(32)
+    if edge or List.contains(bytes, 44) or List.contains(bytes, 34) {
+        doubled = List.fold(bytes, [], |acc, b| if b == 34 { List.concat(acc, [34, 34]) } else { List.append(acc, b) })
+        "\"${Str.from_utf8_lossy(doubled)}\""
+    } else {
+        cell
+    }
+}
+
+## Characters, not bytes, so accented text still lines up.
+width_of : Str -> U64
+width_of = |text| List.count_if(Str.to_utf8(text), |b| b < 128 or b >= 192)
+
+escape_pipes : Str -> Str
+escape_pipes = |cell| Str.join_with(Str.split_on(cell, "|"), "\\|")
+
+padded : Str, U64, Bool -> Str
+padded = |cell, size, right| {
+    gap = Str.join_with(List.repeat(" ", size - width_of(cell)), "")
+    if right { Str.concat(gap, cell) } else { Str.concat(cell, gap) }
+}
+
+## A Markdown table with padded columns; number columns align right.
+markdown : List(List(Str)) -> List(Str)
+markdown = |table| {
+    cells = List.map(table, |row| List.map(row, escape_pipes))
+    body = List.drop_first(table, 1)
+    count = List.len(List.first(table) ?? [])
+    widths = List.map_with_index(List.repeat(0, count), |_, c| List.fold(cells, 3, |widest, row| {
+        w = width_of(cell_at(row, c))
+        if w > widest { w } else { widest }
+    }))
+    rights = List.map_with_index(List.repeat(0, count), |_, c| numeric(body, c))
+    line = |row| {
+        parts = List.map_with_index(row, |cell, c| padded(cell, List.get(widths, c) ?? 3, List.get(rights, c) ?? Bool.False))
+        "| ${Str.join_with(parts, " | ")} |"
+    }
+    rule = List.map_with_index(widths, |w, c| {
+        dashes = Str.join_with(List.repeat("-", if List.get(rights, c) ?? Bool.False { w - 1 } else { w }), "")
+        if List.get(rights, c) ?? Bool.False { "${dashes}:" } else { dashes }
+    })
+    rows = List.map(cells, line)
+    List.concat([List.first(rows) ?? "", "| ${Str.join_with(rule, " | ")} |"], List.drop_first(rows, 1))
+}
+
+# --- Snapshots ---
+
+snapshot : Model -> Str
+snapshot = |model| {
+    ok_line = if model.ok { "ok 1" } else { "ok 0" }
+    head = ["markdown-table-pivot 1", "shape ${shape_word(model.shape)}", ok_line, "message ${model.message}", "rows ${List.len(model.table).to_str()}"]
+    tail = List.prepend(List.map(model.before, csv_row), "before ${List.len(model.before).to_str()}")
+    Str.join_with(List.concat(List.concat(head, List.map(model.table, csv_row)), tail), "\n")
+}
+
+restore : Str -> Model
+restore = |text| {
+    parts = Str.split_on(text, "\n")
+    shape_line = rest_of(cell_at(parts, 1), "shape ")
+    message = rest_of(cell_at(parts, 3), "message ")
+    row_count = digits_value(Str.to_utf8(rest_of(cell_at(parts, 4), "rows ")))
+    rebuilt = match (shape_of(shape_line), row_count) {
+        (Ok(shape), Ok(n)) if cell_at(parts, 0) == "markdown-table-pivot 1" and n <= max_rows => {
+            table = rows_from(List.sublist(parts, { start: 5, len: n }))
+            before_count = digits_value(Str.to_utf8(rest_of(cell_at(parts, 5 + n), "before ")))
+            match (table, before_count) {
+                (Ok(rows), Ok(m)) if m <= max_rows => match rows_from(List.drop_first(parts, 6 + n)) {
+                    Ok(earlier) if List.len(earlier) == m and List.len(rows) == n => Ok({ table: rows, before: earlier, shape, message, ok: cell_at(parts, 2) == "ok 1" })
+                    _ => Err(Invalid)
+                }
+                _ => Err(Invalid)
+            }
+        }
+        _ => Err(Invalid)
+    }
+    match rebuilt {
+        Ok(state) if snapshot(state) == text => state
+        _ => init(0)
+    }
+}
+
+rest_of : Str, Str -> Str
+rest_of = |line, prefix| if Str.starts_with(line, prefix) { Str.from_utf8_lossy(List.drop_first(Str.to_utf8(line), Str.count_utf8_bytes(prefix))) } else { "" }
+
+rows_from : List(Str) -> Try(List(List(Str)), [Invalid])
+rows_from = |texts| List.fold(texts, Ok([]), |acc, text| match (acc, csv_cells(Str.to_utf8(text))) {
+    (Ok(rows), Ok(row)) => Ok(List.append(rows, row))
+    _ => Err(Invalid)
+})
+
+# --- Tests ---
+
+enter : Model, List(Str) -> Model
+enter = |model, commands| List.fold(commands, model, |m, command| update(m, 1, command))
+
+fixture = update(init(0), 1, "example")
+
+# The issue's worked example: pivoting the region/sales CSV sums sales per region.
+expect fixture.table == [["region", "sales (sum)"], ["North", "150"], ["South", "250"]]
+expect lines(fixture) == [
+    "| region | sales (sum) |",
+    "| ------ | ----------: |",
+    "| North  |         150 |",
+    "| South  |         250 |",
+]
+expect fixture.message == "Pivoted 3 rows into 2 groups by region, summing sales."
+expect lines(update(fixture, 1, "as csv")) == ["region,sales (sum)", "North,150", "South,250"]
+expect lines(update(fixture, 1, "as tsv")) == ["region\tsales (sum)", "North\t150", "South\t250"]
+
+# Transposing a 2-by-3 table gives 3 by 2.
+small = enter(init(0), ["row a,b,c", "row 1,2,3"])
+expect update(small, 1, "transpose").table == [["a", "1"], ["b", "2"], ["c", "3"]]
+expect update(small, 1, "transpose").message == "Transposed 2 rows by 3 columns into 3 rows by 2 columns."
+expect update(update(small, 1, "transpose"), 1, "transpose").table == small.table
+
+# Markdown, TSV and quoted CSV rows all read.
+mixed = enter(init(0), ["row | Name | Note |", "row |---|:---:|", "row | Ann | a \\| b |", "row Bo\t two words ", "row \"Cy, Jr.\",\"say \"\"hi\"\"\""])
+expect mixed.table == [["Name", "Note"], ["Ann", "a | b"], ["Bo", "two words"], ["Cy, Jr.", "say \"hi\""]]
+expect lines(update(mixed, 1, "as csv")) == ["Name,Note", "Ann,a | b", "Bo,two words", "\"Cy, Jr.\",\"say \"\"hi\"\"\""]
+expect List.get(lines(mixed), 2) == Ok("| Ann     | a \\| b    |")
+expect enter(init(0), ["row | Name | Note |", "row |---|---|"]).message == "Skipped the Markdown separator row; it is written for you."
+
+# Pivots: count, min, max, decimals, negatives and empty cells.
+sales = enter(init(0), ["row team,score,note", "row red,1.5,x", "row blue,-2,", "row red,,y", "row blue,0.25,z", "row red,3,"])
+expect update(sales, 1, "pivot team score").table == [["team", "score (sum)"], ["red", "4.5"], ["blue", "-1.75"]]
+expect update(sales, 1, "pivot TEAM 2 count").table == [["team", "count"], ["red", "3"], ["blue", "2"]]
+expect update(sales, 1, "pivot team score min").table == [["team", "score (min)"], ["red", "1.5"], ["blue", "-2"]]
+expect update(sales, 1, "pivot team score max").table == [["team", "score (max)"], ["red", "3"], ["blue", "0.25"]]
+expect update(sales, 1, "pivot team note").message == "Data row 1 has note 'x', which is not a number. Numbers look like 12, -3.5 or 0.25, with at most 10 digits before the point and 6 after; use count to count rows instead."
+expect update(sales, 1, "pivot team note count").table == [["team", "count"], ["red", "3"], ["blue", "2"]]
+
+# Sorting: numbers as numbers, text ignoring case, empty cells last, ties stable.
+expect List.map(List.drop_first(update(sales, 1, "sort score").table, 1), |row| cell_at(row, 1)) == ["-2", "0.25", "1.5", "3", ""]
+expect List.map(List.drop_first(update(sales, 1, "sort score desc").table, 1), |row| cell_at(row, 1)) == ["3", "1.5", "0.25", "-2", ""]
+expect List.map(List.drop_first(update(sales, 1, "sort team").table, 1), |row| cell_at(row, 1)) == ["-2", "0.25", "1.5", "", "3"]
+expect List.map(List.drop_first(update(enter(init(0), ["row w", "row b", "row A", "row a", "row B"]), 1, "sort w").table, 1), |row| cell_at(row, 0)) == ["A", "a", "B", "b"]
+
+# Undo swaps back and forth; clear can be undone.
+expect update(update(fixture, 1, "undo"), 1, "undo").table == fixture.table
+expect update(fixture, 1, "undo").table == [["region", "sales"], ["North", "100"], ["South", "250"], ["North", "50"]]
+expect update(update(fixture, 1, "clear"), 1, "undo").table == fixture.table
+
+# Mistakes keep the table and say what is wrong.
+expect update(small, 1, "row 1,2").message == "This row has 2 cells but the header has 3. Leave a cell empty with two commas in a row, like a,,c."
+expect update(small, 1, "row \"open").message == "A quoted cell is never closed. Write a quote inside a quoted cell as two quotes, like \"say \"\"hi\"\"\"."
+expect update(small, 1, "row a\"b,c,d").message == "A quote at character 2 is inside an unquoted cell. Quote the whole cell, like \"5\"\" tall\"."
+expect update(small, 1, "sort size").message == "No column is named size. The columns are a, b, c; a number from 1 to 3 works too."
+expect update(small, 1, "pivot a b median").message == "Pivot with sum, count, min or max, like pivot region sales sum."
+expect update(init(0), 1, "transpose").ok == Bool.False
+expect update(init(0), 1, "undo").message == "There is nothing to undo."
+expect List.all(["row 1,2", "row \"x", "sort zz", "pivot a zz", "as html", "nonsense", "row"], |command| {
+    after = update(small, 1, command)
+    !after.ok and after.table == small.table
+})
+
+# Snapshots restore the same state, including undo.
+expect restore(snapshot(fixture)) == fixture
+expect restore(snapshot(mixed)) == mixed
+expect restore(snapshot(update(sales, 1, "pivot team score min"))) == update(sales, 1, "pivot team score min")
+expect restore(snapshot(init(0))) == init(0)
+expect restore("markdown-table-pivot 1\nshape csv\nok 1\nmessage hi\nrows 9") == init(0)

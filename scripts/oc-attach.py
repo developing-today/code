@@ -246,11 +246,21 @@ def ensure_forward(disc: dict) -> None:
     )
     import time
 
+    # With `-f` the parent exits 0 once the master is authenticated and the
+    # forward is set up, leaving the master in the background (code#20505).
+    # That exit is the success signal, not a dead tunnel: from then on the
+    # control socket is what says whether the master is still alive.
+    backgrounded = False
     for _ in range(45):
         if forward_healthy(disc):
             return
-        if proc.poll() is not None:
-            raise die(f"ssh forward exited early with {proc.returncode}")
+        if not backgrounded:
+            code = proc.poll()
+            if code is not None and code != 0:
+                raise die(f"ssh forward failed to start (exit {code})")
+            backgrounded = code == 0
+        elif not forward_alive():
+            raise die("ssh forward master exited before /api/info answered")
         time.sleep(1)
     raise die("forward opened but the service did not answer /api/info in 45s")
 

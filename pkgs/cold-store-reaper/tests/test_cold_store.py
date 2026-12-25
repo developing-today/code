@@ -3445,6 +3445,7 @@ class TestTursoExportScript(unittest.TestCase):
                 "TURSO_API_BASE": self.base,
                 "TURSO_DUMP_BASE": self.base,
                 "COLD_STORE_BIN": str(self.stub),
+                "EXPORT_TURSO_WORK_DIR": str(self.tmp / "turso-work"),
                 # keep failing-dump scenarios fast: 1 s between curl
                 # retries, no pause before the second pass
                 "TURSO_DUMP_RETRY_DELAY_SECONDS": "1",
@@ -3604,6 +3605,16 @@ class TestTursoExportScript(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("turso export: all 2 database(s) filed", proc.stdout)
         self.check_fts_export("fake-two")
+        gz_files = sorted(self.captured.glob("*.db.gz"))
+        self.assertGreaterEqual(len(gz_files), 1)
+        for gz_path in gz_files:
+            self.assertEqual(
+                gz_path.read_bytes()[4:8],
+                b"\x00\x00\x00\x00",
+                f"{gz_path.name}: gzip header mtime must be zeroed (gzip -n)",
+            )
+        self.assertIn("rebuilt db bytes=", proc.stdout)
+        self.assertIn("sha256=", proc.stdout)
 
     def test_rebuild_streams_through_sqlite3_cli(self):
         # SQLITE3_BIN is the rebuild seam: a recording shim that

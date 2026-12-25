@@ -458,8 +458,7 @@ pub(crate) fn verify_freshness_token_json(
 
 /// PNG 8-byte signature followed by the mandatory 13-byte `IHDR` chunk header (`00 00 00 0D "IHDR"`).
 const PNG_SIG_WITH_IHDR_HEADER: [u8; 16] = [
-    0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D',
-    b'R',
+    0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R',
 ];
 
 /// Detect raster image MIME type from magic-byte signatures (`#5342`).
@@ -595,4 +594,55 @@ pub(crate) fn parse_form_urlencoded(raw: &[u8]) -> BTreeMap<String, String> {
         }
     }
     map
+}
+
+/// Serde adapter encoding binary `Vec<u8>` fields as compact standard Base64 strings.
+pub(crate) mod serde_bytes_b64 {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as BASE64_STD;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(crate) fn serialize<S>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&BASE64_STD.encode(bytes))
+    }
+
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let encoded = String::deserialize(deserializer)?;
+        BASE64_STD
+            .decode(encoded.as_bytes())
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+/// Serde adapter encoding `HashMap<(String, String), Option<String>>` as a sorted
+/// JSON array of pairs so `serde_json` never errors on non-string object keys.
+pub(crate) mod serde_pair_key_map {
+    use std::collections::HashMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    type PairMap = HashMap<(String, String), Option<String>>;
+
+    pub(crate) fn serialize<S>(map: &PairMap, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut entries: Vec<(&(String, String), &Option<String>)> = map.iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(b.0));
+        entries.serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<PairMap, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let entries = Vec::<((String, String), Option<String>)>::deserialize(deserializer)?;
+        Ok(entries.into_iter().collect())
+    }
 }

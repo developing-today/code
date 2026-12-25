@@ -16,3 +16,6 @@
 setting	daemon.tsnet.hostname	no integration-test exercise yet; burn-down #8468 (settings daemon family); needs an EffectProbes entry + e2e test
 setting	daemon.tsnetUpTimeout	no integration-test exercise yet; burn-down #8468 (settings daemon family); needs an EffectProbes entry + e2e test
 setting	http.streamBufferInit	allocation-capacity hint only; output and line ceiling are unchanged, so allocation size has no stable e2e behavior oracle
+setting	plugin.daemonTools	read by the OpenCode plugin, which the Go e2e harness does not host; behavior is covered by the plugin Bun suite (#2841)
+setting	plugin.pinnedEndpoint	read by the V2 OpenCode plugin, which the Go e2e harness does not host; endpoint selection is covered by its Bun suite (#20209)
+setting	plugin.toolTiming	read by the OpenCode plugin, which the Go e2e harness does not host; behavior is covered by the plugin Bun suite (#2841)

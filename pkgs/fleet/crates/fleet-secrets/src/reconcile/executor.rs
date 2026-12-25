@@ -53,9 +53,9 @@ use crate::reconcile::apply::{
     RetireInput, UpdateInput,
 };
 use crate::reconcile::contract::{
-    CheckpointPort, EncryptedArtifactRef, EventKind, EventRecord, JournalPort, LogicalId,
-    MappingVersion, NativeBinding, OutboxPort, Plan, PolicyVersion, PortError, ReadbackProof,
-    ScopeEpoch, ScopeId, ScopeWatermark, VerifiedItemBase,
+    CheckpointPort, EncryptedArtifactRef, EventKind, EventMeta, EventRecord, JournalPort,
+    LogicalId, MappingVersion, NativeBinding, OutboxPort, Plan, PolicyVersion, PortError,
+    ReadbackProof, ScopeEpoch, ScopeId, ScopeWatermark, VerifiedItemBase, synthetic_plan_digest,
 };
 
 /// The plan step that owns this module.
@@ -361,12 +361,16 @@ where
     }
 
     fn event(&self, id: String, kind: EventKind, item: Option<&LogicalId>) -> EventRecord {
+        let mut meta = EventMeta::default();
+        if !kind.is_observational() {
+            meta.plan_digest = Some(synthetic_plan_digest(&self.run_id));
+        }
         EventRecord {
             event_id: id,
             run_id: self.run_id.clone(),
             kind,
             item: item.cloned(),
-            artifact_ref: None,
+            meta,
         }
     }
 

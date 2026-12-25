@@ -283,3 +283,42 @@ test("the service refuses a non-public database or a mismatched adapter", () => 
       e instanceof FailClosed && (e as FailClosed & { code: string }).code === "publication_partition_mismatch",
   );
 });
+
+test("non-finite TTLs and unsafe integer CDN epochs fail closed", async () => {
+  const publicDb = makeStore("pub-ttl", US_PUBLIC, true);
+  assert.throws(
+    () =>
+      new PublicationService(fakeSql(), {
+        publicDb,
+        adapter: new FakeAdapter(US_PUBLIC),
+        capabilityKey: KEY,
+        capabilityTtlSeconds: Number.POSITIVE_INFINITY,
+      }),
+    (e: unknown) => e instanceof FailClosed && (e as FailClosed & { code: string }).code === "invalid_publication_ttl",
+  );
+  assert.throws(
+    () =>
+      new PublicationService(fakeSql(), {
+        publicDb,
+        adapter: new FakeAdapter(US_PUBLIC),
+        capabilityKey: KEY,
+        cdnPathTtlSeconds: Number.NaN,
+      }),
+    (e: unknown) => e instanceof FailClosed && (e as FailClosed & { code: string }).code === "invalid_publication_ttl",
+  );
+
+  const { tenantDb, svc } = setup();
+  const pub = await svc.publish({ contentId: C1, publisher: PUBLISHER, authorizedDbs: [tenantDb], now: T0 });
+  const first = await svc.cdnPath(C1, { now: at(1) });
+  const second = await svc.cdnPath(C1, { now: at(2) });
+  assert.deepEqual(await svc.verifyCdnPath(first.url, { now: at(3) }), {
+    contentId: C1,
+    publicationId: pub.publicationId,
+  });
+  assert.deepEqual(await svc.verifyCdnPath(second.url, { now: at(3) }), {
+    contentId: C1,
+    publicationId: pub.publicationId,
+  });
+  const overflowUrl = first.url.replace("epoch=0", "epoch=99999999999999999999");
+  await rejects(svc.verifyCdnPath(overflowUrl, { now: at(3) }), "cdn_path_malformed");
+});

@@ -33,8 +33,8 @@ use serde::{Deserialize, Serialize};
 
 use super::navigation::{
     Bound, Bounds, Direction, Edge, EdgeKind, GraphError, NavCursor, NavError, NavGraph, Node,
-    NodeId, NodeKind, Page, PathResult, Request, Step, Truncation, backlinks, history_for_object,
-    neighbors, path, threads_for_object,
+    NodeId, NodeKind, Page, PartAnchorRef, PathResult, Request, Step, Truncation, backlinks,
+    history_for_object, neighbors, path, threads_for_object,
 };
 
 /// The page size a request gets when it names none.
@@ -65,6 +65,7 @@ pub fn direction(name: &str) -> Option<Direction> {
 
 /// One node of a [`WireGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireNode {
     /// The node's id.
     pub id: String,
@@ -76,6 +77,7 @@ pub struct WireNode {
 
 /// One edge of a [`WireGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireEdge {
     /// The edge kind's record name.
     pub kind: String,
@@ -85,10 +87,21 @@ pub struct WireEdge {
     pub to: String,
     /// Creation time, the first half of the ordering key.
     pub created_at: u64,
+    /// Verbatim pinned revision and selector for a chat part anchor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_anchor: Option<PartAnchorRef>,
+    /// Whether this edge is one candidate in a disputed anchor fold.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disputed: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// A typed graph snapshot as JSON, with the viewer's hidden set.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireGraph {
     /// The nodes.
     #[serde(default)]
@@ -96,9 +109,22 @@ pub struct WireGraph {
     /// The edges.
     #[serde(default)]
     pub edges: Vec<WireEdge>,
+    /// Disputed talk-page candidates that remain outside the edge set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disputed_threads: Vec<WireDisputedThread>,
     /// Ids of nodes this snapshot's viewer may not see.
     #[serde(default)]
     pub hidden: BTreeSet<String>,
+}
+
+/// A disputed thread candidate for an object, without a canonical `talk-for` edge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireDisputedThread {
+    /// Candidate chat-thread node ID.
+    pub thread: String,
+    /// Object node ID the thread is disputed as being the talk page for.
+    pub object: String,
 }
 
 /// Why a [`WireGraph`] could not be built.
@@ -141,6 +167,7 @@ impl WireGraph {
                     id: NodeId::new(node.id.clone()),
                     kind,
                     created_at: node.created_at,
+                    disputed: false,
                 })
                 .map_err(WireGraphError::Graph)?;
         }
@@ -153,7 +180,17 @@ impl WireGraph {
                     from: NodeId::new(edge.from.clone()),
                     to: NodeId::new(edge.to.clone()),
                     created_at: edge.created_at,
+                    part_anchor: edge.part_anchor.clone(),
+                    disputed: edge.disputed,
                 })
+                .map_err(WireGraphError::Graph)?;
+        }
+        for candidate in &self.disputed_threads {
+            graph
+                .insert_disputed_thread_candidate(
+                    &NodeId::new(candidate.thread.clone()),
+                    &NodeId::new(candidate.object.clone()),
+                )
                 .map_err(WireGraphError::Graph)?;
         }
         Ok(graph)
@@ -184,6 +221,7 @@ pub enum WireOp {
 
 /// One operation call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireRequest {
     /// The operation.
     pub op: WireOp,
@@ -228,6 +266,7 @@ impl WireRequest {
 
 /// A node as an answer carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireNodeOut {
     /// The node's id.
     pub id: String,
@@ -235,6 +274,9 @@ pub struct WireNodeOut {
     pub kind: String,
     /// Creation time.
     pub created_at: u64,
+    /// Relation-specific candidate marker used by `threads-for-object`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disputed: bool,
 }
 
 impl From<&Node> for WireNodeOut {
@@ -243,12 +285,14 @@ impl From<&Node> for WireNodeOut {
             id: node.id.as_str().to_owned(),
             kind: node.kind.name().to_owned(),
             created_at: node.created_at,
+            disputed: node.disputed,
         }
     }
 }
 
 /// One step as an answer carries it: the edge and its far node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireStep {
     /// The edge kind's record name.
     pub edge: String,
@@ -258,6 +302,12 @@ pub struct WireStep {
     pub to: String,
     /// The edge's creation time.
     pub created_at: u64,
+    /// Verbatim pinned revision and selector for a chat part anchor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_anchor: Option<PartAnchorRef>,
+    /// Whether this edge is one candidate in a disputed anchor fold.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disputed: bool,
     /// The node at the far end.
     pub node: WireNodeOut,
 }
@@ -269,6 +319,8 @@ impl From<&Step> for WireStep {
             from: step.edge.from.as_str().to_owned(),
             to: step.edge.to.as_str().to_owned(),
             created_at: step.edge.created_at,
+            part_anchor: step.edge.part_anchor.clone(),
+            disputed: step.edge.disputed,
             node: WireNodeOut::from(&step.node),
         }
     }
@@ -286,6 +338,7 @@ pub enum WireItem {
 
 /// The truncation marker as an answer carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireTruncation {
     /// The bound that cut the result.
     pub bound: WireBound,
@@ -327,6 +380,9 @@ pub enum WireErrorCode {
     NotFound,
     /// The cursor is malformed or belongs to another request.
     InvalidCursor,
+    /// The cursor was minted under an authority generation that no
+    /// longer matches the request's (#18972).
+    CursorExpired,
     /// The request names an unknown edge kind or direction, or a `path`
     /// request has no `to`.
     BadRequest,
@@ -334,7 +390,7 @@ pub enum WireErrorCode {
 
 /// One operation's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "result", rename_all = "kebab-case")]
+#[serde(tag = "result", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum WireResponse {
     /// A page of a paged operation.
     Page {
@@ -379,6 +435,10 @@ impl WireResponse {
             NavError::InvalidCursor => Self::error(
                 WireErrorCode::InvalidCursor,
                 "the cursor does not belong to this request",
+            ),
+            NavError::CursorExpired => Self::error(
+                WireErrorCode::CursorExpired,
+                "the cursor was minted under an older authority generation; restart the walk",
             ),
         }
     }
@@ -516,7 +576,7 @@ pub fn to_json(answer: &WireResponse) -> String {
     })
 }
 
-fn bound_name(bound: WireBound) -> &'static str {
+const fn bound_name(bound: WireBound) -> &'static str {
     match bound {
         WireBound::FanOut => "fan-out",
         WireBound::Results => "results",
@@ -584,6 +644,7 @@ pub fn render_text(answer: &WireResponse) -> String {
                 WireErrorCode::NotFound => "not-found",
                 WireErrorCode::InvalidCursor => "invalid-cursor",
                 WireErrorCode::BadRequest => "bad-request",
+                WireErrorCode::CursorExpired => "cursor-expired",
             };
             lines.push(format!("error ({code}): {message}"));
         }
@@ -659,6 +720,8 @@ mod tests {
             from: String::from("alice"),
             to: String::from("note"),
             created_at: 99,
+            part_anchor: None,
+            disputed: false,
         });
         assert!(matches!(
             graph.build(),
@@ -672,6 +735,66 @@ mod tests {
             graph.build().unwrap_err(),
             WireGraphError::UnknownNodeKind(String::from("widget"))
         );
+    }
+
+    #[test]
+    fn amendment_discussion_edge_round_trips_through_the_typed_wire_graph() {
+        // Oracle: amendment A2 names `discusses` as a distinct, typed
+        // chat-thread-to-object relation and preserves a part anchor's exact
+        // revision and selector. A3 keeps disputed talk candidates outside
+        // the canonical edge set while marking their thread result.
+        let graph: WireGraph = serde_json::from_str(
+            r#"{
+                "nodes": [
+                    {"id":"thread","kind":"chat-thread","created_at":1},
+                    {"id":"object","kind":"note","created_at":2}
+                ],
+                "edges": [
+                    {"kind":"discusses","from":"thread","to":"object","created_at":3},
+                    {"kind":"anchored-to","from":"thread","to":"object","created_at":4,
+                     "part_anchor":{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                       "selector":"pa1~r~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~body~1~4"},
+                     "disputed":true}
+                ],
+                "disputed_threads":[{"thread":"thread","object":"object"}]
+            }"#,
+        )
+        .unwrap();
+
+        let built = graph.build().unwrap();
+        let answer = execute(
+            &built,
+            &WireRequest::new(WireOp::Neighbors, "thread"),
+            &|_| true,
+            &Bounds::default(),
+        );
+        let WireResponse::Page { items, .. } = answer else {
+            panic!("expected a neighbor page");
+        };
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|item| matches!(
+            item,
+            WireItem::Step(WireStep { edge, node, .. })
+                if edge == "discusses" && node.id == "object"
+        )));
+        assert!(items.iter().any(|item| matches!(
+            item,
+            WireItem::Step(WireStep { edge, part_anchor: Some(anchor), disputed: true, .. })
+                if edge == "anchored-to"
+                    && anchor.revision == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    && anchor.selector == "pa1~r~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~body~1~4"
+        )));
+        let answer = execute(
+            &built,
+            &WireRequest::new(WireOp::ThreadsForObject, "object"),
+            &|_| true,
+            &Bounds::default(),
+        );
+        assert!(matches!(
+            answer,
+            WireResponse::Page { items, .. }
+                if matches!(items.as_slice(), [WireItem::Node(node)] if node.id == "thread" && node.disputed)
+        ));
     }
 
     #[test]
@@ -860,6 +983,58 @@ mod tests {
         assert_eq!(
             render_text(&run(&wire, &WireRequest::new(WireOp::Neighbors, "nowhere"))),
             "error (not-found): no such node"
+        );
+    }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_navigation_wire_types() {
+        assert!(
+            serde_json::from_str::<WireNode>(
+                r#"{"id":"n1","kind":"note","created_at":1,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireEdge>(
+                r#"{"kind":"references","from":"a","to":"b","created_at":1,"extra":1}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireGraph>(
+                r#"{"nodes":[],"edges":[],"hidden":[],"bypass_hidden":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireDisputedThread>(
+                r#"{"thread":"t1","object":"o1","extra":"x"}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireRequest>(
+                r#"{"op":"neighbors","target":"n1","reveal_hidden":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireNodeOut>(
+                r#"{"id":"n1","kind":"note","created_at":1,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireTruncation>(
+                r#"{"bound":"depth","limit":1,"extra":0}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireResponse>(
+                r#"{"result":"error","code":"bad-request","message":"bad","extra":true}"#
+            )
+            .is_err()
         );
     }
 }

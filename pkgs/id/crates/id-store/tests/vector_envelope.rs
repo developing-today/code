@@ -93,7 +93,8 @@ fn claimed_consumer(content: [u8; 32], source_version: u64) -> (VectorArtifactCo
 
 #[test]
 fn validly_signed_artifact_verifies_and_indexes() {
-    let (envelope, artifact) = envelope_for(b"vector bytes v1", HashProfile::RawBlake3_256, [1u8; 32], 7);
+    let (envelope, artifact) =
+        envelope_for(b"vector bytes v1", HashProfile::RawBlake3_256, [1u8; 32], 7);
     let (mut consumer, key) = claimed_consumer([1u8; 32], 7);
     assert!(consumer.register_envelope(envelope));
     let outcome = consumer.complete(&key, &artifact).unwrap();
@@ -104,7 +105,8 @@ fn validly_signed_artifact_verifies_and_indexes() {
 
 #[test]
 fn tampered_lineage_and_digest_are_rejected_before_indexing() {
-    let (envelope, artifact) = envelope_for(b"vector bytes v1", HashProfile::RawBlake3_256, [2u8; 32], 4);
+    let (envelope, artifact) =
+        envelope_for(b"vector bytes v1", HashProfile::RawBlake3_256, [2u8; 32], 4);
     let (mut consumer, key) = claimed_consumer([2u8; 32], 4);
     assert!(consumer.register_envelope(envelope));
 
@@ -159,7 +161,8 @@ fn tampered_payload_and_unregistered_envelope_are_rejected() {
 
 #[test]
 fn unsigned_and_unknown_signer_are_rejected() {
-    let (envelope, artifact) = envelope_for(b"vector bytes v1", HashProfile::RawBlake3_256, [4u8; 32], 2);
+    let (envelope, artifact) =
+        envelope_for(b"vector bytes v1", HashProfile::RawBlake3_256, [4u8; 32], 2);
     let mut verifier = EnvelopeArtifactVerifier::new();
     assert!(verifier.register(envelope));
     assert!(verifier.verify(&artifact));
@@ -174,12 +177,20 @@ fn unsigned_and_unknown_signer_are_rejected() {
     let mut unknown_signer = artifact.clone();
     unknown_signer.signature = Some(ArtifactSignature {
         signer: "mallory".to_string(),
-        signature: envelope_digest(&Envelope::sign(
-            body_for(&signing_key(), b"vector bytes v1", HashProfile::RawBlake3_256, [4u8; 32], 2),
-            b"vector bytes v1".to_vec(),
-            &signing_key(),
+        signature: envelope_digest(
+            &Envelope::sign(
+                body_for(
+                    &signing_key(),
+                    b"vector bytes v1",
+                    HashProfile::RawBlake3_256,
+                    [4u8; 32],
+                    2,
+                ),
+                b"vector bytes v1".to_vec(),
+                &signing_key(),
+            )
+            .unwrap(),
         )
-        .unwrap())
         .unwrap(),
     });
     assert!(!verifier.verify(&unknown_signer));
@@ -192,12 +203,8 @@ fn legacy_profile_artifact_verifies_under_its_own_profile() {
     // the production dispatch under that profile; the stored vector
     // digest is the Atlas-profile digest, not a raw-BLAKE3 rehash.
     let payload = b"legacy vector payload, utf-8 text";
-    let (envelope, artifact) = envelope_for(
-        payload,
-        HashProfile::AtlasChunkSha256Utf8,
-        [5u8; 32],
-        3,
-    );
+    let (envelope, artifact) =
+        envelope_for(payload, HashProfile::AtlasChunkSha256Utf8, [5u8; 32], 3);
     let atlas_digest = HashProfile::AtlasChunkSha256Utf8.digest(payload).unwrap();
     assert_eq!(artifact.vector_digest, atlas_digest);
     assert_ne!(artifact.vector_digest, *blake3::hash(payload).as_bytes());

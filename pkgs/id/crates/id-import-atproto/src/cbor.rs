@@ -525,6 +525,47 @@ mod tests {
         assert!(Value::decode_exact(&[0x18, 0x17]).is_err());
     }
 
+    /// Oracle: the AT Protocol blob specification — a record carrying a
+    /// lexicon blob object whose `ref` is a raw (0x55) CID decodes and
+    /// re-encodes exactly: the tag-42 link keeps the raw codec through
+    /// `Value::decode_exact` (the path `apply` uses for record values),
+    /// instead of failing with "unsupported CID codec 0x55".
+    #[test]
+    fn record_with_raw_blob_ref_decodes_and_roundtrips() {
+        let blob_cid =
+            Cid::parse("bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4").unwrap();
+        let record = Value::Map(vec![
+            (
+                "$type".to_string(),
+                Value::Text("app.bsky.feed.post".to_string()),
+            ),
+            (
+                "embed".to_string(),
+                Value::Map(vec![
+                    (
+                        "$type".to_string(),
+                        Value::Text("app.bsky.embed.images".to_string()),
+                    ),
+                    (
+                        "image".to_string(),
+                        Value::Map(vec![
+                            ("$type".to_string(), Value::Text("blob".to_string())),
+                            ("ref".to_string(), Value::Link(blob_cid)),
+                            ("mimeType".to_string(), Value::Text("image/png".to_string())),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]);
+        let bytes = record.encode_canonical().unwrap();
+        // The encoded link carries the raw codec byte, not dag-cbor.
+        assert!(bytes.windows(4).any(|w| w == [0x01, 0x55, 0x12, 0x20]));
+        let decoded = Value::decode_exact(&bytes).unwrap();
+        assert_eq!(decoded.encode_canonical().unwrap(), bytes);
+        let image = decoded.get("embed").unwrap().get("image").unwrap().clone();
+        assert_eq!(image.get("ref").unwrap().as_link().unwrap(), blob_cid);
+    }
+
     /// Oracle: JSON→DAG-CBOR conversion keeps a PLC-style `prev` as text
     /// (the PLC encoding quirk) and rejects floats.
     #[test]

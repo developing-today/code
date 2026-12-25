@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Pure Multi-Platform Decks (Markdown Slide Viewer).
 ##
@@ -130,7 +131,7 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "goto" or cmd == "slide" {
         slides = parse_deck(model.deck_md)
         total = slide_count(slides)
-        arg_str = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
+        arg_str = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
         raw_idx = parse_i64_or(arg_str, 0.I64)
         clamped = clamp_i64_index(raw_idx, total)
         {
@@ -142,7 +143,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "SLIDE ${U64.to_str(clamped + 1)}/${U64.to_str(total)} index=${U64.to_str(clamped)}",
         }
     } else if cmd == "notes" {
-        arg = lowercase_ascii(Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes))))
+        arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
         next_show = if arg == "on" or arg == "show" or arg == "true" {
             Bool.True
         } else if arg == "off" or arg == "hide" or arg == "false" {
@@ -160,7 +161,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "NOTES ${flag_str}",
         }
     } else if cmd == "overview" or cmd == "outline" {
-        arg = lowercase_ascii(Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes))))
+        arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
         next_outline = if arg == "on" or arg == "show" or arg == "true" {
             Bool.True
         } else if arg == "off" or arg == "hide" or arg == "false" {
@@ -178,7 +179,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "OVERVIEW ${mode_str}",
         }
     } else if cmd == "load" {
-        decoded = bytes_to_str(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
+        decoded = RocText.text_of(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
         new_md = if decoded == "" { default_deck_md } else { decoded }
         slides = parse_deck(new_md)
         total = slide_count(slides)
@@ -190,6 +191,17 @@ update = |model, _pid, raw_ev| {
             steps: model.steps + 1,
             last_msg: "LOAD ok slides=${U64.to_str(total)}",
         }
+    } else if cmd == "help" or cmd == "usage" {
+        {
+            deck_md: model.deck_md,
+            slide_index: model.slide_index,
+            show_notes: model.show_notes,
+            outline_mode: model.outline_mode,
+            steps: model.steps + 1,
+            last_msg: help_text,
+        }
+    } else if cmd == "reset" or cmd == "clear" {
+        init(0)
     } else if cmd == "quit" {
         {
             deck_md: model.deck_md,
@@ -214,6 +226,9 @@ update = |model, _pid, raw_ev| {
     }
 }
 
+help_text : Str
+help_text = "Commands: next (n) | prev (p) | goto <n> | notes [on|off] | overview [on|off] | load <md> | reset | clear | help | quit"
+
 # =========================================================================
 # Markdown Deck Parser (`---` delimiter, `# Title`, `Note: ...`)
 # =========================================================================
@@ -232,18 +247,21 @@ parse_deck = |md| {
 
 split_slide_chunks : List(List(U8)) -> List(List(List(U8)))
 split_slide_chunks = |lines| {
-    acc0 = List.fold(lines, { chunks: [], cur: [] }, |acc, ln| {
+    acc0 = List.fold(lines, { chunks: [], cur: [], fence: no_fence }, |acc, ln| {
         trimmed = trim_ascii_ws(ln)
-        if is_slide_divider(trimmed) {
+        next_fence = advance_fence(acc.fence, trimmed)
+        if acc.fence.width > 0 or next_fence.width > 0 {
+            { ..acc, cur: List.append(acc.cur, trimmed), fence: next_fence }
+        } else if is_slide_divider(trimmed) {
             if List.is_empty(acc.cur) {
                 acc
             } else {
-                { chunks: List.append(acc.chunks, acc.cur), cur: [] }
+                { ..acc, chunks: List.append(acc.chunks, acc.cur), cur: [] }
             }
         } else if List.is_empty(trimmed) {
             acc
         } else {
-            { chunks: acc.chunks, cur: List.append(acc.cur, trimmed) }
+            { ..acc, cur: List.append(acc.cur, trimmed) }
         }
     })
     if List.is_empty(acc0.cur) {
@@ -253,6 +271,39 @@ split_slide_chunks = |lines| {
     }
 }
 
+Fence : { marker : U8, width : U64 }
+
+no_fence : Fence
+no_fence = { marker: 0, width: 0 }
+
+# Accept backtick and tilde fences in the viewer's trimmed line syntax.
+# Only a bare run of the same marker (at least as long) can close it.
+advance_fence : Fence, List(U8) -> Fence
+advance_fence = |fence, line| {
+    marker = byte_at(line, 0)
+    if marker != 96 and marker != 126 {
+        fence
+    } else {
+        width = count_markers(line, marker, 0)
+        valid_info = marker != 96 or List.all(List.drop_first(line, width), |b| b != 96)
+        if fence.width == 0 and width >= 3 and valid_info {
+            { marker: marker, width: width }
+        } else if fence.width > 0 and marker == fence.marker and width >= fence.width and width == List.len(line) {
+            no_fence
+        } else {
+            fence
+        }
+    }
+}
+
+count_markers : List(U8), U8, U64 -> U64
+count_markers = |line, marker, width|
+    if width < List.len(line) and byte_at(line, width) == marker {
+        count_markers(line, marker, width + 1)
+    } else {
+        width
+    }
+
 is_slide_divider : List(U8) -> Bool
 is_slide_divider = |trimmed| {
     len = List.len(trimmed)
@@ -261,17 +312,21 @@ is_slide_divider = |trimmed| {
 
 build_slide : List(List(U8)), U64 -> Slide
 build_slide = |chunk_lines, idx| {
-    st = List.fold(chunk_lines, { title: "", body: [], notes: [] }, |acc, line_bytes| {
+    st = List.fold(chunk_lines, { title: "", body: [], notes: [], fence: no_fence }, |acc, line_bytes| {
         len = List.len(line_bytes)
-        if acc.title == "" and len >= 2 and byte_at(line_bytes, 0) == 35 and byte_at(line_bytes, 1) == 32 {
-            t = Line.format_line(bytes_to_str(trim_ascii_ws(List.sublist(line_bytes, { start: 2, len: len - 2 }))))
-            { title: t, body: acc.body, notes: acc.notes }
+        next_fence = advance_fence(acc.fence, line_bytes)
+        if acc.fence.width > 0 or next_fence.width > 0 {
+            ln = Line.format_line(RocText.text_of(line_bytes))
+            { ..acc, body: List.append(acc.body, ln), fence: next_fence }
+        } else if acc.title == "" and len >= 2 and byte_at(line_bytes, 0) == 35 and byte_at(line_bytes, 1) == 32 {
+            t = Line.format_line(RocText.text_of(trim_ascii_ws(List.sublist(line_bytes, { start: 2, len: len - 2 }))))
+            { ..acc, title: t }
         } else if is_note_prefix(line_bytes) {
-            note_body = Line.format_line(bytes_to_str(trim_ascii_ws(List.sublist(line_bytes, { start: 5, len: len - 5 }))))
-            { title: acc.title, body: acc.body, notes: List.append(acc.notes, note_body) }
+            note_body = Line.format_line(RocText.text_of(trim_ascii_ws(List.sublist(line_bytes, { start: 5, len: len - 5 }))))
+            { ..acc, notes: List.append(acc.notes, note_body) }
         } else {
-            ln = Line.format_line(bytes_to_str(line_bytes))
-            { title: acc.title, body: List.append(acc.body, ln), notes: acc.notes }
+            ln = Line.format_line(RocText.text_of(line_bytes))
+            { ..acc, body: List.append(acc.body, ln) }
         }
     })
     final_title = if st.title == "" { "Slide ${U64.to_str(idx + 1)}" } else { st.title }
@@ -403,7 +458,7 @@ render_semantic = |model, _w, _h| {
     )
 
     root = Ui.document([
-        Ui.page("Decks - ${cur.title}", [toolbar, main_panel, status]),
+        Ui.page("Decks - ${cur.title}", [toolbar, main_panel, Ui.text(help_text), status]),
     ])
 
     actions = [
@@ -411,6 +466,8 @@ render_semantic = |model, _w, _h| {
         Ui.action("next", "next", "Next Slide"),
         Ui.action("notes", "notes", "Toggle Speaker Notes"),
         Ui.action("overview", "overview", "Toggle Overview Grid"),
+        Ui.action("reset", "reset", "Reset Deck"),
+        Ui.action("help", "help", "Show Help"),
     ]
 
     Ui.render_json(Ui.doc("Decks - ${cur.title}", root, actions))
@@ -466,7 +523,7 @@ records = |model| {
 
     body_json = List.map(cur.body, |ln| RocJson.String(ln))
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("decks") },
             { key: "clamped_index", value: RocJson.Number(U64.to_str(clamped)) },
@@ -479,12 +536,12 @@ records = |model| {
             { key: "overview", value: RocJson.Array(overview_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "deck_md", value: RocJson.String(model.deck_md) },
@@ -494,7 +551,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -503,7 +560,7 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            md = json_str_or(obj, "deck_md", "")
+            md = RocJson.get_string_or(obj, "deck_md", "")
             if ver != 1 or md == "" {
                 init(0)
             } else {
@@ -513,10 +570,10 @@ restore = |raw| {
                 {
                     deck_md: md,
                     slide_index: idx,
-                    show_notes: json_bool_or(obj, "show_notes", Bool.True),
-                    outline_mode: json_bool_or(obj, "outline_mode", Bool.False),
+                    show_notes: RocJson.get_bool_or(obj, "show_notes", Bool.True),
+                    outline_mode: RocJson.get_bool_or(obj, "outline_mode", Bool.False),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
         }
@@ -542,7 +599,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = bytes_to_str(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -649,7 +706,7 @@ trim_end_crlf = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
@@ -699,76 +756,11 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            if acc > 1000000000000000000 {
-                fallback
-            } else {
-                parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-            }
-        } else {
-            fallback
-        }
-    }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests
@@ -857,4 +849,47 @@ expect {
     and bad.slide_index == 0
     and bad.show_notes
     and !bad.outline_mode
+}
+
+# Markdown source examples are body text, not separators or slide metadata.
+expect {
+    md = Str.join_with(["````md", "# literal code", "Note: literal code", "```", "~~~", "---", "````", "# Actual start", "Note: actual speaker", "```inline```", "---", "# Second", "~~~text", "---", "~~~", "---", "# Last"], "\\n")
+    loaded = update(init(0), 1, "load ${md}")
+    slides = parse_deck(loaded.deck_md)
+    first = active_slide(slides, 0)
+    second = active_slide(slides, 1)
+    last = active_slide(slides, 2)
+    List.len(slides) == 3
+    and first.title == "Actual start"
+    and first.speaker_notes == "actual speaker"
+    and List.any(first.body, |line| line == "# literal code")
+    and List.any(first.body, |line| line == "Note: literal code")
+    and List.any(first.body, |line| line == "---")
+    and List.any(first.body, |line| line == "```inline```")
+    and second.title == "Second"
+    and List.any(second.body, |line| line == "---")
+    and last.title == "Last"
+}
+
+# UX conformance oracle: help/usage preserve deck state without leaking across mutations; reset/clear restore default deck; semantic view exposes help and reset.
+expect {
+    m_mod = update(update(update(init(0), 1, "load # Custom\\nBody"), 1, "notes off"), 1, "overview on")
+    m_help = update(m_mod, 1, "help")
+    m_usage = update(m_mod, 1, "usage")
+    m_after = update(m_help, 1, "next")
+    m_reset = update(m_mod, 1, "reset")
+    m_clear = update(m_mod, 1, "clear")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and m_help.deck_md == m_mod.deck_md
+    and !m_help.show_notes
+    and m_help.outline_mode
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and m_reset.deck_md == default_deck_md
+    and m_reset.slide_index == 0
+    and m_reset.show_notes
+    and !m_reset.outline_mode
+    and m_clear.deck_md == default_deck_md
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
 }

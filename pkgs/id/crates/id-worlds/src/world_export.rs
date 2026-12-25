@@ -18,6 +18,27 @@
 //! byte the journal the exporting host held. Encryption at rest stays the
 //! deployment's property: the file is readable by any host.
 //!
+//! ## Membership travels inside the set; operator pins do not (#20627)
+//!
+//! Membership/ACL transport (decided): member grants travel INSIDE the
+//! signed segment set — capability grants are journal entries inside the
+//! signed frames, and the directory facts (accounts, friendships) are
+//! the signed Directory sidecars of the same batch — so an import
+//! restores membership exactly as the source world held it, verified
+//! under the operator-pinned source key. No separate signed artefact
+//! exists or is needed for membership.
+//!
+//! Operator pins do NOT travel — neither inside the set nor as a
+//! separate artefact. A pin (and the wake mode beside it) is the source
+//! host's own lifecycle authority over its worlds, recorded in its host
+//! file, and the export manifest carries no lifecycle fields. An import
+//! adopts the world under a fresh record (asleep, unpinned, default
+//! wake), and the target host's operator re-pins on their own authority
+//! if they want it. A signed pin artefact is rejected on principle: it
+//! would let the source host's operator dictate the target host's
+//! lifecycle policy, against the phase-14 rule that every host is
+//! sovereign over its own operation.
+//!
 //! ## Incremental sets and pruning (#13747 slice 1)
 //!
 //! A full export is set zero of a custody chain. [`export_incremental_set`]
@@ -113,6 +134,13 @@ impl<W: AsyncWrite + Unpin + Send> FrameSink for WriterSink<'_, W> {
     }
 }
 
+/// Compute the canonical lowercase hex blake3 digest of a journal's bytes
+/// (matching [`ExportManifest::journal_digest`]).
+#[must_use]
+pub fn journal_digest_bytes(bytes: &[u8]) -> String {
+    encode_hex(blake3::hash(bytes).as_bytes())
+}
+
 /// Export the world `service` holds to `out`, signed by `signing_key`.
 /// The world keeps serving: the snapshot is the same consistent image a
 /// replica receives at the start of a session.
@@ -141,7 +169,7 @@ pub async fn export_world<W: AsyncWrite + Unpin + Send>(
         source: encode_hex(&source),
         header_version: snapshot.header_version,
         entries: u64::try_from(entries).unwrap_or(u64::MAX),
-        journal_digest: encode_hex(blake3::hash(&snapshot.bytes).as_bytes()),
+        journal_digest: journal_digest_bytes(&snapshot.bytes),
         nonce: encode_hex(&nonce),
         set_kind: ExportSetKind::Snapshot,
         base_ordinal: 0,
@@ -265,7 +293,11 @@ pub async fn export_incremental_set<W: AsyncWrite + Unpin + Send>(
     let source = *signing_key.verifying_key().as_bytes();
     let tail_offset = tail_offset_at(&snapshot.bytes, base_ordinal)?;
     let mut base = chain_base_cursor(&world_id, &source, snapshot.header_version);
-    for line in snapshot.bytes[..tail_offset].split_inclusive(|byte| *byte == b'\n') {
+    let prefix = snapshot
+        .bytes
+        .get(..tail_offset)
+        .context("tail offset out of bounds")?;
+    for line in prefix.split_inclusive(|byte| *byte == b'\n') {
         base = advance_cursor(base, line);
     }
     let sidecars = gather_sidecars(service, &snapshot.bytes).await?;
@@ -277,7 +309,7 @@ pub async fn export_incremental_set<W: AsyncWrite + Unpin + Send>(
         source: encode_hex(&source),
         header_version: snapshot.header_version,
         entries: u64::try_from(total).unwrap_or(u64::MAX),
-        journal_digest: encode_hex(blake3::hash(&snapshot.bytes).as_bytes()),
+        journal_digest: journal_digest_bytes(&snapshot.bytes),
         nonce: encode_hex(&nonce),
         set_kind: ExportSetKind::Incremental,
         base_ordinal,
@@ -292,7 +324,10 @@ pub async fn export_incremental_set<W: AsyncWrite + Unpin + Send>(
         nonce,
         snapshot.header_version,
         base,
-        &snapshot.bytes[tail_offset..],
+        snapshot
+            .bytes
+            .get(tail_offset..)
+            .context("tail offset out of bounds")?,
         &sidecars,
         [0; 32],
     )
@@ -315,8 +350,8 @@ fn tail_offset_at(journal: &[u8], base_ordinal: u64) -> Result<usize> {
         if seen == base_ordinal {
             break;
         }
-        offset += line.len();
-        seen += 1;
+        offset = offset.saturating_add(line.len());
+        seen = seen.saturating_add(1);
     }
     if seen != base_ordinal {
         bail!("base ordinal {base_ordinal} is beyond the journal's {seen} entries");
@@ -378,6 +413,9 @@ pub async fn verify_export_set<R: AsyncRead + Unpin>(
     let mut first_before = None;
     let mut prev_digest = [0; 32];
     let mut committed = None;
+    let mut snapshot_hasher = (manifest.set_kind == ExportSetKind::Snapshot
+        && !manifest.journal_digest.is_empty())
+    .then(blake3::Hasher::new);
     while let Some(frame) = read_frame_from(input).await? {
         if committed.is_some() {
             bail!("the export has frames after its terminal frame");
@@ -457,6 +495,13 @@ pub async fn verify_export_set<R: AsyncRead + Unpin>(
                 }
             }
         }
+        if matches!(
+            envelope.kind,
+            ReplicationKind::Snapshot | ReplicationKind::Tail
+        ) && let Some(hasher) = snapshot_hasher.as_mut()
+        {
+            hasher.update(&envelope.payload);
+        }
         if envelope.kind == ReplicationKind::Terminal {
             if !envelope.payload.is_empty() {
                 bail!("the terminal frame must carry no payload");
@@ -476,6 +521,15 @@ pub async fn verify_export_set<R: AsyncRead + Unpin>(
             after.ordinal,
             manifest.entries
         );
+    }
+    if let Some(hasher) = snapshot_hasher {
+        let actual_digest = encode_hex(hasher.finalize().as_bytes());
+        if actual_digest != manifest.journal_digest {
+            bail!(
+                "the export's signed journal digest {actual_digest} does not match its manifest {}",
+                manifest.journal_digest
+            );
+        }
     }
     let before = first_before.context("the export ends before its terminal frame")?;
     Ok(VerifiedExportSet {
@@ -503,7 +557,9 @@ pub fn check_set_chain(sets: &[VerifiedExportSet]) -> Result<()> {
         bail!("a custody chain must start with a snapshot set");
     }
     for pair in sets.windows(2) {
-        let (previous, next) = (&pair[0], &pair[1]);
+        let [previous, next] = pair else {
+            continue;
+        };
         if next.manifest.world != previous.manifest.world
             || next.manifest.source != previous.manifest.source
             || next.manifest.header_version != previous.manifest.header_version
@@ -720,6 +776,19 @@ async fn receive<R: AsyncRead + Unpin>(
             manifest.entries
         );
     }
+    if !manifest.journal_digest.is_empty() {
+        let journal_path = staging.join(crate::world_storage::JOURNAL_FILE);
+        let journal_bytes = tokio::fs::read(&journal_path)
+            .await
+            .with_context(|| format!("reading restored journal {}", journal_path.display()))?;
+        let actual_digest = journal_digest_bytes(&journal_bytes);
+        if actual_digest != manifest.journal_digest {
+            bail!(
+                "the export restored journal digest {actual_digest}, its manifest says {}",
+                manifest.journal_digest
+            );
+        }
+    }
     Ok(())
 }
 
@@ -854,6 +923,102 @@ mod tests {
 
         // A second restore to the same place is refused.
         assert!(import_world_from_file(&file, &dest, source).await.is_err());
+    }
+
+    // #19015 oracle (rescoped by lane 1811-B-HC's verdict 7373550436):
+    // a `blob.put` payload rides the journal itself — `BlobStored`
+    // carries the content as base64 and replay refuses an entry whose
+    // content does not hash back to its address — so a complete
+    // offline export owes the blob leg exactly what it owes the
+    // journal: the payload bytes cross in the export and the restored
+    // world replays them. No blob sidecar frame exists or is needed.
+    // The blob entry is appended through `FileJournal`, the same
+    // funnel the actor's `blob.put` persistence uses (which also bumps
+    // the journal header to the version the entry requires).
+    #[tokio::test]
+    async fn an_export_carries_blob_payloads_in_the_journal() {
+        use crate::world::{JournalEntry, WorldJournal, blob_decode, blob_id};
+        use crate::world_store::FileJournal;
+
+        let root = TempDir::new().unwrap();
+        let world_dir = root.path().join("w");
+        let service = busy_world(&world_dir).await;
+        service.world().shutdown().await.unwrap();
+
+        let payload: &[u8] = b"blob payload riding the export";
+        let hash = blob_id(payload);
+        {
+            let (mut journal, _) =
+                FileJournal::open(&world_dir.join("journal.jsonl"), "w").unwrap();
+            journal
+                .append(&JournalEntry::BlobStored {
+                    hash: hash.clone(),
+                    data: crate::world::blob_encode(payload),
+                })
+                .unwrap();
+        }
+
+        // Reopen so the export is taken from a live world whose replay
+        // has already verified the blob against its address.
+        let (service, _) = open_world(
+            &world_dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let file = root.path().join("w.export");
+        let manifest = export_world_to_file(&service, &key, &file).await.unwrap();
+        service.world().shutdown().await.unwrap();
+
+        let other = TempDir::new().unwrap();
+        let dest = other.path().join("w");
+        let source = *key.verifying_key().as_bytes();
+        let restored = import_world_from_file(&file, &dest, source).await.unwrap();
+        assert_eq!(restored, manifest);
+
+        // The restored journal is byte for byte the exporting journal,
+        // and it names the blob with its exact payload.
+        let restored_journal = std::fs::read(dest.join("journal.jsonl")).unwrap();
+        assert_eq!(
+            restored_journal,
+            std::fs::read(world_dir.join("journal.jsonl")).unwrap()
+        );
+        let mut blob_entries = 0;
+        for line in restored_journal.split_inclusive(|byte| *byte == b'\n') {
+            if let Ok(JournalEntry::BlobStored {
+                hash: entry_hash,
+                data,
+            }) = serde_json::from_slice::<JournalEntry>(line)
+            {
+                blob_entries += 1;
+                assert_eq!(entry_hash, hash);
+                assert_eq!(blob_decode(&data).unwrap(), payload);
+            }
+        }
+        assert_eq!(blob_entries, 1, "export lost the blob entry");
+
+        // The restored world reopens: replay decodes the payload and
+        // re-verifies it against its content address, and the reopen
+        // report lands at the same sequence as the original's.
+        let mut reports = Vec::new();
+        for dir in [&world_dir, &dest] {
+            let (reopened, report) = open_world(
+                dir,
+                "w",
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                |world| WorldService::new(world, None),
+            )
+            .await
+            .unwrap();
+            reopened.world().shutdown().await.unwrap();
+            reports.push((report.sequence, report.journal_entries));
+        }
+        assert_eq!(reports[0], reports[1]);
     }
 
     #[tokio::test]
@@ -1127,5 +1292,360 @@ mod tests {
         let mut with_bad = sets.clone();
         with_bad.push(set("set-000.export", ExportSetKind::Incremental, 99, 5));
         assert!(!prune_export_sets(&with_bad, 1).contains(&"set-000.export".to_owned()));
+    }
+
+    // #18848 solo-shape validation (slice V1). Oracle: the hosting-shape
+    // contract (pkgs/id/book/design/hosting-shapes.md) owes the solo
+    // server a *complete offline export* — "graph, blobs and journal,
+    // sufficient to restore the world elsewhere", produced with no
+    // network. The export path is pure local file I/O
+    // (`export_world_to_file` / `import_world_from_file` over filesystem
+    // paths; no transport type appears in either signature), so this
+    // file round-trip is the offline case. The byte-for-byte test above
+    // covers the journal; this one asserts the graph leg it does not:
+    // the directory facts (the account/capability facts the snapshot's
+    // chains name) ride the export and the restored world serves the
+    // same facts as the original, and the verified set is bound to the
+    // exact journal bytes it was taken from.
+    // A world whose journal holds an account-bound capability: the
+    // directory facts exist only for accounts, and `busy_world`'s plain
+    // guest capability names no subject, so this fixture builds the
+    // world directory the way a writer host holds it — a directory
+    // with one verified account, and a journal whose `Issued` entry
+    // acts for that account — then opens it as a live service.
+    async fn account_world(dir: &Path) -> WorldService {
+        use crate::world::{CapabilityBounds, JournalEntry, WorldCore, journal_entry_line};
+        std::fs::create_dir_all(dir).unwrap();
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        *core.directory_mut() =
+            crate::directory::Directory::open(&dir.join("directory.jsonl")).unwrap();
+        let (credential, _) = core.directory_mut().sign_up("Ann").unwrap();
+        let ann = core.directory().account_for(&credential).unwrap();
+        core.directory_mut()
+            .verify_account(crate::directory::Actor::Server, &ann)
+            .unwrap();
+        let (owner, _) = core
+            .issue_for_account(
+                &credential,
+                WorldScopes::ALL,
+                CapabilityBounds::default(),
+                "Ann",
+            )
+            .unwrap();
+        let entries = vec![
+            JournalEntry::Created {
+                world_id: "w".to_owned(),
+                version: crate::world::MAX_JOURNAL_VERSION,
+            },
+            core.issued_entry(owner.id).unwrap(),
+        ];
+        let journal_bytes: Vec<u8> = entries.iter().flat_map(journal_entry_line).collect();
+        drop(core);
+        std::fs::write(dir.join("journal.jsonl"), journal_bytes).unwrap();
+        let (service, _) = open_world(
+            dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        service
+    }
+
+    #[tokio::test]
+    async fn an_offline_export_restores_the_directory_facts_with_the_journal() {
+        let root = TempDir::new().unwrap();
+        let world_dir = root.path().join("w");
+        let service = account_world(&world_dir).await;
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let file = root.path().join("w.export");
+        let manifest = export_world_to_file(&service, &key, &file).await.unwrap();
+
+        // The subjects the snapshot's capability chains name, gathered
+        // exactly as `gather_sidecars` gathers them: the `Issued`
+        // entries of the journal.
+        let journal_bytes = std::fs::read(world_dir.join("journal.jsonl")).unwrap();
+        let mut subjects = std::collections::BTreeSet::new();
+        for line in journal_bytes.split_inclusive(|byte| *byte == b'\n') {
+            if let Ok(crate::world::JournalEntry::Issued {
+                subject: Some(subject),
+                ..
+            }) = serde_json::from_slice::<crate::world::JournalEntry>(line)
+            {
+                subjects.insert(subject);
+            }
+        }
+        assert!(!subjects.is_empty(), "fixture world issued no accounts");
+        let (facts_before, _) = service
+            .world()
+            .replica_sidecars(subjects.clone())
+            .await
+            .unwrap();
+        assert!(
+            !facts_before.is_empty(),
+            "fixture world serves no directory facts"
+        );
+        service.world().shutdown().await.unwrap();
+
+        // The manifest binds the export to the exact journal bytes, and
+        // the set verifies whole under the pinned source: no entry is
+        // silently dropped between the world and the file.
+        assert_eq!(
+            manifest.journal_digest,
+            encode_hex(blake3::hash(&journal_bytes).as_bytes())
+        );
+        let source = *key.verifying_key().as_bytes();
+        let bytes = std::fs::read(&file).unwrap();
+        let verified = verify_export_set(&mut &bytes[..], source).await.unwrap();
+        assert_eq!(verified.manifest, manifest);
+
+        // Restore elsewhere: the directory facts land as the restored
+        // world's `directory.jsonl`, byte for byte what the original
+        // served, and the reopened world serves the same facts again.
+        let other = TempDir::new().unwrap();
+        let dest = other.path().join("w");
+        import_world_from_file(&file, &dest, source).await.unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("directory.jsonl")).unwrap(),
+            facts_before
+        );
+        let (restored, _) = open_world(
+            &dest,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (facts_after, _) = restored.world().replica_sidecars(subjects).await.unwrap();
+        restored.world().shutdown().await.unwrap();
+        assert_eq!(facts_after, facts_before);
+    }
+
+    #[tokio::test]
+    async fn verify_export_set_rejects_forged_manifest_journal_digest_directly() {
+        let root = TempDir::new().unwrap();
+        let world_dir = root.path().join("w");
+        let service = account_world(&world_dir).await;
+        let key = SigningKey::from_bytes(&[11; 32]);
+        let file = root.path().join("w.export");
+        let manifest = export_world_to_file(&service, &key, &file).await.unwrap();
+        service.world().shutdown().await.unwrap();
+
+        let raw = std::fs::read(&file).unwrap();
+        let mut cursor = std::io::Cursor::new(&raw);
+        let manifest_frame = read_frame_from(&mut cursor).await.unwrap().unwrap();
+        let mut forged_manifest: ExportManifest = serde_json::from_slice(&manifest_frame).unwrap();
+        assert_eq!(forged_manifest, manifest);
+        assert_ne!(forged_manifest.journal_digest, "");
+        forged_manifest.journal_digest = if forged_manifest.journal_digest.starts_with('0') {
+            "f".repeat(64)
+        } else {
+            "0".repeat(64)
+        };
+        let mut forged = Vec::new();
+        write_frame_to(&mut forged, &serde_json::to_vec(&forged_manifest).unwrap())
+            .await
+            .unwrap();
+        while let Some(frame) = read_frame_from(&mut cursor).await.unwrap() {
+            write_frame_to(&mut forged, &frame).await.unwrap();
+        }
+
+        let source = *key.verifying_key().as_bytes();
+        let err = verify_export_set(&mut forged.as_slice(), source)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("journal digest"),
+            "verify_export_set must reject forged manifest.journal_digest directly, got: {err:#}"
+        );
+    }
+
+    mod proptests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn arb_set_kind() -> impl Strategy<Value = ExportSetKind> {
+            prop_oneof![
+                Just(ExportSetKind::Snapshot),
+                Just(ExportSetKind::Incremental)
+            ]
+        }
+
+        fn arb_manifest() -> impl Strategy<Value = ExportManifest> {
+            (
+                "[a-z0-9-]{1,24}",
+                "[0-9a-f]{64}",
+                1_u32..=10,
+                any::<u64>(),
+                "[0-9a-f]{64}",
+                "[0-9a-f]{32}",
+                arb_set_kind(),
+                any::<u64>(),
+            )
+                .prop_map(
+                    |(
+                        world,
+                        source,
+                        header_version,
+                        entries,
+                        journal_digest,
+                        nonce,
+                        set_kind,
+                        base_ordinal,
+                    )| ExportManifest {
+                        format: EXPORT_FORMAT.to_owned(),
+                        world,
+                        source,
+                        header_version,
+                        entries,
+                        journal_digest,
+                        nonce,
+                        set_kind,
+                        base_ordinal,
+                    },
+                )
+        }
+
+        proptest! {
+            #[test]
+            fn export_manifest_json_round_trips(manifest in arb_manifest()) {
+                let encoded = serde_json::to_vec(&manifest).unwrap();
+                let decoded: ExportManifest = serde_json::from_slice(&encoded).unwrap();
+                prop_assert_eq!(decoded, manifest);
+            }
+
+            #[test]
+            fn export_manifest_defaults_omitted_optional_fields(
+                world in "[a-z0-9-]{1,20}",
+                source in "[0-9a-f]{64}",
+                header_version in 1_u32..=10,
+                entries in any::<u64>(),
+                nonce in "[0-9a-f]{32}",
+            ) {
+                let legacy = serde_json::json!({
+                    "format": EXPORT_FORMAT,
+                    "world": world,
+                    "source": source,
+                    "header_version": header_version,
+                    "entries": entries,
+                    "nonce": nonce,
+                });
+                let decoded: ExportManifest = serde_json::from_value(legacy).unwrap();
+                prop_assert_eq!(decoded.journal_digest, "");
+                prop_assert_eq!(decoded.set_kind, ExportSetKind::Snapshot);
+                prop_assert_eq!(decoded.base_ordinal, 0);
+            }
+
+            #[test]
+            fn tail_offset_at_partitions_arbitrary_journals_without_splitting_lines(
+                lines in proptest::collection::vec("[a-z0-9 _:-]{0,32}", 0..16),
+                extra in 1_u64..8,
+            ) {
+                let mut journal = Vec::new();
+                for line in &lines {
+                    journal.extend_from_slice(line.as_bytes());
+                    journal.push(b'\n');
+                }
+                let count = u64::try_from(lines.len()).unwrap_or(u64::MAX);
+                for ordinal in 0..=count {
+                    let offset = tail_offset_at(&journal, ordinal).unwrap();
+                    prop_assert!(offset <= journal.len());
+                    let prefix = journal.get(..offset).unwrap();
+                    let suffix = journal.get(offset..).unwrap();
+                    prop_assert_eq!(prefix.len().saturating_add(suffix.len()), journal.len());
+                    let prefix_lines = prefix.iter().filter(|&&b| b == b'\n').count();
+                    prop_assert_eq!(
+                        u64::try_from(prefix_lines).unwrap_or(u64::MAX),
+                        ordinal
+                    );
+                }
+                let out_of_range = count.saturating_add(extra);
+                prop_assert!(tail_offset_at(&journal, out_of_range).is_err());
+            }
+
+            #[test]
+            fn prune_export_sets_never_deletes_retained_snapshots_and_returns_sorted(
+                snap_entries in proptest::collection::vec(1_u64..500, 1..8),
+                inc_specs in proptest::collection::vec((0_u64..500, 0_u64..200), 0..8),
+                keep_snapshots in 0_usize..6,
+            ) {
+                let mut sets = Vec::new();
+                for (idx, &entries) in snap_entries.iter().enumerate() {
+                    sets.push(CustodySet {
+                        name: format!("snap-{idx:02}.export"),
+                        set_kind: ExportSetKind::Snapshot,
+                        base_ordinal: 0,
+                        entries,
+                    });
+                }
+                for (idx, &(base, delta)) in inc_specs.iter().enumerate() {
+                    sets.push(CustodySet {
+                        name: format!("inc-{idx:02}.export"),
+                        set_kind: ExportSetKind::Incremental,
+                        base_ordinal: base,
+                        entries: base.saturating_add(delta),
+                    });
+                }
+                let deletable = prune_export_sets(&sets, keep_snapshots);
+                // Output is sorted.
+                let mut sorted = deletable.clone();
+                sorted.sort();
+                prop_assert_eq!(&deletable, &sorted);
+
+                // The newest snapshot is never deleted even when keep_snapshots == 0.
+                let max_snap_entries = snap_entries.iter().copied().max().unwrap();
+                for set in &sets {
+                    if set.set_kind == ExportSetKind::Snapshot && set.entries == max_snap_entries {
+                        prop_assert!(!deletable.contains(&set.name));
+                    }
+                    // No set covering beyond the newest snapshot is ever deleted.
+                    if set.entries > max_snap_entries {
+                        prop_assert!(!deletable.contains(&set.name));
+                    }
+                }
+            }
+
+            #[test]
+            fn prune_export_sets_without_snapshots_deletes_nothing(
+                inc_specs in proptest::collection::vec((0_u64..500, 0_u64..200), 0..8),
+                keep_snapshots in 0_usize..4,
+            ) {
+                let sets: Vec<CustodySet> = inc_specs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, (base, delta))| CustodySet {
+                        name: format!("inc-{idx:02}.export"),
+                        set_kind: ExportSetKind::Incremental,
+                        base_ordinal: base,
+                        entries: base.saturating_add(delta),
+                    })
+                    .collect();
+                prop_assert!(prune_export_sets(&sets, keep_snapshots).is_empty());
+            }
+
+            #[test]
+            fn check_set_chain_rejects_non_snapshot_or_nonzero_base_head(
+                manifest in arb_manifest(),
+            ) {
+                prop_assume!(
+                    manifest.set_kind != ExportSetKind::Snapshot || manifest.base_ordinal != 0
+                );
+                let cursor = ReplicationCursor {
+                    ordinal: manifest.entries,
+                    digest: [0_u8; 32],
+                };
+                let verified = VerifiedExportSet {
+                    manifest,
+                    cursor_before: cursor,
+                    cursor_after: cursor,
+                };
+                prop_assert!(check_set_chain(&[verified]).is_err());
+            }
+        }
     }
 }

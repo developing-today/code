@@ -1,0 +1,122 @@
+[
+  {
+    "sha": "9a84a4093e79ee04c46ef76138a2e5a9a241e791",
+    "filename": "packages/ai/src/quota/cdp.ts",
+    "status": "modified",
+    "additions": 43,
+    "deletions": 6,
+    "changes": 49,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fcdp.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fcdp.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fcdp.ts?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -1,5 +1,12 @@\n import type { JsonObject, JsonValue, QuotaContext } from \"./types.js\"\n-import { asObject, envOf, isJsonObject, parseJsonValue } from \"./utils.js\"\n+import {\n+  asObject,\n+  envOf,\n+  isJsonObject,\n+  parseJsonValue,\n+  QUOTA_RESPONSE_MAX_BYTES,\n+  readQuotaJson,\n+} from \"./utils.js\"\n \n /**\n  * Console-session reads through the laptop browser's Chrome DevTools\n@@ -64,9 +71,11 @@ export const cdpBaseOf = (ctx: QuotaContext): string => {\n \n const httpJson = async (url: string, init?: RequestInit): Promise<JsonValue> => {\n   const response = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) })\n-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`)\n-  const parsed: JsonValue = await response.json()\n-  return parsed\n+  if (!response.ok) {\n+    await response.body?.cancel().catch(() => {})\n+    throw new Error(`HTTP ${response.status} for ${url}`)\n+  }\n+  return readQuotaJson(response)\n }\n \n /**\n@@ -238,13 +247,38 @@ export const cdpPageFetch = async (\n     const expression = `(async () => {\n       const paths = ${JSON.stringify(paths)};\n       const out = {};\n+      const readBoundedText = async (response) => {\n+        const reader = response.body?.getReader();\n+        if (!reader) return \"\";\n+        const decoder = new TextDecoder();\n+        let bytes = 0;\n+        let text = \"\";\n+        try {\n+          while (true) {\n+            const { done, value } = await reader.read();\n+            if (done) break;\n+            bytes += value.byteLength;\n+            if (bytes > ${QUOTA_RESPONSE_MAX_BYTES}) {\n+              throw new Error(\"Quota response exceeded ${QUOTA_RESPONSE_MAX_BYTES} bytes\");\n+            }\n+            text += decoder.decode(value, { stream: true });\n+          }\n+          return text + decoder.decode();\n+        } catch (error) {\n+          await reader.cancel().catch(() => {});\n+          throw error;\n+        } finally {\n+          reader.releaseLock();\n+        }\n+      };\n       for (const path of paths) {\n         try {\n           const r = await fetch(new URL(path, ${JSON.stringify(origin)}).toString(), {\n             headers: { Accept: \"application/json\" },\n             credentials: \"include\",\n+            signal: AbortSignal.timeout(10_000),\n           });\n-          out[path] = { status: r.status, url: r.url, text: await r.text() };\n+          out[path] = { status: r.status, url: r.url, text: await readBoundedText(r) };\n         } catch (e) {\n           out[path] = { status: 0, url: \"\", text: \"\", error: String(e) };\n         }\n@@ -279,7 +313,10 @@ export const cdpPageFetch = async (\n   } finally {\n     client?.close()\n     if (createdId) {\n-      await fetch(`${base}/json/close/${createdId}`, { signal: AbortSignal.timeout(5_000) }).catch(() => undefined)\n+      const closed = await fetch(`${base}/json/close/${createdId}`, { signal: AbortSignal.timeout(5_000) }).catch(\n+        () => undefined,\n+      )\n+      await closed?.body?.cancel().catch(() => undefined)\n     }\n   }\n }"
+  },
+  {
+    "sha": "8666996ae97cbafb3bb72e6b2fab2d9aa4f478d7",
+    "filename": "packages/ai/src/quota/providers/antigravity.ts",
+    "status": "modified",
+    "additions": 3,
+    "deletions": 4,
+    "changes": 7,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fantigravity.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fantigravity.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fantigravity.ts?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -196,10 +196,9 @@ const resolveCandidates = async (ctx: QuotaContext): Promise<AntigravityAuth[]>\n // ---- wire ----\n \n const antigravityHeaders = (): Record<string, string> => {\n-  const osNames: Record<string, string> = { win32: \"windows\", darwin: \"darwin\", linux: \"linux\" }\n-  const archNames: Record<string, string> = { x64: \"amd64\", arm64: \"arm64\" }\n-  const os = osNames[process.platform]\n-  const platformPart = os ? `${os}/${archNames[process.arch] ?? \"amd64\"}` : \"windows/amd64\"\n+  const os = process.platform === \"win32\" ? \"windows\" : process.platform === \"darwin\" ? \"darwin\" : process.platform === \"linux\" ? \"linux\" : undefined\n+  const arch = process.arch === \"arm64\" ? \"arm64\" : \"amd64\"\n+  const platformPart = os ? `${os}/${arch}` : \"windows/amd64\"\n   return {\n     \"User-Agent\": `antigravity/${ANTIGRAVITY_CLIENT_VERSION} ${platformPart}`,\n     \"X-Goog-Api-Client\": \"google-cloud-sdk vscode_cloudshelleditor/0.1\","
+  },
+  {
+    "sha": "73ebe9ab1b68e5b66cb996f3885f87cdfb943209",
+    "filename": "packages/ai/src/quota/providers/claude.ts",
+    "status": "modified",
+    "additions": 3,
+    "deletions": 9,
+    "changes": 12,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fclaude.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fclaude.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fclaude.ts?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -1,7 +1,7 @@\n import { readFileSync } from \"node:fs\"\n import { homedir } from \"node:os\"\n import { join } from \"node:path\"\n-import type { QuotaContext, QuotaProvider, QuotaResult, QuotaCredentialSource, JsonValue } from \"../types.js\"\n+import type { QuotaContext, QuotaProvider, QuotaResult, JsonValue } from \"../types.js\"\n import {\n   asNonEmptyString,\n   asObject,\n@@ -58,13 +58,6 @@ interface ClaudeCredential {\n   source: \"keychain\" | \"credentials-file\" | \"opencode-auth\" | \"env\"\n }\n \n-const SOURCE_MAP: Record<ClaudeCredential[\"source\"], QuotaCredentialSource> = {\n-  keychain: \"claude-code\",\n-  \"credentials-file\": \"claude-code\",\n-  \"opencode-auth\": \"opencode\",\n-  env: \"environment\",\n-}\n-\n const claudeConfigDirectory = (ctx: QuotaContext): string => {\n   const override = asNonEmptyString(envOf(ctx).CLAUDE_CONFIG_DIR)\n   return override ?? join(ctx.homeDir ?? homedir(), \".claude\")\n@@ -120,7 +113,8 @@ const withMetadata = (result: QuotaResult, credential: ClaudeCredential): QuotaR\n   ...(credential.expiresAt !== null\n     ? { credentialExpiresAt: new Date(credential.expiresAt).toISOString() }\n     : {}),\n-  credentialSource: SOURCE_MAP[credential.source],\n+  credentialSource:\n+    credential.source === \"opencode-auth\" ? \"opencode\" : credential.source === \"env\" ? \"environment\" : \"claude-code\",\n })\n \n // ---- usage payload transforms (providers/claude/transforms.js) ----"
+  },
+  {
+    "sha": "cf3efa0d424acf1fe044ab832fc9af862543a9ca",
+    "filename": "packages/ai/src/quota/providers/openrouter.ts",
+    "status": "modified",
+    "additions": 11,
+    "deletions": 5,
+    "changes": 16,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fopenrouter.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fopenrouter.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fopenrouter.ts?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -27,8 +27,6 @@ export const providerName = \"OpenRouter\"\n export const aliases = [\"openrouter\"]\n \n const OPENROUTER_API_BASE = \"https://openrouter.ai/api/v1\"\n-const PERIOD_SECONDS: Record<string, number> = { daily: 86400, weekly: 604800, monthly: 30 * 86400 }\n-\n export const resolveResetAt = (limitReset: JsonValue | undefined, nowMs: number): number | null => {\n   const now = new Date(nowMs)\n   const y = now.getUTCFullYear()\n@@ -130,7 +128,7 @@ export const provider: QuotaProvider = {\n \n       if (limit === null) {\n         windowKey = \"monthly\"\n-        windowSeconds = PERIOD_SECONDS.monthly\n+        windowSeconds = 30 * 86400\n         resetAt = resolveResetAt(\"monthly\", nowMs)\n         usedPercent = null\n         valueLabel = `$${formatMoney(usageMonthly)} spent`\n@@ -140,9 +138,17 @@ export const provider: QuotaProvider = {\n         const percent = limit > 0 ? (used / limit) * 100 : null\n         usedPercent = percent === null ? null : Math.min(100, percent)\n         valueLabel = `$${formatMoney(used)} / $${formatMoney(limit)}`\n-        if (typeof data.limit_reset === \"string\" && Object.hasOwn(PERIOD_SECONDS, data.limit_reset)) {\n+        if (data.limit_reset === \"daily\") {\n+          windowKey = data.limit_reset\n+          windowSeconds = 86400\n+          resetAt = resolveResetAt(data.limit_reset, nowMs)\n+        } else if (data.limit_reset === \"weekly\") {\n+          windowKey = data.limit_reset\n+          windowSeconds = 604800\n+          resetAt = resolveResetAt(data.limit_reset, nowMs)\n+        } else if (data.limit_reset === \"monthly\") {\n           windowKey = data.limit_reset\n-          windowSeconds = PERIOD_SECONDS[data.limit_reset]\n+          windowSeconds = 30 * 86400\n           resetAt = resolveResetAt(data.limit_reset, nowMs)\n         } else {\n           windowKey = \"key_limit\""
+  },
+  {
+    "sha": "d6adf0db5ed35d810f30e2a6989f9ac02689f82a",
+    "filename": "packages/ai/src/quota/providers/turso.ts",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 3,
+    "changes": 9,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fturso.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fturso.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fturso.ts?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -12,6 +12,7 @@ import {\n   toTimestamp,\n   toUsageWindow,\n   parseJsonValue,\n+  readQuotaJson,\n } from \"../utils.js\"\n \n /**\n@@ -200,9 +201,11 @@ export const fetchTursoQuota = async (ctx: QuotaContext): Promise<QuotaResult> =\n         headers: { Authorization: `Bearer ${token}` },\n         signal: AbortSignal.timeout(15_000),\n       })\n-      if (!response.ok) throw new Error(`turso ${path} HTTP ${response.status}`)\n-      const parsed: JsonValue = await response.json()\n-      return parsed\n+      if (!response.ok) {\n+        await response.body?.cancel().catch(() => {})\n+        throw new Error(`turso ${path} HTTP ${response.status}`)\n+      }\n+      return readQuotaJson(response)\n     }\n     const usage = await get(\"/usage\")\n     const subscription = await get(\"/subscription\")"
+  },
+  {
+    "sha": "ce003268f51ecb46b19e7c8024d582561822fcf9",
+    "filename": "packages/ai/src/quota/utils.ts",
+    "status": "modified",
+    "additions": 29,
+    "deletions": 8,
+    "changes": 37,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Futils.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Fsrc%2Fquota%2Futils.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Futils.ts?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -177,15 +177,36 @@ export const buildResult = (input: {\n  */\n export const QUOTA_RESPONSE_MAX_BYTES = 1 * 1024 * 1024\n \n-export const readQuotaJson = async (response: Response): Promise<JsonValue> => {\n-  const text = await response.text()\n-  // The cap is denominated in bytes, so measure the UTF-8 byte length \u2014\n-  // text.length counts UTF-16 code units and under-counts multi-byte\n-  // bodies by up to ~3x, letting a >cap payload pass on its alphabet\n-  // rather than its size (#1877).\n-  if (new TextEncoder().encode(text).length > QUOTA_RESPONSE_MAX_BYTES) {\n-    throw new Error(`Quota response exceeded ${QUOTA_RESPONSE_MAX_BYTES} bytes`)\n+/** Read up to QUOTA_RESPONSE_MAX_BYTES of a response body as text. */\n+const readBoundedResponseText = async (response: Response): Promise<string> => {\n+  if (response.body === null) return \"\"\n+  const reader = response.body.getReader()\n+  let totalBytes = 0\n+  const decoder = new TextDecoder()\n+  let text = \"\"\n+\n+  try {\n+    while (true) {\n+      const { done, value } = await reader.read()\n+      if (done) break\n+      totalBytes += value.byteLength\n+      if (totalBytes > QUOTA_RESPONSE_MAX_BYTES) {\n+        throw new Error(`Quota response exceeded ${QUOTA_RESPONSE_MAX_BYTES} bytes`)\n+      }\n+      text += decoder.decode(value, { stream: true })\n+    }\n+  } catch (err) {\n+    await reader.cancel().catch(() => {})\n+    throw err\n+  } finally {\n+    reader.releaseLock()\n   }\n+\n+  return text + decoder.decode()\n+}\n+\n+export const readQuotaJson = async (response: Response): Promise<JsonValue> => {\n+  const text = await readBoundedResponseText(response)\n   // JSON.parse yields exactly the JsonValue grammar; the annotation\n   // records that contract at the boundary.\n   const parsed: JsonValue = JSON.parse(text.replace(/^\\uFEFF/, \"\"))"
+  },
+  {
+    "sha": "5ece95fc240ecb9cd9253a8babceb2409ac22d1b",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 24,
+    "deletions": 0,
+    "changes": 24,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -18,6 +18,30 @@ import { toClaudeUsage } from \"../src/quota/providers/claude.js\"\n import { normalizeOpenDesignCredential, parseCodingPlanWindows } from \"../src/quota/providers/opendesign.js\"\n import { readFileSync } from \"node:fs\"\n \n+describe(\"bounded quota JSON reader\", () => {\n+  test(\"parses a streamed response body\", async () => {\n+    await expect(readQuotaJson(new Response('{\"ok\":true}'))).resolves.toEqual({ ok: true })\n+  })\n+\n+  test(\"caps UTF-8 bytes before decoding rather than checking string length afterward\", async () => {\n+    const value = `\"${\"\\u00e9\".repeat(Math.floor(QUOTA_RESPONSE_MAX_BYTES / 2) + 1)}\"`\n+    let cancelled = false\n+    const response = new Response(\n+      new ReadableStream({\n+        start(controller) {\n+          controller.enqueue(new TextEncoder().encode(value))\n+        },\n+        cancel() {\n+          cancelled = true\n+        },\n+      }),\n+    )\n+\n+    await expect(readQuotaJson(response)).rejects.toThrow(`Quota response exceeded ${QUOTA_RESPONSE_MAX_BYTES} bytes`)\n+    expect(cancelled).toBe(true)\n+  })\n+})\n+\n describe(\"mistral console budget mapping\", () => {\n   // The live billing.budget payload shape, captured 2026-11-05 from\n   // admin.mistral.ai (percentages and budgets as the console reports"
+  },
+  {
+    "sha": "0491121883f6862fe384aebd3131f8685a2b61b6",
+    "filename": "packages/cli/src/commands/handlers/quota.ts",
+    "status": "modified",
+    "additions": 7,
+    "deletions": 4,
+    "changes": 11,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fcli%2Fsrc%2Fcommands%2Fhandlers%2Fquota.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/packages%2Fcli%2Fsrc%2Fcommands%2Fhandlers%2Fquota.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fcli%2Fsrc%2Fcommands%2Fhandlers%2Fquota.ts?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -8,6 +8,7 @@ import {\n   listConfiguredQuotaProviders,\n   parseJsonValue,\n   resolveQuotaProviderName,\n+  toNumber,\n   type JsonObject,\n   type JsonValue,\n   type QuotaContext,\n@@ -47,8 +48,10 @@ import { errorMessage } from \"../../util/error\"\n const DEFAULT_QUOTA_TIMEOUT_MS = 30_000\n \n const quotaTimeoutMs = (): number => {\n-  const parsed = Number(process.env.OPENCODE_QUOTA_TIMEOUT_MS)\n-  return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 2_147_483_647 ? parsed : DEFAULT_QUOTA_TIMEOUT_MS\n+  const parsed = toNumber(process.env.OPENCODE_QUOTA_TIMEOUT_MS)\n+  return parsed !== null && Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 2_147_483_647\n+    ? parsed\n+    : DEFAULT_QUOTA_TIMEOUT_MS\n }\n \n interface GlobalPaths {\n@@ -237,7 +240,7 @@ export const readConfigFacts = (\n \n   const disabledProviders = new Set<string>()\n   const instances = new Map<string, { base: string; name?: string }>()\n-  const providerConfig: Record<string, JsonObject> = {}\n+  const providerConfig = Object.create(null) as Record<string, JsonObject>\n \n   for (const file of [...new Set(files)]) {\n     let document: JsonObject | undefined\n@@ -263,7 +266,7 @@ export const readConfigFacts = (\n       for (const [id, definition] of Object.entries(section)) {\n         if (!isJsonObject(definition)) continue\n         const record = definition\n-        providerConfig[id] = { ...(providerConfig[id] ?? {}), ...record }\n+        providerConfig[id] = { ...providerConfig[id], ...record }\n         const base = typeof record.instanceOf === \"string\" ? record.instanceOf : undefined\n         if (base) {\n           instances.set(id, {"
+  },
+  {
+    "sha": "b7c59bf272270255d4e99a454d0a93ec9f849c2b",
+    "filename": "script/check-bounded-http.allowlist.txt",
+    "status": "modified",
+    "additions": 4,
+    "deletions": 0,
+    "changes": 4,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/script%2Fcheck-bounded-http.allowlist.txt",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/script%2Fcheck-bounded-http.allowlist.txt",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/script%2Fcheck-bounded-http.allowlist.txt?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -378,3 +378,7 @@ services/files/src/index.test.ts :: expect(await response.text()).toBe(CONTENT)\n services/files/src/index.test.ts :: expect(await response.text()).toBe(CONTENT) :: test file: in-process worker.fetch against a mocked R2 bucket with a 10-byte fixture \u2014 no network egress, body bounded by the fixture (#1688, #1646)\n services/files/src/index.test.ts :: expect(await response.text()).toBe(\"2345\") :: test file: in-process worker.fetch against a mocked R2 bucket with a 10-byte fixture \u2014 no network egress, body bounded by the fixture (#1688, #1646)\n services/files/src/index.test.ts :: expect(await response.text()).toBe(\"789\") :: test file: in-process worker.fetch against a mocked R2 bucket with a 10-byte fixture \u2014 no network egress, body bounded by the fixture (#1688, #1646)\n+# Quota provider reads: CDP requests and Turso share the streaming 1 MiB JSON reader.\n+packages/ai/src/quota/cdp.ts :: const response = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) }) :: local CDP bridge call has a 10s deadline and its response is consumed by readQuotaJson with a 1 MiB streaming byte cap\n+packages/ai/src/quota/cdp.ts :: const r = await fetch(new URL(path, ${JSON.stringify(origin)}).toString(), { :: same-origin provider-page fetch has a 10s deadline; its body is streamed and capped at 1 MiB before text decoding\n+packages/ai/src/quota/cdp.ts :: const closed = await fetch(`${base}/json/close/${createdId}`, { signal: AbortSignal.timeout(5_000) }).catch( :: local CDP close command has a 5s deadline and immediately cancels any response body instead of reading it"
+  },
+  {
+    "sha": "625c18f40f2c55a1564278511e00a1185278ed2e",
+    "filename": "script/check-numeric-boundaries.allowlist.txt",
+    "status": "modified",
+    "additions": 2,
+    "deletions": 0,
+    "changes": 2,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7e1632de591e7c57153b9b25f688d41f469cf37/script%2Fcheck-numeric-boundaries.allowlist.txt",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7e1632de591e7c57153b9b25f688d41f469cf37/script%2Fcheck-numeric-boundaries.allowlist.txt",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/script%2Fcheck-numeric-boundaries.allowlist.txt?ref=d7e1632de591e7c57153b9b25f688d41f469cf37",
+    "patch": "@@ -7,6 +7,8 @@\n # #993 primitives is #993/#994 scope, not this net's).\n # Entries are occurrence-aware: N identical lines in a file need N entries.\n # An entry whose line no longer matches is stale and fails the gate.\n+packages/ai/src/quota/providers/groq.ts :: const parsed = Number(text) :: #1793 strict plain-count parse: the text has already matched a plain non-negative decimal pattern (digits with an optional fraction - no sign, hex, or exponent) before this conversion, and the result is rejected unless finite; @opencode/ai cannot depend on core's number module without reversing the package dependency direction\n+packages/ai/src/quota/utils.ts :: const parsed = Number(value) :: quota's single string-to-number boundary accepts only JSON strings/numbers and rejects non-finite results; @opencode/ai cannot depend on core's number module without reversing the package dependency direction\n packages/core/src/codemode/web.ts :: const declared = Number(response.headers.get(\"content-length\")) :: pre-existing bare conversion inventoried as the #995 baseline for design #992; not migrated by this net (#993/#994 scope)\n packages/core/src/config/plugin/command.ts :: const last = Math.max(0, ...placeholders.map((item) => Number(item.slice(1)))) :: pre-existing bare conversion inventoried as the #995 baseline for design #992; not migrated by this net (#993/#994 scope)\n packages/core/src/config/plugin/command.ts :: const position = Number(index) :: pre-existing bare conversion inventoried as the #995 baseline for design #992; not migrated by this net (#993/#994 scope)"
+  }
+]

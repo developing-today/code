@@ -1,0 +1,28 @@
+{
+  "contract": { "file": "pkgs/id/contract/shell-contract.v1.json", "name": "id-shell", "version": 1 },
+  "excludes": [
+    "world hosting and program authoring — the Android shell is a remote-drive client of a world host; it installs no programs and compiles nothing",
+    "records — the bridge's sends are the pre-join module info query, the join that names that module, relayed pointer input, typed text, keys and the surface grid as paste, input and resize frames (#29615), answers to presented forms as form_result frames (#29878, proven against a live host in tests/live_form.rs), and world chat as chat frames (#30232, tests/live_chat.rs); the app's other surfaces are not session frames",
+    "provider offers — no F13.7 capability providers are declared or answered",
+    "history resume — after a relay drop the bridge rejoins with the same capability up to three times (#26044), but presents no `after` or resume token, so each rejoin takes a fresh snapshot"
+  ],
+  "platform": "android",
+  "posture": "remote-only: the shell is a presentation client of a remote world host reached over iroh; it hosts no world and implements no hosted or quota surface",
+  "presentation": {
+    "error": "not presented as content: an error frame refuses the session and surfaces as a session failure",
+    "events": "chat events are folded into the app's chat panel, the last 50 lines named by the snapshot's participants (#30232); other events are folded into the session's sequence tracking, and the presented content is the view frame that follows them",
+    "form": "a form/1 surface renders as native controls and is answered with form_result; form_result_status closes it or presents it again under a fresh token (#29878)",
+    "screen": "the view frame's text projection (`data`) and, when the host supplies one, its versioned surface, rendered by the Android app",
+    "surface_less_view": "the legacy `data` text fallback"
+  },
+  "presents": ["event", "form_result_status", "module_info", "snapshot", "view"],
+  "providers": [],
+  "reconnect": "a relay drop is rejoined with backoff, fresh each time: the bridge presents no `after` / resume token, so a rejoin takes a fresh snapshot",
+  "recorded_for": "Android shell conformance (issue #18570); the recorded session is captured from the bridge's actual join and view path (`join_world_session` over an iroh loopback host), with the join capability redacted",
+  "sends": ["chat", "form_result", "info", "input", "join", "paste", "pointer", "resize"],
+  "shell": "id-android-remote",
+  "statement": "shell-capability-statement",
+  "transport": "iroh (contract transport 'iroh', alpn /id-world/1)",
+  "version": 1,
+  "workflow": ["join", "pointer", "resize", "paste"]
+}

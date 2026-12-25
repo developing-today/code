@@ -26,6 +26,8 @@
 
 import { isObj, type Json, type JsonObject } from "./queue-validate.ts";
 
+export type SessionTask = { id: number; claimedAt: string | null; notBefore: string | null; startedAt: string | null };
+
 export interface TaskRow {
   id: number;
   queue: string;
@@ -49,6 +51,10 @@ export interface TaskRow {
   claim_model: string | null;
   claim_variant: string | null;
   claim_session_id: string | null;
+  /** The resume hint (#18274 store extension): the native
+   *  resume_session_id column, ported so the door can serve
+   *  resume-update. */
+  resume_session_id: string | null;
   progress: Json;
   result: Json;
   last_error: string | null;
@@ -65,6 +71,28 @@ export interface TaskRow {
   dep_next_recheck_at: string | null;
   dep_blocked_until: string | null;
   dep_recheck_seconds: number | null;
+  /** The terminal-resolution columns (#18274 store extension):
+   *  the native resolution family, ported so the door can serve
+   *  resolution-backfill. */
+  resolution: string | null;
+  resolution_category: string | null;
+  resolution_substatus: string | null;
+  resolution_reason: string | null;
+  resolution_ref: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+}
+
+/** The resolution-backfill census (#18274): the native
+ *  verb_resolution_backfill result row — terminal rows counted,
+ *  the three proved classes filled, the rest left unresolved. */
+export interface ResolutionBackfillResult {
+  census: number;
+  proved: number;
+  verified: number;
+  already_solved: number;
+  duplicates: number;
+  unresolved: number;
 }
 
 export interface LedgerRow {
@@ -424,6 +452,9 @@ export interface QueueStore {
    *  bounded reader below on large D1 tables: full loads exceed the
    *  50 MB D1 response cap on production-shaped data (#14987). */
   allTasks(): Promise<TaskRow[]>;
+  latestSessionTask(sessionId: string): Promise<SessionTask | null>;
+  /** Oldest matching blocked tasks only. Never read the entire production queue. */
+  recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]>;
   /** Bounded enqueue-dedupe scan (#14987 CF-2b): live-status rows
    *  whose payload kind matches, id ASC — the same rows
    *  liveIdentityHolder examined via allTasks, without the full
@@ -477,7 +508,12 @@ export interface QueueStore {
    * `guard` field still equals its expected value; returns whether
    * a row was updated. This is the claim atomicity primitive.
    */
-  conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean>;
+  conditionalUpdateTask(
+    id: number,
+    guard: Partial<TaskRow>,
+    set: Partial<TaskRow>,
+    recheck?: { leaseFree: true; quarantineEventId?: number },
+  ): Promise<boolean>;
   /** Unconditional field update (post-claim fixups, lifecycle verbs). */
   updateTask(id: number, set: Partial<TaskRow>): Promise<void>;
 
@@ -586,6 +622,13 @@ export interface QueueStore {
    *  broker's sync worker fulfills it, the door never writes GitHub. */
   insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow>;
 
+  /** The resolution backfill (#18274): infer only the terminal
+   *  resolutions the stored record proves (the native
+   *  verb_resolution_backfill updates, in its order — verified,
+   *  already-solved, duplicates), idempotently, and return the
+   *  census. Ambiguous legacy rows stay NULL. */
+  resolutionBackfill(): Promise<ResolutionBackfillResult>;
+
   /** What the health verb reports about this backend. */
   describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }>;
 }
@@ -665,6 +708,37 @@ export class FixtureQueueStore implements QueueStore {
 
   async allTasks(): Promise<TaskRow[]> {
     return [...this.tasks.values()].sort((a, b) => a.id - b.id).map((t) => clone(t));
+  }
+
+  async latestSessionTask(sessionId: string): Promise<SessionTask | null> {
+    let best: TaskRow | undefined;
+    for (const task of await this.allTasks()) {
+      if (!isObj(task.progress) || task.progress["session_id"] !== sessionId) continue;
+      const claimed = task.claimed_at ?? "";
+      if (!best || claimed > (best.claimed_at ?? "") || (claimed === (best.claimed_at ?? "") && task.id > best.id))
+        best = task;
+    }
+    if (!best) return null;
+    let startedAt: string | null = null;
+    for (const ev of await this.eventsForTask(best.id)) {
+      if (ev.kind === "session_bound" && isObj(ev.detail) && ev.detail["session_id"] === sessionId) {
+        startedAt = ev.created_at;
+      }
+    }
+    return { id: best.id, claimedAt: best.claimed_at, notBefore: best.not_before, startedAt };
+  }
+
+  async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {
+    return (await this.allTasks())
+      .filter(
+        (r) =>
+          r.status === "blocked" &&
+          (kind === "quarantine"
+            ? (r.last_error ?? "").startsWith("quarantined by claim path")
+            : isObj(r.ready_condition) && r.ready_condition["kind"] === "time"),
+      )
+      .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : a.id - b.id))
+      .slice(0, Math.max(0, limit));
   }
 
   async liveIdentityCandidates(kind: string, statuses: string[]): Promise<TaskRow[]> {
@@ -940,9 +1014,21 @@ export class FixtureQueueStore implements QueueStore {
     return rows;
   }
 
-  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
+  async conditionalUpdateTask(
+    id: number,
+    guard: Partial<TaskRow>,
+    set: Partial<TaskRow>,
+    recheck?: { leaseFree: true; quarantineEventId?: number },
+  ): Promise<boolean> {
     const t = this.tasks.get(id);
     if (!t) return false;
+    if (recheck) {
+      if (this.leases.has(id)) return false;
+      if (recheck.quarantineEventId !== undefined) {
+        const last = this.events.filter((e) => e.task_id === id).pop();
+        if (last?.id !== recheck.quarantineEventId) return false;
+      }
+    }
     for (const [k, v] of Object.entries(guard)) {
       if (JSON.stringify(t[k as keyof TaskRow] ?? null) !== JSON.stringify(v ?? null)) {
         return false;
@@ -955,6 +1041,73 @@ export class FixtureQueueStore implements QueueStore {
   async updateTask(id: number, set: Partial<TaskRow>): Promise<void> {
     const t = this.tasks.get(id);
     if (t) Object.assign(t, clone(set));
+  }
+
+  /** The native verb_resolution_backfill updates, in JS over the
+   *  fixture rows (the SQL stores run the native UPDATEs verbatim):
+   *  same predicates, same field values, same order. */
+  async resolutionBackfill(): Promise<ResolutionBackfillResult> {
+    const terminal = (t: TaskRow) => t.status === "done" || t.status === "cancelled" || t.status === "failed";
+    const census = [...this.tasks.values()].filter(terminal).length;
+    const resultObj = (t: TaskRow): JsonObject => (isObj(t.result) ? (t.result as JsonObject) : {});
+    const stamp = (t: TaskRow) => {
+      t.resolved_by = t.worker_id ?? "resolution-backfill";
+      t.resolved_at = t.completed_at ?? t.updated_at ?? t.created_at;
+    };
+    let verified = 0;
+    for (const t of this.tasks.values()) {
+      const verdict = resultObj(t)["disposition"];
+      if (
+        t.status === "done" &&
+        t.resolution === null &&
+        isObj(verdict) &&
+        ((verdict as JsonObject)["verdict"] === "closed_verified" ||
+          (verdict as JsonObject)["verdict"] === "merged_verified")
+      ) {
+        t.resolution = "done";
+        t.resolution_category = "success";
+        t.resolution_substatus = "verified";
+        stamp(t);
+        verified++;
+      }
+    }
+    let alreadySolved = 0;
+    for (const t of this.tasks.values()) {
+      if (t.status === "done" && t.resolution === null && resultObj(t)["triage_outcome"] === "already_solved") {
+        t.resolution = "already_solved";
+        t.resolution_category = "success";
+        t.resolution_substatus = "premise_already_met";
+        stamp(t);
+        alreadySolved++;
+      }
+    }
+    let duplicates = 0;
+    const live = new Set(["queued", "claimed", "parked", "blocked", "done"]);
+    for (const t of this.tasks.values()) {
+      if (t.status !== "cancelled" || t.resolution !== null || t.dedupe_key === null) continue;
+      const cancelReason = resultObj(t)["cancel_reason"];
+      const lower = typeof cancelReason === "string" ? cancelReason.toLowerCase() : "";
+      if (!lower.includes("dedupe") && !lower.includes("duplicate")) continue;
+      const twins = [...this.tasks.values()].filter(
+        (o) => o.queue === t.queue && o.dedupe_key === t.dedupe_key && o.id !== t.id && live.has(o.status),
+      );
+      if (twins.length !== 1) continue;
+      t.resolution = "duplicate";
+      t.resolution_category = "redirection";
+      t.resolution_ref = `task:${(twins[0] as TaskRow).id}`;
+      t.resolution_reason = "Uniquely identified as a duplicate of the surviving task during Q2 backfill";
+      stamp(t);
+      duplicates++;
+    }
+    const resolved = [...this.tasks.values()].filter((t) => terminal(t) && t.resolution !== null).length;
+    return {
+      census,
+      proved: verified + alreadySolved + duplicates,
+      verified,
+      already_solved: alreadySolved,
+      duplicates,
+      unresolved: census - resolved,
+    };
   }
 
   async getLedger(taskId: number): Promise<LedgerRow | null> {

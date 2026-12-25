@@ -304,5 +304,106 @@ class StateAndProbeTests(Harness):
         self.assertEqual(cm.exception.code, 2)
 
 
+class ArgumentAndStateBoundaryTests(unittest.TestCase):
+    """#23852: bad timeout/probe args are usage errors; corrupt
+    state degrades per-field and can never suppress the alert."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name) / "state.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_main(self, argv):
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            try:
+                return ct.main(argv), out.getvalue()
+            except SystemExit as err:
+                return err.code, out.getvalue()
+
+    def test_bad_timeout_and_empty_probe_args_are_usage_errors(self):
+        base = ["--state", str(self.state)]
+        for argv in (
+            base + ["--probe-result", "fail", "--probe-timeout", "nan"],
+            base + ["--probe-result", "fail", "--probe-timeout", "inf"],
+            base + ["--probe-result", "fail", "--probe-timeout", "-1"],
+            base + ["--probe-result", "fail", "--probe-timeout", "0"],
+            base + ["--probe-cmd", ""],
+            base + ["--probe-cmd", "   "],
+            base + ["--probe-cmd", "'unterminated"],
+            base + ["--tcp", ""],
+            base + ["--tcp", "127.0.0.1:99999"],
+            base + ["--tcp", "127.0.0.1: 9"],
+            base + ["--tcp", ":9"],
+            base + ["--probe-result", "ok", "--now", ""],
+            base + ["--probe-result", "ok", "--repo", ""],
+            ["--state", "", "--probe-result", "ok"],
+        ):
+            code, _ = self.run_main(argv)
+            self.assertEqual(code, 2, argv)
+
+    def test_corrupt_state_fields_degrade_to_defaults(self):
+        self.state.write_text(
+            json.dumps(
+                {
+                    "consecutive_failures": -1000000,
+                    "window_start": None,
+                    "alerted": "yes",
+                    "incident": "x",
+                }
+            )
+        )
+        state = ct.load_state(self.state)
+        self.assertEqual(state["consecutive_failures"], 0)
+        self.assertIs(state["alerted"], False)
+        self.assertIsNone(state["incident"])
+        self.state.write_text(json.dumps({"consecutive_failures": "x"}))
+        self.assertEqual(ct.load_state(self.state)["consecutive_failures"], 0)
+        self.state.write_text(json.dumps({"consecutive_failures": True}))
+        self.assertEqual(ct.load_state(self.state)["consecutive_failures"], 0)
+
+    def test_corrupt_state_still_alerts_at_threshold(self):
+        self.state.write_text(json.dumps({"consecutive_failures": -1000000}))
+        code = None
+        for _ in range(2):
+            code, out = self.run_main(
+                [
+                    "--state",
+                    str(self.state),
+                    "--probe-result",
+                    "fail",
+                    "--threshold",
+                    "2",
+                    "--now",
+                    "2026-12-12T00:00:00Z",
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("unreachable", json.loads(out)["message"])
+
+    def test_alerted_without_window_start_does_not_crash_recovery(self):
+        self.state.write_text(
+            json.dumps(
+                {"consecutive_failures": 3, "alerted": True, "window_start": None}
+            )
+        )
+        code, out = self.run_main(
+            [
+                "--state",
+                str(self.state),
+                "--probe-result",
+                "ok",
+                "--now",
+                "2026-12-12T00:00:00Z",
+            ]
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out)["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

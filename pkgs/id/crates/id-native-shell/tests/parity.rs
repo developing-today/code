@@ -13,6 +13,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_native_shell::events::{NativeEvent, native_event_frame};
+use id_native_shell::offline_working_set::{
+    Observation, Plan, Request, Status, plan, plan_offline_presence,
+};
 use id_native_shell::render::ScreenGrid;
 use id_native_shell::{SessionState, chat_frame, input_frame, paste_frame, resize_frame};
 use serde_json::json;
@@ -92,6 +95,63 @@ fn native_presentation_matches_terminal_projection_for_a_screen_view() {
     // And the styled runs keep the two style groups separate.
     assert_eq!(ScreenGrid::row_runs(&grid.rows[1]).len(), 1);
     assert!(ScreenGrid::row_runs(&grid.rows[1])[0].3);
+}
+
+#[test]
+fn offline_working_set_outcomes_match_the_shared_cross_shell_fixture() {
+    // Oracle (issue #26074): pkgs/id/fixtures/offline-working-set.json is
+    // the shared fixture the web shell's offline working-set outcomes are
+    // documented against. Driving that same fixture through the native
+    // shell's offline entry points must reproduce the fixture's expected
+    // offline plan exactly — item statuses in request order and the
+    // aggregate counts — so native/web drift in offline behaviour fails
+    // here, in the parity suite, instead of staying invisible.
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/offline-working-set.json"))
+            .expect("shared offline working-set fixture parses");
+    let request: Request =
+        serde_json::from_value(fixture["request"].clone()).expect("fixture request");
+    let inventory: Vec<Observation> =
+        serde_json::from_value(fixture["inventory"].clone()).expect("fixture inventory");
+    let expected_offline: Plan =
+        serde_json::from_value(fixture["expectedOffline"].clone()).expect("fixture offline plan");
+
+    // The planner's offline projection of the full inventory…
+    let via_plan = plan(&request, &inventory, true).expect("offline plan");
+    assert_eq!(via_plan, expected_offline);
+
+    // …and the native readback entry point, which sees only the locally
+    // saved IDs, must land on the same plan: the two native routes to an
+    // offline working set cannot disagree with each other or the fixture.
+    let saved: Vec<String> = inventory
+        .iter()
+        .filter(|entry| entry.locally_available)
+        .map(|entry| entry.id.clone())
+        .collect();
+    let via_presence = plan_offline_presence(&request, &saved).expect("offline presence plan");
+    assert_eq!(via_presence, expected_offline);
+    assert_eq!(via_presence, via_plan);
+
+    // Offline parity never claims verified readiness: that is the
+    // contract-level outcome the web shell documents for a saved set.
+    assert_eq!((via_plan.ready_objects, via_plan.ready_bytes), (0, 0));
+    assert!(
+        via_plan
+            .items
+            .iter()
+            .all(|item| item.status == Status::OfflineUnverified || item.status == Status::Missing),
+        "offline items are only offline_unverified or missing"
+    );
+
+    // Divergence is visible to this suite: the live projection of the
+    // same fixture is a different plan, and a tampered expectation
+    // (one flipped status) matches neither native entry point.
+    let live = plan(&request, &inventory, false).expect("live plan");
+    assert_ne!(live, expected_offline);
+    let mut diverged = expected_offline.clone();
+    diverged.items[0].status = Status::Ready;
+    assert_ne!(via_plan, diverged);
+    assert_ne!(via_presence, diverged);
 }
 
 #[test]

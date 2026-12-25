@@ -40,6 +40,13 @@ pub struct ClientDiscoveryConfig {
     pub subscribed_registries: Vec<[u8; 32]>,
     /// When true, the client must never open a direct connection.
     pub relay_required: bool,
+    /// When true, the client joins only worlds whose pre-join facts
+    /// record verifies against the announcement's `facts_hash`
+    /// (#18843 step 3a). When false (the default), a join without a
+    /// verified record still proceeds, and the plan carries the
+    /// explicit no-facts warning for the client to show
+    /// ([`crate::discovery_join::FactsState::disclosure`]).
+    pub facts_required: bool,
 }
 
 impl ClientDiscoveryConfig {
@@ -55,6 +62,7 @@ impl ClientDiscoveryConfig {
         Self {
             subscribed_registries: vec![curated_registry_key],
             relay_required: false,
+            facts_required: false,
         }
     }
 
@@ -76,6 +84,49 @@ impl ClientDiscoveryConfig {
         self.subscribed_registries
             .iter()
             .any(|key| key == registry_key)
+    }
+
+    /// Whether this client follows no registries (invite links only).
+    #[must_use]
+    pub fn is_invite_only(&self) -> bool {
+        self.subscribed_registries.is_empty()
+    }
+
+    /// Number of registries this client currently follows.
+    #[must_use]
+    pub fn subscription_count(&self) -> usize {
+        self.subscribed_registries.len()
+    }
+
+    /// Whether this client permits direct (hole-punched) peer connections.
+    #[must_use]
+    pub const fn allows_direct_connections(&self) -> bool {
+        direct_connections_allowed(self.relay_required)
+    }
+
+    /// Return a copy of this configuration with `relay_required` set to `required`.
+    #[must_use]
+    pub fn with_relay_required(mut self, required: bool) -> Self {
+        self.relay_required = required;
+        self
+    }
+
+    /// Return a copy of this configuration with `facts_required` set to `required`.
+    #[must_use]
+    pub fn with_facts_required(mut self, required: bool) -> Self {
+        self.facts_required = required;
+        self
+    }
+
+    /// The honest UI disclosure when relay-required mode is active, or `None`
+    /// when direct connections are allowed.
+    #[must_use]
+    pub const fn relay_disclosure(&self) -> Option<&'static str> {
+        if self.relay_required {
+            Some(RELAY_REQUIRED_DISCLOSURE)
+        } else {
+            None
+        }
     }
 }
 
@@ -117,6 +168,7 @@ mod tests {
         let config = ClientDiscoveryConfig::fresh_self_host();
         assert!(config.subscribed_registries.is_empty());
         assert!(!config.relay_required);
+        assert!(!config.facts_required);
         assert_eq!(config, ClientDiscoveryConfig::default());
     }
 
@@ -159,5 +211,126 @@ mod tests {
         assert!(direct_connections_allowed(false));
         assert!(!direct_connections_allowed(true));
         assert!(RELAY_REQUIRED_DISCLOSURE.contains("expose your IP"));
+    }
+
+    #[test]
+    fn builders_and_query_helpers_reflect_policy_state() {
+        let self_host = ClientDiscoveryConfig::fresh_self_host();
+        assert!(self_host.is_invite_only());
+        assert_eq!(self_host.subscription_count(), 0);
+        assert!(self_host.allows_direct_connections());
+        assert_eq!(self_host.relay_disclosure(), None);
+
+        let strict = ClientDiscoveryConfig::hosted_with_curated([3_u8; 32])
+            .with_relay_required(true)
+            .with_facts_required(true);
+        assert!(!strict.is_invite_only());
+        assert_eq!(strict.subscription_count(), 1);
+        assert!(!strict.allows_direct_connections());
+        assert!(strict.facts_required);
+        assert_eq!(strict.relay_disclosure(), Some(RELAY_REQUIRED_DISCLOSURE));
+    }
+
+    use proptest::prelude::*;
+
+    #[derive(Clone, Copy, Debug)]
+    enum SubOp {
+        Subscribe(u8),
+        Unsubscribe(u8),
+    }
+
+    fn sub_op_strategy() -> impl Strategy<Value = SubOp> {
+        prop_oneof![
+            (0u8..8).prop_map(SubOp::Subscribe),
+            (0u8..8).prop_map(SubOp::Unsubscribe),
+        ]
+    }
+
+    fn visibility_strategy() -> impl Strategy<Value = Option<Visibility>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(Visibility::Unlisted)),
+            Just(Some(Visibility::Listed)),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+        /// Arbitrary subscribe/unsubscribe sequences preserve insertion order,
+        /// uniqueness, idempotence, and exact membership against an ordered-set
+        /// reference model.
+        #[test]
+        fn subscribe_unsubscribe_matches_ordered_set_model(
+            initial_curated in prop::option::of(0u8..8),
+            ops in prop::collection::vec(sub_op_strategy(), 0..=48),
+        ) {
+            let mut config = match initial_curated {
+                Some(k) => ClientDiscoveryConfig::hosted_with_curated([k; 32]),
+                None => ClientDiscoveryConfig::fresh_self_host(),
+            };
+            let mut model: Vec<[u8; 32]> = match initial_curated {
+                Some(k) => vec![[k; 32]],
+                None => Vec::new(),
+            };
+
+            for op in ops {
+                match op {
+                    SubOp::Subscribe(byte) => {
+                        let key = [byte; 32];
+                        config.subscribe(key);
+                        // Idempotence: subscribing twice has no extra effect.
+                        config.subscribe(key);
+                        if !model.contains(&key) {
+                            model.push(key);
+                        }
+                    }
+                    SubOp::Unsubscribe(byte) => {
+                        let key = [byte; 32];
+                        config.unsubscribe(&key);
+                        // Idempotence: unsubscribing twice has no extra effect.
+                        config.unsubscribe(&key);
+                        model.retain(|k| k != &key);
+                    }
+                }
+
+                prop_assert_eq!(&config.subscribed_registries, &model);
+                for probe in 0u8..8 {
+                    let key = [probe; 32];
+                    prop_assert_eq!(config.is_subscribed(&key), model.contains(&key));
+                }
+            }
+        }
+
+        /// Visibility policy invariants: registry-listable implies
+        /// pkarr-publishable, private (`None`) is undiscoverable, and
+        /// `Unlisted` never enters a registry.
+        #[test]
+        fn visibility_invariants_hold_for_all_states(vis in visibility_strategy()) {
+            if registry_listable(vis) {
+                prop_assert!(pkarr_publishable(vis));
+            }
+            match vis {
+                None => {
+                    prop_assert!(!pkarr_publishable(vis));
+                    prop_assert!(!registry_listable(vis));
+                }
+                Some(Visibility::Unlisted) => {
+                    prop_assert!(pkarr_publishable(vis));
+                    prop_assert!(!registry_listable(vis));
+                }
+                Some(Visibility::Listed) => {
+                    prop_assert!(pkarr_publishable(vis));
+                    prop_assert!(registry_listable(vis));
+                }
+            }
+        }
+
+        /// `direct_connections_allowed` is the exact boolean negation of
+        /// `relay_required`.
+        #[test]
+        fn direct_connections_allowed_is_exact_negation(relay_required in any::<bool>()) {
+            prop_assert_eq!(direct_connections_allowed(relay_required), !relay_required);
+        }
     }
 }

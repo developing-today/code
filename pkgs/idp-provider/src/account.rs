@@ -1,7 +1,8 @@
-//! The pending-claim approval surface (#13972 §4, #16655):
-//! `GET /account/pending`, `POST /account/pending/approve`,
-//! `POST /account/pending/reject` — and, below, the passkey
-//! binding + attachment surface (#17188, slice 2 of #13973)
+//! The account session surface: linked-door status and retained
+//! identity history (`GET /account/links`, #13415), pending-claim
+//! approval (`GET /account/pending`, `POST /account/pending/approve`,
+//! `POST /account/pending/reject`, #13972 §4/#16655), and, below, the
+//! passkey binding + attachment surface (#17188, slice 2 of #13973)
 //! under `/account/passkeys`, on the same session discipline.
 //!
 //! Every act here requires an account session (see `session.rs`):
@@ -32,7 +33,7 @@ use axum::{
     Json,
     extract::{Form, State},
     http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
 };
 use serde::Deserialize;
 
@@ -147,6 +148,185 @@ pub async fn pending_list(State(st): State<crate::AppState>, headers: HeaderMap)
         })).collect::<Vec<_>>(),
     }))
     .into_response()
+}
+
+/// `GET /account/links` (#13415): the session's account lists every
+/// identity row it has ever had — active doors, pending claims, and
+/// the retained unlinked history — with each row's status and link
+/// timestamps. Same discipline as `/account/pending`: a missing
+/// session is a 401 denial (audited), and the read is rate-limited
+/// per account before any store work.
+pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -> Response {
+    let flow = match flow_or_503(&st) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    let session = match require_session(flow, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = rate_limit(flow, &session) {
+        return resp;
+    }
+    let links = match flow.identities.links_for_account(&session.account_id) {
+        Ok(rows) => rows,
+        Err(_) => {
+            return err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "identity store unavailable",
+            );
+        }
+    };
+    if flow
+        .audit
+        .record(
+            "account",
+            "allowed",
+            "links_listed",
+            "",
+            &session.identity_key,
+        )
+        .is_err()
+    {
+        return err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "audit write failed",
+        );
+    }
+    no_store(
+        Json(serde_json::json!({
+            "account_id": session.account_id,
+            "links": links.iter().map(|r| serde_json::json!({
+                "provider": r.provider,
+                "subject": r.subject,
+                "status": r.status,
+                "linked_at": r.linked_at,
+                "unlinked_at": r.unlinked_at,
+            })).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+    )
+}
+
+fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        "no-store".parse().expect("static cache header"),
+    );
+    response
+}
+
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// `GET /account`: small browser page for the authenticated account's
+/// linked-door history and configured door-link actions. The browser reads
+/// the same account-scoped JSON surface as API clients; dynamic values are
+/// inserted with `textContent` so provider subjects can never become markup.
+pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap) -> Response {
+    let flow = match flow_or_503(&st) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    let session = match require_session(flow, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = rate_limit(flow, &session) {
+        return resp;
+    }
+    if flow
+        .audit
+        .record(
+            "account",
+            "allowed",
+            "links_page_served",
+            "",
+            &session.identity_key,
+        )
+        .is_err()
+    {
+        return err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "audit write failed",
+        );
+    }
+
+    let link_forms = flow
+        .doors
+        .iter()
+        .filter(|door| door.enabled())
+        .map(|door| {
+            let name = html_escape(&crate::registry::url_encode(door.name()));
+            let label = html_escape(&door.config.display_name);
+            format!(
+                "<form method=\"post\" action=\"/account/doors/{name}/start\"><button type=\"submit\">Link {label}</button></form>"
+            )
+        })
+        .collect::<Vec<_>>();
+    let link_controls = if link_forms.is_empty() {
+        "<p>No federated doors are configured.</p>".to_string()
+    } else {
+        link_forms.join("\n")
+    };
+
+    let page = r##"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Account sign-in doors — devtoday SSO</title>
+</head>
+<body>
+  <main>
+    <h1>Sign-in doors</h1>
+    <p>Current links and retained sign-in history for this account.</p>
+    <section aria-labelledby="link-door-heading">
+      <h2 id="link-door-heading">Add a sign-in door</h2>
+      <p>Verify with a configured provider to link it to this account.</p>
+      <div id="account-door-link-actions"><!-- account-door-link-forms --></div>
+    </section>
+    <p id="account-status" role="status">Loading sign-in history…</p>
+    <table>
+      <thead><tr><th scope="col">Provider</th><th scope="col">Identity</th><th scope="col">Status</th><th scope="col">Linked at</th><th scope="col">Unlinked at</th></tr></thead>
+      <tbody id="account-links"></tbody>
+    </table>
+  </main>
+  <script>
+    const status = document.querySelector('#account-status');
+    const table = document.querySelector('#account-links');
+    fetch('/account/links', { credentials: 'same-origin', cache: 'no-store' })
+      .then((response) => {
+        if (!response.ok) throw new Error('Sign-in history could not be loaded.');
+        return response.json();
+      })
+      .then((result) => {
+        for (const link of result.links) {
+          const row = document.createElement('tr');
+          for (const value of [link.provider, link.subject, link.status, link.linked_at, link.unlinked_at]) {
+            const cell = document.createElement('td');
+            cell.textContent = value == null ? '—' : String(value);
+            row.append(cell);
+          }
+          table.append(row);
+        }
+        status.textContent = result.links.length ? 'Sign-in history loaded.' : 'No sign-in history yet.';
+      })
+      .catch(() => { status.textContent = 'Sign-in history could not be loaded.'; });
+  </script>
+</body>
+</html>"##;
+    let page = page.replace("<!-- account-door-link-forms -->", &link_controls);
+    no_store(Html(page).into_response())
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -800,9 +980,52 @@ pub async fn passkeys_login_finish(
             );
         }
     };
+    // One passkey never satisfies a two-factor policy (#13974): an
+    // account with an active policy gets its account session only
+    // from a sign-in that satisfied both factors. A policy that
+    // cannot be read denies, as the sign-in gate does.
+    let policy_account = flow
+        .identities
+        .resolve_account_id(&row.account_id)
+        .unwrap_or_else(|_| row.account_id.clone());
+    let policy = match flow.factor_policies.as_deref() {
+        Some(store) => store.policy(&policy_account),
+        None => Err("factor policy store unavailable".to_string()),
+    };
+    match policy {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            return denied(
+                flow,
+                "account/passkeys/login/finish",
+                "factor_policy_requires_second_factor",
+                "",
+                &identity_key,
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "this account signs in with two factors; a passkey alone does not open an account session",
+            );
+        }
+        Err(_) => {
+            return denied(
+                flow,
+                "account/passkeys/login/finish",
+                "factor_policy_unavailable",
+                "",
+                &identity_key,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "factor policy could not be read",
+            );
+        }
+    }
     // The same establishment path as a door login: per-identity
     // rate limit, the shared session store, the same cookie.
-    let Some(cookie) = flow.establish_session_cookie(&identity_key, &row.account_id) else {
+    let Some(cookie) = flow.establish_session_cookie(
+        &identity_key,
+        &row.account_id,
+        vec![crate::factors::Factor::passkey(&row.credential_id)],
+    ) else {
         return denied(
             flow,
             "account/passkeys/login/finish",

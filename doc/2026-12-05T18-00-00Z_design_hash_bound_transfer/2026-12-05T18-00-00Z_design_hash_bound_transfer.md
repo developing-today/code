@@ -1,0 +1,7 @@
+# Hash-bound replacement transfer (#20214)
+
+Replacement must never borrow an ordinary filename for temporary state. Add an append-only `PutReplacing { filename, hash }` meta request. It verifies complete bytes, archives the destination using FileOps' canonical archive machinery, and registers the explicit hash directly. The client retains its blobs connection until registration is acknowledged, as ordinary Put does. There is no staging name or cleanup request, so interruption and retries cannot delete somebody else's state.
+
+The request uses the existing write gate and Put response. Older servers reject an unknown request; clients must not fall back to unsafe staging. Append the variant to preserve existing postcard discriminants. This does not change the documented destination conflict pre-check race or promise transactional metadata updates across arbitrary writers. Each successful registration installs its own supplied hash at its tag-set commit point; a later replacement may supersede it.
+
+Verified when: transfer acceptance tests preserve conflict refusal, idempotency, origin and archival behavior; direct deterministic schedules of two hash-bound commits (including missing-byte failure and retries) preserve unrelated `.incoming` bytes/metadata and never install a mutable source-name hash. The oracle is explicit hash equality at each acknowledged commit plus unchanged unrelated metadata. The existing network send suite remains the end-to-end transport check.

@@ -73,7 +73,7 @@ design record doc/2026-11-23T13-09-25Z_design_release-workflow-per-app-tags,
   .github/scripts/release-gate.sh implements, plus the app's own
   evidence workflow when the watched set does not cover it), checks
   the version against the ratified #5790 discipline (short app-name
-  prefix, first tag 0.1.0, 0.x only, next minor or next patch only),
+  prefix, first tag 0.1.0 except id at 0.12.0, 0.x only, next minor or next patch only),
   cuts the annotated app tag carrying the release-attestation:v1
   block and the annotated repo tag for the release point, pushes
   both, and appends the release record to the release ledger in the
@@ -164,6 +164,11 @@ FIELDS = {
 # the kit: pkgs/id/tests/fixtures/relay/iroh-relay.service).
 # workingDirectory and environmentFiles carry machine-local systemd
 # runtime paths; EnvironmentFile contents remain outside the registry.
+# execStartPre carries typed argv plus an explicit ignore-failure flag.
+# execStartPrefix prepends a transparent wrapper argv to the profile-linked
+# executable; execStartPost carries the typed readiness gate run after it.
+# These fields are systemd-only and each argument is quoted as one systemd
+# token, never evaluated by a shell.
 OPTIONAL_FIELDS = {
     "healthTimeoutSeconds",
     "timer",
@@ -173,6 +178,9 @@ OPTIONAL_FIELDS = {
     "killSignal",
     "workingDirectory",
     "environmentFiles",
+    "execStartPre",
+    "execStartPrefix",
+    "execStartPost",
 }
 TIMER_FIELDS = {"onCalendar", "persistent", "randomizedDelaySec"}
 DEFAULT_HEALTH_TIMEOUT_SECONDS = 120
@@ -298,13 +306,72 @@ def validate(registry):
                     actual_path = path[1:] if path.startswith("-") else path
                     if not (
                         actual_path.startswith("/")
-                        and not any(ord(ch) < 32 or ord(ch) == 127 for ch in actual_path)
+                        and not any(
+                            ord(ch) < 32 or ord(ch) == 127 for ch in actual_path
+                        )
                     ):
                         errors.append(
                             f"{where}: environmentFiles entries must be absolute single-line paths"
                         )
                 if len(set(environment_files)) != len(environment_files):
                     errors.append(f"{where}: environmentFiles must not repeat a path")
+        if "execStartPrefix" in defn:
+            prefix = defn["execStartPrefix"]
+            if not (
+                isinstance(prefix, list)
+                and prefix
+                and all(
+                    isinstance(arg, str)
+                    and arg
+                    and not any(ord(ch) < 32 or ord(ch) == 127 for ch in arg)
+                    for arg in prefix
+                )
+            ):
+                errors.append(
+                    f"{where}: execStartPrefix must be a non-empty list of "
+                    "non-empty single-line arguments"
+                )
+        for field in ("execStartPre", "execStartPost"):
+            if field not in defn:
+                continue
+            commands = defn[field]
+            if not isinstance(commands, list) or not commands:
+                errors.append(
+                    f"{where}: {field} must be a non-empty list of command objects"
+                )
+                continue
+            for index, command in enumerate(commands):
+                command_where = f"{where}: {field}[{index}]"
+                if not isinstance(command, dict):
+                    errors.append(f"{command_where} must be an object")
+                    continue
+                missing = {"argv", "ignoreFailure"} - command.keys()
+                extra = command.keys() - {"argv", "ignoreFailure"}
+                if missing:
+                    errors.append(
+                        f"{command_where} missing field(s): {', '.join(sorted(missing))}"
+                    )
+                if extra:
+                    errors.append(
+                        f"{command_where} unknown field(s): {', '.join(sorted(extra))}"
+                    )
+                argv = command.get("argv")
+                if not (
+                    isinstance(argv, list)
+                    and argv
+                    and all(
+                        isinstance(arg, str)
+                        and arg
+                        and not any(ord(ch) < 32 or ord(ch) == 127 for ch in arg)
+                        for arg in argv
+                    )
+                ):
+                    errors.append(
+                        f"{command_where}.argv must be a non-empty list of "
+                        "non-empty single-line arguments"
+                    )
+                if not isinstance(command.get("ignoreFailure"), bool):
+                    errors.append(f"{command_where}.ignoreFailure must be a boolean")
         if "secrets" in defn and not (
             isinstance(defn["secrets"], list)
             and all(isinstance(s, str) and s for s in defn["secrets"])
@@ -475,12 +542,19 @@ def validate(registry):
             isinstance(defn["class"], str) and defn["class"] in CLASSES
         ):
             errors.append(f"{where}: class must be one of {', '.join(sorted(CLASSES))}")
-        elif (
-            ("workingDirectory" in defn or "environmentFiles" in defn)
-            and defn.get("class") not in {"systemd", "sandbox"}
-        ):
+        elif ("workingDirectory" in defn or "environmentFiles" in defn) and defn.get(
+            "class"
+        ) not in {"systemd", "sandbox"}:
             errors.append(
                 f"{where}: workingDirectory and environmentFiles require a systemd or sandbox class"
+            )
+        if {
+            "execStartPre",
+            "execStartPrefix",
+            "execStartPost",
+        } & defn.keys() and defn.get("class") != "systemd":
+            errors.append(
+                f"{where}: execStartPre, execStartPrefix, and execStartPost require a systemd class"
             )
     return errors
 
@@ -564,7 +638,10 @@ def render_unit(name, defn, base=None):
     """Render the systemd unit for a definition (design §4.1)."""
     link = profile_link(name, base)
     exec_start = os.path.join(link, "current", defn["entryPoint"])
-    argv = " ".join(_systemd_quote(a) for a in [exec_start, *defn["args"]])
+    argv = " ".join(
+        _systemd_quote(a)
+        for a in [*defn.get("execStartPrefix", []), exec_start, *defn["args"]]
+    )
     lines = [
         "[Unit]",
         f"Description=deploy target {name} (issue #5766)",
@@ -575,13 +652,18 @@ def render_unit(name, defn, base=None):
         # start rate limiting for this unit — see the field note at
         # OPTIONAL_FIELDS. Absent keeps the manager default.
         lines.append(f"StartLimitIntervalSec={defn['startLimitIntervalSec']}")
-    lines += [
-        "",
-        "[Service]",
-        f"ExecStart={argv}",
-        f"User={defn['user']}",
-        f"Restart={defn['restart']}",
-    ]
+    lines += ["", "[Service]"]
+    for command in defn.get("execStartPre", []):
+        pre_argv = " ".join(_systemd_quote(arg) for arg in command["argv"])
+        if command["ignoreFailure"]:
+            pre_argv = "-" + pre_argv
+        lines.append(f"ExecStartPre={pre_argv}")
+    lines += [f"ExecStart={argv}", f"User={defn['user']}", f"Restart={defn['restart']}"]
+    for command in defn.get("execStartPost", []):
+        post_argv = " ".join(_systemd_quote(arg) for arg in command["argv"])
+        if command["ignoreFailure"]:
+            post_argv = "-" + post_argv
+        lines.append(f"ExecStartPost={post_argv}")
     if "workingDirectory" in defn:
         lines.append(f"WorkingDirectory={_systemd_quote(defn['workingDirectory'])}")
     for path in defn.get("environmentFiles", []):
@@ -2143,9 +2225,8 @@ ATTESTATION_HEADER = "release-attestation:v1"
 # .github/scripts/release-gate.sh (which mirrors main-broken.yml's
 # workflow_run.workflows list). Renaming a watched workflow means
 # updating all three places together — the same instruction the gate
-# script carries. Since 2026-11-16 every watched workflow is non-push
-# (nightly main CI), so the non-push rule below is the live one; the
-# push rules stay for any workflow that regains a push trigger.
+# script carries. mcpx requires a push on the release SHA. The other workflows
+# are scheduled or manually dispatched.
 WATCHED_WORKFLOWS = [
     "nix ci",
     "id",
@@ -2156,17 +2237,18 @@ WATCHED_WORKFLOWS = [
     "identity build",
     "map build",
     "id bench",
+    "pm-console nightly",
 ]
 NON_PUSH_WORKFLOWS = {
     "nix ci",
     "id",
-    "mcpx",
     "mcpx conformance",
     "mcpx nix build",
     "go modules build",
     "identity build",
     "map build",
     "id bench",
+    "pm-console nightly",
 }
 PATH_FILTERED_WORKFLOWS = set()
 
@@ -2264,12 +2346,59 @@ def remote_tags(repo):
     return tags
 
 
-def plan_release_version(existing, requested, bump):
+# The standalone ID CLI has no service definition. Decision D8 (#12231)
+# assigns its first release to Phase 12, then normal 0.x rules apply.
+ID_FIRST_VERSION = (0, 12, 0)
+
+
+def id_phase12_notes(repo, commit):
+    """Use only the latest dated audit in the candidate tree, never the checkout."""
+    entries = _git_checked(
+        repo,
+        "ls-tree",
+        "-d",
+        "--name-only",
+        f"{commit}:doc",
+        what="list ID exit audits",
+    )
+    audits = [
+        name
+        for name in entries.splitlines()
+        if re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z_phase_id_phase12_exit_audit_rerun",
+            name,
+        )
+    ]
+    if not audits:
+        raise ReleaseError("missing Phase 12 exit audit")
+    latest = max(audits)
+    path = f"doc/{latest}/{latest}.md"
+    audit = _git_checked(repo, "show", f"{commit}:{path}", what="read ID exit audit")
+    rows = []
+    for line in audit.splitlines():
+        if not re.match(r"^\|\s*\d+\s*\|", line):
+            continue
+        fields = [field.strip() for field in line.strip("|").split("|")]
+        if (
+            len(fields) != 5
+            or fields[0] != str(len(rows) + 1)
+            or fields[2] != "**Met**"
+            or not all(fields)
+        ):
+            raise ReleaseError("invalid or unmet Phase 12 exit criterion")
+        number, criterion, _, result, _ = fields
+        rows.append(f"{number}. {criterion} — {result}")
+    if len(rows) != 9 or "**Tally: 9 met, 0 not met, 0 unmeasured.**" not in audit:
+        raise ReleaseError("Phase 12 requires nine met criteria")
+    return "Phase 12 exit audit: " + path + "\n\n" + "\n".join(rows)
+
+
+def plan_release_version(existing, requested, bump, *, app=None):
     """The version a release may cut. `existing` is the app's tagged
     versions; `requested` a parsed (X, Y, Z) or None; `bump` is
     'minor' or 'patch' and decides when no version is requested.
     Returns the version tuple; raises ReleaseError on any discipline
-    violation (design §2 precondition 3, #5790: first tag 0.1.0, 0.x
+    violation (design §2 precondition 3, #5790: first tag 0.1.0 except ID, 0.x
     only, next minor or next patch only)."""
     if requested is not None and requested[0] != 0:
         raise ReleaseError(
@@ -2277,6 +2406,10 @@ def plan_release_version(existing, requested, bump):
             "need a separate 1.0 decision (#5790)"
         )
     if not existing:
+        if app == "id":
+            if requested is not None and requested != ID_FIRST_VERSION:
+                raise ReleaseError("the first ID tag must be id/v0.12.0 (#12231)")
+            return ID_FIRST_VERSION
         if requested is not None and requested != (0, 1, 0):
             raise ReleaseError(
                 f"the first tag for an app is 0.1.0, not {format_version(requested)}"
@@ -2324,6 +2457,35 @@ def _runs_by_recency(runs):
     return sorted(runs, key=lambda r: r.get("created_at") or "", reverse=True)
 
 
+def _list_workflows(slug):
+    """Read every page of the Actions workflow registry.
+
+    The API can contain more than 100 workflows. A first-page-only lookup
+    makes watched workflows later in the registry look renamed and refuses
+    every release even when their gate runs are green.
+    """
+    workflows = []
+    page = 1
+    while page <= 100:
+        response = _gh_api(slug, f"actions/workflows?per_page=100&page={page}")
+        batch = response.get("workflows")
+        total = response.get("total_count")
+        if not isinstance(batch, list):
+            raise ReleaseError(f"workflow page {page}: response has no workflows list")
+        workflows.extend(batch)
+        if isinstance(total, int):
+            if len(workflows) >= total:
+                return workflows
+            if not batch:
+                raise ReleaseError(
+                    f"workflow page {page}: stopped before total_count {total}"
+                )
+        elif len(batch) < 100:
+            return workflows
+        page += 1
+    raise ReleaseError("workflow listing exceeded 100 API pages")
+
+
 def _judge_runs(runs, workflow, commit, repo):
     """Pick the run that judges `commit` for a non-push workflow and
     return its attestation record. Design §3 part 1 (the gate
@@ -2353,17 +2515,18 @@ def _judge_runs(runs, workflow, commit, repo):
 
 
 def _judge_push_runs(runs, workflow, commit):
-    """The gate script's push rules, for a watched workflow that has
-    regained a push trigger: an exact-SHA run judges; a path-filtered
-    workflow with no run on the SHA falls back to its latest push run
-    on main; any other workflow without an exact-SHA run refuses."""
+    """Only workflows explicitly eligible for fallback can use an older
+    push. MCPX filters paths but requires a push on the release commit."""
     exact = [r for r in runs if r.get("head_sha") == commit]
     if exact:
         run = _runs_by_recency(exact)[0]
     elif workflow in PATH_FILTERED_WORKFLOWS and runs:
         run = _runs_by_recency(runs)[0]
     else:
-        raise ReleaseError(f"{workflow}: no push run on the release commit")
+        raise ReleaseError(
+            f"{workflow}: no push run on the release commit {commit} "
+            "(exact-SHA run required; older runs cannot qualify)"
+        )
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         raise ReleaseError(
             f"{workflow}: push run {run.get('id')} on {run.get('head_sha')} "
@@ -2384,7 +2547,7 @@ def judge_gate(slug, repo, commit, evidence_workflow):
     the judged run records in watched order. Raises ReleaseError
     listing every failure — fail closed: a workflow that cannot be
     judged is a workflow that is not green."""
-    workflows = _gh_api(slug, "actions/workflows?per_page=100").get("workflows", [])
+    workflows = _list_workflows(slug)
     ids = {wf.get("name"): wf.get("id") for wf in workflows}
     judged = []
     failures = []
@@ -2509,8 +2672,7 @@ def app_evidence_workflow(registry, app):
     instance, is deployed as the queue-broker and secrets-broker
     services, both running bin/fleet. Definitions resolving to one
     app must agree on the field; disagreement is registry data in
-    conflict and refuses. An app no definition resolves to is not
-    this tool's to release."""
+    conflict and refuses. ID is a release-only CLI with a watched workflow."""
     candidates = []
     if app in registry:
         candidates.append(registry[app])
@@ -2518,6 +2680,8 @@ def app_evidence_workflow(registry, app):
         for defn in registry.values():
             if os.path.basename(defn.get("entryPoint", "")) == app:
                 candidates.append(defn)
+    if not candidates and app == "id":
+        return "id"
     if not candidates:
         raise ReleaseError(
             f"app {app!r} is not in the deploy registry (no definition "
@@ -2706,7 +2870,13 @@ def execute_release(
                     f"{requested_tag} already exists at "
                     f"{tags[requested_tag]}, not at {commit}"
                 )
-        version = plan_release_version(existing, requested, bump)
+        version = plan_release_version(existing, requested, bump, app=app)
+        notes = ""
+        if app == "id":
+            if commit != origin_main:
+                raise ReleaseError("ID releases require the exact current main head")
+            if not existing:
+                notes = id_phase12_notes(repo, commit) + "\n\n"
         version_text = format_version(version)
         app_tag = f"{app}/v{version_text}"
         if app_tag in tags:
@@ -2722,19 +2892,6 @@ def execute_release(
         repo_tag = next_repo_tag(list(tags), today, feature)
         if repo_tag in tags:
             raise ReleaseError(f"{repo_tag} already exists on the remote")
-        # Unpublished local leftovers from a failed earlier run are
-        # deleted on this pass (design §2); a tag the remote also has
-        # was already refused above.
-        for name in (app_tag, repo_tag):
-            rc, local_commit, _e = _git(
-                repo, "rev-parse", f"refs/tags/{name}^{{commit}}"
-            )
-            if rc == 0 and name not in tags:
-                _git(repo, "tag", "-d", name)
-                lines.append(
-                    f"removed unpublished local tag {name} "
-                    f"(leftover at {local_commit.strip()})"
-                )
         slug = gh_repo_slug(repo)
         if slug is None:
             raise ReleaseError(
@@ -2742,11 +2899,24 @@ def execute_release(
                 "and no github.com origin remote); the gate cannot be judged"
             )
         runs = judge_gate(slug, repo, commit, evidence)
+        if app == "id":
+            # A green verdict is stale if main moved during CI lookup.
+            head = _git_checked(
+                repo,
+                "ls-remote",
+                "origin",
+                "refs/heads/main",
+                what="confirm ID release head",
+            )
+            if head.split() != [commit, "refs/heads/main"]:
+                raise ReleaseError(
+                    "remote main moved during ID release, refresh and retry"
+                )
         at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         block = compose_attestation(
             app, version_text, commit, evidence, runs, actor, at
         )
-        app_message = f"{app} v{version_text}\n\n{block}\n"
+        app_message = f"{app} v{version_text}\n\n{notes}{block}\n"
         repo_version = repo_tag[len("repo/v") :]
         repo_block = compose_attestation(
             "repo", repo_version, commit, evidence, runs, actor, at
@@ -2763,10 +2933,25 @@ def execute_release(
                 "deploy release --dry-run: no tags cut, nothing recorded "
                 "(origin/main as last fetched)"
             )
+            if notes:
+                lines.append(notes.rstrip())
             lines.append(f"  would cut {app_tag} at {commit}")
             lines.append(f"  would cut {repo_tag} at {commit}")
             lines.append(f"  gate: {verdicts}")
             return 0, lines
+        # Unpublished local leftovers from a failed earlier run are
+        # deleted on this pass (design §2); a tag the remote also has
+        # was already refused above.
+        for name in () if dry_run else (app_tag, repo_tag):
+            rc, local_commit, _e = _git(
+                repo, "rev-parse", f"refs/tags/{name}^{{commit}}"
+            )
+            if rc == 0 and name not in tags:
+                _git(repo, "tag", "-d", name)
+                lines.append(
+                    f"removed unpublished local tag {name} "
+                    f"(leftover at {local_commit.strip()})"
+                )
         _git_checked(
             repo,
             "tag",
@@ -2932,11 +3117,7 @@ def _release_args(rest):
     it = iter(rest)
     for arg in it:
         flag = next(
-            (
-                f
-                for f in ("--version", "--commit", "--bump")
-                if arg == f or arg.startswith(f + "=")
-            ),
+            (f for f in _RELEASE_VALUE_FLAGS if arg == f or arg.startswith(f + "=")),
             None,
         )
         if flag is None:
@@ -2949,6 +3130,8 @@ def _release_args(rest):
         value = next(it, None) if arg == flag else arg[len(flag) + 1 :]
         if not value:
             return None, f"{flag} needs a value"
+        if value in _RELEASE_VALUE_FLAGS or value in _GLOBAL_BOOL_FLAGS:
+            return None, f"{flag} needs a value, got option {value!r}"
         options[flag] = value
     if app is None:
         return None, "release needs an app name"
@@ -3001,6 +3184,23 @@ NOT_IMPLEMENTED = (
 )
 
 
+# Every option token the global parser recognises, value-taking or
+# boolean. A value-taking flag must never consume a *recognised* option
+# as its value (#21049 follow-on): `--state-dir --dry-run` would
+# otherwise store "--dry-run" as the state directory and silently
+# disable the rollback's dry-run guard.
+_GLOBAL_VALUE_FLAGS = (
+    "--registry",
+    "--state-dir",
+    "--profile-base",
+    "--unit-dir",
+    "--scope",
+    "--repo",
+)
+_GLOBAL_BOOL_FLAGS = ("--dry-run",)
+_RELEASE_VALUE_FLAGS = ("--version", "--commit", "--bump")
+
+
 def main(argv):
     registry_path = os.environ.get("DEPLOY_REGISTRY")
     explicit_state = None
@@ -3009,23 +3209,13 @@ def main(argv):
     # "--flag PATH" or "--flag=PATH" form, each at most once: a second
     # occurrence is the typo-flag class of issue #6376, never a silent
     # override of the first.
+    known_options = _GLOBAL_VALUE_FLAGS + _GLOBAL_BOOL_FLAGS
     flag_values = {}
     args = []
     it = iter(argv)
     for arg in it:
         flag = next(
-            (
-                f
-                for f in (
-                    "--registry",
-                    "--state-dir",
-                    "--profile-base",
-                    "--unit-dir",
-                    "--scope",
-                    "--repo",
-                )
-                if arg == f or arg.startswith(f + "=")
-            ),
+            (f for f in _GLOBAL_VALUE_FLAGS if arg == f or arg.startswith(f + "=")),
             None,
         )
         if flag is None:
@@ -3037,6 +3227,14 @@ def main(argv):
         value = next(it, None) if arg == flag else arg[len(flag) + 1 :]
         if not value:
             print(f"deploy: {flag} needs a path", file=sys.stderr)
+            return 2
+        if value in known_options:
+            # A following option is a missing value, never a value: the
+            # spaced form cannot carry a recognized option token.
+            print(
+                f"deploy: {flag} needs a path, got option {value!r}",
+                file=sys.stderr,
+            )
             return 2
         flag_values[flag] = value
     if "--registry" in flag_values:

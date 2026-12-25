@@ -5,10 +5,31 @@
 { inputs, system, ... }:
 let
   fleetPackage = inputs.self.packages.${system}.fleet;
+  machinePlacementPackage = inputs.self.packages.${system}.fleet-machine-placement;
+  placementRecordPackage = inputs.self.packages.${system}.fleet-placement-record;
+  queuePlacementEnvironment = {
+    FLEET_MACHINE_PLACEMENT_REGISTRY = "/home/user/git/code/doc/fleet-machine-registry.yaml";
+    FLEET_MACHINE_PLACEMENT_BIN = "${machinePlacementPackage}/bin/fleet-machine-placement";
+    FLEET_MACHINE_ID = "amd-6";
+    FLEET_PLACEMENT_POLICY = "/home/user/git/code/doc/2026-11-03T15-10-56Z_design_task-placement-framework-v1/placement-policy.yaml";
+    FLEET_PLACEMENT_RECORD_BIN = "${placementRecordPackage}/bin/placement-record";
+    FLEET_PLACEMENT_LOG = "/home/user/.local/state/fleet/placement-records.jsonl";
+  };
 in
 {
   home-manager.users.user = {
-    home.packages = [ fleetPackage ];
+    # The automatic queue-claim machine gate and its placement recorder are
+    # separate tools; pin both from the same flake revision as `fleet`.
+    home.packages = [
+      fleetPackage
+      machinePlacementPackage
+      placementRecordPackage
+    ];
+    imports = [ ./laptop-drift-census.nix ];
+    # Shell-launched agents inherit the selector and record sink.
+    home.sessionVariables = queuePlacementEnvironment;
+    # User services and their child shells need the same machine identity.
+    systemd.user.sessionVariables = queuePlacementEnvironment;
     home.file.".local/bin/fleet" = {
       source = "${fleetPackage}/bin/fleet";
       executable = true;
@@ -29,6 +50,18 @@ in
       ConditionPathExists=!/home/user/d1-move/HOLD-BROKER
     '';
 
+    # The existing Codex template and wrapper remain locally managed. Give
+    # only its instances the Codex placement identity, without enabling lanes.
+    home.file.".config/systemd/user/codex-fleet-lane@.service.d/placement.conf".text = ''
+      [Service]
+      ${builtins.concatStringsSep "\n" (
+        builtins.map (name: "Environment=${name}=${queuePlacementEnvironment.${name}}") (
+          builtins.attrNames queuePlacementEnvironment
+        )
+      )}
+      Environment=FLEET_PLACEMENT_OPTION=aster-codex
+    '';
+
     systemd.user.services = {
       queue-broker = {
         Unit = {
@@ -43,12 +76,13 @@ in
           # default unit's CPU share, like the pm-stack control plane.
           CPUWeight = 900;
           Restart = "on-failure";
+          RestartSec = "5s";
           Environment = [
             "PORT=4801"
             "QUEUE_BROKER_BACKEND=turso"
           ];
         };
-        Install.WantedBy = [ "multi-user.target" ];
+        Install.WantedBy = [ "default.target" ];
       };
 
       # Keep the existing activation policy: the secrets broker unit
@@ -63,6 +97,7 @@ in
           # Same contention protection as the queue broker (#13894).
           CPUWeight = 900;
           Restart = "on-failure";
+          RestartSec = "5s";
           Environment = [ "PORT=4800" ];
         };
       };
@@ -84,5 +119,9 @@ in
 
     services.queue-coverage-reconcile.fleetPackage = fleetPackage;
     services.laptop-backups.fleetPackage = fleetPackage;
+    services.laptop-drift-census = {
+      enable = true;
+      inherit fleetPackage;
+    };
   };
 }

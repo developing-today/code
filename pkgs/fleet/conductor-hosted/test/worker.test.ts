@@ -3,9 +3,10 @@
 // reachability, the authenticated doors fail closed until callers
 // are provisioned, the lease moves only under the handover rule
 // (no pre-emption, holder-only release, cycles recorded only for
-// the lease holder), and the cron is the hosted driver: it claims,
-// records one cycle per held tick, and stands down untouched when
-// another driver holds a live lease.
+// the lease holder), and the cron is the hosted control-plane tick: it
+// claims, records one cycle, releases after persistence so an agent can
+// claim between ticks, and stands down when another driver holds a live
+// lease.
 import { describe, expect, test } from "bun:test";
 import { handleFetch, handleScheduled, type Env } from "../src/index.ts";
 import { sha256Hex } from "../src/auth.ts";
@@ -100,11 +101,26 @@ describe("cron hosted driver cycle", () => {
     expect(value.driver).toBe("hosted");
   });
 
-  test("an unclaimed store is claimed by the hosted tick", async () => {
+  test("an unclaimed store is claimed for the hosted tick and released after completion", async () => {
     const db = new FakeD1({ id: 1, driver: null, lease_until: null });
     await handleScheduled({ cron: "*/15 * * * *" }, { DB: db });
-    expect(db.driverRow?.driver).toBe("hosted");
     expect(db.cycles.length).toBe(1);
+    expect(db.driverRow?.driver).toBeNull();
+    expect(db.driverRow?.lease_until).toBeNull();
+  });
+
+  test("a completed control-plane tick releases the lease for an agent driver", async () => {
+    const db = new FakeD1({ id: 1, driver: null, lease_until: null });
+    await handleScheduled({ cron: "*/15 * * * *" }, { DB: db });
+
+    expect(db.cycles).toHaveLength(1);
+    expect(db.cursors.get("last_hosted_cycle")).toBe(db.cycles[0].cycle_id);
+    expect(db.driverRow?.driver).toBeNull();
+
+    const env = await envWithAllRoutes(db, "tok");
+    const claim = await handleFetch(postJson("https://x/driver/claim", "tok", { driver: "laptop" }), env);
+    expect(claim.status).toBe(200);
+    expect(db.driverRow?.driver).toBe("laptop");
   });
 
   test("a tick under another driver's live lease stands down: no claim, no cycle", async () => {
@@ -117,12 +133,12 @@ describe("cron hosted driver cycle", () => {
     expect(value.driver).toBe("laptop");
   });
 
-  test("a lapsed lease is taken over by the hosted tick", async () => {
+  test("a lapsed lease is taken over for one hosted tick then released", async () => {
     const db = new FakeD1({ id: 1, driver: "laptop", lease_until: PAST });
     await handleScheduled({ cron: "*/15 * * * *" }, { DB: db });
-    expect(db.driverRow?.driver).toBe("hosted");
     expect(db.cycles.length).toBe(1);
     expect(db.cycles[0].driver).toBe("hosted");
+    expect(db.driverRow?.driver).toBeNull();
   });
 });
 

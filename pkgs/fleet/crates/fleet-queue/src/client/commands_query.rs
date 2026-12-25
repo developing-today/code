@@ -142,13 +142,20 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
 /// `/lane-share-rows` terminal-task rows for an inclusive date
 /// range, tally them with the pure lane-share core, and print the
 /// `lane-share.json` document (per-day tallies, rolling 7-day
-/// executed share, below-floor alert fire dates). `--from` and
+/// executed share, below-floor alert dates with their miss breakdowns).
+/// `--from` and
 /// `--through` name the range; without them, `--days <n>` (default
 /// 8 — a full 7-day window plus the day it closes on) ending today
 /// (UTC) is used. `--out <path>` also writes the document to a
-/// file, which is how the daily producer publishes it.
+/// file, which is how the daily producer publishes it. `--summary`
+/// prints a single current-window line for the morning readout/log.
 pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
-    let args = parse_verb_args("lane-share", rest, &["from", "through", "days", "out"], &[]);
+    let args = parse_verb_args(
+        "lane-share",
+        rest,
+        &["from", "through", "days", "out"],
+        &["summary"],
+    );
     reject_extra_pos("lane-share", &args, 0);
     let (from, through) = match (args.get("from"), args.get("through")) {
         (Some(from), Some(through)) => (from, through),
@@ -204,7 +211,11 @@ pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
             die(1, &format!("lane-share: write {out}: {e}"));
         }
     }
-    print_json(&report);
+    if args.has("summary") {
+        println!("{}", crate::lane_share::summary_line(&rows, &through));
+    } else {
+        print_json(&report);
+    }
     0
 }
 
@@ -232,9 +243,43 @@ pub(super) fn cmd_staleness(rest: &[String]) -> i32 {
     if let Some(v) = args.get_i64("limit") {
         req["limit"] = json!(v);
     }
-    let resp = unwrap_ok(call("/staleness", &req));
-    print_json(&resp);
-    0
+    // Report the route this read actually used, including when the transport
+    // cannot return an envelope. Staleness has no replica or marker fallback;
+    // legs_store_down() would incorrectly name the latter as a served route.
+    let failure = match call_result("/staleness", &req) {
+        Ok(mut resp) if resp.get("ok").and_then(Value::as_bool) == Some(true) => {
+            attach_mode_line(&mut resp, "staleness", legs_served(true, true));
+            print_json(&resp);
+            return 0;
+        }
+        Ok(resp) => {
+            let code = resp
+                .get("exit")
+                .and_then(Value::as_i64)
+                .filter(|code| (1..=255).contains(code))
+                .unwrap_or(4) as i32;
+            let msg = resp
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("queue-broker /staleness returned no successful envelope")
+                .to_string();
+            (code, msg)
+        }
+        Err(failure) => failure,
+    };
+    let (code, msg) = failure;
+    let line = crate::work::degraded::ModeLine {
+        verb: "staleness",
+        mode: crate::work::degraded::Mode::DbDegraded,
+        route: "unavailable",
+    };
+    print_json(&json!({
+        "ok": false,
+        "exit": code,
+        "error": msg,
+        "mode_line": line.json_value(),
+    }));
+    code
 }
 
 /// Stewardship needs-user read (#14170 Q8): blocked/parked tasks with an

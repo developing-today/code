@@ -1,0 +1,235 @@
+{
+  "task": {
+    "id": 27201,
+    "queue": "repo-health-code-pilot",
+    "title": "Triage developing-today/code#13879: AUDIT-7 Lane 4 — MERGED-PR-AUDIT: merged PRs since 2026-10-23 vs their spawning issues",
+    "priority": 70,
+    "status": "done",
+    "dedupe_key": "repo-health:v1:fix:developing-today/code:issue:13879",
+    "created_at": "2026-12-03T10:33:25Z",
+    "not_before": null,
+    "worker_id": "repo-worker-code",
+    "claimed_at": "2026-12-06T01:53:47Z",
+    "lease_until": null,
+    "lane_id": "oc-code-04",
+    "platform": null,
+    "attempts": 2,
+    "max_attempts": 1000,
+    "claim_provider": null,
+    "claim_model": null,
+    "claim_variant": null,
+    "claim_session_id": null,
+    "resume_session_id": null,
+    "progress": {
+      "triage_source_task": 27172,
+      "revived_from": {
+        "task_id": 26836,
+        "status": "done",
+        "via": "triage_completion_follow_on"
+      },
+      "session_cleared": {
+        "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+        "cleared_at": "2026-12-06T01:33:36Z",
+        "via": "park_task"
+      },
+      "last_checkpoint": {
+        "stage": "tracker-frontier-unchanged-event-park",
+        "at": "2026-12-06T01:33:28Z"
+      },
+      "duplicate_note": "task 27201 is the generic triage-completion follow-on; avoid reopening the same verdict",
+      "next_action": "Wake on a concrete sibling-repository AUDIT-7 batch packet or a newer batch/terminal closeout receipt on #13879/#13871. Recheck packet scope; do not implement under this triage-only task.",
+      "verdict": "Keep #13879 and #13871 open; no concrete existing routed sibling-repository batch found",
+      "evidence": {
+        "tracker_latest_comment": "https://github.com/developing-today/code/issues/13879#issuecomment-7376972439",
+        "umbrella_latest_comment": "https://github.com/developing-today/code/issues/13871#issuecomment-7411828382",
+        "code_batch3_receipt": "https://github.com/developing-today/code/issues/13879#issuecomment-7361813544",
+        "live_queue_scan": "All four repo-health pilot streams, queued/claimed/parked/blocked/dep_blocked, limit 500; none hit cap. Only matching tasks 27201 (self) and 24558 (umbrella parked). No sibling audit batch packet."
+      },
+      "resume": "event-driven frontier change, not an owner decision or another generic timed triage loop",
+      "triage_comment": "https://github.com/developing-today/code/issues/13879#issuecomment-7376972439",
+      "duplicate_issue_comment": true,
+      "new_batch_slice": false,
+      "searches": {
+        "github_open_audit7_trackers": ["developing-today/code#13879", "developing-today/code#13871"],
+        "repo_health_pilot_queues": [
+          "repo-health-code-pilot",
+          "repo-health-opencode-pilot",
+          "repo-health-openchamber-pilot",
+          "repo-health-fleet-pilot"
+        ],
+        "matching_live_batch_tasks": []
+      },
+      "stage": "parked-event-frontier-only",
+      "next": "read #13879/#13871 newest receipts and current queued batch tasks",
+      "issue_13879": "OPEN; unchanged since 2026-12-03T11:38:09Z; latest same verdict note still says sibling-repository batches remain",
+      "issue_13871": "OPEN; latest frontier note 2026-12-04T12:43:08Z says #13879 remains open",
+      "issue": 13879,
+      "umbrella": 13871,
+      "issue_note": "Skipped duplicate issue comment: unchanged since prior recheck; lane-attributed progress is this checkpoint",
+      "checked_at": "2026-12-06T01:34:00Z",
+      "lane": "oc-code-06",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "session_id_source": "assigned",
+      "launched_by": "repo-worker-code"
+    },
+    "payload": {
+      "schema": "repo-task/v1",
+      "kind": "small_fix",
+      "repo": "developing-today/code",
+      "dedupe_key": "repo-health:v1:triage:developing-today/code:issue:13879",
+      "issue": {
+        "number": 13879,
+        "title": "AUDIT-7 Lane 4 — MERGED-PR-AUDIT: merged PRs since 2026-10-23 vs their spawning issues",
+        "url": "https://github.com/developing-today/code/issues/13879",
+        "state_checked_at": "2026-12-03T09:45:00Z"
+      },
+      "problem": "AUDIT-7 Lane 4 — MERGED-PR-AUDIT: merged PRs since 2026-10-23 vs their spawning issues",
+      "evidence": [
+        "Issue body excerpt: # LANE 4 — MERGED-PR-AUDIT — AUDIT-7 tracking\n\nUmbrella: https://github.com/developing-today/code/issues/13871\n\nScope: every PR merged since 2026-10-23 across:\n- developing-today/code\n- developing-today-forks/opencode\n- developing-today-forks/openchamber\n- dezren39/fleet\n\nMethod: one by one, read PR + diff in full; compare to spawning issue (especially Closes/fixes); check later PRs completed earlier gaps before filing; file real gaps/bugs/next-steps properly prioritised; apply documented outcome labels; per-PR ledger in final report.\n\nOutcome labels (Lane 4 set, documented here and in final report):\n- `audit:complete` — PR fully implemented its spawning issue / stated intent, no gap found\n- `audit:partial` — PR partially implemented; gap filed (linked in ledger/comment)\n- `audit:gap-filed` — a gap / unfiled next step was filed as a new issue from this PR\n- `audit:bug-filed` — a bug found in the merged diff was filed as a new issue\n- `audit:completed-later` — earlier gap was completed by a later merged PR (linked)\n- `audit:no-issue` — PR had no spawning issue to compare against (verdict on stated intent only)\n\nProgress will be posted at every slice boundary (per repo / per batch).\n\nStatus: STARTED 2026-11-23 — enumerating merged PRs since 2026-10-23.\n\n<!-- pm-metadata:start -->\n```json\n{\n  \"direct_parent\": null,\n  \"links\": [],\n  \"lineage\": {\n    \"design\": null,\n    \"roadmap_item\": null,\n    \"priority\": null\n  },\n  \"pm_meta\": 1,\n  \"provenance\": {\n    \"queue_id\": null,\n    \"sch"
+      ],
+      "acceptance": [
+        "Triage the issue and route it: confirm it is live, apply/normalize labels, and enqueue the follow-on fix packet or close with evidence."
+      ],
+      "context_refs": ["https://github.com/developing-today/code/issues/13879"],
+      "tests": [
+        "Re-read the issue live on GitHub and confirm it is still open, unimplemented, and not held before routing."
+      ],
+      "dedupe": {
+        "checked_at": "2026-12-03T09:45:00Z",
+        "basis": "Full dedupe-key sweep of live code-pilot tasks (claimed/parked/blocked/dep_blocked, 535 unique keys) on 2026-12-03 found no task naming this issue; issue carries queue/queued and is open."
+      },
+      "priority_reason": "Safety-net: queue/queued label with no live queue task (monitor reconciliation, Duty 1).",
+      "risk": {
+        "flags": [],
+        "level": "low"
+      },
+      "max_attempts": 1000,
+      "timebox_minutes": 45,
+      "scope": {
+        "include": ["Triage and routing of this issue only"],
+        "exclude": ["Implementing the fix in this triage task"]
+      },
+      "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status:in-review"],
+      "triage_follow_on": {
+        "from_task": 27172,
+        "at": "2026-12-03T10:33:24Z"
+      }
+    },
+    "park_kind": null,
+    "wait_kind": null,
+    "ready_condition": {
+      "kind": "external",
+      "condition": "A concrete sibling-repository AUDIT-7 batch packet is routed, or #13879/#13871 records a newer batch or terminal closeout receipt; then recheck frontier and packet scope. No implementation under this triage-only task."
+    },
+    "last_error": null,
+    "blocked_deps": null,
+    "dep_next_recheck_at": null,
+    "dep_blocked_until": null,
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/parked", "status/in-review"],
+    "labels_synced_at": "2026-12-06T02:01:55Z"
+  },
+  "notes": [],
+  "note_count": 0,
+  "history": [
+    {
+      "id": 547670,
+      "kind": "session_unbound",
+      "created_at": "2026-12-05T01:30:50Z",
+      "session_id": "asg_0b158ae045929b27682519a17546bc85",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "park"
+    },
+    {
+      "id": 566401,
+      "kind": "session_bound",
+      "created_at": "2026-12-06T01:31:05Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim"
+    },
+    {
+      "id": 566402,
+      "kind": "claimed",
+      "created_at": "2026-12-06T01:31:05Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    },
+    {
+      "id": 566425,
+      "kind": "session_unbound",
+      "created_at": "2026-12-06T01:33:37Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "park_task"
+    },
+    {
+      "id": 566427,
+      "kind": "parked",
+      "created_at": "2026-12-06T01:33:37Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": null
+    },
+    {
+      "id": 566428,
+      "kind": "session_unbound",
+      "created_at": "2026-12-06T01:33:37Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "park"
+    },
+    {
+      "id": 566657,
+      "kind": "session_bound",
+      "created_at": "2026-12-06T01:53:49Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim"
+    },
+    {
+      "id": 566658,
+      "kind": "claimed",
+      "created_at": "2026-12-06T01:53:49Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    },
+    {
+      "id": 566794,
+      "kind": "completed",
+      "created_at": "2026-12-06T02:01:55Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "complete_task_turso"
+    },
+    {
+      "id": 566795,
+      "kind": "session_unbound",
+      "created_at": "2026-12-06T02:01:55Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "complete"
+    }
+  ]
+}

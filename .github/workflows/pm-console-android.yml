@@ -59,12 +59,16 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build, and sign when this environment holds the key
         id: build
         env:
           KEYSTORE_B64: ${{ secrets.PM_CONSOLE_ANDROID_KEYSTORE_B64 }}
           PM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PM_CONSOLE_ANDROID_KEYSTORE_PASSWORD }}
+          # Unified search's caller token for the search door (#30919):
+          # baked into the app at build time; it is the door's low-value
+          # caller token, not a fleet credential.
+          PM_SEARCH_APP_TOKEN: ${{ secrets.PM_SEARCH_APP_TOKEN }}
         run: |
           bash pm-stack/console/android/build.sh
           out=pm-stack/console/android/app/build/outputs/apk/release
@@ -79,7 +83,7 @@ jobs:
             echo "::notice::Built unsigned: the signing key is not here. The machine that holds it signs and releases this build within about ten minutes (pm-console-android-release.timer)."
             echo "Built $(sed -n 1p "$out/version") unsigned: the signing key is not here. The machine that holds it signs and releases this build within about ten minutes; it will appear at https://github.com/$GITHUB_REPOSITORY/releases/tag/pm-console-android" >>"$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.build.outputs.signed == 'true' && 'pm-console-apk' || 'pm-console-apk-unsigned' }}
           # The version goes with the build: whoever signs it releases

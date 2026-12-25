@@ -8,28 +8,36 @@ Sources: [Phase 11](../../.opencode/plans/phase-11-foundations.md), [Phase 12](.
 
 ## Now — the path to Phase 12
 
-**Update 2026-11-21 (proposed in the [results-first plan](../plans/2026-11-21_results-first.md)):** the ordered path to Phase 12 closed on 2026-11-08 (#1235), and 14 of the 18 Phase 12 items are closed. The four that remain are the Now work, together with one end-to-end slice of the #9106 substrate. The phase is finished when its nine exit criteria are each recorded as met by a command, and the first `id` release is tagged. Priority labels and queue bands follow at that plan's step 0.
+**Update 2026-12-24.** All 18 Phase 12 items are closed. The #9106 slice runs between two nodes and from the CLI (#12232). [Audit 9](../../doc/2026-12-24T08-43-39Z_phase_id_phase12_exit_audit_rerun/2026-12-24T08-43-39Z_phase_id_phase12_exit_audit_rerun.md) records nine criteria met, including three earlier measurements. Before tagging `id/v0.12.0` (#12231), check the full `id` run after #30602, the benchmark regression (#30424) and the `mcpx` push on the release commit. Apply the [release policy](../../.github/ci-policy.md#release-gate-1782) to all ten workflows and recheck main before tagging.
 
-| Title                                               | Status   | Intent                                                                                                                                                                                                  | Links        |
-| --------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| One end-to-end slice of the signed-record substrate | proposed | Two nodes: a signed record written at an `id://` address, synced, a conflicting write reported, and a CLI command that shows it. The library modules are merged; nothing reaches them from the CLI yet. | #9106, #9112 |
+| Title                                               | Status      | Intent                                                                                                                               | Links                                                            |
+| --------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `id` is tested before it merges                     | in-progress | A change that breaks `id` is caught before main has it. Done at ten consecutive green batches and two weeks at 3 or fewer breakages. | #12229                                                           |
+| Phase 12 exit audit and the `id/v0.12.0` tag        | in-progress | Verify the release gate on the current main commit and publish the tag with the nine command results.                                | #12231, [audit 9](https://github.com/developing-today/code/pull/30029) |
+| One end-to-end slice of the signed-record substrate | shipped     | Two nodes: a signed record written at an `id://` address, synced, a conflicting write reported, and a CLI command that shows it.     | #12232, #9106                                                    |
 
 ## Next — Phase 12: platform flexibility
 
 Make the platform something other people can build on without changing its core: new capabilities added as components, worlds described and reproduced as data, programs written in several languages and upgraded without losing state, and many worlds run on one node and across nodes — all with the same sandbox and authority rules. Full plan: [Phase 12](../../.opencode/plans/phase-12-platform-flexibility.md). Sequencing inside the phase is in the plan; the F12.4 gate bug (#838: the default ceiling is the whole catalog) is fixed before the registry lands.
 
-| Title                                    | Status   | Intent                                                                                                                                      | Links |
-| ---------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| Sync protocol + tags/documents hardening | proposed | Check the Keybase server side, old-style invites and a real accept before P6.3. The tag index (#183) and the removal rules (#195) are done. | #194  |
+| Title                                                               | Status      | Intent                                                                                                                                      | Links                         |
+| ------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Sync protocol + tags/documents hardening                            | proposed    | Check the Keybase server side, old-style invites and a real accept before P6.3. The tag index (#183) and the removal rules (#195) are done. | #194                          |
+| Remaining #9106 rows: federation, namespaces, extensible primitives | in-progress | Other servers and apps can add their own record kinds and namespaces without a change to the core.                                          | #9106, #10192, #10214, #10267 |
+| Native Android client v1                                            | in-progress | `id` as an app on a phone, in slices from the #5780 design.                                                                                 | #7938, #24370                 |
+| Sign in to `id` without holding a key                               | in-progress | A person signs in with an account they already have, and the account points at their identity.                                              | #13710, #13658                |
 
 ## Later — Phase 13 and long-term ideas (priority/low)
 
 Phase 13 plan: [phase-13-client-shells.md](../../.opencode/plans/phase-13-client-shells.md). F13.1 (shell contract, #783) and F13.2 (SSH frame transport, #784) are already done; the rest waits behind Phase 12 foundations (F13.7 needs F12.4 + F12.6; F13.4/F13.5 need the F11.9 baseline).
 
-| Title             | Status | Intent                                                                              | Links |
-| ----------------- | ------ | ----------------------------------------------------------------------------------- | ----- |
-| Native TUI client | idea   | A ratatui TUI on the shell contract, with a custom efficient presentation protocol. | #1071 |
-| Native GUI client | idea   | A full GUI app (Tauri/egui/Bevy family) doing what the TUI does, faster and better. | #1072 |
+| Title                                             | Status      | Intent                                                                                           | Links                                          |
+| ------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| Native TUI client                                 | idea        | A ratatui TUI on the shell contract, with a custom efficient presentation protocol.              | #1071                                          |
+| ESP32 hardware platform line                      | in-progress | `id` on small boards: provisioning, firmware lifecycle and updates.                              | #5783, #6298                                   |
+| Research fan-out: corpus, tracks, book, build-out | in-progress | Every idea in the corpus is written down once, researched where it matters, and filed as work.   | #18437, #20788                                 |
+| Spec-derived tests from the generation worker     | in-progress | Deterministic parts of `id` get test tables taken from their written contracts.                  | #20785, #20793, #27622                         |
+| Focus waves: Roc games, utilities and UX          | in-progress | More to open and play on the platform, and fewer rough edges in the web, Explorer and Launchpad. | #25987, #25988, #25989, #25990, #25991, #25992 |
 
 ## Later — Phase 14: hosted, federated, local-first (plan of record #6312)
 
@@ -38,17 +46,14 @@ Decided by Drew on 2026-11-05 in the next-horizons discussion #1240: **all seven
 | Topic                                  | Core  | Ladder (v1 design → v4)    |
 | -------------------------------------- | ----- | -------------------------- |
 | Hosted worlds & always-on hosting      | #6276 | #6283, #6284, #6285, #6286 |
-| Discovery, registry & federation       | #6277 | #6287, #6288, #6289, #6290 |
 | More shells (mobile, native, hardware) | #6279 | #6296, #6297, #6298, #6299 |
-| Agents in worlds (MCP bridge)          | #6280 | #6300, #6301, #6302, #6303 |
 | Scale & performance hardening          | #6281 | #6304, #6305, #6306, #6307 |
-| Creator tooling & insight              | #6282 | #6308, #6309, #6310, #6311 |
 
 Design order: F12.4 (#1061) and F12.10 (#1067) designs first, then Phase 14 v1 designs in the order hosted worlds → discovery → agents spike → ecosystem → shells → scale → creators. Implementation follows Phase 13.
 
 ## Phase tracker — F-item mapping (source of record for #9923)
 
-The Phase tracker panel's per-phase progress counts F-items against live GitHub state, and this table is the mapping it counts from — maintained as plan data here, never copied into the aggregator. Researched and verified against GitHub on 2026-11-14 (task 16681): each ref is the item's dedicated tracking issue, except F11.6 and F11.14, which were delivered by PR with no dedicated issue (per the 2026-10-20 Phase 11 status record). Phase 12 is not in this table: its uniform source is the ordered step list in #1235, which the panel already counts. Phases 0–10 rows were added for #13944 (2026-11-25): their plans number steps, not F-items (P-steps in `doc/2026-10-11T11-08-42Z_design_remaining_work/plan-phases.md` for Phases 0–8, the P9/P10 lists in `.opencode/plans/phase-9-portable-platform.md` for Phases 9–10), so the F-numbering here mirrors those step lists in order (Phase 3's P3.1a–c sub-steps take their own F-numbers F3.2–F3.4, shifting P3.2–P3.8 to F3.5–F3.11; Phase 6's P6.7a–c take F6.7–F6.9, shifting P6.8 to F6.10). Each Phase 0–10 item's ref is the validation audit that walked every step of its phase and closed only when each step was verified or separately tracked — #1075 for Phases 0–8, #1076 for Phase 9, #1077 for Phase 10 — so an item counts done exactly when its phase's audit is closed in live GitHub state.
+The Phase tracker panel's per-phase progress counts F-items against live GitHub state, and this table is the mapping it counts from — maintained as plan data here, never copied into the aggregator. Researched and verified against GitHub on 2026-11-14 (task 16681): each ref is the item's dedicated tracking issue, except F11.6 and F11.14, which were delivered by PR with no dedicated issue (per the 2026-10-20 Phase 11 status record). Phase 12 is not in this table: its uniform source is the ordered step list in #1235, which the panel already counts. Phases 0–10 rows were added for #13944 (2026-11-25): their plans number steps, not F-items (P-steps in `doc/2026-10-11T11-08-42Z_design_remaining_work/plan-phases.md` for Phases 0–8, the P9/P10 lists in `.opencode/plans/phase-9-portable-platform.md` for Phases 9–10), so the F-numbering here mirrors those step lists in order (Phase 3's P3.1a–c sub-steps take their own F-numbers F3.2–F3.4, shifting P3.2–P3.8 to F3.5–F3.11; Phase 6's P6.7a–c take F6.7–F6.9, shifting P6.8 to F6.10). Each Phase 0–10 item's ref is the validation audit that walked every step of its phase and closed only when each step was verified or separately tracked — #1075 for Phases 0–8, #1076 for Phase 9, #1077 for Phase 10 — so an item counts done exactly when its phase's audit is closed in live GitHub state. Rows stay in this table after their issue closes, because a closed ref is how the panel counts an item done. A closed ref here is not a stale roadmap row and is not removed by drift cleanups (#19375).
 
 | Phase | Item   | Ref     | Title                                                 |
 | ----- | ------ | ------- | ----------------------------------------------------- |

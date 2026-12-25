@@ -1,3 +1,7 @@
+// Builds the freestanding import-free `wasm32` host object from `src/host.zig`
+// for `../platform.roc` (invoked by `../build-host.sh`). Implements the
+// `roc-web-wasm` ABI v1 specified in `../ABI.md` (linear `memory`, 14 `web_*`
+// exports with `web_abi_version() -> 1`, and 6 internal Roc runtime hooks).
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {

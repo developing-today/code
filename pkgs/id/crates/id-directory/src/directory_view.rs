@@ -18,6 +18,7 @@ use crate::directory_mail::Mail;
 use id_caps::world_scopes::WorldScopes;
 use id_core::petname::{Contact, Label, Petnames, labels};
 use id_sync::artifact::{SignedArtifact, Stored};
+use id_sync::envelope_net::EnvelopeBoundaryGate;
 use id_sync::envelope_outbox::{Entry, Finish, Outbox, Payload, check_target};
 
 /// Who is looking at the directory.
@@ -1167,6 +1168,22 @@ pub fn run(
     now: u64,
     action: DirectoryAction,
 ) -> Result<DirectoryOutcome> {
+    run_with_envelope_boundary_gate(directory, petnames, auth, caller, world, now, action, None)
+}
+
+/// Apply an action after checking the shared federation boundary before an
+/// action that will create outbound payloads mutates the directory. The outbox
+/// checks the actual payload again before durable enqueue and on every retry.
+pub fn run_with_envelope_boundary_gate(
+    directory: &mut Directory,
+    petnames: &mut Petnames,
+    auth: &mut DirectoryAuth,
+    caller: &Caller,
+    world: &str,
+    now: u64,
+    action: DirectoryAction,
+    envelope_boundary_gate: Option<&dyn EnvelopeBoundaryGate>,
+) -> Result<DirectoryOutcome> {
     let mut viewer = Viewer::resolve(directory, auth, caller, now)?;
     let mut credential = None;
     let mut session = None;
@@ -1332,12 +1349,10 @@ pub fn run(
                     directory.request_friend_as(me, &to)?;
                 }
                 Some(remote) => {
-                    let (envelope, entry) = directory.prepare_request_friend(
-                        sender_credential(caller)?,
-                        &to,
-                        &remote.audience,
-                        now,
-                    )?;
+                    let credential = sender_credential(caller)?;
+                    check_envelope_boundary(envelope_boundary_gate, me, Some(&remote.audience))?;
+                    let (envelope, entry) =
+                        directory.prepare_request_friend(credential, &to, &remote.audience, now)?;
                     outbound.push(outbound_to(&remote, envelope));
                     pending = Some(entry);
                 }
@@ -1350,8 +1365,10 @@ pub fn run(
                     directory.accept_friend_as(me, &from)?;
                 }
                 Some(remote) => {
+                    let credential = sender_credential(caller)?;
+                    check_envelope_boundary(envelope_boundary_gate, me, Some(&remote.audience))?;
                     let (envelope, entry) = directory.prepare_accept_friend(
-                        sender_credential(caller)?,
+                        credential,
                         &from,
                         &remote.audience,
                         now,
@@ -1365,6 +1382,14 @@ pub fn run(
             let me = signed_in(&viewer)?;
             match sender_credential(caller) {
                 Ok(credential) => {
+                    if directory.are_friends(me, &other)
+                        && directory
+                            .artifacts()
+                            .declared(&other)
+                            .is_some_and(|declared| !declared.servers.is_empty())
+                    {
+                        check_envelope_boundary(envelope_boundary_gate, me, None)?;
+                    }
                     let artifact = directory.remove_friend(credential, &other)?;
                     outbound.extend(artifact_outbound(directory, &other, &artifact));
                 }
@@ -1374,6 +1399,16 @@ pub fn run(
             }
         }
         DirectoryAction::Receive { envelope } => {
+            // Re-evaluate the shared boundary on the serialized actor path,
+            // immediately before the directory's own signature, audience,
+            // replay, expiry, recipient and request-limit checks. The network
+            // protocol also checks before leasing this world; policy may have
+            // changed while that lease was being acquired.
+            check_envelope_boundary(
+                envelope_boundary_gate,
+                &envelope.from,
+                Some(&envelope.audience),
+            )?;
             received = Some(directory.receive(&envelope, world, now)?);
         }
         DirectoryAction::ReceiveArtifact { artifact } => {
@@ -1388,12 +1423,15 @@ pub fn run(
             after,
         } => {
             let me = signed_in(&viewer)?;
-            let artifact = directory.publish_document(
-                sender_credential(caller)?,
-                &media_type,
-                content,
-                after,
-            )?;
+            let credential = sender_credential(caller)?;
+            if directory
+                .artifacts()
+                .declared(me)
+                .is_some_and(|declared| !declared.servers.is_empty())
+            {
+                check_envelope_boundary(envelope_boundary_gate, me, None)?;
+            }
+            let artifact = directory.publish_document(credential, &media_type, content, after)?;
             outbound.extend(artifact_outbound(directory, me, &artifact));
             published = Some(artifact);
         }
@@ -1404,8 +1442,15 @@ pub fn run(
             after,
         } => {
             let me = signed_in(&viewer)?;
-            let artifact =
-                directory.publish_tag(sender_credential(caller)?, &subject, &name, value, after)?;
+            let credential = sender_credential(caller)?;
+            if directory
+                .artifacts()
+                .declared(me)
+                .is_some_and(|declared| !declared.servers.is_empty())
+            {
+                check_envelope_boundary(envelope_boundary_gate, me, None)?;
+            }
+            let artifact = directory.publish_tag(credential, &subject, &name, value, after)?;
             outbound.extend(artifact_outbound(directory, me, &artifact));
             published = Some(artifact);
         }
@@ -1426,6 +1471,24 @@ pub fn run(
         published,
         artifact_page,
     })
+}
+
+fn check_envelope_boundary(
+    gate: Option<&dyn EnvelopeBoundaryGate>,
+    subject: &str,
+    world: Option<&str>,
+) -> Result<()> {
+    if let Some(gate) = gate {
+        let outcome = gate.check_envelope(subject, world);
+        if !outcome.is_allow() {
+            return Err(Refusal::Forbidden(format!(
+                "bridge/federation boundary refused ({})",
+                outcome.name()
+            ))
+            .into());
+        }
+    }
+    Ok(())
 }
 
 fn unauthenticated(message: &str) -> anyhow::Error {
@@ -1759,6 +1822,8 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use id_sync::artifact::HomeServer;
     use id_sync::envelope_outbox::{MAX_FINISHED_ENTRIES, Outcome};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn node() -> String {
         iroh::SecretKey::from_bytes(&[7; 32]).public().to_string()
@@ -1876,6 +1941,141 @@ mod tests {
             Received::Applied(_)
         ));
         assert_eq!(away.pending_for(&bo).0, vec![ann]);
+    }
+
+    #[derive(Debug)]
+    struct DenyReceivedEnvelopeBoundary(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl EnvelopeBoundaryGate for DenyReceivedEnvelopeBoundary {
+        fn check_envelope(
+            &self,
+            _subject: &str,
+            _world: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                placement: Vec::new(),
+                assurance: Vec::new(),
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct AllowReceivedEnvelopeBoundary(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl EnvelopeBoundaryGate for AllowReceivedEnvelopeBoundary {
+        fn check_envelope(
+            &self,
+            _subject: &str,
+            _world: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            id_core::boundary_surfaces::FrameworkOutcome::Allow
+        }
+    }
+
+    #[test]
+    fn a_received_envelope_rechecks_the_boundary_before_directory_commit() {
+        // Oracle: the ingress gate may change after the network adapter's
+        // initial check. The actor-side boundary must run again before the
+        // directory can retain the envelope.
+        let mut sender = Directory::new();
+        let (sender_credential, sender_id) = sign(&mut sender, "Ann");
+        let mut recipient = Directory::new();
+        let (_, recipient_id) = sign(&mut recipient, "Bo");
+        let (envelope, _) = sender
+            .prepare_request_friend(&sender_credential, &recipient_id, "away", 1)
+            .unwrap();
+        let before = recipient.pending_for(&recipient_id);
+        let mut petnames = Petnames::new();
+        let mut auth = DirectoryAuth::default();
+        let checks = Arc::new(AtomicUsize::new(0));
+
+        let result = run_with_envelope_boundary_gate(
+            &mut recipient,
+            &mut petnames,
+            &mut auth,
+            &Caller::default(),
+            "away",
+            1,
+            DirectoryAction::Receive { envelope },
+            Some(&DenyReceivedEnvelopeBoundary(Arc::clone(&checks))),
+        );
+
+        assert!(result.is_err(), "the newly denied envelope must not commit");
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+        assert_eq!(recipient.pending_for(&recipient_id), before);
+        assert!(!recipient.are_friends(&sender_id, &recipient_id));
+
+        let allow_checks = Arc::new(AtomicUsize::new(0));
+        let allow = AllowReceivedEnvelopeBoundary(Arc::clone(&allow_checks));
+        let valid = sender
+            .prepare_request_friend(&sender_credential, &recipient_id, "away", 1)
+            .unwrap()
+            .0;
+        let applied = run_with_envelope_boundary_gate(
+            &mut recipient,
+            &mut petnames,
+            &mut auth,
+            &Caller::default(),
+            "away",
+            1,
+            DirectoryAction::Receive {
+                envelope: valid.clone(),
+            },
+            Some(&allow),
+        )
+        .unwrap();
+        assert!(matches!(applied.received, Some(Received::Applied(_))));
+        let after_first = recipient.pending_for(&recipient_id);
+        assert_eq!(after_first.0, vec![sender_id.clone()]);
+
+        let replay = run_with_envelope_boundary_gate(
+            &mut recipient,
+            &mut petnames,
+            &mut auth,
+            &Caller::default(),
+            "away",
+            1,
+            DirectoryAction::Receive {
+                envelope: valid.clone(),
+            },
+            Some(&allow),
+        )
+        .unwrap();
+        assert_eq!(replay.received, Some(Received::Duplicate));
+        assert_eq!(recipient.pending_for(&recipient_id), after_first);
+
+        let wrong_tenant = run_with_envelope_boundary_gate(
+            &mut recipient,
+            &mut petnames,
+            &mut auth,
+            &Caller::default(),
+            "elsewhere",
+            1,
+            DirectoryAction::Receive {
+                envelope: valid.clone(),
+            },
+            Some(&allow),
+        );
+        assert!(wrong_tenant.is_err());
+        let mut invalid_signature = valid;
+        invalid_signature.signature = "not-a-signature".to_owned();
+        let invalid = run_with_envelope_boundary_gate(
+            &mut recipient,
+            &mut petnames,
+            &mut auth,
+            &Caller::default(),
+            "away",
+            1,
+            DirectoryAction::Receive {
+                envelope: invalid_signature,
+            },
+            Some(&allow),
+        );
+        assert!(invalid.is_err());
+        assert_eq!(recipient.pending_for(&recipient_id), after_first);
+        assert_eq!(allow_checks.load(Ordering::SeqCst), 4);
     }
 
     #[test]

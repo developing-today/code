@@ -93,6 +93,18 @@ func (a *App) CmdDoctor(ctx context.Context, args []string) error {
 		add(check{"config keys", "warn", strings.Join(parts, "; "),
 			"these are ignored; `mcpx config --schema` lists what is understood"})
 	}
+	if legacy := a.Settings().Legacy(); len(legacy) > 0 {
+		var parts []string
+		for _, l := range legacy {
+			src := l.Source
+			if src != "environment" && src != "command line" {
+				src = filepath.Base(src)
+			}
+			parts = append(parts, fmt.Sprintf("%s (%s) is now %s", l.Spelling, src, l.Setting))
+		}
+		add(check{"legacy spellings", "warn", strings.Join(parts, "; "),
+			"these still work; rename them to the current spelling"})
+	}
 
 	// Configuration.
 	cfg, cerr := config.Load(a.ConfigPath)

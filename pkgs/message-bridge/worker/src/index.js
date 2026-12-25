@@ -747,7 +747,7 @@ export default {
 
   /** The bridge state backup (#14951): the cron trigger declared in
    *  wrangler.jsonc / cloudflare.config.ts dumps the whole
-   *  MessageStore to the BRIDGE_BACKUP R2 bucket. A failure throws
+   *  MessageStore to the backup Drive. A failure throws
    *  into the invocation log — a missed backup is loud, not silent. */
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runBackup(env, storeFor(env)));

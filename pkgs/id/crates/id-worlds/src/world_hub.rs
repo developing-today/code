@@ -32,7 +32,8 @@ use tokio::task::JoinHandle;
 
 use crate::account_charge::{AccountStorageQuota, AccountStorageRefusal, AccountWorldQuota};
 use crate::world::{
-    Isolation, PortalDelivery, PortalDeliveryFuture, PortalGrants, PortalSendError,
+    FiredSignal, HostCapacitySnapshot, HotnessBand, HotnessReport, Isolation, OverloadController,
+    OverloadReport, PortalDelivery, PortalDeliveryFuture, PortalGrants, PortalSendError,
     ScheduleDelivery, ScheduleDeliveryFuture,
 };
 use crate::world_session::WorldService;
@@ -63,6 +64,17 @@ pub fn validate_world_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a server-authenticated caller belongs to the hub's configured
+/// partition. An unpartitioned hub keeps legacy behavior; a partitioned hub
+/// admits only an exact caller match.
+#[must_use]
+pub(crate) fn caller_partition_matches(
+    partition: Option<&str>,
+    caller_jurisdiction: Option<&str>,
+) -> bool {
+    partition.is_none_or(|partition| caller_jurisdiction == Some(partition))
+}
+
 /// A boxed future, so [`WorldOpener`] stays object-safe.
 pub type OpenFuture<'a> = Pin<Box<dyn Future<Output = Result<Option<WorldService>>> + Send + 'a>>;
 
@@ -77,6 +89,12 @@ pub trait WorldOpener: Send + Sync + 'static {
 
     /// Names of the worlds in storage.
     fn list(&self) -> Vec<String>;
+
+    /// Explicit server-configured storage partition, never a client hint or a
+    /// value inferred from a journal. `None` denotes legacy unassigned storage.
+    fn partition(&self) -> Option<&str> {
+        None
+    }
 
     /// Whether a closed world can be reopened from storage. Only durable
     /// worlds are ever evicted.
@@ -270,13 +288,22 @@ struct HubInner {
     /// lock, never before it, so the two locks cannot deadlock.
     account_worlds: StdMutex<AccountWorldQuota>,
     /// Storage bytes charged to accounts for the per-account
-    /// storage quota (#1067, F12.10). Contract half only: the hub
-    /// owns this ledger and the explicit charge/release API below,
-    /// and a later write-path slice measures world bytes into it.
-    /// `0` max means unbounded, so an unconfigured hub behaves
-    /// exactly as before.
-    account_storage: StdMutex<AccountStorageQuota>,
+    /// storage quota (#1067, F12.10, #8546). Shared with leased
+    /// [`WorldService`] instances so apply-time update checks share the
+    /// hub's single ledger. `0` max means unbounded, so an unconfigured
+    /// hub behaves exactly as before.
+    account_storage: Arc<StdMutex<AccountStorageQuota>>,
+    /// One sustained pressure controller for this host's shared capacity.
+    overload: StdMutex<OverloadController>,
+    /// When a guest frame last fed the controller a sample (#20616):
+    /// see [`WorldHub::refresh_overload`].
+    overload_sampled_at: StdMutex<Option<std::time::Instant>>,
 }
+
+/// The shortest gap between two hotness samples taken for guest frames
+/// (#20616). The hotness window holds eight samples, so this keeps it
+/// spanning at least eight seconds however fast frames arrive.
+pub const OVERLOAD_GUEST_SAMPLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Registry of worlds. Cheap to clone.
 ///
@@ -538,9 +565,11 @@ impl WorldHub {
                 account_worlds: StdMutex::new(AccountWorldQuota::new(
                     limits.max_worlds_per_account,
                 )),
-                account_storage: StdMutex::new(AccountStorageQuota::new(
+                account_storage: Arc::new(StdMutex::new(AccountStorageQuota::new(
                     limits.max_storage_bytes_per_account,
-                )),
+                ))),
+                overload: StdMutex::new(OverloadController::default()),
+                overload_sampled_at: StdMutex::new(None),
             }),
         }
     }
@@ -574,6 +603,25 @@ impl WorldHub {
     #[must_use]
     pub fn default_world(&self) -> &str {
         self.pin.as_deref().unwrap_or(&self.inner.default_world)
+    }
+
+    /// The server-configured storage partition, if this hub is partitioned.
+    /// This value comes from the opener configuration, never from a world
+    /// name, journal, or caller-supplied hint.
+    #[must_use]
+    pub fn partition(&self) -> Option<&str> {
+        self.inner
+            .opener
+            .as_ref()
+            .and_then(|opener| opener.partition())
+    }
+
+    /// Whether the authenticated caller belongs to this hub's configured
+    /// partition. Caller jurisdiction must be resolved by a trusted server
+    /// transport.
+    #[must_use]
+    pub fn admits_caller_jurisdiction(&self, caller_jurisdiction: Option<&str>) -> bool {
+        caller_partition_matches(self.partition(), caller_jurisdiction)
     }
 
     /// Whether `token` is the process-wide admin token.
@@ -621,6 +669,98 @@ impl WorldHub {
     #[must_use]
     pub fn open_count(&self) -> usize {
         self.inner.slots.lock().map_or(0, |slots| slots.len())
+    }
+
+    /// Aggregate capacity metrics from the hub's currently opened worlds.
+    /// Each slot contributes once, regardless of how many sessions reconnect
+    /// or hold leases against it.
+    #[must_use]
+    pub fn capacity_metrics(&self) -> HostCapacitySnapshot {
+        let contributors = self
+            .inner
+            .slots
+            .lock()
+            .map(|slots| {
+                slots
+                    .values()
+                    .filter_map(|slot| {
+                        slot.service.get().map(|service| {
+                            (
+                                service.metrics.clone(),
+                                u64::try_from(slot.leases.load(Ordering::Acquire))
+                                    .unwrap_or(u64::MAX),
+                            )
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let snapshots = contributors
+            .into_iter()
+            .map(|(metrics, sessions)| metrics.snapshot(sessions))
+            .collect::<Vec<_>>();
+        let host = HostCapacitySnapshot::aggregate(&snapshots);
+        let mut hotness = HotnessReport {
+            samples: snapshots
+                .iter()
+                .map(|snapshot| snapshot.hotness.samples)
+                .min()
+                .unwrap_or_default(),
+            ..HotnessReport::default()
+        };
+        for snapshot in &snapshots {
+            if snapshot.hotness.band > hotness.band {
+                hotness.band = snapshot.hotness.band;
+            }
+            hotness
+                .fired
+                .extend(snapshot.hotness.fired.iter().map(|fired| FiredSignal {
+                    signal: fired.signal,
+                    band: fired.band,
+                }));
+        }
+        if let Ok(mut controller) = self.inner.overload.lock() {
+            controller.observe(&hotness, &host);
+        }
+        host
+    }
+
+    /// Feed the overload controller a fresh sample for a guest frame, at
+    /// most once per [`OVERLOAD_GUEST_SAMPLE_INTERVAL`] (#20616), and
+    /// return its decision. Every [`Self::capacity_metrics`] call retains
+    /// one hotness sample, so sampling on each frame let a single
+    /// participant's flood shrink the "sustained" window to a few dozen
+    /// milliseconds of its own traffic and push the whole host into
+    /// refusing new guest work.
+    pub fn refresh_overload(&self) -> OverloadReport {
+        let due = self
+            .inner
+            .overload_sampled_at
+            .lock()
+            .is_ok_and(|mut sampled_at| {
+                let now = std::time::Instant::now();
+                let due = sampled_at.is_none_or(|at| {
+                    now.saturating_duration_since(at) >= OVERLOAD_GUEST_SAMPLE_INTERVAL
+                });
+                if due {
+                    *sampled_at = Some(now);
+                }
+                due
+            });
+        if due {
+            let _ = self.capacity_metrics();
+        }
+        self.overload_report()
+    }
+
+    /// Return the most recent host pressure decision. `capacity_metrics`
+    /// refreshes it from the current shared metrics before this is read.
+    #[must_use]
+    pub fn overload_report(&self) -> OverloadReport {
+        self.inner.overload.lock().map_or_else(
+            |_| OverloadReport::default(),
+            |controller| controller.report(),
+        )
     }
 
     /// Claim `name` (default world when `None`) for a session.
@@ -732,6 +872,9 @@ impl WorldHub {
                 service
                     .world()
                     .install_portal_delivery(self.portal_delivery());
+                if self.storage_limit_per_account() > 0 {
+                    service.install_storage_quota(self.storage_quota());
+                }
                 guard.armed = false;
                 Ok(WorldLease {
                     service: service.clone(),
@@ -988,6 +1131,11 @@ impl WorldHub {
             .account_storage
             .lock()
             .map_or(0, |storage| storage.max_bytes())
+    }
+
+    /// The hub's shared per-account storage quota ledger (#1067, #8546).
+    pub(crate) fn storage_quota(&self) -> Arc<StdMutex<AccountStorageQuota>> {
+        Arc::clone(&self.inner.account_storage)
     }
 
     /// Worlds in storage plus any open ones, sorted by name. A
@@ -1293,6 +1441,24 @@ mod tests {
             .send_portal_message("world-b".to_owned(), "hello via hub".to_owned())
             .await
             .unwrap();
+    }
+
+    /// Oracle (#20616): guest frames feed the overload controller at
+    /// most one hotness sample per interval, so a burst of frames cannot
+    /// fill the window with its own few milliseconds of traffic.
+    #[tokio::test]
+    async fn guest_frames_sample_overload_at_most_once_per_interval() {
+        let opener = MemoryOpener::new(false);
+        let hub = new_hub(&opener, HubLimits::default());
+        hub.create("arena").await.unwrap();
+        let _lease = hub.lease(Some("arena"), None).await.unwrap();
+        for _ in 0..20 {
+            let _ = hub.refresh_overload();
+        }
+        assert_eq!(hub.overload_report().hotness_samples, 1);
+        // An explicit capacity read still samples every time.
+        let _ = hub.capacity_metrics();
+        assert_eq!(hub.overload_report().hotness_samples, 2);
     }
 
     /// Oracle (#5728): a pinned view resolves only its own world.
@@ -2166,5 +2332,106 @@ impl ScheduleDelivery for HubScheduleDelivery {
                 .await
                 .unwrap_or(false)
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn valid_world_name_strategy() -> impl Strategy<Value = String> {
+        "[a-z0-9_-]{1,64}"
+    }
+
+    fn isolation_strategy() -> impl Strategy<Value = Isolation> {
+        prop_oneof![Just(Isolation::Isolated), Just(Isolation::Unisolated)]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_validate_world_name_accepts_valid_and_rejects_oversized_or_bad_chars(
+            name in valid_world_name_strategy(),
+            extra in 1usize..=32,
+            bad_char in prop_oneof![
+                Just('/'),
+                Just('.'),
+                Just(' '),
+                Just('A'),
+                Just('Z'),
+                Just('\\'),
+                Just(':'),
+            ],
+        ) {
+            prop_assert!(validate_world_name(&name).is_ok());
+
+            let oversized = "a".repeat(MAX_WORLD_NAME_BYTES + extra);
+            prop_assert!(validate_world_name(&oversized).is_err());
+            prop_assert!(validate_world_name("").is_err());
+            prop_assert!(validate_world_name(".").is_err());
+            prop_assert!(validate_world_name("..").is_err());
+
+            let bad = format!("a{bad_char}b");
+            prop_assert!(validate_world_name(&bad).is_err());
+        }
+
+        #[test]
+        fn prop_caller_partition_matches_is_exact_when_partitioned(
+            partition in prop::option::of("[a-z0-9-]{1,16}"),
+            caller in prop::option::of("[a-z0-9-]{1,16}"),
+        ) {
+            let admitted = caller_partition_matches(partition.as_deref(), caller.as_deref());
+            match partition.as_deref() {
+                None => prop_assert!(admitted),
+                Some(p) => prop_assert_eq!(admitted, caller.as_deref() == Some(p)),
+            }
+        }
+
+        #[test]
+        fn prop_cross_world_allowed_write_implies_read_and_requires_unisolated(
+            reader in isolation_strategy(),
+            owner in isolation_strategy(),
+            owner_write in any::<bool>(),
+        ) {
+            let can_read = cross_world_allowed(CrossAccess::Read, reader, owner, owner_write);
+            let can_write = cross_world_allowed(CrossAccess::Write, reader, owner, owner_write);
+            let both_unisolated =
+                matches!((reader, owner), (Isolation::Unisolated, Isolation::Unisolated));
+
+            prop_assert_eq!(can_read, both_unisolated);
+            prop_assert_eq!(can_write, both_unisolated && owner_write);
+            if can_write {
+                prop_assert!(can_read);
+            }
+        }
+
+        #[test]
+        fn prop_directory_json_preserves_counts_flags_and_default_marker(
+            entries in prop::collection::vec(
+                (valid_world_name_strategy(), any::<bool>(), 0usize..1000),
+                0..=16,
+            ),
+            default_name in valid_world_name_strategy(),
+        ) {
+            let infos: Vec<WorldInfo> = entries
+                .iter()
+                .map(|(name, open, presence)| WorldInfo {
+                    name: name.clone(),
+                    open: *open,
+                    presence: *presence,
+                })
+                .collect();
+            let json = directory_json(&infos, &default_name);
+            prop_assert_eq!(json["default"].as_str(), Some(default_name.as_str()));
+            let arr = json["worlds"].as_array().unwrap();
+            prop_assert_eq!(arr.len(), infos.len());
+            for (item, info) in arr.iter().zip(infos.iter()) {
+                prop_assert_eq!(item["name"].as_str(), Some(info.name.as_str()));
+                prop_assert_eq!(item["loaded"].as_bool(), Some(info.open));
+                prop_assert_eq!(item["default"].as_bool(), Some(info.name == default_name));
+                prop_assert_eq!(item["presence"].as_u64(), Some(info.presence as u64));
+            }
+        }
     }
 }

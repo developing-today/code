@@ -137,6 +137,11 @@ pub(crate) enum FilterTok {
     Str(String),
 }
 
+/// Hard limits for recursive filter parsing to prevent stack overflow or
+/// pathological token amplification from crafted or replayed filter strings.
+const MAX_FILTER_TOKENS: usize = 512;
+const MAX_FILTER_DEPTH: usize = 64;
+
 pub(crate) fn filter_tokens(src: &str) -> Result<Vec<FilterTok>, String> {
     let chars: Vec<char> = src.chars().collect();
     let word_char =
@@ -194,6 +199,9 @@ pub(crate) fn filter_tokens(src: &str) -> Result<Vec<FilterTok>, String> {
                 let mut s = String::new();
                 let mut j = i + 1;
                 while j < chars.len() && chars[j] != q {
+                    if chars[j].is_control() {
+                        return Err("filter: control character in quoted value".to_string());
+                    }
                     s.push(chars[j]);
                     j += 1;
                 }
@@ -213,6 +221,11 @@ pub(crate) fn filter_tokens(src: &str) -> Result<Vec<FilterTok>, String> {
             }
             other => return Err(format!("filter: unexpected character {other:?}")),
         }
+        if toks.len() > MAX_FILTER_TOKENS {
+            return Err(format!(
+                "filter: expression exceeds maximum token count ({MAX_FILTER_TOKENS})"
+            ));
+        }
     }
     Ok(toks)
 }
@@ -220,6 +233,7 @@ pub(crate) fn filter_tokens(src: &str) -> Result<Vec<FilterTok>, String> {
 pub(crate) struct FilterParser<'a> {
     pub(crate) toks: &'a [FilterTok],
     pub(crate) pos: usize,
+    pub(crate) depth: usize,
 }
 
 impl<'a> FilterParser<'a> {
@@ -259,11 +273,23 @@ impl<'a> FilterParser<'a> {
         Ok(lhs)
     }
 
+    fn enter_nested(&mut self) -> Result<(), String> {
+        self.depth += 1;
+        if self.depth > MAX_FILTER_DEPTH {
+            return Err(format!(
+                "filter: expression exceeds maximum nesting depth ({MAX_FILTER_DEPTH})"
+            ));
+        }
+        Ok(())
+    }
+
     fn parse_unary(&mut self) -> Result<FilterExpr, String> {
         if self.at_keyword("not") {
             self.next();
-            let inner = self.parse_unary()?;
-            return Ok(FilterExpr::Not(Box::new(inner)));
+            self.enter_nested()?;
+            let inner = self.parse_unary();
+            self.depth -= 1;
+            return Ok(FilterExpr::Not(Box::new(inner?)));
         }
         self.parse_primary()
     }
@@ -271,7 +297,10 @@ impl<'a> FilterParser<'a> {
     fn parse_primary(&mut self) -> Result<FilterExpr, String> {
         if matches!(self.peek(), Some(FilterTok::LParen)) {
             self.next();
-            let e = self.parse_or()?;
+            self.enter_nested()?;
+            let e = self.parse_or();
+            self.depth -= 1;
+            let e = e?;
             if !matches!(self.next(), Some(FilterTok::RParen)) {
                 return Err("filter: expected ')'".to_string());
             }
@@ -353,6 +382,7 @@ pub fn parse_filter(src: &str) -> Result<FilterExpr, String> {
     let mut p = FilterParser {
         toks: &toks,
         pos: 0,
+        depth: 0,
     };
     let expr = p.parse_or()?;
     if p.pos != toks.len() {
@@ -406,10 +436,26 @@ pub(crate) const IMPLEMENTATION_REPO_SQL: &str = "COALESCE(NULLIF(json_extract(p
          THEN replace(replace(replace(queue, 'repo-health-', ''), '-pilot', ''), '-shadow', '') \
          ELSE queue END)";
 
+fn escape_like_literal(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    for ch in v.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub(crate) fn repo_eq_sql(v: &str, args: &mut Vec<Arg>) -> String {
     args.push(Arg::Text(v.to_string()));
-    args.push(Arg::Text(v.to_string()));
-    format!("({IMPLEMENTATION_REPO_SQL} = ? OR {IMPLEMENTATION_REPO_SQL} LIKE '%/' || ?)")
+    args.push(Arg::Text(escape_like_literal(v)));
+    format!(
+        "({IMPLEMENTATION_REPO_SQL} = ? OR {IMPLEMENTATION_REPO_SQL} LIKE '%/' || ? ESCAPE '\\')"
+    )
 }
 
 pub(crate) fn label_eq_sql(v: &str, args: &mut Vec<Arg>) -> String {
@@ -540,5 +586,48 @@ pub(crate) fn filter_sql(expr: &FilterExpr, args: &mut Vec<Arg>) -> String {
         }
         FilterExpr::Not(a) => format!("(NOT {})", filter_sql(a, args)),
         FilterExpr::Cmp { field, op, values } => cmp_sql(*field, *op, values, args),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_filter_rejects_excessive_parenthesis_and_not_nesting() {
+        let deep_parens = format!(
+            "{}repo = code{}",
+            "(".repeat(MAX_FILTER_DEPTH + 1),
+            ")".repeat(MAX_FILTER_DEPTH + 1)
+        );
+        let err = parse_filter(&deep_parens).unwrap_err();
+        assert!(err.contains("nesting depth"), "{err}");
+
+        let deep_not = format!("{}repo = code", "NOT ".repeat(MAX_FILTER_DEPTH + 1));
+        let err = parse_filter(&deep_not).unwrap_err();
+        assert!(err.contains("nesting depth"), "{err}");
+    }
+
+    #[test]
+    fn parse_filter_rejects_control_chars_in_quoted_values_and_token_flood() {
+        assert!(parse_filter("repo = 'code\n'").is_err());
+        assert!(parse_filter("repo = 'code\0'").is_err());
+
+        let wide = vec!["repo = code"; 200].join(" OR ");
+        let err = parse_filter(&wide).unwrap_err();
+        assert!(err.contains("token count"), "{err}");
+    }
+
+    #[test]
+    fn repo_eq_sql_escapes_sqlite_like_wildcards() {
+        let mut args = Vec::new();
+        let sql = repo_eq_sql("a_b%c\\d", &mut args);
+        assert!(sql.contains("ESCAPE '\\'"), "{sql}");
+        assert_eq!(args.len(), 2);
+        match &args[1] {
+            Arg::Text(escaped) => assert_eq!(escaped, "a\\_b\\%c\\\\d"),
+            _ => panic!("expected a text argument"),
+        }
     }
 }

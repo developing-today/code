@@ -356,6 +356,9 @@ pub fn parse_csv(text: &str) -> Result<Vec<Vec<String>>> {
                     field.push('"');
                     chars.next();
                 } else {
+                    if !matches!(chars.peek().copied(), None | Some(',' | '\r' | '\n')) {
+                        bail!("CSV has an unexpected character after a closing quote");
+                    }
                     quoted = false;
                 }
             } else {
@@ -365,8 +368,15 @@ pub fn parse_csv(text: &str) -> Result<Vec<Vec<String>>> {
         }
         match c {
             '"' if field.is_empty() => quoted = true,
+            '"' => bail!("CSV has a quote inside an unquoted field"),
             ',' => row.push(std::mem::take(&mut field)),
-            '\r' => {}
+            '\r' if chars.peek() == Some(&'\n') => {
+                chars.next();
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+                any = false;
+            }
+            '\r' => bail!("CSV contains a bare carriage return outside a quoted field"),
             '\n' => {
                 row.push(std::mem::take(&mut field));
                 rows.push(std::mem::take(&mut row));
@@ -493,11 +503,19 @@ pub fn match_export(
             .filter(|(id, _)| object_title(inventory, id).as_deref() == Some(entry.title.as_str()))
             .filter(|(id, _)| {
                 let chain = inventory_ancestor_titles(inventory, id);
-                entry
-                    .ancestors
-                    .iter()
-                    .zip(chain.iter())
-                    .all(|(a, b)| a == b)
+                // Every export ancestor must have a corresponding
+                // inventory ancestor: a shorter inventory chain cannot
+                // satisfy the export path (a root page's empty chain
+                // would otherwise zip-match every ancestry). The
+                // export may still omit outer inventory ancestors
+                // (partial export), so the inventory chain may be
+                // longer than the export's.
+                chain.len() >= entry.ancestors.len()
+                    && entry
+                        .ancestors
+                        .iter()
+                        .zip(chain.iter())
+                        .all(|(a, b)| a == b)
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -679,7 +697,36 @@ impl FileFetcher for ExportFileFetcher<'_> {
 /// property block Notion writes under the title.
 fn page_body_lines(text: &str, title: &str, is_row: bool) -> Vec<String> {
     let text = text.trim_start_matches('\u{feff}');
-    let mut lines: Vec<String> = text.lines().map(|l| l.replace('\t', "    ")).collect();
+    // Tabs outside code are Markdown structure. Inside a fence, expand
+    // only the opener's structural prefix; the remaining bytes are code.
+    let mut fence_indent = None;
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if let Some(indent) = fence_indent {
+                if line.trim() == "```" {
+                    fence_indent = None;
+                    return line.replace('\t', "    ");
+                }
+                let mut columns = 0;
+                let mut end = 0;
+                for (offset, ch) in line.char_indices() {
+                    if columns >= indent || !matches!(ch, ' ' | '\t') {
+                        break;
+                    }
+                    columns += if ch == '\t' { 4 } else { 1 };
+                    end = offset + ch.len_utf8();
+                }
+                format!("{}{}", " ".repeat(columns), &line[end..])
+            } else {
+                let expanded = line.replace('\t', "    ");
+                if expanded.trim().starts_with("```") {
+                    fence_indent = Some(indent_of(&expanded));
+                }
+                expanded
+            }
+        })
+        .collect();
     let first = lines.iter().position(|l| !l.trim().is_empty());
     if let Some(first) = first
         && lines[first].trim() == format!("# {title}").trim()
@@ -1022,7 +1069,7 @@ impl Normalizer<'_> {
 
     fn child_link(&mut self, rest: &str) -> Option<Value> {
         let (title, target) = whole_link(rest)?;
-        if target.contains("://") {
+        if external_text_link(target) {
             return None;
         }
         let path = self.resolve_rel(target);
@@ -1055,7 +1102,13 @@ impl Normalizer<'_> {
             json!({"type": "external", "external": {"url": target}, "caption": caption})
         } else {
             let path = self.resolve_rel(target);
-            self.archive.file(&path)?;
+            // A local target absent from the export still normalizes to
+            // an image block (#22138): whether the bytes exist is the
+            // converter's fetch step to judge, and its failure is what
+            // records the MissingFile entry that degrades the page.
+            // Dropping the block here would rewrite the line as a
+            // paragraph and let the loss bypass the missing-file
+            // ledger entirely, reporting the page clean.
             json!({"type": "file", "file": {"url": path}, "caption": caption})
         };
         Some(self.block("image", payload, Vec::new()))
@@ -1065,7 +1118,7 @@ impl Normalizer<'_> {
     /// becomes the Notion URL of its matched object, so the converter's
     /// §3 link rewriting resolves it like an API link.
     fn link_target(&self, target: &str) -> String {
-        if target.contains("://") {
+        if external_text_link(target) {
             return target.to_owned();
         }
         let path = self.resolve_rel(target);
@@ -1089,6 +1142,15 @@ impl Normalizer<'_> {
         parse_inline(text, Annot::default(), None, self, &mut spans);
         spans
     }
+}
+
+// Preserve contact links without broadening which other non-hierarchical
+// destination schemes the importer treats as external.
+fn external_text_link(target: &str) -> bool {
+    target.contains("://")
+        || target.split_once(':').is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("mailto") || scheme.eq_ignore_ascii_case("tel")
+        })
 }
 
 fn heading(rest: &str) -> Option<(usize, &str)> {
@@ -1115,7 +1177,9 @@ fn take_children(lines: &[String], i: &mut usize, indent: usize) -> Vec<String> 
             if !next_deeper {
                 break;
             }
-            out.push(String::new());
+            // A whitespace-only line may be fenced code (including literal
+            // tabs). Keep it until the child parser knows its block type.
+            out.push(line.clone());
             j += 1;
             continue;
         }
@@ -1139,8 +1203,51 @@ fn take_children(lines: &[String], i: &mut usize, indent: usize) -> Vec<String> 
 
 fn table_cells(line: &str) -> Vec<String> {
     let inner = line.trim().trim_start_matches('|');
-    let inner = inner.strip_suffix('|').unwrap_or(inner);
-    inner.split('|').map(|c| c.trim().to_owned()).collect()
+    // Strip one trailing delimiter pipe — but only when it is a real
+    // delimiter: a trailing `\|` is an escaped literal pipe belonging
+    // to the last cell (#22456).
+    let inner = match inner.strip_suffix('|') {
+        Some(stripped) if !has_odd_backslash_run(stripped) => stripped,
+        _ => inner,
+    };
+    split_table_row(inner)
+}
+
+/// Whether `s` ends with an odd-length run of backslashes, i.e. a
+/// following character would be backslash-escaped.
+fn has_odd_backslash_run(s: &str) -> bool {
+    s.chars().rev().take_while(|&c| c == '\\').count() % 2 == 1
+}
+
+/// Split a Markdown table row body on unescaped `|` delimiters
+/// (#22456). A pipe preceded by an odd run of backslashes is escaped
+/// and stays in the cell text, backslash included: the inline parser
+/// owns the single unescape step, so the literal `|` survives
+/// rich-text conversion exactly once, while `\\|` (even parity) is
+/// a literal backslash followed by a real delimiter.
+fn split_table_row(inner: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut backslashes = 0usize;
+    for c in inner.chars() {
+        match c {
+            '\\' => {
+                backslashes += 1;
+                cell.push(c);
+            }
+            '|' if backslashes % 2 == 0 => {
+                cells.push(cell.trim().to_owned());
+                cell = String::new();
+                backslashes = 0;
+            }
+            _ => {
+                backslashes = 0;
+                cell.push(c);
+            }
+        }
+    }
+    cells.push(cell.trim().to_owned());
+    cells
 }
 
 /// `[text](target)` spanning the whole string.
@@ -1351,6 +1458,108 @@ mod tests {
             ]
         );
         assert!(parse_csv("\"open").is_err());
+        let bare_cr_rows = parse_csv("A,B\r\n1,2\r\n").unwrap();
+        assert_eq!(bare_cr_rows.len(), 2);
+        assert!(
+            parse_csv("A,B\r1,2\r")
+                .unwrap_err()
+                .to_string()
+                .contains("bare carriage return")
+        );
+        assert!(
+            parse_csv("A,one\rtwo\n")
+                .unwrap_err()
+                .to_string()
+                .contains("bare carriage return")
+        );
+    }
+
+    #[test]
+    fn csv_rejects_characters_after_a_closing_quote() {
+        for input in ["\"a\"x,b", "\"a\" ,b", "\"a\"b,c", "\"\"x,b", "\"a\"\t,b"] {
+            let error = parse_csv(input).unwrap_err();
+            assert!(
+                error.to_string().contains("after a closing quote"),
+                "{input:?}: {error}"
+            );
+        }
+        assert_eq!(parse_csv("\"a\"").unwrap(), vec![vec!["a"]]);
+        assert_eq!(parse_csv("\"\"").unwrap(), vec![vec![""]]);
+        assert!(
+            parse_csv("\"a\"\r")
+                .unwrap_err()
+                .to_string()
+                .contains("bare carriage return")
+        );
+    }
+
+    #[test]
+    fn csv_rejects_quotes_inside_unquoted_fields() {
+        for input in [
+            "Name,Notes\nA\"B,hello\n",
+            "ab\"cd",
+            "a\"b\"c",
+            "abc\"",
+            " \"x",
+        ] {
+            let error = parse_csv(input).unwrap_err();
+            assert!(
+                error.to_string().contains("quote inside an unquoted field"),
+                "{input:?}: {error}"
+            );
+        }
+        // Valid forms keep working: quoted fields, doubled quotes, empty
+        // quoted fields, commas, and quoted newlines.
+        assert_eq!(parse_csv("\"a\"\"b\"").unwrap(), vec![vec!["a\"b"]]);
+        assert_eq!(parse_csv("\"\",x").unwrap(), vec![vec!["", "x"]]);
+    }
+
+    #[test]
+    fn csv_export_archive_rejects_a_malformed_quoted_field() {
+        let malformed = b"Name,Status\r\n\"First\"x,Open\r\n".to_vec();
+        let indexed = ExportArchive::from_files(BTreeMap::from([(
+            "Table.csv".to_owned(),
+            malformed.clone(),
+        )]));
+        assert!(
+            indexed
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("after a closing quote")
+        );
+
+        // Non-CSV attachments are not parsed during indexing. The public CSV
+        // accessor must still reject malformed bytes when called explicitly.
+        let archive =
+            ExportArchive::from_files(BTreeMap::from([("Table.rows".to_owned(), malformed)]))
+                .unwrap();
+        let error = archive.csv("Table.rows").unwrap_err();
+        assert!(error.to_string().contains("after a closing quote"));
+    }
+
+    #[test]
+    fn csv_export_archive_rejects_a_quote_inside_an_unquoted_field() {
+        let malformed = b"Name,Status\r\nFir\"st,Open\r\n".to_vec();
+        let indexed = ExportArchive::from_files(BTreeMap::from([(
+            "Table.csv".to_owned(),
+            malformed.clone(),
+        )]));
+        assert!(
+            indexed
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("quote inside an unquoted field")
+        );
+
+        // Non-CSV attachments are not parsed during indexing. The public CSV
+        // accessor must still reject malformed bytes when called explicitly.
+        let archive =
+            ExportArchive::from_files(BTreeMap::from([("Table.rows".to_owned(), malformed)]))
+                .unwrap();
+        let error = archive.csv("Table.rows").unwrap_err();
+        assert!(error.to_string().contains("quote inside an unquoted field"));
     }
 
     #[test]
@@ -1365,8 +1574,210 @@ mod tests {
     }
 
     #[test]
+    fn test_nested_export_preserves_contact_and_relative_destinations() {
+        let archive = ExportArchive::from_files(BTreeMap::new()).unwrap();
+        let page_uuid = "11111111111111111111111111111111";
+        let database_uuid = "22222222222222222222222222222222";
+        let path_to_id = BTreeMap::from([
+            (
+                "Folder/Child Page.md".to_owned(),
+                (page_uuid.to_owned(), ExportKind::Page),
+            ),
+            (
+                "Folder/Task Board.csv".to_owned(),
+                (database_uuid.to_owned(), ExportKind::Database),
+            ),
+        ]);
+        let uuid_to_id = BTreeMap::new();
+        let normalizer = Normalizer {
+            page_path: "Folder/Example.md",
+            page_id: "fixture".to_owned(),
+            next: 0,
+            children: BTreeMap::new(),
+            path_to_id: &path_to_id,
+            uuid_to_id: &uuid_to_id,
+            archive: &archive,
+        };
+        for (source, expected) in [
+            (
+                "mailto:person@example.invalid",
+                "mailto:person@example.invalid".to_owned(),
+            ),
+            ("TEL:+1-202-555-0100", "TEL:+1-202-555-0100".to_owned()),
+            (
+                "Child%20Page.md",
+                format!("https://www.notion.so/{page_uuid}"),
+            ),
+            (
+                "Task%20Board.csv",
+                format!("https://www.notion.so/{database_uuid}"),
+            ),
+            ("notes:detail", "Folder/notes:detail".to_owned()),
+        ] {
+            let spans = normalizer.rich(&format!("[Example]({source})"));
+            assert_eq!(spans.len(), 1, "for {source}");
+            assert_eq!(spans[0]["href"], json!(expected), "for {source}");
+        }
+    }
+
+    #[test]
     fn export_paths_may_not_escape_the_root() {
         let files = BTreeMap::from([("../x.md".to_owned(), b"# X".to_vec())]);
         assert!(ExportArchive::from_files(files).is_err());
+    }
+
+    #[test]
+    fn table_cells_do_not_split_escaped_pipes() {
+        // #22456 minimal case: the escaped pipe is cell content, so
+        // the row has exactly two cells; the backslash stays in the
+        // cell text for the inline parser to unescape exactly once.
+        assert_eq!(
+            table_cells("| left \\| right | pipeline |"),
+            vec!["left \\| right".to_owned(), "pipeline".to_owned()]
+        );
+        // Multiple escaped pipes in one cell.
+        assert_eq!(
+            table_cells("| a \\| b \\| c | d |"),
+            vec!["a \\| b \\| c".to_owned(), "d".to_owned()]
+        );
+        // Escaped pipes at both cell edges.
+        assert_eq!(
+            table_cells("| \\| a | b \\| |"),
+            vec!["\\| a".to_owned(), "b \\|".to_owned()]
+        );
+        // A row-ending escaped pipe is content, not a delimiter.
+        assert_eq!(
+            table_cells("| a | b \\|"),
+            vec!["a".to_owned(), "b \\|".to_owned()]
+        );
+        // Ordinary delimiters and empty cells are unchanged.
+        assert_eq!(
+            table_cells("| a || b |"),
+            vec!["a".to_owned(), String::new(), "b".to_owned()]
+        );
+        // Backslash parity: `\\\\|` is a literal backslash and then
+        // a real delimiter.
+        assert_eq!(
+            table_cells("| a \\\\| b |"),
+            vec!["a \\\\".to_owned(), "b".to_owned()]
+        );
+    }
+
+    #[test]
+    fn table_with_escaped_pipe_normalizes_to_two_columns() {
+        // #22456 regression through normalization + rich-text
+        // conversion: the example table has width 2 and the exact
+        // expected cell text, the literal pipe unescaped exactly once.
+        let archive = ExportArchive::from_files(BTreeMap::new()).unwrap();
+        let path_to_id = BTreeMap::new();
+        let uuid_to_id = BTreeMap::new();
+        let mut normalizer = Normalizer {
+            page_path: "Alpha 11111111111111111111111111111111.md",
+            page_id: "export-page".to_owned(),
+            next: 0,
+            children: BTreeMap::new(),
+            path_to_id: &path_to_id,
+            uuid_to_id: &uuid_to_id,
+            archive: &archive,
+        };
+        let lines: Vec<String> = [
+            "| Command | Meaning |",
+            "| --- | --- |",
+            "| left \\| right | pipeline |",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let blocks = normalizer.blocks(&lines);
+        assert_eq!(blocks.len(), 1);
+        let table = &blocks[0];
+        assert_eq!(table["type"], json!("table"));
+        assert_eq!(table["table"]["table_width"], json!(2));
+        assert_eq!(table["table"]["has_column_header"], json!(true));
+        let table_id = table["id"].as_str().unwrap().to_owned();
+        let rows = &normalizer.children[&table_id];
+        let cell_texts: Vec<Vec<String>> = rows
+            .iter()
+            .map(|row| {
+                row["table_row"]["cells"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|cell| {
+                        cell.as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|item| item["plain_text"].as_str().unwrap_or("").to_owned())
+                            .collect::<String>()
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            cell_texts,
+            vec![
+                vec!["Command".to_owned(), "Meaning".to_owned()],
+                vec!["left | right".to_owned(), "pipeline".to_owned()],
+            ]
+        );
+    }
+
+    #[test]
+    fn property_table_cells_retain_generated_literal_cells() {
+        // Oracle: `property_table_cells_retain_literal_cells` — each
+        // generated cell is escaped independently (backslash first,
+        // then pipe: the Markdown rule), the escaped cells are joined
+        // into a row, and a reference unescaper (backslash + ASCII
+        // punctuation yields the punctuation; anything else is kept
+        // verbatim) must recover exactly the generated cells (trimmed,
+        // as the parser trims) from the parsed row: cell boundaries
+        // and literal text survive the round trip.
+        use proptest::prelude::*;
+        let check = |cells: &Vec<String>| -> Result<(), TestCaseError> {
+            let escape = |cell: &str| cell.replace('\\', "\\\\").replace('|', "\\|");
+            let row = format!(
+                "| {} |",
+                cells
+                    .iter()
+                    .map(|c| escape(c))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            );
+            let unescape = |cell: &str| {
+                let mut out = String::new();
+                let mut chars = cell.chars();
+                while let Some(c) = chars.next() {
+                    if c == '\\' {
+                        match chars.next() {
+                            Some(n) if n.is_ascii_punctuation() => out.push(n),
+                            Some(n) => {
+                                out.push('\\');
+                                out.push(n);
+                            }
+                            None => out.push('\\'),
+                        }
+                    } else {
+                        out.push(c);
+                    }
+                }
+                out
+            };
+            let parsed: Vec<String> = table_cells(&row).iter().map(|c| unescape(c)).collect();
+            let expected: Vec<String> = cells.iter().map(|c| c.trim().to_owned()).collect();
+            prop_assert_eq!(parsed, expected);
+            Ok(())
+        };
+        let config = ProptestConfig {
+            cases: 256,
+            ..ProptestConfig::default()
+        };
+        let cell = proptest::collection::vec(
+            proptest::sample::select(vec!['a', 'b', ' ', '|', '\\', '-']),
+            0..12,
+        )
+        .prop_map(|chars| chars.into_iter().collect::<String>());
+        proptest!(config, |(cells in proptest::collection::vec(cell, 1..5))| {
+            check(&cells)?;
+        });
     }
 }

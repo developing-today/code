@@ -2,8 +2,9 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import layout.Layout
+import lib.RocText
 
-## Obsidian Vault / Zettelkasten / Wiki.
+## Vault / Zettelkasten / Wiki.
 ##
 ## Features:
 ## - Notes with verbatim YAML frontmatter extraction (leading `---\n...\n---`
@@ -12,7 +13,7 @@ import layout.Layout
 ## - Composable 3-pane `id-layout` (`multi_side_panel`: vault tree, editor,
 ##   backlinks/graph) adapting across XL/LG/MD/SM viewports.
 ## - Lossless UTF-8 `last_payload` and full state `snapshot`/`restore` totality.
-## - Escape-free `roc-stdio` line protocol (`note`, `get`, `backlinks`, `graph`, `list`, `quit`).
+## - Escape-free `roc-stdio` line protocol (`note`, `get`, `backlinks`, `graph [export]`, `list`, `quit`).
 
 Note : {
     name : Str,
@@ -61,7 +62,7 @@ init = |_seed| {
     events: 0,
     last_participant: 0,
     last_payload: "",
-    stdio_reply: "READY obsidian",
+    stdio_reply: "READY Vault",
 }
 
 stdio_init : U64 -> Model
@@ -94,7 +95,7 @@ apply_json_cmd = |model, doc| {
         name = str_field(doc, "name")
         content = str_field(doc, "content")
         pol = str_field(doc, "policy")
-        note_name = if name == "" { "note-${U64.to_str(List.len(model.notes) + 1)}" } else { name }
+        note_name = if name == "" { free_note_name(model.notes, List.len(model.notes) + 1) } else { name }
         policy = if pol == "private" { "private" } else { "public" }
         save_note(model, note_name, content, policy)
     } else if kind == "Select" or kind == "open" {
@@ -111,7 +112,7 @@ apply_json_cmd = |model, doc| {
 
 apply_raw_note_or_cmd : Model, Str -> Model
 apply_raw_note_or_cmd = |model, ev| {
-    note_name = if model.active_note == "" { "note-1" } else { model.active_note }
+    note_name = if model.active_note == "" { free_note_name(model.notes, 1) } else { model.active_note }
     save_note(model, note_name, ev, "public")
 }
 
@@ -124,8 +125,8 @@ stdio_update = |model, raw_line| {
         "" => model
         "quit" => { ..model, stdio_reply: "BYE" }
         "note" => {
-            rest = tail_after_first_space(cmd.raw)
-            split = split_first_word(rest)
+            rest = RocText.split_first_word(cmd.raw).rest
+            split = RocText.split_first_word(rest)
             if split.first == "" {
                 { ..model, stdio_reply: "ERR: missing_note_name" }
             } else {
@@ -134,21 +135,29 @@ stdio_update = |model, raw_line| {
             }
         }
         "get" => {
-            name = tail_after_first_space(cmd.raw)
+            name = RocText.split_first_word(cmd.raw).rest
             match find_note(model.notes, name) {
                 Ok(n) => { ..model, active_note: n.name, stdio_reply: "NOTE ${n.name} ${n.content}" }
                 Err(_) => { ..model, stdio_reply: "ERR: not_found" }
             }
         }
         "backlinks" => {
-            target = tail_after_first_space(cmd.raw)
+            target = RocText.split_first_word(cmd.raw).rest
             bls = backlinks_for(model.notes, target)
             joined = Str.join_with(bls, ",")
             { ..model, stdio_reply: "BACKLINKS ${target} count=${U64.to_str(List.len(bls))} sources=${joined}" }
         }
         "graph" => {
-            edges = count_edges(model.notes)
-            { ..model, stdio_reply: "GRAPH notes=${U64.to_str(List.len(model.notes))} edges=${U64.to_str(edges)}" }
+            sub = RocText.split_first_word(cmd.raw).rest
+            if sub == "export" {
+                exported = graph_records_of(model.notes)
+                { ..model, stdio_reply: if exported == "" { "GRAPH_EXPORT empty" } else { exported } }
+            } else if sub == "" {
+                edges = count_edges(model.notes)
+                { ..model, stdio_reply: "GRAPH notes=${U64.to_str(List.len(model.notes))} edges=${U64.to_str(edges)}" }
+            } else {
+                { ..model, stdio_reply: "ERR: usage: graph [export]" }
+            }
         }
         "list" => {
             names = Str.join_with(List.map(model.notes, |n| n.name), ",")
@@ -156,14 +165,19 @@ stdio_update = |model, raw_line| {
         }
         "help" => {
             ..model,
-            stdio_reply: "COMMANDS: note <name> <body> | get <name> | backlinks <target> | graph | list | quit",
+            stdio_reply: "COMMANDS: note <name> <body> | get <name> | backlinks <target> | graph [export] | list | quit",
         }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| Line.format_line(model.stdio_reply)
+stdio_view = |model|
+    if Str.starts_with(model.stdio_reply, "id.obsidian/v1:") {
+        model.stdio_reply
+    } else {
+        Line.format_line(model.stdio_reply)
+    }
 
 # --- Domain operations -----------------------------------------------------
 
@@ -187,6 +201,20 @@ save_note = |model, name, content, policy| {
 
 has_note : List(Note), Str -> Bool
 has_note = |notes, name| List.any(notes, |n| n.name == name)
+
+## First unused generated name at or after `note-${start}`. Generated
+## names must never collide with an existing note: `save_note` updates
+## by name, so a collision would silently overwrite that note (#22430).
+## Note count is not a uniqueness guarantee (explicit names are free).
+free_note_name : List(Note), U64 -> Str
+free_note_name = |notes, start| {
+    candidate = "note-${U64.to_str(start)}"
+    if has_note(notes, candidate) {
+        free_note_name(notes, start + 1)
+    } else {
+        candidate
+    }
+}
 
 find_note : List(Note), Str -> Try(Note, [NotFound])
 find_note = |notes, name| match List.find_first(notes, |n| n.name == name) {
@@ -217,7 +245,7 @@ parse_markdown = |content| {
     fm = extract_frontmatter_bytes(bytes, len)
     links = extract_wikilinks_bytes(bytes, 0, len, [])
     {
-        raw: bytes_to_str(bytes),
+        raw: RocText.text_of(bytes),
         frontmatter: fm,
         links: links,
     }
@@ -229,7 +257,7 @@ extract_frontmatter_bytes : List(U8), U64 -> Str
 extract_frontmatter_bytes = |bytes, len| {
     if len >= 4 and byte_at(bytes, 0) == 45 and byte_at(bytes, 1) == 45 and byte_at(bytes, 2) == 45 and byte_at(bytes, 3) == 10 {
         match find_closing_fence(bytes, 4, len) {
-            Ok(end_idx) => bytes_to_str(List.sublist(bytes, { start: 4, len: end_idx - 4 }))
+            Ok(end_idx) => RocText.text_of(List.sublist(bytes, { start: 4, len: end_idx - 4 }))
             Err(_) => ""
         }
     } else {
@@ -254,22 +282,27 @@ find_closing_fence = |bytes, idx, len| {
     }
 }
 
-## Extract distinct `[[target]]` wikilink targets from raw UTF-8 bytes.
+## Extract distinct `[[target]]` and `[[target|label]]` targets from UTF-8.
 extract_wikilinks_bytes : List(U8), U64, U64, List(Str) -> List(Str)
 extract_wikilinks_bytes = |bytes, idx, len, acc| {
     if idx + 3 >= len {
         acc
+    } else if single_backtick_at(bytes, idx) and !backtick_escaped(bytes, idx, Bool.False) {
+        match find_single_backtick(bytes, idx + 1, len) {
+            Ok(close) => extract_wikilinks_bytes(bytes, close + 1, len, acc)
+            Err(_) => extract_wikilinks_bytes(bytes, idx + 1, len, acc)
+        }
     } else if byte_at(bytes, idx) == 91 and byte_at(bytes, idx + 1) == 91 {
-        match find_close_brackets(bytes, idx + 2, len) {
-            Ok(close_idx) => {
-                target_bytes = List.sublist(bytes, { start: idx + 2, len: close_idx - (idx + 2) })
-                target = bytes_to_str(target_bytes)
+        match find_close_brackets(bytes, idx + 2, len, len) {
+            Ok(link) => {
+                target_bytes = List.sublist(bytes, { start: idx + 2, len: link.target_end - (idx + 2) })
+                target = RocText.text_of(target_bytes)
                 next_acc = if target != "" and !List.any(acc, |x| x == target) {
                     List.append(acc, target)
                 } else {
                     acc
                 }
-                extract_wikilinks_bytes(bytes, close_idx + 2, len, next_acc)
+                extract_wikilinks_bytes(bytes, link.close + 2, len, next_acc)
             }
             Err(_) => acc
         }
@@ -278,8 +311,36 @@ extract_wikilinks_bytes = |bytes, idx, len, acc| {
     }
 }
 
-find_close_brackets : List(U8), U64, U64 -> Try(U64, [NotFound])
-find_close_brackets = |bytes, idx, len| {
+# Only the common single-backtick, same-line code span is in this parser.
+# An unmatched opener does not suppress a real link later on the line.
+single_backtick_at : List(U8), U64 -> Bool
+single_backtick_at = |bytes, idx|
+    byte_at(bytes, idx) == 96
+    and (idx == 0 or byte_at(bytes, idx - 1) != 96)
+    and byte_at(bytes, idx + 1) != 96
+
+backtick_escaped : List(U8), U64, Bool -> Bool
+backtick_escaped = |bytes, idx, escaped|
+    if idx > 0 and byte_at(bytes, idx - 1) == 92 {
+        backtick_escaped(bytes, idx - 1, !escaped)
+    } else {
+        escaped
+    }
+
+find_single_backtick : List(U8), U64, U64 -> Try(U64, [NotFound])
+find_single_backtick = |bytes, idx, len| {
+    b = byte_at(bytes, idx)
+    if idx >= len or b == 10 or b == 13 {
+        Err(NotFound)
+    } else if single_backtick_at(bytes, idx) {
+        Ok(idx)
+    } else {
+        find_single_backtick(bytes, idx + 1, len)
+    }
+}
+
+find_close_brackets : List(U8), U64, U64, U64 -> Try({ close : U64, target_end : U64 }, [NotFound])
+find_close_brackets = |bytes, idx, len, alias| {
     if idx + 1 >= len {
         Err(NotFound)
     } else {
@@ -287,9 +348,10 @@ find_close_brackets = |bytes, idx, len| {
         if b == 10 or b == 13 or b == 91 {
             Err(NotFound)
         } else if b == 93 and byte_at(bytes, idx + 1) == 93 {
-            Ok(idx)
+            Ok({ close: idx, target_end: if alias == len { idx } else { alias } })
         } else {
-            find_close_brackets(bytes, idx + 1, len)
+            first_alias = if b == 124 and alias == len { idx } else { alias }
+            find_close_brackets(bytes, idx + 1, len, first_alias)
         }
     }
 }
@@ -357,18 +419,18 @@ layout = |model, width, _height| {
     ])
 
     body = match bp {
-        SM => Ui.section("Obsidian Compact", [editor_panel, graph_panel])
+        SM => Ui.section("Vault", [editor_panel, graph_panel])
         MD => Ui.split("h", [30, 70], [sidebar_node, editor_panel])
         _ => Ui.split("h", [22, 52, 26], [sidebar_node, editor_panel, graph_panel])
     }
 
     status = Ui.status_bar_text(
-        "vault",
+        "Vault",
         "notes=${U64.to_str(List.len(model.notes))} edges=${U64.to_str(count_edges(model.notes))} panes=${U64.to_str(slot_count)} bp=${bp_str}",
     )
     doc = Ui.doc(
-        "Obsidian Vault",
-        Ui.document([Ui.page("Obsidian Vault", [body, status])]),
+        "Vault",
+        Ui.document([Ui.page("Vault", [body, status])]),
         [Ui.action("save", "save_note", "Save Note"), Ui.action("graph", "toggle_graph", "Graph")],
     )
     Ui.render_json(doc)
@@ -383,8 +445,52 @@ records : Model -> Str
 records = |model| {
     notes_json = Str.join_with(List.map(model.notes, encode_note_record), ",")
     edges_json = Str.join_with(collect_edge_json(model.notes), ",")
-    "{\"app_id\":\"obsidian\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_note\":${Line.json_quote(model.active_note)},\"notes\":[${notes_json}],\"backlink_edges\":[${edges_json}]}"
+    graph_j = Line.json_quote(graph_records_of(model.notes))
+    "{\"app_id\":\"obsidian\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_note\":${Line.json_quote(model.active_note)},\"notes\":[${notes_json}],\"backlink_edges\":[${edges_json}],\"graph_records\":${graph_j}}"
 }
+
+## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
+## under id.obsidian/v1 for every note and outgoing wikilink edge.
+graph_records_of : List(Note) -> Str
+graph_records_of = |notes| {
+    lines = List.fold(notes, [], |acc, n| {
+        subject = "id.obsidian/v1:note:${encode_id_component(n.name)}"
+        has_fm = if n.frontmatter == "" { "false" } else { "true" }
+        base = [
+            triple_line(subject, "type", Line.json_quote("note")),
+            triple_line(subject, "name", Line.json_quote(n.name)),
+            triple_line(subject, "policy", Line.json_quote(n.policy)),
+            triple_line(subject, "has_frontmatter", has_fm),
+            triple_line(subject, "link_count", U64.to_str(List.len(n.links))),
+        ]
+        edge_lines = List.map(n.links, |tgt| triple_line(subject, "links_to", Line.json_quote(tgt)))
+        List.concat(acc, List.concat(base, edge_lines))
+    })
+    Str.join_with(lines, "\n")
+}
+
+triple_line : Str, Str, Str -> Str
+triple_line = |subject, predicate, obj| "${subject}\t${predicate}\t${obj}"
+
+encode_id_component : Str -> Str
+encode_id_component = |text| {
+    encoded = List.fold(Str.to_utf8(text), [], |out, b| {
+        is_unreserved =
+            (b >= 65 and b <= 90) or
+            (b >= 97 and b <= 122) or
+            (b >= 48 and b <= 57) or
+            b == 45 or b == 95 or b == 46
+        if is_unreserved {
+            List.append(out, b)
+        } else {
+            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
+        }
+    })
+    RocText.text_of(encoded)
+}
+
+hex_upper : U8 -> U8
+hex_upper = |n| if n < 10 { 48 + n } else { 55 + n }
 
 encode_note_record : Note -> Str
 encode_note_record = |n| {
@@ -420,7 +526,7 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "OBS1" {
             init(0)
         } else {
-            restored_notes = List.map(arr_field(doc, "notes"), |item| {
+            restored_notes = List.map(RocJson.get_array_or(doc, "notes", []), |item| {
                 name = str_field(item, "name")
                 content = str_field(item, "content")
                 pol = str_field(item, "policy")
@@ -436,76 +542,18 @@ restore = |text| match RocJson.decode(text) {
             {
                 notes: restored_notes,
                 active_note: str_field(doc, "active"),
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
-                stdio_reply: "READY obsidian",
+                stdio_reply: "READY Vault",
             }
         }
 }
 
 # --- Shared wasm32-safe helpers --------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
-}
-
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
-}
-
-skip_spaces : List(U8), U64, U64 -> U64
-skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|
@@ -519,12 +567,6 @@ clamp_u32 = |n, fallback|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit expect tests -----------------------------------------------------
 
@@ -554,3 +596,109 @@ expect {
     bad = restore("<<<malformed>>>")
     bad.events == 0 and List.is_empty(bad.notes)
 }
+
+expect {
+    target = stdio_update(stdio_init(0), "note Café definition")
+    text = "See [[Café|東京 🚀]] and [[Café]] or [[Café|again]], not [[|empty]]."
+    saved = stdio_update(target, "note source ${text}")
+    restored = restore(snapshot(saved))
+    indexed = match find_note(restored.notes, "source") {
+        Ok(note) => note.content == text and note.links == ["Café"]
+        Err(_) => Bool.False
+    }
+    indexed
+    and backlinks_for(restored.notes, "Café") == ["source"]
+    and List.is_empty(backlinks_for(restored.notes, "Café|東京 🚀"))
+    and stdio_view(stdio_update(restored, "backlinks Café")) == "BACKLINKS Café count=1 sources=source"
+}
+
+expect {
+    text = "Use `[[Example]]` then [[Real|here]]; an unmatched ` before [[Another]]."
+    note = stdio_update(stdio_init(0), "note sample ${text}")
+    restored = restore(snapshot(note))
+    indexed = match find_note(restored.notes, "sample") {
+        Ok(saved) => saved.content == text and saved.links == ["Real", "Another"]
+        Err(_) => Bool.False
+    }
+    indexed
+    and List.is_empty(backlinks_for(note.notes, "Example"))
+    and List.is_empty(backlinks_for(restored.notes, "Example"))
+    and stdio_view(stdio_update(restored, "backlinks Real")) == "BACKLINKS Real count=1 sources=sample"
+    and backlinks_for(restored.notes, "Another") == ["sample"]
+}
+
+expect {
+    # #22430 regression: an unnamed save must not overwrite note-2.
+    first = update(init(0), 1, "{\"kind\":\"SaveNote\",\"name\":\"note-2\",\"content\":\"---\\ntitle: Keep\\n---\\n\\nKeep this [[Target]]\",\"policy\":\"private\"}")
+    second = update(first, 1, "{\"kind\":\"SaveNote\",\"content\":\"New note\"}")
+    kept = match find_note(second.notes, "note-2") {
+        Ok(n) => n.content == "---\ntitle: Keep\n---\n\nKeep this [[Target]]" and n.frontmatter == "title: Keep\n" and n.links == ["Target"] and n.policy == "private"
+        Err(_) => Bool.False
+    }
+    kept
+    and List.len(second.notes) == 2
+    and second.active_note == "note-3"
+    and match find_note(second.notes, "note-3") {
+        Ok(n) => n.content == "New note" and n.policy == "public"
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    # Empty name + `save` spelling also allocate; several occupied
+    # candidates are skipped, including after snapshot/restore; an
+    # explicit-name save still updates in place (#22430).
+    m1 = update(init(0), 1, "{\"kind\":\"save\",\"name\":\"note-1\",\"content\":\"one\"}")
+    m2 = update(m1, 1, "{\"kind\":\"SaveNote\",\"name\":\"note-2\",\"content\":\"two\"}")
+    m3 = update(m2, 1, "{\"kind\":\"SaveNote\",\"name\":\"note-3\",\"content\":\"three\"}")
+    restored = restore(snapshot(m3))
+    m4 = update(restored, 1, "{\"kind\":\"save\",\"name\":\"\",\"content\":\"four\"}")
+    m5 = update(m4, 1, "{\"kind\":\"SaveNote\",\"content\":\"five\"}")
+    m6 = update(m5, 1, "{\"kind\":\"SaveNote\",\"name\":\"note-2\",\"content\":\"two-updated\"}")
+    List.len(m4.notes) == 4
+    and m4.active_note == "note-4"
+    and List.len(m5.notes) == 5
+    and m5.active_note == "note-5"
+    and List.len(m6.notes) == 5
+    and match find_note(m6.notes, "note-2") {
+        Ok(n) => n.content == "two-updated"
+        Err(_) => Bool.False
+    }
+    and match find_note(m6.notes, "note-1") {
+        Ok(n) => n.content == "one"
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    # ID Graph emission: graph summary stays intact, graph export emits
+    # id.obsidian/v1 tab-delimited triples, and records() exposes graph_records.
+    empty = stdio_init(0)
+    empty_export = stdio_update(empty, "graph export")
+    m1 = stdio_update(empty, "note note-a See [[Target Note]]")
+    m2 = stdio_update(m1, "note quote \"hi\" See [[note-a]]")
+    m_sum = stdio_update(m2, "graph")
+    m_exp = stdio_update(m2, "graph export")
+    exported = stdio_view(m_exp)
+    rec = records(m2)
+    stdio_view(empty_export) == "GRAPH_EXPORT empty"
+    and stdio_view(m_sum) == "GRAPH notes=2 edges=2"
+    and Str.contains(exported, "id.obsidian/v1:note:note-a\ttype\t\"note\"")
+    and Str.contains(exported, "id.obsidian/v1:note:note-a\tlinks_to\t\"Target Note\"")
+    and Str.contains(exported, "id.obsidian/v1:note:quote\tname\t\"quote\"")
+    and Str.contains(exported, "id.obsidian/v1:note:quote\tlinks_to\t\"note-a\"")
+    and !Line.has_escape(exported)
+    and Str.contains(rec, "\"graph_records\":\"id.obsidian/v1:note:note-a\\ttype\\t\\\"note\\\"")
+    and Str.contains(rec, "\"backlink_edges\":[")
+}
+
+expect {
+    # Subject percent-encoding prevents whitespace/punctuation collisions in triples.
+    m1 = update(init(0), 1, "{\"kind\":\"SaveNote\",\"name\":\"a b\\t\\\"c\",\"content\":\"---\\ntitle: T\\n---\\n\\nLink [[dest\\\"1]]\"}")
+    g = graph_records_of(m1.notes)
+    Str.contains(g, "id.obsidian/v1:note:a%20b%09%22c\ttype\t\"note\"")
+    and Str.contains(g, "id.obsidian/v1:note:a%20b%09%22c\thas_frontmatter\ttrue")
+    and Str.contains(g, "id.obsidian/v1:note:a%20b%09%22c\tlinks_to\t\"dest\\\"1\"")
+    and !Line.has_escape(g)
+}
+

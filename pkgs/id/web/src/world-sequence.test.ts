@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { clickWorldJoin } from "./world-test-connect";
 
 /**
  * #10401 regression tests: the world page's snapshot/event validators
@@ -98,7 +99,7 @@ describe("world page snapshot/event sequence shapes (#10401)", () => {
     root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
     expect(root.dataset.initialized).toBe("true");
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    q<HTMLButtonElement>("[data-world-join]").click();
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     socket = FakeSocket.all[0];
     socket.open();
@@ -182,5 +183,21 @@ describe("world page snapshot/event sequence shapes (#10401)", () => {
     reconnected.open();
     expect(reconnected.sent("join")).toHaveLength(1);
     expect(reconnected.sent("join")[0].after).toBeNull();
+  });
+
+  it("gap_reset forces a fresh snapshot reconnect and rejects non-integer bounds", async () => {
+    const active = FakeSocket.all.at(-1) as FakeSocket;
+    active.deliver({ type: "gap_reset", after: -1, oldest_retained: 5 });
+    expect(status().textContent).toBe("Received an invalid world frame");
+
+    const countBefore = FakeSocket.all.length;
+    active.deliver({ type: "gap_reset", after: 1, oldest_retained: 4098 });
+    expect(log().textContent).toContain("fresh world snapshot");
+    await flushAsync();
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(countBefore + 1), { timeout: 3000, interval: 50 });
+    const nextSocket = FakeSocket.all.at(-1) as FakeSocket;
+    nextSocket.open();
+    expect(nextSocket.sent("join")).toHaveLength(1);
+    expect(nextSocket.sent("join")[0].after).toBeNull();
   });
 });

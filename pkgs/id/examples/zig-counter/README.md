@@ -30,11 +30,20 @@ to run the suite.
 id serve --world --world-admin-token "$WORLD_ADMIN" --world-module counter.wasm
 ```
 
-The module has no Wasm imports and exports the full Plaza ABI v1
-surface (see `../roc-world/ABI.md`): `memory`, `plaza_alloc`,
-`plaza_free`, `plaza_init`, `plaza_update`, `plaza_view`,
-`plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot`,
-`plaza_restore`, `plaza_out_len`, `plaza_abi_version`, and the
-`plaza_error_ptr`/`plaza_error_len` diagnostic pair. Adding
-`zig-counter` to the conformance suite's module list is the
-remaining F12.7 step on #12596.
+The module has no Wasm imports and exports the 14 core Plaza ABI v1
+`plaza_*` functions plus `memory` (see `../roc-world/ABI.md`):
+`memory`, `plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`,
+`plaza_view`, `plaza_layout`, `plaza_records`, `plaza_wants`,
+`plaza_snapshot`, `plaza_restore`, `plaza_out_len`,
+`plaza_abi_version`, and the `plaza_error_ptr`/`plaza_error_len`
+diagnostic pair. It omits the two optional paired guest-profile
+getters (`plaza_compiler_dialect_version`,
+`plaza_state_codec_version`), so `sandbox.rs` (`validate_guest_profile`)
+admits it under the legacy unprofiled rule. `zig-counter` is
+registered in `CONFORMANCE_MODULES` in `pkgs/id/crates/id-worlds/src/sandbox.rs`
+and verified alongside `roc-counter` and `rust-counter` in
+`id-worlds`' `program_sdk_counter_parity` integration test.
+
+Note: `restore` trims ASCII whitespace (matching `rust-counter` source;
+`roc-counter` uses untrimmed `I64.from_str`). Rebuilding `counter.wasm`
+requires pinned Zig 0.16.0.

@@ -22,14 +22,12 @@
 //!   so an announcement stays small; the multi-provider scheduler (#2261) is
 //!   the consumer and asks for exact ranges only when it actually fetches.
 //!
-//! Compact vs. full announcements: small worlds announce their full hash set;
-//! large worlds announce a compact summary (a count plus a Bloom filter over
-//! the held hashes). The format is chosen and documented here as
-//! [`HolderAnnouncement::hashes`] (full) with [`HolderAnnouncement::truncated`]
-//! signalling that only the first [`HOLDER_ANNOUNCEMENT_CAP`] hashes are
-//! carried and the remainder must be fetched via the rendezvous query. A
-//! future revision may swap the tail for a Bloom filter without changing the
-//! wire shape beyond the flag.
+//! Compact vs. full announcements: small worlds announce the full exact
+//! set; large worlds announce an exact prefix capped at
+//! [`HOLDER_ANNOUNCEMENT_CAP`]. [`HolderAnnouncement::truncated`] marks the
+//! omission; readers use rendezvous for the rest. V1 does not carry a
+//! Bloom filter. A future negotiated hint is considered in
+//! `doc/2026-12-12_id-holder-bloom-tail/README.md` (#22340).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -219,7 +217,7 @@ impl ProviderTable {
                 endpoint,
                 ranges,
                 last_seen: now,
-                world: world.clone(),
+                world: world,
             },
         );
     }
@@ -291,7 +289,7 @@ impl ProviderTable {
     /// Snapshot of holders for `(world, hash)`, freshest first.
     pub fn holders(&self, world: Option<&str>, hash: &Hash) -> Vec<HolderEntry> {
         let guard = self.read_entries();
-        let world_key = world.map(|s| s.to_string());
+        let world_key = world.map(std::borrow::ToOwned::to_owned);
         guard
             .worlds
             .get(&world_key)
@@ -307,8 +305,8 @@ impl ProviderTable {
     /// Number of distinct hashes tracked for a world.
     pub fn hash_count(&self, world: Option<&str>) -> usize {
         let guard = self.read_entries();
-        let world_key = world.map(|s| s.to_string());
-        guard.worlds.get(&world_key).map(|m| m.len()).unwrap_or(0)
+        let world_key = world.map(std::borrow::ToOwned::to_owned);
+        guard.worlds.get(&world_key).map(std::collections::HashMap::len).unwrap_or(0)
     }
 
     /// Remove entries older than `max_age`. Returns the number removed.
@@ -354,7 +352,7 @@ impl ProviderTable {
         guard
             .worlds
             .values()
-            .map(|wm| wm.values().map(|hm| hm.len()).sum::<usize>())
+            .map(|wm| wm.values().map(std::collections::HashMap::len).sum::<usize>())
             .sum()
     }
 

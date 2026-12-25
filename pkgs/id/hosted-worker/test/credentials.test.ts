@@ -146,3 +146,56 @@ test("retries issuer revocation after a failed attempt", async () => {
     at.toISOString(),
   );
 });
+
+// #15538: a D1 tenant's Worker binding is its credential boundary, so
+// there is no per-tenant token to mint. Issuance refuses with its own
+// reason, after the §7 prerequisite checks, and the signer is never
+// called, so no bearer token and no metadata row ever exist.
+test("refuses a D1 tenant without calling the signer (#15538)", async () => {
+  const { db, sql, deps, calls } = setup();
+  db.prepare(
+    "UPDATE tenant_db SET backend = 'd1', turso_db_id = NULL, turso_db_url = NULL, database_id = 'd1-db-a'",
+  ).run();
+  assert.deepEqual(await issueCredential(sql, session, "readwrite", deps), {
+    ok: false,
+    reason: "binding_is_credential",
+  });
+  assert.equal(calls.length, 0);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM credential").get() as { n: number }).n, 0);
+  // The §7 order still holds: an inactive D1 tenant reads as inactive.
+  db.prepare("UPDATE tenant_db SET state = 'suspended'").run();
+  assert.deepEqual(await issueCredential(sql, session, "read", deps), { ok: false, reason: "tenant_not_active" });
+});
+
+test("clamps non-finite/fractional ttlSeconds and preserves SQL error when rollback revoke throws", async () => {
+  const { sql, deps, calls } = setup();
+  const nanRes = await issueCredential(sql, session, "read", { ...deps, ttlSeconds: Number.NaN });
+  assert.equal(nanRes.ok, true);
+  assert.equal(calls[0]?.ttlSeconds, 900);
+
+  const fracRes = await issueCredential(sql, session, "read", { ...deps, ttlSeconds: 42.9 });
+  assert.equal(fracRes.ok, true);
+  assert.equal(calls[1]?.ttlSeconds, 42);
+
+  const failingSql: CredentialSql = {
+    exec(query, ...params) {
+      if (/^\s*insert/i.test(query)) throw new Error("disk full");
+      return sql.exec(query, ...params);
+    },
+  };
+  await assert.rejects(
+    issueCredential(failingSql, session, "read", {
+      ...deps,
+      issuer: {
+        async issue() {
+          return "ephemeral-token";
+        },
+        async revoke() {
+          throw new Error("issuer timeout");
+        },
+      },
+    }),
+    /disk full/,
+  );
+  assert.equal(await revokeCredential(sql, "", deps.issuer, at), false);
+});

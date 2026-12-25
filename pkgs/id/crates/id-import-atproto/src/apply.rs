@@ -140,6 +140,19 @@ pub fn apply_ingest(
     car_bytes: &[u8],
     previous: Option<&ProvenanceManifest>,
 ) -> Result<ApplyOutcome> {
+    apply_ingest_with_inventory(store, identity, car_bytes, previous, None, &[])
+}
+
+/// File stores keep current CID inventory distinct from verified provenance.
+/// Only `previous` supplies the revision floor; `inventory` supplies the diff.
+pub(crate) fn apply_ingest_with_inventory(
+    store: &mut dyn RecordStore,
+    identity: &ResolvedIdentity,
+    car_bytes: &[u8],
+    previous: Option<&ProvenanceManifest>,
+    inventory: Option<&[ProvenanceRecord]>,
+    repair: &[(String, String)],
+) -> Result<ApplyOutcome> {
     if let Some(prev) = previous {
         if prev.did != identity.did {
             return Err(Error::Store(format!(
@@ -151,10 +164,32 @@ pub fn apply_ingest(
     let prev_rev = previous.map(|m| m.rev.as_str());
     let verified = repo::ingest_car(car_bytes, &identity.did, &identity.repo_key, prev_rev)?;
     let manifest = ProvenanceManifest::from_ingest(identity, &verified);
-    let changes = match previous {
-        Some(prev) => prev.diff(&manifest),
-        None => manifest.records.clone(),
+    let mut changes = if let Some(records) = inventory {
+        // This temporary diff baseline is never persisted as provenance.
+        let mut baseline = manifest.clone();
+        baseline.records = records.to_vec();
+        baseline.diff(&manifest)
+    } else {
+        match previous {
+            Some(prev) => prev.diff(&manifest),
+            None => manifest.records.clone(),
+        }
     };
+
+    // Damaged files require a verified put even when metadata says their CID
+    // is unchanged. Keep the original baseline CIDs for deletion reports.
+    for record in &manifest.records {
+        if repair
+            .iter()
+            .any(|(collection, rkey)| collection == &record.collection && rkey == &record.rkey)
+            && !changes
+                .iter()
+                .any(|change| change.collection == record.collection && change.rkey == record.rkey)
+        {
+            changes.push(record.clone());
+        }
+    }
+    changes.sort_by(|a, b| (&a.collection, &a.rkey).cmp(&(&b.collection, &b.rkey)));
 
     // The CAR was fully verified by ingest_car; re-reading it here only
     // recovers the block bytes behind the verified CIDs.

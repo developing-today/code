@@ -1,0 +1,38 @@
+[
+  {
+    "sha": "b27db8928919c8127f175e05a9685e9d865167e4",
+    "filename": "packages/ai/src/quota/providers/meta.ts",
+    "status": "modified",
+    "additions": 22,
+    "deletions": 20,
+    "changes": 42,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/876659ef18d65c8b4295e07461eb802ff37e4f81/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fmeta.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/876659ef18d65c8b4295e07461eb802ff37e4f81/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fmeta.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fmeta.ts?ref=876659ef18d65c8b4295e07461eb802ff37e4f81",
+    "patch": "@@ -86,29 +86,31 @@ export const parseSubscriptionQuota = (\n   // non-positive reset is likewise an honest null, never a\n   // 1969/1970 date published by a raw seconds multiplication\n   // (the #1845 disposition, which this parser previously bypassed).\n-  if (\n-    windowUsed === null || windowLimit === null || weeklyUsed === null || weeklyLimit === null ||\n-    windowLimit === 0 || weeklyLimit === 0\n-  ) {\n-    return null\n-  }\n+  if (windowUsed === null || windowLimit === null || weeklyUsed === null || weeklyLimit === null) return null\n+  // A non-positive limit has no percentage to derive (rule 4, no\n+  // figure no window): that window alone is dropped, the other still\n+  // publishes, and the parse is null only when neither survives. A\n+  // negative limit used to clamp to a fabricated 0% / 100% headroom\n+  // window; a zero limit used to null the whole payload.\n   const pct = (used: number, limit: number) => Math.min(100, Math.max(0, (used / limit) * 100))\n   const windowSeconds = durationSecs !== null && durationSecs > 0 ? durationSecs : null\n-  return {\n-    tier: asNonEmptyString(quota.tier) ?? null,\n-    windows: {\n-      [windowSeconds ? resolveWindowLabel(windowSeconds) : \"rolling\"]: toUsageWindow({\n-        usedPercent: pct(windowUsed, windowLimit),\n-        windowSeconds,\n-        resetAt: toTimestamp(windowReset),\n-      }),\n-      weekly: toUsageWindow({\n-        usedPercent: pct(weeklyUsed, weeklyLimit),\n-        windowSeconds: WEEKLY_SECONDS,\n-        resetAt: toTimestamp(weeklyReset),\n-      }),\n-    },\n+  const windows: Record<string, QuotaWindow> = {}\n+  if (windowLimit > 0) {\n+    windows[windowSeconds ? resolveWindowLabel(windowSeconds) : \"rolling\"] = toUsageWindow({\n+      usedPercent: pct(windowUsed, windowLimit),\n+      windowSeconds,\n+      resetAt: toTimestamp(windowReset),\n+    })\n+  }\n+  if (weeklyLimit > 0) {\n+    windows.weekly = toUsageWindow({\n+      usedPercent: pct(weeklyUsed, weeklyLimit),\n+      windowSeconds: WEEKLY_SECONDS,\n+      resetAt: toTimestamp(weeklyReset),\n+    })\n   }\n+  if (Object.keys(windows).length === 0) return null\n+  return { tier: asNonEmptyString(quota.tier) ?? null, windows }\n }\n \n export const parseBillingBanner = (payload: JsonValue): number | null => {"
+  },
+  {
+    "sha": "d42018b290cc17f3fb1a7b68824bdf8154ad2a70",
+    "filename": "packages/ai/src/quota/types.ts",
+    "status": "modified",
+    "additions": 2,
+    "deletions": 0,
+    "changes": 2,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/876659ef18d65c8b4295e07461eb802ff37e4f81/packages%2Fai%2Fsrc%2Fquota%2Ftypes.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/876659ef18d65c8b4295e07461eb802ff37e4f81/packages%2Fai%2Fsrc%2Fquota%2Ftypes.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Ftypes.ts?ref=876659ef18d65c8b4295e07461eb802ff37e4f81",
+    "patch": "@@ -92,6 +92,8 @@\n  *     the literal weekly entry at both collision sites).\n  *     parseSubscriptionQuota's absent/non-positive-reset-is-null\n  *     case conforms to rule 3 and is pinned by the matrix (#1855).\n+     A zero or negative limit drops only that window (rule 4),\n+     pinned by the matrix (#1849).\n  *   mistral — parseMistralBudget (exported; wraps the module-private\n  *     parseBudget). KNOWN-LOSSY: #1785 (usedPercent clamped while\n  *     usedAmount is derived from the raw percentage, so a window's"
+  },
+  {
+    "sha": "b0eafcba3b7dc19c6159c5a0b2716e78dd1bb90a",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 27,
+    "deletions": 0,
+    "changes": 27,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/876659ef18d65c8b4295e07461eb802ff37e4f81/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/876659ef18d65c8b4295e07461eb802ff37e4f81/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=876659ef18d65c8b4295e07461eb802ff37e4f81",
+    "patch": "@@ -212,6 +212,33 @@ describe(\"meta portal subscription-quota mapping\", () => {\n     expect(zeroWeekly?.windows.weekly?.resetAt).toBeNull()\n   })\n \n+  test(\"a zero or negative limit drops only that window; null only when neither survives (#1849)\", () => {\n+    const withQuota = (patch: Record<string, unknown>) =>\n+      parseSubscriptionQuota({ subscription_quota: { ...payload.subscription_quota, ...patch } })\n+\n+    const control = withQuota({})\n+    expect(Object.keys(control?.windows ?? {}).sort()).toEqual([\"5h\", \"weekly\"])\n+    expect(control?.windows[\"5h\"]?.usedPercent).toBeCloseTo(1.02, 6)\n+    expect(control?.windows.weekly?.usedPercent).toBeCloseTo(8.83, 6)\n+\n+    const zeroWindow = withQuota({ window_weighted_limit: \"0\" })\n+    expect(Object.keys(zeroWindow?.windows ?? {})).toEqual([\"weekly\"])\n+    expect(zeroWindow?.windows.weekly?.usedPercent).toBeCloseTo(8.83, 6)\n+    expect(zeroWindow?.tier).toBe(\"Muse Code High Usage\")\n+\n+    const zeroWeekly = withQuota({ weekly_weighted_limit: 0 })\n+    expect(Object.keys(zeroWeekly?.windows ?? {})).toEqual([\"5h\"])\n+    expect(zeroWeekly?.windows[\"5h\"]?.usedPercent).toBeCloseTo(1.02, 6)\n+\n+    const negativeWindow = withQuota({ window_weighted_limit: \"-100\" })\n+    expect(Object.keys(negativeWindow?.windows ?? {})).toEqual([\"weekly\"])\n+\n+    const negativeWeekly = withQuota({ weekly_weighted_limit: \"-100\" })\n+    expect(Object.keys(negativeWeekly?.windows ?? {})).toEqual([\"5h\"])\n+\n+    expect(withQuota({ window_weighted_limit: \"0\", weekly_weighted_limit: \"-1\" })).toBeNull()\n+  })\n+\n   test(\"a missing subscription_quota object maps to null\", () => {\n     expect(parseSubscriptionQuota({})).toBeNull()\n     expect(parseSubscriptionQuota({ subscription_quota: { window_weighted_used: \"1\" } })).toBeNull()"
+  }
+]

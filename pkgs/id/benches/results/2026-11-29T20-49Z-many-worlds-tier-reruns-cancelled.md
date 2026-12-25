@@ -33,9 +33,9 @@ With both tier-sized ceilings raised, neither tier reaches a result line on this
 
 ## Limits-table entry (for #13088)
 
-| Tier | Ceilings applied | Result on GitHub-hosted class |
-| --- | --- | --- |
-| 10x (10,000 idle / 1,000 active) | open-worlds 1,100 | No result line within 45m 56s of bench start; run cancelled. Wall: silent assembly, unobservable. |
+| Tier                                | Ceilings applied                    | Result on GitHub-hosted class                                                                     |
+| ----------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------- |
+| 10x (10,000 idle / 1,000 active)    | open-worlds 1,100                   | No result line within 45m 56s of bench start; run cancelled. Wall: silent assembly, unobservable. |
 | 100x (100,000 idle / 10,000 active) | open-worlds 11,000; sessions 11,000 | No result line within 45m 45s of bench start; run cancelled. Wall: silent assembly, unobservable. |
 
 ## Disposition

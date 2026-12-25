@@ -50,7 +50,7 @@ fn big(text: &str) -> BigInt {
 }
 
 /// Reference decimal normalization over `i128`.
-fn ref_decimal(coefficient: i128, exponent: i128) -> (i128, i128) {
+const fn ref_decimal(coefficient: i128, exponent: i128) -> (i128, i128) {
     if coefficient == 0 {
         return (0, 0);
     }
@@ -452,7 +452,7 @@ proptest! {
         e in any::<i64>(),
     ) {
         // core | (2*low + 1) is odd; appending zero bytes multiplies by 256^n.
-        let mut odd = core.clone();
+        let mut odd = core;
         odd.push(low * 2 + 1);
         let mut shifted = odd.clone();
         shifted.extend(std::iter::repeat_n(0u8, zero_bytes));

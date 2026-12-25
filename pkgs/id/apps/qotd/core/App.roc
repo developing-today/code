@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Quote of the Day (QOTD) — Pure deterministic daily quote viewer.
 ##
@@ -37,6 +38,16 @@ Model : {
     oversize_mode : Bool,
     steps : U64,
     last_msg : Str,
+    quiz_round : U64,
+    quiz_total : U64,
+    quiz_score : U64,
+    quiz_streak : U64,
+    quiz_best : U64,
+    quiz_correct : U64,
+    quiz_target : U64,
+    quiz_choices : List(U64),
+    quiz_hint : Bool,
+    quiz_seed : U64,
 }
 
 App := {}.{
@@ -101,7 +112,17 @@ init = |seed| {
         offset: 0,
         oversize_mode: Bool.False,
         steps: 0,
-        last_msg: "READY qotd date=${date_seed} corpus=${U64.to_str(List.len(default_corpus))}",
+        last_msg: "READY qotd date=${date_seed} corpus=${U64.to_str(List.len(default_corpus))} [play] who-said-it quiz",
+        quiz_round: 0,
+        quiz_total: 0,
+        quiz_score: 0,
+        quiz_streak: 0,
+        quiz_best: 0,
+        quiz_correct: 0,
+        quiz_target: 0,
+        quiz_choices: [],
+        quiz_hint: Bool.False,
+        quiz_seed: seed,
     }
 }
 
@@ -118,7 +139,16 @@ update = |model, _pid, raw_ev| {
         "date" => handle_date(model, cmd)
         "submit" => handle_submit(model, cmd)
         "add" => handle_add(model, cmd)
-        "next" => handle_step(model, Bool.True)
+        "play" => start_quiz(model)
+        "quiz" => start_quiz(model)
+        "guess" => handle_guess(model, cmd)
+        "1" => guess_index(model, 0)
+        "2" => guess_index(model, 1)
+        "3" => guess_index(model, 2)
+        "4" => guess_index(model, 3)
+        "hint" => quiz_hint_cmd(model)
+        "skip" => guess_index(model, 99)
+        "next" => if quiz_active(model) { guess_index(model, 99) } else { handle_step(model, Bool.True) }
         "prev" => handle_step(model, Bool.False)
         "clear_corpus" => {
             ..model,
@@ -126,6 +156,8 @@ update = |model, _pid, raw_ev| {
             offset: 0,
             oversize_mode: Bool.False,
             steps: model.steps + 1,
+            quiz_round: 0,
+            quiz_choices: [],
             last_msg: "CORPUS_CLEARED fallback=true",
         }
         "reset_corpus" => {
@@ -134,6 +166,8 @@ update = |model, _pid, raw_ev| {
             offset: 0,
             oversize_mode: Bool.False,
             steps: model.steps + 1,
+            quiz_round: 0,
+            quiz_choices: [],
             last_msg: "CORPUS_RESET size=${U64.to_str(List.len(default_corpus))}",
         }
         "oversize" => {
@@ -152,7 +186,7 @@ update = |model, _pid, raw_ev| {
         "help" => {
             ..model,
             steps: model.steps + 1,
-            last_msg: "COMMANDS: date <YYYY-MM-DD> | submit <author> | <text> | add <text> | next | prev | clear_corpus | reset_corpus | oversize | quit",
+            last_msg: "COMMANDS: [play] who-said-it quiz (guess 1-4, [hint], [skip]) | date <YYYY-MM-DD> | submit <author> | <text> | add <text> | next | prev | clear_corpus | reset_corpus | oversize | quit",
         }
         "quit" => {
             ..model,
@@ -167,14 +201,153 @@ update = |model, _pid, raw_ev| {
     }
 }
 
+
+# --- Who-said-it quiz -------------------------------------------------------
+# 10 rounds (or corpus size): quote shown without its author, four author
+# choices as [1]-[4] buttons. Correct pays 100 + streak bonus, hint costs
+# 25 and reveals initials, 600+ wins. Authors are masked in the view while
+# a quiz is live so the corpus list cannot leak the answer.
+quiz_active : Model -> Bool
+quiz_active = |model| model.quiz_round >= 1 and model.quiz_round <= model.quiz_total
+
+quiz_grade : U64 -> Str
+quiz_grade = |score| if score >= 1200 { "S" } else if score >= 900 { "A" } else if score >= 600 { "B" } else if score >= 350 { "C" } else { "D" }
+
+quiz_pick : U64, U64, U64 -> U64
+quiz_pick = |seed, round, n| (hash_seed("${seed.to_str()}:${round.to_str()}") + round * 7) % n
+
+quiz_choices_for : Model, U64, U64 -> List(U64)
+quiz_choices_for = |model, round, target| {
+    n = List.len(model.corpus)
+    want = if n < 4 { n } else { 4 }
+    slot = quiz_pick(model.quiz_seed + 99, round, want)
+    others = List.keep_if(List.map_with_index(model.corpus, |_q, i| i), |i| i != target)
+    start = quiz_pick(model.quiz_seed + 7, round, n)
+    rotated = List.concat(List.drop_first(others, start % List.len(others)), List.take_first(others, start % List.len(others)))
+    picked = List.take_first(rotated, want - 1)
+    List.concat(List.concat(List.take_first(picked, slot), [target]), List.drop_first(picked, slot))
+}
+
+quiz_prompt : Model -> Str
+quiz_prompt = |model| {
+    q = List.get(model.corpus, model.quiz_target) ?? fallback_quote
+    choices = Str.join_with(List.map_with_index(model.quiz_choices, |idx, i| {
+        author = (List.get(model.corpus, idx) ?? fallback_quote).author
+        "[${(i + 1).to_str()}] ${author}"
+    }), "  ")
+    hint = if model.quiz_hint { " Hint: initials ${initials(q.author)}." } else { "" }
+    danger = if model.quiz_round + 2 >= model.quiz_total and model.quiz_score < 350 { " DANGER: ${ (600 - model.quiz_score).to_str() } points still needed to win." } else { "" }
+    "QUIZ round ${model.quiz_round.to_str()}/${model.quiz_total.to_str()} score ${model.quiz_score.to_str()} streak ${model.quiz_streak.to_str()} (600 wins). Who said: \"${q.text}\" ${choices} [hint] [skip]${hint}${danger}"
+}
+
+initials : Str -> Str
+initials = |author| Str.join_with(List.map(Str.split_on(author, " "), |word| {
+    first = List.get(Str.to_utf8(word), 0) ?? 63
+    Str.from_utf8_lossy([first])
+}), ".")
+
+start_quiz : Model -> Model
+start_quiz = |model| {
+    n = List.len(model.corpus)
+    if n < 2 {
+        { ..model, steps: model.steps + 1, last_msg: "ERROR: quiz needs at least 2 quotes; reset_corpus first." }
+    } else {
+        total = if n < 10 { n } else { 10 }
+        seed = model.quiz_seed + model.steps + 1
+        base = { ..model, quiz_round: 1, quiz_total: total, quiz_score: 0, quiz_streak: 0, quiz_best: 0, quiz_correct: 0, quiz_hint: Bool.False, quiz_seed: seed, oversize_mode: Bool.False, steps: model.steps + 1 }
+        target = quiz_pick(seed, 1, n)
+        ready = { ..base, quiz_target: target, quiz_choices: quiz_choices_for(base, 1, target) }
+        { ..ready, last_msg: quiz_prompt(ready) }
+    }
+}
+
+quiz_hint_cmd : Model -> Model
+quiz_hint_cmd = |model| {
+    if !quiz_active(model) {
+        { ..model, steps: model.steps + 1, last_msg: "ERROR: enter play to start the quiz first." }
+    } else if model.quiz_hint {
+        { ..model, steps: model.steps + 1, last_msg: quiz_prompt(model) }
+    } else {
+        next = { ..model, quiz_hint: Bool.True, quiz_score: if model.quiz_score >= 25 { model.quiz_score - 25 } else { 0 }, steps: model.steps + 1 }
+        { ..next, last_msg: quiz_prompt(next) }
+    }
+}
+
+handle_guess : Model, Line.Command -> Model
+handle_guess = |model, cmd| {
+    rest = trim_str(RocText.split_first_word(cmd.raw).rest)
+    if rest == "1" { guess_index(model, 0) }
+    else if rest == "2" { guess_index(model, 1) }
+    else if rest == "3" { guess_index(model, 2) }
+    else if rest == "4" { guess_index(model, 3) }
+    else if rest == "" { { ..model, steps: model.steps + 1, last_msg: "ERROR: guess 1, 2, 3 or 4." } }
+    else {
+        # Free-text author guess: match a choice by full name or surname.
+        found = List.fold_with_index(model.quiz_choices, 99, |acc, idx, i| {
+            author = (List.get(model.corpus, idx) ?? fallback_quote).author
+            if acc == 99 and (author == rest or Str.ends_with(author, " ${rest}")) { i } else { acc }
+        })
+        if found == 99 {
+            { ..model, steps: model.steps + 1, last_msg: "ERROR: not one of the choices; guess 1-4." }
+        } else {
+            guess_index(model, found)
+        }
+    }
+}
+
+guess_index : Model, U64 -> Model
+guess_index = |model, choice| {
+    if !quiz_active(model) {
+        { ..model, steps: model.steps + 1, last_msg: "ERROR: enter play to start the quiz first." }
+    } else {
+        answer = List.get(model.corpus, model.quiz_target) ?? fallback_quote
+        picked = List.get(model.quiz_choices, choice)
+        hit = picked == Ok(model.quiz_target)
+        streak = if hit { model.quiz_streak + 1 } else { 0 }
+        points = if hit { 100 + model.quiz_streak * 25 } else { 0 }
+        verdict = if hit {
+            "Correct: ${answer.author} (+${points.to_str()})."
+        } else if choice == 99 {
+            "Skipped: it was ${answer.author}."
+        } else {
+            "Wrong: it was ${answer.author}."
+        }
+        advanced = {
+            ..model,
+            quiz_score: model.quiz_score + points,
+            quiz_streak: streak,
+            quiz_best: if streak > model.quiz_best { streak } else { model.quiz_best },
+            quiz_correct: model.quiz_correct + (if hit { 1 } else { 0 }),
+            quiz_hint: Bool.False,
+            steps: model.steps + 1,
+        }
+        if model.quiz_round >= model.quiz_total {
+            done = { ..advanced, quiz_round: model.quiz_total + 1, quiz_choices: [] }
+            result = if done.quiz_score >= 600 { "QUIZ WON" } else { "QUIZ LOST" }
+            { ..done, last_msg: "${verdict} ${result}: score ${done.quiz_score.to_str()} grade ${quiz_grade(done.quiz_score)}, ${done.quiz_correct.to_str()}/${done.quiz_total.to_str()} correct, best streak ${done.quiz_best.to_str()}. [play] rematch" }
+        } else {
+            round = model.quiz_round + 1
+            target = quiz_pick(model.quiz_seed, round, List.len(model.corpus))
+            ready = { ..advanced, quiz_round: round, quiz_target: target, quiz_choices: quiz_choices_for(advanced, round, target) }
+            { ..ready, last_msg: "${verdict} ${quiz_prompt(ready)}" }
+        }
+    }
+}
+
 handle_date : Model, Line.Command -> Model
 handle_date = |model, cmd| {
-    d = Line.format_line(tail_after_first_space(cmd.raw))
+    d = trim_str(Line.format_line(RocText.split_first_word(cmd.raw).rest))
     if d == "" {
         {
             ..model,
             steps: model.steps + 1,
             last_msg: "ERROR: missing_date",
+        }
+    } else if !valid_date_seed(d) {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "ERROR: invalid_date",
         }
     } else {
         next_m = {
@@ -193,9 +366,45 @@ handle_date = |model, cmd| {
     }
 }
 
+# Keep decimal seeds opaque for stable hashing; only calendar-shaped
+# inputs are interpreted using the proleptic Gregorian month lengths.
+valid_date_seed : Str -> Bool
+valid_date_seed = |value| {
+    bytes = Str.to_utf8(value)
+    if !List.is_empty(bytes) and List.all(bytes, is_date_digit) {
+        Bool.True
+    } else if List.len(bytes) != 10 or byte_at(bytes, 4) != 45 or byte_at(bytes, 7) != 45 {
+        Bool.False
+    } else {
+        year_bytes = List.sublist(bytes, { start: 0, len: 4 })
+        month_bytes = List.sublist(bytes, { start: 5, len: 2 })
+        day_bytes = List.sublist(bytes, { start: 8, len: 2 })
+        if List.all(year_bytes, is_date_digit) and List.all(month_bytes, is_date_digit) and List.all(day_bytes, is_date_digit) {
+            year = date_part(year_bytes)
+            month = date_part(month_bytes)
+            day = date_part(day_bytes)
+            leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+            last = match month {
+                2 => if leap { 29 } else { 28 }
+                4 | 6 | 9 | 11 => 30
+                _ => 31
+            }
+            year > 0 and month >= 1 and month <= 12 and day >= 1 and day <= last
+        } else {
+            Bool.False
+        }
+    }
+}
+
+is_date_digit : U8 -> Bool
+is_date_digit = |b| b >= 48 and b <= 57
+
+date_part : List(U8) -> U64
+date_part = |digits| List.fold(digits, 0.U64, |acc, b| acc * 10 + (b - 48).to_u64())
+
 handle_submit : Model, Line.Command -> Model
 handle_submit = |model, cmd| {
-    body = trim_str(tail_after_first_space(cmd.raw))
+    body = trim_str(RocText.split_first_word(cmd.raw).rest)
     if body == "" {
         {
             ..model,
@@ -229,7 +438,7 @@ handle_submit = |model, cmd| {
 
 handle_add : Model, Line.Command -> Model
 handle_add = |model, cmd| {
-    text = trim_str(tail_after_first_space(cmd.raw))
+    text = trim_str(RocText.split_first_word(cmd.raw).rest)
     if text == "" {
         {
             ..model,
@@ -361,12 +570,12 @@ truncate_banner_120 = |raw| {
     bytes = Str.to_utf8(raw)
     total_chars = utf8_char_count_bytes(bytes)
     if total_chars <= 120 {
-        bytes_to_str(bytes)
+        RocText.text_of(bytes)
     } else {
         cut = byte_offset_for_chars(bytes, 0, List.len(bytes), 0, 119)
         prefix = List.sublist(bytes, { start: 0, len: cut })
         with_ellipsis = List.concat(prefix, [226, 128, 166])
-        bytes_to_str(with_ellipsis)
+        RocText.text_of(with_ellipsis)
     }
 }
 
@@ -410,7 +619,9 @@ layout = |model, width, height| {
         Ui.alert("success", "Deterministic daily quote for ${model.date_seed}")
     }
 
-    corpus_items = if List.is_empty(model.corpus) {
+    corpus_items = if quiz_active(model) {
+        [Ui.item_text("(authors hidden during the quiz)")]
+    } else if List.is_empty(model.corpus) {
         [Ui.item_text("(corpus empty — curated fallback active)")]
     } else {
         List.map_with_index(model.corpus, |item, idx| {
@@ -428,11 +639,15 @@ layout = |model, width, height| {
         Ui.page("Quote of the Day", [
             Ui.heading(1, "Quote of the Day"),
             badge,
-            Ui.card("Daily Banner (<= 120 chars)", [
-                Ui.strong(q.banner),
-                Ui.text("Text: ${q.text}"),
-                Ui.emphasis("— ${q.author}"),
-            ]),
+            Ui.card("Daily Banner (<= 120 chars)", if quiz_active(model) {
+                [Ui.strong(model.last_msg)]
+            } else {
+                [
+                    Ui.strong(q.banner),
+                    Ui.text("Text: ${q.text}"),
+                    Ui.emphasis("— ${q.author}"),
+                ]
+            }),
             Ui.panel("Curated Corpus (${U64.to_str(List.len(model.corpus))})", [
                 Ui.list("ordered", corpus_items),
             ]),
@@ -441,6 +656,13 @@ layout = |model, width, height| {
     ])
 
     doc = Ui.doc("Quote of the Day", root, [
+        Ui.action("play", "play", "Play Quiz"),
+        Ui.action("guess1", "1", "Choice 1"),
+        Ui.action("guess2", "2", "Choice 2"),
+        Ui.action("guess3", "3", "Choice 3"),
+        Ui.action("guess4", "4", "Choice 4"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("skip", "skip", "Skip"),
         Ui.action("prev", "prev", "Previous"),
         Ui.action("next", "next", "Next"),
         Ui.action("oversize", "oversize", "Test Oversize Banner"),
@@ -456,7 +678,7 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     q = active_quote(model)
     header = "QOTD date=${model.date_seed} corpus=${U64.to_str(List.len(model.corpus))} fallback=${bool_str(q.fallback)} index=${U64.to_str(q.selected_index)} banner_chars=${U64.to_str(q.banner_chars)}"
-    banner_line = "BANNER: ${q.banner}"
+    banner_line = if quiz_active(model) { "QUIZ: ${model.last_msg}" } else { "BANNER: ${q.banner}" }
     Line.format_lines([header, banner_line, model.last_msg])
 }
 
@@ -465,7 +687,7 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     q = active_quote(model)
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("qotd") },
             { key: "ok", value: RocJson.Bool(Bool.True) },
@@ -480,8 +702,11 @@ records = |model| {
             { key: "selected_index", value: RocJson.Number(U64.to_str(q.selected_index)) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
+            { key: "quiz_round", value: RocJson.Number(U64.to_str(model.quiz_round)) },
+            { key: "quiz_score", value: RocJson.Number(U64.to_str(model.quiz_score)) },
+            { key: "quiz_correct", value: RocJson.Number(U64.to_str(model.quiz_correct)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -492,7 +717,7 @@ snapshot = |model| {
             { key: "text", value: RocJson.String(item.text) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("QOTD1") },
             { key: "corpus", value: RocJson.Array(corpus_j) },
@@ -501,35 +726,67 @@ snapshot = |model| {
             { key: "oversize_mode", value: RocJson.Bool(model.oversize_mode) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
+            { key: "quiz_round", value: RocJson.Number(U64.to_str(model.quiz_round)) },
+            { key: "quiz_total", value: RocJson.Number(U64.to_str(model.quiz_total)) },
+            { key: "quiz_score", value: RocJson.Number(U64.to_str(model.quiz_score)) },
+            { key: "quiz_streak", value: RocJson.Number(U64.to_str(model.quiz_streak)) },
+            { key: "quiz_best", value: RocJson.Number(U64.to_str(model.quiz_best)) },
+            { key: "quiz_correct", value: RocJson.Number(U64.to_str(model.quiz_correct)) },
+            { key: "quiz_target", value: RocJson.Number(U64.to_str(model.quiz_target)) },
+            { key: "quiz_choices", value: RocJson.Array(List.map(model.quiz_choices, |i| RocJson.Number(U64.to_str(i)))) },
+            { key: "quiz_hint", value: RocJson.Bool(model.quiz_hint) },
+            { key: "quiz_seed", value: RocJson.Number(U64.to_str(model.quiz_seed)) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "QOTD1" {
+        if RocJson.get_string_or(obj, "v", "") != "QOTD1" {
             init(0)
         } else {
-            date_seed = json_str_or(obj, "date_seed", "2026-11-30")
+            date_seed = RocJson.get_string_or(obj, "date_seed", "2026-11-30")
             {
                 corpus: decode_corpus(obj),
                 date_seed: if date_seed == "" { "2026-11-30" } else { date_seed },
                 offset: json_u64_or(obj, "offset", 0),
-                oversize_mode: json_bool_or(obj, "oversize_mode", Bool.False),
+                oversize_mode: RocJson.get_bool_or(obj, "oversize_mode", Bool.False),
                 steps: json_u64_or(obj, "steps", 0),
-                last_msg: json_str_or(obj, "last_msg", "READY qotd"),
+                last_msg: RocJson.get_string_or(obj, "last_msg", "READY qotd"),
+                quiz_round: json_u64_or(obj, "quiz_round", 0),
+                quiz_total: json_u64_or(obj, "quiz_total", 0),
+                quiz_score: json_u64_or(obj, "quiz_score", 0),
+                quiz_streak: json_u64_or(obj, "quiz_streak", 0),
+                quiz_best: json_u64_or(obj, "quiz_best", 0),
+                quiz_correct: json_u64_or(obj, "quiz_correct", 0),
+                quiz_target: json_u64_or(obj, "quiz_target", 0),
+                quiz_choices: decode_choices(obj),
+                quiz_hint: RocJson.get_bool_or(obj, "quiz_hint", Bool.False),
+                quiz_seed: json_u64_or(obj, "quiz_seed", 0),
             }
         }
+}
+
+decode_choices : RocJson -> List(U64)
+decode_choices = |obj| match RocJson.get(obj, "quiz_choices") {
+    Ok(v) => match RocJson.as_array(v) {
+        Ok(items) => List.map(items, |it| match RocJson.as_number(it) {
+            Ok(s) => parse_u64_or(s, 0)
+            Err(_) => 0
+        })
+        Err(_) => []
+    }
+    Err(_) => []
 }
 
 decode_corpus : RocJson -> List(Quote)
 decode_corpus = |obj| match RocJson.get(obj, "corpus") {
     Ok(v) => match RocJson.as_array(v) {
         Ok(items) => List.fold(items, [], |acc, it| {
-            t = json_str_or(it, "text", "")
-            a = json_str_or(it, "author", "Anonymous")
+            t = RocJson.get_string_or(it, "text", "")
+            a = RocJson.get_string_or(it, "author", "Anonymous")
             if t != "" {
                 List.append(acc, { author: a, text: t })
             } else {
@@ -545,30 +802,6 @@ decode_corpus = |obj| match RocJson.get(obj, "corpus") {
 
 bool_str : Bool -> Str
 bool_str = |b| if b { "true" } else { "false" }
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
@@ -615,11 +848,11 @@ split_once_byte = |s, sep| {
     len = List.len(bytes)
     pos = find_byte(bytes, sep, 0, len)
     if pos >= len {
-        { found: Bool.False, left: bytes_to_str(bytes), right: "" }
+        { found: Bool.False, left: RocText.text_of(bytes), right: "" }
     } else {
         left_b = List.sublist(bytes, { start: 0, len: pos })
         right_b = List.sublist(bytes, { start: pos + 1, len: len - pos - 1 })
-        { found: Bool.True, left: bytes_to_str(left_b), right: bytes_to_str(right_b) }
+        { found: Bool.True, left: RocText.text_of(left_b), right: RocText.text_of(right_b) }
     }
 }
 
@@ -627,30 +860,12 @@ find_byte : List(U8), U8, U64, U64 -> U64
 find_byte = |bytes, needle, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == needle { idx } else { find_byte(bytes, needle, idx + 1, len) }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
 trim_str : Str -> Str
-trim_str = |s| bytes_to_str(trim_spaces_bytes(Str.to_utf8(Line.format_line(s))))
+trim_str = |s| RocText.text_of(trim_spaces_bytes(Str.to_utf8(Line.format_line(s))))
 
 trim_spaces_bytes : List(U8) -> List(U8)
 trim_spaces_bytes = |bytes| {
@@ -666,12 +881,6 @@ trim_end_idx = |bytes, end|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 
@@ -772,4 +981,58 @@ expect {
     and records(rt) == records(m3)
     and view(rt) == view(m3)
     and snapshot(bad) == snapshot(init(0))
+}
+
+expect {
+    leap = update(init(0), 1, "date 2000-02-29")
+    viewed = update(leap, 1, "next")
+    bad_century = update(viewed, 1, "date 1900-02-29")
+    bad_month = update(viewed, 1, "date 2026-13-01")
+    bad_text = update(viewed, 1, "date tomorrow")
+    numeric = update(viewed, 1, "date 123")
+    leap.date_seed == "2000-02-29"
+    and bad_century.last_msg == "ERROR: invalid_date"
+    and bad_century.date_seed == viewed.date_seed
+    and bad_century.offset == viewed.offset
+    and bad_month.last_msg == "ERROR: invalid_date"
+    and bad_text.last_msg == "ERROR: invalid_date"
+    and numeric.date_seed == "123"
+    and numeric.offset == 0
+}
+
+# Who-said-it quiz: play to completion, masking, scoring, snapshot.
+expect {
+    m1 = update(init(0), 1, "play")
+    quiz_active(m1)
+    and m1.quiz_total == 10
+    and List.len(m1.quiz_choices) == 4
+    and List.contains(m1.quiz_choices, m1.quiz_target)
+    and Str.contains(m1.last_msg, "[1]")
+    and Str.contains(view(m1), "authors hidden")
+    and Str.contains(stdio_view(m1), "QUIZ:")
+}
+expect {
+    # Answer every round correctly by picking the target's choice slot.
+    done = List.fold(List.repeat(0, 10), update(init(0), 1, "play"), |m, _x| {
+        slot = List.fold_with_index(m.quiz_choices, 0, |acc, idx, i| if idx == m.quiz_target { i } else { acc })
+        guess_index(m, slot)
+    })
+    done.quiz_correct == 10
+    and done.quiz_score >= 600
+    and Str.contains(done.last_msg, "QUIZ WON")
+    and Str.contains(done.last_msg, "grade")
+    and !quiz_active(done)
+    and quiz_active(update(done, 1, "play"))
+    and restore(snapshot(done)).quiz_score == done.quiz_score
+}
+expect {
+    m1 = update(init(0), 1, "play")
+    hinted = update(m1, 1, "hint")
+    skipped = List.fold(List.repeat(0, 10), m1, |m, _x| update(m, 1, "skip"))
+    hinted.quiz_hint
+    and Str.contains(hinted.last_msg, "initials")
+    and skipped.quiz_correct == 0
+    and Str.contains(skipped.last_msg, "QUIZ LOST")
+    and Str.contains(update(init(0), 1, "guess 1").last_msg, "ERROR")
+    and Str.contains(update(update(init(0), 1, "clear_corpus"), 1, "play").last_msg, "ERROR")
 }

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { clickWorldJoin } from "./world-test-connect";
 
 /**
  * #1458 regression tests: the world page's records fetch.
@@ -104,7 +105,7 @@ describe("world page records fetch (#1458)", () => {
     expect(root.dataset.initialized).toBe("true");
 
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    q<HTMLButtonElement>("[data-world-join]").click();
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     socket = FakeSocket.all[0];
     socket.open();
@@ -209,6 +210,25 @@ describe("world page records fetch (#1458)", () => {
     expect(Object.getPrototypeOf(renderedString)).toBe(Object.prototype);
   });
 
+  it.each([undefined, "actor_denied", "documents_failed"])(
+    "unrelated error code %s preserves the active records chain (#26637)",
+    (code) => {
+      // Oracle: unrelated refusals cannot discard a records page or its
+      // queued refresh; the original complete chain renders before refetch.
+      const before = socket.sent("records").length;
+      q<HTMLButtonElement>("[data-world-records-refresh]").click();
+      socket.deliver({ type: "records", records: { first: 1 }, next_after: "cursor" });
+      socket.deliver({ type: "error", code, message: "unrelated request refused" });
+      q<HTMLButtonElement>("[data-world-records-refresh]").click();
+      expect(socket.sent("records")).toHaveLength(before + 2);
+      socket.deliver({ type: "records", records: { last: 2 }, next_after: null });
+      expect(renderedRecords()).toEqual({ first: 1, last: 2 });
+      expect(socket.sent("records")).toHaveLength(before + 3);
+      socket.deliver({ type: "records", records: { refreshed: 3 }, next_after: null });
+      expect(renderedRecords()).toEqual({ refreshed: 3 });
+    },
+  );
+
   it("rejects malformed snapshots without partial state changes and accepts the next valid snapshot", () => {
     const status = q<HTMLOutputElement>("[data-world-status]");
     const participantList = q<HTMLElement>("[data-world-participants]");
@@ -302,8 +322,15 @@ describe("world page records fetch (#1458)", () => {
     // socket is the newest one, and the describe-scope `socket` is stale.
     socket = FakeSocket.all.at(-1)!;
 
-    // Establish a known render baseline through one clean fetch.
+    // A reconnect needs its own authorization. The first valid snapshot
+    // starts a clean records fetch. Earlier refreshes must not issue one.
     q<HTMLButtonElement>("[data-world-records-refresh]").click();
+    expect(socket.sent("records")).toHaveLength(0);
+    socket.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 4, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    expect(socket.sent("records")).toHaveLength(1);
     socket.deliver({ type: "records", records: { seed: 1 }, next_after: null });
     expect(renderedRecords()).toEqual({ seed: 1 });
 
@@ -337,5 +364,24 @@ describe("world page records fetch (#1458)", () => {
     socket.deliver({ type: "records", records: { final: 2 }, next_after: null });
     expect(renderedRecords()).toEqual({ final: 2 });
     expect(socket.sent("records")).toHaveLength(recordsRequests);
+  });
+
+  it("records failure permits a fresh paginated refresh without partial records (#26637)", () => {
+    // Oracle: only a complete successful chain renders; a failed chain
+    // releases coalescing state so the next refresh starts at page one.
+    const before = socket.sent("records").length;
+    q<HTMLButtonElement>("[data-world-records-refresh]").click();
+    socket.deliver({ type: "records", records: { partial: 1 }, next_after: "failed-cursor" });
+    q<HTMLButtonElement>("[data-world-records-refresh]").click();
+    expect(socket.sent("records")).toHaveLength(before + 2);
+    socket.deliver({ type: "error", code: "records_fetch_failed", message: "records page unavailable" });
+    expect(socket.sent("records")).toHaveLength(before + 2);
+    q<HTMLButtonElement>("[data-world-records-refresh]").click();
+    expect(socket.sent("records")).toHaveLength(before + 3);
+    expect(socket.sent("records").at(-1)).not.toHaveProperty("after");
+    socket.deliver({ type: "records", records: { fresh: 2 }, next_after: "fresh-cursor" });
+    socket.deliver({ type: "records", records: { complete: 3 }, next_after: null });
+    expect(renderedRecords()).toEqual({ fresh: 2, complete: 3 });
+    expect(socket.sent("records")).toHaveLength(before + 4);
   });
 });

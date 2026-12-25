@@ -28,3 +28,15 @@ nothing announces the text change.
 **Action:** On any `pkgs/*/public/` page, check every `<input>` for a
 `<label for>`, and put `aria-live="polite"` on elements whose textContent is
 set from fetch/WebSocket handlers. First instance fixed: lab-ops-hub.
+
+## 2026-12-09 - Dialog errors used blocking browser alerts
+
+**Learning:** `bedside-and-away` funnels every editor into one shared `dlg`,
+but validation failures used native `alert` calls while destroying neither
+the dialog nor the entered values. That interrupts keyboard and screen-reader
+users, is not associated with the form, and reads as a system failure instead
+of correctable input feedback.
+**Action:** For shared dialogs, render the caught error inline with
+`role="alert"`, move focus to it, and leave the form open so the user keeps
+their draft. Throw from validators instead of calling `alert`; do this in the
+dialog factory once rather than at each call site.

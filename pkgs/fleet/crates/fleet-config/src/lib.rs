@@ -622,6 +622,17 @@ pub const DEFAULT_SECRETS_TOKEN_FILE: &str = "tools/secrets-broker-token";
 /// cloudflare_door_url` does not name another door.
 pub const DEFAULT_SECRETS_DOOR_URL: &str = "https://fleet-hosted.developing-today.workers.dev";
 
+/// The default per-attempt ceiling, in seconds, on one Cloudflare
+/// secrets-door exchange (#19391). Measured seat-to-Cloudflare
+/// latency ran 14-25s+ (2026-12-02), so the historical compiled-in
+/// 10s ceiling made the door leg permanently ineffective from this
+/// seat; 30s covers the measured band while still failing over to
+/// the next chain leg in bounded time. `[secrets]
+/// cloudflare_door_timeout_secs` overrides it, and the
+/// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable overrides
+/// both.
+pub const DEFAULT_SECRETS_DOOR_TIMEOUT_SECS: u64 = 30;
+
 /// pm-dispatch's port on the laptop (pm-stack/dispatch: the intake
 /// service binds loopback + the tailnet address there).
 pub const PORT_DISPATCH: u16 = 4879;
@@ -774,11 +785,28 @@ pub struct SecretsConfig {
     /// Bearer token, in memory only, never logged or persisted.
     /// Setting it is what inserts the door leg into the chain.
     pub cloudflare_door_token_file: Option<String>,
+    /// Per-attempt ceiling, in seconds, on one Cloudflare
+    /// secrets-door exchange (#19391): connect + write + read for
+    /// a single lookup. Unset is
+    /// [`DEFAULT_SECRETS_DOOR_TIMEOUT_SECS`]; the
+    /// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable
+    /// overrides it. `0` is rejected at load: a zero ceiling would
+    /// disable the door leg silently instead of naming the
+    /// misconfiguration.
+    pub cloudflare_door_timeout_secs: Option<u64>,
     /// Bitwarden Secrets Manager project id that secret writes
     /// (`fleet-secrets`' store path, used by `fleet bridge exchange`)
     /// create into (#14370). The `FLEET_BWS_PROJECT_ID` environment
     /// variable overrides it. Reads never need it.
     pub bws_project_id: Option<String>,
+    /// Organization ID used by the opt-in embedded Bitwarden SDK read
+    /// source. Required when `bws_embedded_read` is enabled; it is
+    /// public routing metadata, not a credential.
+    pub bws_organization_id: Option<String>,
+    /// Add the official Bitwarden Rust SDK read source before the `bws`
+    /// CLI fallback. Off by default; the CLI chain is unchanged unless
+    /// explicitly enabled.
+    pub bws_embedded_read: bool,
     /// The secret-name prefix this instance works inside (#10358, D2
     /// to D5): `get alpha` reads `<prefix>.alpha`. The
     /// `FLEET_SECRETS_PREFIX` environment variable overrides it; an
@@ -1236,6 +1264,12 @@ impl Config {
         // and is the same misspelling class — `active < 0` is false
         // for every count, so 0 makes every execution home
         // permanently ineligible instead of meaning "no limit".
+        if self.secrets.cloudflare_door_timeout_secs == Some(0) {
+            return Err(reject(
+                "[secrets] cloudflare_door_timeout_secs",
+                DEFAULT_SECRETS_DOOR_TIMEOUT_SECS,
+            ));
+        }
         if self.dispatch_test.threshold == Some(0) {
             return Err(reject(
                 "[dispatch-test] threshold",
@@ -1282,6 +1316,10 @@ impl Config {
             (&self.bridge.fleet_token_name, "[bridge] fleet_token_name"),
             (&self.bridge.notes_token_name, "[bridge] notes_token_name"),
             (&self.secrets.bws_project_id, "[secrets] bws_project_id"),
+            (
+                &self.secrets.bws_organization_id,
+                "[secrets] bws_organization_id",
+            ),
         ] {
             if blank(value) {
                 return Err(ConfigError::Parse {
@@ -1291,6 +1329,30 @@ impl Config {
                     ),
                 });
             }
+        }
+        let valid_uuid = |value: &str| {
+            value.len() == 36
+                && value.bytes().enumerate().all(|(index, byte)| match index {
+                    8 | 13 | 18 | 23 => byte == b'-',
+                    _ => byte.is_ascii_hexdigit(),
+                })
+        };
+        if self
+            .secrets
+            .bws_organization_id
+            .as_deref()
+            .is_some_and(|id| !valid_uuid(id))
+        {
+            return Err(ConfigError::Parse {
+                path: path.to_path_buf(),
+                message: "[secrets] bws_organization_id must be a UUID".to_string(),
+            });
+        }
+        if self.secrets.bws_embedded_read && self.secrets.bws_organization_id.is_none() {
+            return Err(ConfigError::Parse {
+                path: path.to_path_buf(),
+                message: "[secrets] bws_embedded_read requires bws_organization_id".to_string(),
+            });
         }
         // [gh] rotation (code#10311 ask (a)): an order entry or
         // an owner entry that is empty or blank is the #6405
@@ -2252,6 +2314,28 @@ impl Config {
             .map(resolve_under_home)
     }
 
+    /// The per-attempt ceiling, in seconds, on one Cloudflare
+    /// secrets-door exchange (#19391). The
+    /// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable
+    /// overrides `[secrets] cloudflare_door_timeout_secs`, which
+    /// overrides [`DEFAULT_SECRETS_DOOR_TIMEOUT_SECS`]. An env
+    /// value that does not parse as a positive integer is ignored
+    /// (the config value stands), matching how this crate treats
+    /// unparseable env overrides elsewhere; a configured `0` never
+    /// reaches here — load rejects it.
+    pub fn secrets_cloudflare_door_timeout_secs(&self) -> u64 {
+        if let Ok(raw) = std::env::var("FLEET_SECRETS_DOOR_TIMEOUT_SECS") {
+            if let Ok(secs) = raw.trim().parse::<u64>() {
+                if secs > 0 {
+                    return secs;
+                }
+            }
+        }
+        self.secrets
+            .cloudflare_door_timeout_secs
+            .unwrap_or(DEFAULT_SECRETS_DOOR_TIMEOUT_SECS)
+    }
+
     /// The 1Password vault for the client-side op source (#14151),
     /// if the operator named one in `[secrets]`. Env
     /// `FLEET_OP_VAULT` beats this value; see
@@ -2348,6 +2432,65 @@ mod tests {
         assert_eq!(parse_tailnet_proxy_env("HTTP_PROXY=http://x\n"), None);
         assert_eq!(parse_tailnet_proxy_env("export HTTPS_PROXY=\n"), None);
         assert_eq!(parse_tailnet_proxy_env(""), None);
+    }
+
+    #[test]
+    fn embedded_bws_read_config_is_off_by_default_and_accepts_valid_opt_in() {
+        // Oracle (#13950): absent config leaves the embedded source off;
+        // a valid opt-in plus organization UUID is accepted.
+        let (_dir, path) = write_temp("");
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(!cfg.secrets.bws_embedded_read);
+
+        let (_dir, path) = write_temp(
+            "[secrets]\nbws_embedded_read = true\nbws_organization_id = \"00000000-0000-0000-0000-000000000001\"\n",
+        );
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(cfg.secrets.bws_embedded_read);
+    }
+
+    #[test]
+    fn embedded_bws_read_config_rejects_invalid_opt_in() {
+        // Oracle (#13950): strict config rejects a non-boolean flag,
+        // enabling without an org id, and a malformed organization id.
+        let (_dir, path) = write_temp("[secrets]\nbws_embedded_read = \"true\"\n");
+        assert!(Config::load_from(&path).is_err());
+
+        let (_dir, path) = write_temp("[secrets]\nbws_embedded_read = true\n");
+        assert!(
+            Config::load_from(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("bws_organization_id")
+        );
+
+        let (_dir, path) = write_temp("[secrets]\nbws_organization_id = \"not-a-uuid\"\n");
+        assert!(
+            Config::load_from(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("bws_organization_id")
+        );
+    }
+
+    #[test]
+    fn cloudflare_door_timeout_secs_parses_validates_and_defaults() {
+        // Oracle (#19391 acceptance): the config value is the
+        // effective door timeout; unset is the documented 30s
+        // default; 0 is a load-time parse error naming the field.
+        let (_dir, path) = write_temp("[secrets]\ncloudflare_door_timeout_secs = 45\n");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.secrets_cloudflare_door_timeout_secs(), 45);
+        let (_dir, path) = write_temp("");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(
+            cfg.secrets_cloudflare_door_timeout_secs(),
+            DEFAULT_SECRETS_DOOR_TIMEOUT_SECS
+        );
+        assert_eq!(DEFAULT_SECRETS_DOOR_TIMEOUT_SECS, 30);
+        let (_dir, path) = write_temp("[secrets]\ncloudflare_door_timeout_secs = 0\n");
+        let err = Config::load_from(&path).unwrap_err().to_string();
+        assert!(err.contains("cloudflare_door_timeout_secs"), "{err}");
     }
 
     fn write_temp(contents: &str) -> (tempfile_dir::Dir, PathBuf) {

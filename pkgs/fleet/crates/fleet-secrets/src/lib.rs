@@ -9,9 +9,12 @@
 //!      session broker to port 4800, `GET /secret/<name>`, with the
 //!      token *file* named in the request (the session broker reads it
 //!      per request and sends `X-Agent-Token`; fleet never opens it);
-//!   2. the **`bws` CLI fallback** — `bws secret list` + `get`, the
+//!   2. the **embedded Bitwarden SDK source**, when explicitly enabled
+//!      in config — local access-token auth and decryption, before the
+//!      unchanged `bws` CLI fallback;
+//!   3. the **`bws` CLI fallback** — `bws secret list` + `get`, the
 //!      same shape the secrets broker itself uses to fill its cache;
-//!   3. the **`op` CLI**, where a vault is named
+//!   4. the **`op` CLI**, where a vault is named
 //!      (`FLEET_OP_VAULT`): `op read op://<vault>/<name>/<field>`.
 //!      A seat that keeps its secrets in 1Password resolves the same
 //!      names without a broker or a Bitwarden token ([`OpSource`]).
@@ -74,6 +77,11 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fleet_proxy_proto::{Request, Response};
+
+#[cfg(feature = "bws-sdk")]
+mod bws_sdk;
+#[cfg(feature = "bws-sdk")]
+use bws_sdk::BwsSdkSource;
 
 /// A resolved secret value. Construct only from a source; the inner
 /// string is reachable only via [`SecretValue::expose`].
@@ -540,6 +548,24 @@ pub const BROKER_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// per-attempt ceiling, in one obvious place.
 pub const SUBPROCESS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Per-invocation ceiling on a single `bws` call on the WRITE
+/// path ([`BwsStore`]: the pre-write `secret list`, the replace
+/// `secret delete`, the `secret create`, and the read-back
+/// `secret list` + `secret get` — all four run on the store's one
+/// runner). A write is not a fallback tier in a chain: there is
+/// no next source to fail over to, so the fast-fail discipline of
+/// [`SUBPROCESS_ATTEMPT_TIMEOUT`] buys nothing here — and its
+/// 10 s bound sits below the service's real latency on a slow
+/// network. Measured 2026-12-12: a healthy `bws secret list`
+/// took ~14 s from this seat, so every `fleet secrets set` died
+/// at its pre-write existence check with `bws secret list:
+/// timed out after 10s`, while the same list run directly
+/// completed fine. The write ceiling matches the codebase's long
+/// budget ([`BROKER_RETRY_BUDGET`]): long enough to ride out a
+/// slow-but-healthy service, still a hard bound — a genuinely
+/// wedged child is killed, never waited on forever.
+pub const BWS_WRITE_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Ceiling on the `--version` probe [`program_runs`] runs against
 /// a candidate program. A healthy candidate answers instantly, so
 /// the probe gets a shorter bound than a real invocation: a wedged
@@ -583,6 +609,31 @@ impl Default for RetryPolicy {
             max_delay: BROKER_RETRY_MAX_DELAY,
             attempt_timeout: BROKER_ATTEMPT_TIMEOUT,
         }
+    }
+}
+
+/// The broker retry budget for a caller that runs behind its own
+/// short deadline: the `fleet gh` token cache (#20484, #16826
+/// design section 5). Interactive callers keep
+/// [`BROKER_RETRY_BUDGET`].
+pub const CACHE_BROKER_RETRY_BUDGET: Duration = Duration::from_secs(5);
+
+/// The retry policy for the broker leg that owns the chain's retry
+/// budget, given that budget. The full [`BROKER_RETRY_BUDGET`]
+/// yields exactly [`RetryPolicy::default`]. A shorter budget also
+/// caps the per-attempt exchange timeout at the budget, so one
+/// silent attempt cannot outlast the whole budget; a zero budget
+/// keeps the single-attempt shape and its standard attempt ceiling.
+fn owning_broker_policy(budget: Duration) -> RetryPolicy {
+    let attempt_timeout = if budget.is_zero() {
+        BROKER_ATTEMPT_TIMEOUT
+    } else {
+        budget.min(BROKER_ATTEMPT_TIMEOUT)
+    };
+    RetryPolicy {
+        budget,
+        attempt_timeout,
+        ..RetryPolicy::default()
     }
 }
 
@@ -700,6 +751,23 @@ pub enum CacheBypass {
     NoCache,
 }
 
+fn push_bws_sources(
+    sources: &mut Vec<Box<dyn SecretSource>>,
+    config: &fleet_config::Config,
+    project_id: Option<String>,
+) {
+    #[cfg(feature = "bws-sdk")]
+    if let Some(source) = BwsSdkSource::from_config(config, project_id.as_deref()) {
+        sources.push(Box::new(source));
+    }
+    #[cfg(not(feature = "bws-sdk"))]
+    let _ = config;
+    sources.push(Box::new(match project_id {
+        Some(project_id) => BwsSource::with_project(project_id),
+        None => BwsSource::new(),
+    }));
+}
+
 impl Resolver {
     pub fn new(sources: Vec<Box<dyn SecretSource>>) -> Resolver {
         Resolver { sources }
@@ -722,6 +790,23 @@ impl Resolver {
     /// #14151) that vault, and on a 1Password-provisioned seat with
     /// no vault named, the discovered single vault (#17140).
     pub fn default_chain(config: &fleet_config::Config) -> Resolver {
+        Resolver::default_chain_with_broker_budget(config, BROKER_RETRY_BUDGET)
+    }
+
+    /// [`Resolver::default_chain`] with the owning broker leg's
+    /// retry budget set to `budget` instead of
+    /// [`BROKER_RETRY_BUDGET`] (#20484). A caller that sits behind
+    /// its own deadline -- the `fleet gh` token cache, whose mint
+    /// must answer inside a client's budget -- passes
+    /// [`CACHE_BROKER_RETRY_BUDGET`], so a broker that keeps
+    /// answering `Unavailable` hands over to the fallback legs in
+    /// seconds rather than after two minutes. Interactive callers
+    /// keep [`Resolver::default_chain`] and its full budget.
+    pub fn default_chain_with_broker_budget(
+        config: &fleet_config::Config,
+        budget: Duration,
+    ) -> Resolver {
+        let owning = owning_broker_policy(budget);
         let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
         // Exactly one broker leg owns the retry budget: the first
         // one. On the laptop that is the direct leg; the
@@ -731,9 +816,9 @@ impl Resolver {
         // delay the `bws` fallback by a second budget. On the
         // sandbox there is no direct leg, and the session-broker
         // leg owns the budget.
-        let mut broker_retry = RetryPolicy::default();
+        let mut broker_retry = owning;
         if let Some(direct) = DirectBrokerSource::from_config(config) {
-            sources.push(Box::new(direct));
+            sources.push(Box::new(direct.with_retry_policy(owning)));
             broker_retry = RetryPolicy::NONE;
         }
         // The Cloudflare door (#17181): local broker → Cloudflare
@@ -745,7 +830,7 @@ impl Resolver {
             BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                 .with_retry_policy(broker_retry),
         ));
-        sources.push(Box::new(BwsSource::new()));
+        push_bws_sources(&mut sources, config, None);
         if let Some(op) = OpSource::from_config_or_discovery(config) {
             sources.push(Box::new(op));
         }
@@ -816,7 +901,7 @@ impl Resolver {
         match selection.store {
             StoreKind::Auto => {
                 let mut sources = broker_legs;
-                sources.push(Box::new(BwsSource::new()));
+                push_bws_sources(&mut sources, config, None);
                 if let Some(op) = OpSource::from_config_or_discovery(config) {
                     sources.push(Box::new(op));
                 }
@@ -824,11 +909,7 @@ impl Resolver {
             }
             StoreKind::Bitwarden => {
                 let mut sources = broker_legs;
-                let bws = match selection.vault.as_deref() {
-                    Some(project) => BwsSource::with_project(project.to_string()),
-                    None => BwsSource::new(),
-                };
-                sources.push(Box::new(bws));
+                push_bws_sources(&mut sources, config, selection.vault.clone());
                 Resolver::new(sources)
             }
             StoreKind::OnePassword => {
@@ -945,10 +1026,24 @@ impl BrokerSource {
         path: &str,
         name: &str,
     ) -> Result<Response, SecretError> {
+        self.request_with_body(method, path, name, None)
+    }
+
+    /// One framed request carrying a JSON body (#18693): the S5
+    /// put escalation is the first body-carrying framed request;
+    /// the value inside the body rides the same framed, token-named
+    /// exchange as every other broker call and is never logged.
+    fn request_with_body(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<Response, SecretError> {
         let request = Request {
             method: method.to_string(),
             path: path.to_string(),
-            body: None,
+            body,
             port: Some(fleet_config::PORT_SECRETS_BROKER),
             token_file: Some(self.token_file.to_string_lossy().into_owned()),
             trip: None,
@@ -1005,6 +1100,22 @@ impl BrokerSource {
     /// pseudo-name is the verb.
     pub fn post_refresh(&self) -> Result<Response, SecretError> {
         self.request_with_method("POST", "/refresh", "refresh")
+    }
+
+    /// Escalate a dual-write put to the broker (#18693, #13948 S5
+    /// §5.5): `POST /put` with `{name, value}` — the value travels
+    /// in the framed request body only. The broker (the dual-store
+    /// writer seat) commits the primary, writes the mirror, and
+    /// answers the name-only outcome the caller renders; a 401
+    /// means the broker refused before either store was touched.
+    pub fn post_put(&self, name: &str, value: &str) -> Result<Response, SecretError> {
+        validate_name(name)?;
+        self.request_with_body(
+            "POST",
+            "/put",
+            name,
+            Some(serde_json::json!({"name": name, "value": value})),
+        )
     }
 
     /// The broker's health record (`GET /health`), unauthenticated
@@ -1164,6 +1275,20 @@ impl DirectBrokerSource {
         path: &str,
         name: &str,
     ) -> Result<(u16, serde_json::Value), SecretError> {
+        self.exchange_with_body(method, path, name, None)
+    }
+
+    /// One raw exchange carrying a JSON body (#18693): the S5 put
+    /// escalation is the first body-carrying direct request; the
+    /// value inside the body rides the broker socket only and is
+    /// never logged.
+    fn exchange_with_body(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<(u16, serde_json::Value), SecretError> {
         use std::io::{Read, Write};
         let unavailable = |detail: String| SecretError::Unavailable {
             source: "secrets-broker",
@@ -1194,8 +1319,17 @@ impl DirectBrokerSource {
         // #14188: the caller's FLEET_CTX_* record as X-Fleet-Ctx-*
         // headers (empty when there is no context).
         let ctx_headers = fleet_config::ctx::Ctx::from_env().header_lines();
+        let body_bytes = body.map(|b| b.to_string()).unwrap_or_default();
+        let body_headers = if body.is_some() {
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body_bytes.len()
+            )
+        } else {
+            String::new()
+        };
         let req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\n{ctx_headers}Connection: close\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\n{ctx_headers}{body_headers}Connection: close\r\n\r\n{body_bytes}",
             token.trim()
         );
         stream
@@ -1250,6 +1384,26 @@ impl DirectBrokerSource {
     /// the pseudo-name is the verb.
     pub fn post_refresh(&self) -> Result<(u16, serde_json::Value), SecretError> {
         self.exchange("POST", "/refresh", "refresh")
+    }
+
+    /// Escalate a dual-write put to the broker (#18693, #13948 S5
+    /// §5.5): `POST /put` with `{name, value}` — the value travels
+    /// in the request body only. The broker (the dual-store writer
+    /// seat) commits the primary, writes the mirror, and answers
+    /// the name-only outcome the caller renders; a 401 means the
+    /// broker refused before either store was touched.
+    pub fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), SecretError> {
+        validate_name(name)?;
+        self.exchange_with_body(
+            "POST",
+            "/put",
+            name,
+            Some(&serde_json::json!({"name": name, "value": value})),
+        )
     }
 
     /// The broker's health record (`GET /health`), unauthenticated
@@ -1630,12 +1784,21 @@ impl CommandRunner for BwsTokenRunner {
     }
 }
 
-/// Per-attempt ceiling on a single Cloudflare-door exchange
-/// (connect + write + read). The door leg is a fast cache leg
-/// ahead of the laptop broker leg: a dead door must fail over in
-/// seconds, never wedge the chain — the same discipline as
-/// [`BROKER_ATTEMPT_TIMEOUT`], with no retry budget of its own.
-pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Fallback per-attempt ceiling on a single Cloudflare-door
+/// exchange (connect + write + read), used when no configured
+/// value reaches the source. The configured value
+/// (`[secrets] cloudflare_door_timeout_secs` /
+/// `FLEET_SECRETS_DOOR_TIMEOUT_SECS`, resolved by
+/// `fleet_config::Config::secrets_cloudflare_door_timeout_secs`)
+/// is what [`CloudflareDoorSource::from_config`] passes; this
+/// constant is only the compiled last resort, and it matches the
+/// config default (#19391): the historical 10s sat below measured
+/// seat-to-Cloudflare latency (14-25s+, 2026-12-02), so the door
+/// leg could never answer in time. The door leg is a fast cache
+/// leg ahead of the laptop broker leg: a dead door must fail over
+/// in bounded time, never wedge the chain — the same discipline
+/// as [`BROKER_ATTEMPT_TIMEOUT`], with no retry budget of its own.
+pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Source: the Cloudflare secrets door (#17181; the door itself
 /// is #17180, a slice of #17141). An HTTPS `GET
@@ -1666,18 +1829,32 @@ pub struct CloudflareDoorSource {
     /// Path of the door-scoped service-token file. Read per
     /// resolve; never logged, never persisted by this crate.
     pub token_file: PathBuf,
+    /// The per-attempt ceiling the agent was built with (#19391).
+    pub timeout: Duration,
     agent: ureq::Agent,
 }
 
 impl CloudflareDoorSource {
     pub fn new(base_url: String, token_file: PathBuf) -> CloudflareDoorSource {
+        CloudflareDoorSource::with_timeout(base_url, token_file, DOOR_ATTEMPT_TIMEOUT)
+    }
+
+    /// The door source with a caller-chosen per-attempt ceiling
+    /// (#19391) — the shape [`CloudflareDoorSource::from_config`]
+    /// uses to carry the operator's configured value, and tests
+    /// use to prove the configured value is the effective one.
+    pub fn with_timeout(
+        base_url: String,
+        token_file: PathBuf,
+        timeout: Duration,
+    ) -> CloudflareDoorSource {
         // Platform root store, not webpki-roots alone, for the
         // same reason as fleet-queue's HTTPS legs (#13122): a seat
         // behind a TLS-intercepting egress proxy presents the
         // proxy's CA, which only the platform store carries.
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_global(Some(DOOR_ATTEMPT_TIMEOUT))
+            .timeout_global(Some(timeout))
             .tls_config(
                 ureq::tls::TlsConfig::builder()
                     .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -1688,6 +1865,7 @@ impl CloudflareDoorSource {
         CloudflareDoorSource {
             base_url: base_url.trim_end_matches('/').to_string(),
             token_file,
+            timeout,
             agent,
         }
     }
@@ -1699,9 +1877,10 @@ impl CloudflareDoorSource {
     /// Worker URL.
     pub fn from_config(config: &fleet_config::Config) -> Option<CloudflareDoorSource> {
         let token_file = config.secrets_cloudflare_door_token_file()?;
-        Some(CloudflareDoorSource::new(
+        Some(CloudflareDoorSource::with_timeout(
             config.secrets_cloudflare_door_url(),
             token_file,
+            Duration::from_secs(config.secrets_cloudflare_door_timeout_secs()),
         ))
     }
 
@@ -1982,9 +2161,17 @@ impl BwsStore {
     /// config does not (the [`OpSource`] env-first pattern).
     pub const PROJECT_ID_ENV: &'static str = "FLEET_BWS_PROJECT_ID";
 
+    /// The runner the write path runs on: the token runner with
+    /// the write ceiling ([`BWS_WRITE_ATTEMPT_TIMEOUT`]), not the
+    /// shared fallback ceiling — see the constant for the
+    /// slow-service measurement that forced the split.
+    fn write_runner() -> BwsTokenRunner {
+        BwsTokenRunner::from_environment().with_timeout(BWS_WRITE_ATTEMPT_TIMEOUT)
+    }
+
     pub fn new(project_id: String) -> BwsStore {
         BwsStore {
-            runner: Box::new(BwsTokenRunner::from_environment()),
+            runner: Box::new(Self::write_runner()),
             project_id,
         }
     }
@@ -2108,6 +2295,7 @@ impl BwsStore {
     }
 }
 
+pub mod capabilities;
 pub mod model;
 mod op;
 pub mod provider;
@@ -2291,6 +2479,36 @@ pub fn dual_put(
 
 #[cfg(test)]
 mod tests {
+
+    // Oracle (#20484): the full budget leaves the interactive
+    // policy exactly as before.
+    #[test]
+    fn the_full_broker_budget_is_the_default_policy() {
+        assert_eq!(
+            super::owning_broker_policy(BROKER_RETRY_BUDGET),
+            RetryPolicy::default()
+        );
+    }
+
+    // Oracle (#20484): the cache budget caps both the retry loop
+    // and a single attempt at 5s, and keeps the backoff shape.
+    #[test]
+    fn the_cache_broker_budget_caps_retries_and_each_attempt() {
+        let policy = super::owning_broker_policy(CACHE_BROKER_RETRY_BUDGET);
+        assert_eq!(policy.budget, Duration::from_secs(5));
+        assert_eq!(policy.attempt_timeout, Duration::from_secs(5));
+        assert_eq!(policy.initial_delay, BROKER_RETRY_INITIAL_DELAY);
+        assert_eq!(policy.max_delay, BROKER_RETRY_MAX_DELAY);
+    }
+
+    // Oracle (#20484): a zero budget is still one attempt with the
+    // standard ceiling, not a zero-length attempt.
+    #[test]
+    fn a_zero_broker_budget_keeps_the_attempt_ceiling() {
+        let policy = super::owning_broker_policy(Duration::ZERO);
+        assert_eq!(policy.budget, Duration::ZERO);
+        assert_eq!(policy.attempt_timeout, BROKER_ATTEMPT_TIMEOUT);
+    }
     use super::*;
 
     // ---- Scope (#10358 S1, design record §6) ----
@@ -2753,6 +2971,37 @@ mod tests {
         assert_eq!(store.project_id, "config-project");
     }
 
+    #[cfg(feature = "bws-sdk")]
+    #[test]
+    fn embedded_bws_source_is_opt_in_and_precedes_the_cli_fallback() {
+        // Oracle (#13950): default-chain names are unchanged when off;
+        // opt-in inserts SDK before the existing BWS CLI fallback.
+        let mut config = fleet_config::Config::default();
+        let default_names = Resolver::default_chain(&config).source_names();
+        assert!(!default_names.contains(&"bws-sdk"), "{default_names:?}");
+
+        config.secrets.bws_embedded_read = true;
+        config.secrets.bws_organization_id =
+            Some("00000000-0000-0000-0000-000000000001".to_string());
+        let names = Resolver::default_chain(&config).source_names();
+        let sdk_at = names
+            .iter()
+            .position(|name| *name == "bws-sdk")
+            .expect("opt-in SDK source is present");
+        assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
+
+        let selected = StoreSelection {
+            store: StoreKind::Bitwarden,
+            vault: Some("00000000-0000-0000-0000-000000000002".to_string()),
+        };
+        let names = Resolver::chain_for(&config, &selected).source_names();
+        let sdk_at = names
+            .iter()
+            .position(|name| *name == "bws-sdk")
+            .expect("selected Bitwarden chain includes SDK source");
+        assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
+    }
+
     #[test]
     fn chain_composition_follows_the_store_value() {
         // Oracle: design record D8's chain column. Source names are
@@ -2894,6 +3143,34 @@ mod tests {
             }
             other => panic!("expected door Unavailable, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn door_timeout_comes_from_config_not_the_compiled_constant() {
+        // Oracle (#19391 acceptance): changing the config value
+        // changes the effective door attempt timeout without
+        // recompiling — from_config carries the configured value
+        // into the source, and the unset default is the documented
+        // 30s, not the historical 10s that measured latency
+        // (14-25s+) made unreachable.
+        let mut config = fleet_config::Config::default();
+        config.secrets.cloudflare_door_token_file = Some("tools/door-token".to_string());
+        let door = CloudflareDoorSource::from_config(&config).unwrap();
+        assert_eq!(
+            door.timeout,
+            Duration::from_secs(fleet_config::DEFAULT_SECRETS_DOOR_TIMEOUT_SECS)
+        );
+        assert_eq!(door.timeout, Duration::from_secs(30));
+        config.secrets.cloudflare_door_timeout_secs = Some(45);
+        let door = CloudflareDoorSource::from_config(&config).unwrap();
+        assert_eq!(door.timeout, Duration::from_secs(45));
+        // The bare constructor keeps the compiled fallback, which
+        // is the same 30s.
+        let door = CloudflareDoorSource::new(
+            "https://door.example".to_string(),
+            door_token_file("door-token-test\n"),
+        );
+        assert_eq!(door.timeout, DOOR_ATTEMPT_TIMEOUT);
     }
 
     #[test]
@@ -3299,6 +3576,20 @@ mod tests {
                 other => Err(format!("unexpected args: {other:?}")),
             }
         }
+    }
+
+    #[test]
+    fn bws_store_runner_carries_the_write_attempt_timeout() {
+        // Oracle: the 2026-12-12 defect report — `fleet secrets
+        // set` died at its pre-write `bws secret list` because
+        // the store's runner inherited the 10 s
+        // SUBPROCESS_ATTEMPT_TIMEOUT while a healthy list takes
+        // ~14 s on this seat's network. The store's runner must
+        // carry the write ceiling (the broker-budget 120 s),
+        // strictly above the shared fallback ceiling.
+        assert_eq!(BWS_WRITE_ATTEMPT_TIMEOUT, BROKER_RETRY_BUDGET);
+        assert!(BWS_WRITE_ATTEMPT_TIMEOUT > SUBPROCESS_ATTEMPT_TIMEOUT);
+        assert_eq!(BwsStore::write_runner().timeout, BWS_WRITE_ATTEMPT_TIMEOUT);
     }
 
     #[test]

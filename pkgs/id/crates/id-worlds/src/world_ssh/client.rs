@@ -212,3 +212,122 @@ pub async fn connect_frames(
     }
     Ok((SshConnection { _session: session }, channel.into_stream()))
 }
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::str::FromStr;
+    use std::sync::{Arc, Mutex};
+
+    use proptest::prelude::*;
+
+    use super::{HostKeyCheck, HostKeyTrust, SshTarget};
+
+    proptest! {
+        #[test]
+        fn ssh_target_roundtrips_valid_host_user_and_port(
+            user in "[a-zA-Z0-9._-]{1,16}",
+            host in "[a-zA-Z0-9.-]{1,24}",
+            port in 1u16..=u16::MAX,
+        ) {
+            let bare = SshTarget::from_str(&host).unwrap();
+            prop_assert_eq!(&bare.user, "id");
+            prop_assert_eq!(&bare.host, &host);
+            prop_assert_eq!(bare.port, 22);
+
+            let with_user = SshTarget::from_str(&format!("{user}@{host}")).unwrap();
+            prop_assert_eq!(&with_user.user, &user);
+            prop_assert_eq!(&with_user.host, &host);
+            prop_assert_eq!(with_user.port, 22);
+
+            let with_port = SshTarget::from_str(&format!("{host}:{port}")).unwrap();
+            prop_assert_eq!(&with_port.user, "id");
+            prop_assert_eq!(&with_port.host, &host);
+            prop_assert_eq!(with_port.port, port);
+
+            let full = SshTarget::from_str(&format!("{user}@{host}:{port}")).unwrap();
+            prop_assert_eq!(&full.user, &user);
+            prop_assert_eq!(&full.host, &host);
+            prop_assert_eq!(full.port, port);
+        }
+
+        #[test]
+        fn ssh_target_roundtrips_bracketed_ipv6_and_rejects_unbracketed(
+            user in "[a-zA-Z0-9._-]{1,12}",
+            groups in prop::collection::vec("[0-9a-f]{1,4}", 3..=6),
+            port in 1u16..=u16::MAX,
+        ) {
+            let ipv6 = groups.join(":");
+
+            let bare = SshTarget::from_str(&format!("[{ipv6}]")).unwrap();
+            prop_assert_eq!(&bare.user, "id");
+            prop_assert_eq!(&bare.host, &ipv6);
+            prop_assert_eq!(bare.port, 22);
+
+            let full = SshTarget::from_str(&format!("{user}@[{ipv6}]:{port}")).unwrap();
+            prop_assert_eq!(&full.user, &user);
+            prop_assert_eq!(&full.host, &ipv6);
+            prop_assert_eq!(full.port, port);
+
+            prop_assert!(SshTarget::from_str(&ipv6).is_err());
+            prop_assert!(
+                SshTarget::from_str(&format!("[{ipv6}")).is_err(),
+                "unclosed IPv6 bracket must be rejected"
+            );
+        }
+
+        #[test]
+        fn ssh_target_rejects_port_zero_empty_parts_and_bad_chars(
+            host in "[a-zA-Z0-9.-]{1,16}",
+            bad in prop_oneof![
+                Just(' '),
+                Just('\t'),
+                Just('\n'),
+                Just('\r'),
+                Just('/'),
+                Just('\0'),
+            ],
+        ) {
+            prop_assert!(
+                SshTarget::from_str(&format!("{host}:0")).is_err(),
+                "port zero must be rejected"
+            );
+            prop_assert!(SshTarget::from_str(&format!("[::1]:0")).is_err());
+            prop_assert!(
+                SshTarget::from_str(&format!("@{host}")).is_err(),
+                "an empty user must be rejected"
+            );
+            prop_assert!(
+                SshTarget::from_str(&format!("{host}@")).is_err(),
+                "an empty host must be rejected"
+            );
+            prop_assert!(
+                SshTarget::from_str(&format!("user{bad}name@{host}")).is_err(),
+                "control characters in the user must be rejected"
+            );
+            prop_assert!(
+                SshTarget::from_str(&format!("{host}{bad}tail")).is_err(),
+                "control characters in the host must be rejected"
+            );
+        }
+
+        #[test]
+        fn host_key_trust_refuse_records_latest_fingerprint(
+            host in "[a-z0-9.-]{1,16}",
+            port in 1u16..=u16::MAX,
+            fp1 in "SHA256:[a-zA-Z0-9+/]{8,24}",
+            fp2 in "SHA256:[a-zA-Z0-9+/]{8,24}",
+        ) {
+            let refused = Arc::new(Mutex::new(None));
+            let trust = HostKeyTrust {
+                host,
+                port,
+                check: HostKeyCheck::Fingerprint("SHA256:expected".to_owned()),
+                refused: Arc::clone(&refused),
+            };
+            trust.refuse(fp1.clone());
+            prop_assert_eq!(refused.lock().unwrap().clone(), Some(fp1));
+            trust.refuse(fp2.clone());
+            prop_assert_eq!(refused.lock().unwrap().clone(), Some(fp2));
+        }
+    }
+}

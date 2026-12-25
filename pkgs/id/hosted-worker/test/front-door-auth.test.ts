@@ -5,11 +5,13 @@
 // a valid credential reaches only its own binding; unauthenticated
 // and mis-bound requests are refused with an explicit error before
 // any namespace access.
+import { mintWorldCallerContext } from "../src/world-caller-context.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/worker.ts";
 import { UserDO, HDR_CSE, HDR_IROH } from "../src/user-do.ts";
+import { frontDoorCallersFromEnv, StaticFrontDoorCallerDirectory } from "../src/front-door-auth.ts";
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -224,10 +226,7 @@ test("each credential routes only to its own binding and jurisdiction", async ()
   assert.deepEqual(seen.names, [B]);
   assert.deepEqual(seen.jurisdictions, ["eu"]);
   // B's credential cannot be widened to A by a header, either.
-  const widened = await worker.fetch(
-    req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-binding-id": A }),
-    env,
-  );
+  const widened = await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-binding-id": A }), env);
   assert.equal(widened.status, 403);
   assert.deepEqual(seen.names, [B], "no further namespace access happened");
 });
@@ -235,16 +234,10 @@ test("each credential routes only to its own binding and jurisdiction", async ()
 test("the ID key is forwarded only from the caller record; a client-supplied key is dropped", async () => {
   const { env, seen } = recordingEnv(CALLERS_AB);
   const forgedKey = "22".repeat(32);
-  await worker.fetch(
-    req("/v1/state", { authorization: `Bearer ${TOKEN_A}`, "x-iroh-id": forgedKey }),
-    env,
-  );
+  await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_A}`, "x-iroh-id": forgedKey }), env);
   assert.equal(seen.requests[0].headers.get(HDR_IROH), IROH_A, "the record's key, not the client's");
   // Caller B's record names no key: a client-supplied key stays dropped.
-  await worker.fetch(
-    req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-iroh-id": forgedKey }),
-    env,
-  );
+  await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-iroh-id": forgedKey }), env);
   assert.equal(seen.requests[1].headers.get(HDR_IROH), null);
   assert.equal(seen.requests[1].headers.get("x-iroh-id"), null);
 });
@@ -264,10 +257,89 @@ test("the CSE choice is forwarded only from the caller record; a client header n
   await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_A}` }), env);
   assert.equal(seen.requests[0].headers.get(HDR_CSE), "1", "the record's choice");
   // Caller B's record names no choice: a client header stays dropped.
-  await worker.fetch(
-    req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-client-side-encryption": "1" }),
-    env,
-  );
+  await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-client-side-encryption": "1" }), env);
   assert.equal(seen.requests[1].headers.get(HDR_CSE), null);
   assert.equal(seen.requests[1].headers.get("x-client-side-encryption"), null);
+});
+
+// Oracle: standard JWS HS256 verified independently with Web Crypto; exact
+// claims are the service-boundary contract, not world capability authority.
+test("world caller context binds resolved identity, audience and short expiry", async () => {
+  const secret = new Uint8Array(32).fill(42);
+  const config = { secret, issuer: "https://hosted.example", audience: "world-service" };
+  for (const jurisdiction of ["us", "eu", "fedramp"] as const) {
+    const token = await mintWorldCallerContext({ bindingId: A, jurisdiction }, config, 1_800_000_000);
+    const parts = token.split(".");
+    assert.equal(parts.length, 3);
+    assert.deepEqual(JSON.parse(Buffer.from(parts[0], "base64url").toString()), {
+      alg: "HS256",
+      typ: "id-world-caller+jwt",
+    });
+    assert.deepEqual(JSON.parse(Buffer.from(parts[1], "base64url").toString()), {
+      iss: config.issuer,
+      aud: config.audience,
+      sub: A,
+      jurisdiction,
+      iat: 1_800_000_000,
+      exp: 1_800_000_030,
+    });
+    assert.match(token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const signature = Buffer.from(parts[2], "base64url");
+    const message = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+    assert.equal(await crypto.subtle.verify("HMAC", key, signature, message), true);
+    const tampered = new TextEncoder().encode(`${parts[0]}.${parts[1]}x`);
+    assert.equal(await crypto.subtle.verify("HMAC", key, signature, tampered), false);
+    const wrongKey = await crypto.subtle.importKey(
+      "raw",
+      new Uint8Array(32).fill(43),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    assert.equal(await crypto.subtle.verify("HMAC", wrongKey, signature, message), false);
+  }
+});
+
+test("world caller context refuses invalid key, identity, audience or clock", async () => {
+  const caller = { bindingId: A, jurisdiction: "us" as const };
+  const config = { secret: new Uint8Array(32), issuer: "worker", audience: "world-service" };
+  for (const size of [0, 1, 31]) {
+    await assert.rejects(mintWorldCallerContext(caller, { ...config, secret: new Uint8Array(size) }, 100));
+  }
+  for (const now of [-1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER]) {
+    await assert.rejects(mintWorldCallerContext(caller, config, now));
+  }
+  for (const field of ["issuer", "audience"] as const) {
+    await assert.rejects(mintWorldCallerContext(caller, { ...config, [field]: "" }, 100));
+  }
+  await assert.rejects(mintWorldCallerContext({ ...caller, bindingId: "" }, config, 100));
+  await assert.rejects(mintWorldCallerContext({ ...caller, jurisdiction: "foreign" as never }, config, 100));
+});
+
+test("StaticFrontDoorCallerDirectory pre-encodes tokens, matches UTF-8 exactly, and exposes size", () => {
+  const dir = new StaticFrontDoorCallerDirectory([
+    { token: "tok-alpha", caller: { bindingId: A, jurisdiction: "us" } },
+    { token: "tok-beta-λ", caller: { bindingId: B, jurisdiction: "eu" } },
+  ]);
+  assert.equal(dir.size, 2);
+  assert.deepEqual(dir.resolve("tok-alpha"), { bindingId: A, jurisdiction: "us" });
+  assert.deepEqual(dir.resolve("tok-beta-λ"), { bindingId: B, jurisdiction: "eu" });
+  // Prefix, extension, and empty tokens must never match.
+  assert.equal(dir.resolve("tok-alph"), undefined);
+  assert.equal(dir.resolve("tok-alpha-extra"), undefined);
+  assert.equal(dir.resolve(""), undefined);
+  // Env-built directory rejects duplicate tokens and exposes parsed size.
+  const fromEnv = frontDoorCallersFromEnv(CALLERS_AB) as StaticFrontDoorCallerDirectory;
+  assert.equal(fromEnv.size, 2);
+  assert.throws(
+    () =>
+      frontDoorCallersFromEnv(
+        JSON.stringify([
+          { token: TOKEN_A, bindingId: A, jurisdiction: "us" },
+          { token: TOKEN_A, bindingId: B, jurisdiction: "eu" },
+        ]),
+      ),
+    /same token twice/,
+  );
 });

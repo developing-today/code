@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Coverage for the iroh-dns-server deploy registration (#14719, slice 3).
+"""Coverage for the iroh-dns-server fleet-zone activation (#14719, slice 5).
 
 Oracle: issue #14719 (the pkarr/DNS service is a named later slice of
 the fleet-transport pilot) and design #13752 §2.2/§2.5 (pkarr packets
@@ -7,9 +7,11 @@ published through a pkarr relay and served over DNS by
 iroh-dns-server; self-hosted under our zones from day one). The
 invariants under test:
 
-- The bundled registration config parses as the server's TOML config
-  shape and binds both planes (DNS, pkarr HTTP) to loopback only -
-  registration must not open a public door; publication is #14717.
+- The bundled config parses as the server's TOML config shape and keeps
+  the DNS and pkarr HTTP origins on loopback behind the existing
+  sandbox-link Cloudflare Tunnel route.
+- The origin is the selected fleet zone and never advertises loopback as
+  its public A/NS address; Cloudflare owns the public hostname record.
 - The registry entry's ports are exactly the bundled config's ports,
   so `deploy list`/render can never drift from what the binary will
   actually bind.
@@ -54,15 +56,17 @@ class BundledConfigTests(unittest.TestCase):
         self.assertNotIn("https", self.config)
         self.assertNotIn("metrics", self.config)
 
-    def test_origin_names_are_placeholders_not_live_zones(self):
-        # The real zone is #14717's publication decision; the bundled
-        # config must not silently claim a production name.
-        for origin in self.config["dns"]["origins"]:
-            self.assertTrue(
-                origin == "." or origin.endswith(".example."),
-                f"origin {origin!r} is not a placeholder",
-            )
-        self.assertIn("irohdns.example", self.config["dns"]["default_soa"])
+    def test_origin_names_use_the_published_pkarr_zone(self):
+        self.assertEqual(self.config["dns"]["origins"], ["pkarr.security.cab."])
+        self.assertIn("pkarr.security.cab", self.config["dns"]["default_soa"])
+        self.assertNotIn(".example", self.config["dns"]["default_soa"])
+
+    def test_public_zone_does_not_advertise_loopback_apex_records(self):
+        # The public apex is a Cloudflare Tunnel CNAME. A loopback A/NS
+        # answer from the service would misdirect clients that query its
+        # DoH endpoint for the origin itself.
+        self.assertNotIn("rr_a", self.config["dns"])
+        self.assertNotIn("rr_ns", self.config["dns"])
 
 
 class RegistrationWiringTests(unittest.TestCase):
@@ -74,6 +78,15 @@ class RegistrationWiringTests(unittest.TestCase):
         with open(os.path.join(HERE, "iroh-dns-server.toml"), "rb") as fh:
             cls.config = tomllib.load(fh)
         cls.lib_default = read(os.path.join(REPO_ROOT, "lib", "default.nix"))
+        cls.sandbox_tunnel = read(
+            os.path.join(
+                REPO_ROOT, "nixos", "services", "sandbox-link-tunnel", "default.nix"
+            )
+        )
+        cls.iroh_pilot = read(
+            os.path.join(REPO_ROOT, "nixos", "services", "iroh-pilot", "default.nix")
+        )
+        cls.hosts = read(os.path.join(REPO_ROOT, "nixos", "hosts", "default.nix"))
 
     def entry_block(self):
         match = re.search(r"\n  iroh-dns-server = \{(.*?)\n  \};", self.services, re.S)
@@ -115,6 +128,25 @@ class RegistrationWiringTests(unittest.TestCase):
     def test_lib_default_passes_binary_and_pins_list(self):
         self.assertIn("irohDnsServerPkg = pkgs.iroh-dns-server;", self.lib_default)
         self.assertIn('grep -q "iroh-dns-server" list.txt', self.lib_default)
+
+    def test_public_pkarr_hostname_uses_existing_sandbox_tunnel(self):
+        self.assertIn("pkarr.security.cab", self.sandbox_tunnel)
+        self.assertIn("http://localhost:8080", self.sandbox_tunnel)
+
+    def test_amd_has_a_fixed_root_activation_service_without_sudo(self):
+        # The host may install the system-scope service units only from
+        # the root deploy CLI. A no-argument, one-shot systemd service
+        # is exposed through a start-only Polkit rule; it is not an
+        # arbitrary root shell and does not use sudo.
+        self.assertIn('"services/iroh-pilot"', self.hosts)
+        self.assertIn("systemd.services.iroh-pilot-deploy", self.iroh_pilot)
+        self.assertIn("deploy iroh-relay", self.iroh_pilot)
+        self.assertIn("deploy iroh-dns-server", self.iroh_pilot)
+        self.assertIn(
+            'action.lookup("unit") == "iroh-pilot-deploy.service"', self.iroh_pilot
+        )
+        self.assertIn('action.lookup("verb") == "start"', self.iroh_pilot)
+        self.assertNotIn("security.sudo.extraRules", self.iroh_pilot)
 
 
 if __name__ == "__main__":

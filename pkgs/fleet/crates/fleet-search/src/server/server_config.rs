@@ -103,6 +103,12 @@ pub struct ClientConfig {
     /// never logged, never serialized by this crate's responses.
     pub token: String,
     pub ceiling_cap: ProtoSensitivity,
+    /// Whether this client may state a Launchpad user on a
+    /// request (#30921). Default false: a request carrying
+    /// `launchpad_user` from a client without the grant is
+    /// refused, never silently unscoped. Only the Launchpad
+    /// door's client carries the grant.
+    pub launchpad: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,6 +117,7 @@ struct RawClientConfig {
     name: String,
     token: String,
     ceiling_cap: String,
+    launchpad: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -129,6 +136,10 @@ struct ServiceConfigFile {
     /// occurrence attribution (#3125 slice 7). Requires
     /// `shards`; absent = occurrence rows stay unattributed.
     source_registry: Option<String>,
+    /// Path to the staging registry database whose corpus
+    /// watermark the service reports (#18630). Requires `shards`;
+    /// absent = `versions.corpus_watermark` stays null.
+    stage_registry: Option<String>,
     limits: Option<RuntimeLimitsFile>,
     clients: Vec<RawClientConfig>,
 }
@@ -154,6 +165,14 @@ pub struct ServeSettings {
     /// locators. Requires `shards`; `None` = unattributed rows,
     /// exactly as before slice 7.
     pub source_registry: Option<PathBuf>,
+    /// Path to the staging registry database for the corpus
+    /// watermark (#18630, design #9092 section 5.1): opened at
+    /// serve start and attached to the shard fan-out, so every
+    /// search response reports the promote gate's current
+    /// watermark as `versions.corpus_watermark`. Requires
+    /// `shards`; `None` = the field stays null, exactly as
+    /// before A4.
+    pub stage_registry: Option<PathBuf>,
 }
 
 /// Default shard re-discovery interval for serve mode (#6666).
@@ -173,19 +192,22 @@ pub fn load_service_settings(
     path: &Path,
     overrides: ServeOverrides,
 ) -> Result<ServeSettings, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| {
         format!(
             "cannot read service config {}: {e}; run `atlas-search init` first",
             path.display()
         )
     })?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(format!(
+            "service config {} must be a regular file, not a symlink",
+            path.display()
+        ));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(path)
-            .map_err(|e| format!("cannot stat service config {}: {e}", path.display()))?
-            .permissions()
-            .mode();
+        let mode = meta.permissions().mode();
         if mode & 0o077 != 0 {
             return Err(format!(
                 "service config {} is mode {:04o}; it carries client tokens and must be 0600",
@@ -194,16 +216,30 @@ pub fn load_service_settings(
             ));
         }
     }
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        format!(
+            "cannot read service config {}: {e}; run `atlas-search init` first",
+            path.display()
+        )
+    })?;
     let raw: ServiceConfigFile =
         serde_json::from_str(&text).map_err(|e| format!("bad service config JSON: {e}"))?;
     if raw.clients.is_empty() {
         return Err("service config has no clients; run `atlas-search init`".to_string());
     }
     let mut seen = std::collections::HashSet::new();
+    let mut seen_tokens: Vec<String> = Vec::new();
     let mut clients = Vec::new();
     for c in raw.clients {
-        if c.name.is_empty() || c.token.is_empty() {
-            return Err("service config client rows need a name and a token".to_string());
+        if c.name.trim().is_empty()
+            || c.token.trim().is_empty()
+            || c.name.chars().any(char::is_control)
+            || c.token.chars().any(char::is_control)
+        {
+            return Err(
+                "service config client rows need a non-blank name and token without control characters"
+                    .to_string(),
+            );
         }
         if !seen.insert(c.name.clone()) {
             return Err(format!(
@@ -211,6 +247,13 @@ pub fn load_service_settings(
                 c.name
             ));
         }
+        if seen_tokens.iter().any(|existing| secure_eq(existing, &c.token)) {
+            return Err(format!(
+                "duplicate client token in service config for client: {}",
+                c.name
+            ));
+        }
+        seen_tokens.push(c.token.clone());
         let cap = ProtoSensitivity::from_ceiling_name(&c.ceiling_cap).ok_or_else(|| {
             format!(
                 "client {}: ceiling_cap must be one of shareable, personal, local-only, secret-bearing (or public, internal, private, sensitive)",
@@ -221,6 +264,7 @@ pub fn load_service_settings(
             name: c.name,
             token: c.token,
             ceiling_cap: cap,
+            launchpad: c.launchpad.unwrap_or(false),
         });
     }
     let listen_s = raw.listen.as_deref().unwrap_or("127.0.0.1:18760");
@@ -263,6 +307,19 @@ pub fn load_service_settings(
                 .to_string(),
         );
     }
+    let stage_registry = match raw.stage_registry {
+        Some(p) if !p.trim().is_empty() => Some(PathBuf::from(p)),
+        Some(_) => {
+            return Err("service config stage_registry path must not be empty".to_string());
+        }
+        None => None,
+    };
+    if stage_registry.is_some() && shards.is_none() {
+        return Err(
+            "service config stage_registry requires shards: the corpus watermark rides the shard fan-out (#18630)"
+                .to_string(),
+        );
+    }
     Ok(ServeSettings {
         listen,
         clients,
@@ -273,6 +330,7 @@ pub fn load_service_settings(
         shards,
         shard_refresh: Duration::from_secs(shard_refresh_seconds),
         source_registry,
+        stage_registry,
     })
 }
 
@@ -319,11 +377,27 @@ pub fn init_service_config(
     path: &Path,
     force: bool,
 ) -> Result<Vec<(String, ProtoSensitivity)>, String> {
-    if path.exists() && !force {
-        return Err(format!(
-            "service config {} already exists; pass --force to replace it (this rotates every client token)",
-            path.display()
-        ));
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_file() => {
+            return Err(format!(
+                "refusing to write service config to symlink or non-regular file: {}",
+                path.display()
+            ));
+        }
+        Ok(_) if !force => {
+            return Err(format!(
+                "service config {} already exists; pass --force to replace it (this rotates every client token)",
+                path.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(format!(
+                "cannot stat service config {}: {e}",
+                path.display()
+            ));
+        }
     }
     // #13507 A8: the laptop CLI identity is renamed `drew-cli`
     // -> `owner-cli` at the same secret-bearing ceiling. Both
@@ -331,11 +405,11 @@ pub fn init_service_config(
     // present the name the service config knows) keep working
     // until they are moved; `drew-cli` is the legacy alias.
     let rows: [(&str, ProtoSensitivity); 5] = [
-        ("owner-cli", ProtoSensitivity::SecretBearing),
-        ("drew-cli", ProtoSensitivity::SecretBearing),
-        ("openchamber", ProtoSensitivity::Personal),
-        ("fork-server", ProtoSensitivity::Personal),
-        ("sandbox-scripts", ProtoSensitivity::Personal),
+        ("owner-cli", ProtoSensitivity::Sensitive),
+        ("drew-cli", ProtoSensitivity::Sensitive),
+        ("openchamber", ProtoSensitivity::Internal),
+        ("fork-server", ProtoSensitivity::Internal),
+        ("sandbox-scripts", ProtoSensitivity::Internal),
     ];
     let mut clients = Vec::new();
     let mut summary = Vec::new();
@@ -366,7 +440,9 @@ pub fn init_service_config(
     let mut f = opts
         .open(path)
         .map_err(|e| format!("cannot write service config {}: {e}", path.display()))?;
-    f.write_all(serde_json::to_string_pretty(&doc).unwrap().as_bytes())
+    let encoded = serde_json::to_string_pretty(&doc)
+        .map_err(|e| format!("cannot serialize service config: {e}"))?;
+    f.write_all(encoded.as_bytes())
         .and_then(|_| f.write_all(b"\n"))
         .map_err(|e| format!("cannot write service config {}: {e}", path.display()))?;
     #[cfg(unix)]
@@ -384,5 +460,74 @@ impl ServeSettings {
             .iter()
             .find(|c| secure_eq(&c.token, token))
             .cloned()
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_0600(path: &Path, content: &str) {
+        std::fs::write(path, content).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+
+    #[test]
+    fn load_service_settings_rejects_duplicate_tokens_and_blank_control_fields() {
+        let dir = std::env::temp_dir().join(format!("fleet-search-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let dup_path = dir.join("dup.json");
+        write_0600(
+            &dup_path,
+            r#"{
+                "clients": [
+                    {"name": "owner-cli", "token": "shared-secret", "ceiling_cap": "sensitive"},
+                    {"name": "sandbox", "token": "shared-secret", "ceiling_cap": "internal"}
+                ]
+            }"#,
+        );
+        let err = load_service_settings(&dup_path, ServeOverrides::default()).unwrap_err();
+        assert!(err.contains("duplicate client token"), "{err}");
+
+        let ctrl_path = dir.join("ctrl.json");
+        write_0600(
+            &ctrl_path,
+            r#"{
+                "clients": [
+                    {"name": "owner-cli", "token": "bad\ntoken", "ceiling_cap": "sensitive"}
+                ]
+            }"#,
+        );
+        assert!(load_service_settings(&ctrl_path, ServeOverrides::default()).is_err());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_and_init_service_config_reject_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("fleet-search-sym-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.json");
+        write_0600(
+            &target,
+            r#"{"clients":[{"name":"owner-cli","token":"tok-1","ceiling_cap":"sensitive"}]}"#,
+        );
+        let link = dir.join("config.json");
+        symlink(&target, &link).unwrap();
+
+        assert!(load_service_settings(&link, ServeOverrides::default()).is_err());
+        assert!(init_service_config(&link, true).is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

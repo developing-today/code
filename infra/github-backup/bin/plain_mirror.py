@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import urlparse
 
 from ghb_common import backup_root, load_plan, mirror_path, valid_mirror
@@ -25,6 +26,107 @@ FLEET_REPOS = (
 )
 REPO_PART = re.compile(r"^[A-Za-z0-9_.-]+$")
 GIT_TIMEOUT_SECONDS = 1800
+
+# Push robustness (#25769): since 2026-12-10 every hosted publish of
+# developing-today/code has died on one bulk push — GitHub's remote
+# answers "Internal Server Error" and rejects a single ref, and the
+# one-shot bulk push lets that one ref hold every other ref (and the
+# mirror's main) hostage for days. A transient-looking bulk failure is
+# therefore retried with backoff, and a bulk push that still fails is
+# retried ref by ref so the refs GitHub accepts land and only the
+# refs it rejects are named in the failure.
+PUSH_ATTEMPTS = 3
+PUSH_RETRY_DELAY_SECONDS = (5, 20)
+TRANSIENT_PUSH_MARKERS = (
+    "Internal Server Error",
+    "remote rejected",
+    "Connection reset",
+    "Connection timed out",
+    "Operation timed out",
+    "timed out",
+    "502",
+    "503",
+)
+
+
+def _push_error_is_transient(exc):
+    return any(marker in str(exc) for marker in TRANSIENT_PUSH_MARKERS)
+
+
+def _push_once(source, destination, refspecs, *, prune=False):
+    args = ["--git-dir", source, "push"]
+    if prune:
+        args.append("--prune")
+    args.append(destination)
+    args.extend(refspecs)
+    _git(args)
+
+
+def _push_ref_by_ref(source, destination, expected, *, prune=False):
+    """Push every ref individually; return the refs that still fail.
+
+    Refs the destination already holds at the expected oid are
+    skipped. With prune, destination-only refs are deleted one by
+    one. A ref that fails even alone is a genuinely rejected ref
+    (the #25769 poison-ref shape), not collateral of a bulk failure.
+    """
+    try:
+        current = _refs(destination, remote=True)
+    except RuntimeError:
+        current = {}
+    failed = []
+    for ref in sorted(expected):
+        if current.get(ref) == expected[ref]:
+            continue
+        try:
+            _push_once(source, destination, [f"+{ref}:{ref}"])
+        except RuntimeError:
+            failed.append(ref)
+    if prune:
+        for ref in sorted(set(current) - set(expected)):
+            try:
+                _push_once(source, destination, [f":{ref}"])
+            except RuntimeError:
+                failed.append(f"{ref} (delete)")
+    return failed
+
+
+def _push(source, destination, expected, *, prune=False):
+    """Bulk-push all refs, with transient retry and per-ref isolation."""
+    refspecs = ["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]
+    last_exc = None
+    for attempt in range(PUSH_ATTEMPTS):
+        try:
+            _push_once(source, destination, refspecs, prune=prune)
+            return
+        except RuntimeError as exc:
+            last_exc = exc
+            if not _push_error_is_transient(exc):
+                raise
+            if attempt + 1 < PUSH_ATTEMPTS:
+                delay = PUSH_RETRY_DELAY_SECONDS[
+                    min(attempt, len(PUSH_RETRY_DELAY_SECONDS) - 1)
+                ]
+                print(
+                    f"github-backup: push to {destination} failed with a "
+                    f"transient remote error (attempt {attempt + 1}/"
+                    f"{PUSH_ATTEMPTS}); retrying in {delay}s: {exc}",
+                    file=sys.stderr,
+                )
+                time.sleep(delay)
+    failed = _push_ref_by_ref(source, destination, expected, prune=prune)
+    if failed:
+        raise RuntimeError(
+            f"push to {destination} failed for {len(failed)} ref(s) after "
+            f"bulk retry and per-ref isolation: {', '.join(failed[:5])}"
+            + ("…" if len(failed) > 5 else "")
+            + f"; bulk error: {last_exc}"
+        )
+    print(
+        f"github-backup: push to {destination} recovered by per-ref "
+        "isolation after the bulk push failed transiently",
+        file=sys.stderr,
+    )
 
 
 def _git(args, *, timeout=GIT_TIMEOUT_SECONDS):
@@ -90,8 +192,35 @@ def _gh(args):
     return result.stdout.strip()
 
 
-def _actions_enabled(repository):
-    raw = _gh([f"repos/{repository}/actions/permissions", "--jq", ".enabled"])
+# The hosted publisher mints the Actions-policy guard its own App token
+# (#15539 two-token split): the publish token is granted only contents +
+# workflows, so the guard's Actions-permissions calls authenticate with
+# GH_GUARD_TOKEN when the publisher provides one. Three states:
+#   - variable unset (laptop/local runs): guard uses the ambient gh auth,
+#     exactly as before the split;
+#   - variable set and non-empty: guard calls run under that token;
+#   - variable set but empty (the fault-isolated guard-token step failed
+#     because the installation does not grant actions/administration):
+#     the guard is skipped with a loud warning — the publish legs are not
+#     held hostage to a permission the App does not have.
+GUARD_TOKEN_ENV = "GH_GUARD_TOKEN"
+
+
+def _guard_gh(args):
+    """Run a guard `gh api` call under GH_GUARD_TOKEN instead of GH_TOKEN."""
+    previous = os.environ.get("GH_TOKEN")
+    os.environ["GH_TOKEN"] = os.environ[GUARD_TOKEN_ENV]
+    try:
+        return _gh(args)
+    finally:
+        if previous is None:
+            del os.environ["GH_TOKEN"]
+        else:
+            os.environ["GH_TOKEN"] = previous
+
+
+def _actions_enabled(repository, gh=_gh):
+    raw = gh([f"repos/{repository}/actions/permissions", "--jq", ".enabled"])
     if raw == "true":
         return True
     if raw == "false":
@@ -112,10 +241,29 @@ def ensure_actions_disabled(repository):
     the Actions permissions, re-disable when they are found enabled,
     read back, and fail the sync loudly when the mirror does not read
     disabled afterwards. Returns True when a re-disable was needed.
+
+    Guard-token states (#15539): with GH_GUARD_TOKEN set but empty the
+    guard cannot run — the hosted publisher's guard-token step failed
+    because the App installation does not grant the guard permissions —
+    so the check is skipped with a loud warning and the publish proceeds;
+    the freshness probe remains the backstop that notices a mirror whose
+    Actions were in fact enabled. With a guard token present (or the
+    variable unset, the laptop case) the loud-failure doctrine above is
+    unchanged.
     """
-    if not _actions_enabled(repository):
+    if GUARD_TOKEN_ENV in os.environ and not os.environ[GUARD_TOKEN_ENV]:
+        print(
+            f"github-backup: WARNING: {GUARD_TOKEN_ENV} is empty; skipping "
+            f"the Actions-policy guard for {repository} — the guard token "
+            "could not be created, so this publish is not verified "
+            "Actions-disabled (#15539)",
+            file=sys.stderr,
+        )
         return False
-    _gh(
+    gh = _guard_gh if os.environ.get(GUARD_TOKEN_ENV) else _gh
+    if not _actions_enabled(repository, gh):
+        return False
+    gh(
         [
             f"repos/{repository}/actions/permissions",
             "--method",
@@ -124,7 +272,7 @@ def ensure_actions_disabled(repository):
             "enabled=false",
         ]
     )
-    if _actions_enabled(repository):
+    if _actions_enabled(repository, gh):
         raise RuntimeError(
             f"plain mirror {repository} still has GitHub Actions enabled "
             "after a re-disable attempt; refusing to publish a mirror "
@@ -166,16 +314,7 @@ def sync_mirror(source, destination):
         # Without --prune this first push transfers the replacement branch but
         # leaves the old default branch available until GitHub accepts the
         # metadata change.
-        _git(
-            [
-                "--git-dir",
-                source,
-                "push",
-                destination,
-                "+refs/heads/*:refs/heads/*",
-                "+refs/tags/*:refs/tags/*",
-            ]
-        )
+        _push(source, destination, expected)
         _gh(
             [
                 f"repos/{repository}",
@@ -185,17 +324,7 @@ def sync_mirror(source, destination):
                 f"default_branch={source_default.removeprefix('refs/heads/')}",
             ]
         )
-    _git(
-        [
-            "--git-dir",
-            source,
-            "push",
-            "--prune",
-            destination,
-            "+refs/heads/*:refs/heads/*",
-            "+refs/tags/*:refs/tags/*",
-        ]
-    )
+    _push(source, destination, expected, prune=True)
     actual = _refs(destination, remote=True)
     if actual != expected:
         missing = sorted(set(expected) - set(actual))

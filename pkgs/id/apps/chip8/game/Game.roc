@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.Screen
+import rng.Rng
 
 # CHIP-8 Bytecode VM & Debugger (pure Roc, zero floats, zero traps).
 #
@@ -23,6 +24,7 @@ Model : {
     halted : Bool,
     error : Str,
     rng : U64,
+    demo : U64,
 }
 
 Game := {}.{
@@ -102,6 +104,7 @@ init = |seed| {
         halted: Bool.False,
         error: "",
         rng: rng,
+        demo: 0,
     }
 }
 
@@ -118,14 +121,15 @@ update = |model, pid, ev|
 
 apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
-    kind = string_field(cmd, "kind")
+    kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "LoadHex" {
-        rom = decode_hex(string_field(cmd, "hex"))
-        load_rom(model.rng, rom)
+        load_hex_rom(model, RocJson.get_string_or(cmd, "hex", ""))
     } else if kind == "Step" {
         raw_count = u64_field(cmd, "count", 1)
         count = if raw_count > 10000 { 10000 } else { raw_count }
         step_n(model, count)
+    } else if kind == "Tick" {
+        tick_timers(model, u64_field(cmd, "count", 1))
     } else if kind == "KeyDown" {
         k = u64_field(cmd, "key", 16)
         if k < 16 { { ..model, keys: set_u8(model.keys, k, 1) } } else { model }
@@ -139,28 +143,112 @@ apply_json = |model, cmd| {
     }
 }
 
+# Built-in cartridges, so the cabinet plays with no ROM file to hand.
+# 1 keypad digit (press a hex key), 2 counting digit, 3 bouncing block.
+demo_hex : U64 -> Str
+demo_hex = |n|
+    if n == 1 { "F00AF029620A630A00E0D2351200" }
+    else if n == 2 { "6000620A630A640F00E0F029D2357001804270001208" }
+    else { "60006110643F00E0A212D015700280421206F0909090F0" }
+
+demo_name : U64 -> Str
+demo_name = |n|
+    if n == 1 { "keypad-digit" }
+    else if n == 2 { "counting-digit" }
+    else if n == 3 { "bouncing-block" }
+    else { "none" }
+
+load_demo : Model, U64 -> Model
+load_demo = |model, n| {
+    loaded = load_hex_rom(model, demo_hex(n))
+    { ..loaded, demo: n }
+}
+
 apply_text : Model, Str -> Model
 apply_text = |model, ev| {
     trimmed = trim_ascii(ev)
     if trimmed == "step" {
         step_one(model)
+    } else if trimmed == "run" {
+        # One arcade frame burst: 60 instructions and one 60 Hz tick.
+        tick_timers(step_n(model, 60), 1)
+    } else if trimmed == "demo" {
+        load_demo(model, 1)
+    } else if trimmed == "demo 1" or trimmed == "demo 2" or trimmed == "demo 3" {
+        load_demo(model, if trimmed == "demo 1" { 1 } else if trimmed == "demo 2" { 2 } else { 3 })
+    } else if trimmed == "next" {
+        load_demo(model, model.demo % 3 + 1)
+    } else if Str.starts_with(trimmed, "key ") and List.len(Str.to_utf8(trimmed)) == 5 {
+        match hex_val(get_u8(Str.to_utf8(trimmed), 4)) {
+            Ok(k) => { ..model, keys: set_u8(model.keys, k.to_u64(), 1) }
+            Err(_) => model
+        }
+    } else if Str.starts_with(trimmed, "keyup ") and List.len(Str.to_utf8(trimmed)) == 7 {
+        match hex_val(get_u8(Str.to_utf8(trimmed), 6)) {
+            Ok(k) => { ..model, keys: set_u8(model.keys, k.to_u64(), 0) }
+            Err(_) => model
+        }
+    } else if trimmed == "tick" {
+        tick_timers(model, 1)
     } else if trimmed == "reset" {
         init(model.rng)
+    } else if trimmed == "load" {
+        load_hex_rom(model, "")
     } else if Str.starts_with(trimmed, "load ") {
         hex_bytes = List.drop_first(Str.to_utf8(trimmed), 5)
-        hex_str = bytes_to_str(hex_bytes)
-        load_rom(model.rng, decode_hex(hex_str))
+        load_hex_rom(model, bytes_to_str(hex_bytes))
     } else {
         model
     }
 }
 
-load_rom : U64, List(U8) -> Model
-load_rom = |rng, rom| {
-    base = init(rng)
-    max_rom = mem_size - rom_base
-    capped = List.take_first(rom, max_rom)
-    { ..base, mem: write_bytes(base.mem, rom_base, capped) }
+# Timer ticks are explicit so world, web and stdio replay have the same clock.
+tick_timers : Model, U64 -> Model
+tick_timers = |model, elapsed|
+    { ..model, dt: countdown(model.dt, elapsed), st: countdown(model.st, elapsed) }
+
+countdown : U8, U64 -> U8
+countdown = |remaining, elapsed|
+    if elapsed >= remaining.to_u64() { 0 } else { remaining - elapsed.to_u8_wrap() }
+
+load_hex_rom : Model, Str -> Model
+load_hex_rom = |model, text|
+    match decode_rom_hex(text) {
+        Err(InvalidHex) => { ..model, error: "invalid_rom_hex" }
+        Err(TooLarge) => { ..model, error: "rom_too_large" }
+        Ok(rom) => {
+            base = init(model.rng)
+            { ..base, mem: write_bytes(base.mem, rom_base, rom) }
+        }
+    }
+
+# Interactive imports must not discard or truncate mistyped bytes.
+# Keep the historical snapshot decoder separate.
+decode_rom_hex : Str -> Try(List(U8), [InvalidHex, TooLarge])
+decode_rom_hex = |text| {
+    result = List.fold(Str.to_utf8(text), Ok({ bytes: [], waiting: Bool.False, hi: 0.U8 }), |state, byte|
+        match state {
+            Err(err) => Err(err)
+            Ok(acc) =>
+                if byte == 32 or byte == 9 or byte == 10 or byte == 13 {
+                    Ok(acc)
+                } else match hex_val(byte) {
+                    Err(_) => Err(InvalidHex)
+                    Ok(nib) =>
+                        if !acc.waiting {
+                            Ok({ ..acc, waiting: Bool.True, hi: nib })
+                        } else if List.len(acc.bytes) >= mem_size - rom_base {
+                            Err(TooLarge)
+                        } else {
+                            Ok({ bytes: List.append(acc.bytes, acc.hi * 16 + nib), waiting: Bool.False, hi: 0.U8 })
+                        }
+                }
+        })
+    match result {
+        Err(err) => Err(err)
+        Ok(acc) =>
+            if acc.waiting or List.is_empty(acc.bytes) { Err(InvalidHex) } else { Ok(acc.bytes) }
+    }
 }
 
 step_n : Model, U64 -> Model
@@ -255,7 +343,7 @@ exec_opcode = |m, op| {
         { ..m, pc: (nnn + v0) % mem_size }
     } else if top == 0xC {
         # CXNN: RND Vx, byte
-        r = xorshift(m.rng)
+        r = Rng.step(m.rng)
         val = U64.bitwise_and(r % 256, nn).to_u8_wrap()
         { ..m, rng: r, v: set_u8(m.v, x, val) }
     } else if top == 0xD {
@@ -473,6 +561,11 @@ records = |model| {
             { key: "st", value: RocJson.Number(model.st.to_str()) },
             { key: "lit_pixels", value: RocJson.Number(lit.to_str()) },
             { key: "cycles", value: RocJson.Number(model.cycles.to_str()) },
+            { key: "demo", value: RocJson.Number(model.demo.to_str()) },
+            { key: "demo_name", value: RocJson.String(demo_name(model.demo)) },
+            { key: "arcade_score", value: RocJson.Number((lit * 10 + model.cycles).to_str()) },
+            { key: "goal", value: RocJson.String("demo 1|2|3 or next, run frames, key <hex> on the keypad, load <hex> for your own ROM") },
+            { key: "commands", value: RocJson.String("[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Reset reset] key <0-f> keyup <0-f>") },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -508,6 +601,7 @@ snapshot = |model| encode_or_crash(
         { key: "halted", value: RocJson.Bool(model.halted) },
         { key: "error", value: RocJson.String(model.error) },
         { key: "rng", value: RocJson.Number(model.rng.to_str()) },
+        { key: "demo", value: RocJson.Number(model.demo.to_str()) },
     ]),
 )
 
@@ -519,16 +613,16 @@ restore = |text|
             if u64_field(doc, "v_ver", 0) != 1 {
                 init(0)
             } else {
-                raw_mem = decode_hex(string_field(doc, "mem"))
+                raw_mem = decode_hex(RocJson.get_string_or(doc, "mem", ""))
                 padded_mem = pad_or_trim_u8(raw_mem, mem_size, 0)
-                raw_v = List.map(array_field(doc, "v"), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
+                raw_v = List.map(RocJson.get_array_or(doc, "v", []), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
                 v_regs = pad_or_trim_u8(raw_v, 16, 0)
                 raw_stack = List.take_first(
-                    List.map(array_field(doc, "stack"), |item| parse_u64(item, rom_base) % mem_size),
+                    List.map(RocJson.get_array_or(doc, "stack", []), |item| parse_u64(item, rom_base) % mem_size),
                     max_stack,
                 )
-                raw_keys = pad_or_trim_u8(decode_hex(string_field(doc, "keys")), 16, 0)
-                raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(string_field(doc, "fb")), 256, 0))
+                raw_keys = pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "keys", "")), 16, 0)
+                raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "fb", "")), 256, 0))
                 {
                     mem: padded_mem,
                     v: v_regs,
@@ -540,9 +634,10 @@ restore = |text|
                     keys: raw_keys,
                     fb: raw_fb,
                     cycles: u64_field(doc, "cycles", 0),
-                    halted: bool_field(doc, "halted", Bool.False),
-                    error: string_field(doc, "error"),
+                    halted: RocJson.get_bool_or(doc, "halted", Bool.False),
+                    error: RocJson.get_string_or(doc, "error", ""),
                     rng: u64_field(doc, "rng", 2685821657736338717),
+                    demo: u64_field(doc, "demo", 0) % 4,
                 }
             }
     }
@@ -666,43 +761,10 @@ bytes_to_str = |bytes|
         Err(_) => ""
     }
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
         Err(_) => crash "chip8 attempted to encode an invalid JSON value"
-    }
-
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
-    }
-
-bool_field : RocJson, Str, Bool -> Bool
-bool_field = |value, key, fallback|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => fallback
     }
 
 parse_u64 : RocJson, U64 -> U64
@@ -718,7 +780,7 @@ parse_u64 = |val, fallback|
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
 trim_ascii : Str -> Str
 trim_ascii = |text| {
@@ -759,3 +821,58 @@ c8_udf = update(update(init(1), 1, "{\"kind\":\"LoadHex\",\"hex\":\"00EE\"}"), 1
 expect c8_bad.halted == Bool.True and c8_bad.error == "invalid_opcode"
 expect c8_ovf.halted == Bool.True and c8_ovf.error == "stack_overflow" and List.len(c8_ovf.stack) <= 16
 expect c8_udf.halted == Bool.True and c8_udf.error == "stack_underflow"
+
+expect {
+    loaded = update(init(1), 1, "load 60 07")
+    stepped = update(loaded, 1, "step")
+    bad_json = update(stepped, 1, "{\"kind\":\"LoadHex\",\"hex\":\"60 GG 10\"}")
+    odd_text = update(stepped, 1, "load 6")
+    empty_text = update(stepped, 1, "load")
+    capacity = mem_size - rom_base
+    full = Str.join_with(List.repeat("00", capacity), "")
+    unused = update(stepped, 1, "load ${full}00")
+    reloaded = update(odd_text, 1, "{\"kind\":\"LoadHex\",\"hex\":\"60 03\"}")
+    get_u8(stepped.v, 0) == 7
+    and bad_json == { ..stepped, error: "invalid_rom_hex" }
+    and odd_text == { ..stepped, error: "invalid_rom_hex" }
+    and empty_text == { ..stepped, error: "invalid_rom_hex" }
+    and unused == { ..stepped, error: "rom_too_large" }
+    and decode_rom_hex(full) == Ok(List.repeat(0.U8, capacity))
+    and reloaded.error == ""
+    and reloaded.pc == rom_base
+    and get_u8(update(reloaded, 1, "step").v, 0) == 3
+}
+
+expect {
+    loaded = update(init(1), 1, "load 6003F0156001F018F107")
+    armed = update(loaded, 1, "{\"kind\":\"Step\",\"count\":4}")
+    unchanged = update(armed, 1, "{\"kind\":\"Tick\",\"count\":0}")
+    ticked = update(unchanged, 1, "tick")
+    resumed = restore(snapshot(ticked))
+    read_delay = update(resumed, 1, "step")
+    expired = update(read_delay, 1, "{\"kind\":\"Tick\",\"count\":300}")
+    default_tick = update(armed, 1, "{\"kind\":\"Tick\"}")
+    armed.dt == 3 and armed.st == 1
+    and unchanged == armed
+    and ticked == { ..armed, dt: 2, st: 0 }
+    and default_tick == ticked
+    and resumed == ticked
+    and get_u8(read_delay.v, 1) == 2
+    and expired == { ..read_delay, dt: 0, st: 0 }
+}
+
+# Arcade pass: built-in cartridges play end to end with text only.
+expect {
+    keypad = update(init(1), 1, "demo 1")
+    pressed = update(update(keypad, 1, "key a"), 1, "run")
+    counting = update(update(init(1), 1, "demo 2"), 1, "run")
+    block = update(update(init(1), 1, "next"), 1, "run")
+    cycled = update(update(block, 1, "next"), 1, "next")
+    keypad.demo == 1 and pressed.halted == Bool.False
+    and get_u8(pressed.v, 0) == 10 and lit_pixels_count(pressed.fb) > 0
+    and counting.demo == 2 and counting.cycles == 60 and lit_pixels_count(counting.fb) > 0
+    and block.demo == 1 and cycled.demo == 3
+    and restore(snapshot(counting)) == counting
+    and Str.contains(records(counting), "counting-digit")
+    and update(counting, 1, "keyup a").keys == counting.keys
+}

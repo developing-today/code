@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpserver"
+	"github.com/developing-today/code/pkgs/mcpx/internal/spec"
 )
 
 // Phase 1 of #1753 (#1755): the sampling relay checks the sub-capabilities
@@ -99,11 +100,14 @@ func TestSamplingIncludeContextReachesOnlyAClientThatDeclaredSamplingContext(t *
 	}
 }
 
-func TestSamplingIncludeContextIsPreservedBeforeContextCapabilityRevision(t *testing.T) {
+func TestSamplingIncludeContextGateStartsAtRevision(t *testing.T) {
 	q := mcpserver.Question{ID: "s", Method: "sampling/createMessage",
 		Params: json.RawMessage(`{"messages":[],"maxTokens":5,"includeContext":"allServers"}`)}
 
-	for _, revision := range []string{"2024-11-05", "2025-03-26", "2025-06-18"} {
+	// Oracle: every supported schema before 2025-11-25 defines includeContext
+	// without the sampling.context sub-capability; that gate starts in 2025-11-25.
+	for _, revision := range spec.Revisions {
+		revision := revision
 		t.Run(revision, func(t *testing.T) {
 			out, err := q.ParamsFor(peer(revision, `{"sampling":{}}`))
 			if err != nil {
@@ -113,8 +117,13 @@ func TestSamplingIncludeContextIsPreservedBeforeContextCapabilityRevision(t *tes
 			if err := json.Unmarshal(out, &got); err != nil {
 				t.Fatal(err)
 			}
-			if got["includeContext"] != "allServers" {
-				t.Errorf("pre-capability revision must preserve schema-defined includeContext: %s", out)
+			_, hasContext := got["includeContext"]
+			wantContext := !mcpserver.AtLeast(revision, "2025-11-25")
+			if hasContext != wantContext {
+				t.Errorf("includeContext presence for revision %s = %t, want %t: %s", revision, hasContext, wantContext, out)
+			}
+			if hasContext && got["includeContext"] != "allServers" {
+				t.Errorf("includeContext must pass unchanged for revision %s: %s", revision, out)
 			}
 		})
 	}

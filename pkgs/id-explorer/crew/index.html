@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="connect-src 'none'; form-action 'none'; frame-src 'none'; img-src 'none'; media-src 'none'"
+    />
+    <title>Crew Calls · ID</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23132934'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffd58a' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23fffdf2'%3EC%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header>
+      <a href="/try/store/"><b>ID</b> Launchpad</a>
+      <button type="button" id="new" class="light" hidden>New call</button>
+    </header>
+    <main id="main-content" tabindex="-1">
+      <div class="hero">
+        <div>
+          <h1>Crew Calls</h1>
+          <p id="lead">Find a time your whole crew can make.</p>
+        </div>
+        <svg viewBox="0 0 208 104" aria-hidden="true">
+          <circle cx="104" cy="52" r="44" fill="#315574" />
+          <circle cx="93" cy="44" r="36" fill="#547596" />
+          <path
+            d="M43 33q-36 28 17 37t93-10q52-31 12-31"
+            fill="none"
+            stroke="#ffbf7f"
+            stroke-width="2"
+            stroke-dasharray="4 5"
+          />
+          <path fill="#abf7d3" d="M53 40l105-26-39 64-27-27z" />
+          <path fill="#41bba9" d="M92 51l66-37-56 45-7 15z" />
+          <path fill="#68dac0" d="M95 74l7-15 9 9z" />
+          <g fill="#ffbf7f">
+            <circle cx="33" cy="62" r="5" />
+            <path
+              d="M46 6l3 10 10 3-10 3-3 10-3-10-10-3 10-3zm112 59 3 8 8 3-8 3-3 8-3-8-8-3 8-3z"
+            />
+          </g>
+        </svg>
+      </div>
+      <noscript>Enable JavaScript to plan a call on this device.</noscript>
+      <p role="status" id="note" tabindex="-1" hidden></p>
+      <section id="builder" class="columns">
+        <form class="card" id="plan">
+          <h2>Plan a get-together</h2>
+          <label
+            >Event name<input
+              id="title"
+              required
+              maxlength="60"
+              value="Game night"
+          /></label>
+          <div class="pair">
+            <label>Duration<select id="minutes"></select></label>
+            <label>Meet at<select id="dock"></select></label>
+          </div>
+          <h3>Propose times</h3>
+          <p class="muted">
+            Local time in <strong class="zone"></strong>. Guests see these times
+            in their own time zone.
+          </p>
+          <div id="times"></div>
+          <button type="button" id="add">+ Add time</button>
+          <p class="muted">
+            Choose up to five times. For a repeated hour when clocks change, the
+            first occurrence is used.
+          </p>
+          <button type="submit" class="primary wide" id="create">Create invitation</button>
+        </form>
+        <div class="stack">
+          <section class="card" id="saved" hidden>
+            <h2>Cached locally</h2>
+            <div class="actions">
+              <button type="button" id="load">Open saved call</button>
+              <button type="button" id="forget">Forget</button>
+            </div>
+          </section>
+          <section class="card preview">
+            <span class="tag">Example</span>
+            <h2>Lantern night</h2>
+            <p>Meet in Drift Haven, Dock 7</p>
+            <div id="example-times"></div>
+            <button type="button" id="example">Try with sample replies</button>
+          </section>
+          <section class="card">
+            <h2>How it works</h2>
+            <ol>
+              <li>Choose times and copy your invitation link.</li>
+              <li>Friends open the link and send back a reply code.</li>
+              <li>Paste their codes here and pick a time for your calendar.</li>
+            </ol>
+          </section>
+        </div>
+      </section>
+      <div id="room" hidden>
+        <div class="card banner">
+          <div>
+            <span class="tag" id="role"></span>
+            <h2 id="event"></h2>
+            <p>
+              <span id="duration"></span> · Times in
+              <strong class="zone"></strong>
+            </p>
+          </div>
+          <a id="visit" target="_blank" rel="noopener noreferrer" hidden></a>
+        </div>
+        <div class="columns" id="tools">
+          <div class="stack" id="organizer">
+            <section class="card">
+              <h2>Invite friends</h2>
+              <p>
+                Send this link in your usual chat. It includes the title, times
+                and any dock. Anyone with the link can read it and reply.
+              </p>
+              <label
+                >Invitation link<textarea
+                  readonly
+                  spellcheck="false"
+                  id="invite"
+                  rows="2"
+                ></textarea>
+              </label>
+              <div class="actions">
+                <button type="button" class="primary" id="copy">Copy invitation</button
+                ><button type="button" id="edit">Change times</button>
+              </div>
+              <p id="save-help" class="muted">
+                Only your open tab has the replies until you save. Saved copies
+                are cached locally on this device and sync privately to
+                Cloudflare when opened on Launchpad while signed in.
+              </p>
+              <button type="button" id="save">Save here</button>
+            </section>
+            <section class="card">
+              <h2>Collect replies</h2>
+              <p>
+                Paste one reply code per line. Check who sent each reply. Names
+                are self-reported.
+              </p>
+              <label
+                >Reply codes<textarea
+                  id="codes"
+                  rows="3"
+                  maxlength="40000"
+                  placeholder="rsvp1.…"
+                  autocomplete="off"
+                  spellcheck="false"
+                ></textarea>
+              </label>
+              <button type="button" id="merge" class="primary">Add replies</button>
+            </section>
+          </div>
+          <div class="stack">
+            <form class="card" id="respond" autocomplete="off">
+              <h2>Your availability</h2>
+              <label
+                >Your name or nickname<input
+                  id="name"
+                  required
+                  maxlength="24"
+                  placeholder="e.g. River"
+              /></label>
+              <div id="ballot"></div>
+              <p id="reply-tip"></p>
+              <button type="submit" id="send" class="primary wide">Make reply code</button>
+              <div id="reply-out" hidden>
+                <label
+                  >Your reply code<textarea
+                    id="reply"
+                    readonly
+                    rows="3"
+                    spellcheck="false"
+                  ></textarea>
+                </label>
+                <button type="button" id="reply-copy">Copy again</button>
+              </div>
+            </form>
+            <section class="card">
+              <h2 id="count"></h2>
+              <p id="rule" class="muted"></p>
+              <div id="results"></div>
+              <div id="people"></div>
+            </section>
+            <section id="guest-calendar" class="card" hidden>
+              <h2>Add to calendar</h2>
+              <p>
+                Once the organizer confirms a time, download that appointment.
+              </p>
+              <div id="dates"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+      <p>
+        <a data-copy href="/try/crew.download" download="ID-Crew-Calls.html"
+          >Download offline planner</a
+        >
+      </p>
+      <footer>
+        Nothing is posted here. Links and reply codes are readable by anyone
+        with a copy. They may remain in chats, browser history and clipboards.
+        Only share details you are comfortable sending.
+      </footer>
+    </main>
+  </body>
+</html>

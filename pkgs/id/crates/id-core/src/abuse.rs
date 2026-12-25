@@ -27,8 +27,8 @@
 //!   and are not this contract.
 //! - [`BudgetPolicy`] — the #2247 rolling-window budgets:
 //!   app-wide per direction, per endpoint, per directly observed
-//!   IP, and per-counterparty overrides that replace the per-endpoint
-//!   defaults for one peer. Charged through
+//!   IP, per-world range serving, and per-counterparty overrides that
+//!   replace the per-endpoint defaults for one peer. Charged through
 //!   [`AbuseEvaluator::check_budget`] /
 //!   [`AbuseEvaluator::check_frame_and_bytes_budgeted`] only when an
 //!   owner configures them on the evaluator.
@@ -60,6 +60,9 @@ pub type EndpointId = [u8; 32];
 
 /// The local node's identity, same representation as [`EndpointId`].
 pub type NodeId = [u8; 32];
+
+/// Keep operator-visible abuse counters for the most recent day.
+pub const ABUSE_COUNTER_RETENTION_MS: u64 = 24 * 60 * 60 * 1_000;
 
 /// A connection opened through the evaluator. Ids are unique per
 /// evaluator and never reused.
@@ -132,7 +135,7 @@ impl Refusal {
 
     /// A permanent operator block: no retry is offered.
     #[must_use]
-    pub fn blocked_by_operator() -> Self {
+    pub const fn blocked_by_operator() -> Self {
         Self {
             reason: RefusalReason::BlockedByOperator,
             retry_after_ms: None,
@@ -143,7 +146,7 @@ impl Refusal {
     /// exceeds the bucket's burst capacity and can never be
     /// admitted, so no retry is offered.
     #[must_use]
-    pub fn request_too_large() -> Self {
+    pub const fn request_too_large() -> Self {
         Self {
             reason: RefusalReason::RequestTooLarge,
             retry_after_ms: None,
@@ -187,7 +190,7 @@ struct TokenBucket {
 }
 
 impl TokenBucket {
-    fn new(capacity: u64, rate_per_sec: u64, now_ms: u64) -> Self {
+    const fn new(capacity: u64, rate_per_sec: u64, now_ms: u64) -> Self {
         Self {
             capacity_milli: capacity.saturating_mul(1_000),
             rate_per_sec,
@@ -237,7 +240,7 @@ impl TokenBucket {
     /// Whether `cost` exceeds the bucket's capacity. Refill caps
     /// `tokens_milli` at `capacity_milli`, so such a cost is
     /// unreachable at any future time (#3927).
-    fn exceeds_capacity(&self, cost: u64) -> bool {
+    const fn exceeds_capacity(&self, cost: u64) -> bool {
         cost.saturating_mul(1_000) > self.capacity_milli
     }
 
@@ -341,14 +344,15 @@ impl BudgetLimit {
     }
 }
 
-/// The #2247 budget policy: rolling-window byte budgets at
-/// app-wide (per direction), per-endpoint, and per-direct-IP scope,
-/// plus per-counterparty override rows that replace the per-endpoint
-/// defaults for one specific endpoint.
+/// The #2247/#2262 budget policy: rolling-window byte budgets at
+/// app-wide (per direction), per-endpoint, per-world range-serving,
+/// and per-direct-IP scope, plus per-counterparty override rows that
+/// replace the per-endpoint defaults for one specific endpoint.
 ///
-/// Defaults are the #2247 values: app-wide inbound 32 MiB/s and
-/// 20 GiB/h, outbound 64 MiB/s and 40 GiB/h; per peer 100 MiB/h with
-/// an 8 MiB/min burst window; per direct IP 250 MiB/h.
+/// The app, peer and direct-IP defaults use the #2247 values: inbound
+/// 32 MiB/s and 20 GiB/h, outbound 64 MiB/s and 40 GiB/h; per peer
+/// 100 MiB/h with an 8 MiB/min burst; per direct IP 250 MiB/h. The
+/// #2262 per-world range-serving defaults match the per-peer windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BudgetPolicy {
     /// App-wide inbound limits; every inbound byte charges these.
@@ -357,6 +361,9 @@ pub struct BudgetPolicy {
     pub app_outbound: Vec<BudgetLimit>,
     /// Default per-endpoint limits.
     pub per_peer: Vec<BudgetLimit>,
+    /// Limits shared by all peers served for one world. Range-serving
+    /// callers charge the authorized world scopes as bytes are sent.
+    pub per_world: Vec<BudgetLimit>,
     /// Per-IP limits, charged only for directly observed IPs.
     pub per_ip: Vec<BudgetLimit>,
     /// Override rows for specific endpoints, consulted before
@@ -398,14 +405,18 @@ impl Default for BudgetPolicy {
                 BudgetLimit::bytes(60_000, 8 * MIB),
                 BudgetLimit::bytes(3_600_000, 100 * MIB),
             ],
+            per_world: vec![
+                BudgetLimit::bytes(60_000, 8 * MIB),
+                BudgetLimit::bytes(3_600_000, 100 * MIB),
+            ],
             per_ip: vec![BudgetLimit::bytes(3_600_000, 250 * MIB)],
             counterparty_overrides: Vec::new(),
         }
     }
 }
 
-/// A budget scope a usage snapshot can name (#2247 observability).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// A budget scope a usage snapshot can name (#2247/#2262 observability).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BudgetScope {
     /// App-wide inbound.
     AppInbound,
@@ -415,6 +426,8 @@ pub enum BudgetScope {
     Peer(EndpointId),
     /// One directly observed IP's budget.
     Ip(IpAddr),
+    /// All range-serving traffic for one world.
+    World(String),
 }
 
 /// Estimated usage of one budget window inside its rolling span.
@@ -453,7 +466,7 @@ impl WindowCounter {
         }
     }
 
-    fn roll(&mut self, now_ms: u64) {
+    const fn roll(&mut self, now_ms: u64) {
         let elapsed = now_ms.saturating_sub(self.cur_start_ms);
         if elapsed >= self.window_ms {
             if elapsed >= self.window_ms.saturating_mul(2) {
@@ -486,7 +499,7 @@ impl WindowCounter {
     /// Rolling a copy keeps the read path `&self`; a second roll at
     /// the same `now_ms` is a no-op, so `can_admit` results on an
     /// already-rolled counter are unchanged.
-    fn rolled(&self, now_ms: u64) -> Self {
+    const fn rolled(&self, now_ms: u64) -> Self {
         let mut rolled = *self;
         rolled.roll(now_ms);
         rolled
@@ -523,14 +536,14 @@ impl WindowCounter {
         self.window_ms.saturating_sub(elapsed).max(1)
     }
 
-    fn record(&mut self, bytes: u64) {
+    const fn record(&mut self, bytes: u64) {
         self.cur_bytes = self.cur_bytes.saturating_add(bytes);
         self.cur_messages = self.cur_messages.saturating_add(1);
     }
 
     /// True when both fixed windows are empty, so the state carries
     /// no information and may be dropped.
-    fn is_empty(&self) -> bool {
+    const fn is_empty(&self) -> bool {
         self.cur_bytes == 0
             && self.cur_messages == 0
             && self.prev_bytes == 0
@@ -540,7 +553,7 @@ impl WindowCounter {
     /// True when, rolled to `now_ms`, this counter would be empty:
     /// both windows have aged out, or the one window that would
     /// survive a roll is the empty current one. Non-mutating.
-    fn aged_out(&self, now_ms: u64) -> bool {
+    const fn aged_out(&self, now_ms: u64) -> bool {
         let elapsed = now_ms.saturating_sub(self.cur_start_ms);
         if elapsed >= self.window_ms.saturating_mul(2) {
             return true;
@@ -553,12 +566,13 @@ impl WindowCounter {
 }
 
 /// Key for one budget scope's window counters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum BudgetKey {
     AppInbound,
     AppOutbound,
     Peer(EndpointId),
     Ip(IpAddr),
+    World(String),
 }
 
 /// Frame and byte counters for one (local node, remote endpoint)
@@ -590,7 +604,7 @@ pub struct DirectionalCounters {
 impl DirectionalCounters {
     /// The aggregate counters across every direction.
     #[must_use]
-    pub fn total(&self) -> Counters {
+    pub const fn total(&self) -> Counters {
         Counters {
             frames: self
                 .inbound
@@ -605,7 +619,7 @@ impl DirectionalCounters {
         }
     }
 
-    fn for_direction(&mut self, direction: Option<Direction>) -> &mut Counters {
+    const fn for_direction(&mut self, direction: Option<Direction>) -> &mut Counters {
         match direction {
             Some(Direction::Inbound) => &mut self.inbound,
             Some(Direction::Outbound) => &mut self.outbound,
@@ -836,7 +850,7 @@ impl AbuseEvaluator {
 
     /// The configured #2247 budget policy, if any.
     #[must_use]
-    pub fn budgets(&self) -> Option<&BudgetPolicy> {
+    pub const fn budgets(&self) -> Option<&BudgetPolicy> {
         self.budgets.as_ref()
     }
 
@@ -900,7 +914,7 @@ impl AbuseEvaluator {
         let mut retry_ms = 0_u64;
         let mut refused = false;
         for (key, _scope, limits) in &scopes {
-            let counters = self.budget_state.entry(*key).or_insert_with(|| {
+            let counters = self.budget_state.entry(key.clone()).or_insert_with(|| {
                 limits
                     .iter()
                     .map(|l| WindowCounter::new(l, now_ms))
@@ -928,7 +942,7 @@ impl AbuseEvaluator {
     ) {
         let scopes = self.budget_scopes(direction, endpoint, direct_ip);
         for (key, _scope, limits) in &scopes {
-            let counters = self.budget_state.entry(*key).or_insert_with(|| {
+            let counters = self.budget_state.entry(key.clone()).or_insert_with(|| {
                 limits
                     .iter()
                     .map(|l| WindowCounter::new(l, now_ms))
@@ -967,6 +981,66 @@ impl AbuseEvaluator {
             return Err(refusal);
         }
         self.record_budget(direction, endpoint, direct_ip, bytes, now_ms);
+        Ok(())
+    }
+
+    /// Charges one outgoing range-serving chunk against the peer and
+    /// every authorized world that references the blob. All scopes are
+    /// checked before any counter is charged, so a refusal is free.
+    pub fn check_range_budget(
+        &mut self,
+        endpoint: EndpointId,
+        worlds: &[String],
+        bytes: u64,
+        now_ms: u64,
+    ) -> Result<(), Refusal> {
+        let Some(policy) = &self.budgets else {
+            return Ok(());
+        };
+        let mut scopes = vec![(
+            BudgetKey::Peer(endpoint),
+            policy.limits_for_peer(&endpoint).to_vec(),
+        )];
+        let mut unique_worlds = std::collections::BTreeSet::new();
+        for world in worlds {
+            if unique_worlds.insert(world.as_str()) {
+                scopes.push((BudgetKey::World(world.clone()), policy.per_world.clone()));
+            }
+        }
+
+        let mut retry_ms = 0_u64;
+        let mut refused = false;
+        for (key, limits) in &scopes {
+            let counters = self.budget_state.entry(key.clone()).or_insert_with(|| {
+                limits
+                    .iter()
+                    .map(|limit| WindowCounter::new(limit, now_ms))
+                    .collect()
+            });
+            for (counter, limit) in counters.iter_mut().zip(limits) {
+                counter.roll(now_ms);
+                if !counter.can_admit(limit, bytes, now_ms) {
+                    refused = true;
+                    retry_ms = retry_ms.max(counter.retry_after_ms(now_ms));
+                }
+            }
+        }
+        if refused {
+            return Err(Refusal::new(RefusalReason::BudgetExhausted, retry_ms));
+        }
+
+        for (key, limits) in &scopes {
+            let counters = self.budget_state.entry(key.clone()).or_insert_with(|| {
+                limits
+                    .iter()
+                    .map(|limit| WindowCounter::new(limit, now_ms))
+                    .collect()
+            });
+            for counter in counters.iter_mut() {
+                counter.roll(now_ms);
+                counter.record(bytes);
+            }
+        }
         Ok(())
     }
 
@@ -1010,6 +1084,7 @@ impl AbuseEvaluator {
             return Err(Refusal::request_too_large());
         }
         if let Some(retry) = frame_retry {
+            let retry = byte_retry.map_or(retry, |byte_retry| retry.max(byte_retry));
             return Err(Refusal::new(RefusalReason::RateLimited, retry));
         }
         if let Some(retry) = byte_retry {
@@ -1055,10 +1130,11 @@ impl AbuseEvaluator {
                     policy.limits_for_peer(endpoint),
                 ),
                 BudgetKey::Ip(ip) => (BudgetScope::Ip(*ip), &policy.per_ip),
+                BudgetKey::World(world) => (BudgetScope::World(world.clone()), &policy.per_world),
             };
             for (counter, limit) in counters.iter().zip(limits.iter()) {
                 rows.push((
-                    scope,
+                    scope.clone(),
                     *limit,
                     BudgetUsage {
                         bytes: counter.estimate_bytes(now_ms),
@@ -1310,6 +1386,7 @@ impl AbuseEvaluator {
         }
 
         if let Some(retry) = frame_retry {
+            let retry = byte_retry.map_or(retry, |byte_retry| retry.max(byte_retry));
             return Err(Refusal::new(RefusalReason::RateLimited, retry));
         }
         if let Some(retry) = byte_retry {
@@ -1339,13 +1416,13 @@ impl AbuseEvaluator {
     /// buckets enforce, shown alongside the counters on the operator
     /// surface.
     #[must_use]
-    pub fn policy(&self) -> &AbusePolicy {
+    pub const fn policy(&self) -> &AbusePolicy {
         &self.policy
     }
 
     /// The counter registry this evaluator records into.
     #[must_use]
-    pub fn counters(&self) -> &CounterRegistry {
+    pub const fn counters(&self) -> &CounterRegistry {
         &self.registry
     }
 
@@ -1421,7 +1498,7 @@ mod tests {
     ) -> Arc<StubBlocks> {
         Arc::new(StubBlocks {
             peers: peers.iter().copied().collect(),
-            ips: ips.iter().map(|ip| ip.to_string()).collect(),
+            ips: ips.iter().map(std::string::ToString::to_string).collect(),
         })
     }
 
@@ -1692,6 +1769,76 @@ mod tests {
         assert_eq!(refused.retry_after_ms, None);
     }
 
+    fn assert_combined_retry_contract(
+        mut check: impl FnMut(&mut AbuseEvaluator, EndpointId, u64, u64) -> Result<(), Refusal>,
+    ) {
+        let limits = BucketLimits {
+            frames_per_sec: 1,
+            frame_burst: 1,
+            bytes_per_sec: 1,
+            byte_burst: 10,
+        };
+        let policy = AbusePolicy {
+            authorized: limits,
+            pre_authorization: limits,
+            max_connections_per_peer: 4,
+        };
+
+        let mut both_exhausted = AbuseEvaluator::new(policy, [1; 32]);
+        let both_endpoint = endpoint(25);
+        both_exhausted
+            .check_frame(both_endpoint, true, 0)
+            .expect("drain frame bucket");
+        both_exhausted
+            .check_bytes(both_endpoint, true, 10, 0)
+            .expect("drain byte bucket");
+        let refused = check(&mut both_exhausted, both_endpoint, 10, 0)
+            .expect_err("both exhausted buckets refuse");
+        assert_eq!(refused.reason, RefusalReason::RateLimited);
+        assert_eq!(refused.retry_after_ms, Some(10_000));
+
+        let mut frames_exhausted = AbuseEvaluator::new(policy, [1; 32]);
+        let frame_endpoint = endpoint(26);
+        frames_exhausted
+            .check_frame(frame_endpoint, true, 0)
+            .expect("drain frame bucket");
+        let refused =
+            check(&mut frames_exhausted, frame_endpoint, 1, 0).expect_err("frame bucket refuses");
+        assert_eq!(refused.reason, RefusalReason::RateLimited);
+        assert_eq!(refused.retry_after_ms, Some(1_000));
+
+        let mut bytes_exhausted = AbuseEvaluator::new(policy, [1; 32]);
+        let byte_endpoint = endpoint(27);
+        bytes_exhausted
+            .check_bytes(byte_endpoint, true, 10, 0)
+            .expect("drain byte bucket");
+        let refused =
+            check(&mut bytes_exhausted, byte_endpoint, 10, 0).expect_err("byte bucket refuses");
+        assert_eq!(refused.reason, RefusalReason::BudgetExhausted);
+        assert_eq!(refused.retry_after_ms, Some(10_000));
+    }
+
+    #[test]
+    fn combined_check_returns_sufficient_retry_without_changing_single_bucket_refusals() {
+        assert_combined_retry_contract(|eval, endpoint, bytes, now_ms| {
+            eval.check_frame_and_bytes(endpoint, true, bytes, now_ms)
+        });
+    }
+
+    #[test]
+    fn budgeted_combined_check_returns_sufficient_retry_without_changing_single_bucket_refusals() {
+        assert_combined_retry_contract(|eval, endpoint, bytes, now_ms| {
+            eval.check_frame_and_bytes_budgeted(
+                endpoint,
+                true,
+                bytes,
+                Direction::Inbound,
+                None,
+                now_ms,
+            )
+        });
+    }
+
     #[test]
     fn request_too_large_refusal_never_carries_a_retry() {
         // #3927 oracle: the permanent shape holds through the
@@ -1845,6 +1992,7 @@ mod budget_tests {
             app_inbound: vec![BudgetLimit::bytes(3_600_000, u64::MAX / 4)],
             app_outbound: vec![BudgetLimit::bytes(3_600_000, u64::MAX / 4)],
             per_peer: vec![BudgetLimit::bytes(3_600_000, per_peer_bytes)],
+            per_world: vec![BudgetLimit::bytes(3_600_000, per_peer_bytes)],
             per_ip: vec![BudgetLimit::bytes(3_600_000, u64::MAX / 4)],
             counterparty_overrides: Vec::new(),
         }
@@ -1881,6 +2029,13 @@ mod budget_tests {
             ]
         );
         assert_eq!(
+            policy.per_world,
+            vec![
+                BudgetLimit::bytes(60_000, 8 * mib),
+                BudgetLimit::bytes(3_600_000, 100 * mib),
+            ]
+        );
+        assert_eq!(
             policy.per_ip,
             vec![BudgetLimit::bytes(3_600_000, 250 * mib)]
         );
@@ -1911,9 +2066,46 @@ mod budget_tests {
         let usage = eval.budget_usage(0);
         let peer_row = usage
             .iter()
-            .find(|(scope, _, _)| *scope == BudgetScope::Peer(ep))
+            .find(|(scope, _, _)| scope == &BudgetScope::Peer(ep))
             .expect("peer usage row");
         assert_eq!(peer_row.2.bytes, 1_000);
+    }
+
+    #[test]
+    fn range_budget_is_shared_per_world_and_peer_without_charging_refusals() {
+        let mut policy = policy_with(1_000);
+        policy.per_world = vec![BudgetLimit::bytes(3_600_000, 800)];
+        let mut eval = budgeted(policy);
+        let first_peer = endpoint(30);
+        let second_peer = endpoint(31);
+        let world_a = "world-a".to_owned();
+        let world_b = "world-b".to_owned();
+
+        eval.check_range_budget(first_peer, &[world_a.clone()], 700, 0)
+            .expect("first peer is within both scopes");
+        eval.check_range_budget(second_peer, &[world_a.clone()], 100, 0)
+            .expect("another peer shares the remaining world budget");
+        let refusal = eval
+            .check_range_budget(second_peer, &[world_a.clone()], 1, 0)
+            .expect_err("world cap is shared across peers");
+        assert_eq!(refusal.reason, RefusalReason::BudgetExhausted);
+
+        // World B's own 800-byte cap is untouched by world A's usage;
+        // 800 more bytes also keeps the second peer within its
+        // 1_000-byte peer cap (100 + 800).
+        eval.check_range_budget(second_peer, &[world_b], 800, 0)
+            .expect("another world has an independent cap");
+        let usage = eval.budget_usage(0);
+        let world_a_usage = usage
+            .iter()
+            .find(|(scope, _, _)| scope == &BudgetScope::World(world_a.clone()))
+            .expect("world A usage is visible");
+        assert_eq!(world_a_usage.2.bytes, 800);
+        let second_peer_usage = usage
+            .iter()
+            .find(|(scope, _, _)| scope == &BudgetScope::Peer(second_peer))
+            .expect("peer usage is visible");
+        assert_eq!(second_peer_usage.2.bytes, 900);
     }
 
     #[test]
@@ -1988,7 +2180,7 @@ mod budget_tests {
         let usage = eval.budget_usage(0);
         let ip_row = usage
             .iter()
-            .find(|(scope, _, _)| *scope == BudgetScope::Ip(ip))
+            .find(|(scope, _, _)| scope == &BudgetScope::Ip(ip))
             .expect("ip usage row");
         assert_eq!(ip_row.2.bytes, 700);
     }
@@ -2049,7 +2241,7 @@ mod budget_tests {
             let usage = eval.budget_usage(now_ms);
             let row = usage
                 .iter()
-                .find(|(scope, _, _)| *scope == BudgetScope::Peer(ep))
+                .find(|(scope, _, _)| scope == &BudgetScope::Peer(ep))
                 .expect("peer usage row");
             (row.2.bytes, row.2.messages)
         };

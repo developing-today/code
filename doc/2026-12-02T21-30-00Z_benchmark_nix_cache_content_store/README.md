@@ -13,11 +13,11 @@ It changes no store, cache, consumer or configuration. Everything it creates liv
 
 [`bench.py`](bench.py) builds four arms for N items of 4 KiB each, with fresh content per arm so no arm reuses another's store paths:
 
-| Arm        | What it is                                                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `raw`      | One `nix eval` that writes every item with `builtins.toFile`: content-addressed store files with no derivation. The floor.      |
-| `mono`     | One flake whose packages are N derivations, one per item.                                                                      |
-| `mono-ca`  | As `mono`, with `__contentAddressed` derivations. Nix only: Lix does not know the `ca-derivations` feature.                     |
+| Arm        | What it is                                                                                                                       |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `raw`      | One `nix eval` that writes every item with `builtins.toFile`: content-addressed store files with no derivation. The floor.       |
+| `mono`     | One flake whose packages are N derivations, one per item.                                                                        |
+| `mono-ca`  | As `mono`, with `__contentAddressed` derivations. Nix only: Lix does not know the `ca-derivations` feature.                      |
 | `per-item` | One flake per item, sharded by the first two hex digits of the content's SHA-256, plus a root flake with one `path:` input each. |
 
 For each arm it records wall time per step (lock, evaluate every `drvPath`, build every item, re-evaluate three times, and for `per-item` a single-item `nix eval` sampled 20 times) and every store path the arm added, split into outputs, `.drv` files and flake sources. Substituters and the eval cache are off.
@@ -35,14 +35,14 @@ Design record §8.5 makes Drew the decider on thresholds and has this slice regi
 
 Ratios are against the `raw` arm at the same N.
 
-| Question (brief §5)                        | Measure                                                              | Wash      | Fail          |
-| ------------------------------------------ | -------------------------------------------------------------------- | --------- | ------------- |
-| Too much space, kept                       | `per-item` output bytes ÷ `raw` bytes                                | ≤ 1.25×   | > 2×          |
-| Too much space, transient                  | all bytes `per-item` added (outputs, `.drv` files, flake sources) ÷ `raw` | ≤ 4× | > 8×        |
-| Too much evaluation per item               | `per-item` (lock + evaluate every `drvPath`) ÷ N                       | ≤ 50 ms   | > 250 ms      |
-| Too much evaluation against one flake      | the same, ÷ `mono` evaluate-every-`drvPath`                           | ≤ 5×      | > 20×         |
-| A `nix eval` per derivation is too much    | `per-item` single-item `nix eval` median                              | ≤ 0.5 s   | > 2 s         |
-| A complex flake of hundreds doesn't work   | `per-item` at N = 500 locks, evaluates and builds with no error      | succeeds  | any error     |
+| Question (brief §5)                      | Measure                                                                   | Wash     | Fail      |
+| ---------------------------------------- | ------------------------------------------------------------------------- | -------- | --------- |
+| Too much space, kept                     | `per-item` output bytes ÷ `raw` bytes                                     | ≤ 1.25×  | > 2×      |
+| Too much space, transient                | all bytes `per-item` added (outputs, `.drv` files, flake sources) ÷ `raw` | ≤ 4×     | > 8×      |
+| Too much evaluation per item             | `per-item` (lock + evaluate every `drvPath`) ÷ N                          | ≤ 50 ms  | > 250 ms  |
+| Too much evaluation against one flake    | the same, ÷ `mono` evaluate-every-`drvPath`                               | ≤ 5×     | > 20×     |
+| A `nix eval` per derivation is too much  | `per-item` single-item `nix eval` median                                  | ≤ 0.5 s  | > 2 s     |
+| A complex flake of hundreds doesn't work | `per-item` at N = 500 locks, evaluates and builds with no error           | succeeds | any error |
 
 Verdict per pairing: **wash** when every row is a wash, **fail** when any row fails, otherwise **inconclusive**, which goes to Drew with the numbers. Under the brief's rule, a wash keeps the design for its option value.
 
@@ -52,27 +52,27 @@ Measured on 2026-12-02 on GitHub-hosted runners (4 cores), one run per pairing a
 
 ### Nix 2.35.4: wash
 
-| Measure                                   | N = 100 | N = 500 | N = 1000 | Row  |
-| ----------------------------------------- | ------- | ------- | -------- | ---- |
-| Kept output bytes ÷ `raw`                 | 1.00×   | 1.00×   | 1.00×    | wash |
-| All added bytes ÷ `raw`                   | 3.34×   | 3.34×   | 3.34×    | wash |
-| (lock + evaluate) ÷ N                     | 1.57 ms | 1.21 ms | 1.02 ms  | wash |
-| The same ÷ `mono` evaluate                | 3.34×   | 4.28×   | 3.65×    | wash |
-| Single-item `nix eval` median             | 0.028 s | 0.058 s | 0.069 s  | wash |
-| N = 500 locks, evaluates and builds       |         | yes     |          | wash |
+| Measure                             | N = 100 | N = 500 | N = 1000 | Row  |
+| ----------------------------------- | ------- | ------- | -------- | ---- |
+| Kept output bytes ÷ `raw`           | 1.00×   | 1.00×   | 1.00×    | wash |
+| All added bytes ÷ `raw`             | 3.34×   | 3.34×   | 3.34×    | wash |
+| (lock + evaluate) ÷ N               | 1.57 ms | 1.21 ms | 1.02 ms  | wash |
+| The same ÷ `mono` evaluate          | 3.34×   | 4.28×   | 3.65×    | wash |
+| Single-item `nix eval` median       | 0.028 s | 0.058 s | 0.069 s  | wash |
+| N = 500 locks, evaluates and builds |         | yes     |          | wash |
 
 `mono-ca` costs the same as `mono` (build every item: 0.56 s, 3.3 s and 7.8 s against 0.56 s, 3.1 s and 8.6 s).
 
 ### Lix 2.95.4 over a Nix-created store: wash
 
-| Measure                                   | N = 100 | N = 500 | N = 1000 | Row  |
-| ----------------------------------------- | ------- | ------- | -------- | ---- |
-| Kept output bytes ÷ `raw`                 | 1.00×   | 1.00×   | 1.00×    | wash |
-| All added bytes ÷ `raw`                   | 3.34×   | 3.34×   | 3.34×    | wash |
-| (lock + evaluate) ÷ N                     | 1.64 ms | 1.30 ms | 1.24 ms  | wash |
-| The same ÷ `mono` evaluate                | 2.19×   | 2.55×   | 2.43×    | wash |
-| Single-item `nix eval` median             | 0.025 s | 0.023 s | 0.024 s  | wash |
-| N = 500 locks, evaluates and builds       |         | yes     |          | wash |
+| Measure                             | N = 100 | N = 500 | N = 1000 | Row  |
+| ----------------------------------- | ------- | ------- | -------- | ---- |
+| Kept output bytes ÷ `raw`           | 1.00×   | 1.00×   | 1.00×    | wash |
+| All added bytes ÷ `raw`             | 3.34×   | 3.34×   | 3.34×    | wash |
+| (lock + evaluate) ÷ N               | 1.64 ms | 1.30 ms | 1.24 ms  | wash |
+| The same ÷ `mono` evaluate          | 2.19×   | 2.55×   | 2.43×    | wash |
+| Single-item `nix eval` median       | 0.025 s | 0.023 s | 0.024 s  | wash |
+| N = 500 locks, evaluates and builds |         | yes     |          | wash |
 
 Lix has no `ca-derivations` feature, so `mono-ca` is not run there.
 

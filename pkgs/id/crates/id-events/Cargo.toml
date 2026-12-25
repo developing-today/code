@@ -38,15 +38,16 @@ p2panda-auth = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e
 p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-redb = "=5.0.0"
+redb = "=5.0.1"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 thiserror = "2"
 unicode-normalization = "0.1"
+url = "2"
 
 [dev-dependencies]
 base64 = "0.23"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 proptest = "1.12"
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
@@ -68,11 +69,14 @@ unused_qualifications = "warn"
 # unused_imports = "deny"
 
 [lints.clippy]
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
 # Enable standard lint groups
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 
 # Deny critical issues - these indicate bugs or serious problems
 # Test modules should add: #[allow(clippy::unwrap_used, clippy::expect_used)]

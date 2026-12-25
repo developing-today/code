@@ -211,6 +211,20 @@ impl PresentationTable {
         ))
     }
 
+    /// Every recorded presentation, by row key (content id text,
+    /// then tagged locator): the persisted form a store writes and
+    /// [`PresentationTable::restore`] reads back.
+    pub fn entries(&self) -> impl Iterator<Item = (&(String, String), &Presentation)> {
+        self.latest.iter()
+    }
+
+    /// Records a presentation read back from a store, under the
+    /// row key of its location. Restoring is how a persisted
+    /// projection reloads; folding is how it advances.
+    pub fn restore(&mut self, content_id: String, locator: String, presentation: Presentation) {
+        self.latest.insert((content_id, locator), presentation);
+    }
+
     /// How many locations have a presentation.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -594,6 +608,24 @@ pub fn project_rows(index: &LocationIndex, presentations: &PresentationTable) ->
         .collect();
     rows.sort_by(|a, b| a.primary_key().cmp(&b.primary_key()));
     rows
+}
+
+/// The row for one location, exactly as [`project_rows`] would produce
+/// it, or `None` when the location has no row.
+///
+/// Projecting only the
+/// locations a fold touched is what lets a view stay current from
+/// diffs instead of re-projecting the whole scope (IDEA-0540, #22863).
+#[must_use]
+pub fn project_row(
+    index: &LocationIndex,
+    presentations: &PresentationTable,
+    content_id: &ContentId,
+    locator: &TypedLocator,
+) -> Option<VfsRow> {
+    index
+        .entry(content_id, locator)
+        .and_then(|entry| row_for(index, entry, presentations))
 }
 
 fn row_for(

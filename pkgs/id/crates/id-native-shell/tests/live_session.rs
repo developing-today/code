@@ -20,7 +20,9 @@
 
 use std::time::Duration;
 
-use id_native_shell::{SessionView, input_frame, join_frame, run_session};
+use id_native_shell::{
+    SessionView, input_frame, join_frame_with_module_identity, run_session_with_module_identity,
+};
 use id_worlds::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
 use id_worlds::world_fixture::{FixtureEvent, record};
 use id_worlds::world_net::{WORLD_ALPN, WorldClient, WorldProtocol};
@@ -105,12 +107,13 @@ async fn native_loop_and_terminal_client_reach_the_same_durable_outcome() {
     let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
     let service = WorldService::new(world.clone(), Some("admin".to_owned()))
         .with_blob_store(MemStore::new().into());
+    let expected_module_hash = module_hash(TIC_TAC_TOE);
     service
         .install_wasm(
             Some("admin"),
             TIC_TAC_TOE.to_vec(),
             7,
-            &module_hash(TIC_TAC_TOE),
+            &expected_module_hash,
         )
         .await
         .unwrap();
@@ -125,11 +128,19 @@ async fn native_loop_and_terminal_client_reach_the_same_durable_outcome() {
         .await
         .unwrap();
     terminal
-        .send_json(&join_frame(bo_cap.expose(), None))
+        .send_json(&join_frame_with_module_identity(
+            bo_cap.expose(),
+            None,
+            &expected_module_hash,
+            None,
+        ))
         .await
         .unwrap();
     let snapshot = terminal.recv_json().await.unwrap().unwrap();
-    assert_eq!(snapshot["type"], "snapshot");
+    assert_eq!(
+        snapshot["type"], "snapshot",
+        "initial terminal join response: {snapshot}"
+    );
 
     // Native side: the session loop under test. Outbound frames go in
     // over the channel the binary's UI layer will own; views come out
@@ -141,10 +152,12 @@ async fn native_loop_and_terminal_client_reach_the_same_durable_outcome() {
     let (views_tx, mut views_rx) = mpsc::unbounded_channel();
     let ann_capability = ann_cap.expose().to_owned();
     let mut session = tokio::spawn(async move {
-        run_session(
+        run_session_with_module_identity(
             native_client,
             None,
             &ann_capability,
+            None,
+            &expected_module_hash,
             None,
             outbound_rx,
             views_tx,

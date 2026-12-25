@@ -110,19 +110,28 @@ impl RegistryList {
     }
 
     /// The included entry for `world_id`, if any.
+    ///
+    /// A binary search over the world-key order the list keeps (and
+    /// [`SignedRegistryList::verify`] checks), so a lookup costs
+    /// `O(log n)` rather than a scan. On a list that breaks that order
+    /// the lookup may miss; such a list does not verify.
     #[must_use]
     pub fn entry(&self, world_id: &[u8; 32]) -> Option<&RegistryEntry> {
         self.entries
-            .iter()
-            .find(|entry| entry.announcement.announcement.world_id == *world_id)
+            .binary_search_by(|entry| entry.announcement.announcement.world_id.cmp(world_id))
+            .ok()
+            .map(|at| &self.entries[at])
     }
 
     /// The tombstone for `world_id`, if this registry delisted it.
+    ///
+    /// A binary search over the world-key order, as [`RegistryList::entry`].
     #[must_use]
     pub fn tombstone(&self, world_id: &[u8; 32]) -> Option<&Tombstone> {
         self.tombstones
-            .iter()
-            .find(|tombstone| tombstone.world_id == *world_id)
+            .binary_search_by(|tombstone| tombstone.world_id.cmp(world_id))
+            .ok()
+            .map(|at| &self.tombstones[at])
     }
 
     /// The entries whose announcements are still live at `now`.
@@ -358,7 +367,10 @@ impl Registry {
                 .announcement
                 .accepts_after(Some(&existing.announcement.announcement))?;
         }
-        self.seq += 1;
+        let Some(next_seq) = self.seq.checked_add(1) else {
+            bail!("registry sequence counter overflow");
+        };
+        self.seq = next_seq;
         self.tombstones.remove(&world);
         self.entries.insert(
             world,
@@ -382,7 +394,10 @@ impl Registry {
         if reason.chars().count() > MAX_REASON_CHARS {
             bail!("tombstone reason exceeds {MAX_REASON_CHARS} chars");
         }
-        self.seq += 1;
+        let Some(next_seq) = self.seq.checked_add(1) else {
+            bail!("registry sequence counter overflow");
+        };
+        self.seq = next_seq;
         self.entries.remove(&world_id);
         self.tombstones.insert(
             world_id,
@@ -394,6 +409,20 @@ impl Registry {
             },
         );
         Ok(self.seq)
+    }
+
+    /// Retires a listed world quietly: its entry is removed and no
+    /// tombstone is recorded, so the published list afterwards shows
+    /// neither the entry nor a delisting — the same silent exit a
+    /// world gets when its announcement expires at publish time.
+    /// This is the privacy exit (#18855): a tombstone may name only a
+    /// world that was listed here, and a world leaving discovery for
+    /// privacy must not be named, with a reason, forever. Returns
+    /// whether an entry was present; retiring a world this registry
+    /// does not list is a no-op. The registry sequence does not
+    /// advance: nothing was published about the world by retiring it.
+    pub fn retire_quietly(&mut self, world_id: &[u8; 32]) -> bool {
+        self.entries.remove(world_id).is_some()
     }
 
     /// Imports another registry's list as a mirror. The source list must
@@ -504,6 +533,7 @@ mod tests {
             issued_at: NOW,
             expires_at: NOW + 3 * DAY,
             seq,
+            facts_hash: None,
         };
         SignedAnnouncement::sign(&key, announcement).unwrap()
     }
@@ -524,6 +554,7 @@ mod tests {
             issued_at: NOW,
             expires_at,
             seq,
+            facts_hash: None,
         };
         SignedAnnouncement::sign(&key, announcement).unwrap()
     }
@@ -837,6 +868,46 @@ mod tests {
         list.verify().unwrap();
         assert_eq!(list.list.entries, [] as [RegistryEntry; 0]);
         assert_eq!(list.list.tombstones, [] as [Tombstone; 0]);
+    }
+
+    #[test]
+    fn retiring_quietly_leaves_no_entry_and_no_tombstone() {
+        let mut reg = registry(100, "policy");
+        let harbor = world(1, "harbor", &[], 1);
+        reg.include(harbor.clone(), NOW).unwrap();
+        reg.include(world(2, "forge", &[], 1), NOW).unwrap();
+
+        assert!(reg.retire_quietly(&id(&harbor)));
+        let list = reg.publish(NOW).unwrap();
+        list.verify().unwrap();
+        assert_eq!(list.list.entries.len(), 1);
+        assert_eq!(list.list.entry(&id(&harbor)), None);
+        assert_eq!(list.list.tombstone(&id(&harbor)), None);
+        assert_eq!(list.list.tombstones, [] as [Tombstone; 0]);
+    }
+
+    #[test]
+    fn retiring_a_world_that_was_never_listed_is_a_no_op() {
+        let mut reg = registry(100, "policy");
+        reg.include(world(1, "harbor", &[], 1), NOW).unwrap();
+        let before = reg.publish(NOW).unwrap();
+
+        assert!(!reg.retire_quietly(&[9; 32]));
+        assert_eq!(reg.publish(NOW).unwrap(), before);
+    }
+
+    #[test]
+    fn a_mirror_sees_nothing_of_a_quietly_retired_world() {
+        let mut a = registry(100, "source");
+        let harbor = world(1, "harbor", &[], 1);
+        a.include(harbor.clone(), NOW).unwrap();
+        assert!(a.retire_quietly(&id(&harbor)));
+        let published = a.publish(NOW).unwrap();
+
+        let mut b = registry(101, "mirror");
+        let report = b.import(&published, None, NOW, |_| true).unwrap();
+        assert_eq!(report.included, [] as [[u8; 32]; 0]);
+        assert_eq!(report.source_tombstones, [] as [[u8; 32]; 0]);
     }
 
     #[test]

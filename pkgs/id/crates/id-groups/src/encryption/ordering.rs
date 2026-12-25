@@ -40,6 +40,7 @@ pub const MAX_PARENTS: usize = 32;
 /// One published group message: a control message with its direct messages, or an application
 /// message.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Envelope {
     /// Hash of the sequence number, the sender, the scheme, the names and the content.
     id: Hash,
@@ -53,6 +54,7 @@ pub struct Envelope {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 enum Content {
     Control {
         control: ControlMessage<VerifyingKey>,
@@ -199,6 +201,7 @@ impl Orderer {
 /// The orderer's state: our sequence, the last control message from each author, and the messages
 /// that are not delivered yet.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OrdererState {
     my_id: VerifyingKey,
     /// The scheme version of every message this device publishes.
@@ -236,8 +239,12 @@ impl OrdererState {
     }
 
     /// The parents a message published now names: our own latest control message, then the heads.
+    #[must_use]
     pub fn parent_list(&self) -> Vec<Hash> {
-        let mut parents: Vec<Hash> = self.own.into_iter().collect();
+        let mut parents = Vec::with_capacity(self.parent_count());
+        if let Some(own) = self.own {
+            parents.push(own);
+        }
         parents.extend(
             self.heads
                 .iter()
@@ -247,9 +254,41 @@ impl OrdererState {
         parents
     }
 
-    /// How many parents a message published now would name.
+    /// How many parents a message published now would name, computed without allocating.
+    #[must_use]
     pub fn parent_count(&self) -> usize {
-        self.parent_list().len()
+        match self.own {
+            Some(own) if !self.heads.contains(&own) => self.heads.len() + 1,
+            _ => self.heads.len(),
+        }
+    }
+
+    /// Number of current DAG heads tracked by the orderer.
+    #[must_use]
+    pub fn head_count(&self) -> usize {
+        self.heads.len()
+    }
+
+    /// Number of ready messages queued for delivery.
+    #[must_use]
+    pub fn deliverable_count(&self) -> usize {
+        self.deliverable.len()
+    }
+
+    /// Whether delivery has been opened by a create or welcome message.
+    #[must_use]
+    pub const fn is_welcomed(&self) -> bool {
+        self.welcomed
+    }
+
+    /// Number of stalled messages still waiting on at least one non-ready parent,
+    /// computed without allocating intermediate vectors.
+    #[must_use]
+    pub fn waiting_count(&self) -> usize {
+        self.waiting
+            .values()
+            .filter(|missing| missing.iter().any(|named| !self.ready.contains(named)))
+            .count()
     }
 
     /// The messages that still wait for a message they name, with the names they still lack, in
@@ -445,5 +484,84 @@ impl Ordering<VerifyingKey, Hash, Roster> for Orderer {
             y.observe(&envelope);
         }
         Ok((y, Some(envelope)))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use p2panda_core::SigningKey;
+
+    use super::*;
+
+    #[test]
+    fn parent_count_matches_parent_list_and_observability_counters() {
+        let key = SigningKey::from_bytes(&[7_u8; 32]).verifying_key();
+        let mut state = Orderer::init(key, 1);
+
+        assert!(!state.is_welcomed());
+        assert_eq!(state.head_count(), 0);
+        assert_eq!(state.deliverable_count(), 0);
+        assert_eq!(state.waiting_count(), 0);
+        assert_eq!(state.parent_count(), 0);
+        assert_eq!(state.parent_count(), state.parent_list().len());
+
+        let h1 = Hash::digest(b"h1");
+        let h2 = Hash::digest(b"h2");
+        let own = Hash::digest(b"own");
+
+        state.heads.insert(h1);
+        state.heads.insert(h2);
+        state.own = Some(own);
+        assert_eq!(state.head_count(), 2);
+        assert_eq!(state.parent_count(), 3);
+        assert_eq!(state.parent_count(), state.parent_list().len());
+
+        // When `own` is already among `heads`, it is not double-counted.
+        state.heads.insert(own);
+        assert_eq!(state.head_count(), 3);
+        assert_eq!(state.parent_count(), 3);
+        assert_eq!(state.parent_count(), state.parent_list().len());
+
+        // Waiting count ignores messages whose missing parents are now all ready.
+        let stalled = Hash::digest(b"stalled");
+        let resolved = Hash::digest(b"resolved");
+        state.ready.insert(h1);
+        state.waiting.insert(stalled, vec![h1, h2]);
+        state.waiting.insert(resolved, vec![h1]);
+        assert_eq!(state.waiting_count(), 1);
+        assert_eq!(state.waiting().len(), 1);
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_orderer_state_and_envelope() {
+        let key = SigningKey::from_bytes(&[9_u8; 32]).verifying_key();
+        let state = Orderer::init(key, 1);
+
+        let mut value = serde_json::to_value(&state).unwrap();
+        let round_trip: OrdererState = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_trip.is_welcomed(), state.is_welcomed());
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("injected_policy_override".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<OrdererState>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+
+        let envelope_err =
+            serde_json::from_str::<Envelope>(r#"{"unknown_envelope_field":1}"#).unwrap_err();
+        assert!(
+            envelope_err.to_string().contains("unknown field"),
+            "{envelope_err}"
+        );
+
+        let content_err =
+            serde_json::from_str::<Content>(r#"{"Application":{"unknown_content_field":1}}"#)
+                .unwrap_err();
+        assert!(
+            content_err.to_string().contains("unknown field"),
+            "{content_err}"
+        );
     }
 }

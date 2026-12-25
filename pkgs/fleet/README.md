@@ -132,6 +132,10 @@ crates/fleet-dispatch/      the dispatch domain (step 4): a THIN
                             the service directly (laptop seat) or
                             through its own CONNECT on the proxy
                             egress (sandbox seat).
+crates/fleet-release/       pure version algebra, tag grammar (§4),
+                            release-attestation:v1, orphan-ref ledger
+                            (refs/fleet/ledger), MBT concurrency model,
+                            and atomic git/gh release engine.
 crates/fleet/               the binary: multicall dispatch, capability
                             stubs, `version`, `capabilities`, help.
 default.nix                 the six variant packages (see below)
@@ -143,7 +147,11 @@ smoke.sh                    per-variant smoke suite (post-build)
 `fleet session bind [--session-id ID] [--force]` is the explicit, validated boundary for
 binding an identity. It resolves the explicit value, then `FLEET_SESSION_ID`,
 then `OPENCODE_SESSION_ID`, then the worktree's plain-text `.fleet-session-id`.
-The OpenCode session plugin exports its session ID as `FLEET_SESSION_ID` to
+Cockpit shell launches set `FLEET_SESSION_EPHEMERAL=1` alongside the caller's
+session IDs. Fleet still validates and resolves those environment values as
+usual, but does not persist them to a shared-root marker. `fleet session bind`
+always persists explicitly, and unbound callers still fail closed on stale or
+unverifiable markers. The OpenCode session plugin exports its session ID as `FLEET_SESSION_ID` to
 shell commands. `fleet init` and supported Fleet domain invocations bind that
 identity before starting work, persist it at the current worktree root, and
 pass it to Fleet child processes through the inherited environment.
@@ -310,13 +318,14 @@ build forgot. The registered domains are `fleet queue`, `fleet serve`,
 `fleet proxy`, `fleet dispatch`, `fleet dispatch-test`,
 `fleet secrets`, `fleet gh`, `fleet bridge`, `fleet agent`,
 `fleet shell`, `fleet search`, `fleet laptop-agent`, `fleet cert`,
-`fleet actions`, `fleet host`, `fleet orgs`, `fleet kv`, `fleet id`,
+`fleet actions`, `fleet host`, `fleet orgs`, `fleet kv`, `fleet deploy`, `fleet id`,
 the pass-1 tool adapters `fleet opencode`, `fleet openchamber` and
-`fleet mcpx` (#10390), `fleet mcp` (#10405), and the
+`fleet mcpx` (#10390), `fleet mcp` (#10405), `fleet remote` (#10393), and the
 laptop route forms (#13717): `fleet laptop` (tier T0, the generic
 tiered command), `fleet commander` (T1), `fleet http` (T2) and
 `fleet ssh` (T3), plus the
 built-ins `fleet init`, `fleet session`, `fleet version`,
+`fleet pre-release`, `fleet release`, `fleet build`,
 `fleet capabilities` and `fleet help`.
 
 The per-domain `subcommands` arrays are the top-level command inventory rendered by `fleet <domain> --help`. The argument grammar and nested leaves live in the domain handlers and are documented in [`docs/verbs.md`](docs/verbs.md). That reference covers all shipped Fleet domains, top-level verbs, nested queue and agent commands, and where to ask a leaf for exact usage.

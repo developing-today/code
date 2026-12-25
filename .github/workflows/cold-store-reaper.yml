@@ -2,13 +2,13 @@ name: cold-store-reaper
 
 # Test verification for pkgs/cold-store-reaper (#1427).
 #
-# The package verifies sha256s, enforces budget stops, and produces the
-# only portable Turso exports, but until now nothing ran its tests:
+# The package verifies sha256s, enforces budget stops, and produces
+# portable Turso and D1 Gateway exports, but until now nothing ran its tests:
 # 3,179 lines of Python suites (tests/) plus the worker local proof
 # (worker/test/run-local-proof.mjs) executed only when a human
 # remembered. The last three cold-store PRs before this workflow all
 # shipped unexecuted test changes. This workflow runs both suites on
-# every PR and push to main that touches the package.
+# a nightly schedule (17 7 * * *, 07:17 UTC) and on workflow_dispatch.
 #
 # The Python suites are stdlib unittest with fake in-process servers —
 # no network, no credentials. Their external requirements are the
@@ -34,13 +34,9 @@ on:
 permissions:
   contents: read
 
-# Push-to-main runs each get their own group (keyed by run_id), so a
-# later merge can never cancel — or displace a pending — verification
-# run for an earlier merge: every merged tree gets its own completed
-# run. Pull-request runs keep sharing a per-ref group, so a new push
-# to a PR still supersedes its stale run (#392).
+# Nightly and manual dispatch runs share a per-ref concurrency group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -50,15 +46,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -80,15 +76,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 

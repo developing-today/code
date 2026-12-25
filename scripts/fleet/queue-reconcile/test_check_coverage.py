@@ -115,7 +115,7 @@ class StubFleet:
             "}\n"
             "with open(log, 'a') as fh:\n"
             "    fh.write(json.dumps({'queue': queue, 'packet': packet, 'path': path, 'env': env}) + '\\n')\n"
-            "print('{\"ok\": true}')\n"
+            'print(\'{"id": 1, "status": "queued"}\')\n'
         )
         self.bin.chmod(self.bin.stat().st_mode | stat.S_IEXEC)
 
@@ -371,6 +371,55 @@ class CoverageReconcileTest(unittest.TestCase):
             if key != "dedupe_override"
         }
         self.assertEqual(retry_payload, calls[0]["payload"])
+
+    def test_enqueue_requires_a_live_task_acknowledgement(self):
+        """Oracle #12280: exit 0 alone does not prove live PR coverage.
+
+        Model: success iff the returned task has a positive integer ID
+        and a known live status, on either the first or retry response.
+        """
+        import unittest.mock
+
+        packet = check_coverage.shepherd_packet(
+            REPO, {"number": 900, "title": "ready PR"}, "2026-12-05T19:00:00Z"
+        )
+        invalid = [
+            "",
+            "enqueued task",
+            "{broken",
+            "[]",
+            '{"ok": true}',
+            json.dumps({"id": 8}),
+            json.dumps({"id": 8, "status": "unknown"}),
+            json.dumps({"id": 8, "status": []}),
+            json.dumps({"dedupe_match": "malformed"}),
+        ]
+        invalid += [
+            json.dumps({"id": task_id, "status": "queued"})
+            for task_id in (None, False, True, 0, -1, "8", 1.5)
+        ]
+        valid = [
+            json.dumps({"id": 8, "status": status})
+            for status in ("queued", "claimed", "parked", "blocked", "handed_off")
+        ]
+        for retry in (False, True):
+            for stdout in invalid + valid:
+                with self.subTest(retry=retry, stdout=stdout):
+                    outputs = [json.dumps({"id": 7, "status": "done"})] if retry else []
+                    outputs.append(stdout)
+                    replies = [
+                        subprocess.CompletedProcess([], 0, stdout=text, stderr="")
+                        for text in outputs
+                    ]
+                    with unittest.mock.patch.object(
+                        check_coverage.subprocess, "run", side_effect=replies
+                    ):
+                        ok, detail = check_coverage.enqueue_packet(
+                            packet, QUEUE, "fleet", "http://broker", "/token"
+                        )
+                    self.assertEqual(ok, stdout in valid, detail)
+                    if not ok:
+                        self.assertIn("live task acknowledgement", detail)
 
     def test_terminal_pr_dedupe_hit_retries_with_dispatch_suffix(self):
         """Ready-PR coverage also suffixes a completed shepherd key."""
@@ -681,7 +730,9 @@ class VerdictCoverageTest(unittest.TestCase):
         self.assertTrue(
             f({"title": "Dependency Dashboard", "author": {"login": "renovate[bot]"}})
         )
-        self.assertFalse(f({"title": "Dependency Dashboard 2", "author": "renovate[bot]"}))
+        self.assertFalse(
+            f({"title": "Dependency Dashboard 2", "author": "renovate[bot]"})
+        )
         self.assertFalse(f({"title": "Dependency Dashboard"}))
 
     def test_issue_with_no_verdict_is_still_uncovered(self):
@@ -1250,6 +1301,56 @@ class VerdictCoverageTest(unittest.TestCase):
             calls[0]["packet"]["dedupe_key"],
             f"repo-health:v1:pr:{REPO}:pr:954",
         )
+
+
+class FixtureBoundaryTests23928(unittest.TestCase):
+    """#23928: fixture presence by flag, not truthiness; --now strict."""
+
+    def _run(self, td, fixture_text, now="2026-11-08T13:00:00Z"):
+        td = Path(td)
+        fixture = td / "fixture.json"
+        if fixture_text is not None:
+            fixture.write_text(fixture_text)
+        return check_coverage.main(
+            [
+                "--fixture",
+                str(fixture),
+                "--state-dir",
+                str(td / "state"),
+                "--token-file",
+                str(td / "no-token"),
+                "--now",
+                now,
+            ]
+        )
+
+    def test_empty_and_nonobject_fixture_never_fall_through_to_live(self):
+        # With no token file present, live mode would also exit 2 — so
+        # assert no state/report is written and the fixture error path
+        # is taken for every malformed shape.
+        for bad in (
+            "{}",
+            "[]",
+            '"x"',
+            '{"issues": {}}',
+            '{"coverage": {}}',
+            "not json",
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(self._run(td, bad), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_missing_fixture_exits_2_not_traceback(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(self._run(td, None), 2)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_garbage_and_future_now_exit_2(self):
+        good = json.dumps({"issues": {}, "coverage": {}})
+        for bad in ("garbage", "2999-01-01T00:00:00Z", ""):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(self._run(td, good, now=bad), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
 
 
 if __name__ == "__main__":

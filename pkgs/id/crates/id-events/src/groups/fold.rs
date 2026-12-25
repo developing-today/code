@@ -1067,6 +1067,34 @@ impl Engine {
         }
     }
 
+    /// Return true when a relevant concurrent-removal candidate exists. The callback performs
+    /// the candidate's ancestry query; keeping it behind these cheap structural filters avoids
+    /// traversing the past of unrelated events in the group.
+    pub(super) fn removal_entangled_with_candidates<F>(
+        by_id: &BTreeMap<Hash, &Event>,
+        group: Hash,
+        event: &Event,
+        member: Key,
+        past: &BTreeSet<Hash>,
+        mut is_in_future: F,
+    ) -> bool
+    where
+        F: FnMut(&Event) -> bool,
+    {
+        by_id.values().any(|other| {
+            if other.id == event.id || other.group != Some(group) {
+                return false;
+            }
+            if !matches!(
+                removed_member(other),
+                Some(target) if target == event.author || target == member
+            ) {
+                return false;
+            }
+            !past.contains(&other.id) && !is_in_future(other)
+        })
+    }
+
     /// Whether the removal `op` in `event` is tangled in a concurrent removal: another
     /// removal in the same group, concurrent with `event` — neither in the other's causal
     /// past — names the event's author or the member `op` removes. A removal the event
@@ -1082,12 +1110,8 @@ impl Engine {
             return false;
         };
         let past = causal_past(by_id, &event.after);
-        by_id.values().any(|other| {
-            other.id != event.id
-                && other.group == Some(group)
-                && !past.contains(&other.id)
-                && !causal_past(by_id, &other.after).contains(&event.id)
-                && matches!(removed_member(other), Some(target) if target == event.author || target == member)
+        Self::removal_entangled_with_candidates(by_id, group, event, member, &past, |other| {
+            causal_past(by_id, &other.after).contains(&event.id)
         })
     }
 

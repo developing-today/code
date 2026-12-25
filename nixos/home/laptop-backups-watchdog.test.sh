@@ -112,13 +112,15 @@ run_watchdog() {
 }
 run_watchdog_jobs() { # $1 jobs list
   HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
-    LAPTOP_STATE_MARKER="$MARKER" \
+    LAPTOP_STATE_MARKER="$MARKER" LAPTOP_BACKUPS_MESH_CLASS_B_RECORD="${MESH_CLASS_B_RECORD:-$TMP_ROOT/mesh/class-b-last-run.json}" \
+    LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD="${MESH_CLASS_B_SUCCESS_RECORD:-$TMP_ROOT/mesh/class-b-last-success.json}" \
     PATH="$BIN:$PATH" bash "$SCRIPT" 26 "$1" >"$TMP_ROOT/out.log" 2>&1
   RC=$?
 }
 run_watchdog_mesh() { # mesh records are independently fixture-controlled
   HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
     LAPTOP_BACKUPS_MESH_RECORDS="$MESH_RECORDS" \
+    LAPTOP_BACKUPS_MESH_CLASS_B_RECORD="$MESH_CLASS_B_RECORD" \
     PATH="$BIN:$PATH" bash "$SCRIPT" 26 mesh >"$TMP_ROOT/out.log" 2>&1
   RC=$?
 }
@@ -216,10 +218,10 @@ run_watchdog_offsite
 expect_ok offsite-present
 
 # offsite absent (planted) while the record says complete -> non-zero
-# naming the R2 absence: this is the #3914 failure shape
+# naming the backup-Drive absence: this is the #3914 failure shape
 printf '' >"$R2_LISTING"
 run_watchdog_offsite
-expect_named_failure offsite-absent R2
+expect_named_failure offsite-absent "backup Drive"
 
 # offsite check disabled -> the same absence is not a violation
 # (pre-#3914 behavior for jobs/hosts without the opt-in)
@@ -456,7 +458,38 @@ expect_ok fq-not-in-default-jobs
 # cover all combinations; the record format is the rotation's durable
 # evidence, not a status file synthesized by the watchdog.
 MESH_RECORDS="$TMP_ROOT/mesh"
+MESH_CLASS_B_RECORD="$MESH_RECORDS/class-b-last-run.json"
+MESH_CLASS_B_SUCCESS_RECORD="$MESH_RECORDS/class-b-last-success.json"
 mkdir -p "$MESH_RECORDS"
+set_class_b_result() { printf '%s\n' "$1" >"$TRIG/turso-mesh-restic-class-b.service"; }
+write_class_b_freshness() { # $1 last_success_at or "null"
+  local updated_at
+  updated_at="$(iso_ago "1 hour ago")"
+  python3 - "$1" "$updated_at" "$MESH_CLASS_B_SUCCESS_RECORD" <<'PYEOF'
+import json, sys
+stamp, updated_at, path = sys.argv[1:]
+last_success = None if stamp == "null" else stamp
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump({"class": "B", "updated_at": updated_at,
+               "databases": {"class-b-good-db": {"last_success_at": last_success}}}, handle)
+PYEOF
+}
+write_class_b_record() { # $1 result, $2 failing database or empty, $3 age (optional)
+  local age_spec="${3:-1 hour ago}"
+  python3 - "$1" "$2" "$(iso_ago "$age_spec")" "$MESH_CLASS_B_RECORD" <<'PYEOF'
+import json, sys
+result, failed_db, generated_at, path = sys.argv[1:]
+outcomes = {"class-b-good-db": "ok"}
+if failed_db:
+    outcomes[failed_db] = "failed: exporter exited 7"
+record = {"date": generated_at[:10], "cohort": 3, "generated_at": generated_at,
+          "class": "B", "databases": list(outcomes), "excluded_class_a": [],
+          "ok": result == "ok", "outcomes": outcomes}
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(record, handle)
+PYEOF
+  write_class_b_freshness "$(iso_ago "1 hour ago")"
+}
 write_mesh_record() { # $1 leg, $2 store, $3 result, $4 verification time
   python3 - "$1" "$2" "$3" "$(iso_ago "$4")" "$MESH_RECORDS" <<'PYEOF'
 import json, os, sys
@@ -471,8 +504,49 @@ for leg in class-a class-b replicate class-d class-e embeds; do
     write_mesh_record "$leg" "$store" ok "10 days ago"
   done
 done
+# Enabling the restore matrix does not require a class-B run record.
+rm -f "$MESH_CLASS_B_RECORD" "$TRIG/turso-mesh-restic-class-b.service"
 run_watchdog_mesh
 expect_ok mesh-rotation-fresh
+
+# The daily class-B failure check is independently enabled and reports a
+# failed due-cohort database without requiring the restore matrix.
+set_class_b_result success
+write_class_b_record ok ""
+run_watchdog_jobs mesh-class-b
+expect_ok mesh-class-b-fresh
+if grep -q 'oldest_snapshot database="class-b-good-db" age_hours=' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-class-b-fresh: oldest snapshot age is reported"
+else fail "mesh-class-b-fresh: oldest snapshot age is missing: $(cat "$TMP_ROOT/out.log")"; fi
+set_class_b_result exit-code
+write_class_b_record failed "missing-class-b-db"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-only 'turso-mesh-restic-class-b'
+if grep -q 'database="missing-class-b-db"' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-class-b-only: output names the failed database"
+else fail "mesh-class-b-only: failed DB is not named: $(cat "$TMP_ROOT/out.log")"; fi
+set_class_b_result success
+write_class_b_record ok ""
+run_watchdog_jobs mesh-class-b
+expect_ok mesh-class-b-fresh
+write_class_b_record ok "" "30 hours ago"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-stale 'turso-mesh-restic-class-b'
+if grep -q 'stale generated_at=' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-class-b-stale: stale timestamp is named"
+else fail "mesh-class-b-stale: stale timestamp is not named: $(cat "$TMP_ROOT/out.log")"; fi
+rm -f "$MESH_CLASS_B_RECORD"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-missing 'no run record'
+set_class_b_result success
+write_class_b_record ok ""
+write_class_b_freshness "$(iso_ago "30 days ago")"
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-old-snapshot 'database="class-b-good-db"'
+write_class_b_freshness null
+run_watchdog_jobs mesh-class-b
+expect_named_failure mesh-class-b-never-snapshotted 'never_snapshot'
+write_class_b_record ok ""
 
 # Deliberately stalled leg: one leg/store record is older than the
 # quarterly rotation bound and must be named rather than hidden by other

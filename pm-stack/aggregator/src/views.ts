@@ -61,6 +61,21 @@ export interface ViewsFile {
   views: SavedView[];
 }
 
+/** Runtime contract for the canonical saved-view backend. Mutations
+ * return only after the remote write succeeds so callers never expose a
+ * successful in-memory change while the selected backend is unavailable. */
+export interface ViewsRuntimeRemote {
+  loadAll(): Promise<SavedView[]>;
+  insertView(view: SavedView): Promise<void>;
+  renameView(id: string, owner: string, name: string, updatedAt: string): Promise<SavedView | null>;
+  removeView(id: string, owner: string): Promise<boolean>;
+  setDefaultView(
+    id: string | null,
+    owner: string,
+    updatedAt: string,
+  ): Promise<{ changed: boolean; view: SavedView | null }>;
+}
+
 /** The per-person key views are stored under: "<kind>:<id>". */
 export function ownerKey(author: DashAuthor): string {
   return `${author.kind}:${author.id}`;
@@ -232,11 +247,25 @@ export class ViewsStore {
   private writeChain: Promise<void> = Promise.resolve();
   private writeSeq = 0;
 
-  constructor(private readonly file: string) {}
+  constructor(
+    private readonly file: string,
+    private readonly remote?: ViewsRuntimeRemote,
+  ) {}
 
   async load(): Promise<void> {
-    if (!this.loadPromise) this.loadPromise = this.doLoad();
+    if (!this.loadPromise) this.loadPromise = this.remote ? this.loadRemote() : this.doLoad();
     return this.loadPromise;
+  }
+
+  private async loadRemote(): Promise<void> {
+    const views = await this.remote!.loadAll();
+    const malformedIndex = views.findIndex((view) => !isSavedView(view));
+    if (malformedIndex !== -1) {
+      throw new Error(`remote view row ${malformedIndex} does not have the expected SavedView shape`);
+    }
+    const invariantError = crossRowInvariantError(views);
+    if (invariantError) throw new Error(`remote saved-view invariants failed: ${invariantError}`);
+    this.views = views.map((view) => ({ ...view, filters: { ...view.filters } }));
   }
 
   private async doLoad(): Promise<void> {
@@ -337,8 +366,13 @@ export class ViewsStore {
       createdAt: now,
       updatedAt: now,
     };
-    this.views.push(view);
-    await this.persist();
+    if (this.remote) {
+      await this.remote.insertView(view);
+      this.views.push(view);
+    } else {
+      this.views.push(view);
+      await this.persist();
+    }
     return view;
   }
 
@@ -353,6 +387,12 @@ export class ViewsStore {
     ) {
       throw new Error(`a view named "${name}" already exists for this owner`);
     }
+    if (this.remote) {
+      const renamed = await this.remote.renameView(id, owner, name, new Date().toISOString());
+      if (!renamed) return null;
+      this.views = this.views.map((view) => (view.id === id && view.owner === owner ? renamed : view));
+      return renamed;
+    }
     v.name = name;
     v.updatedAt = new Date().toISOString();
     await this.persist();
@@ -361,6 +401,11 @@ export class ViewsStore {
 
   async remove(id: string, owner: string): Promise<boolean> {
     await this.load();
+    if (this.remote) {
+      const removed = await this.remote.removeView(id, owner);
+      if (removed) this.views = this.views.filter((v) => !(v.id === id && v.owner === owner));
+      return removed;
+    }
     const before = this.views.length;
     this.views = this.views.filter((v) => !(v.id === id && v.owner === owner));
     if (this.views.length === before) return false;
@@ -381,6 +426,17 @@ export class ViewsStore {
     if (id !== null) {
       target = this.views.find((v) => v.owner === owner && v.id === id) ?? null;
       if (!target) return null;
+    }
+    if (this.remote) {
+      const updatedAt = new Date().toISOString();
+      const result = await this.remote.setDefaultView(id, owner, updatedAt);
+      if (!result.changed) return null;
+      this.views = this.views.map((view) => {
+        if (view.owner !== owner) return view;
+        const isDefault = id !== null && view.id === id;
+        return view.isDefault === isDefault ? view : { ...view, isDefault, updatedAt };
+      });
+      return id === null ? null : (this.views.find((view) => view.id === id && view.owner === owner) ?? result.view);
     }
     for (const v of this.views) {
       if (v.owner !== owner) continue;

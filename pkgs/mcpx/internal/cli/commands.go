@@ -673,6 +673,8 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		"check the program before running it: off, syntax (parse only), types, strict (on aliases types)")
 	promptFlag := fs.String("prompt", "",
 		"synthesize and execute a script from a natural language prompt")
+	intentScope := fs.String("scope", "recipes",
+		"with --prompt, route through recipes (default) or plan a declared operation with ops")
 	validateFlag := fs.Bool("validate", false,
 		"validate script structure, tool signatures, and syntax without executing")
 	repairFlag := fs.Bool("repair", false,
@@ -714,7 +716,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		if sessionKey == "" {
 			sessionKey = os.Getenv("MCPX_SESSION_ID")
 		}
-		res, err := c.Intent(ctx, *promptFlag, "run", nil, sessionKey, "", "")
+		res, err := c.IntentWithScope(ctx, *promptFlag, "run", nil, sessionKey, "", "", *intentScope)
 		if err != nil {
 			return err
 		}
@@ -1047,6 +1049,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		GlobalsSource:  globalsSrc,
 		Clients:        clients,
 		CaptureConsole: shape.captureConsole,
+		Compile:        shape.compile,
 		Runtime:        runtimePref,
 		Language:       languagePref,
 		Interpreter:    interpreterPref,
@@ -2538,6 +2541,7 @@ type scriptShape struct {
 	hooks                                       *hookGate
 	env                                         map[string]string
 	typecheck, checkOnError, checkOnUnsupported string
+	compile                                     string
 	// checkDefaulted says the check is on only because run's
 	// per-command default switched it on (#1868 point 4).
 	checkDefaulted             bool
@@ -2670,6 +2674,7 @@ func (a *App) resolveScriptShape(cfg *config.Config, f scriptFlags) (scriptShape
 	sh.checkOnError = a.Settings().String("script.checkOnError")
 	sh.checkOnUnsupported = a.Settings().String("script.checkOnUnsupported")
 	sh.checkJs = a.Settings().Bool("script.checkJs")
+	sh.compile = a.Settings().String("script.compile")
 
 	// No short flag spelling: the registry value is the whole story, from
 	// the generated --script-imports flag, a variable, or the config file.

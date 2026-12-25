@@ -42,7 +42,8 @@ pub const REGION_APPS: &str = "[4:Apps/BG]";
 pub const REGION_QOTD: &str = "[5:QOTD]";
 
 /// Canonical refusal message for an unknown `ID_DISPLAY` value.
-pub const UNKNOWN_DISPLAY_MODE_MSG: &str = "ID_DISPLAY must be one of: auto, alternate, primary, text";
+pub const UNKNOWN_DISPLAY_MODE_MSG: &str =
+    "ID_DISPLAY must be one of: auto, alternate, primary, text";
 
 /// One of the 5 switchable default-view pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -131,6 +132,30 @@ impl DefaultViewPage {
             _ => None,
         }
     }
+
+    /// Zero-based index of this page within [`Self::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::ExploreGraph => 0,
+            Self::Stream => 1,
+            Self::Discover => 2,
+            Self::Apps => 3,
+            Self::Qotd => 4,
+        }
+    }
+
+    /// Next page in cyclic `'1'`..`'5'` order.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+    }
+
+    /// Previous page in cyclic `'1'`..`'5'` order.
+    #[must_use]
+    pub const fn prev(self) -> Self {
+        Self::ALL[(self.index() + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
 }
 
 /// Responsive terminal column breakpoint for the Default View.
@@ -170,6 +195,18 @@ impl TuiBreakpoint {
             Self::Md => "md",
             Self::Sm => "sm",
         }
+    }
+
+    /// Whether all five default workspace regions are simultaneously visible.
+    #[must_use]
+    pub const fn shows_all_regions(self) -> bool {
+        matches!(self, Self::Xl)
+    }
+
+    /// Whether the viewport collapses to one switchable page at a time.
+    #[must_use]
+    pub const fn is_single_page(self) -> bool {
+        matches!(self, Self::Sm)
     }
 }
 
@@ -219,6 +256,23 @@ impl TuiDisplayMode {
                 message: UNKNOWN_DISPLAY_MODE_MSG,
             }),
         }
+    }
+
+    /// Canonical lowercase `ID_DISPLAY` token (`"auto"`, `"alternate"`, `"primary"`, `"text"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Alternate => "alternate",
+            Self::Primary => "primary",
+            Self::Text => "text",
+        }
+    }
+
+    /// Whether this mode enforces escape-free plain text output (`0x1B` forbidden).
+    #[must_use]
+    pub const fn is_escape_free(self) -> bool {
+        matches!(self, Self::Text)
     }
 }
 
@@ -538,12 +592,18 @@ impl DefaultViewState {
 
         let root = SemanticNode::Element(SemanticElement {
             kind: "page".to_owned(),
-            attrs: BTreeMap::from([("title".to_owned(), Value::String("id Default View".to_owned()))]),
+            attrs: BTreeMap::from([(
+                "title".to_owned(),
+                Value::String("id Default View".to_owned()),
+            )]),
             text: None,
             children: vec![
                 SemanticNode::Element(SemanticElement {
                     kind: "status-bar".to_owned(),
-                    attrs: BTreeMap::from([("title".to_owned(), Value::String("Status".to_owned()))]),
+                    attrs: BTreeMap::from([(
+                        "title".to_owned(),
+                        Value::String("Status".to_owned()),
+                    )]),
                     text: Some(escape_free(&status)),
                     children: Vec::new(),
                 }),
@@ -600,11 +660,7 @@ impl DefaultViewState {
             out,
             "{REGION_STREAM} entries={} latest={}",
             self.stream_entries.len(),
-            escape_free(
-                self.stream_entries
-                    .last()
-                    .map_or("", |e| e.body.as_str())
-            )
+            escape_free(self.stream_entries.last().map_or("", |e| e.body.as_str()))
         );
         let _ = writeln!(
             out,
@@ -638,9 +694,10 @@ impl DefaultViewState {
     ) -> Result<String, DisplayModeError> {
         let mode = TuiDisplayMode::parse(display_mode)?;
         match mode {
-            TuiDisplayMode::Text | TuiDisplayMode::Primary | TuiDisplayMode::Auto | TuiDisplayMode::Alternate => {
-                Ok(self.render_text_mode(cols))
-            }
+            TuiDisplayMode::Text
+            | TuiDisplayMode::Primary
+            | TuiDisplayMode::Auto
+            | TuiDisplayMode::Alternate => Ok(self.render_text_mode(cols)),
         }
     }
 }
@@ -704,20 +761,16 @@ pub fn compute_areas(area: Rect, state: &DefaultViewState) -> DefaultViewAreas {
                 let [primary, drawer] =
                     Layout::vertical([Constraint::Percentage(68), Constraint::Fill(1)])
                         .areas(middle);
-                let [stream, explore_graph] = Layout::horizontal([
-                    Constraint::Percentage(34),
-                    Constraint::Fill(1),
-                ])
-                .areas(primary);
+                let [stream, explore_graph] =
+                    Layout::horizontal([Constraint::Percentage(34), Constraint::Fill(1)])
+                        .areas(primary);
                 result.stream = stream;
                 result.explore_graph = explore_graph;
                 result.discover = drawer;
             } else {
-                let [stream, explore_graph] = Layout::horizontal([
-                    Constraint::Percentage(34),
-                    Constraint::Fill(1),
-                ])
-                .areas(middle);
+                let [stream, explore_graph] =
+                    Layout::horizontal([Constraint::Percentage(34), Constraint::Fill(1)])
+                        .areas(middle);
                 result.stream = stream;
                 result.explore_graph = explore_graph;
             }
@@ -776,6 +829,34 @@ pub(crate) fn lines_text(lines: &[String]) -> Text<'_> {
     )
 }
 
+// The compact labels are ASCII, so their byte length equals terminal columns.
+fn narrow_navigation(cols: u16) -> String {
+    const LABELS: [&str; 5] = ["1:Graph", "2:Feed", "3:New", "4:App", "5:Q"];
+    let width = usize::from(cols);
+    let full = LABELS.join(" ");
+    if full.len() <= width {
+        return full;
+    }
+    if width == 0 {
+        return String::new();
+    }
+
+    // Keep complete shortcuts in priority order and reserve one cell for ….
+    let mut line = String::new();
+    for label in LABELS {
+        let separator = if line.is_empty() { 0 } else { 1 };
+        if line.len() + separator + label.len() >= width {
+            break;
+        }
+        if separator != 0 {
+            line.push(' ');
+        }
+        line.push_str(label);
+    }
+    line.push('…');
+    line
+}
+
 /// Draw the outer chrome regions (`nav`, `qotd`, `stream`, `discover`) shared
 /// by [`draw_default_view`] and the live multiplexer renderer.
 pub(crate) fn draw_chrome_regions(
@@ -784,11 +865,15 @@ pub(crate) fn draw_chrome_regions(
     state: &DefaultViewState,
 ) {
     if areas.nav.width > 0 && areas.nav.height > 0 {
-        let nav_line = format!(
-            "{REGION_EXPLORE_GRAPH} {REGION_STREAM} {REGION_DISCOVER} {REGION_APPS} {REGION_QOTD} | PAGE: {} restarts={}",
-            state.active_page.id(),
-            state.restarts
-        );
+        let nav_line = if areas.nav.width < 40 {
+            narrow_navigation(areas.nav.width)
+        } else {
+            format!(
+                "{REGION_EXPLORE_GRAPH} {REGION_STREAM} {REGION_DISCOVER} {REGION_APPS} {REGION_QOTD} | PAGE: {} restarts={}",
+                state.active_page.id(),
+                state.restarts
+            )
+        };
         frame.render_widget(Paragraph::new(Line::raw(escape_free(&nav_line))), areas.nav);
     }
 
@@ -894,6 +979,40 @@ mod tests {
     }
 
     #[test]
+    fn narrow_navigation_renders_all_keys_at_30_and_39_columns() {
+        let mut state = DefaultViewState::new();
+        for width in [30, 39] {
+            let mut term = Terminal::new(TestBackend::new(width, 12)).unwrap();
+            for page in DefaultViewPage::ALL {
+                state.select_page(page);
+                let areas = compute_areas(Rect::new(0, 0, width, 12), &state);
+                let main = match page {
+                    DefaultViewPage::ExploreGraph => areas.explore_graph,
+                    DefaultViewPage::Stream => areas.stream,
+                    DefaultViewPage::Discover => areas.discover,
+                    DefaultViewPage::Apps => areas.apps,
+                    DefaultViewPage::Qotd => areas.qotd,
+                };
+                assert_eq!(areas.nav, Rect::new(0, 0, width, 1));
+                assert_eq!(main, Rect::new(0, 1, width, 11));
+                term.draw(|f| draw_default_view(f, &state)).unwrap();
+                let screen = buffer_text(&term);
+                assert_eq!(
+                    screen.lines().next().unwrap().trim_end(),
+                    "1:Graph 2:Feed 3:New 4:App 5:Q"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_navigation_drops_whole_labels_before_the_ellipsis() {
+        assert_eq!(narrow_navigation(0), "");
+        assert_eq!(narrow_navigation(1), "…");
+        assert_eq!(narrow_navigation(15), "1:Graph 2:Feed…");
+    }
+
+    #[test]
     fn column_breakpoints_classify_xl_lg_md_sm_thresholds() {
         assert_eq!(TuiBreakpoint::from_cols(140), TuiBreakpoint::Xl);
         assert_eq!(TuiBreakpoint::from_cols(120), TuiBreakpoint::Xl);
@@ -950,7 +1069,10 @@ mod tests {
         });
 
         let rendered = state.render_display_mode("text", 120).unwrap();
-        assert!(!rendered.as_bytes().contains(&0x1b), "must emit zero ESC bytes");
+        assert!(
+            !rendered.as_bytes().contains(&0x1b),
+            "must emit zero ESC bytes"
+        );
         for region in [
             REGION_EXPLORE_GRAPH,
             REGION_STREAM,
@@ -982,10 +1104,12 @@ mod tests {
 
         state.apply_surface(&surface);
         assert!(!state.explorer_lines.is_empty());
-        assert!(state
-            .explorer_lines
-            .iter()
-            .all(|l| !l.as_bytes().contains(&0x1b)));
+        assert!(
+            state
+                .explorer_lines
+                .iter()
+                .all(|l| !l.as_bytes().contains(&0x1b))
+        );
     }
 
     #[test]
@@ -1024,17 +1148,14 @@ mod tests {
             state.select_page(page);
             let sm = compute_areas(Rect::new(0, 0, 48, 20), &state);
             assert_eq!(sm.breakpoint, Some(TuiBreakpoint::Sm));
-            let visible_count = [
-                sm.explore_graph,
-                sm.stream,
-                sm.discover,
-                sm.apps,
-                sm.qotd,
-            ]
-            .iter()
-            .filter(|r| r.width > 0 && r.height > 0)
-            .count();
-            assert_eq!(visible_count, 1, "SM page {page:?} must show exactly 1 region");
+            let visible_count = [sm.explore_graph, sm.stream, sm.discover, sm.apps, sm.qotd]
+                .iter()
+                .filter(|r| r.width > 0 && r.height > 0)
+                .count();
+            assert_eq!(
+                visible_count, 1,
+                "SM page {page:?} must show exactly 1 region"
+            );
         }
     }
 
@@ -1049,5 +1170,31 @@ mod tests {
         assert_eq!(state.sessions.len(), 2);
         assert_eq!(state.restarts, 0);
         assert_eq!(state.handle_line("quit"), DefaultViewAction::Quit);
+    }
+
+    #[test]
+    fn page_cycling_breakpoint_predicates_and_display_mode_roundtrip() {
+        for (idx, page) in DefaultViewPage::ALL.iter().copied().enumerate() {
+            assert_eq!(page.index(), idx);
+            assert_eq!(page.next().prev(), page);
+            assert_eq!(page.prev().next(), page);
+        }
+        assert_eq!(DefaultViewPage::Qotd.next(), DefaultViewPage::ExploreGraph);
+        assert_eq!(DefaultViewPage::ExploreGraph.prev(), DefaultViewPage::Qotd);
+
+        assert!(TuiBreakpoint::Xl.shows_all_regions());
+        assert!(!TuiBreakpoint::Lg.shows_all_regions());
+        assert!(TuiBreakpoint::Sm.is_single_page());
+        assert!(!TuiBreakpoint::Md.is_single_page());
+
+        for mode in [
+            TuiDisplayMode::Auto,
+            TuiDisplayMode::Alternate,
+            TuiDisplayMode::Primary,
+            TuiDisplayMode::Text,
+        ] {
+            assert_eq!(TuiDisplayMode::parse(mode.as_str()).unwrap(), mode);
+            assert_eq!(mode.is_escape_free(), mode == TuiDisplayMode::Text);
+        }
     }
 }

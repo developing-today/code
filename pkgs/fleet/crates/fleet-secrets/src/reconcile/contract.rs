@@ -128,6 +128,50 @@ pub enum PlannedEffect {
     },
 }
 
+/// Escape line-breaking characters (`\`, `\n`, `\r`) so no field can inject
+/// synthetic `plan:`/`item:`/`field:`/`history:`/`effect:` lines into
+/// [`Plan::canonical_bytes`], while leaving normal single-line values intact.
+fn escape_line_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Escape both line-breaking characters and the `:` field separator inside
+/// multi-field [`PlannedEffect::canonical_line`] renderings so adjacent
+/// fields cannot shift boundaries and collide digests.
+fn escape_colon_field(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            ':' => out.push_str("\\x3a"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn constant_time_eq_bytes(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
 impl PlannedEffect {
     /// Canonical one-line rendering used by the plan digest. Field
     /// order is fixed here; the digest is over this rendering, so
@@ -135,23 +179,30 @@ impl PlannedEffect {
     fn canonical_line(&self) -> String {
         match self {
             PlannedEffect::CreateCounterpart { logical_id } => {
-                format!("create-counterpart:{}", logical_id.as_str())
+                format!(
+                    "create-counterpart:{}",
+                    escape_colon_field(logical_id.as_str())
+                )
             }
             PlannedEffect::UpdateNativeField { binding, field_id } => format!(
                 "update-native-field:{}:{}:{}",
-                binding.native_id.as_str(),
-                binding.revision.as_str(),
-                field_id
+                escape_colon_field(binding.native_id.as_str()),
+                escape_colon_field(binding.revision.as_str()),
+                escape_colon_field(field_id)
             ),
             PlannedEffect::RetireInPlace { binding } => format!(
                 "retire-in-place:{}:{}",
-                binding.native_id.as_str(),
-                binding.revision.as_str()
+                escape_colon_field(binding.native_id.as_str()),
+                escape_colon_field(binding.revision.as_str())
             ),
             PlannedEffect::BackfillHistory {
                 logical_id,
                 destination,
-            } => format!("backfill-history:{}:{}", logical_id.as_str(), destination),
+            } => format!(
+                "backfill-history:{}:{}",
+                escape_colon_field(logical_id.as_str()),
+                escape_colon_field(destination)
+            ),
         }
     }
 }
@@ -226,24 +277,30 @@ impl Plan {
 
     /// The canonical byte rendering the approval digest is taken
     /// over. Deterministic: fixed field order, effects in plan
-    /// order, catalog/destinations sorted (they are sets).
+    /// order, catalog/destinations sorted and deduplicated (they are
+    /// sets), and line-breaking characters escaped.
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut out = String::new();
         out.push_str("fleet-recon-plan/1\n");
-        out.push_str(&format!("plan:{}\n", self.plan_id));
-        out.push_str(&format!("item:{}\n", self.logical_id.as_str()));
+        out.push_str(&format!("plan:{}\n", escape_line_value(&self.plan_id)));
+        out.push_str(&format!(
+            "item:{}\n",
+            escape_line_value(self.logical_id.as_str())
+        ));
         for effect in &self.effects {
             out.push_str(&format!("effect:{}\n", effect.canonical_line()));
         }
         let mut catalog = self.field_catalog.clone();
         catalog.sort();
+        catalog.dedup();
         for field in catalog {
-            out.push_str(&format!("field:{field}\n"));
+            out.push_str(&format!("field:{}\n", escape_line_value(&field)));
         }
         let mut dests = self.history_destinations.clone();
         dests.sort();
+        dests.dedup();
         for dest in dests {
-            out.push_str(&format!("history:{dest}\n"));
+            out.push_str(&format!("history:{}\n", escape_line_value(&dest)));
         }
         out.push_str(&format!("max-effects:{}\n", self.max_effects));
         out.push_str(&format!("expires-at-epoch:{}\n", self.expires_at_epoch));
@@ -263,10 +320,20 @@ impl Plan {
         hex
     }
 
-    /// Verify an approval against this plan: the approval must name
-    /// this plan's exact current digest. Any drift refuses.
+    /// Verify an approval against this plan: the plan must be within
+    /// bounds, carry non-empty plan/approver identities, and match
+    /// this plan's exact current digest in constant time. Any drift
+    /// refuses.
     pub fn verify_approval(&self, approval: &PlanApproval) -> bool {
-        approval.plan_digest == self.digest() && approval.plan_id == self.plan_id
+        if self.exceeds_bounds()
+            || self.plan_id.trim().is_empty()
+            || approval.approver.trim().is_empty()
+            || approval.plan_id != self.plan_id
+        {
+            return false;
+        }
+        let expected = self.digest();
+        constant_time_eq_bytes(approval.plan_digest.as_bytes(), expected.as_bytes())
     }
 }
 
@@ -288,7 +355,17 @@ pub const EVENT_SCHEMA_VERSION: u32 = 1;
 /// The kinds of public reconciliation events (schema v1). The
 /// allowlist is closed: an event kind not listed here cannot be
 /// journaled, and no kind carries a secret value — payloads are
-/// artifact references and digests only.
+/// opaque references and digests only.
+///
+/// Each kind serializes as the `action` of the reviewed
+/// `reconciliation-event-v1.schema.json` (the design artifact from
+/// #9159 / draft PR #9245, vendored beside this crate as
+/// `reconciliation-event-v1.schema.json`). The mapping is bijective
+/// once `outcome` is taken into account: `PlanApproved` is the
+/// `sync_started` action with outcome `planned` (a plan approval is
+/// the planned outcome of the run lifecycle, and no producer emits
+/// it — it is retained for the report projection), while
+/// `RunCreated` is `sync_started` with any other outcome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventKind {
     RunCreated,
@@ -306,33 +383,241 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    /// The schema-v1 `action` this kind serializes as.
     pub fn as_str(&self) -> &'static str {
         match self {
-            EventKind::RunCreated => "run_created",
-            EventKind::ItemObserved => "item_observed",
-            EventKind::PlanApproved => "plan_approved",
+            EventKind::RunCreated => "sync_started",
+            EventKind::ItemObserved => "discovered",
+            EventKind::PlanApproved => "sync_started",
             EventKind::HistoryIntent => "history_intent",
-            EventKind::HistoryCreated => "history_created",
-            EventKind::HistoryVerified => "history_verified",
+            EventKind::HistoryCreated => "history_receipt",
+            EventKind::HistoryVerified => "backup_verified",
             EventKind::WriteIntent => "write_intent",
-            EventKind::WriteAccepted => "write_accepted",
-            EventKind::ReadbackVerified => "readback_verified",
-            EventKind::ItemCheckpointed => "item_checkpointed",
-            EventKind::OutboxDelivered => "outbox_delivered",
-            EventKind::RunCompleted => "run_completed",
+            EventKind::WriteAccepted => "write_receipt",
+            EventKind::ReadbackVerified => "verification_passed",
+            EventKind::ItemCheckpointed => "checkpoint_committed",
+            EventKind::OutboxDelivered => "outbox_receipt",
+            EventKind::RunCompleted => "sync_completed",
+        }
+    }
+
+    /// True when the schema permits a null `plan_digest` for this
+    /// kind's action (the schema's observational-action list).
+    pub fn is_observational(&self) -> bool {
+        matches!(
+            self,
+            EventKind::RunCreated
+                | EventKind::ItemObserved
+                | EventKind::PlanApproved
+                | EventKind::HistoryVerified
+        )
+    }
+
+    /// True when the schema's effect-action rule applies: the event
+    /// must carry `operation_id`, `idempotency_key`, `item_ref`,
+    /// `target_binding_ref`, `direction` and a non-null
+    /// `plan_digest`.
+    pub fn is_effect(&self) -> bool {
+        matches!(
+            self,
+            EventKind::HistoryIntent
+                | EventKind::HistoryCreated
+                | EventKind::WriteIntent
+                | EventKind::WriteAccepted
+        )
+    }
+}
+
+/// The schema-v1 `outcome` of a reconciliation event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventOutcome {
+    Observed,
+    Planned,
+    Accepted,
+    Verified,
+    Partial,
+    NeedsReview,
+    UnknownOutcome,
+    Failed,
+    Pending,
+}
+
+impl EventOutcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EventOutcome::Observed => "observed",
+            EventOutcome::Planned => "planned",
+            EventOutcome::Accepted => "accepted",
+            EventOutcome::Verified => "verified",
+            EventOutcome::Partial => "partial",
+            EventOutcome::NeedsReview => "needs_review",
+            EventOutcome::UnknownOutcome => "unknown_outcome",
+            EventOutcome::Failed => "failed",
+            EventOutcome::Pending => "pending",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<EventOutcome> {
+        Some(match name {
+            "observed" => EventOutcome::Observed,
+            "planned" => EventOutcome::Planned,
+            "accepted" => EventOutcome::Accepted,
+            "verified" => EventOutcome::Verified,
+            "partial" => EventOutcome::Partial,
+            "needs_review" => EventOutcome::NeedsReview,
+            "unknown_outcome" => EventOutcome::UnknownOutcome,
+            "failed" => EventOutcome::Failed,
+            "pending" => EventOutcome::Pending,
+            _ => return None,
+        })
+    }
+}
+
+/// The schema-v1 `data_class` of a reconciliation event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataClass {
+    Ordinary,
+    CaRoot,
+    Recovery,
+    Transient,
+    PublicArtifact,
+}
+
+impl DataClass {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DataClass::Ordinary => "ordinary",
+            DataClass::CaRoot => "ca-root",
+            DataClass::Recovery => "recovery",
+            DataClass::Transient => "transient",
+            DataClass::PublicArtifact => "public-artifact",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<DataClass> {
+        Some(match name {
+            "ordinary" => DataClass::Ordinary,
+            "ca-root" => DataClass::CaRoot,
+            "recovery" => DataClass::Recovery,
+            "transient" => DataClass::Transient,
+            "public-artifact" => DataClass::PublicArtifact,
+            _ => return None,
+        })
+    }
+}
+
+/// The schema-v1 `direction` of an effect event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventDirection {
+    LeftToRight,
+    RightToLeft,
+    Both,
+    Local,
+    None,
+}
+
+impl EventDirection {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EventDirection::LeftToRight => "left_to_right",
+            EventDirection::RightToLeft => "right_to_left",
+            EventDirection::Both => "both",
+            EventDirection::Local => "local",
+            EventDirection::None => "none",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<EventDirection> {
+        Some(match name {
+            "left_to_right" => EventDirection::LeftToRight,
+            "right_to_left" => EventDirection::RightToLeft,
+            "both" => EventDirection::Both,
+            "local" => EventDirection::Local,
+            "none" => EventDirection::None,
+            _ => return None,
+        })
+    }
+}
+
+/// The schema-v1 `sensitivity` of every reconciliation event.
+pub const EVENT_SENSITIVITY: &str = "restricted-metadata";
+
+/// The schema-v1 metadata a journal event carries beyond the
+/// step-1 core (event / run / kind / item). Every value is an
+/// opaque reference, a digest or a timestamp — never a secret
+/// value. `Default` is the synthetic-fixture baseline: producers
+/// override the fields their operation actually knows (operation
+/// and idempotency keys, binding refs, plan digest, evidence).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventMeta {
+    pub causal_event_ids: Vec<String>,
+    pub occurred_at: String,
+    pub observed_at: Option<String>,
+    pub actor_ref: String,
+    pub scope_epoch_id: String,
+    pub plan_digest: Option<String>,
+    pub policy_version: String,
+    pub mapping_version: String,
+    pub outcome: EventOutcome,
+    pub data_class: DataClass,
+    pub evidence_refs: Vec<String>,
+    pub operation_id: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub source_binding_ref: Option<String>,
+    pub target_binding_ref: Option<String>,
+    pub direction: Option<EventDirection>,
+}
+
+impl Default for EventMeta {
+    fn default() -> Self {
+        EventMeta {
+            causal_event_ids: Vec::new(),
+            occurred_at: "1970-01-01T00:00:00Z".to_string(),
+            observed_at: None,
+            actor_ref: "actor:reconciler".to_string(),
+            scope_epoch_id: "epoch:genesis".to_string(),
+            plan_digest: None,
+            policy_version: "policy:v1".to_string(),
+            mapping_version: "mapping:v1".to_string(),
+            outcome: EventOutcome::Observed,
+            data_class: DataClass::Ordinary,
+            evidence_refs: Vec::new(),
+            operation_id: None,
+            idempotency_key: None,
+            source_binding_ref: None,
+            target_binding_ref: None,
+            direction: None,
         }
     }
 }
 
-/// One public journal event (schema v1 shape). Value-free: the only
-/// payload is an optional encrypted artifact reference.
+/// The deterministic synthetic-fixture plan digest for a run:
+/// SHA-256 of the run's plan identity string. A digest of
+/// canonical metadata only — never of a secret value. Production
+/// producers with a real plan document hash that document instead.
+pub fn synthetic_plan_digest(run_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"fleet-reconcile-plan-v1:");
+    hasher.update(run_id.as_bytes());
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// One public journal event (schema v1 shape). Value-free: the
+/// payload is opaque references and digests only; an encrypted
+/// artifact is referenced through `meta.evidence_refs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventRecord {
     pub event_id: String,
     pub run_id: String,
     pub kind: EventKind,
     pub item: Option<LogicalId>,
-    pub artifact_ref: Option<EncryptedArtifactRef>,
+    pub meta: EventMeta,
 }
 
 /// How one external operation ended, as recorded in its receipt.
@@ -433,4 +718,145 @@ pub trait RestorePort {
         &self,
         manifest: &EncryptedArtifactRef,
     ) -> Result<ScopeWatermark, PortError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_plan(plan_id: &str, effects: Vec<PlannedEffect>, max_effects: u32) -> Plan {
+        Plan::new(
+            plan_id,
+            LogicalId::new("item.alpha"),
+            effects,
+            vec!["password".to_string(), "username".to_string()],
+            vec!["store-a".to_string()],
+            max_effects,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        )
+    }
+
+    #[test]
+    fn newline_injection_in_plan_fields_cannot_forge_canonical_lines_or_collide_digests() {
+        let forged = Plan::new(
+            "plan-1\nitem:item.victim",
+            LogicalId::new("item.alpha"),
+            vec![],
+            vec!["username".to_string()],
+            vec!["store-a".to_string()],
+            4,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        );
+        let bytes = forged.canonical_bytes();
+        let text = std::str::from_utf8(&bytes).unwrap_or("");
+        let item_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("item:")).collect();
+        assert_eq!(item_lines, vec!["item:item.alpha"]);
+
+        let shifted = Plan::new(
+            "plan-1",
+            LogicalId::new("item.victim\nitem:item.alpha"),
+            vec![],
+            vec!["username".to_string()],
+            vec!["store-a".to_string()],
+            4,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        );
+        assert_ne!(forged.digest(), shifted.digest());
+    }
+
+    #[test]
+    fn colon_injection_in_effect_fields_cannot_collide_plan_digests() {
+        let plan_a = base_plan(
+            "plan-1",
+            vec![PlannedEffect::UpdateNativeField {
+                binding: NativeBinding::new(NativeId::new("a:b"), Revision::new("c")),
+                field_id: "d".to_string(),
+            }],
+            4,
+        );
+        let plan_b = base_plan(
+            "plan-1",
+            vec![PlannedEffect::UpdateNativeField {
+                binding: NativeBinding::new(NativeId::new("a"), Revision::new("b:c")),
+                field_id: "d".to_string(),
+            }],
+            4,
+        );
+        assert_ne!(plan_a.digest(), plan_b.digest());
+    }
+
+    #[test]
+    fn verify_approval_refuses_over_bound_plan_and_blank_approver() {
+        let over_bound = base_plan(
+            "plan-over",
+            vec![
+                PlannedEffect::CreateCounterpart {
+                    logical_id: LogicalId::new("item.alpha"),
+                },
+                PlannedEffect::BackfillHistory {
+                    logical_id: LogicalId::new("item.alpha"),
+                    destination: "store-a".to_string(),
+                },
+            ],
+            1,
+        );
+        assert!(over_bound.exceeds_bounds());
+        let approval = PlanApproval {
+            plan_id: "plan-over".to_string(),
+            plan_digest: over_bound.digest(),
+            approver: "reviewer".to_string(),
+        };
+        assert!(!over_bound.verify_approval(&approval));
+
+        let valid_plan = base_plan("plan-ok", vec![], 1);
+        let blank_approver = PlanApproval {
+            plan_id: "plan-ok".to_string(),
+            plan_digest: valid_plan.digest(),
+            approver: "   ".to_string(),
+        };
+        assert!(!valid_plan.verify_approval(&blank_approver));
+    }
+
+    #[test]
+    fn duplicate_catalog_and_history_entries_canonicalize_as_sets() {
+        let with_dups = Plan::new(
+            "plan-set",
+            LogicalId::new("item.alpha"),
+            vec![],
+            vec![
+                "username".to_string(),
+                "password".to_string(),
+                "username".to_string(),
+            ],
+            vec!["store-a".to_string(), "store-a".to_string()],
+            2,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        );
+        let unique = Plan::new(
+            "plan-set",
+            LogicalId::new("item.alpha"),
+            vec![],
+            vec!["password".to_string(), "username".to_string()],
+            vec!["store-a".to_string()],
+            2,
+            10,
+            ScopeEpoch(2),
+            MappingVersion(1),
+            PolicyVersion(1),
+        );
+        assert_eq!(with_dups.canonical_bytes(), unique.canonical_bytes());
+        assert_eq!(with_dups.digest(), unique.digest());
+    }
 }

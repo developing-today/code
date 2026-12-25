@@ -1,0 +1,57 @@
+{
+  "schema": "fleet-queue-native-helper-callers/v1",
+  "issue": "developing-today/code#22556",
+  "slice_task": 28736,
+  "base_commit": "83c375f45e0eaad3dab4c46f7f81e232edc83f27",
+  "checked_at": "2026-12-13T23:12:52Z",
+  "read_only": true,
+  "active_queue_backend": {
+    "service": "queue-broker.service",
+    "state": "active",
+    "url": "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
+  },
+  "repository_callsite_scan": {
+    "command": "rg -n 'turso-exec.py|TURSO_EXEC|turso_exec' pm-stack scripts pkgs/fleet -g '*.py' -g '*.sh' -g '*.service' -g '*.nix' -g '!**/tests/**'",
+    "matches": [
+      {
+        "path": "pkgs/fleet/turso-exec.py",
+        "classification": "helper definition; not a callsite"
+      },
+      {
+        "path": "scripts/fleet-machine-watchdog.py",
+        "classification": "documentation reference only; no invocation"
+      }
+    ],
+    "active_fleet_queue_callers": []
+  },
+  "home_tool_callsite": {
+    "path": "/home/user/tools/supabase-mirror/sync_agent_to_turso.py",
+    "calls": "/home/user/tools/turso-exec.py",
+    "database": "muse-meta",
+    "source": "Supabase agent schema",
+    "purpose": "one-way observability mirror into coord_* tables",
+    "fleet_queue_consumer": false,
+    "active_user_unit_or_timer": false
+  },
+  "user_unit_search": {
+    "scope": ["loaded user services and timers", "/home/user/.config/systemd/user"],
+    "references_to_sync_agent_or_turso_exec": [],
+    "matching_supabase_or_muse_meta_units": []
+  },
+  "focused_helper_test": {
+    "handle": "fp_f48bae9128806cde8bd9e733195fee5a",
+    "command": "python3 -I pkgs/fleet/tests/test_turso_exec.py",
+    "ref": "main",
+    "state": "queued",
+    "run_id": null,
+    "checked_at": "2026-12-13T23:12:52Z",
+    "terminal_result": null,
+    "duplicate_dispatch_submitted": false
+  },
+  "interpretation": "No active fleet-queue reader calls the direct-Turso helper in the checked repository or user units. The home helper call is a separate Supabase-to-muse-meta mirror, not a fleet-queue backend consumer. The focused helper test remains queued without a run ID, so no pass or failure is claimed; task #28737 will resume when that handle reaches a terminal state.",
+  "limitations": [
+    "The test handle has not run yet.",
+    "The parked event-drain path remains unverified under task #28513.",
+    "This audit does not establish row-level D1/Turso parity or authorize cutover."
+  ]
+}

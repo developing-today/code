@@ -14,7 +14,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::error::{Error, Result};
 use crate::manifest::{Semantics, generic_list_filter};
-use crate::types::{Stmt, Value};
+use crate::types::{Row, Stmt, Value, parse_json_list};
 
 /// The sensitivity ladder, least to most restricted (Python
 /// `SENS_ORDER`). A ceiling admits its own level and everything
@@ -30,19 +30,19 @@ pub const CANONICAL_SENS_ORDER: [&str; 4] = ["public", "internal", "private", "s
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sensitivity {
-    Shareable,
-    Personal,
-    LocalOnly,
-    SecretBearing,
+    Public,
+    Internal,
+    Private,
+    Sensitive,
 }
 
 impl Sensitivity {
     pub fn from_name(name: &str) -> Option<Sensitivity> {
         match name {
-            "shareable" => Some(Sensitivity::Shareable),
-            "personal" => Some(Sensitivity::Personal),
-            "local-only" => Some(Sensitivity::LocalOnly),
-            "secret-bearing" => Some(Sensitivity::SecretBearing),
+            "shareable" => Some(Sensitivity::Public),
+            "personal" => Some(Sensitivity::Internal),
+            "local-only" => Some(Sensitivity::Private),
+            "secret-bearing" => Some(Sensitivity::Sensitive),
             _ => None,
         }
     }
@@ -55,10 +55,10 @@ impl Sensitivity {
     /// `internal`, which must never read as a ceiling rung.
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
-            "public" => Some(Sensitivity::Shareable),
-            "internal" => Some(Sensitivity::Personal),
-            "private" => Some(Sensitivity::LocalOnly),
-            "sensitive" => Some(Sensitivity::SecretBearing),
+            "public" => Some(Sensitivity::Public),
+            "internal" => Some(Sensitivity::Internal),
+            "private" => Some(Sensitivity::Private),
+            "sensitive" => Some(Sensitivity::Sensitive),
             _ => None,
         })
     }
@@ -106,7 +106,7 @@ impl Sensitivity {
 impl Default for Sensitivity {
     /// The production default ceiling.
     fn default() -> Self {
-        Sensitivity::Personal
+        Sensitivity::Internal
     }
 }
 
@@ -579,6 +579,48 @@ pub fn details_sql(shape: BackendShape, n_ids: usize) -> String {
     )
 }
 
+/// The Launchpad owner read (#30921): the `owner` generic-label
+/// values of each chunk's session, for the boundary pass's
+/// own-data class. New SQL with no Python parity surface (the
+/// Launchpad scope postdates the port); the dimension name is a
+/// bound parameter, never interpolated.
+pub fn owners_stmt(ids: &[i64]) -> Stmt {
+    let mut args = vec![Value::text(crate::launchpad::OWNER_DIMENSION)];
+    args.extend(ids.iter().map(|i| Value::Integer(*i)));
+    Stmt::new(
+        format!(
+            "SELECT c.id AS chunk_id, g.values_json AS owners_json \
+             FROM chunks c JOIN messages m ON m.id = c.message_id \
+             JOIN {} g ON g.session_id = m.session_id AND g.dimension = ? \
+             WHERE c.id IN ({})",
+            crate::manifest::GENERIC_LABELS_TABLE,
+            placeholders(ids.len())
+        ),
+        args,
+    )
+}
+
+/// Parse [`owners_stmt`] rows into chunk id -> owner identities.
+/// Label JSON that does not decode reads as no owners (the
+/// Python's `parse_json_list` rule), never as an error: a chunk
+/// whose owner stamp cannot be decoded is ownerless, fail closed.
+pub fn owners_from_rows(rows: &[Row]) -> std::collections::HashMap<i64, Vec<String>> {
+    let mut out = std::collections::HashMap::new();
+    for r in rows {
+        let Some(chunk_id) = r.get_i64("chunk_id") else {
+            continue;
+        };
+        let owners: Vec<String> = parse_json_list(r.get_text("owners_json"))
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if !owners.is_empty() {
+            out.insert(chunk_id, owners);
+        }
+    }
+    out
+}
+
 pub const NEIGHBORS_SQL: &str = "SELECT id, chunk_idx, text FROM chunks \
     WHERE message_id = ? AND chunk_idx BETWEEN ? AND ? ORDER BY chunk_idx";
 
@@ -674,13 +716,29 @@ mod tests {
 
     #[test]
     fn ceiling_prefixes() {
-        assert_eq!(Sensitivity::Shareable.allowed(), vec!["shareable"]);
+        assert_eq!(Sensitivity::Public.allowed(), vec!["shareable"]);
         assert_eq!(
-            Sensitivity::Personal.allowed(),
+            Sensitivity::Internal.allowed(),
             vec!["shareable", "personal"]
         );
-        assert_eq!(Sensitivity::SecretBearing.allowed(), SENS_ORDER.to_vec());
+        assert_eq!(Sensitivity::Sensitive.allowed(), SENS_ORDER.to_vec());
         assert!(Sensitivity::from_name("bogus").is_none());
+    }
+
+    #[test]
+    fn sensitivity_debug_names_match_the_canonical_ladder() {
+        // Oracle: a golden map of Rust Debug output to the public
+        // identifier names. Separate parser and serde tests pin the
+        // persisted and wire spellings.
+        let expected = [
+            (Sensitivity::Public, "Public"),
+            (Sensitivity::Internal, "Internal"),
+            (Sensitivity::Private, "Private"),
+            (Sensitivity::Sensitive, "Sensitive"),
+        ];
+        for (sensitivity, expected) in expected {
+            assert_eq!(format!("{sensitivity:?}"), expected);
+        }
     }
 
     #[test]
@@ -726,10 +784,10 @@ mod tests {
             ],
         ];
         for (rung, expected) in [
-            Sensitivity::Shareable,
-            Sensitivity::Personal,
-            Sensitivity::LocalOnly,
-            Sensitivity::SecretBearing,
+            Sensitivity::Public,
+            Sensitivity::Internal,
+            Sensitivity::Private,
+            Sensitivity::Sensitive,
         ]
         .into_iter()
         .zip(expected)
@@ -754,7 +812,7 @@ mod tests {
         // published labels. Its internal legacy name is unchanged.
         let filters =
             Filters::new(vec![], vec![], vec![], vec![], "internal", None, None).expect("filters");
-        assert_eq!(filters.max_sensitivity, Sensitivity::Personal);
+        assert_eq!(filters.max_sensitivity, Sensitivity::Internal);
         assert_eq!(
             filters.max_sensitivity.allowed(),
             vec!["shareable", "personal"]

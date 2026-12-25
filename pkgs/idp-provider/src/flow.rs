@@ -259,7 +259,16 @@ impl FlowState {
     /// response, or `None` when establishment is rate-limited or
     /// the session store is unavailable — the door login itself
     /// (the authorization code) is never affected either way.
-    pub fn establish_session_cookie(&self, identity_key: &str, account_id: &str) -> Option<String> {
+    ///
+    /// `factors` are the sign-in factors the establishing sign-in
+    /// satisfied; the session carries them so the factor-policy
+    /// surface can require a fully-satisfied session (#13974).
+    pub fn establish_session_cookie(
+        &self,
+        identity_key: &str,
+        account_id: &str,
+        factors: Vec<crate::factors::Factor>,
+    ) -> Option<String> {
         if !self.rate_limiter.allow(
             "session",
             identity_key,
@@ -272,7 +281,9 @@ impl FlowState {
         // against the secondary) acts for the account it was merged
         // into (#13975); a broken merge chain mints nothing.
         let account_id = self.identities.resolve_account_id(account_id).ok()?;
-        let token = self.sessions.create(&account_id, identity_key)?;
+        let token = self
+            .sessions
+            .create_with_factors(&account_id, identity_key, factors)?;
         Some(crate::session::session_cookie_header(&token))
     }
 }
@@ -901,14 +912,23 @@ pub async fn token(State(st): State<crate::AppState>, Form(p): Form<TokenParams>
         "preferred_username": identity.clone(),
         "roles": account.roles,
         "token_use": "id",
+        "jti": random_b64url(16),
     });
+    if let Some(binding) = flow.registry.binding_id(&client_id, &account.account_id) {
+        id_claims["binding_id"] = serde_json::Value::String(binding.to_owned());
+    }
     if let Some(nonce) = &record.nonce {
         id_claims["nonce"] = serde_json::Value::String(nonce.clone());
     }
+    // RFC 9068 §2.2: a JWT access token carries iss, sub, aud,
+    // exp, iat, jti AND client_id as required claims, and is
+    // minted with the `at+jwt` header type (§2.1) so resource
+    // servers can separate it from the ID token by type alone.
     let access_claims = serde_json::json!({
         "iss": flow.issuer,
         "sub": account.account_id,
         "aud": client_id,
+        "client_id": client_id,
         "iat": iat,
         "exp": exp,
         "scope": record.scope,
@@ -919,7 +939,7 @@ pub async fn token(State(st): State<crate::AppState>, Form(p): Form<TokenParams>
     });
     let (id_token, access_token) = match (
         flow.signer.sign_jwt(&id_claims),
-        flow.signer.sign_jwt(&access_claims),
+        flow.signer.sign_jwt_with_typ(&access_claims, "at+jwt"),
     ) {
         (Ok(a), Ok(b)) => (a, b),
         _ => {

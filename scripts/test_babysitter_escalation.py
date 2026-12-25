@@ -33,7 +33,12 @@ def good_record(**overrides):
         "first_seen_at": "2026-11-03T10:00:00Z",
         "last_activity_at": "2026-11-03T10:47:00Z",
         "stall_minutes": 47,
-        "pool": {"provider": "workhorse", "model": "m1", "used_percent": 42, "state": "open"},
+        "pool": {
+            "provider": "workhorse",
+            "model": "m1",
+            "used_percent": 42,
+            "state": "open",
+        },
         "nudges_used_today": 1,
         "ladder_step_reached": 2,
         "action_taken": "second nudge failed; rerouted pool",
@@ -101,8 +106,11 @@ class TallyTests(unittest.TestCase):
         texts = [
             report_text(good_record()),
             # The same shape delivered as a bare object in an issue note.
-            json.dumps(good_record(verdict="waiting", ladder_step_reached=4,
-                                    blocker_verbatim="q?")),
+            json.dumps(
+                good_record(
+                    verdict="waiting", ladder_step_reached=4, blocker_verbatim="q?"
+                )
+            ),
         ]
         _, report = mod.tally(texts)
         self.assertEqual(report["records"], 2)
@@ -111,7 +119,9 @@ class TallyTests(unittest.TestCase):
         self.assertEqual(report["by_ladder_step"], {"2": 1, "4": 1})
 
     def test_unparseable_schema_claim_is_invalid_not_dropped(self):
-        _, report = mod.tally(['```json\n{"schema": "babysitter-escalation:v1", broken\n```'])
+        _, report = mod.tally(
+            ['```json\n{"schema": "babysitter-escalation:v1", broken\n```']
+        )
         self.assertEqual(report["records"], 1)
         self.assertEqual(report["invalid"], 1)
 

@@ -102,6 +102,12 @@ import "os"
 
 func Harness() string { return os.Getenv("MCPX_HARNESS_ONLY") }
 `)
+	writeFixture(t, root, "internal/stateguard/stateguard.go", `package stateguard
+
+import "os"
+
+func PinSuiteStateDirs() { _ = os.Setenv("MCPX_STATE_DIR", "/tmp/test-state") }
+`)
 
 	scan := scanGoEnv(t, root)
 	if n := len(scan.reads) + len(scan.sets) + len(scan.dynamic) + len(scan.template); n != 0 {

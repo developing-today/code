@@ -15,11 +15,11 @@
 //! record (`capability-statement.json` at the crate root), and
 //! `tests/capability_statement.rs` pins it to the contract file
 //! and to the workflow #12818 names, so the claim cannot drift
-//! silently from the contract it is a statement against. The
-//! frame builders, session fold, and presentation glue of feature
-//! completion land in this crate on top of the statement, and the
-//! pinning tests grow with them — the same progression the
-//! hardware shell (#10929) and the native shell (#10928) followed.
+//! silently from the contract it is a statement against. On top of
+//! that statement, this crate exports [`frames`], [`session`],
+//! [`form`], [`present`], [`default_view`], [`render`], [`keys`],
+//! [`term`], [`release`], [`app`], and feature-gated `world_mux`
+//! (behind `world-mux`).
 
 pub mod app;
 pub mod default_view;
@@ -29,12 +29,13 @@ pub mod frames;
 pub mod keys;
 #[allow(clippy::option_if_let_else)]
 pub mod present;
+pub mod release;
 pub mod render;
 #[allow(clippy::missing_const_for_fn)]
 pub mod session;
+pub mod term;
 #[cfg(feature = "world-mux")]
 pub mod world_mux;
-pub mod term;
 
 /// Shell-contract name this client speaks (F13.1).
 pub const CONTRACT_NAME: &str = "id-shell";

@@ -19,10 +19,11 @@ import { MenuItem, blockTypeItem, liftItem, redoItem, selectParentNodeItem, undo
 import { Fragment, type Mark, type MarkType, Node, Schema, Slice } from "prosemirror-model";
 import { schema as basicSchema } from "prosemirror-schema-basic";
 import { addListNodes } from "prosemirror-schema-list";
-import { EditorState, type Plugin, Selection, TextSelection, type Transaction } from "prosemirror-state";
+import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "prosemirror-state";
 import { ReplaceStep } from "prosemirror-transform";
 import { EditorView } from "prosemirror-view";
 import { createActiveLinePlugin } from "./active-line";
+import { initEditorChrome } from "./editor-chrome";
 import { createCursorPlugin, type SendCursorFn } from "./cursors";
 import { createGotoLinePlugin } from "./goto-line";
 import { createSyntaxHighlightPlugin } from "./highlight";
@@ -31,7 +32,8 @@ import { ImageNodeView } from "./image-node-view";
 import { createImageUploadPlugin } from "./image-upload";
 import { createIndentPlugin } from "./indent";
 import { createSearchPlugins } from "./search-panel";
-import { createWrapPlugins } from "./wrap";
+import { EDITOR_PREFERENCES_EVENT, loadEditorPreferences, type EditorPreferences } from "./settings-identity";
+import { createWrapPlugins, toggleWrap, wrapPluginKey } from "./wrap";
 import { MAX_STEPS_MESSAGE_BYTES, stepWireSize } from "./collab-step-budget";
 
 /**
@@ -56,6 +58,29 @@ export function parseOrderedListStart(raw: string | null): number {
   if (!/^\d+$/.test(trimmed)) return 1;
   const n = Number(trimmed);
   return Number.isSafeInteger(n) ? n : 1;
+}
+
+/**
+ * Check only the content position immediately before the cursor. Copying
+ * `textContent.slice(0, parentOffset)` on every ArrowUp keypress made a
+ * long paragraph allocate and scan its full prefix just to test one char.
+ */
+export function isAtVisualLineStart(parent: Node, parentOffset: number): boolean {
+  return parentOffset === 0 || parent.textBetween(parentOffset - 1, parentOffset, "", "\n") === "\n";
+}
+
+/**
+ * Read the Markdown list tightness mirrored by the rich editor schema.
+ * Editor-authored DOM carries an explicit marker. Ordinary HTML has no
+ * such marker, so paragraph-wrapped list items indicate a loose list.
+ */
+function parseListTightness(dom: HTMLElement): boolean {
+  const marker = dom.getAttribute("data-tight");
+  if (marker === "true") return true;
+  if (marker === "false") return false;
+  return !Array.from(dom.children).some(
+    (item) => item.tagName === "LI" && Array.from(item.children).some((child) => child.tagName === "P"),
+  );
 }
 
 /**
@@ -114,9 +139,16 @@ export const richSchema = new Schema({
       // Inherited prosemirror-schema-list fields, preserved unchanged:
       content: "list_item+",
       group: "block",
-      parseDOM: [{ tag: "ul" }],
-      toDOM() {
-        return ["ul", 0];
+      parseDOM: [
+        {
+          tag: "ul",
+          getAttrs(dom) {
+            return { tight: parseListTightness(dom as HTMLElement) };
+          },
+        },
+      ],
+      toDOM(node) {
+        return ["ul", { "data-tight": String(node.attrs.tight) }, 0];
       },
       // #1469: mirror the markdown codec's bullet_list tight attr into
       // the editor schema, following the #1036 task_list mirror. The
@@ -137,12 +169,22 @@ export const richSchema = new Schema({
           tag: "ol",
           getAttrs(dom) {
             const el = dom as HTMLElement;
-            return { order: parseOrderedListStart(el.getAttribute("start")) };
+            return {
+              order: parseOrderedListStart(el.getAttribute("start")),
+              tight: parseListTightness(el),
+            };
           },
         },
       ],
       toDOM(node) {
-        return node.attrs.order === 1 ? ["ol", 0] : ["ol", { start: node.attrs.order }, 0];
+        return [
+          "ol",
+          {
+            ...(node.attrs.order === 1 ? {} : { start: node.attrs.order }),
+            "data-tight": String(node.attrs.tight),
+          },
+          0,
+        ];
       },
       // #1469: mirror the markdown codec's ordered_list tight attr,
       // keeping the inherited order attr (default and validation)
@@ -343,17 +385,30 @@ export const richSchema = new Schema({
         group: "inline",
         atom: true,
         selectable: true,
-        attrs: { html: { default: "" } },
+        // Known-empty HTML mark sets must survive Node.toJSON omitting marks.
+        // Actual marks remain native so Rich-mode mark edits are authoritative.
+        attrs: { html: { default: "" }, markdownMarksKnown: { default: false } },
         parseDOM: [
           {
             tag: "span[data-html-inline]",
             getAttrs(dom) {
-              return { html: (dom as HTMLElement).dataset.htmlInline ?? "" };
+              const element = dom as HTMLElement;
+              return {
+                html: element.dataset.htmlInline ?? "",
+                markdownMarksKnown: element.dataset.markdownMarksKnown === "true",
+              };
             },
           },
         ],
         toDOM(node) {
-          return ["span", { "data-html-inline": node.attrs.html as string }, node.attrs.html as string];
+          return [
+            "span",
+            {
+              "data-html-inline": node.attrs.html as string,
+              "data-markdown-marks-known": String(node.attrs.markdownMarksKnown),
+            },
+            node.attrs.html as string,
+          ];
         },
       },
       // #1369: YAML front matter block (`---` delimiter only; TOML
@@ -774,8 +829,36 @@ export function initEditor(
   // Add syntax highlighting + line numbers for code_block nodes
   plugins.push(createSyntaxHighlightPlugin({ filename, lineNumbers: true }));
 
-  // Add word wrap toggle (default: ON, toggle with Alt+Z)
-  plugins.push(...createWrapPlugins({ defaultEnabled: true }));
+  // Add word wrap toggle (toggle with Alt+Z). The default comes from
+  // the persisted editor preferences (#26267); Alt+Z stays a live,
+  // per-editor toggle on top of it.
+  plugins.push(...createWrapPlugins({ defaultEnabled: loadEditorPreferences().wrap }));
+
+  // Apply editor preferences live (#26267): the settings panel fires
+  // EDITOR_PREFERENCES_EVENT on every change; open editors follow the
+  // wrap default and the cursor presentation without a reload.
+  plugins.push(
+    new Plugin({
+      view: (view) => {
+        const applyPrefs = (prefs: EditorPreferences) => {
+          view.dom.classList.toggle("id-editor-native-caret", prefs.cursor === "native");
+          const wrapState = wrapPluginKey.getState(view.state);
+          if (wrapState && wrapState.enabled !== prefs.wrap) {
+            toggleWrap(view.state, view.dispatch);
+          }
+        };
+        applyPrefs(loadEditorPreferences());
+        const onPrefsChange = (event: Event) => {
+          const detail = (event as CustomEvent<EditorPreferences>).detail;
+          applyPrefs(detail ?? loadEditorPreferences());
+        };
+        window.addEventListener(EDITOR_PREFERENCES_EVENT, onPrefsChange);
+        return {
+          destroy: () => window.removeEventListener(EDITOR_PREFERENCES_EVENT, onPrefsChange),
+        };
+      },
+    }),
+  );
 
   // Add line number toggle (Alt+L) — shown by default, CSS class hides them
   plugins.push(
@@ -902,10 +985,9 @@ export function initEditor(
         // Check if we're at the start of a visual line:
         // - parentOffset is 0 (start of block), OR
         // - character before cursor is a newline
-        const textBefore = $head.parent.textContent.slice(0, $head.parentOffset);
-        const isAtVisualLineStart = $head.parentOffset === 0 || textBefore.endsWith("\n");
+        const atVisualLineStart = isAtVisualLineStart($head.parent, $head.parentOffset);
 
-        if (isAtVisualLineStart) {
+        if (atVisualLineStart) {
           // Get current visual coordinates
           const coords = view.coordsAtPos($head.pos);
           const lineHeight = coords.bottom - coords.top;
@@ -928,6 +1010,12 @@ export function initEditor(
       spellcheck: "false",
     },
   });
+
+  // Auto-collapse the page chrome (header/footer) on editor pages
+  // (#26242): collapses after idle, reappears on hover/focus, Alt+H
+  // toggles. No-op when the editor is not rendered inside .editor-page.
+  const page = container.closest(".editor-page");
+  if (page instanceof HTMLElement) initEditorChrome(page);
 
   return { view, schema: editorSchema, clientID, mode };
 }

@@ -1,4 +1,4 @@
-# Finding the daemon without the binary
+# Finding the daemon without the binary (historical V1 plugin design)
 
 What the opencode plugin does when there is no `mcpx` on `PATH`, why each rung
 of the ladder exists, and what was found building it.
@@ -10,6 +10,11 @@ created:      2026-09-29T21:00:00-05:00
 last-updated: 2026-09-29T21:00:00-05:00
 status:       implemented
 ```
+
+> Historical V1 design note: the V1 adapter and its deployed mirror were
+> retired by PR #19876. Current OpenCode integration uses the V2 profile
+> adapter described in [opencode-plugin-v2.md](opencode-plugin-v2.md); the
+> general daemon-discovery ladder below remains current.
 
 Companion to `docs/opencode-plugin.md`, which records what opencode v1 and v2
 offer a plugin. This one records the decisions that followed, and the things
@@ -123,7 +128,7 @@ matches what the CLI already does (`will not start a local one`).
 
 ---
 
-## 4. Asking, in a harness with almost no interface
+## 4. Asking (historical V1 adapter)
 
 A v1 server plugin has `client.tui.showToast` and a few fixed dialogs. There is
 no generic dialog and no select over HTTP, in either version. So:
@@ -135,7 +140,9 @@ no generic dialog and no select over HTTP, in either version. So:
   only interactive channel a v1 server plugin has, and it is a good one: the
   user sees the daemon's config path, start time, version and session count in
   the permission metadata, and `always` is exactly "remember this".
-- **`mcpx-tui.tsx`**, optional, for a real list you arrow through.
+- **V2 daemon picker:** the supported OpenCode V2 adapter exposes
+  `mcpx_daemon_pick` through its tool/permission surface. The V1 `mcpx-tui.tsx`
+  picker and its separate TUI plugin were retired with the V1 adapter.
 
 The tool takes an **index**, not a path. The agent reads `mcpx_daemon_status`,
 reasons about it, explains its recommendation, and names a number; the tool
@@ -153,7 +160,8 @@ listening, so it cannot be asked. The process shape can: `opencode tui` runs the
 server in a `Worker` and the interface on the main thread, while `opencode run`,
 `opencode serve` and every CI invocation run the server on the main thread with
 nothing attached. So `isMainThread` from `node:worker_threads` is, in v1,
-exactly "no TUI attached". `MCPX_PLUGIN_HEADLESS` overrides it.
+exactly "no TUI attached". The V1-only `MCPX_PLUGIN_HEADLESS` override was
+removed when the V1 adapter was retired; the V2 adapter has no toast channel.
 
 Being wrong in the safe direction costs a toast nobody sees. Being wrong the
 other way would hang a headless run on a question — which is why no automatic
@@ -162,7 +170,7 @@ calls deliberately, asks anything.
 
 ---
 
-## 5. Remembering
+## 5. Remembering (historical V1 adapter)
 
 | scope                  | where                                   | why there                                            |
 | ---------------------- | --------------------------------------- | ---------------------------------------------------- |
@@ -180,7 +188,7 @@ always would put a file read in front of every tool call.
 
 ---
 
-## 6. What else had to stop spawning
+## 6. What else had to stop spawning (historical V1 adapter)
 
 Discovery was half the problem. The rest:
 
@@ -205,7 +213,8 @@ reports a missing daemon, rather than a missing command.
 `mcpx/daemon.ts` imports nothing from opencode. It uses `fetch`, `node:fs`,
 `node:os`, `node:path` and `node:child_process`, and nothing else. The ladder,
 the info-file format, the health filtering, the ranking and the remember file
-are all about mcpx; `mcpx-session.ts` is the part that is about opencode.
+are all about mcpx; the retired V1 `mcpx-session.ts` was the part that was
+about OpenCode.
 
 What a second harness has to provide: a directory, a session id, somewhere to
 put environment variables, and — optionally — a hook after a tool call, a way

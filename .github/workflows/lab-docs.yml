@@ -18,9 +18,24 @@ name: lab docs
 on:
   push:
     branches: [main]
+    paths:
+      - ".github/workflows/lab-docs.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "lib/default.nix"
+      - "scripts/docs-check/**"
+      - "pkgs/lab/book/**"
+      - "pkgs/lab/book.toml"
+      - "pkgs/lab/docs.nix"
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
+
+# Let active builds finish. Only the latest pending main push per book is
+# needed; manual and nightly runs are independent (no pull_request or Pages deploy).
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -31,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run docs-check unit tests
         run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s scripts/docs-check -p "test_*.py"

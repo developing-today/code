@@ -25,6 +25,16 @@ pub trait QueryEmbedder {
     fn embed_query(&self, text: &str, trunc: usize) -> Result<Vec<f32>>;
 }
 
+/// Embed a query in a named embedding space (#18634, design #9092
+/// section 6). The mixed-model shard fan-out calls this once per
+/// embedding model present in the scanned set, so each vector
+/// branch is embedded in its own space; implementations refuse a
+/// model they cannot embed rather than substituting another
+/// space's vector.
+pub trait ModelQueryEmbedder: Send + Sync {
+    fn embed_query_for_model(&self, model: &str, text: &str, trunc: usize) -> Result<Vec<f32>>;
+}
+
 /// The shared tail of the Python's `embed_query`: slice to `trunc`
 /// dims if asked, then renormalize; a zero vector is fatal there and
 /// here. The norm is NumPy's (pairwise f32 sum of squares), via

@@ -28,7 +28,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rusqlite::types::{ToSqlOutput, ValueRef};
+use rusqlite::types::Assign;
 
 use crate::blob::Partition;
 use rusqlite::{Connection, TransactionBehavior};
@@ -51,6 +51,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (5, include_str!("../migrations/0005_envelope.sql")),
     (6, include_str!("../migrations/0006_gc.sql")),
     (7, include_str!("../migrations/0007_purge.sql")),
+    (8, include_str!("../migrations/0008_archive_blobs.sql")),
 ];
 
 /// A bound SQL value, in the shapes both the libSQL pipeline and SQLite use.
@@ -88,14 +89,14 @@ impl Value {
 }
 
 impl rusqlite::ToSql for Value {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(match self {
-            Self::Null => ToSqlOutput::Owned(rusqlite::types::Value::Null),
-            Self::Integer(value) => ToSqlOutput::Owned(rusqlite::types::Value::Integer(*value)),
-            Self::Real(value) => ToSqlOutput::Owned(rusqlite::types::Value::Real(*value)),
-            Self::Text(value) => ToSqlOutput::Borrowed(ValueRef::Text(value.as_bytes())),
-            Self::Blob(value) => ToSqlOutput::Borrowed(ValueRef::Blob(value)),
-        })
+    fn to_sql(&self, assign: Assign<'_>) -> rusqlite::Result<()> {
+        match self {
+            Self::Null => assign.assign_null(),
+            Self::Integer(value) => assign.assign_int(*value),
+            Self::Real(value) => assign.assign_real(*value),
+            Self::Text(value) => assign.assign_transient_text(value),
+            Self::Blob(value) => assign.assign_transient_blob(value),
+        }
     }
 }
 
@@ -498,6 +499,7 @@ pub struct Receipt {
 }
 
 /// The receipt insert as a literal, so the publish-CAS can extend it.
+#[collapse_debuginfo(yes)]
 macro_rules! receipt_insert {
     () => {
         "INSERT OR IGNORE INTO idem_receipts (
@@ -531,6 +533,7 @@ pub(crate) const BLOB_RECEIPT_INSERT: &str = concat!(
     "\n    WHERE EXISTS (SELECT 1 FROM kv_blobs AS blob\n        WHERE blob.jurisdiction = ?14 AND blob.tier = ?15 AND blob.content_id = ?16)"
 );
 
+#[collapse_debuginfo(yes)]
 macro_rules! this_attempt {
     () => {
         "receipt.writer = ?8 AND receipt.host_incarnation = ?9 AND receipt.outbox_id = ?10 AND receipt.attempt = ?12"
@@ -826,6 +829,7 @@ pub struct Conflict {
     pub idempotency: IdempotencyKey,
 }
 
+#[collapse_debuginfo(yes)]
 macro_rules! address_filter {
     () => {
         "scope_id = ?1 AND registry_id = ?2 AND namespace = ?3 AND key = ?4"
@@ -854,6 +858,7 @@ pub(crate) const CONFLICTS_READ: &str = concat!(
 
 /// The envelope of a head: its version row's, inline bytes when that row
 /// is absent (a head written before history was kept).
+#[collapse_debuginfo(yes)]
 macro_rules! head_envelope {
     () => {
         "COALESCE((SELECT version_row.envelope FROM kv_versions AS version_row
@@ -1322,6 +1327,59 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn central_migration_8_keeps_archived_rows_and_widens_the_state() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(MIGRATIONS_TABLE).unwrap();
+        for (version, source) in &MIGRATIONS[..7] {
+            for sql in migration_statements(source) {
+                connection.execute_batch(&sql).unwrap();
+            }
+            connection
+                .execute(MIGRATION_RECORD, rusqlite::params![version, 0])
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO kv_archive (owner_user_id, context_id, partition_id, namespace,
+                     key, version, state, value, host_incarnation, outbox_id, archived_at_ms)
+                 VALUES ('u', 'c', 'p', 'status', 'a', 1, 'live', X'6f6b', 'inc', 3, 5)",
+                [],
+            )
+            .unwrap();
+        let primary = SqlitePrimary::from_connection(connection).unwrap();
+        let rows = primary
+            .transaction_unlisted(&[Statement::numbered(
+                "SELECT key, state, value, blob_content_id FROM kv_archive",
+                &[],
+            )])
+            .unwrap();
+        assert_eq!(
+            rows[0].rows,
+            [vec![
+                Value::Text("a".into()),
+                Value::Text("live".into()),
+                Value::Blob(b"ok".to_vec()),
+                Value::Null,
+            ]]
+        );
+        // A 'blob' row needs every reference column; any other row none.
+        let insert = |state: &str, content: Value| {
+            primary.transaction_unlisted(&[Statement::numbered(
+                "INSERT INTO kv_archive (owner_user_id, context_id, partition_id, namespace,
+                     key, version, state, value, host_incarnation, outbox_id, archived_at_ms,
+                     blob_scope_id, blob_registry_id, blob_jurisdiction, blob_tier,
+                     blob_content_id, blob_bytes_len, blob_locator)
+                 VALUES ('u', 'c', 'p', 'status', ?1, 1, ?1, X'', 'inc', 4, 6,
+                     's', 'r', 'eu', 'standard', ?2, 9, 'loc')",
+                &[Value::Text(state.into()), content],
+            )])
+        };
+        assert!(insert("blob", Value::Null).is_err());
+        assert!(insert("live", Value::Text("digest".into())).is_err());
+        assert!(insert("blob", Value::Text("digest".into())).is_ok());
+    }
 
     fn key(writer: &str, outbox: &str) -> IdempotencyKey {
         IdempotencyKey {

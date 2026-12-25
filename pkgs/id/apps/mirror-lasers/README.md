@@ -1,0 +1,59 @@
+# Mirror Lasers
+
+Twelve 5×5 puzzles introduce mirrors, splitters and two or three crystals.
+Every stage starts with at least one unlit crystal. Light all of them in
+as few rotations as you can: each stage allows par plus a small allowance
+(8 extra rotations on the first four stages, then 6, then 5), the view
+warns when only two rotations remain, and running out with a crystal still
+dark loses the stage. Solving or losing locks the board until you Reset
+(retry the same stage), go Previous, or take Next (the following stage).
+Score is live: 100 per lit crystal plus a solved bonus that shrinks past
+par and per hint, graded S/A/B/C. A splitter passes light straight through
+and sends a second ray to its left or right.
+
+Tap a mirror or splitter, or move the parenthesised cursor with the arrows
+and press Enter to rotate the optic under it; the on-screen button row
+(`[Up] [Down] [Left] [Right] [Enter] [Hint] [Previous] [Reset] [Next]`)
+drives the same commands. Hint names one optic that differs from a known
+solution, parks the cursor on it, and costs 50 points of solved bonus;
+pressing it again while a hint is shown is free. Text clients accept
+`rotate:<cell>` with a row-major cell index from 0 to 24, `up`/`down`/
+`left`/`right`, `enter`, `previous`, `hint`, `reset` and `next`, plus
+word, capital and arrow aliases (`Next`, `ENTER`, `↑`, `Restart`, …) that
+canonicalise to those tokens, so replays land on identical state.
+
+The seed chooses the initial stage. Each stage starts from a known light
+path with selected optics turned away. The guest traces branches in fixed
+order and bounds loops using visited cells and directions.
+
+`snapshot()` stores the version, seed, tick, complete tile grid, hint state
+and cursor as canonical JSON (the cursor field is additive: legacy snapshots
+without it restore with the cursor on the first optic). Losing is derived
+from tick versus the rotation budget, never stored. Restore validates the
+grid and recomputes beams, so replay and save/restore do not depend on
+wall-clock state or host randomness.
+
+## Build and test
+
+From the repository root, through Fleet:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/stdio/build.sh
+```
+
+All rules and records live in `game/Game.roc`; the world, web, and stdio files
+are thin adapters over the same deterministic program.
+
+## Platforms & Capabilities
+
+Declared in `app.toml` and `game/Game.roc`:
+
+- **Identity & genres:** `id = "mirror-lasers"`, `name = "Mirror Lasers"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/mirror-lasers"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`
+- **Web WASM bundle:** `web/mirror-lasers-web.wasm`
+- **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 22 inline `expect` checks in `game/Game.roc`)

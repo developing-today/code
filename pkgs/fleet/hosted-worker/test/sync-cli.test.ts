@@ -77,6 +77,67 @@ test("--add-status names the initial status every add carries", () => {
   if (first.op === "add-issue") assert.equal(first.status, "In Progress");
 });
 
+test("sync project --set-field carries the script's non-Status fields", () => {
+  const request = parseProjectSyncCliArgs([
+    "--owner",
+    "developing-today",
+    "--project",
+    "4",
+    "--add-issue",
+    "developing-today/code#43",
+    "--add-status",
+    "Todo",
+    "--set-field",
+    "developing-today/code#43=Kind=Epic",
+    "--set-item-field",
+    "PVTI_fixture_9=Horizon=In Progress",
+  ]);
+  assert.deepEqual(request, {
+    project: { owner: "developing-today", number: 4 },
+    ops: [
+      {
+        op: "add-issue",
+        repo: "developing-today/code",
+        number: 43,
+        kind: "issue",
+        status: "Todo",
+        contentId: null,
+      },
+      {
+        op: "set-status",
+        itemId: null,
+        issue: { repo: "developing-today/code", number: 43 },
+        field: "Kind",
+        to: "Epic",
+      },
+      {
+        op: "set-status",
+        itemId: "PVTI_fixture_9",
+        issue: null,
+        field: "Horizon",
+        to: "In Progress",
+      },
+    ],
+  });
+});
+
+test("sync project field flags refuse incomplete targets, fields, and values", () => {
+  for (const [flag, value] of [
+    ["--set-field", "developing-today/code#42=Epic"],
+    ["--set-field", "developing-today/code#42==Epic"],
+    ["--set-field", "developing-today/code#42=Kind="],
+    ["--set-item-field", "PVTI_fixture_9=Kind"],
+    ["--set-item-field", "PVTI_fixture_9==Epic"],
+    ["--set-item-field", "PVTI_fixture_9=Kind="],
+  ]) {
+    assert.equal(
+      refusal(() => parseProjectSyncCliArgs(["--owner", "o", "--project", "1", flag, value])).code,
+      "invalid_sync",
+      `${flag} ${value}`,
+    );
+  }
+});
+
 test("sync project arg refusals are named 400s", () => {
   assert.equal(refusal(() => parseProjectSyncCliArgs(["--owner", "o"])).code, "invalid_sync");
   assert.equal(refusal(() => parseProjectSyncCliArgs(["--owner", "o", "--project", "1"])).code, "invalid_sync");

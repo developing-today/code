@@ -17,9 +17,9 @@
 #      curl config file (read with -K; the file is rendered by the
 #      operator and this script never prints it). Only a 2xx counts as
 #      a pass: an Access login redirect or an edge 5xx is a failure.
-#      When the curl config file is absent the end-to-end check is
-#      skipped (logged once per run) and the watchdog behaves exactly
-#      as the #6992 /ready-only version.
+#      When an edge URL is configured but the curl config file is absent,
+#      the end-to-end check fails closed and names the missing config;
+#      only an empty edge URL intentionally disables this check.
 #
 # Origin sockets (#17145). The tunnel can be fully healthy while the
 # socket unit it forwards to has entered the failed state: on
@@ -76,7 +76,8 @@ if [ -n "$edgeUrl" ]; then
     *) failed="${failed:+$failed and }end-to-end $edgeUrl (HTTP ${status:-000})" ;;
     esac
   else
-    echo "pm-tunnel-watchdog: no readable $edgeCurlConfig; end-to-end check skipped" >&2
+    failed="${failed:+$failed and }end-to-end edge probe configuration unavailable"
+    echo "pm-tunnel-watchdog: no readable edge probe config; $failed" >&2
   fi
 fi
 

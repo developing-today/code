@@ -12,6 +12,7 @@ import type { AuthDeps, CallerContext } from "../auth.ts";
 import { FailClosed } from "../errors.ts";
 import { handleKvBlobCapability, handleKvBlobPurge, handleKvBlobPut, handleKvBlobRead } from "../kv-blobs.ts";
 import { handleKvGroupPipeline, handleKvPipeline } from "../kv-door.ts";
+import { handleMembershipMutation, handleNamespaceOwnershipMutation } from "../membership-door.ts";
 import type { RouteDef } from "../router.ts";
 
 function caller(ctx: CallerContext | null): CallerContext {
@@ -30,6 +31,20 @@ function groupDatabase(req: Request): string {
 }
 
 export const routes: RouteDef[] = [
+  {
+    method: "POST",
+    path: "/v1/kv/memberships",
+    door: "kv",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      handleMembershipMutation(req, caller(ctx), deps),
+  },
+  {
+    method: "POST",
+    path: "/v1/kv/namespace-owners",
+    door: "kv",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      handleNamespaceOwnershipMutation(req, caller(ctx), deps),
+  },
   {
     method: "POST",
     path: "/v1/kv/v2/pipeline",

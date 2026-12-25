@@ -153,6 +153,7 @@ test("hrana store: the full QueueStore surface round-trips over the transport se
       claim_model: null,
       claim_variant: null,
       claim_session_id: null,
+      resume_session_id: null,
       progress: { stage: "x" },
       result: { ok: true },
       last_error: null,
@@ -169,6 +170,13 @@ test("hrana store: the full QueueStore surface round-trips over the transport se
       dep_next_recheck_at: null,
       dep_blocked_until: null,
       dep_recheck_seconds: null,
+      resolution: null,
+      resolution_category: null,
+      resolution_substatus: null,
+      resolution_reason: null,
+      resolution_ref: null,
+      resolved_by: null,
+      resolved_at: null,
     });
     assert.equal(row.id > 0, true);
     assert.deepEqual(await t.store.getTask(row.id), row);
@@ -484,4 +492,34 @@ test("wire: cross-door file interop — Hrana-written rows read identically thro
   assert.ok(back);
   assert.equal(back.status, "queued");
   assert.equal(back.dedupe_key, "repo-health:v1:fix:developing-today/code:issue:6161");
+});
+
+test("hrana: a bounded priority recheck respects the lease table and then releases", async () => {
+  const { store, db, dir } = openPeerStore();
+  try {
+    const enq = await enqueue(store, hostedEnv(), fixPacket(22556, {}, { priority: 15 }));
+    const id = (enq["row"] as JsonObject)["id"] as number;
+    await store.updateTask(id, { status: "blocked", last_error: "quarantined by claim path: stale" });
+    await store.appendEvent(null, id, "blocked", { via: "claim_payload_quarantine" }, iso(clock));
+    store.allTasks = async () => {
+      throw new Error("unexpected full scan");
+    };
+    await store.upsertLease(
+      {
+        task_id: id,
+        worker_id: "holder",
+        lease_until: iso(clock + 120),
+        heartbeat_at: iso(clock),
+      },
+      { keepWorker: false },
+    );
+    const check = async () => (await verb(store, hostedEnv(), "quarantine-recheck", { limit: 1 }))["row"] as JsonObject;
+    assert.equal((await check())["raced"], 1);
+    await store.deleteLease(id);
+    assert.equal((await check())["released"], 1);
+    assert.equal((await store.getTask(id))!.priority, 15);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

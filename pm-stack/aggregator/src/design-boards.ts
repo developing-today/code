@@ -1,5 +1,6 @@
 // #8864: read-only board-family projection over collector snapshots. No I/O.
 import { PROJECT_BOARDS } from "./board-registry.ts";
+import { esc } from "./esc.ts";
 import { isIsoDate, isRecord, isTimestampNotFuture } from "./validate.ts";
 
 export interface BoardEntry {
@@ -148,13 +149,7 @@ export function boardFamilyPanels(snapshots: BoardSnapshot[]): BoardPanel[] {
     };
   });
 }
-const esc = (v: unknown) =>
-  String(v ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+
 export function renderDesignBoards(snapshots: BoardSnapshot[]): string {
   const panels = boardFamilyPanels(snapshots.filter(isBoardSnapshot));
   const card = (i: BoardEntry) =>

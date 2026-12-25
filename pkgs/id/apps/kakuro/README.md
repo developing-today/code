@@ -1,0 +1,55 @@
+# Kakuro (kakuro)
+
+Kakuro cross-sum puzzles declaring all eight platforms in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`. Black clue cells give the sum of the white run to their right and the white run below them. Fill every white cell with a digit from 1 to 9 so that each run adds up to its clue and no digit appears twice in one run.
+
+The app is pure: it reads no clock and no random source. Each puzzle's grid and digits come from the match seed and the puzzle number, so the same commands give the same puzzles on every platform. The seed is the world seed, or the number given to `new <seed>`.
+
+## How a puzzle goes
+
+1. A puzzle is a 6 by 6 or 7 by 7 grid. Every white cell sits in one across run and one down run of two cells or more.
+2. Rows and columns count from 0 at the top-left clue corner, so white cells start at row 1 and column 1. A clue cell shows its down sum, a backslash, then its across sum.
+3. `set <row> <col> <digit>` fills a cell and `clear <row> <col>` empties it. `mark <row> <col> <digits>` toggles pencil marks on an empty cell; filling the cell clears them.
+4. `check` counts the runs that are full and right, and names each run that repeats a digit or is full with the wrong sum.
+5. `hint` fills the first empty or wrong cell and is counted in the tally.
+6. The puzzle is solved when every run is full and right. Any filling that meets every clue counts, not only the one the puzzle was dealt from.
+7. `next` deals the next puzzle once one is solved. The tally counts puzzles solved and hints taken.
+
+## Hidden information
+
+A live arcade score (100 a run full and right, 10 a filled cell, 50 off a broken run, 150 off a hint, 500 for the solve) and a button row show in the view; solving reports the score and a grade by hints taken (S/A/B/C). The puzzle's own digits are never shown. Views and records carry the shape, the clues, the entries, the pencil marks, the tally and the journal. A snapshot is the seed and the accepted moves; a restore replays them, so each puzzle is always the one the seed dealt, and a move list that does not replay is refused. The viewer may be `p1`, who solves, or `spectator`, who only watches.
+
+## Commands
+
+| Command                     | Effect                                       |
+| --------------------------- | -------------------------------------------- |
+| `as p1\|spectator`          | Choose the viewer                            |
+| `set <row> <col> <digit>`   | Fill a white cell with 1 to 9                |
+| `clear <row> <col>`         | Empty a white cell                           |
+| `mark <row> <col> <digits>` | Toggle pencil marks, such as `mark 1 2 357`  |
+| `check`                     | Count right runs and name the broken ones    |
+| `hint`                      | Fill the first empty or wrong cell           |
+| `undo`                      | Take back the last set, clear, mark or hint  |
+| `next`                      | Deal the next puzzle once this one is solved |
+| `new <seed>`                | Start a new match                            |
+| `help`, `quit`              | Show the commands, or end the session        |
+
+## Build and test
+
+From `pkgs/id`, inside `nix develop`:
+
+```sh
+roc test apps/kakuro/core/main.roc
+bash apps/kakuro/program/build.sh
+bash apps/kakuro/web/build.sh
+bash apps/kakuro/stdio/build.sh
+```
+
+The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
+
+## Manifest contract (`app.toml`)
+
+- **Identity:** `id = "kakuro"`, `name = "Kakuro"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/kakuro"`
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/kakuro-web.wasm"`
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 19 inline `expect` tests)
+- **Adapter build outputs:** `program/kakuro.wasm`, `web/kakuro-web.wasm`, and `stdio/kakuro-stdio`

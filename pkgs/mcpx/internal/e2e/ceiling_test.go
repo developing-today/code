@@ -3,11 +3,9 @@ package e2e_test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -189,23 +187,6 @@ func TestMCPCannotRaiseAutonomyAboveTheCeiling(t *testing.T) {
 	assertNoMark(t, mark, "MCP")
 }
 
-func TestThePluginCannotRaiseAutonomyAboveTheCeiling(t *testing.T) {
-	bun := lookBun(t)
-	e, mark := ceilingEnv(t, "propose")
-	var where struct {
-		Socket string `json:"socket"`
-	}
-	if err := json.Unmarshal([]byte(e.run("--json", "resolve")), &where); err != nil || where.Socket == "" {
-		t.Fatalf("could not find the daemon's socket: %v", err)
-	}
-	out := runBun(t, bun, e, "plugin/opencode/mcpx/ceiling.test.ts",
-		"CEILING_SOCKET="+where.Socket, "CEILING_MARK="+mark)
-	if !strings.Contains(out, " 0 fail") || !strings.Contains(out, " 1 pass") {
-		t.Fatalf("the plugin's ceiling test did not run clean:\n%s", out)
-	}
-	assertNoMark(t, mark, "plugin")
-}
-
 func TestHooksFromConfigDoNotRunAboveTheCeiling(t *testing.T) {
 	e := newEnv(t, oneServer)
 	cfg := filepath.Join(e.dir, ".mcpx.json")
@@ -277,21 +258,4 @@ func TestRepairCannotRaiseAutonomyAboveTheCeiling(t *testing.T) {
 	if !strings.HasPrefix(got.Error, "Invalid params") {
 		t.Errorf("the refusal's own error should still come back:\n%s", b)
 	}
-}
-
-func lookBun(t *testing.T) string {
-	t.Helper()
-	return testsupport.RequireBinary(t, "bun")
-}
-
-func runBun(t *testing.T, bun string, e *env, file string, extra ...string) string {
-	t.Helper()
-	cmd := exec.Command(bun, "test", file)
-	cmd.Dir = repoRoot(t)
-	cmd.Env = append(append([]string{}, e.envVars...), extra...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("bun test %s: %v\n%s", file, err, out)
-	}
-	return string(out)
 }

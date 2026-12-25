@@ -241,7 +241,7 @@ func Ops() []Op {
 				"holders, key, calls, uptime and idle seconds. An empty inventory " +
 				"is an empty list. Reading only -- ending one is POST " +
 				"/v1/session/kill, detaching one is POST /v1/session/release, " +
-				"resuming one is a later operation (#1931).",
+				"rejoining still-warm session-scoped instances is session_resume.",
 		},
 		{
 			// The plugin-session operations carry a CLI name because
@@ -638,7 +638,7 @@ func Ops() []Op {
 			Name: "generate", Method: "POST", Path: "/v1/generate",
 			Permission:  PermissionRun,
 			Summary:     "Ask the configured model for text from a script",
-			Description: "The script-side generate surface (#1925, docs/script-generate.md): one one-shot generation through the daemon's model layer, resolved without the sampling or plugin answerers. A model-side outcome is a result value, never an error: ok:false carries errorKind unavailable|timeout|rejected|provider.",
+			Description: "The script-side generate surface (#1925, docs/script-generate.md): one one-shot generation through the daemon's model layer. Sampling and plugin broker answerers are installed only for explicit model.provider=sampling or plugin selections, never as fallbacks for none, auto, or direct providers. A model-side outcome is a result value, never an error: ok:false carries errorKind unavailable|timeout|rejected|provider.",
 			Mutating:    true,
 			Params: append([]Param{
 				{Name: "prompt", In: InBody, Type: "string", Required: true, Desc: "the user prompt; non-empty"},
@@ -708,6 +708,21 @@ func Ops() []Op {
 			Admin: true, Mutating: true,
 			Params: []Param{
 				{Name: "session", In: InBody, Type: "string", Required: true, Desc: "the session whose instances should be released"},
+			},
+		},
+		{
+			Name: "session_resume", Method: "POST", Path: "/v1/session/resume",
+			Permission: PermissionAdmin,
+			Summary:    "Rejoin a session's still-warm instances",
+			Description: "Refresh the idle lifetime of live session:<session> instances " +
+				"without changing caller leases, starting a process or taking a busy " +
+				"holder's place. Continue subsequent calls with the same session identity " +
+				"(MCPX_SESSION_ID, --session or X-Mcpx-Session). Returns the key and resumed " +
+				"instance count; 404 if no live instance serves that key. Does not restore " +
+				"stopped or killed processes, per-call/PID keys, plugin sessions, or upstream state.",
+			Admin: true, Mutating: true, Idempotent: true,
+			Params: []Param{
+				{Name: "session", In: InBody, Type: "string", Required: true, Desc: "the host session identity whose warm scope key should be rejoined; HTTP also accepts X-Mcpx-Session when omitted"},
 			},
 		},
 		{

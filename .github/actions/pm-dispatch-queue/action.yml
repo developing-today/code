@@ -29,7 +29,7 @@ inputs:
     required: false
     default: ""
   priority:
-    description: "Optional priority: 10-90 or critical|high|normal|low."
+    description: "Optional priority: integer 1..=999 or critical|high|normal|low (customary anchors 10/20/40/70)."
     required: false
     default: ""
   kind:

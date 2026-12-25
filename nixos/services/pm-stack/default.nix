@@ -215,6 +215,12 @@ in
       description = "Port the pm-projector listens on (loopback only).";
     };
 
+    coreProjectorPort = lib.mkOption {
+      type = lib.types.port;
+      default = 7802;
+      description = "Private loopback port for the embedded pm-aggregator projector listener.";
+    };
+
     projectorBackendPort = lib.mkOption {
       type = lib.types.port;
       default = 17801;
@@ -242,6 +248,11 @@ in
     };
 
     aggregatorSocketActivation = lib.mkEnableOption "the pm-aggregator socket-proxy listeners";
+
+    # M4 (#15827): leave only the aggregator service unit out of Home
+    # Manager after the deploy generation takes ownership; its sockets
+    # and proxies remain managed here.
+    aggregatorDeployManaged = lib.mkEnableOption "pm-aggregator user service managed by the deploy target";
 
     dispatchPort = lib.mkOption {
       type = lib.types.port;
@@ -274,8 +285,9 @@ in
       description = ''
         curl config file (read with -K) carrying the Cloudflare Access
         service-token headers for the end-to-end check. Rendered by the
-        operator outside the Nix store; when it is absent the end-to-end
-        check is skipped and the watchdog uses /ready alone.
+        operator outside the Nix store. If an edge URL is configured but
+        this file is absent or unreadable, the watchdog treats the probe
+        as failed rather than trusting /ready alone.
       '';
     };
 
@@ -333,7 +345,7 @@ in
           Install.WantedBy = [ "default.target" ];
         };
 
-        pm-aggregator = {
+        pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged) {
           Unit = {
             Description = "PM aggregator — board / roadmap / quota / needs-you (NixOS; packaged, pkgs/pm-aggregator)";
             After = [ "pm-projector.service" ];
@@ -366,9 +378,14 @@ in
             # wrapper is needed because PM_AGG_HOSTS/PM_AGG_PORT also
             # live in the state .env (EnvironmentFile), which must not
             # win over the backend pin.
+            # EnvironmentFile takes precedence over Environment in the unit,
+            # so pin the managed projector URL again in the launched process.
+            # This is the managed service's source of truth; standalone runs
+            # still use PM_PROJECTOR_URL as their config fallback.
             ExecStart =
               "${sigtermWitness}/bin/sigterm-witness --log ${aggState}/sigterm-witness.log "
-              + (lib.optionalString cfg.aggregatorSocketActivation "${pkgs.coreutils}/bin/env PM_AGG_HOSTS=127.0.0.1 PM_AGG_PORT=${toString cfg.aggregatorBackendPort} PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} ")
+              + "${pkgs.coreutils}/bin/env PM_PROJECTOR_URL=http://127.0.0.1:${toString cfg.projectorPort} "
+              + (lib.optionalString cfg.aggregatorSocketActivation "PM_AGG_HOSTS=127.0.0.1 PM_AGG_PORT=${toString cfg.aggregatorBackendPort} PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} ")
               + "${pmAggregator}/bin/pm-aggregator";
             # Type=simple becomes active before pm-aggregator binds its
             # private listener. The public socket stays open across a
@@ -393,6 +410,7 @@ in
               "PM_PROJECTOR_URL=http://127.0.0.1:${toString cfg.projectorPort}"
               # #8570: read the same local projection database in-process;
               # leave PM_PROJECTOR_URL as the fallback for standalone runs.
+              "PM_CORE_PROJECTOR_PORT=${toString cfg.coreProjectorPort}"
               "PM_CORE_PROJECTOR_DATABASE_URL=file:${projState}/projector.db"
               # The Kaneo projects registry used to be reached through
               # the checkout working directory (../kaneo-projects.json
@@ -469,6 +487,28 @@ in
             RestartSec = 5;
           };
           Install.WantedBy = [ "default.target" ];
+        };
+
+        design-register-audit = {
+          Unit = {
+            Description = "Read-only design-register audit (#8986, slice 5)";
+            After = [
+              "network-online.target"
+              "pm-aggregator.service"
+            ];
+          };
+          Service = {
+            Type = "oneshot";
+            TimeoutStartSec = 20 * 60;
+            WorkingDirectory = aggState;
+            # The projector App is read-only for repository issues; the
+            # CLI only uses its installation token for GET requests. If
+            # credentials are unavailable, the audit writes an incomplete
+            # report and exits nonzero rather than claiming a clean run.
+            EnvironmentFile = "-${projState}/.env";
+            UMask = "0077";
+            ExecStart = "${pkgs.bun}/bin/bun run ${pmAggregator}/libexec/pm-aggregator/scripts/design-register-audit.ts --feed ${aggState}/fleet-feed.json --repo-root ${home}/git/code --out-dir ${aggState}/design-register-audits";
+          };
         };
 
         pm-dispatch = {
@@ -682,6 +722,15 @@ in
             # collector — the route config and git operations from
             # the checkout: S6 proposal PRs are opened from the
             # checkout and NEAR_PCT is read from its derive.ts.
+            # Snapshots follow the aggregator's store backend (#6815):
+            # under turso the aggregator writes them to Turso and the
+            # snapshots dir stops growing, so the review reads Turso
+            # through the same bws-held token (#12694, #13591).
+            Environment = [
+              "PM_AGG_STORE_BACKEND=turso"
+              "BWS_BIN=/run/current-system/sw/bin/bws"
+              "BWS_ACCESS_TOKEN_FILE=${home}/.config/bws/access-token"
+            ];
             ExecStart = builtins.concatStringsSep " " [
               "${pmAggregator}/bin/pm-aggregator-quota-weekly-review"
               "--store-dir ${aggState}/snapshots"
@@ -897,6 +946,17 @@ in
             RandomizedDelaySec = 60;
             Persistent = true;
             Unit = "pm-digest-weekly.service";
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+
+        design-register-audit = {
+          Unit.Description = "Run the read-only design-register audit every Sunday at 03:45 local (#8986)";
+          Timer = {
+            OnCalendar = "Sun *-*-* 03:45:00";
+            RandomizedDelaySec = 600;
+            Persistent = true;
+            Unit = "design-register-audit.service";
           };
           Install.WantedBy = [ "timers.target" ];
         };

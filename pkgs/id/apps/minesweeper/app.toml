@@ -1,0 +1,23 @@
+[app]
+id = "minesweeper"
+name = "Mine Sweep"
+version = "0.1.0"
+description = "Open every safe square of a seeded minefield. The first opening is always clear, empty regions flood open, flags and question marks mark suspects, and chording opens around a satisfied number."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/minesweeper"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/minesweeper-web.wasm"
+purity = "pure"
+permissions = []

@@ -11,8 +11,8 @@ name: lab-ops-hub
 # only. The validators are the SSRF guard for a publicly reachable
 # crawler, implemented twice with a documented "same policy" contract;
 # this workflow runs the single documented command (`npm test`, which
-# runs both suites and fails if either fails) on every change to the
-# package so a divergence is caught before merge.
+# runs both suites and fails if either fails) on the nightly schedule
+# (`17 7 * * *` UTC) and on `workflow_dispatch` so a divergence is caught.
 #
 # The TypeScript tests import only src/lib.ts (pure helpers, no Worker
 # bindings). The Python container validator shares its pinned runtime
@@ -21,10 +21,10 @@ name: lab-ops-hub
 
 on:
   workflow_dispatch:
-  # Push-to-main only, per the 2026-11-13 main-only CI policy
-  # (.github/ci-policy.md): no pull_request triggers anywhere in
-  # this repo. The suites verify main on every package-touching
-  # merge; workflow_dispatch covers manual runs.
+  # Nightly schedule + manual dispatch only, per the 2026-11-16
+  # nightly main CI policy (.github/ci-policy.md): no push or
+  # pull_request triggers. The suites verify main nightly at 07:17 UTC;
+  # workflow_dispatch covers manual runs.
   schedule:
     # Nightly instead of on every push to main (Drew, 2026-11-16; see
     # .github/ci-policy.md "Nightly main CI").
@@ -49,15 +49,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 

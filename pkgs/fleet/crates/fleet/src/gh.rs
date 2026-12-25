@@ -416,13 +416,56 @@ enum FailureClass {
     Other,
 }
 
+/// Drop `gh api --verbose` request echoes from classification input.
+/// Verbose stderr prints the request line, headers and body before the
+/// response; a write payload containing e.g. "rate limit" must not fake
+/// a pre-execution refusal and get a possibly-executed mutation replayed
+/// under another token (#21333). Response lines (`< ...`), the
+/// `* Request took` trailer and anything after them are kept, so genuine
+/// refusal text still classifies. A request echo with no response marker
+/// is dropped to end of input: that classifies Other, which never retries
+/// a write and still retries reads.
+fn strip_verbose_request_echo(output: &str) -> String {
+    fn is_request_line(line: &str) -> bool {
+        let Some(rest) = line.strip_prefix("> ") else {
+            return false;
+        };
+        let method = rest.split_whitespace().next().unwrap_or("");
+        matches!(
+            method,
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+        ) && rest.contains(" HTTP/")
+    }
+    let mut kept = Vec::new();
+    let mut in_request = false;
+    for line in output.lines() {
+        if !in_request
+            && (line.starts_with("* Request at ")
+                || line.starts_with("* Request to ")
+                || is_request_line(line))
+        {
+            in_request = true;
+            continue;
+        }
+        if in_request {
+            if line.starts_with("< ") || line.starts_with("* Request took") {
+                in_request = false;
+            } else {
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    kept.join("\n")
+}
+
 /// Classify a failed attempt from its captured output.
 /// Oracle: the real gh CLI's and GitHub API's refusal strings, as
 /// observed fleet-side (code#8887, code#1408, code#6129) — the same
 /// strings project-reconcile.sh's `is_limit` ladder keys on, widened
 /// with the permission shapes.
 fn classify_failure(output: &str) -> FailureClass {
-    let lower = output.to_lowercase();
+    let lower = strip_verbose_request_echo(output).to_lowercase();
     if lower.contains("rate limit")
         || lower.contains("rate_limit")
         || lower.contains("too many requests")
@@ -601,6 +644,23 @@ fn owner_hint(args: &[String]) -> Option<String> {
             None
         };
         if let Some(v) = value {
+            // `gh -R [HOST/]OWNER/REPO`: strip an optional scheme/host
+            // prefix so `github.com/dezren39/r` yields `dezren39`, not
+            // `github.com` (#21333). GitHub owners contain no dot; hosts do
+            // (or are localhost).
+            let v = match v.split_once("://") {
+                Some((_, rest)) => rest.split_once('/').map(|(_, r)| r).unwrap_or(""),
+                None => {
+                    let first = v.split('/').next().unwrap_or("");
+                    if (first.contains('.') && first != "." && first != "..")
+                        || first == "localhost"
+                    {
+                        v.split_once('/').map(|(_, r)| r).unwrap_or(v)
+                    } else {
+                        v
+                    }
+                }
+            };
             let owner = v.split('/').next().unwrap_or("");
             if !owner.is_empty() && owner != "." && owner != ".." {
                 return Some(owner.to_string());
@@ -909,10 +969,16 @@ impl RawMinter {
     }
 
     fn resolve_named(&self, name: &str) -> Result<String, String> {
-        Resolver::default_chain(&self.config)
-            .resolve(name)
-            .map(|v| v.expose().to_string())
-            .map_err(|e| format!("secret '{name}' unresolved: {e}"))
+        // The mint runs behind a client's deadline, so the broker
+        // leg gets the short cache budget, not the interactive
+        // 120s one (#20484).
+        Resolver::default_chain_with_broker_budget(
+            &self.config,
+            fleet_secrets::CACHE_BROKER_RETRY_BUDGET,
+        )
+        .resolve(name)
+        .map(|v| v.expose().to_string())
+        .map_err(|e| format!("secret '{name}' unresolved: {e}"))
     }
 
     /// Resolve and memoize an App ID. Configured Apps may use a public
@@ -1003,39 +1069,11 @@ impl gh_cache::Backend for RawMinter {
     /// fleet-paperwork #7930 break).
     fn list_installations(&self, app: &str) -> Result<Vec<(String, i64)>, String> {
         let (jwt, _) = self.sign_jwt(app)?;
-        let mut pairs: Vec<(String, i64)> = Vec::new();
-        let mut page = 1;
-        loop {
+        let deadline = std::time::Instant::now() + INSTALLATIONS_LIST_BUDGET;
+        collect_installation_pages(INSTALLATIONS_PAGE_CAP, deadline, |page| {
             let url = format!("{GITHUB_API}/app/installations?per_page=100&page={page}");
-            let (status, body) = api_call(&self.agent, "GET", &url, &jwt, None)?;
-            if status != 200 {
-                return Err(format!(
-                    "app installations list failed: HTTP {status} (page {page})"
-                ));
-            }
-            let entries: serde_json::Value =
-                serde_json::from_str(&body).map_err(|_| "installations: unparseable body")?;
-            let Some(list) = entries.as_array() else {
-                return Err("installations: body is not an array".to_string());
-            };
-            let count = list.len();
-            for entry in list {
-                let login = entry
-                    .pointer("/account/login")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if !login.is_empty()
-                    && let Some(id) = entry.get("id").and_then(|v| v.as_i64())
-                {
-                    pairs.push((login.to_string(), id));
-                }
-            }
-            if count < 100 {
-                break;
-            }
-            page += 1;
-        }
-        Ok(pairs)
+            api_call(&self.agent, "GET", &url, &jwt, None)
+        })
     }
 
     /// Mint an installation token for one installation id. The TTL
@@ -1381,6 +1419,128 @@ fn parse_hosts_yml_token(hosts_yml: &str) -> Option<String> {
     None
 }
 
+/// Hard cap on installation pages read for one listing (#20484).
+/// At 100 per page this is 2000 installations, far past the App's
+/// real count; a listing that still wants more is broken, not big,
+/// and fails naming the cap rather than paging forever.
+const INSTALLATIONS_PAGE_CAP: u32 = 20;
+
+/// Wall-clock budget for one paginated installations listing
+/// (#20484). Each page is already bounded by the upstream timeout;
+/// this bounds the sum, so a slow API cannot stretch a listing
+/// past every caller's budget one page at a time.
+const INSTALLATIONS_LIST_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Ceiling on one `openssl dgst` signing child (#20484). Signing a
+/// JWT takes milliseconds; a child still running after this is
+/// wedged and is killed, so a stuck openssl can no longer hang
+/// every token mint behind it.
+const OPENSSL_SIGN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Page through `/app/installations` with `fetch(page)` returning
+/// `(status, body)`, collecting `(owner_login, id)` pairs. Stops at
+/// the first short page; fails, naming the bound, once `page_cap`
+/// pages were read without a short one or `deadline` passes before
+/// the next page is asked for.
+fn collect_installation_pages(
+    page_cap: u32,
+    deadline: std::time::Instant,
+    mut fetch: impl FnMut(u32) -> Result<(u16, String), String>,
+) -> Result<Vec<(String, i64)>, String> {
+    let mut pairs: Vec<(String, i64)> = Vec::new();
+    for page in 1..=page_cap {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!(
+                "app installations list ran past its {}s budget before page {page}",
+                INSTALLATIONS_LIST_BUDGET.as_secs()
+            ));
+        }
+        let (status, body) = fetch(page)?;
+        if status != 200 {
+            return Err(format!(
+                "app installations list failed: HTTP {status} (page {page})"
+            ));
+        }
+        let entries: serde_json::Value =
+            serde_json::from_str(&body).map_err(|_| "installations: unparseable body")?;
+        let Some(list) = entries.as_array() else {
+            return Err("installations: body is not an array".to_string());
+        };
+        let count = list.len();
+        for entry in list {
+            let login = entry
+                .pointer("/account/login")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if !login.is_empty()
+                && let Some(id) = entry.get("id").and_then(|v| v.as_i64())
+            {
+                pairs.push((login.to_string(), id));
+            }
+        }
+        if count < 100 {
+            return Ok(pairs);
+        }
+    }
+    Err(format!(
+        "app installations list still full after the {page_cap}-page cap"
+    ))
+}
+
+/// Wait for `child` at most `timeout`, draining stdout and stderr
+/// on threads so a chatty child cannot fill a pipe and deadlock the
+/// wait; a child still running at the bound is killed and reaped.
+/// The same spawn/poll/kill shape as fleet-secrets'
+/// `run_command_bounded`, for a child whose stdin the caller has
+/// already fed and closed.
+fn wait_child_bounded(
+    mut child: std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    let mut stdout_pipe = child.stdout.take();
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stdout_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let mut stderr_pipe = child.stderr.take();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("timed out after {}s", timeout.as_secs()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("wait failed: {}", e.kind()));
+            }
+        }
+    };
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 /// One GitHub API call with a bearer token. Returns (status, body);
 /// transport failures are value-free errors.
 fn api_call(
@@ -1466,9 +1626,8 @@ fn openssl_rs256_sign(key_pem: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(data);
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("openssl sign: wait failed: {e}"))?;
+    let out = wait_child_bounded(child, OPENSSL_SIGN_TIMEOUT)
+        .map_err(|e| format!("openssl sign: {e}"))?;
     if !out.status.success() {
         return Err("openssl sign: signing failed (key shape?)".to_string());
     }
@@ -1726,9 +1885,11 @@ fn run_with_provider<P: TokenProvider>(
 
 /// run_with_provider, additionally handing back the final attempt's
 /// stdout when `capture_stdout` is set (the Metadata create path
-/// reads the created item's URL from it, #9073). The capture is a
-/// clone taken only on the path that asked for it, so the hot
-/// passthrough pays nothing.
+/// reads the created item's URL from it, #9073) and whether the
+/// final failure was rate-limit class (the content throttle's
+/// breaker recording keys on it, #2227). The capture is a clone
+/// taken only on the path that asked for it, so the hot passthrough
+/// pays nothing.
 fn run_with_provider_capturing<P: TokenProvider>(
     provider: &mut P,
     gh_bin: &str,
@@ -1737,9 +1898,10 @@ fn run_with_provider_capturing<P: TokenProvider>(
     trace: bool,
     capture_stdout: bool,
     stdin_bytes: Option<&[u8]>,
-) -> (i32, Option<Vec<u8>>) {
+) -> (i32, Option<Vec<u8>>, bool) {
     let read_only = is_read_call(args);
     let mut last: Option<Attempt> = None;
+    let mut last_rate_limited = false;
     let mut provider_errors: Vec<String> = Vec::new();
     for (idx, source) in sources.iter().enumerate() {
         let token = match provider.token_for(source) {
@@ -1759,13 +1921,13 @@ fn run_with_provider_capturing<P: TokenProvider>(
             Ok(a) => a,
             Err(e) => {
                 eprintln!("fleet gh: {}", spawn_failure_message(gh_bin, &e));
-                return (EXIT_UNRESOLVED, None);
+                return (EXIT_UNRESOLVED, None, false);
             }
         };
         if attempt.code == 0 {
             let captured = capture_stdout.then(|| attempt.stdout.clone());
             emit(&attempt);
-            return (EXIT_OK, captured);
+            return (EXIT_OK, captured, false);
         }
         let combined = format!(
             "{}{}",
@@ -1787,12 +1949,13 @@ fn run_with_provider_capturing<P: TokenProvider>(
                     }
                 );
             }
+            last_rate_limited = class == FailureClass::RateLimit;
             last = Some(attempt);
             continue;
         }
         let captured = capture_stdout.then(|| attempt.stdout.clone());
         emit(&attempt);
-        return (attempt.code, captured);
+        return (attempt.code, captured, class == FailureClass::RateLimit);
     }
     // No attempt produced output: either every source failed to
     // resolve, or the last failover had no successor. Prefer showing
@@ -1801,13 +1964,13 @@ fn run_with_provider_capturing<P: TokenProvider>(
         let code = attempt.code;
         let captured = capture_stdout.then(|| attempt.stdout.clone());
         emit(&attempt);
-        return (code, captured);
+        return (code, captured, last_rate_limited);
     }
     for e in distinct_errors(&provider_errors) {
         eprintln!("fleet gh: {e}");
     }
     eprintln!("fleet gh: no token source could be resolved");
-    (EXIT_UNRESOLVED, None)
+    (EXIT_UNRESOLVED, None, false)
 }
 
 /// Write an attempt's captured bytes to the real stdout/stderr,
@@ -1968,59 +2131,15 @@ fn tiers_all_from_lists(entries: &[(GhApp, Vec<String>)]) -> Vec<TokenSource> {
 /// through the rotation. Only a LEADING `--raw` is ours: later
 /// positions belong to `gh` (its own `--raw-field` family lives
 /// further along the command line, never first).
-fn raw_args(args: &[String], raw_env: bool) -> Option<Vec<String>> {
-    if args.first().is_some_and(|a| a == "--raw") {
-        return Some(args[1..].to_vec());
-    }
-    if raw_env {
-        return Some(args.to_vec());
-    }
-    None
-}
-
-/// Raw mode: exec the real `gh` with the caller's ambient
-/// environment untouched — no token resolved, none injected, no
-/// failover. Stdio is inherited (not captured) so interactive
-/// `gh` behaves exactly as it does unwrapped; the exit code is
-/// the child's own. The one deliberate exception to "untouched"
-/// is the shim recursion guard (SHIM_GUARD_ENV): without it a
-/// PATH `gh` that is the gh-fleet shim re-enters fleet instead
-/// of reaching the pristine gh raw mode promises (#14650).
-fn run_raw(gh_bin: &str, args: &[String]) -> i32 {
-    match Command::new(gh_bin)
-        .args(args)
-        .env(SHIM_GUARD_ENV, "1")
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-    {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("fleet gh --raw: {}", spawn_failure_message(gh_bin, &e));
-            EXIT_UNRESOLVED
-        }
-    }
-}
-
-fn closure_binding(
-    initialize: impl FnOnce() -> Result<Option<String>, String>,
-) -> gh_closure::Binding {
-    let resolved_session_id = match initialize() {
-        Ok(id) => id,
-        Err(error) => {
-            eprintln!("fleet gh: {error}; closure record will omit the session id");
-            return gh_closure::Binding::from_failed_session_resolution();
-        }
-    };
-    gh_closure::Binding::from_resolved_session_id(resolved_session_id)
-}
-
 // ---------------------------------------------------------------------------
 // `fleet git-credential` — the git credential helper (code#16577), in
 // the `git_credential` submodule (split for the production-line guard,
 // #16255 slice 14). Re-exported so existing paths are unchanged.
 // ---------------------------------------------------------------------------
+mod closures;
+use closures::closure_binding;
+mod raw;
+use raw::{raw_args, run_raw};
 
 mod git_credential;
 
@@ -2092,7 +2211,7 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
         };
     }
     if args.first().is_some_and(|a| a == "closures") {
-        return run_closures(&args[1..]);
+        return closures::run_closures(&args[1..]);
     }
     // Sync verbs (#10973, step 2.2 of #9016): strictly-parsed typed
     // verbs that rewrite to the canonical gh call. The rewrite is
@@ -2161,16 +2280,19 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     // reserves its shared-ledger row BEFORE any GitHub write. The
     // ledger owns the failure mode — a reservation failure refuses
     // the create (exit 5), never an unledgered filing.
-    // Content throttle (code#18375): an issue comment takes its
-    // shared-throttle slot first, before the ledger row and before
-    // any GitHub request; a refusal files nothing.
-    let throttle_slot = match gh_content_throttle::gate(&call_args) {
-        Ok(slot) => slot,
-        Err(r) => {
-            eprintln!("fleet gh: {r}");
-            return r.exit_code();
-        }
-    };
+    // Content throttle (code#18375, #2227): a content creation
+    // takes its shared-throttle slot first, before the ledger row
+    // and before any GitHub request; a refusal files nothing.
+    let throttle_settings = gh_content_throttle::Settings::from_env();
+    let mut throttle_clock = gh_content_throttle::SystemClock;
+    let throttle_slot =
+        match gh_content_throttle::gate_with(&throttle_settings, &mut throttle_clock, &call_args) {
+            Ok(slot) => slot,
+            Err(r) => {
+                eprintln!("fleet gh: {r}");
+                return r.exit_code();
+            }
+        };
     let ledger_pending = match gh_content_ledger::start(&call_args) {
         Ok(pending) => pending,
         Err(e) => {
@@ -2212,7 +2334,7 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     let mut provider = FleetTokenProvider::new(config, tiers);
     let sources = rotation_sources(config, &mut provider, &call_args);
     let trace = std::env::var("FLEET_GH_TRACE").is_ok_and(|v| v == "1");
-    let (code, final_stdout) = run_with_provider_capturing(
+    let (code, final_stdout, rate_limited) = run_with_provider_capturing(
         &mut provider,
         &gh_bin,
         &call_args,
@@ -2241,9 +2363,14 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     if let Some(slot) = throttle_slot {
         let id = slot.id();
         let now = gh_content_throttle::Clock::now(&gh_content_throttle::SystemClock);
-        if let Err(e) = slot.release(gh_content_throttle::outcome_of(code), now) {
+        // Breaker recording (#2227): a rate-limited failure releases
+        // as `rate_limited` and counts toward the circuit; a created
+        // call resets the count.
+        let outcome = gh_content_throttle::outcome_of_failure(code, rate_limited);
+        if let Err(e) = slot.release(outcome, now) {
             eprintln!("fleet gh: throttle slot {id} release failed ({e}); it expires on its own");
         }
+        gh_content_throttle::note_outcome(&throttle_settings, outcome, now);
     }
     // Durable audit trail for App-token writes (#9177 control 3):
     // record the caller/session identity, the call, and its outcome
@@ -2323,34 +2450,6 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     code
 }
 
-/// `fleet gh closures [<item>]`: print closure records, one JSON
-/// object per line, optionally only those for one item number.
-fn run_closures(tail: &[String]) -> i32 {
-    if tail.len() == 1 && matches!(tail[0].as_str(), "--help" | "-h") {
-        println!("{CLOSURES_USAGE}");
-        return EXIT_OK;
-    }
-    if tail.len() > 1 {
-        return usage_error(&format!(
-            "unexpected argument '{}' for 'fleet gh closures'",
-            tail[1]
-        ));
-    }
-    let log = match std::fs::read_to_string(gh_closure::log_path()) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            eprintln!("fleet gh closures: cannot read the closure log: {e}");
-            return EXIT_UNRESOLVED;
-        }
-    };
-    let item = tail.first().map(|s| s.trim_start_matches('#'));
-    for r in gh_closure::query(&log, item) {
-        println!("{r}");
-    }
-    EXIT_OK
-}
-
 // ---------------------------------------------------------------------------
 // Cache flags + `cache-serve` / `cache-status` (code#10742), in the
 // `cache_serve` submodule (split for the production-line guard,
@@ -2416,6 +2515,32 @@ mod tests {
 
     use super::*;
 
+    /// Run one ignored test in a fresh process with an explicit
+    /// environment. Tests must not mutate this parallel test process:
+    /// other threads may read the environment while the harness runs.
+    fn run_isolated_test(test_name: &str, env: &[(&str, Option<&str>)]) {
+        let executable = std::env::current_exe().expect("resolve current test executable");
+        let mut command = Command::new(executable);
+        command.args(["--exact", test_name, "--ignored"]);
+        for (key, value) in env {
+            match value {
+                Some(value) => {
+                    command.env(key, value);
+                }
+                None => {
+                    command.env_remove(key);
+                }
+            }
+        }
+        let output = command.output().expect("run isolated test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains(&format!("test {test_name} ... ok")),
+            "isolated test {test_name} did not run successfully; stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+    }
+
     // oracle: GitHub's refusal strings as observed in fleet logs
     // (code#1408's "Resource not accessible by personal access
     // token", code#6129's rate-limit ladder, gh's INSUFFICIENT_SCOPES
@@ -2456,6 +2581,15 @@ mod tests {
             classify_failure("error connecting to api.github.com"),
             FailureClass::Other
         );
+        // #21333: a --verbose write whose echoed payload contains a
+        // trigger phrase is not a pre-execution refusal, and must not
+        // be retried as if unexecuted.
+        let verbose_write = "* Request at 2026-12-10T00:00:00Z\n* Request to https://api.github.com/repos/o/r/issues/1/comments\n> POST /repos/o/r/issues/1/comments HTTP/1.1\n> Host: api.github.com\n\n{\"body\":\"rate limit bad credentials http 429\"}\n< HTTP/2.0 422 Unprocessable Entity\n* Request took 10ms\ngh: Validation Failed (HTTP 422)";
+        assert_eq!(classify_failure(verbose_write), FailureClass::Other);
+        assert!(!may_retry(classify_failure(verbose_write), false, true));
+        // Genuine response-side refusal after the echo still classifies.
+        let verbose_refused = "* Request at 2026-12-10T00:00:00Z\n> POST /repos/o/r/issues HTTP/1.1\n{\"body\":\"hello\"}\n< HTTP/2.0 429 Too Many Requests\n* Request took 10ms\ngh: API rate limit exceeded (HTTP 429)";
+        assert_eq!(classify_failure(verbose_refused), FailureClass::RateLimit);
     }
 
     // oracle: the #8887 retry-safety rule — writes repeat only on
@@ -2749,6 +2883,21 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert_eq!(owner_hint(&args).as_deref(), Some("developing-today"));
+        // #21333: host-qualified -R/--repo/--owner values.
+        for a in [
+            vec!["issue", "list", "-R", "github.com/dezren39/private-repo"],
+            vec!["issue", "list", "--repo=github.com/dezren39/private-repo"],
+            vec![
+                "issue",
+                "list",
+                "-R",
+                "https://github.com/dezren39/private-repo",
+            ],
+            vec!["repo", "list", "--owner", "github.com/dezren39"],
+        ] {
+            let a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+            assert_eq!(owner_hint(&a).as_deref(), Some("dezren39"), "{a:?}");
+        }
         let order = rotation_with(&args, None, &Owners::default());
         assert_eq!(
             order,
@@ -2830,27 +2979,44 @@ mod tests {
 
     // oracle: code#10311 ask (a) — the persistent `[gh] order` /
     // `[gh.owners]` settings drive the rotation, and the
-    // `FLEET_GH_*` env variables stay per-process overrides.
-    // This is the only gh test that touches those env variables;
-    // no other test in this binary reads them, so the
-    // set/restore here cannot race a concurrent reader.
+    // `FLEET_GH_*` env variables stay per-process overrides. Each
+    // environment case runs in a child configured before startup, so
+    // the parallel test process never mutates its shared environment.
     #[test]
     fn rotation_reads_persistent_config_with_env_override() {
-        // SAFETY: this is the only test in the binary that reads
-        // these variables (all other rotation tests drive
-        // `rotation_with` with explicit inputs), so no concurrent
-        // reader can observe the transient values.
-        unsafe fn scrub(k: &str) {
-            unsafe { std::env::remove_var(k) };
-        }
-        for k in [
-            "FLEET_GH_ORDER",
-            "FLEET_GH_APP_OWNERS",
-            "FLEET_GH_DEVTODAY_OWNERS",
-            "FLEET_GH_BACKUP_OWNERS",
-        ] {
-            unsafe { scrub(k) };
-        }
+        const ENV_KEYS: [(&str, Option<&str>); 4] = [
+            ("FLEET_GH_ORDER", None),
+            ("FLEET_GH_APP_OWNERS", None),
+            ("FLEET_GH_DEVTODAY_OWNERS", None),
+            ("FLEET_GH_BACKUP_OWNERS", None),
+        ];
+        run_isolated_test(
+            "gh::tests::rotation_uses_persistent_config_without_env_overrides",
+            &ENV_KEYS,
+        );
+        run_isolated_test(
+            "gh::tests::rotation_honors_order_env_override",
+            &[
+                ENV_KEYS[1],
+                ENV_KEYS[2],
+                ENV_KEYS[3],
+                ("FLEET_GH_ORDER", Some("personal")),
+            ],
+        );
+        run_isolated_test(
+            "gh::tests::rotation_honors_backup_owner_env_override",
+            &[
+                ENV_KEYS[0],
+                ENV_KEYS[1],
+                ENV_KEYS[2],
+                ("FLEET_GH_BACKUP_OWNERS", Some("dezren39")),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "invoked in a process with environment configured before startup"]
+    fn rotation_uses_persistent_config_without_env_overrides() {
         let mut config = Config::default();
         config.gh.order = Some(vec!["app:dezren39".to_string(), "personal".to_string()]);
         config
@@ -2865,23 +3031,25 @@ mod tests {
                 TokenSource::Personal,
             ]
         );
-        unsafe { std::env::set_var("FLEET_GH_ORDER", "personal") };
-        assert_eq!(rotation(&[], &config), vec![TokenSource::Personal]);
-        unsafe { std::env::remove_var("FLEET_GH_ORDER") };
         let owners = Owners::from_config(&config);
         assert_eq!(owners.backup, Some(vec!["layercloud".to_string()]));
         assert_eq!(owners.fleet, None);
-        unsafe { std::env::set_var("FLEET_GH_BACKUP_OWNERS", "dezren39") };
+    }
+
+    #[test]
+    #[ignore = "invoked in a process with environment configured before startup"]
+    fn rotation_honors_order_env_override() {
+        let mut config = Config::default();
+        config.gh.order = Some(vec!["app:dezren39".to_string(), "personal".to_string()]);
+        assert_eq!(rotation(&[], &config), vec![TokenSource::Personal]);
+    }
+
+    #[test]
+    #[ignore = "invoked in a process with environment configured before startup"]
+    fn rotation_honors_backup_owner_env_override() {
+        let config = Config::default();
         let owners = Owners::from_config(&config);
         assert_eq!(owners.backup, Some(vec!["dezren39".to_string()]));
-        for k in [
-            "FLEET_GH_ORDER",
-            "FLEET_GH_APP_OWNERS",
-            "FLEET_GH_DEVTODAY_OWNERS",
-            "FLEET_GH_BACKUP_OWNERS",
-        ] {
-            unsafe { scrub(k) };
-        }
     }
 
     #[test]
@@ -3563,11 +3731,15 @@ mod tests {
     // (or a second line at all) means the guard was not set.
     #[test]
     fn run_gh_once_does_not_reenter_fleet_through_the_shim() {
-        // The guard must start absent from the ambient environment,
-        // or the child would inherit it and the test could not tell
-        // whether run_gh_once set it. Nothing else in this crate
-        // reads the variable, so clearing it cannot race a reader.
-        unsafe { std::env::remove_var(SHIM_GUARD_ENV) };
+        run_isolated_test(
+            "gh::tests::run_gh_once_does_not_reenter_fleet_through_the_shim_isolated",
+            &[(SHIM_GUARD_ENV, None)],
+        );
+    }
+
+    #[test]
+    #[ignore = "invoked with the shim guard removed before process startup"]
+    fn run_gh_once_does_not_reenter_fleet_through_the_shim_isolated() {
         let (dir, shim) = shim_world("once");
         let log = format!("{dir}/calls.log");
         let args: Vec<String> = ["issue", "list"].iter().map(|s| s.to_string()).collect();
@@ -3595,7 +3767,15 @@ mod tests {
     // captured output) is the evidence.
     #[test]
     fn run_raw_does_not_reenter_fleet_through_the_shim() {
-        unsafe { std::env::remove_var(SHIM_GUARD_ENV) };
+        run_isolated_test(
+            "gh::tests::run_raw_does_not_reenter_fleet_through_the_shim_isolated",
+            &[(SHIM_GUARD_ENV, None)],
+        );
+    }
+
+    #[test]
+    #[ignore = "invoked with the shim guard removed before process startup"]
+    fn run_raw_does_not_reenter_fleet_through_the_shim_isolated() {
         let (dir, shim) = shim_world("raw");
         let log = format!("{dir}/calls.log");
         let args: Vec<String> = ["issue", "list"].iter().map(|s| s.to_string()).collect();
@@ -3736,7 +3916,7 @@ mod tests {
             TokenSource::Personal,
             TokenSource::app(GhApp::Fleet, "developing-today"),
         ];
-        let (code, _) = run_with_provider_capturing(
+        let (code, _, _) = run_with_provider_capturing(
             &mut provider,
             &script,
             &args,
@@ -4300,5 +4480,109 @@ mod graphql_read_props {
             };
             prop_assert!(!is_read_call(&args), "ambiguous call classified as read: {args:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod mint_bounds {
+    use super::{collect_installation_pages, wait_child_bounded};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn page_of(n: usize, offset: usize) -> String {
+        let items: Vec<String> = (0..n)
+            .map(|i| {
+                format!(
+                    r#"{{"id":{},"account":{{"login":"o{}"}}}}"#,
+                    offset + i,
+                    offset + i
+                )
+            })
+            .collect();
+        format!("[{}]", items.join(","))
+    }
+
+    // Oracle: a short page ends the listing; pairs from every page
+    // read are kept in order.
+    #[test]
+    fn a_short_page_ends_the_listing() {
+        let far = Instant::now() + Duration::from_secs(60);
+        let pairs = collect_installation_pages(20, far, |page| {
+            Ok((
+                200,
+                if page == 1 {
+                    page_of(100, 0)
+                } else {
+                    page_of(3, 100)
+                },
+            ))
+        })
+        .unwrap();
+        assert_eq!(pairs.len(), 103);
+        assert_eq!(pairs[102], ("o102".to_string(), 102));
+    }
+
+    // Oracle: an API that always returns full pages stops at the cap
+    // and the error names the cap, instead of paging forever.
+    #[test]
+    fn an_endless_listing_stops_at_the_page_cap() {
+        let far = Instant::now() + Duration::from_secs(60);
+        let mut asked = 0;
+        let err = collect_installation_pages(3, far, |page| {
+            asked = page;
+            Ok((200, page_of(100, 0)))
+        })
+        .unwrap_err();
+        assert_eq!(asked, 3);
+        assert!(err.contains("3-page cap"), "{err}");
+    }
+
+    // Oracle: a deadline already past refuses before asking for a
+    // page, so a slow API cannot stretch the listing.
+    #[test]
+    fn a_spent_budget_asks_for_no_more_pages() {
+        let past = Instant::now();
+        let mut asked = false;
+        let err = collect_installation_pages(20, past, |_| {
+            asked = true;
+            Ok((200, page_of(1, 0)))
+        })
+        .unwrap_err();
+        assert!(!asked);
+        assert!(err.contains("budget"), "{err}");
+    }
+
+    // Oracle: a child that never exits is killed at the bound; the
+    // wait returns an error naming it well before the child's own
+    // 30s would have run out.
+    #[test]
+    fn a_never_exiting_child_is_killed_at_the_bound() {
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let err = wait_child_bounded(child, Duration::from_millis(300)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(err.contains("timed out"), "{err}");
+    }
+
+    // Oracle: a child that finishes in time hands back its output.
+    #[test]
+    fn a_prompt_child_returns_its_output() {
+        let child = Command::new("sh")
+            .args(["-c", "printf signed; printf warn >&2"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = wait_child_bounded(child, Duration::from_secs(5)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"signed");
+        assert_eq!(out.stderr, b"warn");
     }
 }

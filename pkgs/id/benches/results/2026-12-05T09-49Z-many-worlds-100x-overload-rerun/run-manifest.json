@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "run_id": "26904-amd6-100x-many-worlds-20261205T094910Z-main-f692375",
+  "issue": 13088,
+  "repository": "developing-today/code",
+  "git_sha": "f692375c856208f5bcb07378f6e8cc74d35807ff",
+  "started_at_utc": "2026-12-05T09:49:10Z",
+  "ended_at_utc": "2026-12-05T10:39:06Z",
+  "machine_class": "server-class",
+  "host": {
+    "registry_id": "amd-6",
+    "hostname": "amd",
+    "os": "NixOS 26.11",
+    "kernel": "6.18.60",
+    "cpu_model": "AMD Ryzen 7 7840U with Radeon 780M Graphics",
+    "logical_threads": 16,
+    "physical_cores": 8,
+    "ram_gib": 123,
+    "storage_device": "Samsung SSD 990 PRO 4TB",
+    "storage_interface": "NVMe",
+    "home_free_gib_start": 52,
+    "home_free_gib_during_load_start": 50,
+    "home_free_gib_during_load_end": 49,
+    "home_free_gib_after": 49
+  },
+  "toolchain": "rustc 1.99.1; cargo 1.99.1",
+  "build_profile": "release",
+  "bench_seed_hex": "0x5891",
+  "workload": {
+    "name": "many_worlds",
+    "tier": "100x",
+    "idle_worlds": 100000,
+    "active_worlds": 10000,
+    "events_per_second_per_world": 20,
+    "duration_seconds": 10,
+    "max_open_worlds": 11000,
+    "max_sessions": 11000,
+    "journal_ack_mode": "sync"
+  },
+  "command": "cd pkgs/id && ID_BENCH_MW_IDLE_WORLDS=100000 ID_BENCH_MW_ACTIVE_WORLDS=10000 ID_BENCH_MW_EVENTS_PER_SECOND=20 ID_BENCH_MW_DURATION_SECS=10 ID_BENCH_MW_MAX_OPEN_WORLDS=11000 ID_BENCH_MW_MAX_SESSIONS=11000 ID_BENCH_MACHINE_CLASS=server-class ID_BENCH_GIT_SHA=f692375c856208f5bcb07378f6e8cc74d35807ff ID_BENCH_TOOLCHAIN=\"rustc 1.99.1\" TMPDIR=/tmp/id-13088-100x-26904-overload nix develop --command /home/user/tools/fleet-build-lock -- cargo bench --bench world_bench -- --only many_worlds",
+  "termination": "deliberately stopped with SIGTERM after a sustained timed-load wall; not stopped by OOM, disk exhaustion, or benchmark error",
+  "phases": {
+    "idle_worlds": {
+      "completed": 100000,
+      "total": 100000,
+      "elapsed_seconds": 1162.5
+    },
+    "active_worlds": {
+      "completed": 10000,
+      "total": 10000,
+      "elapsed_seconds": 824.6,
+      "busy_refusals": 0
+    },
+    "load": {
+      "inputs_acknowledged": 345883,
+      "inputs_total": 2000000,
+      "elapsed_seconds": 1008.8,
+      "observed_inputs_per_second": 342.8,
+      "offered_inputs_per_second": 200000,
+      "tasks_completed": 0,
+      "tasks_total": 10000,
+      "sample_elapsed_seconds_for_io_psi": 939.5,
+      "io_psi_some_avg60_percent": 48.95,
+      "io_psi_full_avg60_percent": 45.16
+    }
+  },
+  "wall": "timed-load throughput: 345883 of 2000000 inputs acknowledged (17.3%) and zero of 10000 per-world tasks completed in 1008.8 seconds; host I/O pressure was sustained",
+  "supporting_profiles": [
+    {
+      "name": "frame_cost",
+      "started_at_utc": "2026-12-05T10:40:16Z",
+      "git_sha": "f692375c856208f5bcb07378f6e8cc74d35807ff",
+      "machine_class": "server-class",
+      "command": "ID_BENCH_FRAME_EVENTS=1000000 cargo bench --bench world_bench -- --only frame_cost",
+      "events": 1000000,
+      "applied_seconds": 1.464,
+      "view_fuel": 958616,
+      "view_wall_us_median": 79.5,
+      "layout_fuel": 958683,
+      "layout_calls": 5,
+      "layout_wall_us_median": 79.0,
+      "update_fuel_max": 59807
+    },
+    {
+      "name": "journal_append_fsync",
+      "started_at_utc": "2026-12-05T10:41:43Z",
+      "git_sha": "f692375c856208f5bcb07378f6e8cc74d35807ff",
+      "machine_class": "server-class",
+      "manifest_file": "fsync-profile.jsonl",
+      "median_us_per_append": 8869.773,
+      "min_us_per_append": 6259.019,
+      "reps": 5,
+      "note": "Host I/O PSI remained elevated during the profile; use as supporting context rather than an isolated storage baseline."
+    }
+  ],
+  "run_log": "run.log"
+}

@@ -161,13 +161,13 @@ CHECK change** (verified 2026-10-26, #984 — D1 already held real
 
 ### Scripts
 
-`scripts/` holds the two operator entry points (bash, `set -euo
+`scripts/` holds the operator entry points (bash, `set -euo
 pipefail`, no secrets stored or echoed — credentials arrive via the
 environment only):
 
 - `scripts/nightly-backup.sh` — the nightly run: `backup-d1`, then
-  `scripts/export-turso.sh`, then `prune-backups --apply`, then
-  `sync-manifest`, then `status`. Steps are isolated: a failing step
+  `scripts/export-d1-gateway.sh`, `scripts/export-turso.sh`,
+  `prune-backups --apply`, `sync-manifest`, and `status`. Steps are isolated: a failing step
   never starves the steps after it — every step is attempted, each
   prints an outcome line (`ok` / `FAILED` / `skipped`), the status
   summary always prints, and the script exits non-zero at the end if
@@ -179,6 +179,19 @@ environment only):
   `CLOUDFLARE_API_TOKEN` in the environment
   (materialize from Bitwarden into the cron env);
   `TURSO_PLATFORM_API_TOKEN` is optional (it gates the Turso step).
+- `scripts/nightly-from-main.sh` — the scheduled route (#6581): refreshes
+  a dedicated deployment checkout from the source clone's `origin/main`,
+  checks out the fetched commit detached, and only then executes that
+  tree's `scripts/nightly-backup.sh`. The shared development checkout's
+  branch never decides what the nightly runs; an unfetchable `origin/main`
+  is a loud non-zero exit, never a fallback to a stale script. Env seams:
+  `COLD_STORE_CLONE`, `COLD_STORE_RUN_DIR`, `GIT_BIN`.
+- `scripts/export-d1-gateway.sh` — exports the active `fleet-platform`
+  D1 Gateway database with `wrangler d1 export --remote`, rebuilds the
+  SQLite dump, requires `PRAGMA integrity_check = ok` and at least one
+  user table, gzips the snapshot, and files it under `db-backups/d1/`.
+  The same-named Turso database is a stale pre-cutover copy. The current
+  `fleet-mirror` store remains on Turso and stays in its export stream.
 - `scripts/export-turso.sh` — the Turso step: discovers every
   database in the Turso organization through the Platform API (no
   `turso` CLI needed), mints a per-database auth token, downloads
@@ -347,6 +360,9 @@ Requirements: Python 3.12, the `zstd` CLI, and `curl` (runtime only,
 for the S3 download fallback). Everything else is stdlib.
 
 CI runs these suites — plus the worker local proof (`npm test` in
-`worker/`) — on every pull request and push to `main` that touches
-`pkgs/cold-store-reaper/**`, via `.github/workflows/cold-store-reaper.yml`
-(#1427). The command above remains the way to run them locally.
+`worker/`) — on a nightly `schedule` (`17 7 * * *`, 07:17 UTC) and
+`workflow_dispatch`, via
+[`.github/workflows/cold-store-reaper.yml`](../../.github/workflows/cold-store-reaper.yml)
+(#1427; see [`.github/ci-policy.md`](../../.github/ci-policy.md) and
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md),
+Surface 4). The command above remains the way to run them locally.

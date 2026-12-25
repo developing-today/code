@@ -5,6 +5,10 @@
 //! terminal emulator**. When an app explicitly declares `<embed-slot kind="wasm">`,
 //! lowers that slot to `<roc-wasm-app>` paired with a `<noscript>` semantic
 //! fallback (embedding the WASM platform cleanly inside the HTML platform).
+//!
+//! Website-equivalents serving (`#21555`, `IDEA-0605` — declarative
+//! SEO/OpenGraph/Atom metadata and explicit public-anonymous mode) lives
+//! in [`site_equivalents`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -23,6 +27,8 @@ use id_render::lower_semantic::{
 };
 use serde_json::Value;
 use tokio::net::TcpListener;
+
+pub mod site_equivalents;
 
 /// Convert a validated `id-core` [`SemanticSurface`] into `id-render`'s
 /// target-neutral [`SemanticDoc`].
@@ -188,6 +194,39 @@ impl HtmlPlatformState {
         self.apps.lock().ok()?.get(app_id).cloned()
     }
 
+    /// Number of registered app drivers.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.apps.lock().map_or(0, |g| g.len())
+    }
+
+    /// Whether no app drivers are currently registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether an app driver is registered under `app_id`.
+    #[must_use]
+    pub fn contains(&self, app_id: &str) -> bool {
+        self.apps.lock().is_ok_and(|g| g.contains_key(app_id))
+    }
+
+    /// Sorted list of registered app IDs.
+    #[must_use]
+    pub fn app_ids(&self) -> Vec<String> {
+        self.list_ids()
+    }
+
+    /// Unregister the app driver under `app_id`, returning `true` if one was removed.
+    pub fn unregister(&self, app_id: &str) -> bool {
+        self.apps
+            .lock()
+            .ok()
+            .and_then(|mut g| g.remove(app_id))
+            .is_some()
+    }
+
     fn list_ids(&self) -> Vec<String> {
         self.apps
             .lock()
@@ -239,12 +278,27 @@ async fn index_handler(State(state): State<HtmlPlatformState>) -> Html<String> {
             kind: "page".to_owned(),
             attrs: BTreeMap::from([("title".to_owned(), "Native HTML Apps".to_owned())]),
             text: None,
-            children: vec![SemanticDocNode::Element {
-                kind: "list".to_owned(),
-                attrs: BTreeMap::from([("kind".to_owned(), "unordered".to_owned())]),
-                text: None,
-                children: items,
-            }],
+            children: vec![
+                // #18621 surface declaration, visible before a client
+                // opens any app: this platform is a separate, non-world
+                // surface.
+                SemanticDocNode::Element {
+                    kind: "text".to_owned(),
+                    attrs: BTreeMap::new(),
+                    text: Some(
+                        "Standalone app surface - not a world session: apps here run \
+                         outside any world, with no world authority, history, or journal."
+                            .to_owned(),
+                    ),
+                    children: Vec::new(),
+                },
+                SemanticDocNode::Element {
+                    kind: "list".to_owned(),
+                    attrs: BTreeMap::from([("kind".to_owned(), "unordered".to_owned())]),
+                    text: None,
+                    children: items,
+                },
+            ],
         },
         actions: Vec::new(),
     };
@@ -420,10 +474,7 @@ mod tests {
         }
     }
 
-    async fn http_exchange(
-        addr: std::net::SocketAddr,
-        request: &[u8],
-    ) -> std::io::Result<String> {
+    async fn http_exchange(addr: std::net::SocketAddr, request: &[u8]) -> std::io::Result<String> {
         let stream = tokio::net::TcpStream::connect(addr).await?;
         let mut written = 0usize;
         while written < request.len() {
@@ -461,6 +512,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let handle = tokio::spawn(serve_html(listener, state));
 
+        // #18621: the index, visible before a client opens any app,
+        // declares this platform a separate, non-world surface.
         let index = http_exchange(
             addr,
             b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -469,6 +522,11 @@ mod tests {
         .unwrap();
         assert!(index.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(index.contains("/native/plain"));
+        assert!(
+            index.contains("not a world session"),
+            "index must declare the non-world surface: {index}"
+        );
+        assert!(index.contains("no world authority, history, or journal"));
         assert!(!index.contains("<script"));
         assert!(!index.contains("WebAssembly"));
 
@@ -512,9 +570,21 @@ mod tests {
         let app = html_platform_router(HtmlPlatformState::new());
 
         for (file, expected_ct, needle) in [
-            ("embed.mjs", "text/javascript; charset=utf-8", "registerRocWasmApp"),
-            ("runtime.mjs", "text/javascript; charset=utf-8", "WebWasmApp"),
-            ("renderer.mjs", "text/javascript; charset=utf-8", "renderSurface"),
+            (
+                "embed.mjs",
+                "text/javascript; charset=utf-8",
+                "registerRocWasmApp",
+            ),
+            (
+                "runtime.mjs",
+                "text/javascript; charset=utf-8",
+                "WebWasmApp",
+            ),
+            (
+                "renderer.mjs",
+                "text/javascript; charset=utf-8",
+                "renderSurface",
+            ),
             ("styles.css", "text/css; charset=utf-8", ":root"),
         ] {
             let resp = app
@@ -555,7 +625,12 @@ mod tests {
             assert!(body.contains(needle), "expected {needle} in {file}");
         }
 
-        for rejected in ["does-not-exist.mjs", "app.mjs", "index.html", "..%2fCargo.toml"] {
+        for rejected in [
+            "does-not-exist.mjs",
+            "app.mjs",
+            "index.html",
+            "..%2fCargo.toml",
+        ] {
             let resp = app
                 .clone()
                 .oneshot(
@@ -577,5 +652,96 @@ mod tests {
                 Some("nosniff")
             );
         }
+    }
+
+    #[test]
+    fn semantic_v2_tables_agree_between_core_and_render() {
+        assert_eq!(
+            id_core::world_presentation::ALLOWED_SEMANTIC_V2_KINDS,
+            id_render::semantic_v2::SEMANTIC_V2_KINDS
+        );
+        assert_eq!(
+            id_core::world_presentation::SEMANTIC_TONES,
+            id_render::semantic_v2::TONES
+        );
+        assert_eq!(
+            id_core::world_presentation::MAX_SPARKLINE_POINTS,
+            id_render::semantic_v2::MAX_SPARKLINE_POINTS
+        );
+    }
+
+    #[test]
+    fn semantic_v2_view_renders_natively_end_to_end() {
+        let view = r#"{"kind":"semantic","version":2,"title":"Ops","root":{"kind":"page","children":[
+            {"kind":"meter","attrs":{"label":"Queue","value":7,"max":20}},
+            {"kind":"sparkline","attrs":{"title":"Latency","points":"3,1,2"}}
+        ]},"actions":[]}"#;
+        let html = render_view_to_html("ops", view, "/ops/action");
+        assert!(
+            html.contains("<meter min=\"0\" max=\"20\" value=\"7\" aria-label=\"Queue\">"),
+            "{html}"
+        );
+        assert!(html.contains("<figure class=\"id-sparkline\">"), "{html}");
+        assert!(html.contains("<tr><td>3</td><td>2</td></tr>"), "{html}");
+    }
+
+    #[test]
+    fn semantic_v2_audio_view_renders_natively_end_to_end() {
+        let view = r#"{"kind":"semantic","version":2,"title":"Stage Audio","root":{"kind":"page","children":[
+            {"kind":"audio-cue","attrs":{"cue":"bell","caption":"Harbor bell","gain":0.75}},
+            {"kind":"speech-utterance","attrs":{"speaker":"Captain"},"text":"Cast off"},
+            {"kind":"music-score","attrs":{"title":"Sea Shanty","format":"midi","tempo":120}},
+            {"kind":"ambient-loop","attrs":{"caption":"Harbor surf","gain":0.5}},
+            {"kind":"spatial-source","attrs":{"caption":"Buoy","x":2,"y":0,"z":-4}}
+        ]},"actions":[]}"#;
+        let html = render_view_to_html("stage", view, "/stage/action");
+        assert!(html.contains("data-audio-cue=\"1\""), "{html}");
+        assert!(html.contains("[Harbor bell]"), "{html}");
+        assert!(
+            html.contains("<p class=\"id-speech\" role=\"status\" aria-live=\"polite\"><strong>Captain: </strong>Cast off</p>"),
+            "{html}"
+        );
+        assert!(html.contains("data-music-score=\"1\""), "{html}");
+        assert!(html.contains("data-ambient-loop=\"1\""), "{html}");
+        assert!(html.contains("data-spatial-source=\"1\""), "{html}");
+    }
+
+    #[test]
+    fn html_platform_state_registry_queries_and_unregister() {
+        struct StubHtmlDriver;
+
+        impl HtmlAppDriver for StubHtmlDriver {
+            fn view(&self) -> String {
+                "ok".to_owned()
+            }
+
+            fn handle_input(&self, _input: &str) -> String {
+                "ok".to_owned()
+            }
+        }
+
+        let state = HtmlPlatformState::new();
+        assert!(state.is_empty());
+        assert_eq!(state.len(), 0);
+        assert!(!state.contains("notes"));
+        assert!(state.app_ids().is_empty());
+        assert!(!state.unregister("notes"));
+
+        state.register("zebra", Arc::new(StubHtmlDriver));
+        state.register("alpha", Arc::new(StubHtmlDriver));
+        assert!(!state.is_empty());
+        assert_eq!(state.len(), 2);
+        assert!(state.contains("alpha"));
+        assert!(state.contains("zebra"));
+        assert_eq!(
+            state.app_ids(),
+            vec!["alpha".to_owned(), "zebra".to_owned()]
+        );
+
+        assert!(state.unregister("alpha"));
+        assert!(!state.unregister("alpha"));
+        assert_eq!(state.len(), 1);
+        assert!(!state.contains("alpha"));
+        assert_eq!(state.app_ids(), vec!["zebra".to_owned()]);
     }
 }

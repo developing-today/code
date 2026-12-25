@@ -102,6 +102,7 @@ impl SearchBackend for LeakBackend {
             vector: Vec::new(),
             candidate_models: Default::default(),
             candidate_corpora: Default::default(),
+            corpus_watermark: None,
         })
     }
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -351,7 +352,7 @@ fn get_chunk_gates_on_context_and_never_serves_excluded() {
         5,
         0,
         DisclosureContext::LocalOwner,
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
     )
     .expect_err("excluded chunk must not be served");
     assert_eq!(err.to_string(), "chunk 5 not found");
@@ -361,7 +362,7 @@ fn get_chunk_gates_on_context_and_never_serves_excluded() {
         4,
         0,
         DisclosureContext::LocalOwner,
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
     )
     .expect("owner get-chunk");
     assert_eq!(owner["text"], "SECRET production API key");
@@ -370,17 +371,17 @@ fn get_chunk_gates_on_context_and_never_serves_excluded() {
         4,
         0,
         DisclosureContext::PublicSurface,
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
     )
     .expect_err("secret chunk must not cross to a public surface");
     assert_eq!(err.to_string(), "chunk 4 not found");
-    // Shareable crosses everywhere.
+    // Public crosses everywhere.
     let public = run_get_chunk_with_context(
         &LeakBackend,
         1,
         0,
         DisclosureContext::PublicSurface,
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
     )
     .expect("public get-chunk");
     assert_eq!(public["text"], "shareable deployment notes");
@@ -393,7 +394,7 @@ fn get_chunk_neighbors_are_filtered() {
         1,
         2,
         DisclosureContext::FleetInternal,
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
     )
     .expect("get-chunk");
     let after = out["context"]["after"].as_array().expect("after");
@@ -553,6 +554,7 @@ impl SearchBackend for SpanBackend {
             vector: Vec::new(),
             candidate_models: Default::default(),
             candidate_corpora: Default::default(),
+            corpus_watermark: None,
         })
     }
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -795,12 +797,12 @@ fn get_chunk_occurrence_lookup_uses_the_effective_ceiling() {
         2,
         0,
         DisclosureContext::FleetInternal,
-        Sensitivity::Personal,
+        Sensitivity::Internal,
     )
     .expect("personal chunk under fleet-internal");
     assert_eq!(
         *probe.seen.lock().unwrap(),
-        Some((TierCeiling(Tier::Internal), Sensitivity::Personal)),
+        Some((TierCeiling(Tier::Internal), Sensitivity::Internal)),
         "occurrence lookup gated by grant ∩ context (personal ∩ local-only = personal)"
     );
 
@@ -815,12 +817,12 @@ fn get_chunk_occurrence_lookup_uses_the_effective_ceiling() {
         1,
         0,
         DisclosureContext::PublicSurface,
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
     )
     .expect("shareable chunk on a public surface");
     assert_eq!(
         *probe.seen.lock().unwrap(),
-        Some((TierCeiling(Tier::Public), Sensitivity::Shareable)),
+        Some((TierCeiling(Tier::Public), Sensitivity::Public)),
         "occurrence lookup gated by grant ∩ context (secret ∩ shareable = shareable)"
     );
 }

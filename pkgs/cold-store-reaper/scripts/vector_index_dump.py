@@ -8,16 +8,18 @@ a database with a vector index on a statement such as::
 
 ``libsql_vector_idx`` exists only in libsql, so the stock sqlite3 CLI
 that rebuilds the export stops there ("no such function"), after every
-row has loaded, and the whole export fails. The index's data is not
-lost by skipping the statement: libsql keeps it in ordinary tables
-(``<index>_shadow`` and ``libsql_vector_meta_shadow``), and those are
-dumped and rebuilt like any other table.
+row has loaded, and the whole export fails. The exact index statement is
+recorded for restore. A regular `/dump` can include libsql's derived
+shadow tables (``<index>_shadow`` and ``libsql_vector_meta_shadow``); the
+paged fallback omits those large derived tables because the index can be
+rebuilt from the exported base vector table.
 
 So each such ``CREATE INDEX`` line is replaced by a row in a small
 table, ``cold_store_libsql_vector_indexes(name, sql)``, holding the
 statement exactly as libsql dumped it. Restoring into libsql: drop the
-index's shadow table and its ``libsql_vector_meta_shadow`` row, then run
-the recorded statement, and libsql rebuilds the index from the vectors.
+index's shadow table and its ``libsql_vector_meta_shadow`` row if present,
+then run the recorded statement, and libsql rebuilds the index from the
+vectors.
 
 Only a single-line ``CREATE INDEX`` whose text calls
 ``libsql_vector_idx(`` is rewritten. One that does not end on its line

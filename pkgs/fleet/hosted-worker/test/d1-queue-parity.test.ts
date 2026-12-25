@@ -205,6 +205,7 @@ test("d1 store: the full QueueStore surface round-trips over the transport seam"
       claim_model: null,
       claim_variant: null,
       claim_session_id: null,
+      resume_session_id: null,
       progress: { stage: "x" },
       result: { ok: true },
       last_error: null,
@@ -221,6 +222,13 @@ test("d1 store: the full QueueStore surface round-trips over the transport seam"
       dep_next_recheck_at: null,
       dep_blocked_until: null,
       dep_recheck_seconds: null,
+      resolution: null,
+      resolution_category: null,
+      resolution_substatus: null,
+      resolution_reason: null,
+      resolution_ref: null,
+      resolved_by: null,
+      resolved_at: null,
     });
     assert.equal(row.id > 0, true);
     assert.deepEqual(await t.store.getTask(row.id), row);
@@ -364,6 +372,27 @@ test("acceptance 2 race at the seam (d1): a preempted conditional update re-pick
     assert.equal((await racing.allTasks())[0]?.worker_id, "racer");
     const claimedEvents = (await racing.allEvents()).filter((e) => e.kind === "claimed");
     assert.equal(claimedEvents.length, 0);
+  } finally {
+    closeOpened(t);
+  }
+});
+
+test("a no-result claim leaves its pre-registered lane without a claimed event", async () => {
+  const t = openStore();
+  try {
+    const result = await claim(t.store, hostedEnv(), { lane: "opencode-z" });
+    assert.equal(result["row"], null, "no task is available to claim");
+    assert.deepEqual(await t.store.getLane("opencode-z"), {
+      lane_id: "opencode-z",
+      worker_id: "worker-a",
+      queue: "*",
+      enabled: 1,
+    });
+    assert.equal(
+      (await t.store.allEvents()).filter((event) => event.kind === "claimed").length,
+      0,
+      "finishClaim does not run when claimPickOnce returns no task",
+    );
   } finally {
     closeOpened(t);
   }
@@ -582,8 +611,7 @@ test("real D1: two doors over the production binding adapter enqueue, claim and 
     },
   });
   assert.equal(done["ok"], true);
-  const kinds = (await doorA.allEvents())
-    .filter((e) => e.task_id === task["id"])
+  const kinds = (await doorA.eventsForTask(task["id"] as number))
     .map((e) => e.kind)
     .filter((k) => ["claimed", "completed"].includes(k));
   assert.deepEqual(kinds, ["claimed", "completed"]);

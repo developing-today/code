@@ -6,7 +6,13 @@
 // and the Needs-you order is a saved preference.
 import { describe, expect, test } from "bun:test";
 import { validateNewAction, type DashAction } from "../src/actions.ts";
-import { cancelledActionIds, cardState, effectiveActions } from "../src/card-state.ts";
+import {
+  cancelledActionIds,
+  cardState,
+  effectiveActions,
+  materialFactsSnapshot,
+  materialFingerprint,
+} from "../src/card-state.ts";
 import { buildAttention } from "../src/derive.ts";
 import type { OrchestrationSection, TierItem } from "../src/model.ts";
 import { STANDING_IDENTITIES } from "../src/registry.ts";
@@ -268,7 +274,19 @@ describe("render-time suppression + strips (#1443/#1450)", () => {
     expect(html).toContain("Unsnooze now");
   });
   test("a dismissed card lands in the hidden strip with a restore form naming the dismiss", async () => {
-    const dismiss = mkAction({ id: "da-d1", verb: "dismiss", payload: { reason: "Already handled" } });
+    // #24434: a modern dismissal carries the material-facts snapshot
+    // of the item it dismissed; with the item unchanged it stays in
+    // the strip (a snapshot-less legacy dismissal resurfaces instead —
+    // covered in the #24434 describe below).
+    const dismiss = mkAction({
+      id: "da-d1",
+      verb: "dismiss",
+      payload: {
+        reason: "Already handled",
+        dismissedFacts: materialFactsSnapshot(BASE),
+        dismissedFingerprint: materialFingerprint(BASE),
+      },
+    });
     const html = await page([BASE], new Map([["orch:goal_plaid", [dismiss]]]));
     expect(html).toContain("Dismissed / done by you (1)");
     expect(html).toContain('data-verb="restore"');
@@ -498,5 +516,68 @@ describe("tier item with a non-GitHub ref (phase-b regression, 2026-11-05)", () 
   test("a GitHub ref still links the card title", async () => {
     const html = await page([{ ...BASE, ref: "developing-today/code#812" }]);
     expect(html).toContain('href="https://github.com/developing-today/code/issues/812"');
+  });
+});
+
+describe("dismissal resurface on new material facts (#24434)", () => {
+  // Oracle: the dismissal contract promised in the dismiss form —
+  // a dismissed item stays out UNLESS a decision-bearing published
+  // fact changes, in which case it resurfaces with the fact cited.
+  const dismissWithSnapshot = (item: TierItem): DashAction =>
+    mkAction({
+      verb: "dismiss",
+      payload: {
+        reason: "Not now",
+        dismissedFacts: materialFactsSnapshot(item),
+        dismissedFingerprint: materialFingerprint(item),
+      },
+    });
+
+  test("identical material facts stay dismissed", () => {
+    const cs = cardState([dismissWithSnapshot(BASE)], NOW, BASE);
+    expect(cs.suppressed?.kind).toBe("dismissed");
+    expect(cs.resurfaced).toBeUndefined();
+  });
+
+  test("only lastSeenAt changed (routine republication) stays dismissed — negative oracle", () => {
+    const republished = { ...BASE, lastSeenAt: iso(NOW) };
+    const cs = cardState([dismissWithSnapshot(BASE)], NOW, republished);
+    expect(cs.suppressed?.kind).toBe("dismissed");
+    expect(cs.resurfaced).toBeUndefined();
+  });
+
+  test("a changed reason resurfaces the card and cites the new fact", async () => {
+    const changed = { ...BASE, reason: "The bank now requires an in-branch visit.", lastSeenAt: iso(NOW) };
+    const cs = cardState([dismissWithSnapshot(BASE)], NOW, changed);
+    expect(cs.suppressed).toBeNull();
+    expect(cs.resurfaced?.legacy).toBe(false);
+    expect(cs.resurfaced?.changed.join(" ")).toContain("reason:");
+    expect(cs.resurfaced?.changed.join(" ")).toContain("in-branch visit");
+    const html = await page([changed], new Map([["orch:goal_plaid", [dismissWithSnapshot(BASE)]]]));
+    expect(html).toContain("Resurfaced after your dismissal");
+    expect(html).toContain("in-branch visit");
+  });
+
+  test("a legacy dismiss with no snapshot resurfaces once with the legacy explanation", async () => {
+    const legacy = mkAction({ verb: "dismiss", payload: { reason: "Duplicate" } });
+    const cs = cardState([legacy], NOW, BASE);
+    expect(cs.suppressed).toBeNull();
+    expect(cs.resurfaced?.legacy).toBe(true);
+    const html = await page([BASE], new Map([["orch:goal_plaid", [legacy]]]));
+    expect(html).toContain("predates material-fact snapshots");
+  });
+
+  test("without a current item the old derivation stands (no item, no resurface)", () => {
+    const cs = cardState([dismissWithSnapshot(BASE)], NOW);
+    expect(cs.suppressed?.kind).toBe("dismissed");
+  });
+
+  test("a restore still cancels the dismissal outright — no resurface note", () => {
+    const dismiss = dismissWithSnapshot(BASE);
+    const restore = mkAction({ verb: "restore", supersedes: dismiss.id, createdAt: iso(NOW - 300_000) });
+    const changed = { ...BASE, reason: "Something new." };
+    const cs = cardState([dismiss, restore], NOW, changed);
+    expect(cs.suppressed).toBeNull();
+    expect(cs.resurfaced).toBeUndefined();
   });
 });

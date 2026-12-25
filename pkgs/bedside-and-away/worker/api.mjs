@@ -231,7 +231,7 @@ export async function api(request,env){
      event={id:commandId,after:result.state,label:'Request '+command.action,operation:'steering',target:command.requestId};
     }else if(sub==='history'){
      if(hasScopedAccess(source))fail(403,'Scoped history edits are unavailable');
-     assertSnapshotMutation(source,source,context);
+     if(!evaluateAccess({...context,access:source.access,entityId:'*',action:'write'}).allowed)fail(403,'Insufficient write access');
      if(!ident(b.targetEventId)||!['undo','redo'].includes(b.action))fail(400,'History action and targetEventId required');
      const original=await db.prepare('SELECT payload_json FROM events WHERE id=? AND store_id=?').bind(b.targetEventId,sid).first();
      if(!original)fail(404,'Historical event not found');

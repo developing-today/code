@@ -1,0 +1,268 @@
+/* Isolated styles for Launchpad player Replay Viewer, Run Timeline, and Local Cache panel.
+   Do not modify player.css or player/index.html; loaded dynamically when !edition. */
+
+#replay-panel,
+#cache-panel {
+  border: 1px solid var(--border, #314054);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  background: var(--surface, #151e2c);
+}
+
+#replay-panel > summary,
+#cache-panel > summary {
+  font-weight: 600;
+  color: var(--accent, #80f1c6);
+}
+
+.replay-stack {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+.replay-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.replay-row > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 0.88rem;
+  color: var(--text, #edf4ff);
+}
+
+.replay-scrubber {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0;
+}
+
+.replay-status,
+.cache-status {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted, #abbbd2);
+  overflow-wrap: anywhere;
+}
+
+.replay-status[data-verify-state="verified"] {
+  color: var(--accent, #80f1c6);
+}
+
+.replay-status[data-verify-state="diverged"],
+.replay-status[data-verify-state="error"],
+.cache-warning {
+  color: #ffba9f;
+}
+
+.replay-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.replay-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #314054);
+  background: var(--surface-2, #1b293c);
+  color: var(--text, #edf4ff);
+  font-size: 0.78rem;
+}
+
+.replay-badge[data-tone="warn"] {
+  border-color: #9e654e;
+  color: #ffba9f;
+}
+
+.replay-badge[data-tone="ok"] {
+  border-color: #347367;
+  color: var(--accent, #80f1c6);
+}
+
+.replay-timeline {
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border, #314054);
+  border-radius: 8px;
+  padding: 6px;
+  background: #0d1420;
+  min-width: 0;
+}
+
+.replay-event {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.replay-event[aria-current="step"] {
+  border-color: var(--accent, #80f1c6);
+  background: rgba(128, 241, 198, 0.12);
+}
+
+.replay-event[data-diverged="1"] {
+  border-color: #e06c75;
+  background: rgba(224, 108, 117, 0.16);
+  color: #ffba9f;
+}
+
+#replay-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #347367;
+  background: rgba(21, 30, 44, 0.95);
+  color: var(--accent, #80f1c6);
+  font-size: 0.88rem;
+}
+
+.cache-meter {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #0d1420;
+  border: 1px solid var(--border, #314054);
+  font-size: 0.84rem;
+}
+
+.cache-meter-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+main[data-run-viewer] {
+  margin: auto;
+  max-width: 960px;
+  padding: clamp(10px, 2vw, 20px);
+  display: grid;
+  gap: 12px;
+}
+
+.replay-stage {
+  background: var(--surface, #151e2c);
+  border: 1px solid var(--border, #314054);
+  border-radius: 10px;
+  padding: clamp(8px, 2vw, 16px);
+  overflow: auto;
+  max-height: 55vh;
+}
+
+[data-session-tab="play"] #controls :is(#replay-panel, #cache-panel),
+[data-session-tab="share"] #controls :is(#replay-panel, #cache-panel) {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  #replay-panel :is(button, input, select, summary),
+  #cache-panel :is(button, input, select, summary),
+  #replay-banner :is(button, input, select),
+  main[data-run-viewer] :is(button, input, select, summary) {
+    min-height: 44px;
+  }
+
+  .replay-row > :is(button, select) {
+    flex: 1 1 auto;
+  }
+}
+
+.replay-validator {
+  margin: 0;
+  padding: 0.6rem;
+  border: 1px solid var(--border, #314054);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.replay-validator :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin-block: 0.2rem;
+}
+
+.replay-provenance p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+
+.overlay-player {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border, #314054);
+  border-radius: 10px;
+  background: #0d1420;
+  min-width: 0;
+}
+
+.overlay-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 1;
+  border-radius: 8px;
+  border: 1px solid var(--border, #314054);
+  background: #0a101d;
+}
+
+.overlay-controls {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.overlay-controls :is(button, select) {
+  min-height: 44px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #314054);
+  background: var(--surface-2, #1b293c);
+  color: var(--text, #edf4ff);
+  font-size: 0.82rem;
+}
+
+.overlay-controls :is(button, select):focus-visible {
+  border-color: var(--accent, #80f1c6);
+}
+@media (hover: hover) {
+  .overlay-controls :is(button, select):hover {
+    border-color: var(--accent, #80f1c6);
+  }
+}
+
+.overlay-status {
+  font-variant-numeric: tabular-nums;
+}

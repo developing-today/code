@@ -95,6 +95,7 @@ fn fixture(tag: &str) -> Fixture {
     let cfg = BackupConfig {
         home: home.clone(),
         db_path: db,
+        extracts_path: home.join("atlas/extracts"),
         root: home.join("backups/atlas"),
         r2_bucket: "supabase-backups".to_string(),
         r2_prefix: "atlas".to_string(),
@@ -235,5 +236,190 @@ fn backup_contract_rejects_bad_dates() {
         let (code, _verdict) = run(&fx, bad, false);
         assert_eq!(code, 1, "date {bad:?} must fail");
     }
+    let _ = fs::remove_dir_all(&fx.base);
+}
+
+#[test]
+fn extracts_backup_restores_and_verifies_cas_bytes() {
+    use std::process::Command;
+
+    // Oracle: the manifest hash/size and the exact fixture bytes; the
+    // filed laptop archive must restore a CAS object matching both.
+    let fx = fixture("extracts-restore");
+    let extracts = fx.cfg.home.join("atlas/extracts");
+    let bytes = b"recoverable CAS source bytes";
+    let mut hasher = sha2::Sha256::new();
+    use sha2::Digest;
+    hasher.update(bytes);
+    let hash = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let destination = format!("cas/{}/{}/{}", &hash[..2], &hash[2..4], hash);
+    let cas_object = extracts.join(&destination);
+    fs::create_dir_all(cas_object.parent().unwrap()).unwrap();
+    fs::write(&cas_object, bytes).unwrap();
+    let manifests = extracts.join("manifests");
+    fs::create_dir_all(&manifests).unwrap();
+    fs::write(
+        manifests.join("source-2026-11-25.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "source": "source",
+            "created_at": "2026-11-25T00:00:00Z",
+            "entries": [{
+                "source_path": "/source/file.txt",
+                "extracted_at": "2026-11-25T00:00:00Z",
+                "sha256": hash,
+                "bytes": bytes.len(),
+                "destination": destination,
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let date = "2026-11-25";
+    let (code, verdict) = run(&fx, date, false);
+    assert_eq!(code, 0, "verdict: {verdict}");
+    assert!(verdict.contains("extracts=ok"), "verdict: {verdict}");
+
+    let archive = fx
+        .cfg
+        .root
+        .join(date)
+        .join(format!("extracts-{date}.tar.gz"));
+    let r2_archive = fx.remote.join(format!(
+        "supabase-backups/atlas/{date}/extracts-{date}.tar.gz"
+    ));
+    assert!(archive.is_file(), "missing local archive {archive:?}");
+    assert!(r2_archive.is_file(), "missing R2 archive {r2_archive:?}");
+    assert_eq!(sha256_of(&archive), sha256_of(&r2_archive));
+
+    let restored = fx.base.join("restored");
+    fs::create_dir_all(&restored).unwrap();
+    let extract = Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&restored)
+        .output()
+        .unwrap();
+    assert!(extract.status.success(), "tar restore failed: {extract:?}");
+    let restored_object = restored.join(destination);
+    assert_eq!(fs::read(&restored_object).unwrap(), bytes);
+    assert_eq!(sha256_of(&restored_object), hash);
+    assert!(restored.join("manifests/source-2026-11-25.json").is_file());
+
+    let archive_manifest = serde_json::from_slice::<serde_json::Value>(
+        &fs::read(
+            fx.cfg
+                .root
+                .join(date)
+                .join(format!("extracts-{date}.manifest.json")),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(archive_manifest["dataset"], "local-atlas-extracts");
+    assert_eq!(archive_manifest["entries"], 1);
+    assert_eq!(archive_manifest["objects"], 1);
+
+    let (code, verdict) = run(&fx, "2026-11-26", true);
+    assert_eq!(code, 0, "verdict: {verdict}");
+    let repeat_archive = fx.cfg.root.join("2026-11-26/extracts-2026-11-26.tar.gz");
+    assert_eq!(
+        sha256_of(&archive),
+        sha256_of(&repeat_archive),
+        "identical CAS stores must produce identical archives"
+    );
+
+    // A changed extracts store must be filed even when the DB snapshot
+    // is unchanged. The oracle is an unchanged DB digest plus a second,
+    // newly verified extracts archive.
+    let changed_bytes = b"new recoverable CAS source bytes";
+    let mut changed_hasher = sha2::Sha256::new();
+    changed_hasher.update(changed_bytes);
+    let changed_hash = changed_hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let changed_destination = format!(
+        "cas/{}/{}/{}",
+        &changed_hash[..2],
+        &changed_hash[2..4],
+        changed_hash
+    );
+    let changed_object = extracts.join(&changed_destination);
+    fs::create_dir_all(changed_object.parent().unwrap()).unwrap();
+    fs::write(&changed_object, changed_bytes).unwrap();
+    let manifest_path = manifests.join("source-2026-11-25.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["entries"][0]["sha256"] = serde_json::json!(changed_hash);
+    manifest["entries"][0]["bytes"] = serde_json::json!(changed_bytes.len());
+    manifest["entries"][0]["destination"] = serde_json::json!(changed_destination);
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let (code, verdict) = run(&fx, "2026-11-27", false);
+    assert_eq!(code, 0, "verdict: {verdict}");
+    assert!(
+        verdict.contains("UNCHANGED"),
+        "DB changed unexpectedly: {verdict}"
+    );
+    assert!(
+        verdict.contains("extracts=ok"),
+        "extracts were skipped: {verdict}"
+    );
+    let changed_archive = fx.cfg.root.join("2026-11-27/extracts-2026-11-27.tar.gz");
+    assert!(changed_archive.is_file());
+    assert_ne!(sha256_of(&archive), sha256_of(&changed_archive));
+
+    // Database rotation must retain the seven most recent extracts
+    // snapshots even when their date is older than the DB retention set.
+    for (index, day) in [
+        "2026-11-28",
+        "2026-11-29",
+        "2026-11-30",
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-05",
+    ]
+    .iter()
+    .enumerate()
+    {
+        fs::write(
+            fx.base.join("snap-source.db"),
+            format!("changed DB snapshot {index}"),
+        )
+        .unwrap();
+        let (code, verdict) = run(&fx, day, false);
+        assert_eq!(code, 0, "verdict: {verdict}");
+    }
+    assert!(
+        fx.cfg
+            .root
+            .join("2026-11-26/extracts-2026-11-26.tar.gz")
+            .is_file()
+    );
+    assert!(
+        !fx.cfg
+            .root
+            .join("2026-11-26/atlas-2026-11-26.db.gz")
+            .exists()
+    );
+    assert!(
+        fx.remote
+            .join("supabase-backups/atlas/2026-11-26/extracts-2026-11-26.tar.gz")
+            .is_file()
+    );
+
     let _ = fs::remove_dir_all(&fx.base);
 }

@@ -1,5 +1,9 @@
 # mcpx
 
+> OpenCode integration update: the V1 mcpx plugin and deployed mirror were
+> retired by PR #19876. The supported native integration is the OpenCode V2
+> profile adapter; see [the V2 guide](opencode-plugin-v2.md).
+
 > A user types a prompt. An agent that has never heard of mcpx works out what
 > it is, writes one script, and hands back two screenshots. This is that walk,
 > with the exact bytes it saw.
@@ -1459,6 +1463,10 @@ unless named in `plumbing.launcherPlaceholderRepeat`.
 
 ## The harness knows what the agent does not
 
+This section records the historical V1 session-injection mechanism. OpenCode
+V2 now supplies the session id through its session hook and environment API;
+the active adapter is documented in [opencode-plugin-v2.md](opencode-plugin-v2.md).
+
 ```
 id:           the-harness-knows-what-the-agent-does-not
 since:        pre-release
@@ -1474,9 +1482,9 @@ apart, and nothing in a shell command carries that: the agent does not know
 its own session id, and asking it to pass one would spend tokens on plumbing
 and be forgotten half the time.
 
-So the harness supplies it. `plugin/opencode/mcpx-session.ts` puts a handful
-of variables into every shell command; mcpx reads them and the agent never
-learns any of it happened.
+The retired V1 adapter supplied this through [retired V1 session adapter](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts).
+The current V2 adapter supplies session identity with the OpenCode session
+hook and environment API; see `docs/opencode-plugin-v2.md`.
 
 `MCPX_TRACE_IDS` is a list of pairs rather than a flat id, because a flat one
 cannot say "this session, whose parent is that one, in this worktree". An
@@ -2376,7 +2384,7 @@ It is the mirror of elicitation:
 mcpx has no model, so it cannot answer either itself. What it can do is carry
 the request to something that can. A sampling request becomes a stored
 question -- same table, same deadline, same routing as elicitation -- and
-whatever drives mcpx answers it. The opencode plugin is the natural answerer:
+whatever drives mcpx answers it. The OpenCode V2 plugin is the natural answerer:
 it holds a session with a real model already.
 
 Declining a sampling request becomes an error, because the specification has
@@ -3164,9 +3172,9 @@ shape of the fleet package's DOC-01 (#10728):
 - [`docs/remote.md`](./remote.md) — reaching a daemon on another machine:
   `ssh://` endpoints, `ssh -L` socket forwarding, `ssh -R` for a daemon
   behind NAT, and MCP over ssh.
-- [`docs/opencode-plugin.md`](./opencode-plugin.md) — what the plugin does and
-  why, opencode v1 against v2, and which parts are opencode's rather than
-  general enough to port to another harness.
+- [`opencode-plugin-v2.md`](./opencode-plugin-v2.md) — the current
+  OpenCode V2 adapter, and [`opencode-plugin.md`](./opencode-plugin.md)
+  — the retired V1 design history.
 - [`scripts/stress.sh`](../scripts/stress.sh) — concurrency and leak checks
   against real servers. [`scripts/bench.sh`](../scripts/bench.sh) — latency
   comparison.

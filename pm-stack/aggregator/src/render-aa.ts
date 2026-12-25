@@ -17,7 +17,7 @@ import { esc, fmtDate, freshnessChips, layout, pct } from "./render-core.ts";
  * Written without template literals on purpose — it lives inside one.
  */
 const AA_EXPLORER_SCRIPT = `<script type="module">
-import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandIndex, baselineRatios, capPointsPerBand, chartClickSuppressed, computeRecommendations, costScoreEnvelope, costScoreOls, costScoreTail, effectiveChartView, logEdges, magnifyWidth, normName, panChartView, paretoSet, parseChartViewBox, pctRank, projectTask, resetChartView, resolveLabelMode, resolveLimitMode, resolveMagnify, scoreEdges, shouldLabelPoint, sortRows, unpricedScoredPoints, zoomChartView } from "/assets/aa-explorer-computations.js";
+import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandIndex, baselineRatios, capPointsPerBand, chartClickSuppressed, computeRecommendations, costScoreEnvelope, costScoreOls, costScoreTail, effectiveChartView, logEdges, magnifyWidth, mergeScoreBands, normalizeBandFractions, normName, panChartView, paretoSet, parseChartViewBox, pctRank, projectTask, resetChartView, resolveLabelMode, resolveLimitMode, resolveMagnify, scoreEdges, shouldLabelPoint, sortRows, splitScoreBand, toggleCompareSelection, uniformBandFractions, unpricedScoredPoints, fastestPercentileThreshold, zoomChartView } from "/assets/aa-explorer-computations.js";
 (function () {
   var dataEl = document.getElementById("xpl-data");
   if (!dataEl) return;
@@ -122,6 +122,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     measuredOnly: false,
     hideDisabled: false,
     sel: null,
+    compareModels: [],
     hidden: [],
     sizeBy: {},
     labelBy: {},
@@ -132,10 +133,12 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     baseline: "",
     pfCut: "50",
     bandCount: 3,
+    bandFractions: null,
+    bandTopologyMessage: "",
     bandScale: 1,
     rec: { allow: 5, speedPriority: 85, priceAllow: 500, slowAllow: 2, altWindow: 2, diversity: "lab", dominance: "lab", perBand: 3, maxCost: "", maxSec: "" },
     recBand: {},
-    pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, window: "peak" },
+    pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, throughputFactor: 1, latencyFactor: 1, window: "peak" },
     ineq: { mode: "off", combine: "and", conds: [{ metric: "score", op: ">=", value: "" }, { metric: "cost", op: "<=", value: "" }, { metric: "time", op: "<=", value: "" }] },
     sortKey: "", sortDir: "desc", dom: { dominated: false, slower: false, dumber: false, pricier: false },
   };
@@ -237,7 +240,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       var perBandRaw = S.limitBy[id] && S.limitBy[id].perBand;
       var perBandN = Math.floor(Number(perBandRaw));
       if (perBandN >= 1) {
-        var sEdges = scoreEdges(all, Math.max(2, Math.min(8, Number(S.bandCount) || 3)));
+        var sEdges = scoreEdges(all, Math.max(2, Math.min(8, Number(S.bandCount) || 3)), S.bandFractions);
         rows = capPointsPerBand(rows, perBandN, function (p) {
           return p.score == null || !sEdges.length ? -1 : bandIndex(p.score, sEdges);
         });
@@ -1005,14 +1008,34 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
   }
   // --- Recommendations (Site 1's shortlist builder) ------------------------
   // Score bands are non-overlapping, from the visible population, before
-  // tradeoff limits. Within a band: absolute limits first, then relative
-  // price/speed limits against the cheapest and fastest near-top models;
-  // survivors rank by (relative time)^speed-weight x (relative
-  // price)^(1-speed-weight); scores inside the window break ties.
+  // tradeoff limits. API/per-task perspectives apply price and speed limits;
+  // Plan ignores dollar measures and ranks near-top candidates by score/second.
   function computeRecs() {
-    return computeRecommendations(visPoints(), S.rec, S.bandCount, scoreWord(), S.recBand);
+    return computeRecommendations(visPoints(), S.rec, S.bandCount, scoreWord(), S.recBand, S.bandFractions, S.xp === "plan");
+  }
+  function activeBandFractions() {
+    return normalizeBandFractions(S.bandFractions) || uniformBandFractions(S.bandCount);
+  }
+  function bandTopologyControls(band, bandCount) {
+    var split = splitScoreBand(visPoints(), activeBandFractions(), band.tier);
+    var splitButton = '<button type="button" class="xpl-ctl-btn" data-band-split="' + band.tier + '"' +
+      (split.ok ? "" : ' disabled title="' + esc(split.reason) + '"') + ">Split band</button>";
+    var mergeIndex = band.tier;
+    var canMerge = band.tier > 0 && bandCount > 2;
+    var mergeButton = band.tier > 0
+      ? '<button type="button" class="xpl-ctl-btn" data-band-merge="' + mergeIndex + '"' +
+        (canMerge ? "" : ' disabled title="At least two score bands must remain."') + ">Merge with previous</button>"
+      : "";
+    var evenButton = normalizeBandFractions(S.bandFractions)
+      ? '<button type="button" class="xpl-ctl-btn" data-band-even="1">Use even widths</button>'
+      : "";
+    var detail = split.ok
+      ? "Split at " + fmtN(split.cut, 2) + "; split/merge clears per-band tuning."
+      : split.reason;
+    return '<p class="muted xpl-band-topology-controls">' + splitButton + " " + mergeButton + " " + evenButton + " " + esc(detail) + "</p>";
   }
   function bandScatter(band) {
+    if (S.xp === "plan") return "";
     var pts = band.members.filter(function (p) { return p.cost != null && p.time != null; });
     if (pts.length < 2) return "";
     var pickKeys = {};
@@ -1095,21 +1118,25 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     var totalPicks = out.bands.reduce(function (a, b) { return a + b.picks.length; }, 0);
     var labs = {};
     out.bands.forEach(function (b) { b.picks.forEach(function (r) { labs[r.p.creator] = true; }); });
+    var topologyCount = activeBandFractions().length - 1;
     if (summary) {
       var tunedBands = out.bands.filter(function (b) { return b.overridden.length; }).length;
       summary.textContent = totalPicks + " choices across " + out.bands.length + " score bands · " + Object.keys(labs).length + " labs. Near-top: " + R.allow +
-        " points · Speed priority: " + R.speedPriority + "% · At most " + R.slowAllow + "× slower · Price allowance: +" + R.priceAllow + "% · " +
+        " points · " + (S.xp === "plan" ? "Plan ranks score per second; dollars ignored · " : "Speed priority: " + R.speedPriority + "% · Price allowance: +" + R.priceAllow + "% · ") + "At most " + R.slowAllow + "× slower · " +
         (R.diversity === "lab" ? "One per lab" : R.diversity === "labsfirst" ? "Different labs first" : "No lab grouping") + "." +
         (tunedBands ? " " + tunedBands + (tunedBands === 1 ? " band uses" : " bands use") + " its own tuning." : "");
     }
-    wrap.innerHTML = out.bands.map(function (band, bi) {
+    var topologyStatus = S.bandTopologyMessage
+      ? '<p id="xpl-band-topology-status" class="muted" role="status">' + esc(S.bandTopologyMessage) + "</p>"
+      : "";
+    wrap.innerHTML = topologyStatus + out.bands.map(function (band) {
       var ref = band.ref;
       var cards = band.picks.map(function (r, ri) {
         var p = r.p;
         var vsRef = "";
         if (ref && ref.key !== p.key) {
           var dt = ref.time ? Math.round((1 - p.time / ref.time) * 1000) / 10 : null;
-          var dc = ref.cost ? Math.round((1 - p.cost / ref.cost) * 1000) / 10 : null;
+          var dc = S.xp === "plan" || !ref.cost ? null : Math.round((1 - p.cost / ref.cost) * 1000) / 10;
           vsRef = '<br><span class="muted">vs band-best ' + esc(shortLabel(ref)) + ': ' +
             (dt != null ? (dt >= 0 ? dt + "% less time" : Math.abs(dt) + "% more time") : "") +
             (dt != null && dc != null ? " · " : "") +
@@ -1121,7 +1148,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
         return '<div class="card"><span class="badge ' + (ri === 0 ? "open" : "src") + '">' + (ri === 0 ? "Best fit" : p.creator === band.picks[0].p.creator ? "Alternative" : "Alternative lab") + "</span> " +
           '<button type="button" class="xpl-linkbtn" data-pick="' + esc(p.key) + '"><strong>' + esc(shortLabel(p)) + "</strong></button>" +
           '<span class="muted"> · ' + esc(p.creator) + (p.harness ? " · " + esc(p.harness) : "") + "</span><br>" +
-          scoreWord() + " " + fmtN(p.score, 1) + " · " + fmt$(p.cost) + "/task · " + fmtT(p.time) + "/task · " +
+          scoreWord() + " " + fmtN(p.score, 1) + (S.xp === "plan" ? " · " : " · " + fmt$(p.cost) + "/task · ") + fmtT(p.time) + "/task · " +
           fmtN(band.best - p.score, 1) + " below band best · " + fmtN(r.factor / bestFactor, 2) + "× best tradeoff" + vsRef + "</div>";
       }).join("");
       var counts = {};
@@ -1134,8 +1161,9 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       }).join("");
       var whyCounts = Object.keys(counts).map(function (k) { return counts[k] + " · " + k; }).join(" &nbsp;·&nbsp; ");
       return "<h3>" + esc(band.label) + " · " + band.members.length + " variants" + (band.overridden.length ? ' <span class="badge src">Tuned</span>' : "") + "</h3>" +
+        bandTopologyControls(band, topologyCount) +
         '<p class="muted">Require score ≥ ' + fmtN(band.floor, 1) + " (band best " + fmtN(band.best, 1) + ", allowance " + band.settings.allow + " points)" +
-        (band.priceCeil != null ? " · Relative price ceiling " + fmt$(band.priceCeil) + " · Relative time ceiling " + fmtT(band.timeCeil) : " · no candidate carries all three measures") + "</p>" +
+        (S.xp === "plan" ? " · Plan ignores price; relative time ceiling " + fmtT(band.timeCeil) : band.priceCeil != null ? " · Relative price ceiling " + fmt$(band.priceCeil) + " · Relative time ceiling " + fmtT(band.timeCeil) : " · no candidate carries all three measures") + "</p>" +
         tuneBlock(band) +
         bandScatter(band) +
         '<div class="board">' + (cards || '<p class="muted">No recommendation survives the limits of this band.</p>') + "</div>" +
@@ -1159,6 +1187,40 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     });
     wrap.querySelectorAll("[data-recbandreset]").forEach(function (b) {
       b.addEventListener("click", function () { delete S.recBand[b.getAttribute("data-recbandreset")]; renderRecs(); });
+    });
+    wrap.querySelectorAll("[data-band-split]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var result = splitScoreBand(visPoints(), activeBandFractions(), Number(button.getAttribute("data-band-split")));
+        if (!result.ok) { S.bandTopologyMessage = result.reason; renderRecs(); return; }
+        S.bandFractions = result.fractions;
+        S.recBand = {};
+        S.bandTopologyMessage = "Score band split at " + fmtN(result.cut, 2) + "; per-band recommendation tuning was cleared. Cost and time comparison bands are unchanged.";
+        renderRecs();
+        renderBandComparisons();
+        enhanceCharts();
+      });
+    });
+    wrap.querySelectorAll("[data-band-merge]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var merged = mergeScoreBands(activeBandFractions(), Number(button.getAttribute("data-band-merge")));
+        if (!merged) return;
+        S.bandFractions = merged;
+        S.recBand = {};
+        S.bandTopologyMessage = "Adjacent score bands merged; per-band recommendation tuning was cleared. Cost and time comparison bands are unchanged.";
+        renderRecs();
+        renderBandComparisons();
+        enhanceCharts();
+      });
+    });
+    wrap.querySelectorAll("[data-band-even]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        S.bandFractions = null;
+        S.recBand = {};
+        S.bandTopologyMessage = "Score bands reset to even widths; per-band recommendation tuning was cleared. Cost and time comparison bands are unchanged.";
+        renderRecs();
+        renderBandComparisons();
+        enhanceCharts();
+      });
     });
     wrap.querySelectorAll("tbody tr").forEach(function (tr) {
       tr.addEventListener("click", function () { selectPoint(tr.getAttribute("data-key")); });
@@ -1220,8 +1282,8 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     });
     return bestKey;
   }
-  function bandLaneChart(title, metric, axisLabel, bands) {
-    var lanes = bands.filter(function (b) { return b.choices && b.choices.length; });
+  function bandLaneChart(title, metric, axisLabel, bands, preserveEmptyLanes) {
+    var lanes = preserveEmptyLanes ? bands : bands.filter(function (b) { return b.choices && b.choices.length; });
     var values = [];
     lanes.forEach(function (b) {
       b.members.forEach(function (p) {
@@ -1260,7 +1322,8 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     lanes.forEach(function (band, bi) {
       var cy = top + bi * row + row / 2;
       var label = band.label.length > 38 ? band.label.slice(0, 35) + "…" : band.label;
-      svg += '<text x="8" y="' + (cy + 3) + '" font-size="9" fill="#c9d1d9">' + esc(label) + "</text>";
+      var fullLabel = band.ariaLabel || band.label;
+      svg += '<text class="xpl-band-lane-label" x="8" y="' + (cy + 3) + '" font-size="9" fill="#c9d1d9" role="img" aria-label="' + esc(fullLabel) + '">' + esc(label) + '<title>' + esc(fullLabel) + "</title></text>";
       svg += '<line x1="' + left + '" y1="' + cy + '" x2="' + (width - right) + '" y2="' + cy + '" stroke="#30363d"/>';
       band.choices.forEach(function (p, pi) {
         var v = p[metric];
@@ -1269,13 +1332,13 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
         var isLeader = leader && leader.key === p.key;
         var py = cy + ((pi % 5) - 2) * 2.5;
         var color = famColor[p.family] || "#8b949e";
-        var desc = shortLabel(p) + " — " + axisLabel + " " + valueLabel(v);
+        var desc = fullLabel + " — " + shortLabel(p) + " — " + axisLabel + " " + valueLabel(v);
         const pointX = x(v).toFixed(1);
         const pointY = py.toFixed(1);
         svg += '<g class="xpt-control" data-pick="' + esc(p.key) + '" tabindex="0" role="button" aria-label="' + esc("Select " + desc) + '"><circle class="xpt-hit" cx="' + pointX + '" cy="' + pointY + '" r="40"/><circle class="xpt" cx="' + pointX + '" cy="' + pointY + '" r="' + (isLeader ? 5 : 3.8) + '" fill="' + color + '" fill-opacity="' + (isLeader ? 0.95 : 0.65) + '" stroke="' + (isLeader ? "#fff" : color) + '" stroke-width="' + (isLeader ? 1.5 : 0.8) + '"/><title>' + esc(desc + (isLeader ? " — band leader" : " — near-leader")) + "</title></g>";
       });
     });
-    return '<div class="xpl-band-lane-wrap">' + svg + "</svg></div>";
+    return '<div class="xpl-band-lane-wrap chart">' + svg + "</svg></div>";
   }
   function bandGroup(title, blurb, bands, laneMetric, axisLabel) {
     var rowsHtml = bands.map(function (b) {
@@ -1295,7 +1358,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     var scoreWin = 2 * scale, timeWin = 0.10 * scale, priceWin = 0.25 * scale;
     var costEdges = logEdges(rows.map(function (p) { return p.cost; }), n);
     var timeEdges = logEdges(rows.map(function (p) { return p.time; }), n);
-    var sEdges = scoreEdges(rows, n);
+    var sEdges = scoreEdges(rows, n, S.bandFractions);
     function groupBy(edges, get) {
       var out = [];
       for (var i = 0; i < edges.length - 1; i++) out.push([]);
@@ -1337,7 +1400,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
         var choices = priced.filter(function (p) { return lead != null && p.cost <= lead * (1 + priceWin); }).sort(function (a, b) { return cmpAsc(a.cost, b.cost); });
         return { label: scoreWord() + " band " + (i + 1) + " · " + scoreLabel(i), members: members, choices: choices };
       });
-      var h2 = bandGroup("Lowest task cost within each score band", "Bands split the selected score range evenly; each model appears in one score band; near-price window " + Math.round(priceWin * 100) + "%.", g2);
+      var h2 = bandGroup("Lowest task cost within each score band", "Score bands use the same selected boundaries as recommendations (evenly split by default); each model appears in one score band; near-price window " + Math.round(priceWin * 100) + "%.", g2);
       // 3. Fastest within each score band
       var g3 = groupBy(sEdges, function (p) { return p.score; }).map(function (members, i) {
         var timed = members.filter(function (p) { return p.time != null; });
@@ -1345,7 +1408,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
         var choices = timed.filter(function (p) { return lead != null && p.time <= lead * (1 + timeWin); }).sort(function (a, b) { return cmpAsc(a.time, b.time); });
         return { label: scoreWord() + " band " + (i + 1) + " · " + scoreLabel(i), members: members, choices: choices };
       });
-      var h3 = bandGroup("Fastest within each score band", "Within " + Math.round(timeWin * 100) + "% of the band's speed leader.", g3, "time", "Time / task (lower is faster)");
+      var h3 = bandGroup("Fastest within each score band", "The same selected score boundaries as recommendations; within " + Math.round(timeWin * 100) + "% of the band's speed leader.", g3, "time", "Time / task (lower is faster)");
     }
     if (timeEdges.length > 1) {
       // 4. Smartest within each speed band (slowest first, as Site 1)
@@ -1358,11 +1421,11 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       }).reverse();
       var h4 = bandGroup("Smartest within each speed band", "Selected speed values split into ordered, non-overlapping bands from slowest to fastest; near-leaders within the score window.", g4, "score", scoreWord() + " (higher is better)");
       // 6. Lowest price within each speed target
-      var timedAll = rows.filter(function (p) { return p.time != null; }).map(function (p) { return p.time; }).sort(function (a, b) { return a - b; });
+      var timedAll = rows.filter(function (p) { return p.time != null; }).map(function (p) { return p.time; });
       var tiers = [];
       for (var ti = 0; ti < costEdges.length - 1; ti++) tiers.push(ti);
       var g6 = [50, 75, 90, 100].map(function (q) {
-        var thr = timedAll.length ? timedAll[Math.min(timedAll.length - 1, Math.ceil((q / 100) * timedAll.length) - 1)] : null;
+        var thr = fastestPercentileThreshold(timedAll, q);
         var cells = tiers.map(function (ci) {
           var qual = rows.filter(function (p) { return p.cost != null && p.time != null && thr != null && p.time <= thr && bandIndex(p.cost, costEdges) === ci; });
           if (!qual.length) return { label: "Tier " + (ci + 1) + " · " + costLabel(ci), members: [], choices: [], leader: null, empty: '<span class="muted">No model meets this target in this band.</span>' };
@@ -1370,7 +1433,12 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
           var near = qual.filter(function (p) { return p.cost <= cheapest.cost * (1 + priceWin); }).sort(function (a, b) { return cmpAsc(a.cost, b.cost); });
           return { label: "Tier " + (ci + 1) + " · " + costLabel(ci), members: qual, choices: near, leader: cheapest };
         });
-        return { label: q === 100 ? "Fastest available (100th percentile)" : "At least " + q + "th percentile", threshold: thr, cells: cells };
+        return {
+          label: q === 100 ? "Fastest available (100th percentile)" : "At least " + q + "th percentile",
+          laneLabel: q === 100 ? "Fastest (100th)" : "≥ " + q + "th percentile",
+          threshold: thr,
+          cells: cells,
+        };
       });
       var targetRows = g6.map(function (target) {
         return "<tr><th scope=\\\"row\\\"><strong>" + target.label + '</strong><br><span class="muted">time ≤ ' + fmtT(target.threshold) + "</span></th>" + target.cells.map(function (cell) {
@@ -1379,13 +1447,19 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       }).join("");
       var g6Lanes = [];
       g6.forEach(function (target) {
-        target.cells.forEach(function (cell) {
-          g6Lanes.push({ label: target.label + " · " + cell.label, members: cell.members, choices: cell.choices, leader: cell.leader });
+        target.cells.forEach(function (cell, ci) {
+          g6Lanes.push({
+            label: target.laneLabel + " · Tier " + (ci + 1),
+            ariaLabel: target.label + " · " + cell.label,
+            members: cell.members,
+            choices: cell.choices,
+            leader: cell.leader,
+          });
         });
       });
       var h6 = '<h3>Lowest price within each speed target</h3><p class="muted">Each speed target is split into the selected number of log-spaced task-cost bands; nearby options within ' + Math.round(priceWin * 100) + "% of the tier's cheapest.</p>" +
         '<div class="tblwrap"><table class="xpl-table"><caption>Lowest price within each speed target</caption><thead><tr><th scope="col">Speed target</th>' + tiers.map(function (ci) { return "<th scope=\\\"col\\\">Tier " + (ci + 1) + " · " + esc(costLabel(ci)) + "</th>"; }).join("") + "</tr></thead><tbody>" + targetRows + "</tbody></table></div>";
-      h6 += bandLaneChart("Lowest price within each speed target", "cost", "USD / task (lower is cheaper)", g6Lanes);
+      h6 += bandLaneChart("Lowest price within each speed target", "cost", "USD / task (lower is cheaper)", g6Lanes, true);
     }
     html = (typeof h1 !== "undefined" ? h1 : "") + (typeof h2 !== "undefined" ? h2 : "") + (typeof h3 !== "undefined" ? h3 : "") + (typeof h4 !== "undefined" ? h4 : "") + (typeof h5 !== "undefined" ? h5 : "") + (typeof h6 !== "undefined" ? h6 : "");
     wrap.innerHTML = html || '<p class="muted">No banded comparisons can be built — the visible configurations lack the measures they need.</p>';
@@ -1459,6 +1533,73 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
   function project(e) {
     return projectTask(e, S.pj, AA_POINTS, CAI_POINTS);
   }
+  function renderCompareTray() {
+    var count = document.getElementById("xpl-compare-count");
+    var content = document.getElementById("xpl-compare-content");
+    if (!count || !content || !CATALOG) return;
+    if (!CATALOG.length) {
+      count.textContent = "0 of 6 selected";
+      content.innerHTML = '<p class="muted">No catalog models are available to compare.</p>';
+      return;
+    }
+    var catalogIds = Object.create(null);
+    CATALOG.forEach(function (e) { catalogIds[e.id] = true; });
+    var selected = [];
+    var seen = Object.create(null);
+    (Array.isArray(S.compareModels) ? S.compareModels : []).forEach(function (id) {
+      if (typeof id !== "string" || !catalogIds[id] || seen[id] || selected.length >= 6) return;
+      seen[id] = true;
+      selected.push(id);
+    });
+    S.compareModels = selected;
+    var entries = selected.map(function (id) {
+      return CATALOG.find(function (e) { return e.id === id; });
+    }).filter(Boolean);
+    count.textContent = entries.length + " of 6 selected";
+    if (!entries.length) {
+      content.innerHTML = '<p class="muted">Compare up to six catalog models side by side. Add models with the buttons in the catalog below.</p>';
+      return;
+    }
+    var metrics = [
+      ["Provider / plan", function (e) { return esc(e.providerName) + (e.plan ? " · " + esc(e.plan) : ""); }],
+      ["Context", function (e) { return fmtCtx(e.contextLimit); }],
+      ["Variants", function (e) { return e.variants.length ? esc(e.variants.join(", ")) : "—"; }],
+      ["Pool seats", function (e) { return e.routes.length ? e.routes.map(esc).join(", ") : "—"; }],
+      ["AA score", function (e) { return fmtN(e.aaScore, 1); }],
+      ["AA cost / task", function (e) { return fmt$(e.aaCostPerTask); }],
+      ["Effective cost / task", function (e) { var cost = effCost(e); return cost == null ? "—" : fmt$(cost); }],
+      ["AA time / task", function (e) { return fmtT(e.aaTimePerTask); }],
+      ["Projected cost / task", function (e) { var p = project(e); return p.cost == null ? "—" : "~" + fmt$(p.cost); }],
+      ["Projected time / task", function (e) { var p = project(e); return p.time == null ? "—" : "~" + fmtT(p.time); }],
+      ["Catalog status", function (e) { return e.configured === false ? "AA-only · non-routable" : e.disabled ? "Configured · disabled" : "Configured"; }],
+    ];
+    var headers = entries.map(function (e) {
+      return '<th scope="col"><strong>' + esc(e.name) + '</strong><br><code>' + esc(e.id) +
+        '</code><br><button type="button" class="xpl-ctl-btn" data-compare-remove="' + esc(e.id) +
+        '" aria-label="Remove ' + esc(e.name) + ' from comparison">Remove</button></th>';
+    }).join("");
+    var rows = metrics.map(function (metric) {
+      return '<tr><th scope="row">' + metric[0] + "</th>" + entries.map(function (e) {
+        return "<td>" + metric[1](e) + "</td>";
+      }).join("") + "</tr>";
+    }).join("");
+    content.innerHTML = '<div class="tblwrap"><table class="xpl-table"><caption>Side-by-side model comparison, in selected order</caption><thead><tr><th scope="col">Fact</th>' +
+      headers + "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      (entries.length >= 6 ? '<p class="muted">The tray is full. Remove a model to add another.</p>' : "");
+    content.querySelectorAll("[data-compare-remove]").forEach(function (button) {
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        S.compareModels = toggleCompareSelection(S.compareModels, button.getAttribute("data-compare-remove"), 6);
+        renderModels();
+      });
+    });
+  }
+  function refreshSelectedCatalogDetail() {
+    if (S.tab === "models" && S.sel && CATALOG && CATALOG.some(function (entry) { return entry.id === S.sel; })) {
+      selectCatalog(S.sel);
+    }
+  }
   function renderModels() {
     var tb = document.getElementById("xpl-mrows");
     if (!tb) return;
@@ -1470,17 +1611,29 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     tb.innerHTML = rows.map(function (e) {
       var ec = effCost(e);
       var proj = project(e);
+      var compared = S.compareModels.indexOf(e.id) >= 0;
+      var compareFull = S.compareModels.length >= 6;
       return '<tr data-sel="' + esc(e.id) + '" data-mid="' + esc(e.id) + '"><td><strong>' + esc(e.name) + '</strong><br><span class="muted"><code>' + esc(e.id) + "</code></span>" + (e.configured === false ? '<br><span class="badge stale">Unconfigured · non-routable · AA ' + (e.estimated ? 'estimated' : 'measured') + '</span>' : '') + '</td>' +
         "<td>" + esc(e.providerName) + (e.plan ? '<br><span class="badge src">' + esc(e.plan) + "</span>" : "") + (e.disabled ? ' <span class="badge stale">disabled</span>' : "") + '</td>' +
         '<td class="num">' + fmtCtx(e.contextLimit) + "</td>" +
         "<td>" + (e.variants.length ? esc(e.variants.join(", ")) : "—") + "</td>" +
         "<td>" + (e.routes.length ? e.routes.map(function (r) { return '<span class="badge open">' + esc(r) + "</span>"; }).join(" ") : '<span class="muted">—</span>') + "</td>" +
         '<td class="num">' + fmtN(e.aaScore, 1) + '</td><td class="num xpl-costcol">' + fmt$(e.aaCostPerTask) + '</td><td class="num xpl-costcol">' + (ec != null ? fmt$(ec) : "—") + '</td><td class="num">' + fmtT(e.aaTimePerTask) + '</td>' +
-        '<td class="num xpl-costcol">' + (proj.cost != null ? "~" + fmt$(proj.cost) : "—") + '</td><td class="num">' + (proj.time != null ? "~" + fmtT(proj.time) : "—") + '</td><td class="num xpl-costcol">' + (e.aaScore != null && proj.cost ? fmtN(e.aaScore / proj.cost, 1) : "—") + "</td></tr>";
+        '<td class="num xpl-costcol">' + (proj.cost != null ? "~" + fmt$(proj.cost) : "—") + '</td><td class="num">' + (proj.time != null ? "~" + fmtT(proj.time) : "—") + '</td><td class="num xpl-costcol">' + (e.aaScore != null && proj.cost ? fmtN(e.aaScore / proj.cost, 1) : "—") + "</td>" +
+        '<td><button type="button" class="xpl-ctl-btn" data-compare-model="' + esc(e.id) + '" aria-pressed="' + compared + '"' + (!compared && compareFull ? ' disabled title="The tray is full; remove a model to add another"' : "") + ">" + (compared ? "Remove" : "Add to compare") + "</button></td></tr>";
     }).join("");
     tb.querySelectorAll("tr").forEach(function (tr) {
       tr.addEventListener("click", function () { selectCatalog(tr.getAttribute("data-mid")); });
     });
+    tb.querySelectorAll("[data-compare-model]").forEach(function (button) {
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        S.compareModels = toggleCompareSelection(S.compareModels, button.getAttribute("data-compare-model"), 6);
+        renderModels();
+      });
+    });
+    renderCompareTray();
     markSelectedRow();
   }
   function buildFilterOptions() {
@@ -1617,7 +1770,13 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
   var bandsEl = document.getElementById("xf-bands");
   // Band overrides are keyed by score tier, and a different tier count
   // redraws every tier's score range, so changing the count clears them.
-  if (bandsEl) bandsEl.addEventListener("change", function (ev) { S.bandCount = Number(ev.target.value); S.recBand = {}; renderRecs(); renderBandComparisons(); enhanceCharts(); });
+  if (bandsEl) bandsEl.addEventListener("change", function (ev) {
+    S.bandCount = Number(ev.target.value);
+    S.bandFractions = null;
+    S.recBand = {};
+    S.bandTopologyMessage = "Band count changed; per-band recommendation tuning was cleared because the score tiers changed.";
+    renderRecs(); renderBandComparisons(); enhanceCharts();
+  });
   var bandScaleEl = document.getElementById("xf-bandscale");
   if (bandScaleEl) bandScaleEl.addEventListener("change", function (ev) { S.bandScale = Number(ev.target.value); renderBandComparisons(); enhanceCharts(); });
   function syncRecInputs() {
@@ -1663,9 +1822,17 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     });
     var cv = document.getElementById("pj-cacheread-val");
     if (cv) cv.textContent = S.pj.cacheReadPct + "%";
+    var tv = document.getElementById("pj-throughput-factor-val");
+    if (tv) tv.textContent = (Number(S.pj.throughputFactor) || 1) + "×";
+    var lv = document.getElementById("pj-latency-factor-val");
+    if (lv) lv.textContent = (Number(S.pj.latencyFactor) || 1) + "×";
   }
   document.querySelectorAll("[data-pj]").forEach(function (el) {
-    var on = function () { S.pj[el.getAttribute("data-pj")] = el.value; syncPjInputs(); if (S.tab === "models") renderModels(); };
+    var on = function () {
+      S.pj[el.getAttribute("data-pj")] = el.value;
+      syncPjInputs();
+      if (S.tab === "models") { renderModels(); refreshSelectedCatalogDetail(); }
+    };
     el.addEventListener("input", on);
     el.addEventListener("change", on);
   });
@@ -1680,7 +1847,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       if (!preset) return;
       Object.keys(preset).forEach(function (k) { S.pj[k] = preset[k]; });
       syncPjInputs();
-      if (S.tab === "models") renderModels();
+      if (S.tab === "models") { renderModels(); refreshSelectedCatalogDetail(); }
     });
   });
   var recExport = document.getElementById("xpl-rec-export");
@@ -1791,7 +1958,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       measuredOnly: S.measuredOnly, hideDisabled: S.hideDisabled, hidden: S.hidden, sizeBy: S.sizeBy, labelBy: S.labelBy, overlays: S.overlays,
       limitBy: S.limitBy, magBy: S.magBy,
       tasksMode: S.tasksMode, baseline: S.baseline, sortKey: S.sortKey, sortDir: S.sortDir, dom: S.dom, pfCut: S.pfCut, bandCount: S.bandCount,
-      bandScale: S.bandScale, rec: S.rec, recBand: S.recBand, pj: S.pj, ineq: S.ineq,
+      bandScale: S.bandScale, bandFractions: S.bandFractions, rec: S.rec, recBand: S.recBand, pj: S.pj, ineq: S.ineq,
     }));
   }
   function syncStaticControls() {
@@ -1827,7 +1994,10 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
   function applySetup(st) {
     if (!st || typeof st !== "object") return;
     ["tab", "persp", "xp", "q", "creator", "fam", "bench", "effortAny", "providerAny", "elig", "pooledOnly", "measuredOnly", "hideDisabled", "tasksMode", "baseline", "pfCut", "bandCount", "bandScale", "sortKey", "sortDir"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
-    ["efforts", "providers", "off", "hidden", "sizeBy", "labelBy", "overlays", "limitBy", "magBy", "rec", "recBand", "pj", "ineq", "dom"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
+    ["efforts", "providers", "off", "hidden", "sizeBy", "labelBy", "overlays", "limitBy", "magBy", "rec", "recBand", "bandFractions", "ineq", "dom"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
+    if (st.pj !== undefined) S.pj = Object.assign({ throughputFactor: 1, latencyFactor: 1 }, st.pj);
+    S.bandFractions = st.bandFractions === undefined ? null : normalizeBandFractions(st.bandFractions);
+    S.bandTopologyMessage = "";
     // A setup saved before per-band tuning (#1400) carries no recBand:
     // it restores with every band on the global settings.
     if (st.recBand === undefined || !st.recBand || typeof st.recBand !== "object") S.recBand = {};
@@ -1906,7 +2076,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       baseline: "", pfCut: "50", bandCount: 3, bandScale: 1,
       rec: { allow: 5, speedPriority: 85, priceAllow: 500, slowAllow: 2, altWindow: 2, diversity: "lab", dominance: "lab", perBand: 3, maxCost: "", maxSec: "" },
       recBand: {},
-      pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, window: "peak" },
+      pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, throughputFactor: 1, latencyFactor: 1, window: "peak" },
       ineq: { mode: "off", combine: "and", conds: [{ metric: "score", op: ">=", value: "" }, { metric: "cost", op: "<=", value: "" }, { metric: "time", op: "<=", value: "" }] },
       sortKey: "", sortDir: "desc", dom: { dominated: false, slower: false, dumber: false, pricier: false },
     });
@@ -2072,6 +2242,9 @@ export function renderAa(section: AaFeedSection | null, provenance: Provenance, 
 <div class="card"><strong>${catalog.filter((e) => e.configured !== false && e.routes.length > 0).length} pooled</strong> · ${catalog.filter((e) => e.aaScore !== null).length} AA-measured/estimated<br><span class="muted">Pooled = at least one route sends it work; ranking-only rows are explicitly non-routable</span></div>
 </div>`
     : `<div class="banner">The collector has not carried the fleet catalog yet — it is built from the same <code>.opencode/opencode.jsonc</code> read as the coverage section and appears once a collector build that knows it has run. No catalog is shown rather than a stale one.</div>`;
+  const modelCompareTray = catalog
+    ? `<div class="card" id="xpl-compare-tray" aria-live="polite"><h3>Compare tray <span id="xpl-compare-count">0 of 6 selected</span></h3><div id="xpl-compare-content"><p class="muted">Compare up to six catalog models side by side. Add models with the buttons in the catalog below.</p></div></div>`
+    : "";
   const explorerJson = jsonForScript(
     JSON.stringify({
       batch: s.batch,
@@ -2171,10 +2344,10 @@ ${aaTabAge}
 <h3>Price–speed trade-offs</h3>
 <div class="tblwrap"><table class="xpl-table"><caption>Pareto frontier — price and speed trade-offs</caption><thead><tr><th scope="col">Model / effort</th><th scope="col" class="num">Time / task</th><th scope="col" class="num xpl-costcol">Cost / task</th><th scope="col" class="num">Score · context</th></tr></thead><tbody id="xpl-pf-ps"></tbody></table></div>
 <h2>Recommendations</h2>
-<p class="muted">Build a useful shortlist: first require a near-top score in each band, then trade price against speed and choose distinct labs. Score bands are non-overlapping and calculated from the filtered population before tradeoff limits; absolute limits apply first, then relative price/speed limits against the cheapest and fastest near-top models passing them. Unknown selected values cannot be recommended.</p>
+<p class="muted">Build a useful shortlist: first require a near-top score in each band, then trade price against speed and choose distinct labs. Score bands are non-overlapping and calculated from the filtered population before tradeoff limits; split/merge customizes score bands only, while cost and time comparisons keep the even-band count. Absolute limits apply first, then relative price/speed limits against the cheapest and fastest near-top models passing them. Unknown selected values cannot be recommended.</p>
 <div class="card xpl-filters">
 <span role="group" aria-label="Recommendation presets"><button type="button" class="xpl-ctl-btn" data-recpreset="fast">Fast near-top</button><button type="button" class="xpl-ctl-btn" data-recpreset="balanced">Balanced</button><button type="button" class="xpl-ctl-btn" data-recpreset="diversity">More lab diversity</button><button type="button" class="xpl-ctl-btn" data-recpreset="budget">Tight budget</button><button type="button" class="xpl-ctl-btn" data-recpreset="reset">Reset tradeoffs</button></span>
-<label>Score bands <select id="xf-bands"><option value="2">2 tiers</option><option value="3" selected>3 tiers</option><option value="4">4 tiers</option><option value="5">5 tiers</option><option value="6">6 tiers</option><option value="8">8 tiers</option></select></label>
+<label title="Set the even-width score bands and cost/time comparison count. Split and merge controls customize score bands only.">Even band count <select id="xf-bands"><option value="2">2 tiers</option><option value="3" selected>3 tiers</option><option value="4">4 tiers</option><option value="5">5 tiers</option><option value="6">6 tiers</option><option value="7">7 tiers</option><option value="8">8 tiers</option></select></label>
 <label>Allow score below band best <input type="number" data-rec="allow" value="5" min="0" step="1" style="width:4em"> points</label>
 <label>Favor price ← → favor speed <input type="range" data-rec="speedPriority" min="0" max="100" step="5" value="85"> <span id="rec-speedpriority-val">85% speed</span></label>
 <label>Extra price above cheapest near-top <input type="number" data-rec="priceAllow" value="500" min="0" step="50" style="width:5em"> %</label>
@@ -2206,6 +2379,7 @@ ${catalogTabAge}
 <h2>The fleet's model universe</h2>
 <p class="muted">Configured models from the fleet provider catalogs plus AA-ranked families without a provider definition. Ranking-only rows are data-only, explicitly unconfigured/non-routable, and preserve measured versus estimated status. Click a row for details.</p>
 ${modelCards}
+${modelCompareTray}
 <h3>Task projection — estimated, not measured</h3>
 <p class="muted">The task-assumptions projection from the ChatGPT coding explorer: set the shape of a task and every model with a recorded token rate gets an estimated cost and time, marked ~. Prices come only from the ainventory price event log joined onto this catalog (the band your per-turn input falls in); a model with no recorded rate — or missing a rate the assumptions need — shows —, never a guess. Time borrows the family's measured TTFT and throughput. Cache-storage hours are not modelled: the price log carries no storage rate.</p>
 <div class="card xpl-filters">
@@ -2217,11 +2391,14 @@ ${modelCards}
 <label>Cache read share <input type="range" data-pj="cacheReadPct" min="0" max="100" step="5" value="50"> <span id="pj-cacheread-val">50%</span></label>
 <label>Writes / uncached <input type="number" data-pj="writesPct" value="0" min="0" max="100" style="width:4em"> %</label>
 <label>Tool overhead / turn <input type="number" data-pj="overheadSec" value="10" min="0" style="width:4em"> s</label>
+<label>Measured throughput × throughput factor <input type="range" data-pj="throughputFactor" min="0.5" max="2" step="0.1" value="1"> <span id="pj-throughput-factor-val">1×</span></label>
+<label>TTFT × latency factor <input type="range" data-pj="latencyFactor" min="0.5" max="2" step="0.1" value="1"> <span id="pj-latency-factor-val">1×</span></label>
+<span class="muted">Projected time = turns × (TTFT × latency factor + answer tokens ÷ (measured throughput × throughput factor) + tool overhead).</span>
 <label>Rate window <select data-pj="window"><option value="peak" selected>Peak (conservative)</option><option value="offpeak">Off-peak</option></select></label>
 <span class="muted">The window applies to scheduled rates only (DeepSeek halves every token rate off-peak).</span>
 </div>
 <p class="muted" id="xpl-mcount"></p>
-<div class="tblwrap"><table class="xpl-table"><caption>Model catalog — providers, plans, and projected costs</caption><thead><tr><th scope="col">Model</th><th scope="col">Provider / plan</th><th scope="col" class="num">Context</th><th scope="col">Variants</th><th scope="col">Pool seats</th><th scope="col" class="num">AA score</th><th scope="col" class="num xpl-costcol">AA $/task</th><th scope="col" class="num xpl-costcol">Eff. $/task</th><th scope="col" class="num">AA time/task</th><th scope="col" class="num xpl-costcol">Proj. $/task ~</th><th scope="col" class="num">Proj. time/task ~</th><th scope="col" class="num xpl-costcol">AA score / proj. $</th></tr></thead><tbody id="xpl-mrows"></tbody></table></div>
+<div class="tblwrap"><table class="xpl-table"><caption>Model catalog — providers, plans, and projected costs</caption><thead><tr><th scope="col">Model</th><th scope="col">Provider / plan</th><th scope="col" class="num">Context</th><th scope="col">Variants</th><th scope="col">Pool seats</th><th scope="col" class="num">AA score</th><th scope="col" class="num xpl-costcol">AA $/task</th><th scope="col" class="num xpl-costcol">Eff. $/task</th><th scope="col" class="num">AA time/task</th><th scope="col" class="num xpl-costcol">Proj. $/task ~</th><th scope="col" class="num">Proj. time/task ~</th><th scope="col" class="num xpl-costcol">AA score / proj. $</th><th scope="col">Compare</th></tr></thead><tbody id="xpl-mrows"></tbody></table></div>
 </section>
 ${coverageHtml}
 <script type="application/json" id="xpl-data">${explorerJson}</script>`;

@@ -61,6 +61,8 @@ const ALGOS: [AlgorithmId; 3] = [
 fn make_roots(dir: &Path) {
     engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: "Test Org LLC".into(),
             country: "US".into(),
             algorithms: ALGOS.to_vec(),
@@ -598,7 +600,7 @@ fn a_csr_issued_broker_leaf_renews_without_its_private_key() {
     let der = cert_der(&new, &new.manifest.certificates[0].cert_path);
     // Oracle: the host's own key pair, which never left this test.
     let spki = fleet_cert::dns::spki_der(&der).unwrap();
-    assert!(spki.ends_with(&key.public_key_raw()));
+    assert!(spki.ends_with(key.public_key_raw()));
     assert!(sans(&der).contains(&"dns:queue-broker.fleet.internal".to_string()));
     assert!(sans(&der).iter().any(|s| s.starts_with("ip:")));
 }
@@ -928,7 +930,7 @@ fn a_csr_issued_leaf_rotates_only_from_a_csr_with_a_new_key() {
     assert!(
         fleet_cert::dns::spki_der(&der)
             .unwrap()
-            .ends_with(&new_key.public_key_raw())
+            .ends_with(new_key.public_key_raw())
     );
     assert!(sans(&der).contains(&"dns:queue-broker.fleet.internal".to_string()));
     assert!(sans(&der).iter().any(|s| s.starts_with("ip:")));

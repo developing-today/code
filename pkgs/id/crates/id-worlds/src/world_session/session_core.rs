@@ -9,6 +9,7 @@ use super::*;
 
 /// Serve one session against its resolved world, starting from its first frame.
 pub(crate) async fn run_world_session<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     frame: ClientFrame,
@@ -19,6 +20,10 @@ pub(crate) async fn run_world_session<I: SessionIo>(
     match frame {
         ClientFrame::Join {
             capability,
+            expected_module_hash,
+            expected_release_identity,
+            expected_agreement_digest,
+            preflight_surface,
             after,
             screen_patches,
             screen_msgpack,
@@ -32,10 +37,17 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 return;
             }
             joined(
+                hub,
                 service,
                 io,
                 world_name,
                 JoinCapability::from_wire(capability),
+                expected_module_hash,
+                expected_release_identity,
+                types::JoinPreflight {
+                    expected_agreement_digest,
+                    preflight_surface,
+                },
                 after,
                 screen_patches,
                 screen_msgpack,
@@ -48,11 +60,11 @@ pub(crate) async fn run_world_session<I: SessionIo>(
             )
             .await;
         }
-        ClientFrame::FormResult { .. } => {
+        ClientFrame::BlobPut { .. } | ClientFrame::FormResult { .. } => {
             let _ = send_error(
                 service.frame_meter(),
                 io,
-                "form results need a joined session",
+                "this frame needs a joined session",
             )
             .await;
         }
@@ -112,13 +124,16 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         // Query frames keep the session open for further queries: a client
         // can page through records, and may still join later on.
         ClientFrame::Info { .. }
+        | ClientFrame::PreflightQuery { .. }
         | ClientFrame::Metrics { .. }
         | ClientFrame::Records { .. }
+        | ClientFrame::SelectedRecords { .. }
         | ClientFrame::RecordsTicket { .. }
         | ClientFrame::Documents { .. }
         | ClientFrame::Document { .. }
         | ClientFrame::DownloadModule { .. } => {
             query_session(
+                hub,
                 service,
                 io,
                 frame,
@@ -367,6 +382,261 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 let _ = send_error(service.frame_meter(), io, message).await;
             }
         }
+        ClientFrame::DiscoverUpdates {
+            admin_token,
+            offered,
+        } => {
+            // Also gate here: direct world sessions must not reveal whether
+            // an active bundle exists before checking admin authority.
+            if service.authorize_admin(admin_token.as_deref()).is_err() {
+                audit_admin_frame(
+                    world_name,
+                    "DiscoverUpdates",
+                    "refused",
+                    serde_json::json!({}),
+                );
+                let _ = send_error(service.frame_meter(), io, "admin denied").await;
+                return;
+            }
+            io.mark_authorized();
+            let result = service.discover_updates(&offered).await;
+            audit_admin_frame(
+                world_name,
+                "DiscoverUpdates",
+                if result.is_ok() {
+                    "accepted"
+                } else {
+                    "refused"
+                },
+                serde_json::json!({}),
+            );
+            match result {
+                Ok(discovery) => {
+                    let _ = send_json(
+                        service.frame_meter(),
+                        io,
+                        &ServerFrame::UpdatesDiscovered {
+                            candidates: discovery.candidates,
+                            unverified: discovery
+                                .unverified
+                                .into_iter()
+                                .map(|(index, error)| (index, error.to_string()))
+                                .collect(),
+                        },
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    let _ = send_error(service.frame_meter(), io, &error.to_string()).await;
+                }
+            }
+        }
+        ClientFrame::ApplyUpdate {
+            admin_token,
+            bundle_hex,
+            seed,
+            approved,
+        } => {
+            // Also gate here: direct world sessions must not reveal whether
+            // an active bundle exists before checking admin authority.
+            if admin_token
+                .as_deref()
+                .is_some_and(|token| token.len() > MAX_ADMIN_TOKEN_BYTES)
+                || service.authorize_admin(admin_token.as_deref()).is_err()
+            {
+                audit_admin_frame(world_name, "ApplyUpdate", "refused", serde_json::json!({}));
+                let _ = send_error(service.frame_meter(), io, "admin denied").await;
+                return;
+            }
+            io.mark_authorized();
+            #[cfg(not(feature = "sandbox-exec"))]
+            {
+                let _ = (bundle_hex, seed, approved, caller_account);
+                audit_admin_frame(
+                    world_name,
+                    "ApplyUpdate",
+                    "refused",
+                    serde_json::json!({"reason": "sandbox_disabled"}),
+                );
+                let _ = send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some("update_install_failed"),
+                    "program updates require the sandbox feature",
+                )
+                .await;
+            }
+            #[cfg(feature = "sandbox-exec")]
+            {
+                use crate::program_update::{
+                    BundleUpdate, BundleUpdateError, EnvelopeBreach, UpdateRefusal,
+                };
+
+                let Some(bundle_bytes) = decode_hex(&bundle_hex).filter(|bytes| !bytes.is_empty())
+                else {
+                    audit_admin_frame(
+                        world_name,
+                        "ApplyUpdate",
+                        "refused",
+                        serde_json::json!({"reason": "invalid_bundle"}),
+                    );
+                    let _ = send_error_with_code(
+                        service.frame_meter(),
+                        io,
+                        Some("invalid_bundle"),
+                        "bundle_hex must be valid hexadecimal",
+                    )
+                    .await;
+                    return;
+                };
+                let result = service
+                    .update_bundle_as(
+                        admin_token.as_deref(),
+                        &bundle_bytes,
+                        seed.unwrap_or(0),
+                        approved,
+                        caller_account.as_deref(),
+                    )
+                    .await;
+                let outcome = match &result {
+                    Ok(BundleUpdate::Applied { .. }) => "accepted",
+                    Ok(BundleUpdate::ApprovalRequired(_)) => "approval_required",
+                    Err(_) => "refused",
+                };
+                // Never record admin_token or seed (seed is in redacted_keys).
+                audit_admin_frame(
+                    world_name,
+                    "ApplyUpdate",
+                    outcome,
+                    serde_json::json!({"approved": approved}),
+                );
+                match result {
+                    Ok(BundleUpdate::Applied {
+                        module_hash,
+                        sequence,
+                        summary,
+                    }) => {
+                        let _ = send_json(
+                            service.frame_meter(),
+                            io,
+                            &ServerFrame::UpdateApplied {
+                                module_hash,
+                                sequence,
+                                summary,
+                            },
+                        )
+                        .await;
+                    }
+                    Ok(BundleUpdate::ApprovalRequired(summary)) => {
+                        let _ = send_json(
+                            service.frame_meter(),
+                            io,
+                            &ServerFrame::UpdateApprovalRequired { summary },
+                        )
+                        .await;
+                    }
+                    Err(error) => {
+                        let message = match &error {
+                            BundleUpdateError::RolledBack(summary) => {
+                                let reasons: Vec<String> = summary
+                                    .breaches
+                                    .iter()
+                                    .map(|breach| match breach {
+                                        EnvelopeBreach::MigrationFailed { reason } => {
+                                            format!("{}: {reason}", breach.term())
+                                        }
+                                        other => other.term().to_owned(),
+                                    })
+                                    .collect();
+                                if reasons.is_empty() {
+                                    error.to_string()
+                                } else {
+                                    format!("{error} ({})", reasons.join("; "))
+                                }
+                            }
+                            _ => error.to_string(),
+                        };
+                        match &error {
+                            BundleUpdateError::Install(InstallError::Unauthorized) => {
+                                let _ = send_error(service.frame_meter(), io, "admin denied").await;
+                            }
+                            BundleUpdateError::Refused(UpdateRefusal::WrongLine { .. }) => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("update_wrong_line"),
+                                    &message,
+                                )
+                                .await;
+                            }
+                            BundleUpdateError::Refused(UpdateRefusal::NotNewer { .. }) => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("update_not_newer"),
+                                    &message,
+                                )
+                                .await;
+                            }
+                            BundleUpdateError::QuotaExceeded(_) => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("update_quota_exceeded"),
+                                    &message,
+                                )
+                                .await;
+                            }
+                            BundleUpdateError::RolledBack(_) => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("update_rolled_back"),
+                                    &message,
+                                )
+                                .await;
+                            }
+                            BundleUpdateError::NotABundleInstall => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("not_a_bundle_install"),
+                                    &message,
+                                )
+                                .await;
+                            }
+                            BundleUpdateError::Bundle(_) => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("invalid_bundle"),
+                                    &message,
+                                )
+                                .await;
+                            }
+                            BundleUpdateError::Tombstoned(_) => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("update_tombstoned"),
+                                    &message,
+                                )
+                                .await;
+                            }
+                            BundleUpdateError::Install(_) => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("update_install_failed"),
+                                    &message,
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         ClientFrame::EventHistoryAdmin { admin_token } => {
             let result = event_history_admin_session(service, io, &admin_token).await;
             audit_admin_frame(
@@ -455,7 +725,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 }
             }
         }
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         ClientFrame::Compile {
             admin_token,
             files,
@@ -491,7 +761,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 }
             }
         }
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         ClientFrame::Compile { .. } => {
             audit_admin_frame(world_name, "Compile", "refused", serde_json::json!({}));
             let _ = send_error(
@@ -510,6 +780,12 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         | ClientFrame::SetCrossWorldWrite { .. }
         | ClientFrame::ForceCrossWorldWrite { .. }
         | ClientFrame::SetFileScope { .. }
+        | ClientFrame::SetWorldLock { .. }
+        | ClientFrame::ClearWorldLock { .. }
+        | ClientFrame::GetWorldLocks { .. }
+        | ClientFrame::TestWorldLock { .. }
+        | ClientFrame::AddTag { .. }
+        | ClientFrame::RemoveTag { .. }
         | ClientFrame::Chat { .. }
         | ClientFrame::Attenuate { .. }
         | ClientFrame::DelegateToFriend { .. }
@@ -540,6 +816,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
 /// denies, or sends a frame that
 /// ends the session. A `join` frame switches to the joined session.
 async fn query_session<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     first: ClientFrame,
@@ -577,6 +854,10 @@ async fn query_session<I: SessionIo>(
         match frame {
             ClientFrame::Join {
                 capability,
+                expected_module_hash,
+                expected_release_identity,
+                expected_agreement_digest,
+                preflight_surface,
                 after,
                 screen_patches,
                 screen_msgpack,
@@ -590,10 +871,17 @@ async fn query_session<I: SessionIo>(
                     return;
                 }
                 joined(
+                    hub,
                     service,
                     io,
                     world_name,
                     JoinCapability::from_wire(capability),
+                    expected_module_hash,
+                    expected_release_identity,
+                    types::JoinPreflight {
+                        expected_agreement_digest,
+                        preflight_surface,
+                    },
                     after,
                     screen_patches,
                     screen_msgpack,
@@ -606,6 +894,16 @@ async fn query_session<I: SessionIo>(
                 )
                 .await;
                 return;
+            }
+            ClientFrame::PreflightQuery {
+                capability,
+                surface,
+            } => {
+                if !preflight::handle_preflight_query(service, io, world_name, capability, surface)
+                    .await
+                {
+                    return;
+                }
             }
             ClientFrame::Info { capability } => {
                 let token = JoinCapability::from_wire(capability);
@@ -638,7 +936,9 @@ async fn query_session<I: SessionIo>(
                     Ok(_) => {
                         io.mark_authorized();
                         match service.world().metrics().await {
-                            Ok(metrics) => {
+                            Ok(mut metrics) => {
+                                metrics.host_capacity = Some(hub.capacity_metrics());
+                                metrics.overload = Some(hub.overload_report());
                                 if !send_json(
                                     service.frame_meter(),
                                     io,
@@ -679,6 +979,39 @@ async fn query_session<I: SessionIo>(
                     token,
                     prefix.as_deref(),
                     after.as_deref(),
+                )
+                .await
+                {
+                    let _ = send_error_with_code(
+                        service.frame_meter(),
+                        io,
+                        Some(RECORDS_FETCH_FAILED_CODE),
+                        message,
+                    )
+                    .await;
+                    return;
+                }
+            }
+            ClientFrame::SelectedRecords {
+                capability,
+                ids,
+                max_objects,
+                max_bytes,
+                request_id,
+            } => {
+                let token = JoinCapability::from_wire(capability);
+                if service.world().participant_id(token.clone()).await.is_ok() {
+                    io.mark_authorized();
+                }
+                if let Err(message) = selected_records_session(
+                    service.frame_meter(),
+                    service.world(),
+                    io,
+                    token,
+                    &ids,
+                    max_objects,
+                    max_bytes,
+                    request_id,
                 )
                 .await
                 {

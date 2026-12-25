@@ -1,0 +1,50 @@
+[
+  {
+    "sha": "da7d56e1da13a33671003196f4071121485360a7",
+    "filename": "bun.lock",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 0,
+    "changes": 1,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/10c67fe1c16730ff6f4f90127a6855ebf4406b6e/bun.lock",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/10c67fe1c16730ff6f4f90127a6855ebf4406b6e/bun.lock",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/bun.lock?ref=10c67fe1c16730ff6f4f90127a6855ebf4406b6e",
+    "patch": "@@ -37,6 +37,7 @@\n       \"dependencies\": {\n         \"@aws-sdk/credential-providers\": \"3.1057.0\",\n         \"@opencode/schema\": \"workspace:*\",\n+        \"@opencode/util\": \"workspace:*\",\n         \"@smithy/eventstream-codec\": \"4.2.14\",\n         \"@smithy/util-utf8\": \"4.2.2\",\n         \"aws4fetch\": \"1.0.20\","
+  },
+  {
+    "sha": "7fa5e6df9a61375cbb043e8673ec574bcacf401f",
+    "filename": "packages/ai/package.json",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 0,
+    "changes": 1,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/10c67fe1c16730ff6f4f90127a6855ebf4406b6e/packages%2Fai%2Fpackage.json",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/10c67fe1c16730ff6f4f90127a6855ebf4406b6e/packages%2Fai%2Fpackage.json",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fpackage.json?ref=10c67fe1c16730ff6f4f90127a6855ebf4406b6e",
+    "patch": "@@ -33,6 +33,7 @@\n     \"@smithy/eventstream-codec\": \"4.2.14\",\n     \"@smithy/util-utf8\": \"4.2.2\",\n     \"@opencode/schema\": \"workspace:*\",\n+    \"@opencode/util\": \"workspace:*\",\n     \"aws4fetch\": \"1.0.20\",\n     \"effect\": \"catalog:\",\n     \"google-auth-library\": \"10.5.0\""
+  },
+  {
+    "sha": "6a9c0abe4fc2d91d1a4134d1dd39177d68b0da78",
+    "filename": "packages/ai/src/providers/claude-code-auth.ts",
+    "status": "modified",
+    "additions": 20,
+    "deletions": 1,
+    "changes": 21,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/10c67fe1c16730ff6f4f90127a6855ebf4406b6e/packages%2Fai%2Fsrc%2Fproviders%2Fclaude-code-auth.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/10c67fe1c16730ff6f4f90127a6855ebf4406b6e/packages%2Fai%2Fsrc%2Fproviders%2Fclaude-code-auth.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fproviders%2Fclaude-code-auth.ts?ref=10c67fe1c16730ff6f4f90127a6855ebf4406b6e",
+    "patch": "@@ -44,6 +44,7 @@\n // of silently degrading \u2014 the fail-closed floor of code#6117.\n import { Effect } from \"effect\"\n import { Headers } from \"effect/http\"\n+import { deadlineSignal, readBoundedResponseText } from \"@opencode/util/http-body\"\n import { AIError, AuthenticationError } from \"../schema/index.js\"\n import { Auth } from \"../route/auth.js\"\n import { ClaudeCodeMessages } from \"../protocols/claude-code-messages.js\"\n@@ -71,6 +72,9 @@ export const OAUTH_CLIENT_ID = \"9d1c250a-e61b-44d9-88ed-5944d1962f5e\"\n export const OAUTH_AUTHORIZE_URL = \"https://claude.ai/oauth/authorize\"\n export const OAUTH_TOKEN_URL = \"https://platform.claude.com/v1/oauth/token\"\n export const OAUTH_REDIRECT_URI = \"https://console.anthropic.com/oauth/code/callback\"\n+export const OAUTH_TOKEN_RESPONSE_MAX_BYTES = 1024 * 1024\n+\n+const OAUTH_TOKEN_EXCHANGE_TIMEOUT_MS = 15_000\n \n export const SIGN_IN_INSTRUCTIONS =\n   \"Open the authorize URL in a browser on any device, complete the claude.ai sign-in, \" +\n@@ -98,6 +102,8 @@ export interface CredentialSources {\n   readonly renameFile?: (from: string, to: string) => Promise<void>\n   /** Fetch used for the OAuth token exchange (tests); defaults to the global fetch. */\n   readonly fetchFn?: typeof fetch\n+  /** Override for the token-exchange deadline (tests); defaults to 15 seconds. */\n+  readonly tokenExchangeTimeoutMs?: number\n   /** Random bytes for PKCE/state/temp names (tests); defaults to crypto.getRandomValues. */\n   readonly randomValues?: (length: number) => Uint8Array\n   readonly now?: () => number\n@@ -283,6 +289,7 @@ export const beginClaudeCodeSignIn = async (sources: CredentialSources = {}): Pr\n     const response = await (sources.fetchFn ?? fetch)(OAUTH_TOKEN_URL, {\n       method: \"POST\",\n       headers: { \"Content-Type\": \"application/x-www-form-urlencoded\" },\n+      signal: deadlineSignal(undefined, sources.tokenExchangeTimeoutMs ?? OAUTH_TOKEN_EXCHANGE_TIMEOUT_MS),\n       body: new URLSearchParams({\n         grant_type: \"authorization_code\",\n         client_id: OAUTH_CLIENT_ID,\n@@ -298,7 +305,19 @@ export const beginClaudeCodeSignIn = async (sources: CredentialSources = {}): Pr\n     })\n     if (!response.ok)\n       throw new ClaudeCodeSignInError(`Claude Code sign-in token exchange failed with HTTP ${response.status}.`)\n-    const data: unknown = await response.json().catch(() => undefined)\n+    let data: unknown\n+    try {\n+      data = JSON.parse(\n+        await readBoundedResponseText(response, OAUTH_TOKEN_RESPONSE_MAX_BYTES, () =>\n+          new ClaudeCodeSignInError(\n+            `Claude Code sign-in token exchange response exceeded ${OAUTH_TOKEN_RESPONSE_MAX_BYTES} bytes.`,\n+          ),\n+        ),\n+      )\n+    } catch (cause) {\n+      if (cause instanceof ClaudeCodeSignInError) throw cause\n+      data = undefined\n+    }\n     const tokens = typeof data === \"object\" && data !== null ? (data as Record<string, unknown>) : {}\n     const accessToken = typeof tokens.access_token === \"string\" ? tokens.access_token.trim() : \"\"\n     if (accessToken.length === 0)"
+  },
+  {
+    "sha": "31c09c655fdc7429226c08c4c1c4665d3a8b9300",
+    "filename": "packages/ai/test/provider/claude-code-auth.test.ts",
+    "status": "modified",
+    "additions": 49,
+    "deletions": 0,
+    "changes": 49,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/10c67fe1c16730ff6f4f90127a6855ebf4406b6e/packages%2Fai%2Ftest%2Fprovider%2Fclaude-code-auth.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/10c67fe1c16730ff6f4f90127a6855ebf4406b6e/packages%2Fai%2Ftest%2Fprovider%2Fclaude-code-auth.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fprovider%2Fclaude-code-auth.test.ts?ref=10c67fe1c16730ff6f4f90127a6855ebf4406b6e",
+    "patch": "@@ -7,6 +7,7 @@ import {\n   OAUTH_AUTHORIZE_URL,\n   OAUTH_CLIENT_ID,\n   OAUTH_REDIRECT_URI,\n+  OAUTH_TOKEN_RESPONSE_MAX_BYTES,\n   OAUTH_TOKEN_URL,\n   beginClaudeCodeSignIn,\n   claudeCodeAuth,\n@@ -383,6 +384,54 @@ describe(\"beginClaudeCodeSignIn \u2014 in-provider OAuth initiation (#1852)\", () =>\n     expect(store.size).toBe(0)\n   })\n \n+  test(\"a stalled token endpoint times out as a named error and persists nothing\", async () => {\n+    let signal: AbortSignal | null | undefined\n+    const fetchFn: typeof fetch = async (_input, init) => {\n+      const requestSignal = init?.signal\n+      signal = requestSignal\n+      return await new Promise<Response>((_resolve, reject) => {\n+        if (!requestSignal) throw new Error(\"token exchange did not receive a deadline signal\")\n+        requestSignal.addEventListener(\"abort\", () => reject(requestSignal.reason), { once: true })\n+      })\n+    }\n+    const { sources, store } = harness({ tokenExchangeTimeoutMs: 10 }, fetchFn)\n+    const signIn = await beginClaudeCodeSignIn(sources)\n+    const error = await signIn.callback(`auth-code-1#${stateFrom(signIn.url)}`).catch((cause: unknown) => cause)\n+    expect(signal).toBeInstanceOf(AbortSignal)\n+    expect(error).toBeInstanceOf(ClaudeCodeSignInError)\n+    expect(String(error)).not.toContain(\"tok-\")\n+    expect(store.size).toBe(0)\n+  })\n+\n+  test(\"an oversized success body fails named and persists nothing\", async () => {\n+    const oversizedToken = \"x\".repeat(OAUTH_TOKEN_RESPONSE_MAX_BYTES)\n+    const fetchFn: typeof fetch = async () =>\n+      new Response(JSON.stringify({ access_token: oversizedToken }), {\n+        status: 200,\n+        headers: { \"Content-Type\": \"application/json\" },\n+      })\n+    const { sources, store } = harness({}, fetchFn)\n+    const signIn = await beginClaudeCodeSignIn(sources)\n+    const error = await signIn.callback(`auth-code-1#${stateFrom(signIn.url)}`).catch((cause: unknown) => cause)\n+    expect(error).toBeInstanceOf(ClaudeCodeSignInError)\n+    expect(String(error)).toContain(`exceeded ${OAUTH_TOKEN_RESPONSE_MAX_BYTES} bytes`)\n+    expect(String(error)).not.toContain(oversizedToken)\n+    expect(store.size).toBe(0)\n+  })\n+\n+  test.each([\n+    [\"non-JSON\", \"not json\"],\n+    [\"token-less\", JSON.stringify({ refresh_token: \"ref-only\" })],\n+  ])(\"a %s success body fails named\", async (_label, body) => {\n+    const fetchFn: typeof fetch = async () => new Response(body, { status: 200 })\n+    const { sources, store } = harness({}, fetchFn)\n+    const signIn = await beginClaudeCodeSignIn(sources)\n+    const error = await signIn.callback(`auth-code-1#${stateFrom(signIn.url)}`).catch((cause: unknown) => cause)\n+    expect(error).toBeInstanceOf(ClaudeCodeSignInError)\n+    expect(String(error)).toContain(\"no access token\")\n+    expect(store.size).toBe(0)\n+  })\n+\n   test(\"a write failure after exchange discards the tokens and leaves the file untouched\", async () => {\n     const { sources, store } = harness({\n       writeFile: async () => {"
+  }
+]

@@ -20,7 +20,11 @@ fi
 
 script="$(cd "$(dirname "$0")" && pwd)/test-shard-sandbox.sh"
 self="$(cd "$(dirname "$0")" && pwd)/test-shard-sandbox-test.sh"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d)" || tmp=""
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "test-shard-sandbox-test: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "${tmp}"' EXIT
 
 mkdir -p "${tmp}/bin" "${tmp}/work/tests/nested"
@@ -60,14 +64,14 @@ check_shard() {
 
 # Sorted targets are a,b,c,d,e,f,g,h,nested; the reference partition is
 # index modulo four. Shard zero also retains the existing bins/doc calls.
-check_shard 0 'cargo nextest run --all-features --test a --test e --test nested -E not test(serve_tests)' 3
+check_shard 0 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' 3
 grep -Fqx 'cargo nextest run --all-features --bins -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'shard 0 lost its --bins invocation'
 grep -Fqx 'cargo test --all-features --doc' "${CARGO_LOG}" ||
   fail 'shard 0 lost its --doc invocation'
-check_shard 1 'cargo nextest run --all-features --test b --test f -E not test(serve_tests)' 1
-check_shard 2 'cargo nextest run --all-features --test c --test g -E not test(serve_tests)' 1
-check_shard 3 'cargo nextest run --all-features --test d --test h -E not test(serve_tests)' 1
+check_shard 1 'cargo nextest run --all-features --test=b --test=f -E not test(serve_tests)' 1
+check_shard 2 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' 1
+check_shard 3 'cargo nextest run --all-features --test=d --test=h -E not test(serve_tests)' 1
 
 # Decimal arguments with leading zeroes remain decimal, not Bash octal.
 : >"${CARGO_LOG}"
@@ -75,7 +79,7 @@ bash ./test-shard-sandbox.sh 00 04 >"${tmp}/out" 2>"${tmp}/err" || {
   cat "${tmp}/err" >&2
   fail 'leading-zero decimal invocation failed'
 }
-grep -Fqx 'cargo nextest run --all-features --test a --test e --test nested -E not test(serve_tests)' "${CARGO_LOG}" ||
+grep -Fqx 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'leading-zero decimal invocation selected the wrong targets'
 cargo_calls="$(wc -l <"${CARGO_LOG}")"
 [[ ${cargo_calls} -eq 3 ]] ||
@@ -88,7 +92,7 @@ bash ./test-shard-sandbox.sh 0 0009223372036854775807 >"${tmp}/out" 2>"${tmp}/er
   cat "${tmp}/err" >&2
   fail 'maximum signed integer count was rejected'
 }
-grep -Fqx 'cargo nextest run --all-features --test a -E not test(serve_tests)' "${CARGO_LOG}" ||
+grep -Fqx 'cargo nextest run --all-features --test=a -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'maximum signed integer count selected the wrong targets'
 cargo_calls="$(wc -l <"${CARGO_LOG}")"
 [[ ${cargo_calls} -eq 3 ]] ||
@@ -155,5 +159,123 @@ grep -Fq 'no test targets selected for shard 1/4' "${tmp}/err" || {
   cat "${tmp}/err" >&2
   fail 'empty valid shard did not explain the selection failure'
 }
+
+# An empty target set (no tests/*.rs at all, e.g. invoked from the
+# wrong CWD) must also refuse before cargo: sorting an empty array
+# through printf used to manufacture one empty-string target and
+# invoke cargo with a bogus empty --test argument.
+rm -rf tests
+mkdir -p tests
+: >"${CARGO_LOG}"
+if bash ./test-shard-sandbox.sh 0 1 >"${tmp}/out" 2>"${tmp}/err"; then
+  fail 'empty target set unexpectedly succeeded'
+fi
+[[ ! -s ${CARGO_LOG} ]] ||
+  fail "empty target set reached cargo: $(cat "${CARGO_LOG}")"
+grep -Fq 'no test targets found' "${tmp}/err" || {
+  cat "${tmp}/err" >&2
+  fail 'empty target set did not explain the failure'
+}
+
+# A dash-prefixed target file must reach cargo as a target name
+# (--test=-dash), not be parsed as a flag (--test -dash).
+: >tests/-dash.rs
+: >"${CARGO_LOG}"
+bash ./test-shard-sandbox.sh 0 1 >"${tmp}/out" 2>"${tmp}/err" || {
+  cat "${tmp}/err" >&2
+  fail 'dash-prefixed target invocation failed'
+}
+grep -Fqx 'cargo nextest run --all-features --test=-dash -E not test(serve_tests)' "${CARGO_LOG}" ||
+  fail "dash-prefixed target not passed as --test=-dash (log: $(cat "${CARGO_LOG}"))"
+
+# Boundary (#23834): duplicate target names (foo.rs + foo/main.rs)
+# must refuse before cargo — dealing both breaks the partition.
+: >tests/dup.rs
+mkdir -p tests/dup
+: >tests/dup/main.rs
+expect_invalid 'duplicate test target: dup' 0 1
+rm -rf tests/dup tests/dup.rs
+
+# A newline in a target filename must refuse, not split into two
+# forged targets through the newline-joined sort.
+: >"$(printf 'tests/a\nb.rs')"
+expect_invalid 'invalid test target name' 0 1
+rm "$(printf 'tests/a\nb.rs')"
+
+# A symlinked target entry imports a target from outside the tree;
+# refuse it by name before cargo.
+ln -s /dev/null tests/linked.rs
+expect_invalid 'symlinked test target entry' 0 1
+rm tests/linked.rs
+
+# Empty mktemp output (#24253): a stub mktemp printing nothing
+# (exit 0) must fail closed naming mktemp, never deriving
+# root-anchored fixture paths from an empty tmp.
+empty_mktemp_bin="$tmp/empty-mktemp-bin"
+mkdir -p "$empty_mktemp_bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$empty_mktemp_bin/mktemp"
+chmod +x "$empty_mktemp_bin/mktemp"
+if PATH="$empty_mktemp_bin:$PATH" bash "$self" \
+  >"$tmp/empty-mktemp.out" 2>&1; then
+  echo "FAIL: empty mktemp output unexpectedly succeeded" >&2
+  exit 1
+fi
+if ! grep -q 'mktemp' "$tmp/empty-mktemp.out"; then
+  cat "$tmp/empty-mktemp.out" >&2
+  echo "FAIL: empty mktemp failure did not name mktemp" >&2
+  exit 1
+fi
+
+# In a Nix build, more than one batch must keep the exact partition,
+# clean only completed tests and retain failures across batches.
+mkdir -p "$tmp/batches/tests" "$tmp/build"
+for i in {00..32}; do
+  : >"$tmp/batches/tests/case_$i.rs"
+done
+cat >"$tmp/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'cargo %s\n' "$*" >>"$CARGO_LOG"
+deps="$CARGO_TARGET_DIR/debug/deps"
+mkdir -p "$deps"
+if compgen -G "$deps/case_*-0123456789abcdef" >/dev/null; then
+  echo "previous batch still on disk" >&2
+  exit 80
+fi
+if [[ $* == *--test=case_16* ]]; then
+  [[ -e $deps/case_00-0123456789abcdef.d && -x $deps/helper-0123456789abcdef ]] || exit 81
+  if [[ ${FAIL_SECOND:-} == yes ]]; then exit 82; fi
+fi
+for arg in "$@"; do
+  if [[ $arg == --test=* ]]; then
+    name="$deps/${arg#--test=}-0123456789abcdef"
+    touch "$name" "$name.d" "$deps/helper-0123456789abcdef"
+    chmod +x "$name" "$deps/helper-0123456789abcdef"
+  fi
+done
+EOF
+(
+  cd "$tmp/batches"
+  export NIX_BUILD_TOP="$tmp/build"
+  : >"$CARGO_LOG"
+  bash "$script" 0 1 >"$tmp/out"
+  {
+    for first in 0 16 32; do
+      printf 'cargo nextest run --all-features'
+      for ((i = first; i < first + 16 && i < 33; i++)); do
+        printf ' --test=case_%02d' "$i"
+      done
+      printf ' -E not test(serve_tests)\n'
+    done
+    echo 'cargo nextest run --all-features --bins -E not test(serve_tests)'
+    echo 'cargo test --all-features --doc'
+  } >"$tmp/expected"
+  diff -u "$tmp/expected" "$CARGO_LOG" || fail 'batch partition or filters changed'
+  : >"$CARGO_LOG"
+  rc=0
+  FAIL_SECOND=yes bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err" || rc=$?
+  [[ $rc -eq 82 ]] || fail 'failed batch status lost'
+  diff -u "$tmp/expected" "$CARGO_LOG" || fail 'failed batch suppressed later tests'
+)
 
 echo 'test-shard-sandbox tests passed'

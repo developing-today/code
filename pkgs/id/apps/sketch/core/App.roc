@@ -286,13 +286,16 @@ stdio_update = |model, raw_line| {
             tomb = List.keep_if(model.strokes, |s| !s.alive)
             { ..model, stdio_reply: "SKETCH visible=${U64.to_str(List.len(vis))} tombstones=${U64.to_str(List.len(tomb))}" }
         }
-        "help" => {
-            ..model,
-            stdio_reply: "COMMANDS: rect|line|circle|text <id> <x> <y> [label] | undo <id> | copy <new> <old> | svg | list | quit",
-        }
+        "reset" => init(0)
+        "clear" => init(0)
+        "help" => { ..model, stdio_reply: help_text }
+        "usage" => { ..model, stdio_reply: help_text }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
 }
+
+help_text : Str
+help_text = "COMMANDS: rect|line|circle|text <id> <x> <y> [label] | undo <id> | copy <new> <old> | svg | list | reset | clear | help | usage | quit"
 
 stdio_view : Model -> Str
 stdio_view = |model| Line.format_line(model.stdio_reply)
@@ -446,8 +449,8 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "SKT1" {
             init(0)
         } else {
-            strokes = List.map(arr_field(doc, "strokes"), decode_stroke)
-            folded = List.map(arr_field(doc, "folded"), as_str_or_empty)
+            strokes = List.map(RocJson.get_array_or(doc, "strokes", []), decode_stroke)
+            folded = List.map(RocJson.get_array_or(doc, "folded", []), as_str_or_empty)
             {
                 draft_active: Bool.False,
                 draft_owner: 0,
@@ -463,14 +466,14 @@ restore = |text| match RocJson.decode(text) {
 decode_stroke : RocJson -> Stroke
 decode_stroke = |item| {
     id: str_field(item, "id"),
-    author: u64_field(item, "author"),
+    author: RocJson.get_number_u64_or(item, "author", 0),
     shape: normalize_shape(str_field(item, "shape")),
-    points: List.map(arr_field(item, "points"), decode_point),
+    points: List.map(RocJson.get_array_or(item, "points", []), decode_point),
     label: str_field(item, "label"),
     copy_of: str_field(item, "copy_of"),
-    has_pressure: bool_field(item, "has_pressure"),
+    has_pressure: RocJson.get_bool_or(item, "has_pressure", Bool.False),
     pressure: i64_field_or(item, "pressure", 0),
-    alive: bool_field(item, "alive"),
+    alive: RocJson.get_bool_or(item, "alive", Bool.False),
 }
 
 decode_point : RocJson -> Point
@@ -491,8 +494,8 @@ decode_point = |val| match RocJson.as_array(val) {
 
 parse_draft_points : RocJson -> List(Point)
 parse_draft_points = |doc| {
-    at_arr = arr_field(doc, "at")
-    pts_arr = arr_field(doc, "points")
+    at_arr = RocJson.get_array_or(doc, "at", [])
+    pts_arr = RocJson.get_array_or(doc, "points", [])
     if !List.is_empty(pts_arr) {
         List.map(pts_arr, decode_point)
     } else if List.len(at_arr) >= 2 {
@@ -524,37 +527,13 @@ find_stroke = |strokes, id| match List.find_first(strokes, |s| s.id == id) {
 append_if_nonempty : List(Str), Str -> List(Str)
 append_if_nonempty = |xs, s| if s == "" { xs } else { List.append(xs, s) }
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-bool_field : RocJson, Str -> Bool
-bool_field = |val, key| match RocJson.as_bool(field(val, key)) {
-    Ok(b) => b
-    Err(_) => Bool.False
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 as_i64_or : RocJson, I64 -> I64
@@ -564,18 +543,12 @@ as_i64_or = |val, fallback| match RocJson.as_number(val) {
 }
 
 i64_field_or : RocJson, Str, I64 -> I64
-i64_field_or = |val, key, fallback| as_i64_or(field(val, key), fallback)
+i64_field_or = |val, key, fallback| as_i64_or(RocJson.get_or_null(val, key), fallback)
 
 parse_i64_or : Str, I64 -> I64
 parse_i64_or = |s, fallback| match I64.from_str(s) {
     Ok(n) => n
     Err(_) => fallback
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 # --- Expect tests ----------------------------------------------------------
@@ -618,4 +591,21 @@ expect {
     m0 = update(init(1), 1, "{\"kind\":\"BeginDraft\",\"x\":1,\"y\":2}")
     restored = restore(snapshot(m0))
     !restored.draft_active and restore("bad").outcome == "init"
+}
+
+# Interactive help/usage enumerate real commands, reset/clear return init(0), invalid command reports error.
+expect {
+    m1 = stdio_update(stdio_update(init(0), "rect r1 10 20"), "circle c1 50 60")
+    helped = stdio_update(m1, "help")
+    used = stdio_update(m1, "usage")
+    bad = stdio_update(m1, "bogus")
+    Str.starts_with(stdio_view(helped), "COMMANDS:")
+    and Str.contains(stdio_view(helped), "rect|line|circle|text")
+    and Str.contains(stdio_view(helped), "reset")
+    and Str.contains(stdio_view(helped), "clear")
+    and stdio_view(used) == stdio_view(helped)
+    and List.len(helped.strokes) == 2
+    and stdio_update(m1, "reset") == init(0)
+    and stdio_update(m1, "clear") == init(0)
+    and Str.starts_with(stdio_view(bad), "ERR:")
 }

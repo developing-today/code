@@ -89,6 +89,22 @@ export interface HostedEnv {
    * source. A secret, set per issuance; never logged; health
    * reports booleans. */
   TENANCY_EXTRA_4_JSON?: string;
+  /** Fifth additive tenancy source (#28775): the same fixture
+   * shape, consulted after TENANCY_EXTRA_4_JSON (earlier sources
+   * win on a key collision). It exists for the same reason as the
+   * second through fourth: the earlier extra sources' full
+   * contents are not recoverable, so a new issuance must never
+   * rewrite them blind. Records issued from #28775 on are
+   * recorded here instead, and revoking one touches only this
+   * source. A secret, set per issuance; never logged; health
+   * reports booleans. */
+  TENANCY_EXTRA_5_JSON?: string;
+  /** Sixth additive tenancy source (#14951): the same fixture
+   * shape, consulted after TENANCY_EXTRA_5_JSON (earlier sources
+   * win on a key collision). Earlier extra sources are not
+   * readable back from the Worker and must never be rewritten
+   * blind; CF-11 bridge-door service token records live here. */
+  TENANCY_EXTRA_6_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -182,6 +198,11 @@ export interface HostedEnv {
    *  signal, and it takes precedence over the Turso/libSQL queue
    *  backends in buildDeps. Absent \u2192 those backends, unchanged. */
   QUEUE_D1?: D1DatabaseLike;
+  /** Dedicated authoritative membership/namespace-owner database
+   * (#19904), separate from fleet-config, queue, and KV storage. */
+  TENANCY_D1?: D1DatabaseLike;
+  /** The authoritative fleet-config D1 containing ainventory_sources. */
+  FLEET_CONFIG_D1?: D1DatabaseLike;
   /** Actions-exec door configuration (#18230): all optional, each
    *  absence degrading exactly as documented in
    *  src/actions-exec.ts. The JWKS endpoint override is a plain
@@ -459,6 +480,8 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     env.TENANCY_EXTRA_2_JSON,
     env.TENANCY_EXTRA_3_JSON,
     env.TENANCY_EXTRA_4_JSON,
+    env.TENANCY_EXTRA_5_JSON,
+    env.TENANCY_EXTRA_6_JSON,
   ]) {
     if (!raw) continue;
     try {

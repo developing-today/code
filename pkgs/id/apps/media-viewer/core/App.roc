@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Pure Multi-Platform Media Viewer (GIF / Video / Audio + WebVTT + MediaStream).
 ##
@@ -177,7 +178,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "PAUSE pos=${U64.to_str(model.position_ms)}ms",
         }
     } else if cmd == "seek" {
-        arg = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
+        arg = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
         raw_ms = parse_u64_or(arg, model.position_ms)
         clamped = if raw_ms > model.duration_ms { model.duration_ms } else { raw_ms }
         cues = parse_webvtt(model.webvtt).cues
@@ -245,7 +246,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "UNMUTED",
         }
     } else if cmd == "audio" {
-        arg = lowercase_ascii(Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes))))
+        arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
         cues = parse_webvtt(model.webvtt).cues
         if arg == "absent" or arg == "off" or arg == "none" {
             {
@@ -291,7 +292,7 @@ update = |model, _pid, raw_ev| {
             }
         }
     } else if cmd == "parse_vtt" {
-        decoded = bytes_to_str(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
+        decoded = RocText.text_of(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
         parsed = parse_webvtt(decoded)
         if parsed.valid {
             {
@@ -339,7 +340,7 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "stream_open" {
         args = split_ws_tokens(rest_bytes)
         req_ceiling = match List.get(args, 0) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), max_media_bytes)
+            Ok(b) => parse_u64_or(RocText.text_of(b), max_media_bytes)
             Err(_) => max_media_bytes
         }
         clamped_ceiling = if req_ceiling == 0 or req_ceiling > max_media_bytes {
@@ -348,7 +349,7 @@ update = |model, _pid, raw_ev| {
             req_ceiling
         }
         req_credit = match List.get(args, 1) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), 5000)
+            Ok(b) => parse_u64_or(RocText.text_of(b), 5000)
             Err(_) => 5000
         }
         next_id = model.stream_id + 1
@@ -375,11 +376,11 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "stream_push" {
         args = split_ws_tokens(rest_bytes)
         frame_bytes = match List.get(args, 0) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), 0)
+            Ok(b) => parse_u64_or(RocText.text_of(b), 0)
             Err(_) => 0
         }
         repeat_count = match List.get(args, 1) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), 1)
+            Ok(b) => parse_u64_or(RocText.text_of(b), 1)
             Err(_) => 1
         }
         apply_stream_push(model, frame_bytes, repeat_count)
@@ -558,14 +559,21 @@ set_stream_err = |model, err_code| {
 
 parse_webvtt : Str -> { valid : Bool, cues : List(VttCue) }
 parse_webvtt = |raw| {
-    lines = Line.split_newlines_bytes(Str.to_utf8(raw))
+    bytes = Str.to_utf8(raw)
+    # Remove only a file-leading UTF-8 BOM; it is not caption text.
+    body = if bytes_match_prefix(bytes, [239, 187, 191]) { List.drop_first(bytes, 3) } else { bytes }
+    lines = Line.split_newlines_bytes(body)
     first_idx = find_first_nonempty_line(lines, 0, List.len(lines))
     if first_idx >= List.len(lines) {
         { valid: Bool.False, cues: [] }
     } else {
         first_line = trim_ascii_ws(List.get(lines, first_idx) ?? [])
-        # Must start with `WEBVTT`
-        if !bytes_match_prefix(first_line, [87, 69, 66, 86, 84, 84]) {
+        # A header suffix must begin after a space or tab, not be part
+        # of the signature token (W3C WebVTT file structure, §4.1).
+        next = List.get(first_line, 6) ?? 0
+        signature_ok = bytes_match_prefix(first_line, [87, 69, 66, 86, 84, 84])
+            and (List.len(first_line) == 6 or next == 32 or next == 9)
+        if !signature_ok {
             { valid: Bool.False, cues: [] }
         } else {
             rest = List.sublist(lines, { start: first_idx + 1, len: List.len(lines) - first_idx - 1 })
@@ -600,7 +608,8 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
             cues
         }
     } else {
-        trimmed = trim_ascii_ws(List.get(lines, idx) ?? [])
+        raw_line = List.get(lines, idx) ?? []
+        trimmed = trim_ascii_ws(raw_line)
         if List.is_empty(trimmed) {
             next_cues = if in_cue and !List.is_empty(text_acc) {
                 List.append(cues, {
@@ -613,6 +622,10 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
                 cues
             }
             parse_vtt_lines(lines, idx + 1, len, Bool.False, 0, 0, [], next_cues)
+        } else if !in_cue and is_vtt_note_header(raw_line) and
+            (idx == 0 or List.is_empty(trim_ascii_ws(List.get(lines, idx - 1) ?? []))) {
+            next = skip_vtt_note(lines, idx + 1, len)
+            parse_vtt_lines(lines, next, len, Bool.False, 0, 0, [], cues)
         } else {
             match parse_cue_timing_line(trimmed) {
                 Ok(span) => {
@@ -630,10 +643,10 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
                 }
                 Err(_) => {
                     if in_cue {
-                        line_txt = Line.format_line(bytes_to_str(trimmed))
+                        line_txt = Line.format_line(RocText.text_of(trimmed))
                         parse_vtt_lines(lines, idx + 1, len, Bool.True, start_ms, end_ms, List.append(text_acc, line_txt), cues)
                     } else {
-                        # Optional cue identifier or NOTE line before a timing line
+                        # Optional cue identifier before a timing line
                         parse_vtt_lines(lines, idx + 1, len, Bool.False, 0, 0, [], cues)
                     }
                 }
@@ -641,6 +654,21 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
         }
     }
 }
+
+# WebVTT §4.1: NOTE must be the block token, not an identifier prefix.
+is_vtt_note_header : List(U8) -> Bool
+is_vtt_note_header = |line| {
+    after = List.get(line, 4) ?? 0
+    bytes_match_prefix(line, [78, 79, 84, 69]) and (List.len(line) == 4 or after == 32 or after == 9)
+}
+
+skip_vtt_note : List(List(U8)), U64, U64 -> U64
+skip_vtt_note = |lines, idx, len|
+    if idx >= len or List.is_empty(List.get(lines, idx) ?? []) {
+        idx
+    } else {
+        skip_vtt_note(lines, idx + 1, len)
+    }
 
 parse_cue_timing_line : List(U8) -> Try({ start_ms : U64, end_ms : U64 }, [NotTiming])
 parse_cue_timing_line = |line| {
@@ -654,7 +682,7 @@ parse_cue_timing_line = |line| {
             end_tok_len = find_ascii_ws(after_arrow, 0, List.len(after_arrow))
             right = List.sublist(after_arrow, { start: 0, len: end_tok_len })
             match (parse_vtt_timestamp_ms(left), parse_vtt_timestamp_ms(right)) {
-                (Ok(s_ms), Ok(e_ms)) => Ok({ start_ms: s_ms, end_ms: e_ms })
+                (Ok(s_ms), Ok(e_ms)) => if e_ms > s_ms { Ok({ start_ms: s_ms, end_ms: e_ms }) } else { Err(NotTiming) }
                 _ => Err(NotTiming)
             }
         }
@@ -680,17 +708,24 @@ parse_vtt_timestamp_ms = |bytes| {
                     parts = split_char_bytes(hms_part, 58)
                     pcount = List.len(parts)
                     if pcount == 3 {
-                        p0 = parse_digits_strict(List.get(parts, 0) ?? [])
-                        p1 = parse_digits_strict(List.get(parts, 1) ?? [])
-                        p2 = parse_digits_strict(List.get(parts, 2) ?? [])
-                        match (p0, p1, p2) {
-                            (Ok(hh), Ok(mm), Ok(ss)) => Ok(((hh * 3600) + (mm * 60) + ss) * 1000 + ms)
+                        hours = List.get(parts, 0) ?? []
+                        mm_part = List.get(parts, 1) ?? []
+                        ss_part = List.get(parts, 2) ?? []
+                        match (parse_digits_strict(hours), parse_vtt_clock_part(mm_part), parse_vtt_clock_part(ss_part)) {
+                            (Ok(hh), Ok(mm), Ok(ss)) => {
+                                rest = ((mm * 60) + ss) * 1000 + ms
+                                if List.len(hours) >= 2 and hh <= (18446744073709551615.U64 - rest) / 3600000 {
+                                    Ok(hh * 3600000 + rest)
+                                } else {
+                                    Err(BadTime)
+                                }
+                            }
                             _ => Err(BadTime)
                         }
                     } else if pcount == 2 {
-                        p0 = parse_digits_strict(List.get(parts, 0) ?? [])
-                        p1 = parse_digits_strict(List.get(parts, 1) ?? [])
-                        match (p0, p1) {
+                        mm_part = List.get(parts, 0) ?? []
+                        ss_part = List.get(parts, 1) ?? []
+                        match (parse_vtt_clock_part(mm_part), parse_vtt_clock_part(ss_part)) {
                             (Ok(mm), Ok(ss)) => Ok(((mm * 60) + ss) * 1000 + ms)
                             _ => Err(BadTime)
                         }
@@ -702,6 +737,15 @@ parse_vtt_timestamp_ms = |bytes| {
         }
     }
 }
+
+parse_vtt_clock_part : List(U8) -> Try(U64, [BadTime])
+parse_vtt_clock_part = |bytes|
+    if List.len(bytes) != 2 {
+        Err(BadTime)
+    } else match parse_digits_strict(bytes) {
+        Ok(n) => if n <= 59 { Ok(n) } else { Err(BadTime) }
+        Err(_) => Err(BadTime)
+    }
 
 active_cue_at : List(VttCue), U64 -> Str
 active_cue_at = |cues, pos_ms| {
@@ -867,7 +911,7 @@ records = |model| {
         { key: "error", value: RocJson.String(model.stream_error) },
     ])
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("media-viewer") },
             { key: "title", value: RocJson.String(model.title) },
@@ -886,7 +930,7 @@ records = |model| {
             { key: "artifacts", value: RocJson.Array(arts_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -899,7 +943,7 @@ snapshot = |model| {
         ])
     })
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "title", value: RocJson.String(model.title) },
@@ -921,7 +965,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -930,7 +974,7 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            vtt = json_str_or(obj, "webvtt", "")
+            vtt = RocJson.get_string_or(obj, "webvtt", "")
             if ver != 1 or vtt == "" {
                 init(0)
             } else {
@@ -940,24 +984,24 @@ restore = |raw| {
                 raw_ceil = json_u64_or(obj, "stream_ceiling", max_media_bytes)
                 ceil = if raw_ceil == 0 or raw_ceil > max_media_bytes { max_media_bytes } else { raw_ceil }
                 {
-                    title: json_str_or(obj, "title", "demo-clip.webm"),
-                    playing: json_bool_or(obj, "playing", Bool.False),
+                    title: RocJson.get_string_or(obj, "title", "demo-clip.webm"),
+                    playing: RocJson.get_bool_or(obj, "playing", Bool.False),
                     position_ms: pos,
                     duration_ms: dur,
-                    muted: json_bool_or(obj, "muted", Bool.False),
-                    audio_available: json_bool_or(obj, "audio_available", Bool.True),
-                    degraded_to_captions: json_bool_or(obj, "degraded_to_captions", Bool.False),
+                    muted: RocJson.get_bool_or(obj, "muted", Bool.False),
+                    audio_available: RocJson.get_bool_or(obj, "audio_available", Bool.True),
+                    degraded_to_captions: RocJson.get_bool_or(obj, "degraded_to_captions", Bool.False),
                     webvtt: vtt,
                     stream_id: json_u64_or(obj, "stream_id", 0),
-                    stream_state: json_str_or(obj, "stream_state", "idle"),
+                    stream_state: RocJson.get_string_or(obj, "stream_state", "idle"),
                     stream_ceiling: ceil,
                     stream_credit: json_u64_or(obj, "stream_credit", 5000),
                     stream_buffered: json_u64_or(obj, "stream_buffered", 0),
                     stream_frames: json_u64_or(obj, "stream_frames", 0),
-                    stream_error: json_str_or(obj, "stream_error", ""),
+                    stream_error: RocJson.get_string_or(obj, "stream_error", ""),
                     artifacts: decode_artifacts(obj),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
         }
@@ -968,7 +1012,7 @@ decode_artifacts : RocJson -> List(Artifact)
 decode_artifacts = |obj| match RocJson.get(obj, "artifacts") {
     Ok(v) => match RocJson.as_array(v) {
         Ok(items) => List.map(items, |it| {
-            id: json_str_or(it, "id", "artifact_0"),
+            id: RocJson.get_string_or(it, "id", "artifact_0"),
             size: json_u64_or(it, "size", 0),
             frames: json_u64_or(it, "frames", 0),
         })
@@ -999,7 +1043,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = bytes_to_str(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -1179,7 +1223,7 @@ trim_end_crlf = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
@@ -1220,21 +1264,6 @@ parse_u64_or = |s, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
@@ -1244,23 +1273,8 @@ json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Err(_) => fallback
 }
 
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests
@@ -1381,4 +1395,37 @@ expect {
     and !bad.playing
     and bad.position_ms == 0
     and List.is_empty(bad.artifacts)
+}
+
+expect {
+    imported = update(init(0), 1, "parse_vtt \u(feff)WEBVTT caption export\\n\\n00:01.000 --> 00:03.000\\nBOM caption")
+    rejected = update(imported, 1, "parse_vtt WEBVTTjunk\\n\\n00:01.000 --> 00:03.000\\nWrong track")
+    sought = update(rejected, 1, "seek 2000")
+    List.len(parse_webvtt(imported.webvtt).cues) == 1
+    and rejected.last_msg == "ERROR invalid_vtt"
+    and rejected.webvtt == imported.webvtt
+    and Str.contains(records(sought), "\"active_cue\":\"BOM caption\"")
+}
+
+expect {
+    mixed = update(init(0), 1, "parse_vtt WEBVTT\\n\\n00:60.000 --> 01:02.000\\nBad seconds\\n\\n0:01.000 --> 00:02.000\\nBad width\\n\\n00:03.000 --> 00:02.000\\nBad order\\n\\n00:01.000 --> 00:02.000\\nFirst kept cue\\n\\n01:00:01.000 --> 01:00:03.000\\nHour kept cue")
+    cues = parse_webvtt(mixed.webvtt).cues
+    sought = update(mixed, 1, "seek 1000")
+    List.len(cues) == 2
+    and Str.contains(records(sought), "\"active_cue\":\"First kept cue\"")
+    and active_cue_at(cues, 3602000) == "Hour kept cue"
+    and active_cue_at(cues, 3603000) == ""
+}
+
+expect {
+    imported = update(init(0), 1, "parse_vtt WEBVTT\\n\\nNOTE reviewer text\\n   \\n00:01.000 --> 00:03.000\\nNot a caption\\n\\nNOTE-identifier\\n00:04.000 --> 00:06.000\\nNOTE is caption text here\\n\\nNOTE\\n00:07.000 --> 00:09.000\\nTrailing comment")
+    cues = parse_webvtt(imported.webvtt).cues
+    comment_time = update(imported, 1, "seek 2000")
+    real_time = update(imported, 1, "seek 5000")
+    trailing_time = update(imported, 1, "seek 8000")
+    List.len(cues) == 1
+    and Str.contains(records(comment_time), "\"active_cue\":\"\"")
+    and Str.contains(records(real_time), "\"active_cue\":\"NOTE is caption text here\"")
+    and Str.contains(records(trailing_time), "\"active_cue\":\"\"")
+    and records(restore(snapshot(real_time))) == records(real_time)
 }

@@ -328,6 +328,20 @@ pub struct RollbackOutcome {
     pub reversible_effects: Vec<ExternalEffect>,
 }
 
+impl RollbackOutcome {
+    /// Whether the superseded revision recorded any irreversible external effects.
+    #[must_use]
+    pub fn has_irreversible_effects(&self) -> bool {
+        !self.irreversible_effects.is_empty()
+    }
+
+    /// Whether the rollback requires explicit operator compensating operations.
+    #[must_use]
+    pub fn requires_compensation(&self) -> bool {
+        !self.compensations_required.is_empty()
+    }
+}
+
 /// Why a rollout operation was rejected. Every variant is a refusal
 /// that leaves the machine's state unchanged.
 #[derive(Debug, Error)]
@@ -367,15 +381,17 @@ pub enum RolloutError {
         /// The staged document's identity.
         candidate: String,
     },
-    /// The staged revision does not strictly advance the active
-    /// revision. Returning to an earlier revision is rollback's job,
-    /// never a silent front-door downgrade.
+    /// The staged revision does not strictly advance every committed
+    /// revision, even after rollback. Returning to an earlier revision
+    /// is rollback's job, never a new activation with a reused identity.
     #[error(
-        "revision {candidate} does not advance the active revision {active}; use rollback to return to an earlier revision"
+        "revision {candidate} does not advance the highest committed revision {highest_committed} (active revision {active}); use rollback to restore a retained revision"
     )]
     RevisionNotAdvanced {
-        /// The active revision.
+        /// The active revision, which may be below the high-water mark.
         active: u64,
+        /// The highest revision ever committed by this machine.
+        highest_committed: u64,
         /// The staged document's revision.
         candidate: u64,
     },
@@ -395,13 +411,17 @@ struct EffectRecord {
 
 /// The rollout state machine for one configuration identity: at most
 /// one active revision, one retained previous revision (the rollback
-/// target), and one staged revision awaiting commit.
+/// target), and one staged revision awaiting commit. Newly staged revisions
+/// must exceed every revision ever committed, including after rollback.
 #[derive(Debug, Default)]
 pub struct Rollout {
     active: Option<RevisionRecord>,
     previous: Option<RevisionRecord>,
     staged: Option<RevisionRecord>,
     effects: Vec<EffectRecord>,
+    // Only commit advances this mark; neither rollback nor slot eviction
+    // can make a historical revision identity available for reuse.
+    highest_committed: Option<u64>,
 }
 
 impl Rollout {
@@ -430,6 +450,37 @@ impl Rollout {
         self.staged.as_ref()
     }
 
+    /// Whether a candidate revision is currently staged awaiting commit or abort.
+    #[must_use]
+    pub const fn has_staged(&self) -> bool {
+        self.staged.is_some()
+    }
+
+    /// Whether both an active revision and a retained previous revision exist for rollback.
+    #[must_use]
+    pub const fn can_rollback(&self) -> bool {
+        self.active.is_some() && self.previous.is_some()
+    }
+
+    /// Highest revision number ever committed by this rollout machine, if any.
+    #[must_use]
+    pub const fn highest_committed(&self) -> Option<u64> {
+        self.highest_committed
+    }
+
+    /// Number of external effects recorded against the currently active revision.
+    #[must_use]
+    pub fn active_effect_count(&self) -> usize {
+        let Some(active) = &self.active else {
+            return 0;
+        };
+        let rev = active.revision();
+        self.effects
+            .iter()
+            .filter(|record| record.revision == rev)
+            .count()
+    }
+
     /// Phase one of activation: resolve `document`, check the resolved
     /// config against `validator`, and stage the resulting revision.
     /// On any failure the machine is unchanged — the previous revision
@@ -440,7 +491,7 @@ impl Rollout {
     /// [`RolloutError::Config`] if the document fails resolution,
     /// [`RolloutError::ConfigIdMismatch`] or
     /// [`RolloutError::RevisionNotAdvanced`] if the document does not
-    /// belong to — or does not advance — the active configuration, and
+    /// belong to the active configuration or exceed every committed revision, and
     /// [`RolloutError::Capability`] if capability validation rejects
     /// the resolved config.
     pub fn stage(
@@ -461,11 +512,14 @@ impl Rollout {
                     candidate: resolved.config_id.clone(),
                 });
             }
-            if resolved.revision <= active.revision() {
-                return Err(RolloutError::RevisionNotAdvanced {
-                    active: active.revision(),
-                    candidate: resolved.revision,
-                });
+            if let Some(highest_committed) = self.highest_committed {
+                if resolved.revision <= highest_committed {
+                    return Err(RolloutError::RevisionNotAdvanced {
+                        active: active.revision(),
+                        highest_committed,
+                        candidate: resolved.revision,
+                    });
+                }
             }
         }
         let digest = resolved_digest(&resolved)?;
@@ -493,6 +547,7 @@ impl Rollout {
     /// staged.
     pub fn commit(&mut self) -> Result<RevisionRecord, RolloutError> {
         let staged = self.staged.take().ok_or(RolloutError::NothingStaged)?;
+        self.highest_committed = Some(staged.revision());
         self.previous = self.active.replace(staged);
         // `replace` has just installed the staged record, so the active
         // slot is occupied; the error arm is unreachable in practice and
@@ -571,5 +626,19 @@ impl Rollout {
             compensations_required,
             reversible_effects,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rollout;
+
+    #[test]
+    fn fresh_rollout_observability_predicates() {
+        let rollout = Rollout::new();
+        assert!(!rollout.has_staged());
+        assert!(!rollout.can_rollback());
+        assert_eq!(rollout.highest_committed(), None);
+        assert_eq!(rollout.active_effect_count(), 0);
     }
 }

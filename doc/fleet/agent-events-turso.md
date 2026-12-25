@@ -1,5 +1,13 @@
 # agent.events — Turso sink, coupling verdict, and cutover (#5690)
 
+> **Current status — 2026-12-05:** this is the historical design/build
+> record, not a fresh deployment inventory. Its PG writer/default and
+> recovery/decommission statements are superseded where they assume a live
+> source: `muse-dev2` was deleted. The
+> [wave reconciliation](../2026-12-05_supabase-turso-wave-reconciliation-6581.md)
+> replaces those gates with successor/history/retention evidence requirements;
+> it does not assert that every consumer or operational step is complete.
+
 Companion to [queue-turso-cutover.md](queue-turso-cutover.md) (the
 queue core, #6741). That runbook's scope was `agent.tasks` and its
 satellites; this one resolves the piece it explicitly left behind:
@@ -130,6 +138,16 @@ Writer flips prepared outside this repo, defaults unchanged:
 
 ## Cutover procedure
 
+> **Superseded source prerequisites — 2026-12-05 (#6581):** C1–C7 below
+> preserve the original procedure, not a current instruction to access PG.
+> `muse-dev2` has been deleted. There is no green-PG-window, PG rollback,
+> cron-disable or source-drop gate left to wait for. Use the
+> [wave reconciliation](../2026-12-05_supabase-turso-wave-reconciliation-6581.md)
+> for the replacement evidence slices: historical coverage from verified
+> backups/recovery, current successor consumers, revalidation/prune and
+> backup verification. Deletion does not establish those facts; do not mark
+> the steps complete or replay historical task/control state from this note.
+
 Preconditions: queue core cut over per queue-turso-cutover.md
 (broker on the Turso backend in production), PG still the
 historical source. Order matters; each step is independently
@@ -183,7 +201,12 @@ task_id, kind, detail`) — an archive beside the live stream,
   #5690; queue-runbook deviations 1/4/5 are superseded by this
   doc's C2/C3/C6.
 
-## What remains gated on PG recovery
+## Historical PG recovery gates (superseded 2026-12-05)
+
+The following original gates no longer apply to the deleted project. Use
+verified backup/recovery evidence for historical coverage; do not wait for
+PG recovery or a source-drop decision. The reconciliation above defines
+what remains unverified about the successor.
 
 - C4 (historical export at a watermark) — needs one green PG
   window or a verified DIY-backup restore.

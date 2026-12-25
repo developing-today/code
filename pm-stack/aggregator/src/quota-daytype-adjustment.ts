@@ -131,6 +131,13 @@ const CANONICAL_WINDOW: Record<string, string> = {
   vibe: "vibe",
 };
 
+/** The S2 harness's canonical window name for a forecast-product
+ * window name, so other modules assemble the same series this one
+ * does (the criterion-3 earn-in scorer). */
+export function canonicalShadowWindow(name: string): string {
+  return CANONICAL_WINDOW[name] ?? name;
+}
+
 export interface BurnInterval {
   /** The interval's end reading instant (ms epoch) — the reading
    * that realized the burn, and the instant whose Chicago cell

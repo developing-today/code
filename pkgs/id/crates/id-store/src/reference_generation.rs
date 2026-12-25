@@ -299,7 +299,10 @@ impl fmt::Display for GenerationError {
                      key non-reuse is unproven"
                 )
             }
-            Self::KeyMismatch { presented, recorded } => {
+            Self::KeyMismatch {
+                presented,
+                recorded,
+            } => {
                 write!(
                     f,
                     "key mismatch: presented {}, recorded {}",
@@ -307,7 +310,10 @@ impl fmt::Display for GenerationError {
                     recorded.render()
                 )
             }
-            Self::StaleFence { presented, recorded } => {
+            Self::StaleFence {
+                presented,
+                recorded,
+            } => {
                 write!(
                     f,
                     "stale generation fence: presented generation {}, recorded generation {}",
@@ -459,7 +465,10 @@ impl GenerationAuthority {
     }
 
     /// The current generation of a content.
-    pub fn current_generation(&self, canonical: &CanonicalId) -> Result<Generation, GenerationError> {
+    pub fn current_generation(
+        &self,
+        canonical: &CanonicalId,
+    ) -> Result<Generation, GenerationError> {
         Ok(self.entry(canonical)?.current_generation)
     }
 
@@ -476,13 +485,19 @@ impl GenerationAuthority {
         generation: Generation,
     ) -> Result<Option<GenerationPhase>, GenerationError> {
         let entry = self.entry(canonical)?;
-        Ok(entry.generations.get(&generation).map(|record| record.phase))
+        Ok(entry
+            .generations
+            .get(&generation)
+            .map(|record| record.phase))
     }
 
     /// Every key ever issued for a content, in allocation order —
     /// the non-reuse evidence: no key appears twice, and a burned
     /// generation's key stays in this set forever.
-    pub fn issued_keys(&self, canonical: &CanonicalId) -> Result<Vec<PhysicalKey>, GenerationError> {
+    pub fn issued_keys(
+        &self,
+        canonical: &CanonicalId,
+    ) -> Result<Vec<PhysicalKey>, GenerationError> {
         let entry = self.entry(canonical)?;
         Ok(entry.issued_keys.iter().copied().collect())
     }
@@ -495,19 +510,21 @@ impl GenerationAuthority {
         let Some(entry) = self.contents.get(&key.content_id) else {
             return false;
         };
-        entry.generations.get(&key.generation).is_some_and(|record| {
-            record.key == *key
-                && record.phase != GenerationPhase::Deleted
-                && record.phase != GenerationPhase::Allocated
-        })
+        entry
+            .generations
+            .get(&key.generation)
+            .is_some_and(|record| {
+                record.key == *key
+                    && record.phase != GenerationPhase::Deleted
+                    && record.phase != GenerationPhase::Allocated
+            })
     }
 
     /// Whether the content's current generation is live and
     /// retrievable under its current key.
     pub fn is_retrievable(&self, canonical: &CanonicalId) -> bool {
-        self.entry(canonical).is_ok_and(|entry| {
-            Self::current_record(entry).phase == GenerationPhase::Live
-        })
+        self.entry(canonical)
+            .is_ok_and(|entry| Self::current_record(entry).phase == GenerationPhase::Live)
     }
 
     /// Require the current generation to be live; the shared gate
@@ -694,7 +711,10 @@ impl GenerationAuthority {
     ///
     /// [`GenerationError::Tombstoned`] if the current generation is
     /// fenced or deleted.
-    pub fn ordinary_put(&mut self, canonical: &CanonicalId) -> Result<PhysicalKey, GenerationError> {
+    pub fn ordinary_put(
+        &mut self,
+        canonical: &CanonicalId,
+    ) -> Result<PhysicalKey, GenerationError> {
         let entry = self.entry(canonical)?;
         Self::require_live(entry)?;
         Ok(Self::current_record(entry).key)
@@ -785,10 +805,7 @@ impl GenerationAuthority {
     ///
     /// [`GenerationError::NoResurrectionPending`] if no resurrection
     /// is allocated.
-    pub fn abort_resurrection(
-        &mut self,
-        canonical: &CanonicalId,
-    ) -> Result<(), GenerationError> {
+    pub fn abort_resurrection(&mut self, canonical: &CanonicalId) -> Result<(), GenerationError> {
         let entry = self.entry_mut(canonical)?;
         if entry.pending_resurrection.take().is_none() {
             return Err(GenerationError::NoResurrectionPending);

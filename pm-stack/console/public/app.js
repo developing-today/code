@@ -4,10 +4,20 @@
 //
 // The page draws from three documents the server keeps ready (core,
 // questions, ops), so moving between sections never waits on a fetch.
+import { askChoices, askForm, askMoreSet, askWhere, IMPORTANCES, URGENCIES } from "./ask-options.js";
 import { h } from "./ui.js";
 import { PAGES } from "./pages/index.js";
+import { readWithTailnetFallback } from "./tailnet-fallback.js";
 
 const API = "/console/api/";
+const tailnetMeta =
+  typeof document !== "undefined" && typeof document.querySelector === "function"
+    ? document.querySelector('meta[name="pm-tailnet-origin"]')
+    : null;
+const TAILNET_ORIGIN = tailnetMeta?.getAttribute("content") || "";
+const PRIMARY_ORIGIN = typeof location === "undefined" ? "https://pm.security.cab" : location.origin;
+const read = (url, init = {}) =>
+  readWithTailnetFallback(url, init, { primaryOrigin: PRIMARY_ORIGIN, tailnetOrigin: TAILNET_ORIGIN });
 // Without a page (the tests import the small functions) nothing is found.
 const $ = (id) => (typeof document === "undefined" ? null : document.getElementById(id));
 const view = $("view");
@@ -76,10 +86,10 @@ export const capital = (word) => (word ? word[0].toUpperCase() + word.slice(1) :
 export function band(priority) {
   const p = Number(priority);
   if (!priority && priority !== 0) return "Normal";
-  if (p <= 10) return "Top";
-  if (p <= 20) return "High";
-  if (p <= 30) return "Normal";
-  if (p <= 50) return "Low";
+  if (p <= 1) return "Top";
+  if (p <= 2) return "High";
+  if (p <= 3) return "Normal";
+  if (p <= 5) return "Low";
   return "Later";
 }
 
@@ -169,7 +179,7 @@ let kept = [];
  * two are told apart. */
 async function probe() {
   try {
-    const res = await fetch(`${API}me`, { redirect: "manual", cache: "no-store", headers: { "X-PM-Probe": "1" } });
+    const res = await read(`${API}me`, { redirect: "manual", cache: "no-store", headers: { "X-PM-Probe": "1" } });
     signedOut = res.type === "opaqueredirect" || res.status === 401 || res.status === 403;
     return true;
   } catch {
@@ -194,7 +204,10 @@ function noteAnswer(res) {
 const NO_ANSWER = "There is no connection, and this device has no copy of this yet.";
 const NO_SIGNIN = "Your sign-in has run out. Reload to sign in again.";
 
-async function api(path, body) {
+/** Ask the platform: a read (GET) when there is no body, an action
+ * (POST) when there is. Exported for the tests, which run it against a
+ * stand-in network. */
+export async function api(path, body) {
   const init =
     body === undefined
       ? {}
@@ -205,7 +218,7 @@ async function api(path, body) {
         };
   let res;
   try {
-    res = await fetch(API + path, init);
+    res = body === undefined ? await read(API + path, init) : await fetch(API + path, init);
   } catch {
     // No answer and no copy. A sign-in that has run out answers with a
     // redirect to another site, which a fetch may not follow.
@@ -214,18 +227,42 @@ async function api(path, body) {
   }
   if (body === undefined) noteAnswer(res);
   let data = null;
-  let read = true;
+  // (Not named `read`: that is the shared read this function calls.)
+  let parsed = true;
   try {
     data = await res.json();
   } catch {
-    read = false;
+    parsed = false;
     if (res.status === 401 || res.status === 403) signedOut = true;
   }
   if (!res.ok) throw new Error((data && data.error) || `http ${res.status}`);
   // Every read answers with JSON. Something else (an empty answer, a
   // page from something in between) is no answer, and saying so here
   // keeps each screen from tripping over it in its own way.
-  if (body === undefined && (!read || data === null)) throw new Error("the answer could not be read");
+  if (body === undefined && (!parsed || data === null)) throw new Error("the answer could not be read");
+  return data;
+}
+
+/** The shared push routes are served by the aggregator through the
+ * console's same-origin dashboard relay, outside the edge-local API. */
+async function sharedPushApi(path, body) {
+  const init =
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-PM-Console": "1" },
+          body: JSON.stringify(body),
+        };
+  const res = await fetch(`/api/push/${path}`, init);
+  if (body === undefined) noteAnswer(res);
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error("the shared push service returned an unreadable answer");
+  }
+  if (!res.ok) throw new Error(data?.error || `shared push service answered ${res.status}`);
   return data;
 }
 
@@ -233,7 +270,7 @@ async function api(path, body) {
 async function loadDoc(name) {
   let res;
   try {
-    res = await fetch(`${API}doc/${name}`, { headers: etags[name] ? { "If-None-Match": etags[name] } : {} });
+    res = await read(`${API}doc/${name}`, { headers: etags[name] ? { "If-None-Match": etags[name] } : {} });
   } catch {
     await probe();
     throw new Error(signedOut ? NO_SIGNIN : NO_ANSWER);
@@ -1140,8 +1177,34 @@ const pending = new Map();
 /** Choices ticked on a many-answer question, kept across redraws. */
 const picks = new Map();
 /** Exact submitted words, until the platform or durable outbox accepts
- * the answer. A refused send must not turn reopening into retyping. */
-const answerDrafts = new Map();
+ * the answer. A refused send must not turn reopening or a same-tab
+ * reload into retyping. Storage is recovery only, never a send queue. */
+const ANSWER_DRAFTS_KEY = "pm-console.answer-drafts.v1";
+const answerDrafts = readAnswerDrafts();
+
+function readAnswerDrafts() {
+  const drafts = new Map();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(ANSWER_DRAFTS_KEY));
+    if (saved?.version !== 1 || !Array.isArray(saved.drafts)) return drafts;
+    for (const entry of saved.drafts) {
+      if (Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && typeof entry[1] === "string")
+        drafts.set(entry[0], { text: entry[1] });
+    }
+  } catch {
+    // Storage may be unavailable, full or left over from a broken page.
+    // The in-page map still protects the person's submitted words.
+  }
+  return drafts;
+}
+
+function saveAnswerDrafts() {
+  try {
+    sessionStorage.setItem(ANSWER_DRAFTS_KEY, JSON.stringify({ version: 1, drafts: [...answerDrafts].map(([key, draft]) => [key, draft.text]) }));
+  } catch {
+    // Do not turn a storage failure into an answer failure.
+  }
+}
 
 /** Answer after a short pause, so a slip of the thumb can be undone. */
 function later(key, label, send) {
@@ -1195,7 +1258,10 @@ async function sendAnswer(kind, args, key, said) {
     picks.delete(key);
     // An older send must not erase words submitted while it was away,
     // even if the person submitted the same words twice.
-    if (answerDrafts.get(key) === draft) answerDrafts.delete(key);
+    if (answerDrafts.get(key) === draft) {
+      answerDrafts.delete(key);
+      saveAnswerDrafts();
+    }
     if (docs.questions?.questions) {
       const open = docs.questions.questions.open.filter((q) => `${q.set}|${q.ledger}|${q.qid}` !== key);
       docs.questions.questions.total = open.length;
@@ -1288,6 +1354,7 @@ function questionCard(q) {
             const text = await ask({ title: "Your own answer", text: q.q, label: "Answer", okLabel: "Send", required: true, value: answerDrafts.get(key)?.text, trim: false });
             if (text?.trim()) {
               answerDrafts.set(key, { text });
+              saveAnswerDrafts();
               sendAnswer("question.answer", { ...id, text }, key, "Answer sent");
             }
           },
@@ -1575,6 +1642,11 @@ const STATUS = {
 let draft = "";
 /** What he says he is sending: kept while he moves about the app. */
 let askIntent = "task";
+/** His choices for the next one he sends (ask-options.js): as he finds
+ * them, now and critical; back to that once it has gone. */
+let askState = askForm();
+/** Whether the folded-away choices are open. */
+let askFold = false;
 
 /** The kinds of thing the owner can send, as the platform takes them
  * (ASK_INTENTS in src/work.ts), each with its own words: the button
@@ -1613,13 +1685,16 @@ export function askKind(intent) {
   return ASK_KINDS.find((kind) => kind.intent === intent) || ASK_KINDS[0];
 }
 
-/** What is sent with a prompt: the words, and the kind where it is not
- * simply something to do (so that one is sent as it always was).
+/** What is sent with a prompt: the words, the kind where it is not
+ * simply something to do, and his choices where they are not as he
+ * found them (askChoices), so a plain send is sent as it always was.
  * @param {string} text
- * @param {unknown} intent */
-export function askArgs(text, intent) {
+ * @param {unknown} intent
+ * @param {Record<string, unknown>} [choices]
+ * @returns {Record<string, unknown>} */
+export function askArgs(text, intent, choices = {}) {
   const kind = askKind(intent).intent;
-  return { text: text.trim(), ...(kind === "task" ? {} : { intent: kind }) };
+  return { text: text.trim(), ...(kind === "task" ? {} : { intent: kind }), ...choices };
 }
 
 /** An enroll command as the provisioning form mints it, read back:
@@ -1648,12 +1723,157 @@ export function enrollCommand(text) {
   };
 }
 
-/** What he is told when it has gone.
+/** What he is told when it has gone: the issue, and where its task
+ * stands (in the queue, and where; waiting for what he named; or not in
+ * yet, and why).
  * @param {unknown} intent
- * @param {{ issue: number, queued?: boolean, note?: string }} result */
+ * @param {{ issue: number, queued?: boolean, note?: string | null, priority?: number, waiting?: boolean, held?: string }} result */
 export function askSent(intent, result) {
-  if (result.queued) return `${askKind(intent).sent} as #${result.issue}; first in the queue`;
-  return `Filed as #${result.issue}.${result.note ? ` ${result.note}` : ""}`;
+  const sent = `${askKind(intent).sent} as #${result.issue}`;
+  if (!result.queued) {
+    const why = String(result.note || "").replace(/^filed, not queued: /, "");
+    return why ? `${sent}; not in the queue yet: ${why}` : `${sent}; not in the queue yet`;
+  }
+  // Filed, with its task held for a machine to put in the queue.
+  if (result.held) return `${sent}; a machine puts it in the queue when one is back (${result.held})`;
+  const where =
+    result.priority && result.priority > 10 ? `in the queue at priority ${result.priority}` : "first in the queue";
+  if (result.waiting === true) return `${sent}; waiting for what you named, then ${where}`;
+  // Named things to wait for, and its task was already under way.
+  if (result.waiting === false) return `${sent}; ${where}, already under way, so not waiting for what you named`;
+  return `${sent}; ${where}`;
+}
+
+/** His choices under the box: how soon and how much it matters, and the
+ * day it is wanted by, in sight; what it waits for, a note and names of
+ * his own folded away. Choosing redraws (keeping what is typed); typing
+ * in the fold does not, so the box he is in keeps its place. */
+export function askChoicesView(box) {
+  const keep = () => {
+    draft = box.value;
+  };
+  const pick = (label, key, list) =>
+    h(
+      "div",
+      { class: "choice" },
+      h("span", { class: "choice-label", id: `ask-${key}` }, label),
+      h(
+        "div",
+        { class: "seg", role: "group", "aria-labelledby": `ask-${key}` },
+        ...list.map((x) =>
+          h(
+            "button",
+            {
+              "aria-pressed": String(askState[key] === x.id),
+              onclick: () => {
+                keep();
+                askState[key] = x.id;
+                draw();
+              },
+            },
+            x.label,
+          ),
+        ),
+      ),
+    );
+  const due = h("input", {
+    id: "ask-due",
+    type: "date",
+    value: askState.due,
+    oninput: (e) => {
+      askState.due = e.target.value;
+    },
+  });
+  const text = (id, rows, key, placeholder) => {
+    const t = h("textarea", {
+      id,
+      rows,
+      placeholder,
+      oninput: (e) => {
+        askState[key] = e.target.value;
+      },
+    });
+    t.value = askState[key];
+    return t;
+  };
+  const names = askState.names.map((pair, i) =>
+    h(
+      "div",
+      { class: "row name-row" },
+      h("input", {
+        type: "text",
+        placeholder: "name",
+        "aria-label": `Name ${i + 1}`,
+        value: pair[0],
+        maxlength: 40,
+        autocapitalize: "none",
+        spellcheck: false,
+        oninput: (e) => {
+          pair[0] = e.target.value;
+        },
+      }),
+      h("input", {
+        type: "text",
+        placeholder: "value",
+        "aria-label": `Value ${i + 1}`,
+        value: pair[1],
+        maxlength: 200,
+        oninput: (e) => {
+          pair[1] = e.target.value;
+        },
+      }),
+      h(
+        "button",
+        {
+          class: "ghost small",
+          "aria-label": `Remove name ${i + 1}`,
+          onclick: () => {
+            keep();
+            askState.names.splice(i, 1);
+            if (!askState.names.length) askState.names.push(["", ""]);
+            draw();
+          },
+        },
+        "✕",
+      ),
+    ),
+  );
+  const set = askMoreSet(askState);
+  return [
+    pick("How soon", "urgency", URGENCIES),
+    pick("How much it matters", "importance", IMPORTANCES),
+    h("div", { class: "choice" }, h("label", { class: "choice-label", for: "ask-due" }, "Wanted by"), due),
+    h(
+      "details",
+      {
+        class: "fold",
+        open: askFold,
+        ontoggle: (e) => {
+          askFold = e.target.open;
+        },
+      },
+      h("summary", {}, `More: what it waits for, a note, names${set ? ` · ${set} set` : ""}`),
+      h("label", { for: "ask-blockers" }, "Waits for"),
+      text("ask-blockers", 2, "blockers", "One per line: #123, PR #45, owner/repo#6, task 6789, or a link"),
+      h("label", { for: "ask-note" }, "Note for whoever takes it"),
+      text("ask-note", 2, "note", "Anything they should know"),
+      h("span", { class: "choice-label" }, "Names and values"),
+      ...names,
+      h(
+        "button",
+        {
+          class: "ghost small",
+          onclick: () => {
+            keep();
+            askState.names.push(["", ""]);
+            draw();
+          },
+        },
+        "Add a name",
+      ),
+    ),
+    h("p", { class: "meta where" }, askWhere(askState)),
+  ];
 }
 
 function viewAsk(sub) {
@@ -1714,9 +1934,16 @@ function viewAsk(sub) {
       onclick: async (e) => {
         const text = box.value.trim();
         if (!text) return toast("Write what you want first", true);
-        const r = await act("ask.send", askArgs(text, kind.intent), (x) => askSent(kind.intent, x), e.target);
+        const chosen = askChoices(askState);
+        if ("problem" in chosen) {
+          askFold = askFold || askMoreSet(askState) > 0;
+          return toast(chosen.problem, true);
+        }
+        const r = await act("ask.send", askArgs(text, kind.intent, chosen.args), (x) => askSent(kind.intent, x), e.target);
         if (r) {
           draft = "";
+          askState = askForm();
+          askFold = false;
           draw();
         }
       },
@@ -1745,7 +1972,7 @@ function viewAsk(sub) {
   );
   const asks = docs.core.asks || [];
   return [
-    h("div", { class: "card composer" }, kinds, box, h("div", { class: "row end" }, mic, send)),
+    h("div", { class: "card composer" }, kinds, box, ...askChoicesView(box), h("div", { class: "row end" }, mic, send)),
     ...notices(docs.core).slice(0, 1),
     h("h2", {}, "What you have asked"),
     ...(asks.length
@@ -1899,11 +2126,11 @@ function viewLook(sub) {
     draw();
   };
   const tab = (name, label) => h("button", { "aria-pressed": String(which === name), onclick: () => go(`more/look/${name}`) }, label);
-  const out = [h("div", { class: "seg wrap", role: "group", "aria-label": "What to change" }, tab("colours", "Colours"), tab("type", "Typeface"), tab("layout", "Size and spacing"))];
+  const out = [h("div", { class: "seg", role: "group", "aria-label": "What to change" }, tab("colours", "Colours"), tab("type", "Typeface"), tab("layout", "Size and spacing"))];
   const steps = (label, list, name) =>
     h(
       "div",
-      { class: "seg wrap", role: "group", "aria-label": label },
+      { class: "seg", role: "group", "aria-label": label },
       ...list.map(([id, said]) => h("button", { "aria-pressed": String(s[name] === id), onclick: () => set({ [name]: id }) }, said)),
     );
   // Something of everything, to see a choice on: text, small print, the
@@ -1926,7 +2153,7 @@ function viewLook(sub) {
     out.push(
       h(
         "div",
-        { class: "seg wrap", role: "group", "aria-label": "Which theme is shown" },
+        { class: "seg", role: "group", "aria-label": "Which theme is shown" },
         h("button", { "aria-pressed": pressed(s.follow), onclick: () => set({ follow: true }) }, "Follow the system"),
         h("button", { "aria-pressed": pressed(!s.follow), onclick: () => set({ follow: false, theme: Look.themeFor(s, dark) }) }, "One theme"),
       ),
@@ -1946,7 +2173,7 @@ function viewLook(sub) {
           label,
         );
       out.push(
-        h("div", { class: "seg wrap", role: "group", "aria-label": "Which of the two to choose" }, slotButton("day", `When light: ${themeName(s.day)}`), slotButton("night", `When dark: ${themeName(s.night)}`)),
+        h("div", { class: "seg", role: "group", "aria-label": "Which of the two to choose" }, slotButton("day", `When light: ${themeName(s.day)}`), slotButton("night", `When dark: ${themeName(s.night)}`)),
       );
     }
     for (const [group, title, note] of Look.THEME_GROUPS) {
@@ -2021,6 +2248,39 @@ export function deviceLabel(agent = navigator.userAgent) {
   return (m ? m[1] : agent).trim().slice(0, 60);
 }
 
+const PUSH_DEVICE_ID_KEY = "pm-push-device-id";
+const PUSH_DEVICE_ID = /^[A-Za-z0-9_-]{8,32}$/;
+
+/** Remember the linked native app identity passed by LinkActivity. The
+ * id identifies this phone; it is not the phone's read-only bearer token. */
+export function rememberPushDeviceId(search, storage) {
+  const params = new URLSearchParams(search || "");
+  const handedOff = params.get("pm_device_id");
+  if (handedOff && PUSH_DEVICE_ID.test(handedOff)) storage.setItem(PUSH_DEVICE_ID_KEY, handedOff);
+  const saved = storage.getItem(PUSH_DEVICE_ID_KEY);
+  return saved && PUSH_DEVICE_ID.test(saved) ? saved : null;
+}
+
+function startupPushDeviceId() {
+  try {
+    const search = typeof location === "undefined" ? "" : location.search;
+    const id = rememberPushDeviceId(search, localStorage);
+    if (id && new URLSearchParams(search).has("pm_device_id") && typeof history !== "undefined") {
+      const params = new URLSearchParams(search);
+      params.delete("pm_device_id");
+      const query = params.toString();
+      history.replaceState(
+        history.state,
+        "",
+        `${location.pathname}${query ? `?${query}` : ""}${location.hash}`,
+      );
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 /** A short mark for a push address: how this device tells whether the
  * sender of notifications still has it, without the address going
  * anywhere. The same as endpointMark in src/push.ts. */
@@ -2084,13 +2344,14 @@ export function deliveryNote(last, now = Date.now()) {
 /** Notifications that are on for this device stay on: nothing is asked,
  * because the owner already said yes on this device. A device where
  * they are off is left alone. */
-async function keepSubscribed() {
+export async function keepSubscribed() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
+  const deviceId = startupPushDeviceId();
   const reg = await navigator.serviceWorker.getRegistration("/console/");
   let sub = reg ? await reg.pushManager.getSubscription() : null;
   if (!sub) return;
-  const status = await api("push");
+  const status = await sharedPushApi("status");
   const key = sub.options?.applicationServerKey;
   const state = subscriptionState(key ? b64url(new Uint8Array(key)) : "", await endpointMark(sub.endpoint), status);
   if (state === "keep") return;
@@ -2098,7 +2359,13 @@ async function keepSubscribed() {
     await sub.unsubscribe();
     sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(status.key) });
   }
-  await api("act", { kind: "push.on", args: { subscription: sub.toJSON(), label: deviceLabel() } });
+  await sharedPushApi("subscriptions", {
+    ...sub.toJSON(),
+    client: deviceId ? "android-app" : "browser",
+    ...(deviceId ? { deviceId } : {}),
+    label: deviceLabel(),
+    userAgent: navigator.userAgent,
+  });
 }
 
 function keyBytes(b64) {
@@ -2671,7 +2938,7 @@ export function servingSaid(health) {
 async function viewReleases() {
   let health = null;
   try {
-    const res = await fetch("/console/health", { cache: "no-store" });
+    const res = await read("/console/health", { cache: "no-store" });
     health = res.ok ? await res.json() : null;
   } catch {
     health = null;
@@ -2814,7 +3081,7 @@ export function applySaid(apply, now = Date.now()) {
 async function viewAway() {
   let health = null;
   try {
-    const res = await fetch("/console/health", { cache: "no-store" });
+    const res = await read("/console/health", { cache: "no-store" });
     health = res.ok ? await res.json() : null;
   } catch {
     health = null;
@@ -3200,7 +3467,7 @@ async function viewMachines() {
   // may read; without it (no connection) a machine's is said alone.
   const [m, health] = await Promise.all([
     api("machines"),
-    fetch("/console/health", { cache: "no-store" })
+    read("/console/health", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .catch(() => null),
   ]);
@@ -3662,7 +3929,7 @@ async function keepEveryScreen(step = () => {}) {
     if (offline) break;
     await new Promise((resolve) => setTimeout(resolve, path.startsWith("roadmap?") ? 1200 : 150));
   }
-  await fetch("/console/health", { cache: "no-store" }).catch(() => failed++);
+  await read("/console/health", { cache: "no-store" }).catch(() => failed++);
   return failed;
 }
 
@@ -5072,6 +5339,7 @@ const app = {
   act,
   go,
   toast,
+  copyButton,
   empty,
   ago,
   sheet,

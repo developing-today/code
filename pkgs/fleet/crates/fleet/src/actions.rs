@@ -1228,6 +1228,11 @@ struct AgentCtx {
     workdir: String,
     outbox: String,
     hide_logs: bool,
+    /// PATH for the command shells the agent spawns, with the session
+    /// bin dir prepended once the put helper is installed. Set on each
+    /// child with `Command::env`, never by mutating this process's
+    /// environment (#25268).
+    child_path: Option<String>,
 }
 
 fn agent_run(args: &[String]) -> i32 {
@@ -1269,9 +1274,13 @@ fn agent_run(args: &[String]) -> i32 {
         workdir: workdir.to_string(),
         outbox: outbox.to_string(),
         hide_logs: flags.has("hide-logs"),
+        child_path: None,
     };
     let _ = std::fs::create_dir_all(&ctx.outbox);
-    install_put_helper(&ctx);
+    let ctx = AgentCtx {
+        child_path: install_put_helper(&ctx),
+        ..ctx
+    };
 
     // Register with a fresh OIDC token; the verified claims bind
     // this run to the session row.
@@ -1366,16 +1375,17 @@ fn agent_run(args: &[String]) -> i32 {
 }
 
 /// Write the fleet-exec-put helper into a session bin dir beside
-/// the outbox and prepend it to this process's PATH (inherited by
-/// every command shell the agent spawns).
-fn install_put_helper(ctx: &AgentCtx) {
+/// the outbox and return the PATH, with that dir prepended, for every
+/// command shell the agent spawns. `None` when the helper could not
+/// be installed, so children keep the inherited PATH.
+fn install_put_helper(ctx: &AgentCtx) -> Option<String> {
     let parent = std::path::Path::new(&ctx.outbox)
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let bin_dir = parent.join("fleet-exec-bin");
     if std::fs::create_dir_all(&bin_dir).is_err() {
-        return;
+        return None;
     }
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
@@ -1384,16 +1394,23 @@ fn install_put_helper(ctx: &AgentCtx) {
         "#!/bin/sh\n# fleet-exec-put: session egress helper (#13774).\nexec \"{exe}\" actions put \"$@\"\n"
     );
     let path = bin_dir.join("fleet-exec-put");
-    if std::fs::write(&path, script).is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
-        }
-        let old = std::env::var("PATH").unwrap_or_default();
-        unsafe {
-            std::env::set_var("PATH", format!("{}:{old}", bin_dir.to_string_lossy()));
-        }
+    std::fs::write(&path, script).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+    }
+    let old = std::env::var("PATH").unwrap_or_default();
+    Some(prepend_path(&bin_dir.to_string_lossy(), &old))
+}
+
+/// `dir` ahead of the entries of `old`; an empty `old` adds no
+/// trailing separator, which would put the current directory on PATH.
+fn prepend_path(dir: &str, old: &str) -> String {
+    if old.is_empty() {
+        dir.to_string()
+    } else {
+        format!("{dir}:{old}")
     }
 }
 
@@ -1408,16 +1425,19 @@ fn run_one_command(ctx: &AgentCtx, cmd: &Value) {
         return;
     }
     eprintln!("fleet actions agent: running {cmd_id}: {text}");
-    let mut child = match Command::new("bash")
+    let mut command = Command::new("bash");
+    command
         .args(["-c", text])
         .current_dir(&ctx.workdir)
         .env("FLEET_EXEC_OUTBOX", &ctx.outbox)
         .env("FLEET_EXEC_HANDLE", &ctx.handle)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+        .stderr(Stdio::piped());
+    if let Some(path) = &ctx.child_path {
+        command.env("PATH", path);
+    }
+    let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) => {
             post_result(ctx, cmd_id, 127);
@@ -1759,6 +1779,17 @@ fn r2_put(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepend_path_puts_the_helper_dir_first() {
+        assert_eq!(
+            prepend_path("/s/fleet-exec-bin", "/usr/bin:/bin"),
+            "/s/fleet-exec-bin:/usr/bin:/bin"
+        );
+        // An empty inherited PATH must not leave a trailing ':' (which
+        // would add the current directory to the search path).
+        assert_eq!(prepend_path("/s/fleet-exec-bin", ""), "/s/fleet-exec-bin");
+    }
 
     /// Oracle: golden corpus — the exact seat failure from code#15575
     /// must name the trust problem and the remedy; non-TLS failures

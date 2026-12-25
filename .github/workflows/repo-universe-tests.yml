@@ -4,15 +4,17 @@ name: repo-universe tests
 #
 # The repo-universe regression suites — test_generate.py (generator:
 # overrides survival, idempotence, classification, owned coverage,
-# #1650) and test_check_issues.py (checker: delta semantics, PR
-# filtering, failed-fetch state preservation, #1651) — 36 tests in
-# total, were enumerated by no workflow and had no documented CI
-# runner. The systemd timer runs check_issues.py in production but
-# never its tests, so generator/checker regressions surfaced only as
-# a corrupt inventory or a wrong delta report.
+# #1650; 44 tests), test_check_issues.py (checker: delta semantics, PR
+# filtering, failed-fetch state preservation, #1651; 45 tests), and
+# test_pull_in.py (pull-in mirrored tracking issues, #1652; 32 tests) —
+# 121 tests in total, were enumerated by no workflow and had no
+# documented CI runner. The systemd timers (repo-universe-issue-check.timer
+# and repo-universe-pull-in.timer) run check_issues.py and pull_in.py in
+# production but never their tests, so generator/checker/pull-in
+# regressions surfaced only as a corrupt inventory or wrong delta/mirror.
 #
 # The tests are plain unittest modules (stdlib only, fixture/offline).
-# The run step first asserts both suite files exist by name, then runs
+# The run step first asserts all three suite files exist by name, then runs
 # unittest discovery over the suite directory explicitly, so a green
 # run can never be a silently skipped suite. unittest exits non-zero
 # when any test fails, which fails the job.
@@ -41,16 +43,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
       - name: Run the repo-universe regression suites
         run: |
-          for t in scripts/fleet/repo-universe/test_generate.py scripts/fleet/repo-universe/test_check_issues.py; do
+          for t in scripts/fleet/repo-universe/test_generate.py scripts/fleet/repo-universe/test_check_issues.py scripts/fleet/repo-universe/test_pull_in.py; do
             if [ ! -f "$t" ]; then
               echo "::error::Missing suite file $t — the repo-universe suite was not run in full."
               exit 1

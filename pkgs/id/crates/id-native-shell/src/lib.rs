@@ -5,10 +5,11 @@
 //! (`pkgs/id/contract/shell-contract.v1.json`). It is a client only: it
 //! connects to a world host over the existing session protocol, renders
 //! the host's `view` frames, and emits only the client frames the
-//! contract already names (`input`, `paste`, `resize`, `chat`). It adds
-//! no frame kinds, needs no host change, and — per the design's WIT
-//! decision — no shell frame depends on the guest ABI (F12.8/#1065 is a
-//! separate layer a shell never sees).
+//! contract already names (`join`, `screen_subscribe`, `input`, `paste`,
+//! `resize`, `chat`, `form_result`, `provider_offer`, and
+//! `provider_reply`). It adds no frame kinds, needs no host change, and
+//! — per the design's WIT decision — no shell frame depends on the guest
+//! ABI (F12.8/#1065 is a separate layer a shell never sees).
 //!
 //! Step 1 (merged, PR #5573) landed the isolated app package, the
 //! identity / connection bootstrap, the contract frame builders, and
@@ -35,16 +36,26 @@
 //! pinned/recent/discovered, keyboard navigation into per-world
 //! sessions that coexist, and the accessible text table the
 //! graphical list renders line for line.
+//!
+//! Additional public modules cover trusted native form widgets
+//! ([`form`], #8938), F13.7 step-4 per-world client provider grants
+//! and local audit ([`providers`]), read-only host-data shell
+//! commands ([`commands`]), request-scoped readiness projections for
+//! saved offline working sets ([`offline_working_set`]), and the
+//! local-only Ollama consent boundary for `--suggest-tags`
+//! ([`tag_suggestions`]).
 
 pub mod audio;
 pub mod commands;
 pub mod directory;
 pub mod events;
 pub mod form;
+pub mod offline_working_set;
 pub mod providers;
 pub mod render;
 pub mod scene;
 mod session;
+pub mod tag_suggestions;
 pub mod widget;
 
 pub use providers::{
@@ -52,8 +63,9 @@ pub use providers::{
     LocalAuditEntry, LocalBounds, NotifyExecutor, ProviderAdapter, notify_needs_resync,
 };
 pub use session::{
-    ServerUpdate, SessionState, SessionView, join_frame, run_session, run_session_with_providers,
-    semantic_diff_text,
+    ServerUpdate, SessionState, SessionView, join_frame, join_frame_with_module_identity,
+    run_session, run_session_with_module_identity, run_session_with_providers,
+    run_session_with_providers_and_module_identity, semantic_diff_text,
 };
 
 use id::world_presentation::WorldSurface;

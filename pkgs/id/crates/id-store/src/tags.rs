@@ -414,7 +414,7 @@ const TAG_BROADCAST_CAPACITY: usize = 256;
 ///
 /// # Initialization
 ///
-/// ```rust,ignore
+/// ```text
 /// let tag_store = TagStore::init(&docs, "node_id_hex").await?;
 /// tag_store.set_tag(&tag_store.global, "README.md", "label", Some("rust"), b"").await?;
 /// ```
@@ -2118,6 +2118,45 @@ mod tests {
         let err = decode_omega_key(&raw).unwrap_err();
         assert!(
             err.to_string().contains("expected 3"),
+            "unexpected error: {err}"
+        );
+    }
+
+    /// Build a tag key with one field containing a tuple deeper than the
+    /// decoder's accepted nesting limit. The terminators unwind each nested
+    /// tuple; the remaining fields keep the outer alpha/omega key well-formed.
+    fn encode_overdepth_tag_key(deep_field_first: bool) -> Vec<u8> {
+        use id_core::tuple::MAX_TUPLE_NESTING_DEPTH;
+
+        let mut raw = vec![0x05; MAX_TUPLE_NESTING_DEPTH + 1];
+        raw.extend_from_slice(&[0x02, b'x', 0x00, 0x00]);
+        raw.resize(raw.len() + MAX_TUPLE_NESTING_DEPTH + 1, 0x00);
+        if deep_field_first {
+            // α: (subject, key, value)
+            raw.extend_from_slice(&[0x02, b'k', 0x00, 0x00, 0x00]);
+        } else {
+            // Ω: (value, key, subject)
+            raw.extend_from_slice(&[0x02, b'k', 0x00, 0x00, 0x02, b's', 0x00, 0x00]);
+        }
+        raw
+    }
+
+    #[test]
+    fn test_decode_alpha_key_rejects_overdepth_nested_field() {
+        let raw = encode_overdepth_tag_key(true);
+        let err = decode_alpha_key(&raw).unwrap_err();
+        assert!(
+            err.to_string().contains("maximum decode depth"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_decode_omega_key_rejects_overdepth_nested_field() {
+        let raw = encode_overdepth_tag_key(false);
+        let err = decode_omega_key(&raw).unwrap_err();
+        assert!(
+            err.to_string().contains("maximum decode depth"),
             "unexpected error: {err}"
         );
     }

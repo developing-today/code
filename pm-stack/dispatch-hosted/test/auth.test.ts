@@ -66,6 +66,18 @@ describe("authorizeCaller", () => {
     if (r.ok) expect(r.label).toBe("pm-console");
   });
 
+  test("missing or non-boolean active fields cannot authorize a matching route-scoped token", async () => {
+    const sha = await sha256Hex(TOKEN);
+    const malformedActiveValues: unknown[] = [undefined, null, "true", 1];
+
+    for (const active of malformedActiveValues) {
+      const record: Record<string, unknown> = { routes: ["jobs:read"] };
+      if (active !== undefined) record.active = active;
+      const state = callerTableState(JSON.stringify({ [sha]: record }));
+      expect(await authorizeCaller(state, headers(TOKEN), "jobs:read")).toEqual({ ok: false, reason: "inactive" });
+    }
+  });
+
   test("missing, wrong, inactive, and wrong-route tokens are each denied", async () => {
     const state = await readyTable();
     expect(await authorizeCaller(state, headers(), "jobs:read")).toEqual({ ok: false, reason: "no-token" });

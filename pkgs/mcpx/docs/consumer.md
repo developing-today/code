@@ -203,6 +203,16 @@ says so in one sentence. That is the honest default, and it is also the one
 that does not make `mcpx prompt` hang for ninety seconds on a machine with no
 answerer.
 
+To plan against the daemon's declared operation table instead, pass
+--scope ops to mcpx prompt or scope=ops to POST /v1/intent (also available
+through its generated MCP tool). The deterministic recipe scorer selects an
+operation only when its score clears the configured floor and margin. The
+response includes the operation name, method, path, typed argument declarations
+and effect (read, mutates or destructive). This scope never executes an
+operation and never asks a model to invent one; weak or ambiguous requests
+return candidates without a plan. The default recipes scope keeps the existing
+recipe and sampling behavior.
+
 With it on, the request goes out as an ordinary MCP sampling request through
 the same broker that carries every other question — so the plugin, an agent
 watching `mcpx elicit`, and an MCP client that declared sampling all answer it
@@ -229,15 +239,48 @@ prints `requested run, clamped to propose by autonomy.max (...)` on stderr.
 The same ceiling bounds `repair.autonomy` (whether a failed call carries
 diagnostics) and `hooks.autonomy` (whether configured script hooks run).
 
+At `repair.autonomy: ask`, a directly failed synchronous `/v1/call` with a
+deterministic `InvalidParams` diagnostic opens a confirmation through the
+existing elicitation broker before the configured repair provider receives the
+failed call and diagnostic. The default is decline. Declining, timing out, a
+missing broker, or a provider/validation failure leaves the original error and
+diagnostics intact. Consent at `ask` permits only a validated proposal artifact;
+it is not consent to execute or retry the repaired call.
+
+At `repair.autonomy: propose` or `apply`, a directly failed `/v1/call` may
+return `repairProposal.artifact`, a repaired TypeScript script. The proposal is
+generated only when a configured provider answers, the script passes the
+existing validator, and preserves the original namespace and tool. Artifacts
+must be enabled; read the artifact through the artifact API before deciding
+what to do with it. These rungs never execute the proposal.
+
+At `repair.autonomy: run`, the explicit run setting permits at most one retry,
+and only for a deterministic `InvalidParams` refusal that proves the original
+call did not take effect (a local validation refusal or the upstream's explicit
+`InvalidParams` response). Automatic retry further requires the repaired output
+to be exactly one call to the same tool with a JSON-object argument literal; the
+TypeScript program itself is never executed. Timeouts, lost replies and other
+uncertain failures are not repaired or replayed. If the provider, validation,
+artifact, or retry fails, the original deterministic error and diagnostics are
+retained. When a retry itself fails, `repairRetried` records that it was
+attempted and `repairRetryError` carries the retry failure without replacing
+the original diagnostic. A successful retry returns the ordinary result with
+`repairRetried: true`.
+
+This repair path applies only to a direct synchronous `/v1/call`;
+generated-script calls, reporting calls, background tasks, MCP tool calls,
+and the per-tool call routes keep their deterministic error response.
+
 ## Running a script from the daemon
 
 `recipe_run` and `intent` in run mode need to execute something, and the
-daemon has never run scripts. `Server.execScript` calls `internal/runner`
-directly, against the daemon's own endpoint. **This is a seam, not a design.**
-`POST /v1/exec` has since landed, with its own options and permission model
-(`internal/api/ops_exec.go`, `internal/daemon/routes_exec.go`), but
-`execScript` (`internal/daemon/consumer.go:517`) has not yet been rerouted
-through it. It is one function, marked, for exactly that reason.
+daemon runs them through the same `ExecService` as `POST /v1/exec`
+(`internal/daemon/routes_exec.go`). The service generates the client from
+the daemon's registry without an HTTP loopback call, carries the caller's
+session, endpoint, bearer token and run timeout, and applies the daemon's
+execution settings. `Server.execScript` keeps its legacy `ExecResult`
+shape by capturing raw stderr alongside the service's bounded stdout result;
+the public `/v1/exec` request and response schema are unchanged.
 
 ## The concerns from the issue, and what was decided
 

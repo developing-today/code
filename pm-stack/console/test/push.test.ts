@@ -22,7 +22,7 @@ import {
   type TroubleBatch,
   troubleRef,
 } from "../src/notify.ts";
-import { contact, encrypt, endpointMark, Push, validSubscription } from "../src/push.ts";
+import { contact, encrypt, endpointMark, MAX_PLAINTEXT, Push, RECORD_SIZE, validSubscription } from "../src/push.ts";
 import { b64u, browser, raw } from "./support.ts";
 
 describe("the message a phone receives", () => {
@@ -39,6 +39,16 @@ describe("the message a phone receives", () => {
     const flipped = one.slice();
     flipped[flipped.length - 3] ^= 1;
     await expect(b.open(flipped)).rejects.toThrow(); // and not alterable on the way
+  });
+
+  test("plaintext is bounded to the advertised record size", async () => {
+    const b = await browser();
+    expect(MAX_PLAINTEXT).toBe(RECORD_SIZE - 17);
+    const atBound = await encrypt(b.subscription, new Uint8Array(MAX_PLAINTEXT).fill(0x61));
+    // Header (16 salt + 4 rs + 1 idlen + 65 key) + one full record.
+    expect(atBound.length).toBe(86 + RECORD_SIZE);
+    expect(new DataView(atBound.buffer, atBound.byteOffset).getUint32(16)).toBe(RECORD_SIZE);
+    await expect(encrypt(b.subscription, new Uint8Array(MAX_PLAINTEXT + 1))).rejects.toThrow(RangeError);
   });
 
   test("a send is signed for the push service it goes to, and reaches every device", async () => {
@@ -742,7 +752,11 @@ describe("trouble goes to the dashboard's sender", () => {
     ]);
     // Told once: the next pass from the accepted state says nothing more.
     expect(changes(first.seen, failed, T0 + 60_000).trouble).toEqual({ candidates: [], cleared: [] });
-    const mended = changes(first.seen, { services: [{ unit: "pm-aggregator.service", active: "active" }] }, T0 + 120_000);
+    const mended = changes(
+      first.seen,
+      { services: [{ unit: "pm-aggregator.service", active: "active" }] },
+      T0 + 120_000,
+    );
     expect(mended.trouble).toEqual({ candidates: [], cleared: [troubleRef.unit("pm-aggregator.service")] });
     // The first pass only takes stock: no candidates and no clears.
     expect(changes(NOTHING_SEEN, failed, T0).trouble).toEqual({ candidates: [], cleared: [] });
@@ -766,7 +780,11 @@ describe("trouble goes to the dashboard's sender", () => {
     );
     expect(well.trouble).toEqual({
       candidates: [],
-      cleared: [troubleRef.token("turso.x", "soon"), troubleRef.token("turso.x", "expired"), troubleRef.worker("pkarr")],
+      cleared: [
+        troubleRef.token("turso.x", "soon"),
+        troubleRef.token("turso.x", "expired"),
+        troubleRef.worker("pkarr"),
+      ],
     });
   });
 
@@ -794,7 +812,9 @@ describe("trouble goes to the dashboard's sender", () => {
     at.t += 60_000;
     expect(await notifier.tick()).toBe(1);
     expect(sent).toEqual([]);
-    expect(batches.map((b) => b.candidates.map((c) => c.objectRef))).toEqual([[troubleRef.unit("pm-aggregator.service")]]);
+    expect(batches.map((b) => b.candidates.map((c) => c.objectRef))).toEqual([
+      [troubleRef.unit("pm-aggregator.service")],
+    ]);
     at.t += 60_000;
     expect(await notifier.tick()).toBe(0); // told once
     expect(batches).toHaveLength(1);
@@ -850,13 +870,21 @@ describe("trouble goes to the dashboard's sender", () => {
     let step = changes(primed, sync("failed"), T0);
     step = changes(step.seen, sync("failed"), T0 + SUSTAINED_MS);
     expect(step.trouble).toEqual({
-      candidates: [expect.objectContaining({ objectRef: troubleRef.unit("pm-git-sync.service"), stateFingerprint: "keeps-failing" })],
+      candidates: [
+        expect.objectContaining({
+          objectRef: troubleRef.unit("pm-git-sync.service"),
+          stateFingerprint: "keeps-failing",
+        }),
+      ],
       cleared: [troubleRef.unitMended("pm-git-sync.service")],
     });
     const mended = changes(step.seen, sync("inactive"), T0 + SUSTAINED_MS + 60_000);
     expect(mended.trouble).toEqual({
       candidates: [
-        expect.objectContaining({ objectRef: troubleRef.unitMended("pm-git-sync.service"), stateFingerprint: "working-again" }),
+        expect.objectContaining({
+          objectRef: troubleRef.unitMended("pm-git-sync.service"),
+          stateFingerprint: "working-again",
+        }),
       ],
       cleared: [troubleRef.unit("pm-git-sync.service")],
     });
@@ -899,4 +927,3 @@ describe("trouble goes to the dashboard's sender", () => {
     expect(forgotten).toBe(1);
   });
 });
-

@@ -29,7 +29,11 @@ describe("fleetGhFailure (#18583)", () => {
 
   test("names an exit status and keeps the first stderr line", () => {
     const err = Object.assign(new Error("command failed"), { status: 1 });
-    const message = fleetGhFailure(["api", "search/issues"], err, "HTTP 503: service unavailable\nextra detail").message;
+    const message = fleetGhFailure(
+      ["api", "search/issues"],
+      err,
+      "HTTP 503: service unavailable\nextra detail",
+    ).message;
     expect(message).toContain("exit=1");
     expect(message).toContain("HTTP 503: service unavailable");
     expect(message).not.toContain("extra detail");

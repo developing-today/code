@@ -38,16 +38,9 @@ on:
 permissions:
   contents: read
 
-# Push-to-main runs each get their own group (keyed by run_id), so a
-# later merge can never cancel — or displace a pending — verification
-# run for an earlier merge: every merged tree gets its own completed
-# run. Pull-request runs keep sharing a per-ref group, so a new push
-# to a PR still supersedes its stale run (#392). A conditional
-# cancel-in-progress (the mcpx-conformance pattern) would still let a
-# third rapid merge displace the second merge's pending run, so push
-# runs are keyed by run_id here, matching dezren39/nix PR #495.
+# Nightly and manual dispatch runs share a per-ref concurrency group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -61,10 +54,10 @@ jobs:
         module: [chat, database, graph, import, launcher, tea]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/${{ matrix.module }}/go.mod
           cache-dependency-path: pkgs/${{ matrix.module }}/go.sum

@@ -112,8 +112,12 @@ mod discovery;
 pub use discovery::*;
 mod feed;
 pub use feed::*;
+mod navigation;
+pub use navigation::*;
 mod projection;
 pub use projection::*;
+mod receipts;
+pub use receipts::*;
 mod render;
 pub use render::*;
 mod object;
@@ -157,6 +161,12 @@ impl ArtifactHash {
     /// Return the canonical hexadecimal representation.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl std::fmt::Display for ArtifactHash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -374,15 +384,14 @@ impl BoardGraph {
     }
 
     /// Every object for `board` that an active supersede record has
-    /// superseded. A supersede record can itself be superseded, so the
-    /// active records are a frontier, resolved to a fixed point: a
-    /// record stays active while no active record names it as its
-    /// previous version. (Supersede cycles cannot exist — insertion
-    /// rejects an edge that would close one — so this terminates
-    /// with the true frontier.) Only active records contribute their
-    /// edges to the superseded set. Shared by [`Self::compose_view`]
-    /// and [`Self::resolve_rules`] so every projection follows the
-    /// same active-records rule (#4114).
+    /// superseded. A supersede record can itself be superseded, so resolve
+    /// the frontier from newest records toward their predecessors. Records
+    /// become ready after every record that names them has been considered;
+    /// only active records propagate their edge. This lets a predecessor
+    /// reactivate when its suppressor is itself superseded. Supersede cycles
+    /// cannot exist because insertion rejects an edge that would close one.
+    /// Shared by [`Self::compose_view`] and [`Self::resolve_rules`] so every
+    /// projection follows the same active-records rule (#4114).
     fn superseded_objects(&self, board: &ArtifactHash) -> BTreeSet<ArtifactHash> {
         let supersede_records: Vec<(ArtifactHash, ArtifactHash)> = self
             .objects
@@ -394,22 +403,40 @@ impl BoardGraph {
                 _ => None,
             })
             .collect();
-        let mut active_records: BTreeSet<ArtifactHash> = supersede_records
+        let mut remaining_suppressors: BTreeMap<ArtifactHash, usize> = supersede_records
             .iter()
-            .map(|(hash, _)| hash.clone())
+            .map(|(hash, _)| (hash.clone(), 0))
             .collect();
-        loop {
-            let named: BTreeSet<ArtifactHash> = supersede_records
-                .iter()
-                .filter(|(hash, _)| active_records.contains(hash))
-                .map(|(_, previous)| previous.clone())
-                .collect();
-            let next: BTreeSet<ArtifactHash> = active_records.difference(&named).cloned().collect();
-            if next == active_records {
-                break;
+        for (_, previous) in &supersede_records {
+            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
+                *remaining += 1;
             }
-            active_records = next;
         }
+        let mut ready_records: BTreeSet<ArtifactHash> = remaining_suppressors
+            .iter()
+            .filter_map(|(hash, remaining)| (*remaining == 0).then_some(hash.clone()))
+            .collect();
+        let previous_by_record: BTreeMap<ArtifactHash, ArtifactHash> =
+            supersede_records.iter().cloned().collect();
+        let mut active_records = BTreeSet::new();
+        let mut superseded = BTreeSet::new();
+
+        while let Some(hash) = ready_records.pop_first() {
+            let Some(previous) = previous_by_record.get(&hash) else {
+                continue;
+            };
+            if !superseded.contains(&hash) {
+                active_records.insert(hash);
+                superseded.insert(previous.clone());
+            }
+            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
+                *remaining -= 1;
+                if *remaining == 0 {
+                    ready_records.insert(previous.clone());
+                }
+            }
+        }
+
         supersede_records
             .iter()
             .filter(|(hash, _)| active_records.contains(hash))
@@ -1571,7 +1598,7 @@ impl BoardGraph {
     /// interface. Replay therefore refuses a genesis that does not
     /// restore to the package's initial state rather than execute a
     /// signed turn under a possibly wrong participant.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub fn replay_game_lineage(
         &self,
         game_post: &ArtifactHash,
@@ -2037,6 +2064,81 @@ impl BoardGraph {
             .into_iter()
             .filter(|(_, (_, listing))| listing.listed)
             .collect()
+    }
+
+    /// Return the structural containment links for an already authorized board.
+    ///
+    /// The caller selects the board and supplies its host and personal layers;
+    /// this helper applies the current composed view, not an admission policy.
+    /// Each pair is `(container, member)`: board to root post, or root post to
+    /// reply. A reply with any missing or suppressed ancestor has no link.
+    /// Results are in member-hash order, with no hidden IDs or moderation data.
+    pub fn visible_containment(
+        &self,
+        board: &ArtifactHash,
+        layers: &ViewLayers,
+    ) -> Result<Vec<(ArtifactHash, ArtifactHash)>> {
+        let view = self.compose_view(board, layers)?;
+        let visible: BTreeSet<&ArtifactHash> = view.objects.iter().collect();
+        if !visible.contains(board) {
+            return Ok(Vec::new());
+        }
+
+        // Retain both admitted roots and rejected chains for this view only.
+        // Hidden and missing parents make their descendants unresolved without
+        // requiring another walk for every visible member of that branch.
+        let mut roots: BTreeMap<&ArtifactHash, Option<&ArtifactHash>> = BTreeMap::new();
+        Ok(view
+            .objects
+            .iter()
+            .filter_map(|member| {
+                let BoardObject::Post(post) = &self.get(member)?.object else {
+                    return None;
+                };
+                if &post.board != board {
+                    return None;
+                }
+                if post.parent_post.is_none() {
+                    roots.insert(member, Some(member));
+                    return Some((board.clone(), member.clone()));
+                }
+
+                let mut pending = Vec::new();
+                let mut cursor = member;
+                let mut current = post;
+                let mut root = None;
+                // Parents are already present when a signed reply is inserted.
+                // Keep a defensive cap even though accepted ancestry is acyclic.
+                for _ in 0..visible.len() {
+                    if let Some(&cached) = roots.get(cursor) {
+                        root = cached;
+                        break;
+                    }
+                    pending.push(cursor);
+                    let Some(parent_id) = current.parent_post.as_ref() else {
+                        root = Some(cursor);
+                        break;
+                    };
+                    if !visible.contains(parent_id) {
+                        break;
+                    }
+                    let Some(SignedBoardObject {
+                        object: BoardObject::Post(parent),
+                        ..
+                    }) = self.get(parent_id)
+                    else {
+                        break;
+                    };
+                    if &parent.board != board || parent.thread != post.thread {
+                        break;
+                    }
+                    cursor = parent_id;
+                    current = parent;
+                }
+                roots.extend(pending.into_iter().map(|id| (id, root)));
+                root.map(|root| (root.clone(), member.clone()))
+            })
+            .collect())
     }
 
     /// Compose the three-layer view of one board: the board layer
@@ -2612,6 +2714,182 @@ mod tests {
             }),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn board_navigation_containment_does_not_reattach_a_superseded_post_reply() {
+        let creator = key(71);
+        let mut graph = BoardGraph::default();
+        let board = graph.insert(board(&creator)).unwrap();
+        let thread = graph
+            .insert(thread(&creator, board.clone(), "supersession"))
+            .unwrap();
+        let original = graph
+            .insert(post(&creator, board.clone(), thread.clone(), "original"))
+            .unwrap();
+        let reply = graph
+            .insert(reply_with_note(
+                &creator,
+                board.clone(),
+                thread.clone(),
+                original.clone(),
+                None,
+                None,
+                "reply to the original",
+            ))
+            .unwrap();
+        let layers = ViewLayers::default();
+        let mut expected = vec![
+            (board.clone(), original.clone()),
+            (original.clone(), reply.clone()),
+        ];
+        expected.sort_by(|left, right| left.1.cmp(&right.1));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            expected
+        );
+
+        let replacement = graph
+            .insert(post(&creator, board.clone(), thread, "replacement"))
+            .unwrap();
+        let supersede = SignedBoardObject::sign(
+            &creator,
+            4,
+            "",
+            BoardObject::Supersede(Supersede {
+                board: board.clone(),
+                previous: original.clone(),
+                replacement: replacement.clone(),
+            }),
+        )
+        .unwrap();
+        graph.insert(supersede).unwrap();
+
+        let view = graph.compose_view(&board, &layers).unwrap();
+        assert!(!view.objects.contains(&original));
+        assert!(view.objects.contains(&reply));
+        assert!(view.objects.contains(&replacement));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            vec![(board, replacement)]
+        );
+    }
+
+    #[test]
+    fn board_navigation_containment_reuses_long_ancestry_without_revealing_hidden_nodes() {
+        let key = key(70);
+        let mut graph = BoardGraph::default();
+        let board = graph.insert(board(&key)).unwrap();
+        let thread = graph
+            .insert(thread(&key, board.clone(), "long reply chain"))
+            .unwrap();
+        let root = graph
+            .insert(post(&key, board.clone(), thread.clone(), "root"))
+            .unwrap();
+        let mut parent = root.clone();
+        let mut replies = Vec::new();
+        for sequence in 0..32 {
+            parent = graph
+                .insert(reply_with_note(
+                    &key,
+                    board.clone(),
+                    thread.clone(),
+                    parent,
+                    None,
+                    None,
+                    &format!("reply {sequence}"),
+                ))
+                .unwrap();
+            replies.push(parent.clone());
+        }
+
+        let mut expected = vec![(board.clone(), root.clone())];
+        for member in &replies {
+            expected.push((root.clone(), member.clone()));
+        }
+        expected.sort_by(|left, right| left.1.cmp(&right.1));
+        assert_eq!(
+            graph
+                .visible_containment(&board, &ViewLayers::default())
+                .unwrap(),
+            expected
+        );
+
+        let mut layers = ViewLayers::default();
+        layers.host_hidden.insert(replies[15].clone());
+        let last_visible_reply = replies.last().unwrap();
+        let view = graph.compose_view(&board, &layers).unwrap();
+        assert!(view.objects.contains(last_visible_reply));
+        expected.retain(|(_, member)| !replies[15..].contains(member));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn board_navigation_containment_requires_every_ancestor_visible() {
+        let key = key(69);
+        let mut graph = BoardGraph::default();
+        let board = graph.insert(board(&key)).unwrap();
+        let thread = graph
+            .insert(thread(&key, board.clone(), "navigation"))
+            .unwrap();
+        let root = graph
+            .insert(post(&key, board.clone(), thread.clone(), "root"))
+            .unwrap();
+        let parent = graph
+            .insert(reply_with_note(
+                &key,
+                board.clone(),
+                thread.clone(),
+                root.clone(),
+                None,
+                None,
+                "parent",
+            ))
+            .unwrap();
+        let child = graph
+            .insert(reply_with_note(
+                &key,
+                board.clone(),
+                thread,
+                parent.clone(),
+                None,
+                None,
+                "child",
+            ))
+            .unwrap();
+
+        let mut expected = vec![
+            (board.clone(), root.clone()),
+            (root.clone(), parent.clone()),
+            (root.clone(), child.clone()),
+        ];
+        expected.sort_by(|left, right| left.1.cmp(&right.1));
+        assert_eq!(
+            graph
+                .visible_containment(&board, &ViewLayers::default())
+                .unwrap(),
+            expected
+        );
+
+        let mut layers = ViewLayers::default();
+        layers.host_hidden.insert(parent);
+        let visible = graph.compose_view(&board, &layers).unwrap();
+        assert!(visible.objects.contains(&child));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            vec![(board.clone(), root)]
+        );
+
+        layers.host_hidden.insert(board.clone());
+        assert!(
+            graph
+                .visible_containment(&board, &layers)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3861,6 +4139,56 @@ mod tests {
         // The first supersede was itself superseded: post A is current
         // again. The second supersede is active: post C is replaced.
         assert!(view.objects.contains(&posts[0]));
+        assert!(view.objects.contains(&posts[1]));
+        assert!(!view.objects.contains(&posts[2]));
+        assert!(view.objects.contains(&posts[3]));
+    }
+
+    #[test]
+    fn supersede_frontier_reactivates_when_suppressor_is_superseded() {
+        let owner = key(90);
+        let author = key(91);
+        let mut graph = BoardGraph::default();
+        let root_hash = graph.insert(board(&owner)).unwrap();
+        let thread_hash = graph
+            .insert(thread(&owner, root_hash.clone(), "General"))
+            .unwrap();
+        let mut posts = Vec::new();
+        for body in ["a", "b", "c", "d"] {
+            posts.push(
+                graph
+                    .insert(post(&author, root_hash.clone(), thread_hash.clone(), body))
+                    .unwrap(),
+            );
+        }
+        let supersede = |seq: u64, previous: ArtifactHash, replacement: ArtifactHash| {
+            SignedBoardObject::sign(
+                &author,
+                seq,
+                "",
+                BoardObject::Supersede(Supersede {
+                    board: root_hash.clone(),
+                    previous,
+                    replacement,
+                }),
+            )
+            .unwrap()
+        };
+        let s1 = graph
+            .insert(supersede(2, posts[0].clone(), posts[1].clone()))
+            .unwrap();
+        let s2 = graph
+            .insert(supersede(3, posts[2].clone(), posts[3].clone()))
+            .unwrap();
+        let s3 = graph.insert(supersede(4, s1, s2.clone())).unwrap();
+        graph.insert(supersede(5, s3, s2)).unwrap();
+
+        let view = graph
+            .compose_view(&root_hash, &ViewLayers::default())
+            .unwrap();
+        // S4 disables S3, so S1 reactivates and still supersedes A; S2
+        // remains active and supersedes C.
+        assert!(!view.objects.contains(&posts[0]));
         assert!(view.objects.contains(&posts[1]));
         assert!(!view.objects.contains(&posts[2]));
         assert!(view.objects.contains(&posts[3]));

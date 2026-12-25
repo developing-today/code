@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "e5cd4f758dfb87412d20fd2c32c59d5b7d3ab700",
+    "filename": "nix/hashes.json",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/2989fcf5e5e50c0f88e2fa1a82434f5559fa9f75/nix%2Fhashes.json",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/2989fcf5e5e50c0f88e2fa1a82434f5559fa9f75/nix%2Fhashes.json",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/nix%2Fhashes.json?ref=2989fcf5e5e50c0f88e2fa1a82434f5559fa9f75",
+    "patch": "@@ -1,6 +1,6 @@\n {\n   \"nodeModules\": {\n-    \"x86_64-linux\": \"sha256-an3N7lQpFOD87KexYQysb8cpU6YiQYlNZ6IZ5e6IkSo=\",\n+    \"x86_64-linux\": \"sha256-WLI1jWYltgPZEWQ4LqseuEXA6DoC1FDfyw4iULldLIA=\",\n     \"aarch64-linux\": \"sha256-NHuAPlnmyKg+TdTyYuQfn2Ko3nTY7usVD71rfgWE7kE=\",\n     \"aarch64-darwin\": \"sha256-CY6riSohbJlgHi+7JEwW+f/oZ9pUdmAhFbgyAFDKmZY=\"\n   }"
+  }
+]

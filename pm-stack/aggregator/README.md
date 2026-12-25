@@ -311,9 +311,10 @@ required? (default true), covers (mandatory) }`. Answering posts
   legible error.
 - `delegation` — `{ mode: user|first-pass|auto, status:
 idle|working|proposal-ready|unable|done, updatedAt, runId?,
-proposal?, unable? }`, validated as a unit: `proposal` is present
-  exactly when the status is `proposal-ready`, `unable` exactly when
-  `unable` (with a non-empty `whatItTried`). An `auto` delegation on
+proposal?, unable? }`, validated as a unit: `runId` is required when
+  the status is `proposal-ready`; `proposal` is present exactly when
+  that status is set, `unable` exactly when `unable` (with a non-empty
+  `whatItTried`). An `auto` delegation on
   an `access`/`policy` item drops — those classes never auto.
 
 **Delegation default (the standing toggle).** When an item carries
@@ -603,6 +604,7 @@ of silently showing canned data. `bun run dev` sets the switch for you.
 | `PM_AGG_REGISTRY_FILE`      | `./registry.json`                                            | Durable session identity registry (#906) — merged records persist across restarts                                                                                                                           |
 | `PM_AGG_ACTIVITY_FILE`      | `~/.local/state/pm-aggregator/activity-ingestion.json`       | Activity-ingestion store (#3321) — per-source checkpoints, dedupe seen sets, source status, and gap records for watchdog/Kaneo/GitHub writers                                                               |
 | `PM_AGG_STORE_BACKEND`      | `file`                                                       | Backing store for the #6815 stores plus dashboard comments (#1744): `file` (local JSON, dev/test/rollback) or `turso` (canonical in Turso). Any other value refuses to start; see "Store backend" below     |
+| `PM_AGG_ALERTS_BACKEND`     | `legacy`                                                     | Alert incidents/events/send ledger: `legacy` keeps `alerts.*`; `shared` opts into `public.agg_alerts_*` after a verified slice-3 backfill. Invalid values fail closed.                                      |
 | `PM_AGG_STORE_WRITER`       | `pm-aggregator.service`                                      | Writer identity recorded on remote rows (`agg_store_documents.writer`), so the single writer of a store is visible in the data                                                                              |
 | `PM_PUSH_REGISTRY_BACKEND`  | `turso` (unset)                                              | Push registry backend (CF-5e, #15561): `d1` routes the five `push_*` registry tables to D1 `fleet-platform`; anything else keeps Turso. Rendered as `d1` by `install.sh`; see "Push registry backend" below |
 | `BWS_BIN`                   | first of `/run/current-system/sw/bin/bws`, `~/tools/bin/bws` | Bitwarden Secrets Manager binary used to resolve the Turso store token by NAME only                                                                                                                         |
@@ -653,20 +655,137 @@ historical ranges) is documented in `ACTIVITY_SOURCE_COVERAGE` in
 with rows retained in the hot list; upstream webhook deliveries the
 projector never received and pre-hot-list history remain unsupported.
 
+### Outcome quality links (#2072 requirement 6)
+
+`/api/outcomes.json` includes `qualityLinks` from the optional
+`PM_AGG_OUTCOME_QUALITY_LINKS_FILE` JSONL sidecar. The default is
+`outcome-quality-links.jsonl` in the aggregator state directory. Records
+are explicit evidence links; the aggregator does not infer that a PR caused
+a bug or was reverted from actors, branches, titles, or timestamps. Each
+line has exactly these fields:
+
+```json
+{ "id": "pr-41-reverted-by-52", "kind": "pr-reverted-by", "subjectRef": "developing-today/code#41", "relatedPullRequests": ["developing-today/code#52"], "evidenceUrl": "https://github.com/developing-today/code/pull/52" }
+```
+
+`pr-redone-by` has the same one-follow-up-PR shape. `issue-contributors`
+uses an issue as `subjectRef` and requires at least two distinct PR refs in
+`relatedPullRequests`. All refs use `owner/repo#number`; evidence URLs must
+point to GitHub issues, PRs, or their comments. Duplicate IDs, malformed
+rows, and unsupported links fail the outcomes endpoint visibly rather than
+silently dropping or inventing quality data. A missing sidecar means there
+are no curated links yet.
+
+Curate one record from a JSON file with
+`bun scripts/curate-outcome-quality-link.ts --record PATH`; this validates the
+schema and prints the record without writing. Add `--apply` to append it to the
+configured sidecar. The writer validates the existing file first, treats an
+identical ID/value as an idempotent retry, refuses an ID reused for different
+content, and reads the appended record back before reporting success.
+
 ### Store backend: Turso (#6815)
 
-Four stores that used to live only as laptop-local JSON under the
-aggregator's state dir are canonical in Turso. Dashboard comments
-joined the same switch under #1744 (Move 1, step 2). The
-`PM_AGG_STORE_BACKEND` switch picks exactly one active backend:
+The four #6815 stores (actions, activity ingestion, usage snapshots,
+and AA last-good), dashboard comments, roadmap annotations, and saved
+views use the same `PM_AGG_STORE_BACKEND` switch. It picks exactly one
+active backend:
 
-| Store              | `file` backend                                           | `turso` backend                                |
-| ------------------ | -------------------------------------------------------- | ---------------------------------------------- |
-| Dashboard actions  | `actions.json` (`PM_AGG_ACTIONS_FILE`)                   | `agg_actions` (contract `20261105_0001`)       |
-| Activity ingestion | `activity-ingestion.json` (`PM_AGG_ACTIVITY_FILE`)       | `agg_activity_ingestion` + `agg_activity_gaps` |
-| Usage snapshots    | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`) | `agg_usage_snapshots`                          |
-| AA last-good       | `aa-last-good.json` (collector)                          | `agg_store_documents` key `aa-last-good`       |
-| Dashboard comments | `comments.json` (`PM_AGG_COMMENTS_FILE`)                 | `shared_comments` (contract `20261122_0001`)   |
+| Store               | `file` backend                                                 | `turso` backend                                              |
+| ------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
+| Dashboard actions   | `actions.json` (`PM_AGG_ACTIONS_FILE`)                         | `agg_actions` (contract `20261105_0001`)                     |
+| Activity ingestion  | `activity-ingestion.json` (`PM_AGG_ACTIVITY_FILE`)             | `agg_activity_ingestion` + `agg_activity_gaps`               |
+| Usage snapshots     | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`)       | `agg_usage_snapshots`                                        |
+| AA last-good        | `aa-last-good.json` (collector)                                | `agg_store_documents` key `aa-last-good`                     |
+| Dashboard comments  | `comments.json` (`PM_AGG_COMMENTS_FILE`)                       | `shared_comments` (contract `20261122_0001`)                 |
+| Roadmap annotations | `roadmap-annotations.json` (`PM_AGG_ROADMAP_ANNOTATIONS_FILE`) | `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases` |
+| Saved views         | `views.json` (`PM_AGG_VIEWS_FILE`)                             | `agg_views` (contract `20261129_0002`)                       |
+
+Before switching a deployment to `turso`, copy a stable
+`roadmap-annotations.json` snapshot into
+`agg_roadmap_annotations` and `agg_roadmap_annotation_aliases`, inspect it
+first with the default dry-run:
+
+```sh
+bun run scripts/backfill-roadmap-annotations-to-turso.ts --annotations PATH
+```
+
+Pause the aggregator before applying, then add `--apply` to that command. The
+importer retains the source file, refuses conflicting immutable IDs or aliases
+before any write, and checks both tables with a fresh readback. A partial
+transport failure is safe to retry. The runtime store follows the same switch:
+`file` reads and writes the JSON store; `turso` reads and appends through the
+shared tables. There is no dual-write or silent local-file fallback. The code
+change adds this backend path but does not claim a live backfill or deployment.
+After Turso accepts new annotations, changing back to `file` requires a
+verified remote-to-file restore first; the retained pre-cutover JSON is not
+automatically kept current.
+
+Saved views follow the same guarded cutover. Before selecting `turso`, run
+`bun run scripts/backfill-views-to-turso.ts --views PATH` to validate and
+preview the `views.json` import. Pause the aggregator, apply with `--apply`,
+and require the importer's fresh readback to verify every source row before
+changing `PM_AGG_STORE_BACKEND`. The backfill is idempotent for identical IDs
+and refuses conflicting content. In `turso` mode all reads and mutations use
+`agg_views`; the local file is neither read nor written. Once Turso accepts
+new view changes, restore a fresh verified export of `agg_views` to
+`views.json` before switching back to `file`—the retained pre-cutover file
+will be stale. Pause the aggregator, preview with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE"`,
+then write and verify the replacement with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE" --apply --replace`.
+This code change adds the backend path but does not claim a live backfill or
+deployment.
+
+### Alert ledger: shared-schema opt-in (#1744 slice 3)
+
+Alert incidents, incident events, and notification-send history have a
+per-store selector because their current source is the existing `alerts.*`
+Turso ledger, not a JSON file. `PM_AGG_ALERTS_BACKEND` defaults to `legacy`;
+`shared` selects `public.agg_alerts_incidents`,
+`public.agg_alerts_incident_events`, and
+`public.agg_alerts_notification_sends`. This selector is independent of
+`PM_AGG_STORE_BACKEND`, so enabling another store cannot cut alerts over
+before this ledger has been copied and verified. Push endpoints, preferences,
+and Web Push key material remain on the push-registry backend.
+
+Before selecting `shared`, pause the aggregator and capture the current
+legacy ledger to a mode-0600 file:
+
+```sh
+bun scripts/export-alerts-from-legacy.ts --output PATH --apply
+bun scripts/backfill-alerts-to-turso.ts --alerts PATH
+```
+
+Review the dry-run report; then apply the backfill while the aggregator is
+paused. The importer verifies a fresh readback and refuses conflicting IDs or
+content. Only after `verified: true` should the operator set
+`PM_AGG_ALERTS_BACKEND=shared`. This PR adds the path and tools but performs no
+live copy or backend switch.
+
+```sh
+bun scripts/backfill-alerts-to-turso.ts --alerts PATH --apply
+```
+
+To roll back after shared writes, pause the aggregator, export the current
+shared rows, and backfill them to the legacy tables before selecting
+`PM_AGG_ALERTS_BACKEND=legacy`:
+
+```sh
+bun scripts/export-alerts-from-turso.ts --output PATH --apply
+bun scripts/backfill-alerts-from-turso.ts --alerts PATH
+```
+
+The restore dry-run reports conflicts without writes. If the shared export is
+the authoritative snapshot and matches the intended rollback point, pause the
+aggregator and apply with `--replace`; that explicitly clears the legacy alert
+tables, reimports incidents before child ledgers, and verifies a fresh
+readback before any backend change. If apply fails, leave the backend on
+`shared` and rerun the restore from the validated export. The source export
+remains mode 0600 for a later retry or comparison.
+
+```sh
+bun scripts/backfill-alerts-from-turso.ts --alerts PATH --apply --replace
+```
 
 Rules the implementation holds to:
 
@@ -680,16 +799,23 @@ Rules the implementation holds to:
   aggregator stores; the collector writes only its `aa-last-good`
   document and is recorded as writer `fleet-feed-collector`
   (`PM_AGG_STORE_WRITER`). Rows carry that identity.
-- **Local files are a cache.** With `turso` active, any remaining
+- **Local files are not implicit fallbacks.** With `turso` active, any remaining
   local copy (`actions.json`, `activity-ingestion.json`,
-  `snapshots/`, `aa-last-good.json`, `comments.json`) is a rebuildable cache, not the
-  source of truth: a fresh state dir boots empty and reconstructs from
-  Turso (covered by `test/store-remote-backends.test.ts`).
+  `snapshots/`, `aa-last-good.json`, `comments.json`, `views.json`) is a rebuildable
+  cache, not the source of truth: a fresh state dir boots empty and
+  reconstructs from Turso (covered by `test/store-remote-backends.test.ts`
+  and `test/views-backend-1744.test.ts`).
+  `roadmap-annotations.json` is retained as a pre-cutover rollback snapshot;
+  it is not read or written in Turso mode and must be restored from a verified
+  remote export before switching back to `file` after remote writes.
+  The same rule applies to `views.json`; after a Turso view mutation, restore
+  the current remote rows before switching back.
 - **Schema is consumed, not redesigned.** `agg_actions` follows the
   #3142 contract in migration `20261105_0001`; the additive
   `20261116_0001_aggregator_remote_stores` adds the activity, snapshot
-  and document tables, and `20261122_0001_shared_comments` (#1744) adds
-  the comments table. Those PostgreSQL files are the contract; the
+  and document tables, `20261122_0001_shared_comments` (#1744) adds
+  the comments table, and `20261129_0002_agg_views` adds saved views.
+  Those PostgreSQL files are the contract; the
   live Turso tables mirror them, and `src/turso-stores.ts`
   (`storeStatement`) translates the statements in
   `src/remote-stores.ts` to SQLite.
@@ -852,7 +978,12 @@ counts over the full roadmap set.
 
 The sandbox OpenCode server binds its own loopback and the quota
 sources of record live on the sandbox, so those two facets travel as
-a file. `scripts/collect-fleet-feed.ts` runs on the sandbox:
+a file. Live feed collection now runs **in-process inside
+`pm-aggregator.service`** on the laptop every 5 minutes (plus a startup
+refresh via `startPmCoreSchedulers`, `#8570`); `scripts/collect-fleet-feed.ts`
+remains the manual CLI entrypoint (the original sandbox timer was retired
+in `#3362`, and the intermediate laptop `fleet-feed-collector.timer` was
+retired in `#8570`):
 
 - **Quota** — per-pool extractors (`src/quota-extract.ts`) over the
   stewardship quota view's dated reads. Fail-soft by design: a pool
@@ -890,13 +1021,17 @@ a file. `scripts/collect-fleet-feed.ts` runs on the sandbox:
 
 ## The quota gatherer (Stage 2 — #1151)
 
-`scripts/gather-quota.ts` is the quota plane's 15-minute tick. It
-runs on the **laptop** (nothing executes on the sandbox), as the
-`quota-gatherer` systemd **user** timer (units in this package's
-`systemd/`, installed by `install.sh`; linger keeps it
-boot-persistent). The unit runs the script from the laptop's repo
-clone (`~/git/code`) and writes its outputs under
-`~/.local/state/pm-aggregator`, outside the checkout.
+`scripts/gather-quota.ts` implements the quota plane's 15-minute tick on
+the **laptop** (nothing executes on the sandbox). Since `#8570`
+(verified 2026-12-04), the scheduled 15-minute cadence runs
+**in-process inside `pm-aggregator.service`** (via
+`startPmCoreSchedulers`, with `QUOTA_HEARTBEAT_PATH` and
+`QUOTA_GATHERER_STATE_PATH` preserved under
+`~/.local/state/pm-aggregator`). The legacy `quota-gatherer.timer` was
+disabled and uninstalled on 2026-12-04 (do not reinstall it while the
+in-process scheduler is active); `systemd/quota-gatherer.service` and
+the NixOS `quota-gatherer` oneshot unit remain for manual invocations
+only.
 
 Each tick:
 
@@ -990,17 +1125,17 @@ developing-today-forks/opencode#566.
   `scripts/record-claude-launch.ts`). The aggregator merges them with
   live laptop records into its durable registry.
 
-The collector runs on the laptop: the `fleet-feed-collector` user
-timer (declared in the pm-stack NixOS module, #3363/#3368) runs
-`scripts/collect-fleet-feed.ts` every ~5 minutes and writes the feed
-straight to `~/.local/state/pm-aggregator`. The aggregator states the
-feed's age in the page provenance; a stale feed keeps rendering.
-The collector originally ran on the sandbox and pushed the feed
-over the tailnet proxy route (`scripts/push-fleet-feed.sh`); that
-sandbox timer is retired (#3362) — a stale sandbox copy kept
-overwriting the laptop feed (its AA section 403'd against the
-retired muse-dev project). The push script remains for manual use
-only.
+Feed collection runs on the laptop **in-process inside
+`pm-aggregator.service`** (`startPmCoreSchedulers`, 5-minute cadence
+plus startup refresh, `#8570`), writing the feed straight to
+`~/.local/state/pm-aggregator`. The aggregator states the feed's age in
+the page provenance; a stale feed keeps rendering. Both earlier external
+timers are retired: the original sandbox push timer (`#3362`;
+`scripts/push-fleet-feed.sh` remains for manual use only) and the
+intermediate laptop `fleet-feed-collector.timer` (`#3363`/`#3368`,
+retired by `#8570`, verified absent 2026-12-04 — do not reinstall it
+while the in-process feed scheduler is active). `scripts/collect-fleet-feed.ts`
+remains available for manual runs.
 
 **Deployment (laptop):** run `install.sh` from the `~/git/code`
 checkout. The service runs directly from
@@ -1129,7 +1264,8 @@ opencode-tools/
   session-identity.ts  OpenCode tool: a session reports its own id (#906)
 scripts/
   collect-fleet-feed.ts  collector: quota + attention + dns + registry
-                         records -> feed (runs on the laptop, ~5 min timer)
+                         records -> feed (manual CLI; live 5 min cadence
+                         runs in-process in pm-aggregator.service, #8570)
   push-fleet-feed.sh     RETIRED sandbox producer: collect + push the feed
                          to the laptop (manual use only, #3362)
   record-claude-launch.ts append a Muse launch record to the JSONL (#906)
@@ -1204,3 +1340,34 @@ Tick duration and sanitized failure reasons appear in the existing quota UI.
 Heartbeat-only provider failures have no measurement timestamp; successes do
 not invent fresh measurements or pools. Quota measurement precedence, refresh
 behavior and the existing current-file read retry remain unchanged.
+
+## Schedule Registry
+
+All recurring loops owned by the live aggregator process are inventoried in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
+**Surface 6** (live-mode intervals only):
+
+- **SLO journal sampler** (`60s`, `src/server-schedulers.ts`, started in `src/server.ts`)
+- **PM-core quota refresh** (`15m` + startup, `src/pm-core-scheduler.ts` via `src/pm-core-wiring.ts`)
+- **PM-core fleet-feed collection** (`5m` + startup, `src/pm-core-scheduler.ts` via `src/pm-core-wiring.ts`)
+- **Freshness reconciler** (`5m` + startup, `src/freshness-reconcile.ts`)
+- **Snapshot ingest** (`5m` + startup, `src/server-schedulers.ts`)
+- **GitHub hot-list sync** (`60s` + startup, `src/server.ts`)
+- **Watchdog derivation** (`5m` + startup, `src/server.ts`)
+- **Alert engine tick** (`cfg.alerts.tickMs`, default `60s`, `src/alerts.ts`)
+- **Actions-exec applier** (`60s`, first pass `10s`, `src/actions-exec-apply.ts`)
+- **Notify-relay heartbeat** (`60s` when `PM_AGG_NOTIFY_RELAY_URL` is set, `src/notify-relay.ts`)
+- **C7 daily report publisher** (`5m` + startup, `src/report-scheduler.ts`)
+- **Spend rollup ingestion** (`cfg.alerts.tickMs`, default `60s` + startup when `PM_SPEND_INGESTION_ENABLED` is `1`/`true`, `src/spend-ingestion.ts` via `src/server-wiring.ts`)
+
+Companion laptop systemd timers under `pm-stack/aggregator/systemd/` are tracked
+in **Surface 2b** of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- [`systemd/age-feed-drill.timer`](systemd/age-feed-drill.timer) (`OnCalendar=Wed 03:43`, `RandomizedDelaySec=15min`, `Persistent=false`, `#1283`)
+- [`systemd/design-register-audit.timer`](systemd/design-register-audit.timer) (`OnCalendar=Sun *-*-* 03:45:00`, `RandomizedDelaySec=10min`, `Persistent=true`, `#8986`)
+- [`systemd/digest-daily.timer`](systemd/digest-daily.timer) (`OnCalendar=*-*-* 07:00:00`, `RandomizedDelaySec=60`, `Persistent=true`, `#1278`)
+- [`systemd/digest-weekly.timer`](systemd/digest-weekly.timer) (`OnCalendar=Mon *-*-* 07:05:00`, `RandomizedDelaySec=60`, `Persistent=true`, `#1278`)
+- [`systemd/drop-service-drill.timer`](systemd/drop-service-drill.timer) (`OnCalendar=Fri 04:07`, `RandomizedDelaySec=15min`, `Persistent=false`, `#1283`)
+- [`systemd/standing-refresh.timer`](systemd/standing-refresh.timer) (`OnCalendar=hourly`, `RandomizedDelaySec=120`, `Persistent=true`, `#13983`)
+
+Update the registry whenever any interval, timer cadence, or gating condition changes.

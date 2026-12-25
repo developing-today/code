@@ -1,0 +1,24 @@
+# Quarry Four
+
+Drop a stone into the marked column. Gravity places it on the lowest free square. Four in a row horizontally, vertically or diagonally wins immediately. A full board without a line is a draw.
+
+Each stone scores one point. A win replaces that total with 100 plus the number of unused squares. Easy varies its choice with the seed and turn. Normal extends lines and favors central columns. Hard looks for rival wins and avoids giving an opponent a winning square above its stone.
+
+## Controls
+
+Four seats share a board. Before the first move, U cycles the number of humans from one through four. Humans take A first, then B, C and D. V cycles the computer level. A/D cycle legal moves, X plays the selection, H moves the cursor to the hinted drop (the best-rated move at Hard strength, without playing it), Z undoes the last move -- including a winning one -- B lets the computer play this human turn, and C advances a computer turn on hosts without automatic play. N plays the pending computer move, and after a win or draw starts the next match with the following seed. Enter `reset` to restart with the original seed. Restart and next both keep the chosen humans and level. Every command also accepts its capital and a word alias (`left`/`right`, `play`/`drop`/`confirm`/`enter`, `auto`, `cpu`/`advance`, `humans`/`players`, `level`/`difficulty`, `hint`, `undo`/`back`, `next`, `restart`), all folded to one canonical command before dispatch.
+
+The view shows the live score for all four seats with the move count and squares left, a button row for the current state, and a warning when a rival can win on the next drop (or a note when the seat to play has a winning drop). Records carry the same live score per seat plus `moves_left`, `outcome`, `leader` (`p1`-`p4` or `tie`), `hint_column` (1-based, 0 when no human hint applies) and `threat`.
+
+The pure Roc world (`purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, 10 inline `expect` tests in `game/Game.roc`) targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, web route `/quarry-four`, and `wasm_bundle = "web/quarry-four-web.wasm"`. The snapshot format is unchanged by the hint/undo/next commands: snapshots store settings, the cursor and an ordered list of legal move indices. Restore replays those moves and checks that the snapshot is canonical. Invalid data starts a fresh game.
+
+## Build and test
+
+Run these commands in the pinned ID build environment, starting in this app's directory:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

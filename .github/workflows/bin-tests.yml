@@ -14,9 +14,10 @@ name: bin tests
 #
 # This workflow runs every suite via the bin/*.test.mjs glob — a
 # suite added later is picked up automatically, never silently
-# dropped — on pushes to main that touch bin/ and on dispatch,
-# following the house pattern for test workflows (dispatch plus
-# the shared concurrency pattern). Main tier only: not a merge gate.
+# dropped — on a nightly schedule (17 7 * * *, 07:17 UTC) and on
+# workflow_dispatch (switched off push triggers on 2026-11-16 per
+# .github/ci-policy.md "Nightly main CI"). Main tier only: not a
+# merge gate.
 #
 # The run step counts the files the glob matched and fails if it
 # matched nothing, so a green run can never be a silently skipped
@@ -33,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: bin-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: bin-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -42,9 +43,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Run the bin/*.test.mjs suites

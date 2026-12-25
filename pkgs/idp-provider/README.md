@@ -164,6 +164,9 @@ The router (`src/lib.rs`) serves 21 paths / 23 method routes:
 - `POST /account/passkeys/rename` — rename a passkey.
 - `POST /account/passkeys/rebind` — rebind a passkey to another account.
 - `POST /account/passkeys/revoke` — revoke a passkey.
+- `GET /account/factors` — account surface: the two-factor policy (or `null`), whether this session's sign-in satisfied it, the sign-in paths a policy can name, and the policy history.
+- `POST /account/factors/set` — enable two-factor or change the pair (`slot_a`, `slot_b`, each a factor reference such as `provider:<provider>:<subject>`, `passkey:<credential-id>`, `any-passkey` or `any-other-provider`). While a policy is active, only a session signed in with both of its factors may change it; a pair the account cannot complete with the paths it holds is refused. Takes effect on the next sign-in.
+- `POST /account/factors/clear` — back to single-factor sign-in, under the same full-session rule.
 - `GET /account/merge` — account surface: the open merge offers this account takes part in, with the merge preview once claimed.
 - `POST /account/merge/offer` — the primary account's session opens a merge offer and gets its one-time `offer` code.
 - `POST /account/merge/claim` — the other account's session presents the `offer` code, consenting to be merged in; answers with the preview (identities that repoint, secondary-only roles).
@@ -273,3 +276,17 @@ ID-token verification against the JWKS key, and userinfo — and
 prints a one-line JSON verdict with the in-process loop latency
 (`RP_MODE=deny` runs the non-allowlisted attempt instead). It is the
 harness behind step 3's proof record on #13409.
+
+## Scheduled CI verification
+
+- **Nightly Rust test suite**: `.github/workflows/idp-provider-tests.yml`
+  (`idp-provider-tests`) runs the hermetic `pkgs/idp-provider` Rust test suite
+  daily at `07:29 UTC` (`cron: "29 7 * * *"`) and via `workflow_dispatch`
+  (`#18082`).
+- **Nightly C FFI sanitizers**: `.github/workflows/sanitizers-nightly.yml`
+  (`sanitizers-nightly`) runs AddressSanitizer (`address`) and ThreadSanitizer
+  (`thread`) over `pkgs/idp-provider` (OpenSSL and xmlsec C FFI boundary,
+  `timeout-minutes: 120`) daily at `08:41 UTC` (`cron: "41 8 * * *"`) and via
+  `workflow_dispatch` (`#25156`).
+- Both workflows are main-tier scheduled/dispatch only with no `push` or
+  `pull_request` triggers per `.github/ci-policy.md`.

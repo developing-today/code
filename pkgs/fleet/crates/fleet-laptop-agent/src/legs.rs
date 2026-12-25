@@ -1,5 +1,6 @@
-//! The four transport legs, in ladder order: the warm broker socket,
-//! the Cloudflare tunnel, Tailscale CONNECT, and SSH.
+//! The transport legs, in ladder order: the warm broker socket, an
+//! optional direct Tailscale connection when the target is local,
+//! Cloudflare tunnel, proxied Tailscale CONNECT, and SSH.
 //!
 //! Each leg maps its failures onto the ladder's three classes: absent
 //! (not configured here), unsent (failed before the request was written)
@@ -7,6 +8,7 @@
 //! decides whether a request may fall through.
 
 use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -240,6 +242,87 @@ impl Leg for TailscaleLeg {
         let host = format!("{TARGET_HOST}:{TARGET_PORT}");
         exchange(conn, req, &self.token, &host, &[])
     }
+}
+
+/// Direct Tailscale connection used only when this process is already
+/// running on the laptop. The daemon's Tailscale address is reachable
+/// locally, so a laptop caller does not need the proxy used by a remote
+/// seat to reach the same authenticated endpoint.
+pub struct LocalTailscaleLeg {
+    token: String,
+    tls: Result<AgentTls, String>,
+    target_host: &'static str,
+    target_port: u16,
+}
+
+impl LocalTailscaleLeg {
+    /// The direct leg with the same TLS posture as the proxied leg.
+    pub fn from_env(token: String) -> Self {
+        Self {
+            token,
+            tls: AgentTls::from_env(),
+            target_host: TARGET_HOST,
+            target_port: TARGET_PORT,
+        }
+    }
+}
+
+impl Leg for LocalTailscaleLeg {
+    fn name(&self) -> &'static str {
+        "tailscale-local"
+    }
+
+    fn call(&self, req: &Request) -> Result<Reply, LegError> {
+        let tls = self.tls.as_ref().map_err(|e| LegError::Absent(e.clone()))?;
+        let conn = connect_tunnel(None, self.target_host, self.target_port)
+            .and_then(|tcp| tls.connect(tcp, self.target_host));
+        let host = format!("{}:{}", self.target_host, self.target_port);
+        exchange(conn, req, &self.token, &host, &[])
+    }
+}
+
+fn is_laptop_location(env_location: Option<&str>, config_location: Option<&str>) -> Option<bool> {
+    env_location
+        .or(config_location)
+        .map(|location| location.trim() == "laptop")
+}
+
+fn direct_target_is_local(host: &str, port: u16) -> bool {
+    let Ok(target_ip) = host.parse::<IpAddr>() else {
+        return false;
+    };
+    let bind = match target_ip {
+        IpAddr::V4(_) => "0.0.0.0:0",
+        IpAddr::V6(_) => "[::]:0",
+    };
+    let Ok(socket) = UdpSocket::bind(bind) else {
+        return false;
+    };
+    if socket.connect(SocketAddr::new(target_ip, port)).is_err() {
+        return false;
+    }
+    socket
+        .local_addr()
+        .is_ok_and(|local| local.ip() == target_ip)
+}
+
+// Physical ownership of the daemon address is sufficient even when a logical
+// seat label differs: this only adds a direct leg to the same authenticated
+// endpoint. A seat label is not an authorization boundary.
+fn select_local_tailscale(location_is_laptop: bool, target_is_local: bool) -> bool {
+    location_is_laptop || target_is_local
+}
+
+fn local_tailscale_enabled(config: &fleet_config::Config) -> bool {
+    let location_is_laptop = is_laptop_location(
+        std::env::var("FLEET_LOCATION").ok().as_deref(),
+        config.host.location.as_deref(),
+    )
+    .unwrap_or(false);
+    select_local_tailscale(
+        location_is_laptop,
+        direct_target_is_local(TARGET_HOST, TARGET_PORT),
+    )
 }
 
 /// SSH: the daemon's request surface re-implemented over
@@ -739,22 +822,26 @@ pub fn b64_decode(text: &str) -> Vec<u8> {
     out
 }
 
-/// The ladder for this process: broker, Cloudflare, Tailscale, SSH.
+/// The ladder for this process: broker, direct Tailscale if the target
+/// address is local, Cloudflare, proxied Tailscale, and SSH.
 pub fn ladder(config: &fleet_config::Config) -> Result<Ladder, String> {
     let token = read_token(&token_file())?;
-    let legs: Vec<Box<dyn Leg>> = vec![
-        Box::new(BrokerLeg {
-            socket: broker_socket(),
-        }),
+    let mut legs: Vec<Box<dyn Leg>> = vec![Box::new(BrokerLeg {
+        socket: broker_socket(),
+    })];
+    if local_tailscale_enabled(config) {
+        legs.push(Box::new(LocalTailscaleLeg::from_env(token.clone())));
+    }
+    legs.extend([
         Box::new(CfLeg {
             token: token.clone(),
             config: config.clone(),
             cf_host: config.cf_host().to_string(),
             cache: Mutex::new(CfCache::default()),
-        }),
+        }) as Box<dyn Leg>,
         Box::new(TailscaleLeg::from_env(token.clone())),
         Box::new(SshLeg::new()),
-    ];
+    ]);
     Ok(Ladder::new(legs))
 }
 
@@ -763,24 +850,101 @@ pub fn ladder(config: &fleet_config::Config) -> Result<Ladder, String> {
 /// form can never silently become the ssh form.
 pub fn http_ladder(config: &fleet_config::Config) -> Result<Ladder, String> {
     let token = read_token(&token_file())?;
-    let legs: Vec<Box<dyn Leg>> = vec![
-        Box::new(BrokerLeg {
-            socket: broker_socket(),
-        }),
+    let mut legs: Vec<Box<dyn Leg>> = vec![Box::new(BrokerLeg {
+        socket: broker_socket(),
+    })];
+    if local_tailscale_enabled(config) {
+        legs.push(Box::new(LocalTailscaleLeg::from_env(token.clone())));
+    }
+    legs.extend([
         Box::new(CfLeg {
             token: token.clone(),
             config: config.clone(),
             cf_host: config.cf_host().to_string(),
             cache: Mutex::new(CfCache::default()),
-        }),
+        }) as Box<dyn Leg>,
         Box::new(TailscaleLeg::from_env(token.clone())),
-    ];
+    ]);
     Ok(Ladder::new(legs))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn direct_tailscale_is_selected_for_laptop_location_or_local_target() {
+        // Oracle: a laptop location OR physical ownership of the daemon IP
+        // enables the additive direct leg. Logical nonlaptop labels do not
+        // veto a connection to this host's own authenticated endpoint.
+        for location_is_laptop in [false, true] {
+            for target_is_local in [false, true] {
+                assert_eq!(
+                    select_local_tailscale(location_is_laptop, target_is_local),
+                    location_is_laptop || target_is_local
+                );
+            }
+        }
+        assert_eq!(
+            is_laptop_location(Some("laptop"), Some("sandbox")),
+            Some(true)
+        );
+        assert_eq!(is_laptop_location(None, Some("laptop")), Some(true));
+        assert_eq!(
+            is_laptop_location(Some("sandbox"), Some("laptop")),
+            Some(false)
+        );
+        assert_eq!(is_laptop_location(None, None), None);
+        assert!(direct_target_is_local("127.0.0.1", 4799));
+        assert!(!direct_target_is_local("192.0.2.1", 4799));
+    }
+
+    #[test]
+    fn local_tailscale_leg_returns_raw_file_bytes_without_a_proxy() {
+        // Oracle: the fleet laptop-agent `/file` endpoint returns the
+        // requested byte range, and the laptop-local leg dials it directly
+        // instead of requiring the remote-seat CONNECT proxy.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let request = String::from_utf8(request).unwrap();
+            assert!(request.starts_with("GET /file?path=%2Ftmp%2Fsource&off=0&len=4 HTTP/1.1"));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nDATA")
+                .unwrap();
+        });
+        let leg = LocalTailscaleLeg {
+            token: "test-token".to_string(),
+            tls: Ok(AgentTls::Plain),
+            target_host: "127.0.0.1",
+            target_port: port,
+        };
+        let reply = leg
+            .call(&Request {
+                method: "GET",
+                path: "/file?path=%2Ftmp%2Fsource&off=0&len=4".to_string(),
+                body: None,
+                trip: "test-trip".to_string(),
+                idempotent: true,
+                direct_only: true,
+            })
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, b"DATA");
+    }
 
     #[test]
     fn cf_headers_come_from_a_service_token_only() {

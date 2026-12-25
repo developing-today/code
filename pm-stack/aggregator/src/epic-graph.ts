@@ -17,17 +17,18 @@
 
 import type { ProjectPoolEdgeDiagnostic, ProjectPoolItem, RefKey } from "./model.ts";
 import { isValidRef } from "./model.ts";
-import { buildEpicRollups, uniqueEpicItemsByRef, uniqueProjectItemsByRef } from "./epics.ts";
+import { buildEpicRollups, isEpicChildDone, uniqueEpicItemsByRef, uniqueProjectItemsByRef } from "./epics.ts";
 import { effortWeight, modeOf } from "./weights.ts";
 
 export const EPIC_GRAPH_DEFAULT_CAP = 120;
 
-/** The distinct open Epic refs reachable from `ref` through open items along
- * blockedBy edges (the ref itself included when it is an open Epic). One
- * visited set is shared across the whole traversal, so each node is expanded
- * once: diamond graphs stay linear (#6371) and cycles terminate. Reachability
- * does not depend on the path taken, so the set is the same as a per-branch
- * traversal would give. Insertion order is the DFS discovery order. */
+/** The distinct unfinished open Epic refs reachable from `ref` through
+ * unfinished open items along blockedBy edges (the ref itself is included when
+ * it is an unfinished open Epic). One visited set is shared across the whole
+ * traversal, so each node is expanded once: diamond graphs stay linear (#6371)
+ * and cycles terminate. Reachability does not depend on the path taken, so the
+ * set is the same as a per-branch traversal would give. Insertion order is the
+ * DFS discovery order. */
 function openEpicsReachableFrom(ref: RefKey, byRef: Map<RefKey, ProjectPoolItem>): Set<RefKey> {
   const result = new Set<RefKey>();
   const visited = new Set<RefKey>();
@@ -35,7 +36,7 @@ function openEpicsReachableFrom(ref: RefKey, byRef: Map<RefKey, ProjectPoolItem>
     if (visited.has(current)) return;
     visited.add(current);
     const item = byRef.get(current);
-    if (!item || item.state !== "open") return;
+    if (!item || item.state !== "open" || isEpicChildDone(item)) return;
     if (item.kind === "Epic") result.add(current);
     for (const next of item.blockedBy ?? []) visit(next);
   };
@@ -51,7 +52,7 @@ export interface EpicSelectorEntry {
   state: string;
   /** Pool items whose epicRef names this epic (the epic itself excluded). */
   itemCount: number;
-  /** Open member items waiting on at least one unresolved blocker. */
+  /** Open member items not marked Done waiting on at least one unresolved blocker. */
   blockedCount: number;
   /** Member items done under the one epic done-rule (#3954). */
   doneCount: number;
@@ -175,7 +176,7 @@ export interface EpicGraph {
   externalCount: number;
   /** Pool items in the graph whose epicRef names the epic. */
   memberCount: number;
-  /** Open member items waiting on at least one unresolved blocker. */
+  /** Open member items not marked Done waiting on at least one unresolved blocker. */
   blockedCount: number;
   /** Every open member waiting on unresolved blockers, computed over
    * the full member set BEFORE the node cap, worst-blocked first. The
@@ -542,13 +543,15 @@ export function epicGraph(
   const unresolvedBlockersOf = (item: ProjectPoolItem): RefKey[] =>
     safeRefs(item.blockedBy).filter((b) => {
       const blocker = byRef.get(b);
-      return blocker === undefined || blocker.state === "open";
+      return blocker === undefined || (blocker.state === "open" && !isEpicChildDone(blocker));
     });
-  const blockedCount = members.filter((m) => m.state === "open" && unresolvedBlockersOf(m).length > 0).length;
+  const blockedCount = members.filter(
+    (m) => m.state === "open" && !isEpicChildDone(m) && unresolvedBlockersOf(m).length > 0,
+  ).length;
 
   // Compute rankedBlocked with transitive downstream open work ranking
   const rankedBlocked = members
-    .filter((m) => m.ref !== epicRef && m.state === "open" && !cyclicDependencyRefs.has(m.ref))
+    .filter((m) => m.ref !== epicRef && m.state === "open" && !isEpicChildDone(m) && !cyclicDependencyRefs.has(m.ref))
     .map((m) => {
       const blockers = unresolvedBlockersOf(m);
 
@@ -610,13 +613,13 @@ export function epicGraph(
   // candidates but cannot be traversed beyond the ref itself.
   const contributorsByBlocker = new Map<RefKey, Map<RefKey, ProjectPoolItem>>();
   for (const member of members) {
-    if (member.ref === epicRef || member.state !== "open") continue;
+    if (member.ref === epicRef || member.state !== "open" || isEpicChildDone(member)) continue;
     const visited = new Set<RefKey>();
     const visitBlocker = (ref: RefKey): void => {
       if (visited.has(ref)) return;
       visited.add(ref);
       const blocker = byRef.get(ref);
-      if (blocker && blocker.state !== "open") return;
+      if (blocker && (blocker.state !== "open" || isEpicChildDone(blocker))) return;
 
       // A member is downstream work only for other blockers, never itself
       // when a malformed self-edge or dependency cycle loops back to it.

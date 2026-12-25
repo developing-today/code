@@ -1,6 +1,9 @@
+import graph.Graph
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
+import kit.Commands
 
 ## Core Graph (Rummager Collections + Cobweb Transclusion + Multi-Parent Graph Objects).
 ##
@@ -51,6 +54,10 @@ Model : {
 App := {}.{
     State : Model
 
+    ## Explicit export for hosts. Rendering and updating never submit a plan.
+    graph_plan : Model -> Str
+    graph_plan = |model| public_parent_plan(model.objects)
+
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -89,44 +96,33 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
     kind = str_field(doc, "kind")
     if kind == "object" or kind == "UpsertObject" {
-        upsert_object(
+        m1 = upsert_object(
             model,
             str_field(doc, "id"),
             str_field(doc, "title"),
             str_field(doc, "body"),
             str_field(doc, "owner"),
             str_field(doc, "policy"),
-            List.map(arr_field(doc, "parents"), as_str_or_empty),
+            List.map(RocJson.get_array_or(doc, "parents", []), as_str_or_empty),
         )
+        { ..m1, stdio_reply: "" }
     } else if kind == "add_parent" {
-        add_parent(model, str_field(doc, "id"), str_field(doc, "parent_id"))
+        m1 = add_parent(model, str_field(doc, "id"), str_field(doc, "parent_id"))
+        { ..m1, stdio_reply: "" }
     } else if kind == "collection" {
-        upsert_collection(model, str_field(doc, "id"), str_field(doc, "title"), List.map(arr_field(doc, "members"), as_str_or_empty))
+        m1 = upsert_collection(model, str_field(doc, "id"), str_field(doc, "title"), List.map(RocJson.get_array_or(doc, "members", []), as_str_or_empty))
+        { ..m1, stdio_reply: "" }
     } else if kind == "add_member" {
-        add_collection_member(model, str_field(doc, "collection_id"), str_field(doc, "member_id"))
+        m1 = add_collection_member(model, str_field(doc, "collection_id"), str_field(doc, "member_id"))
+        { ..m1, stdio_reply: "" }
     } else if kind == "transclude" {
-        add_transclusion(
+        m1 = add_transclusion(
             model,
             str_field(doc, "link_id"),
             str_field(doc, "source_id"),
@@ -134,6 +130,7 @@ apply_json_cmd = |model, doc| {
             str_field(doc, "mode"),
             str_field(doc, "pinned_body"),
         )
+        { ..m1, stdio_reply: "" }
     } else {
         model
     }
@@ -156,7 +153,7 @@ apply_line_cmd = |model, raw_line| {
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "object" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             if sp.first == "" {
                 { ..model, stdio_reply: "ERR: usage object <id> <body>" }
             } else {
@@ -195,19 +192,23 @@ apply_line_cmd = |model, raw_line| {
                 { ..m1, stdio_reply: "TRANSCLUDED id=${lid} mode=${mode} target=id://${tgt}" }
             }
         }
+        "graph-plan" => { ..model, outcome: "graph-plan", stdio_reply: App.graph_plan(model) }
         "list" => {
             {
                 ..model,
                 stdio_reply: "GRAPH objects=${U64.to_str(List.len(model.objects))} collections=${U64.to_str(List.len(model.collections))} transclusions=${U64.to_str(List.len(model.transclusions))}",
             }
         }
-        "help" => {
-            ..model,
-            stdio_reply: "COMMANDS: object <id> <body> | parent <child> <parent> | collect <col> <obj> | transclude <live|snapshot> <target> | list | quit",
-        }
+        "reset" => init(0)
+        "clear" => init(0)
+        "help" => { ..model, stdio_reply: help_text }
+        "usage" => { ..model, stdio_reply: help_text }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
 }
+
+help_text : Str
+help_text = "COMMANDS: object <id> <body> | parent <child> <parent> | collect <col> <obj> | transclude <live|snapshot> <target> | graph-plan | list | reset | clear | help | usage | quit"
 
 # --- Domain operations -----------------------------------------------------
 
@@ -318,6 +319,28 @@ find_obj = |objs, id| match List.find_first(objs, |o| o.id == id) {
     Err(_) => Err(NotFound)
 }
 
+## A local nickname cannot stand in for a portable descriptor. Propose
+## only parent links between public objects with full descriptor IDs. Do
+## not export object bodies, raw event payloads, counts or owner data.
+public_parent_plan : List(GraphObj) -> Str
+public_parent_plan = |objects| {
+    visible = List.keep_if(objects, |o| o.policy == "public" and Graph.is_descriptor_id(o.id))
+    operations : List(Graph.Operation)
+    operations = List.fold(visible, [], |acc, child| {
+        List.fold(child.parents, acc, |links, parent| {
+            if List.len(links) <= 1024 and List.any(visible, |o| o.id == parent) {
+                List.append(links, Link(child.id, "parent", parent, "", Bool.False))
+            } else {
+                links
+            }
+        })
+    })
+    match Graph.plan(operations) {
+        Ok(json) => json
+        Err(_) => "ERR: graph_plan_too_large"
+    }
+}
+
 # --- Semantic UI view ------------------------------------------------------
 
 view : Model -> Str
@@ -351,20 +374,35 @@ view = |model| {
             }
         })
     }
+    status_summary = "objects=${U64.to_str(List.len(pub_objs))} collections=${U64.to_str(List.len(model.collections))} transclusions=${U64.to_str(List.len(model.transclusions))}"
+    reply_nodes = if model.stdio_reply == "" or Str.starts_with(model.stdio_reply, "READY ") {
+        []
+    } else if Str.starts_with(model.stdio_reply, "GRAPH ") {
+        [Ui.text("GRAPH ${status_summary}")]
+    } else {
+        [Ui.text(model.stdio_reply)]
+    }
     doc = Ui.doc(
         "Core Graph",
         Ui.document([
-            Ui.page("Core Graph (Rummager + Cobweb)", [
-                Ui.section("Graph Objects", [Ui.list("unordered", obj_items)]),
-                Ui.section("Rummager Collections", [Ui.list("unordered", col_items)]),
-                Ui.section("Cobweb Transclusions", [Ui.list("unordered", tr_items)]),
-                Ui.status_bar_text(
-                    "core-graph",
-                    "objects=${U64.to_str(List.len(pub_objs))} collections=${U64.to_str(List.len(model.collections))} transclusions=${U64.to_str(List.len(model.transclusions))}",
+            Ui.page(
+                "Core Graph (Rummager + Cobweb)",
+                List.concat(
+                    [
+                        Ui.section("Graph Objects", [Ui.list("unordered", obj_items)]),
+                        Ui.section("Rummager Collections", [Ui.list("unordered", col_items)]),
+                        Ui.section("Cobweb Transclusions", [Ui.list("unordered", tr_items)]),
+                    ],
+                    List.append(reply_nodes, Ui.status_bar_text("core-graph", status_summary)),
                 ),
-            ]),
+            ),
         ]),
-        [Ui.action("new_obj", "object", "New Object"), Ui.action("transclude", "transclude", "Transclude")],
+        [
+            Ui.action("new_obj", "object", "New Object"),
+            Ui.action("transclude", "transclude", "Transclude"),
+            Ui.action("reset", "reset", "Reset"),
+            Ui.action("help", "help", "Help"),
+        ],
     )
     Ui.render_json(doc)
 }
@@ -438,20 +476,20 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "CG1" {
             init(0)
         } else {
-            objs = List.map(arr_field(doc, "objects"), |i| {
+            objs = List.map(RocJson.get_array_or(doc, "objects", []), |i| {
                 id: str_field(i, "id"),
                 title: str_field(i, "title"),
                 body: str_field(i, "body"),
                 owner: str_field(i, "owner"),
                 policy: str_field(i, "policy"),
-                parents: List.map(arr_field(i, "parents"), as_str_or_empty),
+                parents: List.map(RocJson.get_array_or(i, "parents", []), as_str_or_empty),
             })
-            cols = List.map(arr_field(doc, "collections"), |i| {
+            cols = List.map(RocJson.get_array_or(doc, "collections", []), |i| {
                 id: str_field(i, "id"),
                 title: str_field(i, "title"),
-                members: List.map(arr_field(i, "members"), as_str_or_empty),
+                members: List.map(RocJson.get_array_or(i, "members", []), as_str_or_empty),
             })
-            trs = List.map(arr_field(doc, "transclusions"), |i| {
+            trs = List.map(RocJson.get_array_or(doc, "transclusions", []), |i| {
                 link_id: str_field(i, "link_id"),
                 source_id: str_field(i, "source_id"),
                 target_id: str_field(i, "target_id"),
@@ -462,8 +500,8 @@ restore = |text| match RocJson.decode(text) {
                 objects: objs,
                 collections: cols,
                 transclusions: trs,
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY core-graph",
@@ -473,37 +511,13 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str
@@ -513,19 +527,7 @@ tail_after_first_space = |s| {
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
+    if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64
@@ -538,12 +540,6 @@ skip_non_spaces = |bytes, idx, len|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -584,4 +580,61 @@ expect {
         Err(_) => 0
     }
     p_cnt == 2 and restore("bad").events == 0
+}
+
+# Export oracle: missing, private and local endpoints contribute no
+# operations. A public parent becomes a directed link without its body.
+expect {
+    child = "content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    parent = "content/raw-blake3-256.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    secret = "content/raw-blake3-256.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    missing = "content/raw-blake3-256.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    m0 = upsert_object(init(1), child, "Child", "body", "alice", "public", [parent, secret, missing, "local"])
+    m1 = upsert_object(m0, secret, "Secret", "body", "bob", "private", [child])
+    m2 = upsert_object(m1, "local", "Local", "body", "alice", "public", [child])
+    m3 = upsert_object(m2, parent, "Parent", "body", "bob", "public", [])
+    proposed = stdio_view(stdio_update(m3, "graph-plan"))
+    App.graph_plan(m2) == "{\"operations\":[]}" and
+        proposed == "{\"operations\":[{\"op\":\"link\",\"from\":\"content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"relation\":\"parent\",\"to\":\"content/raw-blake3-256.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"note\":\"\",\"undirected\":false}]}" and
+        proposed == App.graph_plan(restore(snapshot(m3)))
+}
+
+# Interactive help/usage enumerate real commands, reset/clear return init(0), invalid command reports error.
+expect {
+    m1 = stdio_update(stdio_update(init(0), "object n1 hello"), "collect c1 n1")
+    helped = stdio_update(m1, "help")
+    used = stdio_update(m1, "usage")
+    bad = stdio_update(m1, "bogus")
+    Str.starts_with(stdio_view(helped), "COMMANDS:")
+    and Str.contains(stdio_view(helped), "object <id> <body>")
+    and Str.contains(stdio_view(helped), "reset")
+    and Str.contains(stdio_view(helped), "clear")
+    and stdio_view(used) == stdio_view(helped)
+    and List.len(helped.objects) == 1
+    and stdio_update(m1, "reset") == init(0)
+    and stdio_update(m1, "clear") == init(0)
+    and Str.starts_with(stdio_view(bad), "ERR:")
+    and Str.contains(view(init(0)), "\"help\"")
+    and Str.contains(view(init(0)), "\"reset\"")
+}
+
+# Oracle: Semantic UI Help button renders help_text in view(model), reset clears it back to init(0),
+# valid JSON mutations clear stale help text, and list reply in view(model) never leaks private object counts (D2).
+expect {
+    m1 = update(init(0), 1, "object n1 hello")
+    helped = update(m1, 1, "help")
+    reset_after_help = update(helped, 1, "reset")
+    after_json = update(helped, 1, "{\"kind\":\"object\",\"id\":\"n2\",\"title\":\"N2\",\"body\":\"hi\",\"owner\":\"alice\",\"policy\":\"public\"}")
+    priv = upsert_object(init(1), "priv-1", "TOP-SECRET-OMEGA", "CLASSIFIED", "bob", "private", [])
+    listed_priv = update(priv, 1, "list")
+    Str.contains(view(helped), "COMMANDS:")
+    and view(helped) != view(m1)
+    and List.len(helped.objects) == 1
+    and reset_after_help == init(0)
+    and view(reset_after_help) == view(init(0))
+    and !Str.contains(view(reset_after_help), "COMMANDS:")
+    and !Str.contains(view(after_json), "COMMANDS:")
+    and List.len(after_json.objects) == 2
+    and Str.contains(view(listed_priv), "GRAPH objects=0 ")
+    and !Str.contains(view(listed_priv), "objects=1")
 }

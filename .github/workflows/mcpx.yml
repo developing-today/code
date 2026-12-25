@@ -1,9 +1,13 @@
 # ── Over-budget runbook (#1995) ──────────────────────────────────────
 # The final `budget` job in this file reports wall / longest-leg /
 # queue timings every run and gates on the longest leg against
-# BUDGET_SECONDS (default 420: p90 361s + ~15%, measured 2026-10-30
-# over the 7 then-successful main runs; ratchet it as the shape
-# changes, #1985/#1998). When a run goes over budget, read it here:
+# BUDGET_SECONDS (default 1600: p90 ~1385s + ~15%, measured 2026-12-03
+# over the five latest completed scheduled main test legs; ratchet
+# it as the shape changes, #1985/#1998) remains the basic-test budget.
+# The PR stress leg has its own reviewed 3900s (65m) allowance, aligned
+# to its 65m Go timeout; its job limit is 75m. Manual workflow_dispatch
+# runs use the supplied budget for every completed leg. When a run goes
+# over budget, read it here:
 #   1. Read the budget table in the run's job summary first.
 #   2. Queue branch (run-created -> job start large): runners are
 #      saturated or the branch sat queued behind main pushes — check
@@ -24,7 +28,7 @@
 # Shape note (#1973 landed after the budget design): the budget
 # evaluates the `test` leg on pushes and the `stress-pr` leg on PRs.
 # The nightly `stress-nightly` legs are out of budget scope on
-# schedule and manual runs (gating a 60-minute race/shuffle/repeat suite on
+# schedule and manual runs (gating a 75-minute race/shuffle/repeat suite on
 # a basic-test budget would corrupt the flake signal). Manual tiny-budget
 # demos still gate the owned basic-test legs, never the nightly suites.
 # ────────────────────────────────────────────────────────────────────
@@ -52,6 +56,32 @@ name: mcpx
 # (#297).
 
 on:
+  push:
+    branches: [main]
+    # Cover the Go module, plugin and the shared Nix and lint toolchains.
+    # The scheduled suite still checks the entire current main revision.
+    paths:
+      # The first ID release needs an MCPX push on the audit commit.
+      - "doc/*_phase_id_phase12_exit_audit_rerun/*.md"
+      - "pkgs/mcpx/**"
+      - ".opencode/**"
+      - ".github/workflows/mcpx*.yml"
+      - ".github/scripts/mcpx*"
+      - ".github/scripts/check-workflows.sh"
+      - ".github/actions/**"
+      - ".github/actionlint.*"
+      - ".shellcheckrc"
+      - ".golangci.*"
+      - "go.work"
+      - "go.work.sum"
+      - "go.mod"
+      - "go.sum"
+      - "flake.nix"
+      - "**/*.nix"
+      - "flake.lock"
+      - "lib/**"
+      - "scripts/mcpx*"
+      - "scripts/tests/test_mcpx*"
   schedule:
     # Nightly full-suite stress (#1973). Odd minute, off the hour.
     - cron: "23 3 * * *"
@@ -60,7 +90,7 @@ on:
       budget_seconds:
         description: "Time-budget override in seconds (demo the warn/fail gates with a tiny value)"
         required: false
-        default: "420"
+        default: "1600"
       seed:
         description: "Run seed override (#1949): replay a previous run exactly with this seed id"
         required: false
@@ -71,17 +101,11 @@ on:
         required: false
         default: false
 
-# Push-to-main runs each get their own group (keyed by run_id), so a
-# later merge can never cancel — or displace a pending — verification
-# run for an earlier merge: every merged tree gets its own completed
-# run. Pull-request runs keep sharing a per-ref group, so a new push
-# to a PR still supersedes its stale run (#392). A conditional
-# cancel-in-progress (the mcpx-conformance pattern) would still let a
-# third rapid merge displace the second merge's pending run, so push
-# runs are keyed by run_id here, matching dezren39/nix PR #495.
+# Push-to-main runs verify the whole module. Keep the active check and
+# the newest waiting tree. Explicit runs and nightlies have their own slots.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -90,24 +114,28 @@ permissions:
 jobs:
   plugin-sync:
     name: "plugin: sync check"
-    # The workflow-level pull_request paths include pkgs/mcpx/** and
-    # .opencode/plugin/**. Keep this cheap check separate from the push-only
-    # test job so drift is caught before it reaches main.
+    # Reserved for PR checks. The main test job also checks the plugin files.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
 
-      - name: Check the dogfood plugin copy is in sync
+      - name: Check the V2 plugin source and the retired V1 copies
         run: |
-          diff -r pkgs/mcpx/plugin/opencode/mcpx .opencode/plugin/mcpx
-          diff -r pkgs/mcpx/plugin/core .opencode/plugin/core
-          diff pkgs/mcpx/plugin/opencode/mcpx-session.ts .opencode/plugin/mcpx-session.ts
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx-session.ts
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx-tui.tsx
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx
+          test ! -e .opencode/plugin/mcpx-session.ts
+          test ! -e .opencode/plugin/mcpx-tui.tsx
+          test ! -e .opencode/plugin/mcpx
+          test ! -e .opencode/plugin/core
+          test -f pkgs/mcpx/plugin/opencode/v2/index.ts
+          test -f .opencode/v2-profile/plugins/mcpx-session-v2/index.ts
 
   seed:
     name: "seed: mint the run seed"
@@ -149,7 +177,7 @@ jobs:
                 --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg derivation "v1" --arg date "$date" \
                 '{seed:$seed, commit:$commit, ref:$ref, event:$event, run:$run, attempt:$attempt, derivation:$derivation, date:$date}' > seed.json
           cat seed.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-seed
           path: seed.json
@@ -163,32 +191,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Fork-safe: on a pull_request run, check out the PR head SHA
-          # (a bare head_ref names a branch in THIS repository, which a
-          # fork's branch is not — the checkout would fail, or worse,
-          # validate a coincidentally same-named branch). On push runs
-          # this falls back to the pushed ref. The vendorhash-repair
-          # job keeps its own writable-branch checkout below.
-          ref: ${{ github.event.pull_request.head.sha || github.head_ref || github.ref }}
+          # A queued push can start hours after main moves. Test the commit
+          # recorded by the seed and release gate. Keep fork PRs on their
+          # head SHA and leave the writable repair checkout separate.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
-      # The repo dogfoods the plugin: .opencode/plugin is a copy of
-      # pkgs/mcpx/plugin/opencode, and the two must stay identical. The
-      # generated ops table in the copy once fell 9 operations behind
-      # (secrets, reload, preflight, servers_get) because the generation
-      # guard inside pkgs/mcpx only compares the pkgs copy (#314). This
-      # guard lives here, not in pkgs/mcpx, because that package also
-      # stands alone in dezren39/nix with no repo-root .opencode copy.
-      - name: Check the dogfood plugin copy is in sync
+      - name: Verify the push checkout matches the release candidate
+        if: github.event_name == 'push'
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      # OpenCode v2 loads the profile adapter, which imports the packaged V2
+      # implementation. V1 plugin entrypoints and their mirrors were retired
+      # by #2841; guard against their accidental reintroduction.
+      - name: Check the V2 plugin source and retired V1 paths
         if: inputs.e2e_only != true
         run: |
-          diff -r pkgs/mcpx/plugin/opencode/mcpx .opencode/plugin/mcpx
-          diff -r pkgs/mcpx/plugin/core .opencode/plugin/core
-          diff pkgs/mcpx/plugin/opencode/mcpx-session.ts .opencode/plugin/mcpx-session.ts
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx-session.ts
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx-tui.tsx
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx
+          test ! -e .opencode/plugin/mcpx-session.ts
+          test ! -e .opencode/plugin/mcpx-tui.tsx
+          test ! -e .opencode/plugin/mcpx
+          test ! -e .opencode/plugin/core
+          test -f pkgs/mcpx/plugin/opencode/v2/index.ts
+          test -f .opencode/v2-profile/plugins/mcpx-session-v2/index.ts
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
           cache: true
@@ -223,7 +254,7 @@ jobs:
         with:
           deno-version: v2.x
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -305,17 +336,15 @@ jobs:
           fi
           exit "$rc"
 
-      # The opencode plugin's bun tests are the one suite `go test` never
-      # sees. Bun is already installed above (the Go e2e tests shell out to
-      # it); this step runs the plugin suite itself, so a broken plugin
-      # test fails CI instead of never running (#1978).
+      # The shared TypeScript daemon-client tests are not exercised by Go
+      # tests. Run them here with Bun so client regressions fail CI.
       - name: Plugin tests (bun)
         working-directory: pkgs/mcpx
-        run: bun test plugin/opencode/mcpx/ plugin/core/
+        run: bun test plugin/core/
 
       - name: Upload runtime feature coverage ledger
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcpx-feature-coverage-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mcpx-feature-coverage.jsonl
@@ -326,16 +355,16 @@ jobs:
     # #1865: a PR that changes a compendium section's prose must carry
     # a change fragment naming the section (docs/changes/<slug>.md) or
     # the trivial marker (docs:trivial label). The workflow trigger
-    # already paths-filters to pkgs/mcpx/**; the diff narrows to docs.
+    # includes the full MCPX tree. This job narrows that to docs.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
           cache: true
@@ -360,7 +389,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Approach C (#1996): the linters are the dev shell's, so their
       # versions are pinned by flake.lock and this workflow passes no
@@ -441,17 +470,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Every test file the plugin has, not the single daemon.test.ts #1996
-      # was written against. Ops tests skip unless OPS_LIVE_SOCKET is set:
-      # they need a running daemon, and this leg deliberately does not
-      # provide one (the Go test job is where the daemon itself is tested).
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # The shared daemon client tests and V2 adapter tests are the active
+      # OpenCode integration suites. The retired V1 adapter is not run here.
+      # GitHub release asset downloads can transiently return 403 before the
+      # test process starts. Retry setup once, then keep the failure visible.
+      - name: Set up Bun
+        id: setup_bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        continue-on-error: true
 
-      - name: bun test
+      - name: Retry Bun setup after a failed download
+        if: steps.setup_bun.outcome == 'failure'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: bun test plugin/core
         working-directory: pkgs/mcpx
-        run: bun test plugin/opencode/mcpx/ plugin/core/
+        run: bun test plugin/core/
 
       # The opencode plugin v2 suite (#6092). Run by directory so new test
       # files are covered automatically; the fifteen files registered today are
@@ -476,7 +512,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The Renovate branch itself, so a fixed hash can be pushed back.
           ref: ${{ github.head_ref || github.ref }}
@@ -524,13 +560,16 @@ jobs:
     if: github.event_name == 'pull_request'
     needs: seed
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
+      - name: Verify the PR stress time budget contract (#23352)
+        run: bash .github/scripts/mcpx-stress-budget-contract.test.sh
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
           cache: true
@@ -549,7 +588,7 @@ jobs:
         with:
           deno-version: v2.x
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -588,18 +627,18 @@ jobs:
           fi
           if [ -n "$e2e" ]; then
             echo "e2e package (-count=3): $e2e"
-            # One e2e pass is about five minutes of real-time waits, and
-            # -count=3 runs every pass inside one test binary, so go
-            # test's default 10m timeout cannot hold it (#10489). The
-            # explicit timeout sits under the job's 30m, so a hang still
-            # panics with goroutine dumps instead of a runner kill.
+            # Three race passes measured 2507-2842s (42-47m) in PR #20455;
+            # budget 65m for the test and 75m for the job. This leaves
+            # at least 17m over the longest measured run for test variance and
+            # 10m after the Go timeout for setup/cleanup. A real hang still
+            # panics with goroutine dumps before the runner kills the job.
             # shellcheck disable=SC2086
-            go test $e2e -race -shuffle=$seed -count=3 -timeout 25m
+            go test $e2e -race -shuffle=$seed -count=3 -timeout 65m
           fi
 
       - name: Upload runtime feature coverage ledger
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcpx-feature-coverage-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mcpx-feature-coverage.jsonl
@@ -620,16 +659,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
           cache: true
@@ -639,7 +678,7 @@ jobs:
         with:
           deno-version: v2.x
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -657,11 +696,13 @@ jobs:
           echo "shuffle seed: $seed (run seed: $MCPX_TEST_SEED; reproduce with: MCPX_TEST_SEED=$MCPX_TEST_SEED pkgs/mcpx/scripts/test.sh ./... -race -count=3)"
           # -timeout: the e2e package's three passes run in one test
           # binary and take well over go test's default 10m under
-          # -race (#10489). 50m stays under the job's 60m, so a real
-          # hang still panics with goroutine dumps before the runner
-          # kills the job.
+          # -race (#10489). They took 42 to 47 minutes on ubuntu-latest
+          # by late 2026 (one race pass alone is about 15 minutes), so
+          # 50m left no room (#18294). 75m stays under the job's 90m,
+          # so a real hang still panics with goroutine dumps before the
+          # runner kills the job.
           # shellcheck disable=SC2086
-          go test ./... -race -shuffle=$seed -count=3 -timeout 50m
+          go test ./... -race -shuffle=$seed -count=3 -timeout 75m
 
       - name: Open or update the nightly failure issue
         if: failure() && github.event_name == 'schedule'
@@ -672,7 +713,7 @@ jobs:
           body="The nightly flake-policy stress run failed on ${{ matrix.os }} (shuffle seed: $SHUFFLE_SEED).
 
           Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-          Reproduce: \`go test ./... -race -shuffle=$SHUFFLE_SEED -count=3 -timeout 50m\` in pkgs/mcpx.
+          Reproduce: \`go test ./... -race -shuffle=$SHUFFLE_SEED -count=3 -timeout 75m\` in pkgs/mcpx.
 
           Policy: #1973 — fix the flake; quarantine only via testsupport.Quarantine with an issue link and an expiry."
           existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --search "$title in:title" --state open --json number --jq '.[0].number // empty')
@@ -684,7 +725,7 @@ jobs:
 
   budget:
     name: "final: CI time budget"
-    # Always runs, even when tests fail: a red run still gets its
+    # Skip cancelled workflows. A failed check still gets its
     # timing table and the gate still evaluates (#1995). A passing
     # budget never masks a failing job — the run conclusion still
     # reflects the worst job.
@@ -694,7 +735,7 @@ jobs:
     # Which legs are EVALUATED is decided in the measure step, not
     # here — needs only orders the timing table after the work.
     needs: [test, stress-pr, stress-nightly]
-    if: always()
+    if: ${{ !cancelled() }}
     outputs:
       sustained: ${{ steps.measure.outputs.sustained }}
       median_5: ${{ steps.measure.outputs.median_5 }}
@@ -705,7 +746,7 @@ jobs:
       actions: read
       issues: write
     env:
-      BUDGET_SECONDS: ${{ inputs.budget_seconds || '420' }}
+      BUDGET_SECONDS: ${{ inputs.budget_seconds || '1600' }}
     steps:
       - name: Measure legs, gate inputs, check sustained overrun
         id: measure
@@ -726,13 +767,14 @@ jobs:
 
           repo = os.environ["REPO"]
           run_id = os.environ["RUN_ID"]
-          budget = int(os.environ.get("BUDGET_SECONDS") or 420)
-          is_main = os.environ.get("EVENT") == "push" and os.environ.get("REF") == "refs/heads/main"
+          budget = int(os.environ.get("BUDGET_SECONDS") or 1600)
+          event = os.environ.get("EVENT")
+          is_main = event == "push" and os.environ.get("REF") == "refs/heads/main"
 
           # Legs the budget owns: the push test leg and the PR
           # stress leg (#1995, #1973 shape). The nightly
           # stress-nightly legs are out of scope on schedule runs:
-          # gating a 60-minute race/shuffle/repeat suite on a
+          # gating a 75-minute race/shuffle/repeat suite on a
           # PR-test budget would corrupt the flake signal. A manual
           # workflow_dispatch evaluates every completed leg, so the
           # tiny-budget demo gates whatever the dispatch ran.
@@ -801,8 +843,19 @@ jobs:
           ends = [ts(j["completed_at"]) for j in jobs if ts(j.get("completed_at"))]
           wall = (max(ends) - run_started).total_seconds() if ends else 0.0
 
-          over = longest > budget
-          gross = longest > 2 * budget
+          # The PR e2e leg's reviewed timeout budget is 65m, matching the
+          # Go timeout. Keep the basic test's 1600s budget unchanged. A
+          # manual dispatch's explicit budget remains an override for all
+          # completed legs so tiny-budget contract demos retain their meaning.
+          stress_pr_budget = 65 * 60
+          if (longest_name == "stress: PR changed tests (race/shuffle/repeat)"
+                  and event != "workflow_dispatch"):
+              leg_budget = stress_pr_budget
+          else:
+              leg_budget = budget
+
+          over = longest > leg_budget
+          gross = longest > 2 * leg_budget
 
           # Sustained-overrun signal, main only: median longest owned
           # leg over the last 5 completed main runs of THIS workflow
@@ -870,7 +923,7 @@ jobs:
           sustained = bool(median5 is not None and median5 > budget)
 
           if over:
-              print(f"::warning::Longest leg {longest_name} took {longest:.0f}s, over the {budget}s budget (attempt {os.environ['ATTEMPT']}).")
+              print(f"::warning::Longest leg {longest_name} took {longest:.0f}s, over the {leg_budget}s budget (attempt {os.environ['ATTEMPT']}).")
 
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
               f.write("## mcpx CI time budget (run attempt %s)\n\n" % os.environ["ATTEMPT"])
@@ -880,7 +933,7 @@ jobs:
               f.write(f"| queue (run created -> job start, max) | {queue:.0f}s |\n")
               f.write("| matrix span | n/a — single-leg shape (see #1985) |\n")
               f.write("| per-leg fixed cost | n/a — single-leg shape (see #1985) |\n")
-              f.write(f"| budget | {budget}s — {'OVER' if over else 'within'} |\n")
+              f.write(f"| budget | {leg_budget}s — {'OVER' if over else 'within'} |\n")
               if is_main:
                   f.write(f"| sustained (median longest, last {len(sample)} main runs) | "
                           f"{median5:.0f}s — {'OVER — rolling issue updated' if sustained else 'within'} |\n"
@@ -892,6 +945,7 @@ jobs:
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"longest_seconds={longest:.0f}\n")
+              f.write(f"budget_seconds={leg_budget}\n")
               f.write(f"over_budget={'true' if over else 'false'}\n")
               f.write(f"gross_over={'true' if gross else 'false'}\n")
               f.write(f"sustained={'true' if sustained else 'false'}\n")
@@ -902,7 +956,7 @@ jobs:
       - name: Gate — fail only on gross (>2x) overruns
         if: steps.measure.outputs.gross_over == 'true'
         run: |
-          echo "::error::Longest leg ${{ steps.measure.outputs.longest_seconds }}s exceeds 2x the ${{ env.BUDGET_SECONDS }}s budget."
+          echo "::error::Longest leg ${{ steps.measure.outputs.longest_seconds }}s exceeds 2x the ${{ steps.measure.outputs.budget_seconds }}s budget."
           exit 1
 
   rolling-issue:
@@ -933,7 +987,7 @@ jobs:
         run: |
           set -euo pipefail
           title="mcpx CI over budget (rolling)"
-          body="Median longest leg ${{ needs.budget.outputs.median_5 }}s over the last ${{ needs.budget.outputs.median_n }} completed main runs exceeds the ${{ inputs.budget_seconds || '420' }}s budget (triggered by run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT). Latest run table is in that run's budget-job summary. Work the over-budget runbook at the top of .github/workflows/mcpx.yml (#1995); do not file per-run issues."
+          body="Median longest leg ${{ needs.budget.outputs.median_5 }}s over the last ${{ needs.budget.outputs.median_n }} completed main runs exceeds the ${{ inputs.budget_seconds || '1600' }}s budget (triggered by run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT). Latest run table is in that run's budget-job summary. Work the over-budget runbook at the top of .github/workflows/mcpx.yml (#1995); do not file per-run issues."
           num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number --jq '.[0].number // empty')
           if [ -n "$num" ]; then
             gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"

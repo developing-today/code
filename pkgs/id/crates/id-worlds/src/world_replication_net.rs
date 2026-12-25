@@ -165,11 +165,11 @@ async fn serve_stream(
     };
 
     loop {
-        match updates.recv().await {
-            Ok(ReplicationUpdate::Append {
+        match next_replication_update(&mut updates).await? {
+            ReplicationUpdate::Append {
                 header_version: update_version,
                 entry,
-            }) => {
+            } => {
                 if update_version != header_version {
                     bail!("journal header changed without a reset snapshot");
                 }
@@ -188,7 +188,13 @@ async fn serve_stream(
                 cursor = after;
                 prev_frame_digest = digest;
             }
-            Ok(ReplicationUpdate::Reset(reset)) => {
+            ReplicationUpdate::Reset(reset_source) => {
+                // The actor captured only the pinned source; materialize the
+                // reset image here, on the blocking pool, off the actor
+                // (#24004) — the same disposition as the initial snapshot.
+                let reset = tokio::task::spawn_blocking(move || reset_source.read())
+                    .await
+                    .context("replication reset snapshot read task")??;
                 let sidecars = gather_sidecars(lease.service(), &reset.bytes).await?;
                 let (after, version, digest) = send_snapshot(
                     &mut send,
@@ -205,17 +211,26 @@ async fn serve_stream(
                 header_version = version;
                 prev_frame_digest = digest;
             }
-            Ok(ReplicationUpdate::ResetFailed) => {
+            ReplicationUpdate::ResetFailed => {
                 bail!("writer could not capture a required journal reset snapshot");
             }
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                bail!(
-                    "replication subscriber fell behind by {skipped} durable updates; reconnect for a fresh snapshot"
-                );
-            }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                bail!("world replication feed closed");
-            }
+        }
+    }
+}
+
+/// Receive one update using the production feed's explicit lag disposition.
+/// Returning an error ends `serve_stream`, which drops the peer stream so the
+/// replica must reconnect through a fresh snapshot.
+async fn next_replication_update(
+    updates: &mut tokio::sync::broadcast::Receiver<ReplicationUpdate>,
+) -> Result<ReplicationUpdate> {
+    match updates.recv().await {
+        Ok(update) => Ok(update),
+        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => bail!(
+            "replication subscriber fell behind by {skipped} durable updates; reconnect for a fresh snapshot"
+        ),
+        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+            bail!("world replication feed closed")
         }
     }
 }
@@ -727,20 +742,44 @@ mod tests {
 
     use iroh::{
         Endpoint, EndpointAddr, TransportAddr,
-        endpoint::{RelayMode, presets},
+        endpoint::{QuicTransportConfig, RelayMode, presets},
         protocol::Router,
     };
     use tempfile::TempDir;
 
     use super::*;
     use crate::{
-        world::WorldLimits, world_hub::WorldHub, world_limits::RuntimeLimits,
-        world_session::WorldService, world_store::open_world,
+        world::{
+            JournalEntry, WorldCore, WorldEventKind, WorldLimits, WorldScopes,
+            parse_replica_journal,
+        },
+        world_hub::WorldHub,
+        world_limits::RuntimeLimits,
+        world_session::WorldService,
+        world_store::open_world,
     };
 
     async fn endpoint() -> Endpoint {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap()
+    }
+
+    async fn outage_client_endpoint() -> Endpoint {
+        // Only the outage test needs a failed handshake to finish promptly. Iroh
+        // 1.5.0's socket unreachable-peer test uses a 200 ms max idle timeout;
+        // allow 1 s here for loaded CI loopback without the default 30 s wait.
+        // Let QUIC give up itself rather than canceling an in-flight handshake.
+        let loopback_test_budget = Duration::from_secs(1);
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .transport_config(
+                QuicTransportConfig::builder()
+                    .max_idle_timeout(Some(loopback_test_budget.try_into().unwrap()))
+                    .build(),
+            )
             .bind()
             .await
             .unwrap()
@@ -782,6 +821,23 @@ mod tests {
     fn request_requires_nonzero_session_nonce() {
         assert!(ensure_nonce(&[0; 16]).is_err());
         assert!(ensure_nonce(&[1; 16]).is_ok());
+    }
+
+    /// Oracle: the production stream receiver turns Tokio's bounded-feed lag
+    /// into an explicit reconnect error instead of silently skipping updates.
+    #[tokio::test]
+    async fn production_lag_handler_requires_snapshot_reconnect() {
+        let (sender, mut updates) = tokio::sync::broadcast::channel(1);
+        sender.send(ReplicationUpdate::ResetFailed).unwrap();
+        sender.send(ReplicationUpdate::ResetFailed).unwrap();
+
+        let error = next_replication_update(&mut updates)
+            .await
+            .expect_err("production lag handler ends the stream with an error");
+        assert_eq!(
+            error.to_string(),
+            "replication subscriber fell behind by 1 durable updates; reconnect for a fresh snapshot"
+        );
     }
 
     #[tokio::test]
@@ -930,6 +986,10 @@ mod tests {
         )
         .await
         .unwrap();
+        serve_writer(service).await
+    }
+
+    async fn serve_writer(service: WorldService) -> Writer {
         let world = service.world().clone();
         let hub = WorldHub::single(service);
         let server_endpoint = endpoint().await;
@@ -955,10 +1015,10 @@ mod tests {
     }
 
     // Oracle: #806 phase 5 acceptance item 4 — a writer outage on the
-    // durable path loses nothing: a sync against the dead writer does
-    // not succeed and leaves the committed cursor and journal bytes
-    // untouched, and the restarted writer (same directory, same
-    // pinned source) resyncs the replica in place to the identical
+    // durable path loses nothing: a sync against the dead writer returns
+    // a transport error (not outer timeout cancellation), leaving the
+    // committed cursor and journal bytes untouched. The restarted writer
+    // (same directory, same pinned source) resyncs in place to the identical
     // verified cursor with no journal drift.
     #[tokio::test]
     async fn writer_outage_and_restart_resync_without_journal_drift() {
@@ -971,7 +1031,7 @@ mod tests {
         let writer = start_writer(writer_dir.path()).await;
         let signing_key = SigningKey::from_bytes(&[7; 32]);
         let source = *signing_key.verifying_key().as_bytes();
-        let client_endpoint = endpoint().await;
+        let client_endpoint = outage_client_endpoint().await;
         let replica_dir = TempDir::new().unwrap();
         let mut receiver = DurableReceiver::open(replica_dir.path(), "lobby", source).unwrap();
 
@@ -1002,8 +1062,8 @@ mod tests {
         )
         .await;
         assert!(
-            !matches!(outage, Ok(Ok(_))),
-            "a sync against a dead writer must not succeed"
+            matches!(outage, Ok(Err(_))),
+            "a dead writer must cause a transport error before the outer safety timeout"
         );
         assert_eq!(receiver.committed_cursor(), Some(cursor));
         assert_eq!(
@@ -1028,6 +1088,270 @@ mod tests {
         assert_eq!(receiver.read_journal().unwrap(), journal);
 
         drop(receiver);
+        stop_writer(writer).await;
+        client_endpoint.close().await;
+    }
+
+    // Oracle: #24393's durable recovery oracle — when a writer restarts with
+    // an open participant session, its synthetic leave must advance the
+    // replicated journal before the restarted writer can be synced. The
+    // replica restore then sees the same no-participant presence state.
+    #[tokio::test]
+    async fn writer_restart_journals_open_presence_before_replica_resync() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::writer_restart_journals_open_presence_before_replica_resync",
+        ) {
+            return;
+        }
+        // A native test program subscribes to players without installing a
+        // Wasm module: this keeps the journal/cursor regression runnable in
+        // the no-sandbox build. EmptyProgram has no presence subscription.
+        struct Players;
+        impl crate::world::WorldProgram for Players {
+            fn wants(&mut self) -> Result<Option<String>> {
+                Ok(Some(
+                    r#"{"v":1,"subscribe":["players"],"requests":[]}"#.to_owned(),
+                ))
+            }
+        }
+        let writer_dir = TempDir::new().unwrap();
+        let (journal, entries) = crate::world_store::FileJournal::open(
+            &writer_dir.path().join("journal.jsonl"),
+            "lobby",
+        )
+        .unwrap();
+        let restored = WorldCore::restore("lobby", WorldLimits::default(), entries).unwrap();
+        let world = crate::world::WorldHandle::spawn_durable(
+            restored.core,
+            Box::new(Players),
+            Some(Box::new(journal)),
+        );
+        world
+            .update_caps(vec!["players".to_owned()], vec![])
+            .await
+            .unwrap();
+        let writer = serve_writer(WorldService::new(world, Some("test-admin".to_owned()))).await;
+        let (participant, _) = writer.world.issue("ann", WorldScopes::GUEST).await.unwrap();
+        writer.world.presence(participant.id, true).await;
+        // ReplicationFeed is queued after Presence on the same serial actor.
+        // Its snapshot is the durability barrier; host system events are not
+        // broadcast on the participant-only event subscription channel.
+        let (_, joined_source, _) = writer.world.replication_feed().await.unwrap();
+        let joined_snapshot = joined_source.read().unwrap();
+        assert!(
+            parse_replica_journal(&joined_snapshot.bytes, "lobby")
+                .unwrap()
+                .iter()
+                .any(|entry| matches!(entry, JournalEntry::System { event }
+                if matches!(&event.kind, WorldEventKind::System { event }
+                    if event == &crate::world::presence_event(participant.id, "ann", true))))
+        );
+
+        let signing_key = SigningKey::from_bytes(&[7; 32]);
+        let source = *signing_key.verifying_key().as_bytes();
+        let client_endpoint = endpoint().await;
+        let replica_dir = TempDir::new().unwrap();
+        let mut receiver = DurableReceiver::open(replica_dir.path(), "lobby", source).unwrap();
+        let initial_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        let initial_journal = receiver.read_journal().unwrap();
+        let initial_entries = parse_replica_journal(&initial_journal, "lobby").unwrap();
+        assert!(initial_entries.iter().any(|entry| matches!(
+            entry,
+            JournalEntry::System { event }
+                if matches!(
+                    &event.kind,
+                    WorldEventKind::System { event }
+                        if event == &crate::world::presence_event(participant.id, "ann", true)
+                )
+        )));
+
+        stop_writer(writer).await;
+
+        // Reopening the writer must durably record the synthetic process-leave
+        // before replication can serve a snapshot at the recovered state.
+        let writer = start_writer(writer_dir.path()).await;
+        let recovered_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        assert_ne!(
+            recovered_cursor, initial_cursor,
+            "writer recovery must advance the verified replication cursor"
+        );
+        let recovered_journal = receiver.read_journal().unwrap();
+        assert_ne!(
+            recovered_journal, initial_journal,
+            "writer recovery must be present in the replica's durable bytes"
+        );
+        let recovered_entries = parse_replica_journal(&recovered_journal, "lobby").unwrap();
+        assert!(recovered_entries.iter().any(|entry| matches!(
+            entry,
+            JournalEntry::System { event }
+                if matches!(
+                    &event.kind,
+                    WorldEventKind::System { event }
+                        if event == &crate::world::presence_event(participant.id, "ann", false)
+                )
+        )));
+        let writer_restore =
+            WorldCore::restore("lobby", WorldLimits::default(), recovered_entries.clone()).unwrap();
+        let replica =
+            WorldCore::restore_replica("lobby", WorldLimits::default(), recovered_entries).unwrap();
+        assert_eq!(
+            writer_restore.replay, replica.replay,
+            "writer and replica must replay the same program inputs at the verified cursor"
+        );
+        assert!(
+            replica.presence.is_empty(),
+            "replica presence at the verified recovery cursor must match the restarted writer"
+        );
+
+        // A second writer restart has no open presence to synthesize and
+        // therefore cannot append the recovery leave a second time.
+        stop_writer(writer).await;
+        let writer = start_writer(writer_dir.path()).await;
+        let reopened_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reopened_cursor, recovered_cursor);
+        assert_eq!(receiver.read_journal().unwrap(), recovered_journal);
+
+        drop(receiver);
+        stop_writer(writer).await;
+        client_endpoint.close().await;
+    }
+
+    // Oracle: #24393's record-parity acceptance — Territory's online record
+    // is true at the initial verified cursor, then false on both writer and
+    // replica after a participant-present crash/restart and signed resync.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn writer_restart_preserves_presence_record_parity_at_verified_cursor() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::writer_restart_preserves_presence_record_parity_at_verified_cursor",
+        ) {
+            return;
+        }
+        let writer_dir = TempDir::new().unwrap();
+        let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+        let (service, _) = open_world(
+            writer_dir.path(),
+            "lobby",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            move |world| {
+                WorldService::new(world, Some("test-admin".to_owned())).with_blob_store(blobs)
+            },
+        )
+        .await
+        .unwrap();
+        let wasm = include_bytes!("../../../examples/territory/territory.wasm").to_vec();
+        let hash = crate::world_session::module_hash(&wasm);
+        service
+            .install_wasm(Some("test-admin"), wasm, 7, &hash)
+            .await
+            .unwrap();
+        service
+            .world()
+            .update_caps(vec!["players".to_owned()], vec![])
+            .await
+            .unwrap();
+        let writer = serve_writer(service).await;
+        let (participant, _) = writer.world.issue("ann", WorldScopes::GUEST).await.unwrap();
+        writer.world.presence(participant.id, true).await;
+        let _ = writer.world.replication_feed().await.unwrap();
+        let (_, online_records) = writer.world.records();
+        assert_eq!(
+            online_records["seats"][0]["online"],
+            serde_json::json!(true)
+        );
+
+        let source = SigningKey::from_bytes(&[7; 32]).verifying_key().to_bytes();
+        let client_endpoint = endpoint().await;
+        let replica_dir = TempDir::new().unwrap();
+        let mut receiver = DurableReceiver::open(replica_dir.path(), "lobby", source).unwrap();
+        let initial_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        let (replica, report, cursor) = crate::world_store::open_replica(
+            replica_dir.path(),
+            "lobby",
+            source,
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.program_error, None);
+        assert_eq!(cursor.entries, initial_cursor.ordinal);
+        assert_eq!(*replica.world().records().1, *online_records);
+        replica.world().shutdown().await.unwrap();
+        drop(replica);
+        stop_writer(writer).await;
+
+        let writer = start_writer(writer_dir.path()).await;
+        let (_, offline_records) = writer.world.records();
+        assert_eq!(
+            offline_records["seats"][0]["online"],
+            serde_json::json!(false)
+        );
+        let recovered_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        assert!(recovered_cursor.ordinal > initial_cursor.ordinal);
+        let (replica, report, cursor) = crate::world_store::open_replica(
+            replica_dir.path(),
+            "lobby",
+            source,
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.program_error, None);
+        assert_eq!(cursor.entries, recovered_cursor.ordinal);
+        assert_eq!(*replica.world().records().1, *offline_records);
+        assert_eq!(receiver.committed_cursor(), Some(recovered_cursor));
+        assert_eq!(
+            std::fs::read(writer_dir.path().join("journal.jsonl")).unwrap(),
+            receiver.read_journal().unwrap(),
+            "writer and replica records must be derived from the same verified journal",
+        );
+        replica.world().shutdown().await.unwrap();
+        drop(replica);
         stop_writer(writer).await;
         client_endpoint.close().await;
     }
@@ -1281,5 +1605,58 @@ mod tests {
         client_endpoint.close().await;
         server_endpoint.close().await;
         world.shutdown().await.unwrap();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn ensure_nonce_accepts_any_nonzero_and_rejects_all_zero(
+            nonce in prop::array::uniform16(any::<u8>()),
+        ) {
+            let is_zero = nonce.iter().all(|b| *b == 0);
+            prop_assert_eq!(ensure_nonce(&nonce).is_err(), is_zero);
+            prop_assert!(ensure_nonce(&[0_u8; 16]).is_err());
+        }
+
+        #[test]
+        fn fresh_session_nonce_is_always_nonzero(_iteration in 0_u8..32) {
+            let nonce = fresh_session_nonce();
+            prop_assert!(ensure_nonce(&nonce).is_ok());
+            prop_assert!(nonce.iter().any(|b| *b != 0));
+        }
+
+        #[test]
+        fn replication_request_deserializes_and_redacts_admin_token_in_debug(
+            world in prop::option::of("[a-z0-9_-]{1,32}"),
+            admin_token in "[A-Za-z0-9]{12,48}",
+            session_nonce in prop::array::uniform16(any::<u8>()),
+        ) {
+            let payload = match &world {
+                Some(name) => serde_json::json!({
+                    "world": name,
+                    "admin_token": admin_token,
+                    "session_nonce": session_nonce,
+                }),
+                None => serde_json::json!({
+                    "admin_token": admin_token,
+                    "session_nonce": session_nonce,
+                }),
+            };
+            let decoded: ReplicationRequest = serde_json::from_value(payload).unwrap();
+            prop_assert_eq!(decoded.world.as_deref(), world.as_deref());
+            prop_assert_eq!(&decoded.admin_token, &admin_token);
+            prop_assert_eq!(decoded.session_nonce, session_nonce);
+
+            let rendered = format!("{decoded:?}");
+            prop_assert!(rendered.contains("[REDACTED]"));
+            prop_assert!(!rendered.contains(&admin_token));
+        }
     }
 }

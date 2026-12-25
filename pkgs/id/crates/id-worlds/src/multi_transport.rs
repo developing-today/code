@@ -66,7 +66,9 @@ impl CarrierKind {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransportError {
     /// Proposed carrier has a lower security tier than the session's floor.
-    #[error("carrier downgrade refused: {proposed:?} (tier {proposed_tier}) < required {required:?} (tier {required_tier})")]
+    #[error(
+        "carrier downgrade refused: {proposed:?} (tier {proposed_tier}) < required {required:?} (tier {required_tier})"
+    )]
     CarrierDowngrade {
         /// Minimum required carrier.
         required: CarrierKind,
@@ -191,6 +193,63 @@ pub fn verify_store_and_forward_receipt(
     Ok(())
 }
 
+/// Access granted to a world join under a [`WorldJoinPolicy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinAccess {
+    /// The carrier meets the world's minimum tier: full session access,
+    /// bounded only by the join capability's own scopes.
+    Full,
+    /// The carrier is below the world's minimum tier but the world allows
+    /// read-only joins from it: the session may observe, and every mutating
+    /// frame is refused.
+    ReadOnly,
+}
+
+/// A world's declared carrier policy for joins (#18621): the minimum
+/// carrier security tier a join must arrive on, and whether joins below
+/// that tier may still read.
+///
+/// Until this policy existed, [`CarrierKind::security_tier`] and
+/// [`AsymmetricRoutePolicy`] were exercised only by demo routes, so a
+/// world could not require a minimum carrier tier for its joins. The
+/// session layer ([`crate::world_session`]) evaluates this policy against
+/// the transport's declared carrier when a `join` frame arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldJoinPolicy {
+    /// Minimum carrier a full (mutating) join must arrive on.
+    pub min_join_carrier: CarrierKind,
+    /// Whether a join arriving on a carrier below `min_join_carrier` may
+    /// proceed read-only instead of being refused outright.
+    pub allow_read_only_below_min: bool,
+}
+
+impl WorldJoinPolicy {
+    /// Authorize one join arriving on `carrier`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::CarrierDowngrade`] — whose message names
+    /// the required and proposed carriers and tiers — when the carrier is
+    /// below the minimum and read-only joins are not allowed below it.
+    pub fn authorize_join(&self, carrier: CarrierKind) -> Result<JoinAccess, TransportError> {
+        let min_tier = self.min_join_carrier.security_tier();
+        let tier = carrier.security_tier();
+        if tier >= min_tier {
+            return Ok(JoinAccess::Full);
+        }
+        if self.allow_read_only_below_min {
+            return Ok(JoinAccess::ReadOnly);
+        }
+        Err(TransportError::CarrierDowngrade {
+            required: self.min_join_carrier,
+            required_tier: min_tier,
+            proposed: carrier,
+            proposed_tier: tier,
+        })
+    }
+}
+
 /// Supported external chat proxy bridge networks (#13926 / #13929 §4.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -227,7 +286,12 @@ pub trait ExternalChatProxyAdapter: Send + Sync {
     /// Network handled by this adapter.
     fn network(&self) -> ExternalChatNetwork;
     /// Convert an external payload into a normalized [`ExternalChatMessage`].
-    fn normalize_inbound(&self, external_channel: &str, author: &str, body: &str) -> ExternalChatMessage;
+    fn normalize_inbound(
+        &self,
+        external_channel: &str,
+        author: &str,
+        body: &str,
+    ) -> ExternalChatMessage;
 }
 
 #[cfg(test)]
@@ -275,5 +339,242 @@ mod tests {
             verify_store_and_forward_receipt(&env, &policy, &revoked),
             Err(TransportError::CapabilityRevoked(_))
         ));
+    }
+
+    #[test]
+    fn join_policy_refuses_below_minimum_tier_with_a_named_reason() {
+        // Oracle: #18621 acceptance — a join over a lower tier than the
+        // world's declared minimum is refused, and the refusal names the
+        // required carrier/tier and the proposed carrier/tier.
+        let policy = WorldJoinPolicy {
+            min_join_carrier: CarrierKind::Https,
+            allow_read_only_below_min: false,
+        };
+        let error = policy.authorize_join(CarrierKind::Telnet).unwrap_err();
+        assert!(matches!(
+            error,
+            TransportError::CarrierDowngrade {
+                required: CarrierKind::Https,
+                required_tier: 2,
+                proposed: CarrierKind::Telnet,
+                proposed_tier: 0,
+            }
+        ));
+        let reason = error.to_string();
+        assert!(reason.contains("Https"), "{reason}");
+        assert!(reason.contains("Telnet"), "{reason}");
+    }
+
+    #[test]
+    fn join_policy_grants_full_at_or_above_minimum_and_read_only_below_when_allowed() {
+        // Oracle: #18621 acceptance — at/above the minimum the join is
+        // full; below it, a world that allows read-only joins below the
+        // minimum grants read-only access instead of refusing.
+        let policy = WorldJoinPolicy {
+            min_join_carrier: CarrierKind::Https,
+            allow_read_only_below_min: true,
+        };
+        assert_eq!(
+            policy.authorize_join(CarrierKind::Https),
+            Ok(JoinAccess::Full)
+        );
+        assert_eq!(
+            policy.authorize_join(CarrierKind::IrohQuic),
+            Ok(JoinAccess::Full)
+        );
+        assert_eq!(
+            policy.authorize_join(CarrierKind::Gopher),
+            Ok(JoinAccess::ReadOnly)
+        );
+        assert_eq!(
+            policy.authorize_join(CarrierKind::SneakernetBundle),
+            Ok(JoinAccess::ReadOnly)
+        );
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arb_carrier() -> impl Strategy<Value = CarrierKind> {
+        prop_oneof![
+            Just(CarrierKind::Gopher),
+            Just(CarrierKind::Telnet),
+            Just(CarrierKind::SneakernetBundle),
+            Just(CarrierKind::GeminiTls),
+            Just(CarrierKind::Https),
+            Just(CarrierKind::Ssh),
+            Just(CarrierKind::IrohQuic),
+        ]
+    }
+
+    fn arb_network() -> impl Strategy<Value = ExternalChatNetwork> {
+        prop_oneof![
+            Just(ExternalChatNetwork::Zulip),
+            Just(ExternalChatNetwork::Slack),
+            Just(ExternalChatNetwork::Discord),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn carrier_invariants_and_wire_types_json_round_trip(
+            min_carrier in arb_carrier(),
+            read_carrier in arb_carrier(),
+            write_carrier in arb_carrier(),
+            is_write in any::<bool>(),
+            allow_ro in any::<bool>(),
+            network in arb_network(),
+            thread_id in proptest::option::of("[a-z0-9_-]{1,12}"),
+        ) {
+            prop_assert!(min_carrier.security_tier() <= 3);
+            prop_assert_eq!(
+                min_carrier.supports_writes(),
+                !matches!(min_carrier, CarrierKind::Gopher)
+            );
+
+            let policy = AsymmetricRoutePolicy {
+                min_carrier,
+                read_carrier,
+                write_carrier,
+            };
+            let policy_rt: AsymmetricRoutePolicy =
+                serde_json::from_str(&serde_json::to_string(&policy).unwrap()).unwrap();
+            prop_assert_eq!(policy_rt, policy);
+
+            let env = StoreAndForwardEnvelope {
+                envelope_id: "env-prop".to_owned(),
+                capability_id: "cap-prop".to_owned(),
+                carrier: write_carrier,
+                is_write,
+                payload: "hello".to_owned(),
+            };
+            let env_rt: StoreAndForwardEnvelope =
+                serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
+            prop_assert_eq!(env_rt, env);
+
+            let join_policy = WorldJoinPolicy {
+                min_join_carrier: min_carrier,
+                allow_read_only_below_min: allow_ro,
+            };
+            let join_rt: WorldJoinPolicy =
+                serde_json::from_str(&serde_json::to_string(&join_policy).unwrap()).unwrap();
+            prop_assert_eq!(join_rt, join_policy);
+
+            let chat_msg = ExternalChatMessage {
+                network,
+                external_channel: "#general".to_owned(),
+                id_channel: "general".to_owned(),
+                author: "alice".to_owned(),
+                body: "hi".to_owned(),
+                thread_id,
+            };
+            let chat_rt: ExternalChatMessage =
+                serde_json::from_str(&serde_json::to_string(&chat_msg).unwrap()).unwrap();
+            prop_assert_eq!(chat_rt, chat_msg);
+        }
+
+        #[test]
+        fn asymmetric_route_policy_validate_and_authorize_write_are_exact(
+            min_carrier in arb_carrier(),
+            read_carrier in arb_carrier(),
+            write_carrier in arb_carrier(),
+            proposed in arb_carrier(),
+        ) {
+            let policy = AsymmetricRoutePolicy {
+                min_carrier,
+                read_carrier,
+                write_carrier,
+            };
+            let expected_valid = read_carrier.security_tier() >= min_carrier.security_tier()
+                && write_carrier.security_tier() >= min_carrier.security_tier()
+                && write_carrier.supports_writes();
+            prop_assert_eq!(policy.validate().is_ok(), expected_valid);
+
+            let write_res = policy.authorize_write(proposed);
+            if !proposed.supports_writes() {
+                prop_assert_eq!(write_res, Err(TransportError::ReadOnlyCarrier(proposed)));
+            } else if proposed.security_tier() < min_carrier.security_tier() {
+                prop_assert_eq!(
+                    write_res,
+                    Err(TransportError::CarrierDowngrade {
+                        required: min_carrier,
+                        required_tier: min_carrier.security_tier(),
+                        proposed,
+                        proposed_tier: proposed.security_tier(),
+                    })
+                );
+            } else {
+                prop_assert_eq!(write_res, Ok(()));
+            }
+        }
+
+        #[test]
+        fn store_and_forward_revocation_takes_precedence_over_carrier_checks(
+            min_carrier in arb_carrier(),
+            carrier in arb_carrier(),
+            is_write in any::<bool>(),
+            is_revoked in any::<bool>(),
+            cap_id in "[a-z0-9_-]{1,12}",
+        ) {
+            let policy = AsymmetricRoutePolicy {
+                min_carrier,
+                read_carrier: min_carrier,
+                write_carrier: CarrierKind::IrohQuic,
+            };
+            let env = StoreAndForwardEnvelope {
+                envelope_id: "env-1".to_owned(),
+                capability_id: cap_id.clone(),
+                carrier,
+                is_write,
+                payload: "body".to_owned(),
+            };
+            let mut revoked = BTreeSet::new();
+            if is_revoked {
+                revoked.insert(cap_id.clone());
+            }
+
+            let res = verify_store_and_forward_receipt(&env, &policy, &revoked);
+            if is_revoked {
+                prop_assert_eq!(res, Err(TransportError::CapabilityRevoked(cap_id)));
+            } else if is_write {
+                prop_assert_eq!(res, policy.authorize_write(carrier));
+            } else if carrier.security_tier() < min_carrier.security_tier() {
+                prop_assert!(matches!(res, Err(TransportError::CarrierDowngrade { .. })), "expected carrier downgrade refusal");
+            } else {
+                prop_assert_eq!(res, Ok(()));
+            }
+        }
+
+        #[test]
+        fn world_join_policy_partitions_carriers_cleanly(
+            min_join_carrier in arb_carrier(),
+            allow_read_only_below_min in any::<bool>(),
+            carrier in arb_carrier(),
+        ) {
+            let policy = WorldJoinPolicy {
+                min_join_carrier,
+                allow_read_only_below_min,
+            };
+            let res = policy.authorize_join(carrier);
+            if carrier.security_tier() >= min_join_carrier.security_tier() {
+                prop_assert_eq!(res, Ok(JoinAccess::Full));
+            } else if allow_read_only_below_min {
+                prop_assert_eq!(res, Ok(JoinAccess::ReadOnly));
+            } else {
+                prop_assert_eq!(
+                    res,
+                    Err(TransportError::CarrierDowngrade {
+                        required: min_join_carrier,
+                        required_tier: min_join_carrier.security_tier(),
+                        proposed: carrier,
+                        proposed_tier: carrier.security_tier(),
+                    })
+                );
+            }
+        }
     }
 }

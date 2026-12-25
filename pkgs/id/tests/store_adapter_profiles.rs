@@ -12,13 +12,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "../crates/id-store/src/port_adapter.rs"]
-mod port_adapter;
-
 use std::collections::{BTreeMap, HashSet};
 
 use id_core::port::{CapabilityId, OperationRequest, PortError, PortKind, negotiate};
-use port_adapter::{
+use id_store::port_adapter::{
     AtomicScope, CommitAmbiguity, CommitOutcome, RetryRule, StoreProfile, TXN_WHOLE_DATABASE,
     redb_profile, turso_profile,
 };

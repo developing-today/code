@@ -28,7 +28,7 @@ import { isValidRef } from "./model.ts";
 import { programRefs } from "./program.ts";
 import { renderBoard, deriveOverview, renderOverview, buildRoadmapDrill } from "./render.ts";
 import { buildBriefs } from "./brief.ts";
-import { RULING_CLASS_ID, type ConflictRuling } from "./conflict-rulings.ts";
+import { KANEO_RULING_CLASS_ID, RULING_CLASS_ID, type ConflictRuling } from "./conflict-rulings.ts";
 import { buildDigest, type Digest, type DigestKind } from "./digest.ts";
 import { registrySearchRefs, searchWork } from "./search-view.ts";
 import { createTtlCache, searchCacheKey, searchCacheTtlMs } from "./search-cache.ts";
@@ -65,6 +65,13 @@ import { requireHome } from "./home.ts";
 export const projectRulingCache = new TodayCache<ConflictRuling | null>(TODAY_CACHE_TTL_MS);
 export async function projectTrustRuling(): Promise<ConflictRuling | null> {
   return projectRulingCache.get(() => conflictRulingsStore.getForClass(RULING_CLASS_ID).catch(() => null));
+}
+
+// #1282 slice 3: the standing Kaneo-vs-GitHub ruling, which the Today
+// view's Kaneo status notes honor (derive.ts todayStatusNote).
+export const kaneoRulingCache = new TodayCache<ConflictRuling | null>(TODAY_CACHE_TTL_MS);
+export async function kaneoTrustRuling(): Promise<ConflictRuling | null> {
+  return kaneoRulingCache.get(() => conflictRulingsStore.getForClass(KANEO_RULING_CLASS_ID).catch(() => null));
 }
 
 export async function loadBoardContext() {
@@ -508,14 +515,14 @@ export async function boardRender() {
  *  effective Needs-you order preference (#1456). */
 export async function attentionRender() {
   const { view, coverage, orchestration, diagnosis, census } = await attentionContext({ census: true });
-  const [pool, formOpts, actionsByObject, commentsByObject, counts, allActions] = await Promise.all([
+  const [pool, formOpts, actionsByObject, commentsByObject, allActions] = await Promise.all([
     source.projects().catch(() => []),
     commentFormOpts(),
     actionsStore.byObject(),
     commentsStore.byObject(),
-    commentsStore.countsDetailed(),
     actionsStore.all(),
   ]);
+  const counts = await commentsStore.countsDetailed(commentsByObject);
   const order = effectiveNeedsOrder(allActions);
   const refs = [
     ...new Set([...view.drewExtra, ...view.orchestratorExtra].flatMap((item) => (item.ref ? [item.ref] : []))),
@@ -539,6 +546,10 @@ export async function attentionRender() {
 }
 
 export async function loadTodaySignals() {
+  // The live orchestration diagnosis is refreshed by this read. Keep it
+  // ahead of healthContext so the first /today shell reports the section
+  // in the current feed instead of the source's initial "absent" state.
+  if (cfg.source === "live") await source.orchestration().catch(() => null);
   const [health, quotaResult] = await Promise.all([
     healthContext(false).catch(() => null),
     source
@@ -569,7 +580,7 @@ export async function loadTodayContext() {
   const diagnosis = source.diagnostics?.().orchestration;
   const queue = buildQueueView({ board, pool, items, orchestration, ruling: await projectTrustRuling() });
   return {
-    today: deriveToday(board, rows, items, orchestration, new Date(), diagnosis, pool),
+    today: deriveToday(board, rows, items, orchestration, new Date(), diagnosis, pool, await kaneoTrustRuling()),
     view,
     coverage,
     ...signals,
@@ -638,6 +649,7 @@ export async function overviewContext(): Promise<Awaited<ReturnType<typeof loadO
 
 export function invalidateConflictRulingViews(): void {
   projectRulingCache.invalidate();
+  kaneoRulingCache.invalidate();
   todayContextCache.invalidate();
   overviewContextCache.invalidate();
 }
@@ -914,7 +926,10 @@ export async function healthContext(prime = true): Promise<HealthView> {
     feed,
     feedFileMtimeMs,
     quota,
-    diagnosis: source.diagnostics?.().orchestration,
+    // A missing/unreadable feed cannot establish that orchestration is
+    // absent. Keep the shell fail-soft and report unknown until a feed
+    // snapshot is available to diagnose.
+    diagnosis: cfg.source === "live" && feed === null ? undefined : source.diagnostics?.().orchestration,
     detail: source.provenanceDetail?.(),
     itemsCoverage: lastItemsCoverage,
     comments: await commentsStore.pendingCounts().catch(() => undefined),

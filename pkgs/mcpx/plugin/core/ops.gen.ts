@@ -20,7 +20,7 @@ type OpSpec = {
   response: "json" | "response"
 }
 
-export const OPERATION_FINGERPRINT = "035a34681d226a8af7ff5301dd1c3b7093245f7a7524a7edd92e70e6e2f90337"
+export const OPERATION_FINGERPRINT = "96004356981f057fca1bc1fa57c29a6160db3dde72600b259b715aa77a91bf24"
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {
@@ -421,9 +421,12 @@ export const OPS: Record<string, OpSpec> = {
     path: "/v1/intent",
     params: {
       prompt: { in: "body", required: true },
+      scope: { in: "body" },
       autonomy: { in: "body" },
       placeholders: { in: "body" },
       session: { in: "body" },
+      provider: { in: "body" },
+      model: { in: "body" },
     },
     response: "json",
   },
@@ -786,6 +789,14 @@ export const OPS: Record<string, OpSpec> = {
   session_release: {
     method: "POST",
     path: "/v1/session/release",
+    params: {
+      session: { in: "body", required: true },
+    },
+    response: "json",
+  },
+  session_resume: {
+    method: "POST",
+    path: "/v1/session/resume",
     params: {
       session: { in: "body", required: true },
     },
@@ -1313,7 +1324,7 @@ export class DaemonOps {
   /**
    * A request in words, a script back. `POST /v1/intent`.
    */
-  intent(args: { prompt: string; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string }, opts: CallOptions = {}): Promise<unknown> {
+  intent(args: { prompt: string; scope?: "recipes" | "ops"; autonomy?: "propose" | "run"; placeholders?: Record<string, unknown>; session?: string; provider?: string; model?: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("intent", args, opts) as Promise<unknown>
   }
 
@@ -1626,6 +1637,14 @@ export class DaemonOps {
    */
   sessionRelease(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("session_release", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * Rejoin a session's still-warm instances. `POST /v1/session/resume`.
+   * Privileged: it changes the daemon rather than reading it.
+   */
+  sessionResume(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("session_resume", args, opts) as Promise<unknown>
   }
 
   /**

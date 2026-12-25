@@ -19,6 +19,7 @@ Deployment standard: `doc/2026-10-31T23-00-00Z_design_cloudflare_worker_deployme
 | `POST /dns-query`                | DNS-over-HTTPS (RFC 8484) for `_iroh.<z32>.<ORIGIN>` TXT lookups. Out-of-zone names get `REFUSED`; in-zone non-pkarr names and unpublished keys get NODATA.                                                                                                                                                             |
 | `GET /dns-query?dns=<base64url>` | The RFC 8484 GET form of the same endpoint.                                                                                                                                                                                                                                                                             |
 | `GET /`                          | Plain-text statement of scope.                                                                                                                                                                                                                                                                                          |
+| `GET /version`                   | Unauthenticated `{ok, service, version}` deployed commit stamp (`#15793`, verified by `pkarr-worker-auto-release.yml` and polled by `pm-console-edge`).                                                                                                                                                                 |
 | `GET /healthz`                   | `ok`.                                                                                                                                                                                                                                                                                                                   |
 
 It is a lookup service only: not a DHT node, not a general DNS server,
@@ -42,7 +43,7 @@ is trusted for availability, not integrity.
 - `wrangler.jsonc` — config for local dev and the test suite.
 - `cloudflare.config.ts` — the same Worker in cf's config format; this
   is the deployment source of truth. Keep the two in step.
-- `test/` — vitest suite (`@cloudflare/vitest-pool-workers`) covering
+- `test/` — vitest suite (`@cloudflare/vitest-plugin`) covering
   the codec, publish/resolve, signature and bounds checks, newest-wins,
   and the DoH paths. Test payloads are signed with Node's Ed25519 so the
   Worker's WebCrypto verification is anchored to an independent
@@ -154,3 +155,17 @@ just deploy-pkarr --deploy-version <version-id>
 List versions with `cf workers versions list --worker-id pkarr` and
 deployments with `cf workers deployments list --worker pkarr` (both
 need the same env `deploy.sh` sets up).
+
+## CI & Scheduled Execution
+
+- **Nightly tests (`.github/workflows/pkarr-worker-tests.yml`):** runs the
+  vitest suite (`@cloudflare/vitest-plugin`) daily at `07:17 UTC`
+  (`17 7 * * *`) and on `workflow_dispatch` (`#17379`; tracked in
+  `doc/fleet-schedule-registry.md` Surface 6).
+- **Release workflows:** `.github/workflows/pkarr-worker-auto-release.yml`
+  runs tests and promotes on `main` pushes touching `pkgs/pkarr-worker/**`
+  (plus `workflow_dispatch`); `.github/workflows/pkarr-worker-deploy.yml`
+  is `workflow_dispatch`-only for manual upload/promotion.
+- **Worker timers:** no `triggers.crons` are declared in `wrangler.jsonc`
+  or `cloudflare.config.ts`; record expiry runs per-key via
+  `PkarrStore.alarm()` (`src/index.ts`, `RETENTION_SECONDS=604800`, 7 days).

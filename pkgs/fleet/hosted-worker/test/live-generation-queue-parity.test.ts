@@ -15,8 +15,11 @@
 // the live generation (no manual_only / metadata, max_attempts
 // DEFAULT 4 — the fixture cannot drift into the new shape without
 // failing here), (b) after the store opens, both columns exist and
-// the native-only columns (labels, resolution) still do not — the
-// TS stores do not mint native-owned columns, (c) the exported row
+// the native-only columns (labels) still do not — the
+// TS stores do not mint native-owned columns they do not model —
+// while resume_session_id and the resolution columns now do:
+// #18274's store extension models them for the door's
+// resume-update / resolution-backfill verbs, (c) the exported row
 // reads back with its stored values untouched (max_attempts stays
 // 4: stored data is never rewritten by the migration), (d) a task
 // enqueued through the store carries max_attempts 1000 — the store
@@ -194,12 +197,17 @@ async function runLiveGenerationScenario(open: (db: DatabaseSync) => QueueStore)
     assert.deepEqual(exported.metadata, {});
     assert.equal(exported.max_attempts, 4, "the migration must not rewrite the exported row's stored max_attempts");
 
-    // (b) The migration landed exactly the two TS-owned columns.
+    // (b) The migration landed exactly the TS-modeled columns:
+    // manual_only + metadata, plus the #18274 extension
+    // (resume_session_id + the resolution family). labels stays
+    // native-owned and unmodeled, so it stays absent.
     const after = taskColumns(db);
     assert.equal(after.has("manual_only"), true, "the store must ALTER in manual_only at open");
     assert.equal(after.has("metadata"), true, "the store must ALTER in metadata at open");
     assert.equal(after.has("labels"), false, "TS stores must not mint the native-owned labels column");
-    assert.equal(after.has("resolution"), false, "TS stores must not mint the native-owned resolution columns");
+    assert.equal(after.has("resume_session_id"), true, "the #18274 extension must ALTER in resume_session_id at open");
+    assert.equal(after.has("resolution"), true, "the #18274 extension must ALTER in the resolution columns at open");
+    assert.equal(after.has("resolved_at"), true, "the #18274 extension must ALTER in the resolution columns at open");
 
     // (d) Enqueue through the verb engine: the new row's
     // max_attempts is the store-supplied 1000, not the table's 4.

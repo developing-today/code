@@ -40,6 +40,25 @@ describe("loadConfig stack-token secret", () => {
   });
 });
 
+describe("loadConfig quota research records (#1047)", () => {
+  test("defaults records beside the free-services tracker and accepts fixed file overrides", () => {
+    const config = loadConfig({
+      PM_AGG_DEV: "1",
+      PM_AGG_FREE_SERVICES_TRACKER: "/tmp/research/free-services.md",
+    });
+    expect(config.quotaBaselineFile).toBe("/tmp/research/evidence-and-interpretation-baseline-2026-10-20.md");
+    expect(config.quotaMasterTrackerFile).toBe("/tmp/research/master-tracker.md");
+    expect(config.freeServicesTrackerFile).toBe("/tmp/research/free-services.md");
+    const overridden = loadConfig({
+      PM_AGG_DEV: "1",
+      PM_AGG_QUOTA_BASELINE: "/test/baseline.md",
+      PM_AGG_QUOTA_MASTER_TRACKER: "/test/tracker.md",
+    });
+    expect(overridden.quotaBaselineFile).toBe("/test/baseline.md");
+    expect(overridden.quotaMasterTrackerFile).toBe("/test/tracker.md");
+  });
+});
+
 describe("loadConfig PM_AGG_PORT", () => {
   test("keeps the existing default for unset and empty values", () => {
     expect(loadConfig({ PM_AGG_DEV: "1" }).port).toBe(4870);

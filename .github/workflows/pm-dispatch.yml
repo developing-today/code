@@ -63,7 +63,7 @@ jobs:
       # which fails with Could not find file .../_staging/code-<sha>/archive
       # (issue #5332, #4742 defect class).
       - name: Check out the pm-dispatch actions
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -105,7 +105,7 @@ jobs:
       # which fails with Could not find file .../_staging/code-<sha>/archive
       # (issue #5332, #4742 defect class).
       - name: Check out the pm-dispatch actions
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -148,7 +148,7 @@ jobs:
       # which fails with Could not find file .../_staging/code-<sha>/archive
       # (issue #5332, #4742 defect class).
       - name: Check out the pm-dispatch actions
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 

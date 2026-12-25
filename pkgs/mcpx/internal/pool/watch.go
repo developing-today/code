@@ -98,13 +98,21 @@ func (p *Pool) unwatch(uri string) {
 
 // subscribeOn subscribes one instance to uri, once.
 func (p *Pool) subscribeOn(ctx context.Context, in *Instance, uri string) error {
+	return p.subscribeOnWith(ctx, in, uri, in.Client.SubscribeResource)
+}
+
+func (p *Pool) subscribeOnAfterRecovery(ctx context.Context, in *Instance, uri string) error {
+	return p.subscribeOnWith(ctx, in, uri, in.Client.SubscribeResourceAfterRecovery)
+}
+
+func (p *Pool) subscribeOnWith(ctx context.Context, in *Instance, uri string, subscribe func(context.Context, string) error) error {
 	in.subMu.Lock()
 	done := in.subscribed[uri]
 	in.subMu.Unlock()
 	if done {
 		return nil
 	}
-	if err := in.Client.SubscribeResource(ctx, uri); err != nil {
+	if err := subscribe(ctx, uri); err != nil {
 		return err
 	}
 	in.subMu.Lock()
@@ -123,7 +131,7 @@ func (p *Pool) subscribeOn(ctx context.Context, in *Instance, uri string) error 
 
 // resubscribe gives a newly started instance every subscription still
 // wanted.
-func (p *Pool) resubscribe(ctx context.Context, in *Instance) {
+func (p *Pool) resubscribe(ctx context.Context, in *Instance, afterRecovery bool) {
 	p.watchMu.Lock()
 	uris := make([]string, 0, len(p.watched))
 	for u := range p.watched {
@@ -134,11 +142,27 @@ func (p *Pool) resubscribe(ctx context.Context, in *Instance) {
 		return
 	}
 	for _, u := range uris {
-		if err := p.subscribeOn(ctx, in, u); err != nil {
+		subscribe := p.subscribeOn
+		if afterRecovery {
+			subscribe = p.subscribeOnAfterRecovery
+		}
+		if err := subscribe(ctx, in, u); err != nil {
 			lifecycle("server.warning", map[string]any{"server": p.cfg.Name,
 				"reason": "resubscribing " + u + ": " + err.Error()})
 		}
 	}
+}
+
+// sessionRecovered invalidates subscriptions sent to the expired HTTP
+// session, then replays every URI that still has a watcher on the new one.
+func (p *Pool) sessionRecovered(in *Instance) {
+	in.subMu.Lock()
+	in.subscribed = make(map[string]bool)
+	in.subMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), p.cfg.CallTimeout)
+	defer cancel()
+	p.resubscribe(ctx, in, true)
 }
 
 // monitor replaces a subscribed instance when it ends while its
@@ -147,6 +171,7 @@ func (p *Pool) monitor(in *Instance) {
 	<-in.Client.Done()
 	p.mu.Lock()
 	closed := p.closed
+	retiring := in.retiring
 	p.mu.Unlock()
 	p.watchMu.Lock()
 	wanted := len(p.watched) > 0
@@ -154,7 +179,10 @@ func (p *Pool) monitor(in *Instance) {
 	root := p.watchRoot
 	cwd := p.watchCwd
 	p.watchMu.Unlock()
-	if closed || !wanted {
+	// Intentional retirements are replaced by their caller (restart or
+	// executable change). Treating their close as a crash can race that
+	// caller and attach a second daemon before its supervisor restart dial.
+	if closed || retiring || !wanted {
 		return
 	}
 	// Acquire starts the replacement, and start() subscribes it. A failure

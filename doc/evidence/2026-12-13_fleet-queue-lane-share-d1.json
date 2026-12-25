@@ -1,0 +1,50 @@
+{
+  "schema": "fleet-queue-lane-share-d1/v1",
+  "issue": "developing-today/code#22556",
+  "slice_task": 28729,
+  "base_commit": "fa6572f2d3345fa22720e934125dba2d7556029d",
+  "checked_at": "2026-12-13T22:48:02Z",
+  "consumer": "native fleet queue lane-share verb",
+  "source_code": "pkgs/fleet/crates/fleet-queue/src/turso_queue/core.rs",
+  "active_broker": {
+    "service": "queue-broker.service",
+    "state": "active",
+    "route_config": "/home/user/.config/systemd/user/queue-broker.service.d/d1.conf",
+    "configured_url": "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
+  },
+  "health": {
+    "command": "fleet queue health",
+    "exit_code": 0,
+    "project": "d1-gateway.developing-today.workers.dev",
+    "protocol_label": "resolved via turso"
+  },
+  "d1_binding": {
+    "file": "pkgs/fleet/hosted-worker/wrangler.toml",
+    "database_id": "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb"
+  },
+  "lane_share": {
+    "command": "fleet queue lane-share --days 8",
+    "exit_code": 0,
+    "from": "2026-12-06",
+    "through": "2026-12-13",
+    "daily_rows": 8,
+    "rolling_window_days": 7,
+    "total_terminal_rows": 1038,
+    "totals_by_day": [
+      { "date": "2026-12-06", "total": 108, "opencode": 0, "direct": 0, "excluded": 108 },
+      { "date": "2026-12-07", "total": 97, "opencode": 0, "direct": 0, "excluded": 97 },
+      { "date": "2026-12-08", "total": 34, "opencode": 0, "direct": 0, "excluded": 34 },
+      { "date": "2026-12-09", "total": 36, "opencode": 0, "direct": 0, "excluded": 36 },
+      { "date": "2026-12-10", "total": 70, "opencode": 0, "direct": 0, "excluded": 70 },
+      { "date": "2026-12-11", "total": 185, "opencode": 0, "direct": 0, "excluded": 185 },
+      { "date": "2026-12-12", "total": 395, "opencode": 0, "direct": 0, "excluded": 395 },
+      { "date": "2026-12-13", "total": 113, "opencode": 0, "direct": 0, "excluded": 113 }
+    ],
+    "latest_rolling_share": null,
+    "alert_fire_dates": []
+  },
+  "read_only": true,
+  "identities_emitted": false,
+  "row_contents_emitted": false,
+  "interpretation": "The active broker is configured to the D1 gateway, the live health read resolves to that gateway, and the normal lane-share command succeeded with its aggregate output. All 1,038 rows in this snapshot were excluded from executed-share attribution, so the rolling share is null. This verifies the D1 lane-share path and output, not a usable share percentage, monitor-digest, the event-drain route, or full cutover completion."
+}

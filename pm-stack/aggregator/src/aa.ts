@@ -911,11 +911,10 @@ interface CatalogRate {
 }
 
 /**
- * Group current prices by model: bands sorted by context floor, and a
- * lookup by full id plus one by bare model part (models.dev provider
- * slugs differ from fleet provider ids — "opencode-go.drewrypope" vs
- * "opencode-go" — so the model part is the reliable join key; the
- * coverage normalizer arbitrates collisions by keeping the first).
+ * Group current prices by their complete provider/model id: bands are
+ * sorted by context floor, and no provider-independent model-part alias is
+ * created. A missing exact provider/model match stays unpriced rather than
+ * inheriting another provider's or checkpoint's rate.
  */
 function catalogRates(prices: AaPrice[]): Map<string, CatalogRate> {
   const byModel = new Map<string, AaPrice[]>();
@@ -942,9 +941,6 @@ function catalogRates(prices: AaPrice[]): Map<string, CatalogRate> {
       windowed: rows.some((p) => p.windowKind !== null && p.windowKind !== "flat"),
     };
     out.set(modelName, rate);
-    const part = modelPart(modelName);
-    const partKey = `part:${normalizeModelName(part)}`;
-    if (!out.has(partKey)) out.set(partKey, rate);
   }
   return out;
 }
@@ -1069,7 +1065,7 @@ export function aaCatalogFromConfig(
         aaScore: conf?.intelligence ?? rank?.adjustedScore ?? rank?.rawScore ?? null,
         aaCostPerTask: conf?.costPerTaskUsd ?? rank?.costTask ?? null,
         aaTimePerTask: fastestRanking.get(norm)?.timeTaskSec ?? null,
-        ...(rates ? { rate: rates.get(id) ?? rates.get(`part:${norm}`) ?? null } : {}),
+        ...(rates ? { rate: rates.get(id) ?? null } : {}),
       });
     }
   }

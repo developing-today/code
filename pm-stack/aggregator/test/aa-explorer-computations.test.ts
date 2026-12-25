@@ -9,6 +9,8 @@ import {
   effectiveChartView,
   gapMetrics,
   logEdges,
+  mergeScoreBands,
+  normalizeBandFractions,
   panChartView,
   paretoSet,
   parseChartViewBox,
@@ -16,6 +18,8 @@ import {
   projectTask,
   resetChartView,
   scoreEdges,
+  splitScoreBand,
+  uniformBandFractions,
   zoomChartView,
   applyDominanceFilters,
   baselineRatios,
@@ -34,7 +38,16 @@ import {
   unpricedScoredPoints,
   providerFacets,
   filterByProviders,
+  fastestPercentileThreshold,
 } from "../src/assets/aa-explorer-computations.js";
+
+function referenceBandIndex(value: number, edges: number[]): number {
+  for (let index = 0; index < edges.length - 1; index++) {
+    const inLastBand = index === edges.length - 2;
+    if (value >= edges[index] && (inLastBand ? value <= edges[index + 1] : value < edges[index + 1])) return index;
+  }
+  return -1;
+}
 
 describe("Cost Explorer browser computations", () => {
   test("percentile ranks split ties and respect the better direction", () => {
@@ -42,6 +55,18 @@ describe("Cost Explorer browser computations", () => {
     expect(pctRank([10, 20, 30], 30, true)).toBe(100);
     expect(pctRank([10, 20, 30], 30, false)).toBe(0);
     expect(pctRank([20], 20, true)).toBeNull();
+  });
+
+  test("fastest percentile thresholds use faster-is-better ordering", () => {
+    const times = [30, 10, 20, 40, null];
+    expect([50, 75, 90, 100].map((percentile) => fastestPercentileThreshold(times, percentile))).toEqual([
+      20, 10, 10, 10,
+    ]);
+    expect(fastestPercentileThreshold([], 100)).toBeNull();
+    // Oracle: at 100%, only rows tied for the minimum time meet the target.
+    const threshold = fastestPercentileThreshold(times, 100);
+    if (threshold === null) throw new Error("Expected a threshold for nonempty times");
+    expect(times.filter((time) => time != null && time <= threshold)).toEqual([10]);
   });
 
   test("Pareto membership handles high/low dimensions, ties and missing measures", () => {
@@ -97,6 +122,181 @@ describe("Cost Explorer browser computations", () => {
     expect(bandIndex(31, linear)).toBe(-1);
   });
 
+  test("normalized score boundaries match the reference partitioner", () => {
+    // Oracle: each visible score belongs to exactly one left-inclusive,
+    // right-exclusive interval; the final interval includes its upper edge.
+    const scores = [0, 10, 20, 40, 70, 100];
+    const rows = scores.map((score) => ({ score }));
+    const fractions = [0, 0.2, 0.65, 1];
+    const edges = scoreEdges(rows, 3, fractions);
+    const reference = edges
+      .slice(0, -1)
+      .map((_, index) => rows.filter((row) => referenceBandIndex(row.score, edges) === index).map((row) => row.score));
+
+    expect(edges).toEqual([0, 20, 65, 100]);
+    expect(reference).toEqual([
+      [0, 10],
+      [20, 40],
+      [70, 100],
+    ]);
+    expect(reference.flat().sort((a, b) => a - b)).toEqual(scores);
+  });
+
+  test("recommendations use custom normalized score boundaries", () => {
+    // Oracle: reference partition membership from the normalized intervals;
+    // recommendation tuning must consume the same bands.
+    const points = [0, 10, 20, 40, 70, 100].map((score) => ({
+      key: String(score),
+      score,
+      cost: score + 1,
+      time: score + 10,
+      creator: "Lab",
+    }));
+    const result = computeRecommendations(
+      points,
+      {
+        allow: 5,
+        speedPriority: 50,
+        priceAllow: 500,
+        slowAllow: 2,
+        altWindow: 2,
+        diversity: "none",
+        dominance: "none",
+        perBand: 5,
+        maxCost: "",
+        maxSec: "",
+      },
+      3,
+      "Score",
+      {},
+      [0, 0.2, 0.65, 1],
+    );
+
+    expect(result.bands.map((band) => band.members.map((point) => point.score))).toEqual([
+      [0, 10],
+      [20, 40],
+      [70, 100],
+    ]);
+  });
+
+  test("custom recommendation topology retains empty bands for merging", () => {
+    const points = [
+      { key: "low", score: 0, cost: 1, time: 10, creator: "Lab" },
+      { key: "high", score: 100, cost: 2, time: 20, creator: "Lab" },
+    ];
+    const result = computeRecommendations(
+      points,
+      {
+        allow: 5,
+        speedPriority: 50,
+        priceAllow: 500,
+        slowAllow: 2,
+        altWindow: 2,
+        diversity: "none",
+        dominance: "none",
+        perBand: 5,
+        maxCost: "",
+        maxSec: "",
+      },
+      3,
+      "Score",
+      {},
+      [0, 0.25, 0.75, 1],
+    );
+
+    expect(result.bands.map((band) => band.tier)).toEqual([0, 1, 2]);
+    expect(result.bands.map((band) => band.members.map((point) => point.key))).toEqual([["low"], [], ["high"]]);
+  });
+
+  test("score-band split and merge preserve the reference partition", () => {
+    const cases = [
+      { scores: [0, 10, 20, 40, 70, 100], fractions: [0, 0.5, 1], index: 0 },
+      { scores: [0, 20, 20, 50, 70, 90, 100], fractions: [0, 0.4, 1], index: 1 },
+    ];
+    const referencePartition = (rows: Array<{ key: string; score: number }>, edges: number[]) =>
+      edges
+        .slice(0, -1)
+        .map((_, index) => rows.filter((row) => referenceBandIndex(row.score, edges) === index).map((row) => row.key));
+
+    for (const example of cases) {
+      const rows = example.scores.map((score, index) => ({ key: `row-${index}`, score }));
+      const originalEdges = scoreEdges(rows, example.fractions.length - 1, example.fractions);
+      const original = referencePartition(rows, originalEdges);
+      const split = splitScoreBand(rows, example.fractions, example.index);
+      expect(split.ok).toBe(true);
+      if (!split.ok) continue;
+
+      const splitEdges = scoreEdges(rows, split.fractions.length - 1, split.fractions);
+      const partition = referencePartition(rows, splitEdges);
+      expect(partition.length).toBe(original.length + 1);
+      expect(partition.every((band) => band.length > 0)).toBe(true);
+      expect(partition.slice(0, example.index)).toEqual(original.slice(0, example.index));
+      expect(partition.slice(example.index + 2)).toEqual(original.slice(example.index + 1));
+      expect(partition.flat().sort()).toEqual(rows.map((row) => row.key).sort());
+      expect(mergeScoreBands(split.fractions, example.index + 1)).toEqual(example.fractions);
+      expect(
+        referencePartition(
+          rows,
+          scoreEdges(rows, example.fractions.length - 1, mergeScoreBands(split.fractions, example.index + 1)!),
+        ),
+      ).toEqual(original);
+    }
+  });
+
+  test("invalid split boundaries are refused and old setups keep uniform bands", () => {
+    const rows = [{ score: 10 }, { score: 10 }, { score: 90 }, { score: 100 }];
+    const fractions = uniformBandFractions(2);
+    expect(splitScoreBand(rows, fractions, 0)).toMatchObject({ ok: false });
+    expect(mergeScoreBands(fractions, 1)).toBeNull();
+    const saved = JSON.parse(JSON.stringify({ bandFractions: [0, 0.25, 0.65, 1] }));
+    expect(normalizeBandFractions(saved.bandFractions)).toEqual([0, 0.25, 0.65, 1]);
+    expect(normalizeBandFractions(undefined)).toBeNull();
+    expect(normalizeBandFractions([0, 0.6, 0.5, 1])).toBeNull();
+    expect(uniformBandFractions(3)).toEqual([0, 1 / 3, 2 / 3, 1]);
+  });
+
+  test("Plan recommendations ignore costs for eligibility, dominance, and ranking", () => {
+    const points = [
+      { key: "efficient-unpriced", score: 98, cost: null, time: 10, creator: "A" },
+      { key: "high-score-expensive", score: 100, cost: 100, time: 100, creator: "B" },
+      { key: "middle-priced", score: 99, cost: 2, time: 20, creator: "C" },
+    ];
+    const result = computeRecommendations(
+      points,
+      {
+        allow: 5,
+        speedPriority: 0,
+        priceAllow: 0,
+        slowAllow: 100,
+        altWindow: 100,
+        diversity: "none",
+        dominance: "all",
+        perBand: 3,
+        maxCost: "0",
+      },
+      2,
+      "Intelligence",
+      undefined,
+      [0, 1],
+      true,
+    );
+
+    // Oracle: with dollar measures ignored, every timed near-top model survives;
+    // ranking is score/second and a zero-dollar cap does not filter any row.
+    const band = result.bands[0];
+    expect(band.picks.map((pick) => pick.p.key)).toEqual([
+      "efficient-unpriced",
+      "middle-priced",
+      "high-score-expensive",
+    ]);
+    expect(band.decision).toEqual({
+      "efficient-unpriced": "Recommended",
+      "high-score-expensive": "Recommended",
+      "middle-priced": "Recommended",
+    });
+    expect(band.priceCeil).toBeNull();
+  });
+
   test("recommendation ranking keeps the hand-checked Luna task example", () => {
     const points = [
       { key: "low", score: 70, cost: 0.5, time: 500, creator: "Other lab" },
@@ -150,6 +350,43 @@ describe("Cost Explorer browser computations", () => {
 
     const missingCacheRate = { name: "GPT-6 Luna", rate: { bands: [{ window: "peak", input: 0.75, output: 4.5 }] } };
     expect(projectTask(missingCacheRate, settings, [point], []).cost).toBeNull();
+
+    const boundedRates = {
+      name: "GPT-6 Luna",
+      rate: { bands: [{ minTokens: 0, maxTokens: 10_000, window: "peak", input: 0.75, output: 4.5 }] },
+    };
+    // Oracle: input above every recorded context interval has no rate; the last band is not extrapolated.
+    expect(projectTask(boundedRates, settings, [point], [])).toMatchObject({ cost: null, band: null });
+  });
+
+  test("throughput and latency factors scale only their named measured-time terms", () => {
+    const settings = {
+      turns: 3,
+      inputTokens: 20_000,
+      answerTokens: 2_000,
+      thinkingTokens: 4_000,
+      cacheReadPct: 50,
+      writesPct: 0,
+      overheadSec: 10,
+      window: "peak",
+      throughputFactor: 1,
+      latencyFactor: 1,
+    };
+    const luna = {
+      name: "GPT-6 Luna",
+      rate: { bands: [{ window: "peak", input: 0.75, cacheRead: 0.075, output: 4.5 }] },
+    };
+    const point = { family: "GPT-6 Luna", tps: 145, ttft: 93.76 };
+    const baseline = projectTask(luna, settings, [point], []);
+    const fasterThroughput = projectTask(luna, { ...settings, throughputFactor: 2 }, [point], []);
+    const higherLatency = projectTask(luna, { ...settings, latencyFactor: 2 }, [point], []);
+
+    // Oracle: time = turns × (TTFT × latency factor + answer / (TPS × throughput factor) + overhead).
+    expect(baseline.time).toBeCloseTo(352.66, 1);
+    expect(fasterThroughput.time).toBeCloseTo(331.97, 1);
+    expect(higherLatency.time).toBeCloseTo(633.94, 1);
+    expect(fasterThroughput.cost).toBe(baseline.cost);
+    expect(higherLatency.cost).toBe(baseline.cost);
   });
 });
 

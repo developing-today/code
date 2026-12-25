@@ -14,6 +14,8 @@
 // The server persists nothing here: a turn is a pure function of the
 // registered readers' current reads.
 
+import { esc } from "./esc.ts";
+
 export interface AskCitation {
   ref: string;
   title: string;
@@ -136,6 +138,23 @@ export class AskService {
     return [...this.sources.keys()];
   }
 
+  /** #18559: the current row for one canonical ref in a registered
+   *  source, or null when the source is unregistered, unreadable, or
+   *  carries no such row. Proposal validation resolves its cited
+   *  target through this read — the same registered readers as
+   *  answer(), never a new fetch path. */
+  async findRow(sourceName: string, ref: string): Promise<AskSourceRow | null> {
+    const source = this.sources.get(sourceName);
+    if (!source) return null;
+    let read: AskSourceRead;
+    try {
+      read = await source.read();
+    } catch {
+      return null;
+    }
+    return read.rows.find((row) => row.ref === ref) ?? null;
+  }
+
   /** Answer one stateless turn. `sourceName` must name a registered
    *  source; anything else is refused — there is no fallback reader, no
    *  arbitrary URL, and no model memory behind this service. */
@@ -211,27 +230,27 @@ export class AskService {
       observedAt: read.observedAt,
       items: matched.map(({ row }) => ({
         text: row.text,
-        citations: [
-          { ref: row.ref, title: row.title, url: row.url, observedAt: read.observedAt, freshness },
-        ],
+        citations: [{ ref: row.ref, title: row.title, url: row.url, observedAt: read.observedAt, freshness }],
       })),
     };
   }
 }
 
-function esc(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
 /** The /ask page: a form plus, when a turn was run server-side, its
  *  answer items with citation links. The browser owns the visible
  *  transcript (session storage); the server stores no prompts or
- *  responses (#1255 design: no server-side transcript in v1). */
-export function renderAsk(response: AskResponse | null, sourceNames: string[], question = "", source = ""): string {
+ *  responses (#1255 design: no server-side transcript in v1).
+ *  #18559: `proposalHtml` is the pre-rendered confirmation section for
+ *  one typed action proposal (see ask-proposals.ts); the answer form
+ *  itself still submits nothing — only a proposal's explicit confirm
+ *  button can send an action. */
+export function renderAsk(
+  response: AskResponse | null,
+  sourceNames: string[],
+  question = "",
+  source = "",
+  proposalHtml = "",
+): string {
   const options = sourceNames
     .map((name) => `<option value="${esc(name)}"${name === source ? " selected" : ""}>${esc(name)}</option>`)
     .join("");
@@ -256,10 +275,11 @@ export function renderAsk(response: AskResponse | null, sourceNames: string[], q
   return (
     `<!doctype html><html><head><meta charset="utf-8"><title>Ask — PM aggregator</title></head><body>` +
     `<main><h1>Ask</h1>` +
-    `<p>Grounded, read-only answers from registered aggregator sources only. Every factual item cites its source and freshness; nothing here can submit an action.</p>` +
+    `<p>Grounded, read-only answers from registered aggregator sources only. Every factual item cites its source and freshness; asking never submits an action — a proposed action is sent only by its own explicit confirm button.</p>` +
     `<form method="get" action="/ask"><label>Question <input name="q" value="${esc(question)}" size="60"></label> ` +
     `<label>Source <select name="source">${options}</select></label> <button type="submit">Ask</button></form>` +
     result +
+    proposalHtml +
     `</main></body></html>`
   );
 }

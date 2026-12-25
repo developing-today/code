@@ -21,6 +21,18 @@ fn create_root_set_at(
     out_dir: &Path,
     predecessor: Option<String>,
 ) -> Result<BundleManifest> {
+    if req.not_after <= req.not_before {
+        return Err(CertError::usage("not-after must be later than not-before"));
+    }
+    if req.organization.trim().is_empty()
+        || req.organization.chars().any(char::is_control)
+        || req.country.trim().is_empty()
+        || req.country.chars().any(char::is_control)
+    {
+        return Err(CertError::usage(
+            "organization and country must be non-empty without control characters",
+        ));
+    }
     check_ca_policy(&req.algorithms, req.allow_legacy_root_strength)?;
     let mut seen = Vec::new();
     for algo in &req.algorithms {
@@ -142,7 +154,10 @@ fn create_root_set_at(
         roots.iter().map(|r| (r.algo, r.der.as_slice())).collect();
     push_trust_bundles(&mut artifacts, &root_ders, &records);
 
-    let name = format!("Root Set {}", gp.machine_id().to_ascii_uppercase());
+    let name = match &req.set_name {
+        Some(set_name) => set_name.clone(),
+        None => format!("Root Set {}", gp.machine_id().to_ascii_uppercase()),
+    };
     let mut manifest = base_manifest(
         BundleType::RootSet,
         &name,
@@ -155,10 +170,11 @@ fn create_root_set_at(
         Some(req.cross_signing.as_str().to_string()),
         warnings,
     )?;
+    manifest.base_domain = req.base_domain.clone();
     manifest.bundle_id = format!(
         "rootset-{}-{}",
         gp.machine_id(),
-        &records
+        records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()
@@ -229,6 +245,18 @@ pub fn renew_root_set(
     let mut artifacts: Vec<Artifact> = Vec::new();
     let mut records = Vec::new();
     for record in &root_records {
+        if !record.partition.eq_ignore_ascii_case(&partition) {
+            return Err(CertError::manifest(format!(
+                "root set mixes partitions '{}' and '{}'",
+                partition, record.partition
+            )));
+        }
+        if renewed.contains_key(&record.algorithm) {
+            return Err(CertError::manifest(format!(
+                "duplicate root algorithm {} in predecessor root set",
+                record.algorithm.name()
+            )));
+        }
         let what = format!("{} ({})", record.subject_dn, record.cert_path);
         let cn = extract_cn(&record.subject_dn)
             .ok_or_else(|| CertError::manifest(format!("{what} has no CN in its subject DN")))?;
@@ -381,12 +409,17 @@ pub fn renew_root_set(
         old.manifest.cross_signing.clone(),
         Vec::new(),
     )?;
-    manifest.revision = old.manifest.revision + 1;
+    manifest.revision = old
+        .manifest
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| CertError::manifest("root set revision overflow"))?;
     manifest.predecessor = Some(old.manifest.bundle_id.clone());
+    manifest.base_domain = old.manifest.base_domain.clone();
     manifest.bundle_id = format!(
         "rootset-{}-{}",
         gp.machine_id(),
-        &records
+        records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()
@@ -423,15 +456,29 @@ pub fn rotate_root_set(
     let first = roots
         .first()
         .ok_or_else(|| CertError::manifest("the root set holds no root certificates"))?;
+    for root in &roots {
+        if !root.partition.eq_ignore_ascii_case(&first.partition) {
+            return Err(CertError::manifest(format!(
+                "root set mixes partitions '{}' and '{}'",
+                first.partition, root.partition
+            )));
+        }
+    }
     let cross_signing = match &old.manifest.cross_signing {
         Some(mode) => CrossSigningMode::parse(mode)?,
         None => CrossSigningMode::None,
     };
     let create = RootCreateRequest {
+        set_name: None,
+        base_domain: old.manifest.base_domain.clone(),
         organization: old.manifest.organization.clone(),
         country: old.manifest.country.clone(),
         algorithms: roots.iter().map(|r| r.algorithm).collect(),
-        generation: old.manifest.generation + 1,
+        generation: old
+            .manifest
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| CertError::manifest("root set generation overflow"))?,
         partition: first.partition.to_ascii_uppercase(),
         cross_signing,
         not_before: req.not_before,
@@ -440,4 +487,44 @@ pub fn rotate_root_set(
         private_store: req.private_store.clone(),
     };
     create_root_set_at(&create, out_dir, Some(old.manifest.bundle_id.clone()))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::timeparse::Rfc3339;
+
+    #[test]
+    fn create_root_set_rejects_inverted_validity_window_and_blank_subject() {
+        let dir = std::env::temp_dir().join(format!("fleet-cert-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let t0 = Rfc3339::parse("2026-01-01T00:00:00Z").unwrap();
+        let t1 = Rfc3339::parse("2027-01-01T00:00:00Z").unwrap();
+
+        let bad_window = RootCreateRequest {
+            set_name: None,
+            base_domain: None,
+            organization: "Developing Today".into(),
+            country: "US".into(),
+            algorithms: vec![AlgorithmId::Ed25519],
+            generation: 1,
+            partition: "A".into(),
+            cross_signing: CrossSigningMode::None,
+            not_before: t1,
+            not_after: t0,
+            allow_legacy_root_strength: false,
+            private_store: None,
+        };
+        assert!(create_root_set(&bad_window, &dir).is_err());
+
+        let blank_org = RootCreateRequest {
+            organization: "   ".into(),
+            not_before: t0,
+            not_after: t1,
+            ..bad_window
+        };
+        assert!(create_root_set(&blank_org, &dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

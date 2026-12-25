@@ -1,0 +1,359 @@
+/* Bloom Commons shares Midway's palette, controls and focus cues. */
+main.bc {
+  margin: auto;
+  max-width: 1000px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 365px);
+  grid-template-areas: "header header" "field art" "field tools";
+  grid-template-rows: auto auto 1fr;
+  gap: 10px 22px;
+  font:
+    16px / 1.35 system-ui,
+    sans-serif;
+  color: #eef8ff;
+}
+.bc * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.bc header {
+  grid-area: header;
+  border-bottom: 1px solid #2e4351;
+  padding-bottom: 8px;
+}
+.bc h1 {
+  font:
+    bold clamp(1rem, 4.6vw, 1.6rem) ui-monospace,
+    monospace;
+  letter-spacing: -0.03em;
+  color: #ffebb3;
+}
+.bc-back {
+  padding: 10px 8px 10px 0;
+  font-size: 0.94rem;
+}
+.bc-account {
+  font-size: 0.8rem;
+  color: #a9bcd9;
+}
+.bc-work {
+  grid-area: field;
+}
+.bc-side {
+  grid-area: tools;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bc-banner {
+  grid-area: art;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  image-rendering: pixelated;
+}
+.bc-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font:
+    600 0.92rem ui-monospace,
+    monospace;
+}
+.bc-strip strong {
+  flex: 1;
+  color: #a1f7d8;
+  overflow-wrap: anywhere;
+}
+.bc-strip span {
+  width: 3ch;
+  text-align: center;
+}
+.bc button {
+  min-height: 44px;
+}
+.bc-strip button {
+  padding: 6px;
+  min-width: 44px;
+}
+.bc #garden-world {
+  padding-inline: 10px;
+  color: #fff5b7;
+  background: #3c302f;
+  border-color: #896847;
+}
+.bc-scene {
+  padding: 5px;
+  border-radius: 12px;
+  background: #194338;
+  border: 1px solid #468565;
+  box-shadow: 0 5px #041913;
+}
+#garden-board {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+  image-rendering: pixelated;
+}
+.bc .bc-cursor {
+  margin: 12px 0 0;
+  font:
+    600 0.84rem / 1.25 ui-monospace,
+    monospace;
+  color: #f8edc6;
+}
+.bc-tools {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.bc-tools button {
+  min-height: 62px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 5px 0;
+  border-radius: 10px;
+  border-bottom-width: 3px;
+  font: 600 clamp(0.69rem, 3.2vw, 0.8rem) system-ui;
+}
+.bc-tools canvas {
+  width: 32px;
+  height: 32px;
+  image-rendering: pixelated;
+}
+.bc-tools button[aria-pressed="true"] {
+  color: #a8ffde;
+  background: #174f47;
+  border-color: #7ef5c3;
+}
+.bc-tools button:active {
+  transform: translateY(2px);
+}
+.bc-hint {
+  margin: 0;
+  min-height: 2.8em;
+  font-size: 0.94rem;
+}
+.bc-sync {
+  font-size: 0.86rem;
+  color: #7ff5c8;
+  min-height: 1.5em;
+}
+.bc-sync.bc-warning {
+  color: #ffd788;
+}
+.bc-errors {
+  display: flex;
+  gap: 5px;
+}
+.bc-trail {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px 12px;
+  padding: 11px;
+  background: linear-gradient(135deg, #283441, #1b2a38);
+  border: 1px solid #71624a;
+  border-radius: 12px;
+}
+.bc-trail[data-state="complete"] {
+  background: #153e39;
+  border-color: #60c79d;
+}
+.bc-trail canvas {
+  width: 44px;
+  height: 44px;
+  image-rendering: pixelated;
+}
+.bc-caption {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 7px;
+}
+.bc-caption strong {
+  color: #ffe09d;
+  margin-right: auto;
+  font-size: 0.94rem;
+}
+.bc-caption span {
+  color: #a6ffdc;
+  font:
+    bold 0.84rem ui-monospace,
+    monospace;
+}
+.bc-caption p {
+  flex-basis: 100%;
+  font-size: 0.83rem;
+  margin: 0;
+  color: #d5e5ef;
+}
+.bc-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 5px;
+}
+.bc-actions button {
+  flex: 1;
+  padding: 6px 3px;
+  font-size: 0.83rem;
+}
+.bc-actions.bc-crossing {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.bc-actions #garden-run:enabled {
+  background: #4a2c45;
+  color: #ffcee2;
+  border-color: #cb759d;
+}
+.bc-actions :is(#garden-guide, #garden-meet):enabled,
+.bc-trail[data-state="complete"] :is(#garden-next, #garden-swap) {
+  color: #122a2b;
+  background: #ffdd8a;
+  border-color: #ffedbf;
+}
+.bc-trail[data-state="complete"] :is(#garden-next, #garden-swap) {
+  background: #a6ffdc;
+}
+.bc-locator {
+  display: grid;
+  grid-template-columns: 5.6rem minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+#garden-overview {
+  display: block;
+  width: 100%;
+  image-rendering: pixelated;
+  cursor: pointer;
+  outline: 1px solid #406a63;
+  border-radius: 3px;
+}
+.bc-stats {
+  font-size: 0.83rem;
+  color: #c3d9e7;
+  margin: 0 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.bc-jump {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 5px;
+}
+.bc-jump button {
+  padding: 6px 9px;
+  font-size: 0.84rem;
+}
+.bc-jump input {
+  font-size: 16px;
+  padding: 5px;
+}
+.bc-travel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+}
+.bc-travel strong {
+  color: #ffdf98;
+  font-size: 0.94rem;
+}
+.bc-travel span {
+  text-align: right;
+  font-size: 0.8rem;
+  color: #a5e9d1;
+}
+.bc-travel select {
+  width: 100%;
+  min-height: 44px;
+  font: 1rem system-ui;
+  color: #effaff;
+  background: #18314a;
+  border: 1px solid #648094;
+  border-radius: 9px;
+  padding: 7px;
+}
+.bc-travel button {
+  padding: 7px 12px;
+}
+.bc-travel button:enabled {
+  color: #163329;
+  background: #a0f2c8;
+  border-color: #c0ffdf;
+}
+.bc-goal {
+  margin-block: 4px;
+  padding: 10px 14px;
+  background: #192b3a;
+  border: 1px solid #344d60;
+  border-radius: 12px;
+}
+.bc-summary {
+  font-size: 0.88rem;
+  margin: 0;
+}
+.bc progress {
+  display: block;
+  margin-top: 7px;
+  width: 100%;
+  height: 9px;
+  accent-color: #8afab1;
+}
+.bc details {
+  margin-top: 0;
+  line-height: 1.55;
+}
+.bc summary {
+  min-height: 44px;
+  font-weight: 600;
+  font-size: 0.96rem;
+  padding: 6px 0;
+}
+@media (max-width: 810px) {
+  main.bc {
+    max-width: 560px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "header" "art" "field" "tools";
+    gap: 10px;
+  }
+  .bc header {
+    padding-bottom: 1px;
+  }
+  .bc-side {
+    gap: 8px;
+  }
+  .bc-hint {
+    min-height: 0;
+    font-size: 0.86rem;
+  }
+  .bc-account {
+    font-size: 0.72rem;
+  }
+}
+@media (max-width: 370px) {
+  .bc-tools {
+    gap: 3px;
+  }
+  .bc-locator {
+    grid-template-columns: 4.3rem minmax(0, 1fr);
+    gap: 8px;
+  }
+  .bc-jump button {
+    padding: 6px;
+  }
+  .bc-strip {
+    font-size: 0.84rem;
+    gap: 4px;
+  }
+}
+main.bc :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

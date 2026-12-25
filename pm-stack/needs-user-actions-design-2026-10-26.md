@@ -284,7 +284,7 @@ Each references #1152 and #1184 and this doc.
 ## 8. Decisions index
 
 1. **One item, one identity** — proposal and inability are fields on the tier item, never new items (§2.1).
-2. **Auto opt-in (PROPOSED, wants Drew's confirmation)** — per-item explicit opt-in; pass may suggest, never set; a standing default toggle is designed but off until Drew turns it on; `access`/`policy` classes are hard-excluded under any setting (§2.3).
+2. **Standing auto default (DECIDED ON, 2026-10-27)** — `decision`, `missing-info`, and `approval` items default to `mode: "auto"`; `access` and `policy` remain excluded under every setting. Per-item first-pass or manual overrides remain available (§2.3).
 3. **Chosen options ride the `answer` verb** (`payload.optionId`) — one content verb for text, choices, and survey answers keeps consumer dispatch simple (§4.3).
 4. **Dismiss requires a reason and carries a resurface rule** — new material fact or it stays out (§1.5).
 5. **Delegation stall = `unable` within 2 runs, enforced by the publisher's own self-check** — no separate watchdog item for delegations (§2.4).

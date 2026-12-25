@@ -7,11 +7,18 @@
 # the oneshot start unit cannot tell systemd when it dies. This
 # check probes the CLI's own liveness surface
 # (`codex app-server daemon version`): exit 0 means the daemon
-# answered. Anything else means it is down, and the check runs
-# `remote-control start` to bring it back. Every verdict is echoed
-# to stdout, which lands in the journal under the check's unit, so
-# a dead daemon is visible after the fact.
+# answered. Anything else means it is down, and the check restarts
+# `codex-remote-control.service`. The persistent unit owns the daemon's
+# cgroup; the watchdog oneshot must not start the detached daemon in its
+# own short-lived control group. Every verdict is echoed to stdout/stderr,
+# which lands in the journal under the check's unit.
+# Usage: codex-remote-control-watchdog <codex-path> (exactly one path).
 set -u
+
+if [[ $# -ne 1 || -z $1 ]]; then
+  echo "usage: codex-remote-control-watchdog <codex-path>" >&2
+  exit 2
+fi
 
 codex="$1"
 
@@ -20,9 +27,9 @@ if "$codex" app-server daemon version >/dev/null 2>&1; then
   exit 0
 fi
 
-echo "codex-remote-control-watchdog: daemon down, running remote-control start"
-if "$codex" remote-control start; then
-  echo "codex-remote-control-watchdog: daemon restarted"
+echo "codex-remote-control-watchdog: daemon down, restarting codex-remote-control.service"
+if systemctl --user restart codex-remote-control.service; then
+  echo "codex-remote-control-watchdog: owning service restarted"
 else
   echo "codex-remote-control-watchdog: restart FAILED" >&2
   exit 1

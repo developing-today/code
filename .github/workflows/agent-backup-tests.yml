@@ -16,10 +16,10 @@ name: agent-backup tests
 # flake check, or justfile recipe, so either behaviour could regress
 # silently and be discovered only at restore time.
 #
-# This workflow runs the suite on pushes to main that touch the
-# agent-backup package or the service unit, and on dispatch,
-# following the house pattern for test workflows
-# (openai-cred-watchdog-tests.yml). Main tier only: not a merge gate.
+# This workflow runs on a nightly schedule (17 7 * * *, 07:17 UTC) and
+# on workflow_dispatch (switched off push triggers on 2026-11-16 per
+# .github/ci-policy.md "Nightly main CI"). Main tier only: not a merge
+# gate.
 #
 # The suite is fully offline and isolated (it stubs `date` and points
 # HOME/AGENT_BACKUP_DIR at a mktemp tree). The run step checks the
@@ -37,7 +37,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-backup-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: agent-backup-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run the agent-backup regression suite
         run: |
           if [ ! -f pkgs/agent-backup/test-backup.sh ]; then
@@ -54,7 +54,7 @@ jobs:
             exit 1
           fi
           bash pkgs/agent-backup/test-backup.sh
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
       # Python suite for #17802: pkgs/agent-backup/test_turso_client.py

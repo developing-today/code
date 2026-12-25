@@ -1,0 +1,141 @@
+{
+  "task": {
+    "id": 27720,
+    "queue": "repo-health-code-pilot",
+    "title": "AUDIT-7 OpenCode batch3: recover next 20 missing evidence-backed receipts (PR1835-1863)",
+    "priority": 70,
+    "status": "claimed",
+    "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-306",
+    "created_at": "2026-12-06T03:12:19Z",
+    "not_before": null,
+    "worker_id": "agent-next-19-local",
+    "claimed_at": "2026-12-06T03:12:38Z",
+    "lease_until": "2026-12-06T07:12:38Z",
+    "lane_id": "agent-next-19-local",
+    "platform": null,
+    "attempts": 1,
+    "max_attempts": 1000,
+    "claim_provider": null,
+    "claim_model": null,
+    "claim_variant": null,
+    "claim_session_id": null,
+    "resume_session_id": null,
+    "progress": {
+      "session_id": "asg_47bda2c3fb560a974a6f977ee8a14d19",
+      "session_id_source": "assigned",
+      "launched_by": "agent-next-19-local",
+      "note": "All 20 source audits complete; 20/20 file counts and issue comment counts confirmed. Corrected stale labels for #1835 and #1861; filed live interop issue #3048 and queued task 27722. Preparing ledger and supplements.",
+      "pr_numbers": [
+        1835, 1836, 1837, 1838, 1839, 1840, 1842, 1843, 1844, 1846, 1847, 1850, 1851, 1853, 1854, 1856, 1859, 1860,
+        1861, 1863
+      ],
+      "last_checkpoint": {
+        "stage": "tracker_claim_check",
+        "at": "2026-12-06T03:14:09Z"
+      },
+      "stage": "audit_verdicts"
+    },
+    "payload": {
+      "schema": "repo-task/v1",
+      "kind": "feature_slice",
+      "repo": "developing-today/code",
+      "implementation_repo": "developing-today-forks/opencode",
+      "issue": {
+        "number": 13879,
+        "url": "https://github.com/developing-today/code/issues/13879",
+        "title": "AUDIT-7 Lane 4 — MERGED-PR-AUDIT tracking",
+        "state_checked_at": "2026-12-06T03:10:00Z"
+      },
+      "problem": "The original OpenCode batch-3 snapshot continues after slice 305. Recover exactly the next 20 evidence-backed ledger rows, avoiding duplicate audit work.",
+      "priority_reason": "Low-priority finite AUDIT-7 receipt recovery after completing slice 305.",
+      "acceptance": [
+        "Ledger contains exactly the 20 slice PRs once each, with spawning issue or no-issue, verdict, and source evidence; any real gap has a deduplicated owning-repo issue and live queue coverage.",
+        "Record the next missing receipt range from task21608's original snapshot, or prove the snapshot is fully reconciled; retain completed batch receipts."
+      ],
+      "tests": [
+        "Read back the posted ledger and assert its PR-number set equals payload.slice.pr_numbers with no duplicates and one verdict/source per row.",
+        "Read back every affected audit outcome label."
+      ],
+      "scope": {
+        "include": [
+          "Read code#13879 and code#13871 live; respect holds and current claims.",
+          "Recover task21608, PR, tracker, or public Atlas evidence first; for uncovered PRs, read the full PR body and diff, spawning issue and comments, and later merged PRs before filing a gap.",
+          "Post and read back exactly 20 evidence-backed rows and outcome labels on code#13879.",
+          "Identify and route the next missing receipt range if one remains; do not repeat the census."
+        ],
+        "exclude": [
+          "No PRs outside this exact 20-item set.",
+          "Do not close #13879 or #13871.",
+          "No production deploys or broad code changes."
+        ]
+      },
+      "slice": {
+        "number": 306,
+        "parent_issue": 13879,
+        "repo": "developing-today-forks/opencode",
+        "pr_numbers": [
+          1835, 1836, 1837, 1838, 1839, 1840, 1842, 1843, 1844, 1846, 1847, 1850, 1851, 1853, 1854, 1856, 1859, 1860,
+          1861, 1863
+        ],
+        "parent_task": 27719,
+        "criterion": "20 exact PRs each have a source-backed PR-versus-spawning-issue verdict on code#13879, with later-completion and filed-gap links where applicable.",
+        "done_check": "Read back the ledger and confirm its PR-number set equals slice.pr_numbers with no duplicates; every row has a verdict and evidence source.",
+        "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-1835-1863"]
+      },
+      "risk": {
+        "level": "low",
+        "flags": []
+      },
+      "timebox_minutes": 45,
+      "dedupe": {
+        "checked_at": "2026-12-06T03:10:00Z",
+        "basis": "Exact next 20 entries after slice 305 in task21608's authoritative snapshot. Tracker pages were checked for receipts; no matching rows or live task with this dedupe key were found."
+      },
+      "context_refs": [
+        "https://github.com/developing-today/code/issues/13879",
+        "https://github.com/developing-today/code/issues/13871",
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7450274463"
+      ],
+      "evidence": [
+        "Task 21608 original payload lists these exact 20 PRs immediately after slice 305.",
+        "The slice 305 ledger on code#13879 records the preceding exact 20 IDs and names this set as the next snapshot range.",
+        "Checked code#13879 tracker pages and queue dedupe state; no receipt rows or live slice 306 task were found."
+      ],
+      "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
+      "max_attempts": 1000
+    },
+    "park_kind": null,
+    "wait_kind": null,
+    "ready_condition": null,
+    "last_error": null,
+    "blocked_deps": null,
+    "dep_next_recheck_at": null,
+    "dep_blocked_until": null,
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
+    "labels_synced_at": "2026-12-06T03:12:40Z"
+  },
+  "notes": [],
+  "note_count": 0,
+  "history": [
+    {
+      "id": 567696,
+      "kind": "session_bound",
+      "created_at": "2026-12-06T03:12:40Z",
+      "session_id": "asg_47bda2c3fb560a974a6f977ee8a14d19",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim"
+    },
+    {
+      "id": 567697,
+      "kind": "claimed",
+      "created_at": "2026-12-06T03:12:40Z",
+      "session_id": "asg_47bda2c3fb560a974a6f977ee8a14d19",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    }
+  ]
+}

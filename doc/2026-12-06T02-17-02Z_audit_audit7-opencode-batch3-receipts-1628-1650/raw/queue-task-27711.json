@@ -1,0 +1,150 @@
+{
+  "task": {
+    "id": 27711,
+    "queue": "repo-health-code-pilot",
+    "title": "AUDIT-7 OpenCode batch3: recover 20 missing evidence-backed receipts (PR1628–1650)",
+    "priority": 70,
+    "status": "claimed",
+    "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-301",
+    "created_at": "2026-12-06T01:59:35Z",
+    "not_before": null,
+    "worker_id": "agent-next-20-local",
+    "claimed_at": "2026-12-06T01:59:36Z",
+    "lease_until": "2026-12-06T05:59:36Z",
+    "lane_id": "agent-next-20-local",
+    "platform": null,
+    "attempts": 1,
+    "max_attempts": 1000,
+    "claim_provider": null,
+    "claim_model": null,
+    "claim_variant": null,
+    "claim_session_id": null,
+    "resume_session_id": null,
+    "progress": {
+      "session_id": "asg_0eb5190a06554bffdb1d21dc56cb6de5",
+      "session_id_source": "assigned",
+      "launched_by": "agent-next-20-local",
+      "stage": "ledger_posted",
+      "note": "fetched PR bodies and file patches for the exact 20-item slice",
+      "pr_count": 20,
+      "source_issue_comments_count_confirmed": 18,
+      "next": "review full diffs, acceptance, and later completions; build exact ledger",
+      "last_checkpoint": {
+        "stage": "source-recovery",
+        "at": "2026-12-06T02:07:42Z"
+      },
+      "comment": "https://github.com/developing-today/code/issues/13879#issuecomment-7449947464",
+      "labels": {
+        "complete": 17,
+        "no_issue": 2,
+        "partial": 1
+      },
+      "follow_up_issue": 3045,
+      "follow_up_task": 27714,
+      "next_receipt_task": 27716
+    },
+    "payload": {
+      "schema": "repo-task/v1",
+      "kind": "feature_slice",
+      "repo": "developing-today/code",
+      "implementation_repo": "developing-today-forks/opencode",
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-301",
+      "issue": {
+        "number": 13879,
+        "title": "AUDIT-7 Lane 4 — MERGED-PR-AUDIT tracking",
+        "url": "https://github.com/developing-today/code/issues/13879"
+      },
+      "problem": "Recover missing evidence-backed per-PR ledger for the 20 named OpenCode batch-3 entries, without restarting already completed audits. Original task 21608 is failed; its 250-PR snapshot and progress remain readable. All 250 outcome labels exist, but the reconciliation receipt expressly says labels do not fill missing per-chunk ledgers. Start with evidence recovery, not an assumption that no audit occurred.",
+      "slice": {
+        "number": 301,
+        "parent_issue": 13879,
+        "repo": "developing-today-forks/opencode",
+        "pr_numbers": [
+          1628, 1629, 1630, 1631, 1632, 1635, 1636, 1637, 1638, 1639, 1640, 1641, 1642, 1643, 1644, 1645, 1647, 1648,
+          1649, 1650
+        ],
+        "parent_task": 21608,
+        "criterion": "20 exact PRs each have a source-backed PR-versus-spawning-issue ledger row on code#13879, with later-completion and filed-gap links where applicable.",
+        "done_check": "Read back the posted ledger and assert the set of PR numbers equals slice.pr_numbers with no duplicates; every row has a verdict and evidence source, not just a label.",
+        "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-1628-1650"]
+      },
+      "scope": {
+        "include": [
+          "Read code#13879 and umbrella code#13871 live; respect holds and live moving claims. Recover existing full-audit evidence from task21608 progress, report PRs, tracker receipts and public Atlas results. Reuse valid evidence and name its source. For a listed PR with no recoverable adequate evidence, read full PR body and count-confirmed complete diff and spawning issue; check later PR completions before filing any gap. Use merged-pr-audit skill for actual audit work. Post exactly 20 evidence-backed ledger rows on code#13879; leave trackers open. Check the remaining original snapshot and route the next nonduplicative receipt slice if still needed; do not recreate a whole-repository census."
+        ],
+        "exclude": [
+          "Do not infer a full audit solely from outcome labels",
+          "Do not re-audit rows with adequate recovered full-audit evidence",
+          "No PRs outside the named 20 in this slice",
+          "Do not close #13879 or umbrella #13871",
+          "No production deploys or broad implementation changes"
+        ]
+      },
+      "acceptance": [
+        "Ledger contains exactly the 20 slice PRs once each, spawning issue or no-issue, verdict, and source evidence; any real gap has a deduplicated owning-repo issue and live queue coverage.",
+        "Record next missing receipt range, or prove the original 250-entry snapshot is fully reconciled; retain existing completed batch receipts."
+      ],
+      "tests": [
+        "Read ledger back through fleet gh and compare exact PR-number set against slice.pr_numbers",
+        "Existing labels alone do not satisfy acceptance"
+      ],
+      "evidence": [
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7200966277 explicitly acknowledges missing per-chunk ledgers beyond PR1598",
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7257261160 consolidates fork batches as 5/5 complete; do not restart them generically",
+        "fleet queue list --queue repo-health-code-pilot --task 21608 --json shows failed status, no active lease, and original immutable 250-number payload snapshot",
+        "oc-code-04 live scan 2026-12-06: all four pilot streams across queued/claimed/parked/blocked/dep_blocked at limit500; no matching live sibling audit batch; no scan cap reached"
+      ],
+      "context_refs": [
+        "https://github.com/developing-today/code/issues/13879",
+        "https://github.com/developing-today/code/issues/13871",
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7195411255",
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7200966277"
+      ],
+      "dedupe": {
+        "checked_at": "2026-12-06T01:56:00Z",
+        "basis": "Original21608 terminal failed; four pilot streams scanned live and no sibling batch continuation matched. Task27201 is triage/routing only, not this receipt work."
+      },
+      "priority_reason": "Low-priority AUDIT-7 tracker closeout: replace repeated generic parked-frontier rechecks with a finite evidence-recovery slice; no promotion over active implementation tracks.",
+      "risk": {
+        "flags": [],
+        "level": "low"
+      },
+      "timebox_minutes": 45,
+      "max_attempts": 1000,
+      "labels": ["effort/l", "kind/tracker", "priority/low", "queue/parked", "status/in-review"]
+    },
+    "park_kind": null,
+    "wait_kind": null,
+    "ready_condition": null,
+    "last_error": null,
+    "blocked_deps": null,
+    "dep_next_recheck_at": null,
+    "dep_blocked_until": null,
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/parked", "status/in-review"],
+    "labels_synced_at": "2026-12-06T01:59:38Z"
+  },
+  "notes": [],
+  "note_count": 0,
+  "history": [
+    {
+      "id": 566747,
+      "kind": "session_bound",
+      "created_at": "2026-12-06T01:59:38Z",
+      "session_id": "asg_0eb5190a06554bffdb1d21dc56cb6de5",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim"
+    },
+    {
+      "id": 566748,
+      "kind": "claimed",
+      "created_at": "2026-12-06T01:59:38Z",
+      "session_id": "asg_0eb5190a06554bffdb1d21dc56cb6de5",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    }
+  ]
+}

@@ -2,6 +2,8 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import layout.Layout
+import lib.RocText
+import kit.Commands
 
 ## Notion Workspace & Structured Database Pages.
 ##
@@ -87,22 +89,7 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -112,6 +99,8 @@ apply_json_cmd = |model, doc| {
         ext_id = str_field(doc, "external_id")
         pol = str_field(doc, "policy")
         add_page_idempotent(model, ext_id, if title == "" { "Untitled" } else { title }, if pol == "private" { "private" } else { "public" }, [])
+    } else if kind == "OpenPage" or kind == "open" {
+        open_page(model, str_field(doc, "page_id"))
     } else if kind == "AddBlock" or kind == "block" {
         pid_str = str_field(doc, "page_id")
         target_id = if pid_str == "" { model.active_page } else { pid_str }
@@ -121,7 +110,7 @@ apply_json_cmd = |model, doc| {
     } else if kind == "AddRow" or kind == "row" {
         title = str_field(doc, "title")
         status = str_field(doc, "status")
-        pts = u64_field(doc, "points")
+        pts = RocJson.get_number_u64_or(doc, "points", 0)
         add_row(model, title, if status == "" { "open" } else { status }, pts)
     } else if kind == "Filter" or kind == "filter" {
         { ..model, filter_status: str_field(doc, "status"), outcome: "filtered" }
@@ -156,7 +145,7 @@ apply_line_cmd = |model, raw_line| {
         "" => model
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "page" => {
-            title = tail_after_first_space(cmd.raw)
+            title = RocText.split_first_word(cmd.raw).rest
             if title == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: missing_title" }
             } else {
@@ -171,21 +160,38 @@ apply_line_cmd = |model, raw_line| {
                 }
             }
         }
+        "open" => {
+            id = first_word_of(RocText.split_first_word(cmd.raw).rest)
+            if id == "" {
+                { ..model, outcome: "bad_args", stdio_reply: "ERR: usage open <page_id>" }
+            } else {
+                opened = open_page(model, id)
+                if opened.outcome == "page-opened" {
+                    { ..opened, stdio_reply: "PAGE_OPENED id=${id}" }
+                } else {
+                    { ..opened, stdio_reply: "ERR: page_not_found" }
+                }
+            }
+        }
         "block" => {
-            rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            rest = RocText.split_first_word(cmd.raw).rest
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             if sp1.first == "" or sp2.first == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage block <page_id> <kind> <text>" }
             } else {
                 m1 = add_block(model, sp1.first, { kind: normalize_block_kind(sp2.first), text: sp2.rest })
-                { ..m1, stdio_reply: "BLOCK_ADDED page=${sp1.first}" }
+                if m1.outcome == "block-added" {
+                    { ..m1, stdio_reply: "BLOCK_ADDED page=${sp1.first}" }
+                } else {
+                    { ..m1, stdio_reply: "ERR: page_not_found" }
+                }
             }
         }
         "row" => {
-            rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            rest = RocText.split_first_word(cmd.raw).rest
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             pts = match U64.from_str(first_word_of(sp2.rest)) {
                 Ok(n) => n
                 Err(_) => 0
@@ -199,15 +205,15 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "filter" => {
-            st = first_word_of(tail_after_first_space(cmd.raw))
+            st = first_word_of(RocText.split_first_word(cmd.raw).rest)
             m1 = { ..model, filter_status: st, outcome: "filtered" }
             matched = filtered_rows(m1.rows, st)
             total = rollup_points(matched)
             { ..m1, stdio_reply: "FILTER status=${st} matched=${U64.to_str(List.len(matched))} rollup=${U64.to_str(total)}" }
         }
         "import" => {
-            rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            rest = RocText.split_first_word(cmd.raw).rest
+            sp = RocText.split_first_word(rest)
             if sp.first == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage import <external_id> <markdown>" }
             } else {
@@ -222,7 +228,7 @@ apply_line_cmd = |model, raw_line| {
         "help" => {
             ..model,
             outcome: "help",
-            stdio_reply: "COMMANDS: page <title> | block <id> <kind> <text> | row <title> <status> <pts> | filter <status> | import <ext_id> <md> | list | quit",
+            stdio_reply: "COMMANDS: page <title> | open <page_id> | block <id> <kind> <text> | row <title> <status> <pts> | filter <status> | import <ext_id> <md> | list | quit",
         }
         _ => { ..model, outcome: "unknown", stdio_reply: "ERR: unknown_command" }
     }
@@ -241,16 +247,28 @@ add_page_idempotent = |model, ext_id, title, policy, blocks| {
     }
 }
 
+open_page : Model, Str -> Model
+open_page = |model, id|
+    if id != "" and List.any(model.pages, |p| p.id == id) {
+        { ..model, active_page: id, outcome: "page-opened" }
+    } else {
+        { ..model, outcome: "page-not-found" }
+    }
+
 add_block : Model, Str, Block -> Model
 add_block = |model, page_id, blk| {
-    pages = List.map(model.pages, |p| {
-        if p.id == page_id {
-            { ..p, blocks: List.append(p.blocks, blk) }
-        } else {
-            p
-        }
-    })
-    { ..model, pages: pages, outcome: "block-added" }
+    if List.any(model.pages, |p| p.id == page_id) {
+        pages = List.map(model.pages, |p| {
+            if p.id == page_id {
+                { ..p, blocks: List.append(p.blocks, blk) }
+            } else {
+                p
+            }
+        })
+        { ..model, pages: pages, outcome: "block-added" }
+    } else {
+        { ..model, outcome: "page-not-found" }
+    }
 }
 
 add_row : Model, Str, Str, U64 -> Model
@@ -283,15 +301,15 @@ parse_md_blocks : Str -> List(Block)
 parse_md_blocks = |md| {
     lines = Line.split_newlines_bytes(Str.to_utf8(md))
     List.fold(lines, [], |acc, lbytes| {
-        s = bytes_to_str(lbytes)
+        s = RocText.text_of(lbytes)
         if s == "" {
             acc
         } else if Str.starts_with(s, "# ") {
-            List.append(acc, { kind: "heading", text: tail_after_first_space(s) })
+            List.append(acc, { kind: "heading", text: RocText.split_first_word(s).rest })
         } else if Str.starts_with(s, "- [ ] ") or Str.starts_with(s, "[ ] ") {
             List.append(acc, { kind: "todo", text: s })
         } else if Str.starts_with(s, "- ") {
-            List.append(acc, { kind: "bullet", text: tail_after_first_space(s) })
+            List.append(acc, { kind: "bullet", text: RocText.split_first_word(s).rest })
         } else {
             List.append(acc, { kind: "text", text: s })
         }
@@ -406,29 +424,29 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "NOT1" {
             init(0)
         } else {
-            pages = List.map(arr_field(doc, "pages"), |item| {
+            pages = List.map(RocJson.get_array_or(doc, "pages", []), |item| {
                 id: str_field(item, "id"),
                 external_id: str_field(item, "external_id"),
                 title: str_field(item, "title"),
                 policy: str_field(item, "policy"),
-                blocks: List.map(arr_field(item, "blocks"), |b| {
+                blocks: List.map(RocJson.get_array_or(item, "blocks", []), |b| {
                     kind: str_field(b, "kind"),
                     text: str_field(b, "text"),
                 }),
             })
-            rows = List.map(arr_field(doc, "rows"), |item| {
+            rows = List.map(RocJson.get_array_or(doc, "rows", []), |item| {
                 id: str_field(item, "id"),
                 title: str_field(item, "title"),
                 status: str_field(item, "status"),
-                points: u64_field(item, "points"),
+                points: RocJson.get_number_u64_or(item, "points", 0),
             })
             {
                 pages: pages,
                 active_page: str_field(doc, "active"),
                 rows: rows,
                 filter_status: str_field(doc, "filter"),
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY notion",
@@ -438,69 +456,11 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
-}
-
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 first_word_of : Str -> Str
-first_word_of = |s| split_first_word(s).first
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
-}
-
-skip_spaces : List(U8), U64, U64 -> U64
-skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
+first_word_of = |s| RocText.split_first_word(s).first
 
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|
@@ -508,12 +468,6 @@ clamp_u32 = |n, fallback|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -543,4 +497,42 @@ expect {
     m1 = update(init(0), 1, "page Spec")
     restored = restore(snapshot(m1))
     List.len(restored.pages) == 1 and restore("broken").events == 0
+}
+
+expect {
+    empty = init(0)
+    no_active = update(empty, 1, "{\"kind\":\"AddBlock\",\"text\":\"no page yet\"}")
+    page = stdio_update(empty, "page Inbox")
+    bad_line = stdio_update(page, "block nowhere todo missing from line")
+    bad_json = update(page, 1, "{\"kind\":\"AddBlock\",\"page_id\":\"nowhere\",\"text\":\"missing from JSON\"}")
+    active = update(page, 1, "{\"kind\":\"AddBlock\",\"text\":\"saved in Inbox\"}")
+    valid_line = stdio_update(active, "block p1 todo saved in Inbox too")
+    no_active.outcome == "page-not-found" and no_active.pages == empty.pages
+    and bad_line.outcome == "page-not-found" and bad_line.pages == page.pages
+    and bad_line.stdio_reply == "ERR: page_not_found"
+    and bad_json.outcome == "page-not-found" and bad_json.pages == page.pages
+    and active.outcome == "block-added" and List.len(active.pages) == 1
+    and valid_line.stdio_reply == "BLOCK_ADDED page=p1"
+    and List.map(valid_line.pages, |p| List.map(p.blocks, |b| b.text)) == [["saved in Inbox", "saved in Inbox too"]]
+}
+
+expect {
+    first = stdio_update(init(0), "page Inbox")
+    filled_first = stdio_update(first, "block p1 text first-page-content")
+    second = stdio_update(filled_first, "page Archive")
+    filled_second = stdio_update(second, "block p2 text second-page-content")
+    invalid = stdio_update(filled_second, "open p99")
+    reopened = stdio_update(invalid, "open p1")
+    appended = update(reopened, 1, "{\"kind\":\"AddBlock\",\"text\":\"after-reopen-content\"}")
+    back = update(appended, 1, "{\"kind\":\"OpenPage\",\"page_id\":\"p2\"}")
+    invalid.active_page == "p2" and invalid.stdio_reply == "ERR: page_not_found"
+    and reopened.active_page == "p1" and reopened.pages == filled_second.pages
+    and reopened.stdio_reply == "PAGE_OPENED id=p1"
+    and Str.contains(view(appended), "first-page-content")
+    and Str.contains(view(appended), "after-reopen-content")
+    and !Str.contains(view(appended), "second-page-content")
+    and back.active_page == "p2" and back.pages == appended.pages
+    and Str.contains(view(back), "second-page-content")
+    and !Str.contains(view(back), "after-reopen-content")
+    and restore(snapshot(appended)).active_page == "p1"
 }

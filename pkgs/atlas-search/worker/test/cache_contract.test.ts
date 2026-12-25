@@ -187,7 +187,13 @@ interface ModelState {
 }
 
 /** Expected serve decision, from the design text alone. */
-function modelServes(m: ModelState, flags: { realtime: boolean; cacheDisabled: boolean }, entry: CachedStamp | null, now: number, lag: number): boolean {
+function modelServes(
+  m: ModelState,
+  flags: { realtime: boolean; cacheDisabled: boolean },
+  entry: CachedStamp | null,
+  now: number,
+  lag: number,
+): boolean {
   if (flags.realtime || flags.cacheDisabled) return false;
   if (m.lostSomething) return false;
   if (now >= m.leaseUntil) return false;

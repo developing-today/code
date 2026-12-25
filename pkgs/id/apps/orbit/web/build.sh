@@ -15,3 +15,5 @@ $WASM_TOOLS strip orbit-web.wasm -o orbit-web.wasm.stripped
 mv orbit-web.wasm.stripped orbit-web.wasm
 $WASM_TOOLS validate orbit-web.wasm
 echo "Built orbit-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget orbit orbit-web.wasm

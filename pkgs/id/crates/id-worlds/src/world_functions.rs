@@ -43,8 +43,8 @@
 //! The call path, crash recovery from the last good snapshot, and the
 //! world's per-tick fuel ceiling over per-function budgets (§4) are host
 //! concerns too and live in `world_function_host`; a crash never changes
-//! this mapping. Not here, and arriving with later slices: persistence of
-//! this state.
+//! this mapping. The registry serializes whole, and `world_function_host`
+//! carries it in its checkpoint (`FunctionHostCheckpoint`).
 
 use std::collections::BTreeMap;
 
@@ -61,7 +61,7 @@ pub type Version = u64;
 ///
 /// A world that wants a new interface publishes a new expectation first;
 /// each one carries its own version so the mapping change is auditable.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BindingExpectation {
     /// Expectation version, monotonic per (user, name).
     pub version: Version,
@@ -72,7 +72,7 @@ pub struct BindingExpectation {
 /// A published function version's coordinates (design #5964 §1.2).
 ///
 /// Immutable once recorded; an edit is a new version.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PublishedVersion {
     /// Version, monotonic per (user, name).
     pub version: Version,
@@ -116,7 +116,7 @@ pub enum RestoreOutcome {
 ///
 /// Every reason means the same to the live world: the active version keeps
 /// running with its state, and nothing else changed.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum RejectionReason {
     /// The binding has no expectation yet, so nothing can activate on it.
     #[error(
@@ -170,7 +170,7 @@ pub enum RejectionReason {
 ///
 /// A rejected publish has no version (only a successful publish consumes
 /// one); a rejected swap names the version it discarded.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rejection {
     /// The discarded version, when one was assigned.
     pub version: Option<Version>,
@@ -226,7 +226,7 @@ pub enum BoundaryOutcome {
 }
 
 /// Everything recorded for one (user, binding name).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Slot {
     expectations: Vec<BindingExpectation>,
     published: Vec<PublishedVersion>,
@@ -262,7 +262,7 @@ impl Slot {
 ///
 /// Pure and deterministic: iteration order is the key order, and nothing
 /// reads a clock or does IO.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionRegistry {
     slots: BTreeMap<String, BTreeMap<String, Slot>>,
 }
@@ -298,7 +298,9 @@ impl FunctionRegistry {
     /// diverge from the new expectation.
     pub fn set_expectation(&mut self, user: &str, binding: FunctionBinding) -> Version {
         let slot = self.slot_mut(user, &binding.function);
-        let version = slot.expectation().map_or(1, |current| current.version + 1);
+        let version = slot
+            .expectation()
+            .map_or(1, |current| current.version.saturating_add(1));
         let expected = binding.interface_hash.clone();
         slot.expectations
             .push(BindingExpectation { version, binding });
@@ -364,7 +366,7 @@ impl FunctionRegistry {
                 return Err(reason);
             }
         };
-        let version = slot.published.len() as Version + 1;
+        let version = (slot.published.len() as Version).saturating_add(1);
         slot.published.push(PublishedVersion {
             version,
             module_hash: artifact.module_hash.clone(),
@@ -1037,5 +1039,158 @@ mod tests {
             RejectionReason::Refused(ActivationRefusal::WrongFunction { .. })
         ));
         assert!(registry.published(USER, NAME).is_empty());
+    }
+
+    mod property_tests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        #[derive(Clone, Debug)]
+        enum Op {
+            SetExpectation(String),
+            PublishReady { schema: String, bytes: Vec<u8> },
+            PublishTrapped { schema: String, bytes: Vec<u8> },
+            TickRestoreOk,
+            TickRestoreFail,
+        }
+
+        fn op_strategy() -> impl Strategy<Value = Op> {
+            let schema = prop_oneof![Just("s-v1".to_owned()), Just("s-v2".to_owned())];
+            prop_oneof![
+                schema.clone().prop_map(Op::SetExpectation),
+                (
+                    schema.clone(),
+                    proptest::collection::vec(any::<u8>(), 1..=8)
+                )
+                    .prop_map(|(schema, bytes)| Op::PublishReady { schema, bytes }),
+                (schema, proptest::collection::vec(any::<u8>(), 1..=8))
+                    .prop_map(|(schema, bytes)| Op::PublishTrapped { schema, bytes }),
+                Just(Op::TickRestoreOk),
+                Just(Op::TickRestoreFail),
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn registry_state_machine_preserves_version_activation_and_json_invariants(
+                ops in proptest::collection::vec(op_strategy(), 1..=30),
+            ) {
+                let mut registry = FunctionRegistry::new();
+                let mut expected_exp_version = 0_u64;
+                let mut expected_pub_count = 0_usize;
+
+                for op in ops {
+                    match op {
+                        Op::SetExpectation(schema) => {
+                            let iface = interface(&schema);
+                            let prior_active = registry.resolve(USER, NAME).cloned();
+                            let v = registry.set_expectation(USER, FunctionBinding::expecting(&iface));
+                            expected_exp_version += 1;
+                            prop_assert_eq!(v, expected_exp_version);
+                            // Active version never changes on expectation updates.
+                            prop_assert_eq!(registry.resolve(USER, NAME).cloned(), prior_active);
+                        }
+                        Op::PublishReady { schema, bytes } => {
+                            let iface = interface(&schema);
+                            let art = candidate(iface, &bytes);
+                            let prior_active = registry.resolve(USER, NAME).cloned();
+                            let prior_pending = registry.pending(USER, NAME).map(|p| p.version);
+                            let res = registry.publish(USER, NAME, &art, InstantiateOutcome::Ready);
+                            // Active version never changes at publish time.
+                            prop_assert_eq!(registry.resolve(USER, NAME).cloned(), prior_active);
+                            if let Ok(accepted) = res {
+                                expected_pub_count += 1;
+                                prop_assert_eq!(accepted.version, expected_pub_count as Version);
+                                prop_assert_eq!(accepted.superseded, prior_pending);
+                                prop_assert_eq!(
+                                    registry.pending(USER, NAME).map(|p| p.version),
+                                    Some(accepted.version)
+                                );
+                            } else {
+                                prop_assert_eq!(registry.published(USER, NAME).len(), expected_pub_count);
+                                prop_assert_eq!(registry.pending(USER, NAME).map(|p| p.version), prior_pending);
+                            }
+                        }
+                        Op::PublishTrapped { schema, bytes } => {
+                            let iface = interface(&schema);
+                            let art = candidate(iface, &bytes);
+                            let prior_pending = registry.pending(USER, NAME).map(|p| p.version);
+                            let res = registry.publish(
+                                USER,
+                                NAME,
+                                &art,
+                                InstantiateOutcome::Trapped {
+                                    message: "trap".to_owned(),
+                                },
+                            );
+                            prop_assert!(res.is_err());
+                            prop_assert_eq!(registry.published(USER, NAME).len(), expected_pub_count);
+                            prop_assert_eq!(registry.pending(USER, NAME).map(|p| p.version), prior_pending);
+                        }
+                        Op::TickRestoreOk => {
+                            let had_pending = registry.pending(USER, NAME).map(|p| p.version);
+                            let prior_active = registry.resolve(USER, NAME).map(|a| a.version);
+                            let out = registry.tick_boundary(USER, NAME, restored);
+                            prop_assert!(registry.pending(USER, NAME).is_none());
+                            match had_pending {
+                                None => prop_assert_eq!(out, BoundaryOutcome::NothingPending),
+                                Some(v) => {
+                                    prop_assert_eq!(
+                                        out,
+                                        BoundaryOutcome::Activated {
+                                            version: v,
+                                            previous: prior_active,
+                                        }
+                                    );
+                                    prop_assert_eq!(registry.resolve(USER, NAME).map(|a| a.version), Some(v));
+                                }
+                            }
+                        }
+                        Op::TickRestoreFail => {
+                            let had_pending = registry.pending(USER, NAME).map(|p| p.version);
+                            let prior_active = registry.resolve(USER, NAME).map(|a| a.version);
+                            let out = registry.tick_boundary(USER, NAME, |_| RestoreOutcome::Failed {
+                                message: "bad state".to_owned(),
+                            });
+                            prop_assert!(registry.pending(USER, NAME).is_none());
+                            match (had_pending, prior_active) {
+                                (None, _) => prop_assert_eq!(out, BoundaryOutcome::NothingPending),
+                                (Some(v), None) => {
+                                    // First activation does not call restore, so it activates.
+                                    prop_assert_eq!(
+                                        out,
+                                        BoundaryOutcome::Activated {
+                                            version: v,
+                                            previous: None,
+                                        }
+                                    );
+                                    prop_assert_eq!(registry.resolve(USER, NAME).map(|a| a.version), Some(v));
+                                }
+                                (Some(v), Some(active_v)) => {
+                                    prop_assert!(matches!(
+                                        out,
+                                        BoundaryOutcome::Rejected {
+                                            version,
+                                            reason: RejectionReason::RestoreFailed { .. }
+                                        } if version == v
+                                    ), "expected Rejected with RestoreFailed");
+                                    prop_assert_eq!(registry.resolve(USER, NAME).map(|a| a.version), Some(active_v));
+                                }
+                            }
+                        }
+                    }
+                    // Published versions are strictly numbered 1..=len.
+                    for (idx, pv) in registry.published(USER, NAME).iter().enumerate() {
+                        prop_assert_eq!(pv.version, (idx + 1) as Version);
+                    }
+                }
+
+                // Full JSON round-trip preserves exact registry state.
+                let json = serde_json::to_string(&registry).unwrap();
+                let decoded: FunctionRegistry = serde_json::from_str(&json).unwrap();
+                prop_assert_eq!(decoded, registry);
+            }
+        }
     }
 }

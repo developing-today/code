@@ -490,11 +490,16 @@ impl PeerDiscovery {
     ///   may replace stored state.
     /// - **Ordering.** An announcement older than the stored one for
     ///   the same node is dropped: out-of-order delivery never
-    ///   regresses the table. Equal timestamps are a tie, broken
-    ///   deterministically — the most recent arrival wins.
+    ///   regresses the table. Equal timestamps are a content tie, broken
+    ///   deterministically — the most recent arrival wins — but do not
+    ///   advance local liveness. Only a strictly newer timestamp refreshes
+    ///   `last_seen`, so replaying an equal-stamped announcement cannot keep
+    ///   a departed peer live.
     ///
-    /// An announcement that passes both checks replaces the stored one
-    /// (or inserts a new peer), stamped with the local arrival time. The table
+    /// An announcement that passes both checks replaces the stored content
+    /// (or inserts a new peer). Inserts and strictly newer announcements
+    /// receive the local arrival time; an equal-timestamp replacement keeps
+    /// the previous liveness time. The table
     /// retains at most [`MAX_PEERS`]: a new identity may replace the oldest
     /// stale entry (ties break by endpoint-ID bytes); if every entry is fresh,
     /// the new identity is refused. Names longer than [`MAX_PEER_NAME_BYTES`]
@@ -524,6 +529,12 @@ impl PeerDiscovery {
             }
 
             let now = Instant::now();
+            let last_seen = peers
+                .get(&node_id)
+                .filter(|existing| {
+                    announcement.timestamp_secs == existing.announcement.timestamp_secs
+                })
+                .map_or(now, |existing| existing.last_seen);
             if !peers.contains_key(&node_id) && peers.len() >= MAX_PEERS {
                 let victim = peers
                     .iter()
@@ -544,7 +555,7 @@ impl PeerDiscovery {
                 node_id,
                 PeerInfo {
                     announcement,
-                    last_seen: now,
+                    last_seen,
                 },
             );
         }
@@ -568,19 +579,26 @@ impl PeerDiscovery {
             .collect()
     }
 
-    /// Returns all peers including stale ones.
+    /// Returns all peers, including stale ones, in endpoint-ID byte order.
     ///
     /// Unlike [`peers`](Self::peers), this returns every peer in the table
     /// regardless of when it was last seen. Useful for displaying full
     /// peer history.
     pub fn all_peers(&self) -> Vec<PeerInfo> {
-        let Ok(peers) = self.peers.read() else {
-            return Vec::new();
+        let mut snapshot: Vec<_> = match self.peers.read() {
+            Ok(peers) => peers.values().cloned().collect(),
+            Err(_) => return Vec::new(),
         };
-        peers.values().cloned().collect()
+        snapshot.sort_unstable_by(|left, right| {
+            left.announcement
+                .node_id
+                .as_bytes()
+                .cmp(right.announcement.node_id.as_bytes())
+        });
+        snapshot
     }
 
-    /// Removes peers that haven't been seen for longer than `max_age`.
+    /// Removes peers whose local age is at least `max_age`.
     ///
     /// Call this periodically (every [`STALE_CHECK_INTERVAL`]) to discard
     /// peers that have not been heard from or successfully probed.
@@ -591,8 +609,8 @@ impl PeerDiscovery {
         }
     }
 
-    /// Returns peers that have exceeded [`STALE_THRESHOLD`] but are still
-    /// in the table.
+    /// Returns peers at or beyond [`STALE_THRESHOLD`], in endpoint-ID byte order.
+    /// This is a snapshot of the stale probe candidates, not the whole table.
     ///
     /// Use this to identify peers that should be probed before removal.
     pub fn stale_peers(&self) -> Vec<PeerInfo> {
@@ -614,7 +632,7 @@ impl PeerDiscovery {
         stale
     }
 
-    /// Removes `node_id` only if it is still older than `max_age`.
+    /// Removes `node_id` only if its current local age is at least `max_age`.
     ///
     /// This is used after a bounded probe batch: a concurrent announcement or
     /// successful probe can refresh the peer while its network probe is in flight.
@@ -756,6 +774,38 @@ mod tests {
     }
 
     #[test]
+    fn test_equal_timestamp_replay_does_not_refresh_peer_liveness() {
+        let discovery = PeerDiscovery::new();
+        let node_id = make_node_id(1);
+        let timestamp = now_secs();
+        discovery.update(make_announcement_at(1, Some("first"), 1, timestamp));
+
+        // Put the peer past its local liveness threshold without changing the
+        // signed wall-clock timestamp, so this test is deterministic and does
+        // not wait for the production 120-second threshold.
+        {
+            let mut peers = discovery.peers.write().unwrap();
+            peers.get_mut(&node_id).unwrap().last_seen =
+                Instant::now() - STALE_THRESHOLD - Duration::from_secs(1);
+        }
+
+        // Equal timestamps still use the content tie rule, but a captured
+        // replay cannot make the already-stale peer live again.
+        discovery.update(make_announcement_at(1, Some("tie"), 2, timestamp));
+        assert_eq!(
+            discovery.all_peers()[0].announcement.name,
+            Some("tie".to_owned())
+        );
+        assert!(discovery.peers().is_empty());
+        assert_eq!(discovery.stale_peers().len(), 1);
+
+        // A strictly newer signed observation is allowed to refresh liveness.
+        discovery.update(make_announcement_at(1, Some("newer"), 3, timestamp + 1));
+        assert_eq!(discovery.peers().len(), 1);
+        assert!(discovery.stale_peers().is_empty());
+    }
+
+    #[test]
     fn test_far_future_announcement_is_refused_and_cannot_poison_ordering() {
         let discovery = PeerDiscovery::new();
         // A forged stamp at the end of time never enters the table.
@@ -878,6 +928,37 @@ mod tests {
     }
 
     #[test]
+    fn test_discovery_same_label_does_not_merge_distinct_endpoints() {
+        let discovery = PeerDiscovery::new();
+        let first = make_node_id(1);
+        let second = make_node_id(2);
+        discovery.update(make_announcement(1, Some("shared label"), 10));
+        discovery.update(make_announcement(2, Some("shared label"), 20));
+
+        let by_endpoint = |id| {
+            discovery
+                .peers()
+                .into_iter()
+                .find(|info| info.announcement.node_id == id)
+                .unwrap()
+                .announcement
+        };
+        assert_eq!(discovery.count(), 2);
+        assert_eq!(by_endpoint(first).name.as_deref(), Some("shared label"));
+        assert_eq!(by_endpoint(second).name.as_deref(), Some("shared label"));
+
+        discovery.update(make_announcement(1, Some("renamed"), 11));
+        assert_eq!(by_endpoint(first).name.as_deref(), Some("renamed"));
+        assert_eq!(by_endpoint(second).name.as_deref(), Some("shared label"));
+        assert_eq!(by_endpoint(second).blob_count, 20);
+
+        assert!(discovery.remove_if_stale(&first, Duration::ZERO));
+        assert_eq!(discovery.count(), 1);
+        assert_eq!(by_endpoint(second).node_id, second);
+        assert_eq!(by_endpoint(second).blob_count, 20);
+    }
+
+    #[test]
     fn test_discovery_remove_stale() {
         let discovery = PeerDiscovery::new();
         discovery.update(make_announcement(1, Some("peer-1"), 10));
@@ -917,6 +998,57 @@ mod tests {
 
         let all = discovery.all_peers();
         assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn diagnostic_peer_history_has_stable_endpoint_order() {
+        let mut expected = [11, 12, 13, 14].map(make_node_id);
+        expected.sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+        for seeds in [[11, 12, 13, 14], [14, 13, 12, 11]] {
+            let discovery = PeerDiscovery::new();
+            for seed in seeds {
+                discovery.update(make_announcement(seed, Some("same label"), u64::from(seed)));
+            }
+            let snapshot = discovery.all_peers();
+            let ids: Vec<_> = snapshot
+                .iter()
+                .map(|peer| peer.announcement.node_id)
+                .collect();
+            assert_eq!(ids, expected);
+            assert!(
+                snapshot
+                    .iter()
+                    .all(|peer| peer.announcement.name.as_deref() == Some("same label"))
+            );
+        }
+    }
+
+    #[test]
+    fn stale_probe_batch_is_ordered_and_refresh_keeps_history() {
+        let discovery = PeerDiscovery::new();
+        let mut expected = [23, 21, 22].map(make_node_id);
+        expected.sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+        for seed in [23, 21, 22] {
+            discovery.update(make_announcement(seed, Some("same label"), 1));
+        }
+        let old = Instant::now() - (STALE_THRESHOLD + Duration::from_secs(1));
+        for entry in discovery.peers.write().unwrap().values_mut() {
+            entry.last_seen = old;
+        }
+
+        let ids = |snapshot: Vec<PeerInfo>| {
+            snapshot
+                .iter()
+                .map(|peer| peer.announcement.node_id)
+                .collect::<Vec<_>>()
+        };
+        let pending = discovery.stale_peers();
+        assert!(discovery.refresh(&expected[1]));
+        assert!(!discovery.remove_if_stale(&expected[1], STALE_THRESHOLD));
+        assert_eq!(ids(pending), expected);
+        assert_eq!(ids(discovery.stale_peers()), [expected[0], expected[2]]);
+        assert_eq!(ids(discovery.peers()), [expected[1]]);
+        assert_eq!(ids(discovery.all_peers()), expected);
     }
 
     #[test]

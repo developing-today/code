@@ -22,7 +22,7 @@
 #      refusal path above leaves the feed untouched.
 #   3. Ages the feed by rewriting its top-level generatedAt into the past
 #      (PM_DRILL_AGE_MS, default 20 min > FEED_STALE_MS in
-#      src/feed.ts) while leaving every other
+#      src/feed.ts, derived at startup — see below) while leaving every other
 #      field intact. The in-process pm-core collector keeps its 5-min cadence; if
 #      it rewrites the feed with a fresh stamp mid-drill, the drill
 #      re-ages it, which is exactly the "collector runs, data is old"
@@ -93,18 +93,8 @@ PAGE_CMD="${PM_DRILL_PAGE_CMD:-curl -s --max-time 25 http://127.0.0.1:4870/}"
 AGE_MS="${PM_DRILL_AGE_MS:-1200000}"
 MAX_WAIT_MIN="${PM_DRILL_MAX_WAIT_MIN:-25}"
 RESTORE_WAIT_MIN="${PM_DRILL_RESTORE_WAIT_MIN:-12}"
-FEED_SOURCE="$(cd "$(dirname "$0")/.." && pwd)/src/feed.ts"
-STALE_MS="$(
-  python3 - "$FEED_SOURCE" <<'PY'
-import re, sys
-source = open(sys.argv[1]).read()
-cadence = re.search(r"export const FEED_COLLECTOR_CADENCE_MS\s*=\s*(\d+)\s*\*\s*(\d+)_000\s*;", source)
-stale = re.search(r"export const FEED_STALE_MS\s*=\s*(\d+)\s*\*\s*FEED_COLLECTOR_CADENCE_MS\s*;", source)
-if not cadence or not stale:
-    raise SystemExit("cannot derive FEED_STALE_MS from src/feed.ts")
-print(int(cadence.group(1)) * int(cadence.group(2)) * 1000 * int(stale.group(1)))
-PY
-)" || die "cannot derive FEED_STALE_MS from $FEED_SOURCE"
+# STALE_MS is derived from src/feed.ts after the helper definitions
+# below (#25862) — no mirrored literal here.
 COLLECTOR_TIMER="fleet-feed-collector.timer"
 ISSUE_REPO="developing-today/code"
 EPIC=1184
@@ -122,6 +112,53 @@ die() {
   log "REFUSED/FAILED: $*"
   exit 1
 }
+
+# --- staleness threshold: derive from the single source of truth --------
+# FEED_STALE_MS lives in src/feed.ts (#25862). This script used to mirror
+# it as a hardcoded 900000 literal; the bound moved twice (15 min ->
+# 2 x 5-min cadence = 600000) and the drill kept certifying against the
+# old value. Derive it at startup and refuse to run when the source
+# cannot be parsed — a drill on a guessed threshold certifies the wrong
+# thing. The parser accepts only integer arithmetic (`N * M`, plain
+# integers, and a FEED_COLLECTOR_CADENCE_MS reference) in the two const
+# declarations; anything else is a refusal, not a fallback literal.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FEED_TS="$SCRIPT_DIR/../src/feed.ts"
+STALE_MS="$(
+  python3 - "$FEED_TS" <<'PY'
+import re
+import sys
+
+try:
+    src = open(sys.argv[1]).read()
+except OSError:
+    sys.exit(1)
+
+
+def const(name, seen=()):
+    if name in seen:
+        sys.exit(1)
+    m = re.search(rf"^export const {name} = ([^;]+);", src, re.M)
+    if not m:
+        sys.exit(1)
+    expr = m.group(1).strip()
+    expr = re.sub(
+        r"FEED_COLLECTOR_CADENCE_MS",
+        lambda _: str(const("FEED_COLLECTOR_CADENCE_MS", seen + (name,))),
+        expr,
+    )
+    if not re.fullmatch(r"[0-9_ *]+", expr):
+        sys.exit(1)
+    return eval(expr)  # digits, underscores and '*' only (checked above)
+
+
+print(const("FEED_STALE_MS"))
+PY
+)" || die "cannot derive FEED_STALE_MS from $FEED_TS; refusing to drill against a guessed threshold (#25862)"
+case "$STALE_MS" in
+*[!0-9]* | "") die "derived FEED_STALE_MS is not an integer: '$STALE_MS'" ;;
+esac
+log "staleness threshold: FEED_STALE_MS=${STALE_MS}ms (derived from src/feed.ts)"
 
 # --- interlock: one drill at a time ---------------------------------------
 exec 9>"$STATE_DIR/pm-drills.lock"
@@ -338,7 +375,7 @@ OUTCOME="failed"
 [ "$SIGNAL" = 1 ] && [ "$CONFIRMED" = 1 ] && OUTCOME="passed"
 python3 - "$RESULT_FILE" "$STARTED_AT" "$OUTCOME" "$SIGNAL" "$DEGRADED" "$WATCHDOG" "$CONFIRMED" "$AGE_MS" "$PAGE_WARN" "$STALE_MS" <<'PY'
 import json, sys, datetime
-path, started, outcome, signal, degraded, watchdog, confirmed, aged, page = sys.argv[1:10]
+path, started, outcome, signal, degraded, watchdog, confirmed, aged, page, stale = sys.argv[1:11]
 json.dump({
     "drill": "age-feed", "issue": 1283, "epic": 1184,
     "started_at": started,
@@ -350,7 +387,7 @@ json.dump({
     "page_warn_seen": True if page == "1" else (False if page == "0" else None),
     "restoration_confirmed": confirmed == "1",
     "aged_ms": int(aged),
-    "stale_threshold_ms": int(sys.argv[10]),
+    "stale_threshold_ms": int(stale),
 }, open(path, "w"), indent=2)
 PY
 log "result: $OUTCOME (signal=$SIGNAL degraded=$DEGRADED watchdog=$WATCHDOG page_warn=${PAGE_WARN:-unknown} restored=$CONFIRMED) -> $RESULT_FILE"
@@ -360,12 +397,12 @@ if [ "${PM_DRILL_NO_POST:-0}" != "1" ] && command -v gh >/dev/null 2>&1; then
     gh issue comment "$ISSUE" --repo "$ISSUE_REPO" --body "✅ **Chaos drill passed — age the feed** (queue task 7919, second slice of this issue, epic #$EPIC)
 
 - Aged \`fleet-feed.json\`'s \`generatedAt\` by ${AGE_MS}ms at $STARTED_AT **while pm-core's in-process collector remained scheduled** — the stale-but-alive feed the kill-collector drill cannot produce. Health payload at the signal moment: degraded=$DEGRADED, watchdog \`watchdog:feed\` item seen=$WATCHDOG.
-- The aggregator's feed-age signal crossed the \`FEED_STALE_MS\` (#1148) threshold instead of presenting old data as fine.
+- The aggregator's feed-age signal crossed the \`FEED_STALE_MS\` (#1148) threshold (${STALE_MS}ms, derived from src/feed.ts) instead of presenting old data as fine.
 - Restoration confirmed via \`/api/health\`: the original bytes were written back and the collector's next run made the feed fresh again.
 - Script: \`pm-stack/aggregator/scripts/age-feed-drill.sh\` (interlocked: flock, incident-flag refusal, refuses to start on an already-stale feed or an inactive collector; always restores via trap). Result JSON is written to \`~/.local/state/pm-drills/age-feed-result.json\` per run." >/dev/null 2>&1 &&
       log "posted result comment on #$ISSUE" || log "WARN: gh comment on #$ISSUE failed"
   else
-    gh issue create --repo "$ISSUE_REPO" --title "chaos drill FINDING: age-feed drill did not observe the expected staleness signal" --body "The age-feed drill (second slice of #$ISSUE, epic #$EPIC) ran at $STARTED_AT and the expected signal did not complete cleanly: signal_fired=$SIGNAL, health_degraded=$DEGRADED, restoration_confirmed=$CONFIRMED (see \`~/.local/state/pm-drills/age-feed-result.json\` and \`age-feed-health-at-signal.json\` for the captured evidence). A feed that is alive but old presenting as fresh is exactly what #$ISSUE exists to catch — investigate the aggregator's feed-age/health path (FEED_STALE_MS, src/health.ts, src/sources/live.ts) and the \`$COLLECTOR_TIMER\` cadence before the next drill." >/dev/null 2>&1 &&
+    gh issue create --repo "$ISSUE_REPO" --title "chaos drill FINDING: age-feed drill did not observe the expected staleness signal" --body "The age-feed drill (second slice of #$ISSUE, epic #$EPIC) ran at $STARTED_AT and the expected signal did not complete cleanly: signal_fired=$SIGNAL, health_degraded=$DEGRADED, restoration_confirmed=$CONFIRMED (see \`~/.local/state/pm-drills/age-feed-result.json\` and \`age-feed-health-at-signal.json\` for the captured evidence). A feed that is alive but old presenting as fresh is exactly what #$ISSUE exists to catch — investigate the aggregator's feed-age/health path (FEED_STALE_MS in src/feed.ts) and the \`$COLLECTOR_TIMER\` cadence before the next drill." >/dev/null 2>&1 &&
       log "filed finding issue under epic #$EPIC" || log "WARN: gh issue create for the finding failed"
   fi
 fi

@@ -36,6 +36,33 @@ impl CurrencyStatus {
             Self::Sunset => "sunset",
         }
     }
+
+    /// Whether the gateway may accept new ledger writes while the
+    /// currency is in this status.
+    #[must_use]
+    pub const fn allows_writes(self) -> bool {
+        matches!(self, Self::Active)
+    }
+
+    /// Whether this status is terminal (`Sunset` cannot transition to
+    /// any other lifecycle state).
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Sunset)
+    }
+
+    /// Whether transitioning from `self` to `target` is permitted by
+    /// the currency lifecycle table (including idempotent no-ops where
+    /// `self == target`).
+    #[must_use]
+    pub const fn can_transition_to(self, target: Self) -> bool {
+        matches!(
+            (self, target),
+            (Self::Active, Self::Active | Self::Frozen | Self::Sunset)
+                | (Self::Frozen, Self::Frozen | Self::Sunset)
+                | (Self::Sunset, Self::Sunset)
+        )
+    }
 }
 
 /// A currency's supply policy (design section 2.2 `supply_policy`).
@@ -416,22 +443,21 @@ impl<S: Store> Registry<S> {
                 account_id: requested_by,
             });
         }
-        match (currency.status, target) {
-            (from, to) if from == to => Ok(currency),
-            (CurrencyStatus::Active, CurrencyStatus::Frozen | CurrencyStatus::Sunset)
-            | (CurrencyStatus::Frozen, CurrencyStatus::Sunset) => {
-                self.store.set_currency_status(currency.ledger_id, target)?;
-                Ok(CurrencyRecord {
-                    status: target,
-                    ..currency
-                })
-            }
-            (from, to) => Err(RegistryError::InvalidTransition {
-                currency_id: currency_id.to_owned(),
-                from,
-                to,
-            }),
+        if currency.status == target {
+            return Ok(currency);
         }
+        if !currency.status.can_transition_to(target) {
+            return Err(RegistryError::InvalidTransition {
+                currency_id: currency_id.to_owned(),
+                from: currency.status,
+                to: target,
+            });
+        }
+        self.store.set_currency_status(currency.ledger_id, target)?;
+        Ok(CurrencyRecord {
+            status: target,
+            ..currency
+        })
     }
 
     /// Record a factory account in the registry index (design
@@ -461,5 +487,165 @@ impl<S: Store> Registry<S> {
     /// any transfer (design section 2.3).
     pub fn resolve(&self, currency_id: &str) -> Option<&CurrencyRecord> {
         self.store.currency_by_id(currency_id)
+    }
+
+    /// Every grant recorded for `currency_id` — its issuer row first,
+    /// then minters in the order they were granted. Empty for an
+    /// unknown currency. Read from the store, so a grant recorded by
+    /// any writer to that store is visible here (#10070 item 1).
+    pub fn grants(&self, currency_id: &str) -> Vec<IssuerGrant> {
+        self.store
+            .currency_by_id(currency_id)
+            .map(|currency| self.store.grants_for_ledger(currency.ledger_id))
+            .unwrap_or_default()
+    }
+
+    /// Resolve a `ledger_id` back to its registered currency record.
+    pub fn resolve_by_ledger(&self, ledger_id: u32) -> Option<&CurrencyRecord> {
+        self.store.currency_by_ledger(ledger_id)
+    }
+
+    /// Whether `account_id` is the registered issuer of `currency_id`.
+    /// Returns `false` if the currency is unknown.
+    #[must_use]
+    pub fn is_issuer(&self, currency_id: &str, account_id: &str) -> bool {
+        self.store
+            .currency_by_id(currency_id)
+            .is_some_and(|currency| currency.issuer_id == account_id)
+    }
+
+    /// Whether `account_id` holds the minter role for `currency_id`.
+    /// Returns `false` if the currency is unknown.
+    #[must_use]
+    pub fn is_minter(&self, currency_id: &str, account_id: &str) -> bool {
+        self.grants(currency_id)
+            .iter()
+            .any(|grant| grant.role == IssuerRole::Minter && grant.account_id == account_id)
+    }
+
+    /// The accounts holding the minter role for `currency_id`, in
+    /// grant order. Empty for an unknown currency or one with no
+    /// minters; the issuer is not listed unless it was also granted
+    /// the minter role.
+    pub fn minters(&self, currency_id: &str) -> Vec<String> {
+        self.grants(currency_id)
+            .into_iter()
+            .filter(|grant| grant.role == IssuerRole::Minter)
+            .map(|grant| grant.account_id)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CURRENCY_RANGE_START;
+    use crate::store::InMemoryStore;
+
+    fn sample_register(currency_id: &str, issuer_id: &str, symbol: &str) -> RegisterCurrency {
+        RegisterCurrency {
+            currency_id: currency_id.to_owned(),
+            name: format!("Currency {symbol}"),
+            symbol: symbol.to_owned(),
+            scale: 2,
+            issuer_id: issuer_id.to_owned(),
+            supply_policy: SupplyPolicy {
+                mintable: true,
+                cap: Some(1_000_000),
+                policy_uri: None,
+            },
+            graph_object_id: None,
+        }
+    }
+
+    #[test]
+    fn currency_status_predicates_and_transition_matrix() {
+        assert!(CurrencyStatus::Active.allows_writes());
+        assert!(!CurrencyStatus::Frozen.allows_writes());
+        assert!(!CurrencyStatus::Sunset.allows_writes());
+
+        assert!(!CurrencyStatus::Active.is_terminal());
+        assert!(!CurrencyStatus::Frozen.is_terminal());
+        assert!(CurrencyStatus::Sunset.is_terminal());
+
+        assert!(CurrencyStatus::Active.can_transition_to(CurrencyStatus::Active));
+        assert!(CurrencyStatus::Active.can_transition_to(CurrencyStatus::Frozen));
+        assert!(CurrencyStatus::Active.can_transition_to(CurrencyStatus::Sunset));
+        assert!(!CurrencyStatus::Frozen.can_transition_to(CurrencyStatus::Active));
+        assert!(CurrencyStatus::Frozen.can_transition_to(CurrencyStatus::Frozen));
+        assert!(CurrencyStatus::Frozen.can_transition_to(CurrencyStatus::Sunset));
+        assert!(!CurrencyStatus::Sunset.can_transition_to(CurrencyStatus::Active));
+        assert!(!CurrencyStatus::Sunset.can_transition_to(CurrencyStatus::Frozen));
+        assert!(CurrencyStatus::Sunset.can_transition_to(CurrencyStatus::Sunset));
+    }
+
+    #[test]
+    fn failed_registration_does_not_burn_ledger_id() -> Result<(), RegistryError> {
+        let mut reg = Registry::new(InMemoryStore::new());
+        let first = reg.register_currency(sample_register("cur-a", "issuer-1", "AAA"))?;
+        assert_eq!(first.ledger_id, CURRENCY_RANGE_START);
+
+        let dup_id = reg.register_currency(sample_register("cur-a", "issuer-2", "BBB"));
+        assert_eq!(
+            dup_id,
+            Err(RegistryError::Store(StoreError::DuplicateCurrencyId(
+                "cur-a".to_owned()
+            )))
+        );
+
+        let dup_sym = reg.register_currency(sample_register("cur-b", "issuer-1", "AAA"));
+        assert_eq!(
+            dup_sym,
+            Err(RegistryError::Store(StoreError::DuplicateSymbol {
+                issuer_id: "issuer-1".to_owned(),
+                symbol: "AAA".to_owned(),
+            }))
+        );
+
+        let second = reg.register_currency(sample_register("cur-b", "issuer-2", "AAA"))?;
+        assert_eq!(second.ledger_id, CURRENCY_RANGE_START + 1);
+        assert_eq!(reg.resolve_by_ledger(second.ledger_id), Some(&second));
+        Ok(())
+    }
+
+    #[test]
+    fn lifecycle_transitions_and_issuer_minter_queries() -> Result<(), RegistryError> {
+        let mut reg = Registry::new(InMemoryStore::new());
+        reg.register_currency(sample_register("cur-1", "issuer-1", "TOK"))?;
+        assert!(reg.is_issuer("cur-1", "issuer-1"));
+        assert!(!reg.is_issuer("cur-1", "other"));
+        assert!(!reg.is_minter("cur-1", "minter-1"));
+
+        reg.grant_minter("cur-1", "minter-1", "issuer-1")?;
+        assert!(reg.is_minter("cur-1", "minter-1"));
+        assert_eq!(reg.minters("cur-1"), vec!["minter-1".to_owned()]);
+
+        assert_eq!(
+            reg.freeze_currency("cur-1", "not-issuer"),
+            Err(RegistryError::NotIssuer {
+                currency_id: "cur-1".to_owned(),
+                account_id: "not-issuer".to_owned(),
+            })
+        );
+
+        let frozen = reg.freeze_currency("cur-1", "issuer-1")?;
+        assert_eq!(frozen.status, CurrencyStatus::Frozen);
+        let frozen_again = reg.freeze_currency("cur-1", "issuer-1")?;
+        assert_eq!(frozen_again.status, CurrencyStatus::Frozen);
+
+        let sunset = reg.sunset_currency("cur-1", "issuer-1")?;
+        assert_eq!(sunset.status, CurrencyStatus::Sunset);
+        let sunset_again = reg.sunset_currency("cur-1", "issuer-1")?;
+        assert_eq!(sunset_again.status, CurrencyStatus::Sunset);
+
+        assert_eq!(
+            reg.freeze_currency("cur-1", "issuer-1"),
+            Err(RegistryError::InvalidTransition {
+                currency_id: "cur-1".to_owned(),
+                from: CurrencyStatus::Sunset,
+                to: CurrencyStatus::Frozen,
+            })
+        );
+        Ok(())
     }
 }

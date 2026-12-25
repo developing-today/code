@@ -20,17 +20,25 @@ use super::content_mode::{ContentMode, detect_mode, detect_mode_with_content, ge
 use super::markdown::prosemirror_to_markdown;
 use super::security::{self, WebSecurity};
 use super::templates::{
-    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_page,
-    render_file_list, render_file_list_content, render_main_page_wrapper, render_media_viewer,
-    render_page, render_peers, render_peers_content, render_settings,
+    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_mode,
+    render_editor_page, render_editor_page_mode, render_file_list, render_file_list_content,
+    render_main_page_wrapper, render_media_viewer, render_page, render_peers, render_peers_content,
+    render_settings,
 };
 use id_events::event_store::{Block, BlockKind};
 use id_store::tags::TagStore;
 use id_sync::fileops::{FileOpError, FileOps, claim_archive_name, snapshot_provenance_tags};
 use iroh_base::EndpointId;
 
+pub(crate) mod blob_stream;
+use blob_stream::{blob_handler, blob_upload_handler};
+
+mod discussions;
 pub(crate) mod file_handlers;
 use file_handlers::*;
+
+pub(crate) mod talk_threads;
+use talk_threads::*;
 
 /// Default number of files per page.
 const DEFAULT_PER_PAGE: usize = 50;
@@ -62,6 +70,13 @@ pub(crate) const UPLOAD_BODY_LIMIT: usize = MAX_IMAGE_SIZE + UPLOAD_MULTIPART_AL
 
 /// Request-body limit for the router as a whole (all non-upload routes).
 pub(crate) const DEFAULT_BODY_LIMIT: usize = 10 * 1024 * 1024;
+
+/// Largest message a JSON WebSocket route takes from a client (#21546):
+/// the `/v1/sessions/{id}/socket` input frames and `/ws/stream` posts carry
+/// the same JSON bodies as their HTTP routes, so a socket takes no more than
+/// [`DEFAULT_BODY_LIMIT`] would let through. Without it, axum's own 64 MiB
+/// default applied, so one message could buffer 64 MiB before any check.
+pub(crate) const MAX_JSON_WS_MESSAGE_BYTES: usize = DEFAULT_BODY_LIMIT;
 
 /// Image MIME types allowed for upload.
 const ALLOWED_IMAGE_TYPES: &[&str] = &[
@@ -555,6 +570,7 @@ pub fn create_program_router(
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.as_ref().map(|hub| hub.pinned_to(world_name)),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = Router::new()
         .route("/", get(program_page_handler))
@@ -606,6 +622,13 @@ fn create_router_inner(state: AppState) -> Router {
             get(talk_threads_page_handler).post(talk_thread_step_page_handler),
         )
         .route("/api/talk/threads/accept", post(talk_thread_accept_handler))
+        .route("/api/talk/object", get(talk_object_handler))
+        .route(
+            "/api/talk/discussions",
+            get(discussions::list)
+                .post(discussions::create)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .route(
             "/talk/threads/accept",
             post(talk_thread_accept_page_handler),
@@ -628,6 +651,12 @@ fn create_router_inner(state: AppState) -> Router {
         .route(
             "/api/upload",
             post(upload_handler).layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+        )
+        // Generic streaming blob upload API — bypasses DEFAULT_BODY_LIMIT so
+        // arbitrary-size payloads stream directly into the store in O(1) RAM.
+        .route(
+            "/api/blobs/upload",
+            post(blob_upload_handler).layer(DefaultBodyLimit::disable()),
         )
         // Image listing API
         .route("/api/images", get(images_list_handler))
@@ -669,6 +698,7 @@ fn create_router_inner(state: AppState) -> Router {
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.clone(),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = match &world_socket {
         Some(socket) => {
@@ -954,9 +984,22 @@ async fn file_by_name_handler(
         let escaped = html_escape_inline(&name);
         let err_html = format!("<p>File not found: {escaped}</p>");
         if is_partial {
-            return Html(render_editor("", &name, &err_html, ""));
+            return Html(render_editor_mode(
+                "",
+                &name,
+                &err_html,
+                "",
+                ContentMode::Plain,
+            ));
         }
-        return Html(render_editor_page("", &name, &err_html, "", &state.assets));
+        return Html(render_editor_page_mode(
+            "",
+            &name,
+            &err_html,
+            "",
+            ContentMode::Plain,
+            &state.assets,
+        ));
     };
 
     // Get file content bytes from store
@@ -993,16 +1036,17 @@ async fn file_by_name_handler(
                         ))
                     }
                 }
-                _ => {
+                mode => {
                     let content = get_file_content_html(&bytes);
                     if is_partial {
-                        Html(render_editor(&name, &name, &content, &hash))
+                        Html(render_editor_mode(&name, &name, &content, &hash, mode))
                     } else {
-                        Html(render_editor_page(
+                        Html(render_editor_page_mode(
                             &name,
                             &name,
                             &content,
                             &hash,
+                            mode,
                             &state.assets,
                         ))
                     }
@@ -1011,13 +1055,20 @@ async fn file_by_name_handler(
         }
         Err(err_msg) => {
             if is_partial {
-                Html(render_editor(&name, &name, &err_msg, &hash))
-            } else {
-                Html(render_editor_page(
+                Html(render_editor_mode(
                     &name,
                     &name,
                     &err_msg,
                     &hash,
+                    ContentMode::Plain,
+                ))
+            } else {
+                Html(render_editor_page_mode(
+                    &name,
+                    &name,
+                    &err_msg,
+                    &hash,
+                    ContentMode::Plain,
                     &state.assets,
                 ))
             }
@@ -1070,14 +1121,56 @@ async fn hash_redirect_handler(
     }
 }
 
-/// Handler for `/view/*name` — read-only view stub.
-///
-/// Currently redirects to the editor at `/edit/{name}`.
-/// Will be enhanced to provide a proper read-only view in the future.
-async fn view_handler(Path(name): Path<String>) -> impl IntoResponse {
-    let encoded_name = urlencoding::encode(&name);
-    let redirect_url = format!("/edit/{encoded_name}");
-    Redirect::to(&redirect_url)
+/// Maximum complete blob size rendered inline by the read-only file page.
+const MAX_READ_ONLY_PREVIEW_BYTES: u64 = 256 * 1024;
+
+/// Resolve the same tagged name as the editor without loading any edit controls.
+async fn view_handler(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(hash) = get_hash_for_name(&state.store, &name).await else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(parsed) = id_core::iroh_hash::parse_hash(&hash) else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(iroh_blobs::api::blobs::BlobStatus::Complete { size }) =
+        state.store.blobs().status(parsed).await
+    else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+
+    let filename = urlencoding::encode(&name);
+    let preview = if size <= MAX_READ_ONLY_PREVIEW_BYTES {
+        let Ok(bytes) = state.store.blobs().get_bytes(parsed).await else {
+            return (StatusCode::NOT_FOUND, "File not found").into_response();
+        };
+        std::str::from_utf8(&bytes)
+            .ok()
+            .filter(|text| !text.contains('\0'))
+            .map(|text| format!("<pre>{}</pre>", html_escape_inline(text)))
+    } else {
+        None
+    };
+    let content = preview.unwrap_or_else(|| {
+        format!(
+            "<p>No inline text preview. <a href=\"/blob/{hash}?filename={filename}\">Open original file</a>.</p>"
+        )
+    });
+    let title = html_escape_inline(&name);
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title><main><h1>{title}</h1>{content}</main></html>"
+    );
+    (
+        [
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; base-uri 'none'; form-action 'none'",
+            ),
+        ],
+        Html(page),
+    )
+        .into_response()
 }
 
 /// Content type a blob may be served with, and whether it may be
@@ -1166,65 +1259,6 @@ fn reconcile_upload_filename(name: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// Blob handler - serves raw file content with appropriate Content-Type.
-///
-/// Used for media files to render directly in browser (images, video, audio, PDF).
-async fn blob_handler(
-    State(state): State<AppState>,
-    Path(hash): Path<String>,
-    Query(query): Query<BlobQuery>,
-) -> Response {
-    // Parse the hash
-    let Ok(parsed_hash) = id_core::iroh_hash::parse_hash(&hash) else {
-        return (StatusCode::BAD_REQUEST, "Invalid hash format").into_response();
-    };
-
-    // Read the blob content
-    let Ok(bytes) = state.store.blobs().get_bytes(parsed_hash).await else {
-        return (StatusCode::NOT_FOUND, "File not found").into_response();
-    };
-
-    // Determine content type from filename if provided, otherwise from hash lookup
-    let filename = match query.filename {
-        Some(name) => name,
-        None => get_file_name(&state.store, &hash)
-            .await
-            .unwrap_or_else(|| "file.bin".to_owned()),
-    };
-
-    // #908: the filename — including the caller-supplied `?filename=`
-    // parameter — must never select an *active* content type. Only a
-    // fixed allowlist of passive media/text types is served inline;
-    // everything else (html, css, js, json, xml, unknown) is served as
-    // an attachment download. Every blob response also carries `nosniff`
-    // and a sandboxing CSP so even an allowlisted type that can carry
-    // script (SVG) cannot execute in this origin on a top-level visit,
-    // while `<img>` embedding of images keeps working.
-    let (content_type, inline) = safe_blob_content_type(&filename);
-
-    let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; sandbox",
-        );
-    if !inline {
-        builder = builder.header(header::CONTENT_DISPOSITION, "attachment");
-    }
-    builder
-        .body(Body::from(bytes.to_vec()))
-        .unwrap_or_else(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to build response",
-            )
-                .into_response()
-        })
-}
-
 /// API handler for file list (partial fragment).
 async fn files_list_handler(
     State(state): State<AppState>,
@@ -1282,435 +1316,6 @@ async fn blocked_peer_ids(state: &AppState) -> std::collections::HashSet<String>
         Err(err) => {
             tracing::warn!("[routes] Could not read the block list: {err:#}");
             std::collections::HashSet::new()
-        }
-    }
-}
-
-/// Query for `GET /api/talk/threads`: the conversation group, as 64 hex characters.
-#[derive(Debug, Deserialize)]
-struct TalkThreadsQuery {
-    group: String,
-}
-
-/// Reads this node's view of `raw`'s threads (#7849): the lines `id talk threads`
-/// prints, from [`LocalEvents::thread_lines`](id_events::local_events::LocalEvents::thread_lines),
-/// so a web view keeps the same no-leak cut.
-///
-/// A group that is not 64 hex characters is a 400. A group this node is not a
-/// member of is a 403, as the CLI refuses the read. A store failure is a 500.
-async fn read_thread_lines(
-    state: &AppState,
-    raw: &str,
-) -> Result<(p2panda_core::Hash, Vec<String>), (StatusCode, String)> {
-    let group = id_groups::groups::log::hash_from_hex(raw)
-        .map_err(|err| (StatusCode::BAD_REQUEST, format!("{err:#}")))?;
-    let events = state.local_events.lock().await;
-    let lines = match events.is_member(group) {
-        Ok(true) => events.thread_lines(group),
-        Ok(false) => {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "this node is not a member of the group, so its threads are not readable here"
-                    .to_owned(),
-            ));
-        }
-        Err(err) => Err(err),
-    };
-    lines.map(|lines| (group, lines)).map_err(|err| {
-        tracing::error!("[routes] Could not read the group's threads: {err:#}");
-        (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
-    })
-}
-
-/// This node's view of a group's thread resolutions and change proposals
-/// (`GET /api/talk/threads?group=<hex>`, #7849), as `{group, lines}`. Read-only;
-/// the statuses are [`read_thread_lines`]'s.
-async fn talk_threads_handler(
-    State(state): State<AppState>,
-    Query(query): Query<TalkThreadsQuery>,
-) -> Response {
-    match read_thread_lines(&state, &query.group).await {
-        Ok((group, lines)) => {
-            Json(serde_json::json!({ "group": group.to_hex(), "lines": lines })).into_response()
-        }
-        Err((status, error)) => {
-            (status, Json(serde_json::json!({ "error": error }))).into_response()
-        }
-    }
-}
-
-/// One thread step to sign: the conversation group, as 64 hex characters, and the
-/// step's terminal line, as `id talk` writes it (`POST /api/talk/threads` as JSON,
-/// `POST /talk/threads` as a form).
-#[derive(Debug, Deserialize)]
-struct TalkThreadStepForm {
-    group: String,
-    line: String,
-}
-
-/// Signs the thread step `line` names as this node in `raw`'s group (#7849), by
-/// [`LocalEvents::send_thread_line`](id_events::local_events::LocalEvents::send_thread_line),
-/// the same path `id talk propose`, `resolve`, `reject` and `withdraw` take.
-///
-/// A malformed group or line, or an `accept` line, is a 400: accepting is a revision
-/// of the proposal's note, which `id talk accept` makes with the new content. A
-/// group this node is not a member of is a 403, as the library refuses the write. A
-/// store failure is a 500.
-async fn send_thread_step(
-    state: &AppState,
-    raw: &str,
-    line: &str,
-) -> Result<(p2panda_core::Hash, id_events::local_events::SentThreadStep), (StatusCode, String)> {
-    use id_store::thread_text::{ThreadCommand, parse_command};
-
-    let group = id_groups::groups::log::hash_from_hex(raw.trim())
-        .map_err(|err| (StatusCode::BAD_REQUEST, format!("{err:#}")))?;
-    match parse_command(line) {
-        Ok(ThreadCommand::Event(_)) => {}
-        Ok(ThreadCommand::Accept { .. }) => {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "accepting a proposal is a revision of its note with the new content; \
-                 use `id talk accept`"
-                    .to_owned(),
-            ));
-        }
-        Err(err) => return Err((StatusCode::BAD_REQUEST, err.to_string())),
-    }
-    let mut events = state.local_events.lock().await;
-    match events.is_member(group) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "this node is not a member of the group, so it cannot write a thread step there"
-                    .to_owned(),
-            ));
-        }
-        Err(err) => {
-            tracing::error!("[routes] Could not read the group's roster: {err:#}");
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}")));
-        }
-    }
-    events
-        .send_thread_line(group, line)
-        .map(|sent| (group, sent))
-        .map_err(|err| {
-            tracing::error!("[routes] Could not sign the thread step: {err:#}");
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
-        })
-}
-
-/// Signs one thread step (`POST /api/talk/threads`, #7849) and answers
-/// `{group, kind, event, line}`, or `{error}` with [`send_thread_step`]'s status.
-async fn talk_thread_step_handler(
-    State(state): State<AppState>,
-    Json(form): Json<TalkThreadStepForm>,
-) -> Response {
-    match send_thread_step(&state, &form.group, &form.line).await {
-        Ok((group, sent)) => Json(serde_json::json!({
-            "group": group.to_hex(),
-            "kind": sent.kind,
-            "event": sent.event.to_hex(),
-            "line": sent.line,
-        }))
-        .into_response(),
-        Err((status, error)) => {
-            (status, Json(serde_json::json!({ "error": error }))).into_response()
-        }
-    }
-}
-
-/// Query for the `/talk/threads` page: the group is optional, since the page
-/// without one is the form that asks for it.
-#[derive(Debug, Deserialize)]
-struct TalkThreadsPageQuery {
-    group: Option<String>,
-}
-
-/// What a refused form sent, so the page can show it again for correction.
-#[derive(Debug, Default)]
-struct ThreadsPageDraft {
-    /// The step form's line.
-    line: String,
-    /// The accept form's proposal, media type and content.
-    proposal: String,
-    media_type: String,
-    content: String,
-}
-
-/// The `/talk/threads` page for `raw`: the group form, the group's thread lines
-/// when one is named, and the step and accept forms. `notice` leads the page with the outcome
-/// of a step the form just sent; an error notice sets the page's status.
-async fn threads_page(
-    state: &AppState,
-    raw: &str,
-    draft: &ThreadsPageDraft,
-    notice: Option<Result<String, (StatusCode, String)>>,
-) -> Response {
-    use std::fmt::Write as _;
-
-    let escape = super::templates::html_escape;
-    let mut content = String::from(
-        "<h1>Threads</h1>\
-         <p>Thread resolutions and change proposals in a conversation group, as this node \
-         may see them.</p>",
-    );
-    let mut status = StatusCode::OK;
-    match notice {
-        Some(Ok(text)) => {
-            content.push_str("<p class=\"notice\">");
-            content.push_str(&escape(&text));
-            content.push_str("</p>");
-        }
-        Some(Err((code, error))) => {
-            status = code;
-            content.push_str("<p class=\"error\">");
-            content.push_str(&escape(&error));
-            content.push_str("</p>");
-        }
-        None => {}
-    }
-    let _ = write!(
-        content,
-        "<form method=\"get\" action=\"/talk/threads\">\
-         <label>Group <input name=\"group\" value=\"{}\" size=\"66\" \
-         placeholder=\"64 hex characters\"></label> <button type=\"submit\">Show</button>\
-         </form>",
-        escape(raw)
-    );
-    if !raw.is_empty() {
-        match read_thread_lines(state, raw).await {
-            Ok((_, lines)) if lines.is_empty() => {
-                content.push_str("<p>No resolutions or proposals in this group yet.</p>");
-            }
-            Ok((_, lines)) => {
-                content.push_str("<pre class=\"thread-lines\">");
-                for line in &lines {
-                    content.push_str(&escape(line));
-                    content.push('\n');
-                }
-                content.push_str("</pre>");
-            }
-            Err((code, error)) => {
-                if status == StatusCode::OK {
-                    status = code;
-                }
-                content.push_str("<p class=\"error\">");
-                content.push_str(&escape(&error));
-                content.push_str("</p>");
-            }
-        }
-        let _ = write!(
-            content,
-            "<h2>Send a step</h2>\
-             <p>One line, as <code>id talk</code> writes it: \
-             <code>propose &lt;object&gt; base &lt;revision&gt; content &lt;blob&gt; thread \
-             &lt;thread&gt;</code>, <code>resolve &lt;thread&gt; no-action</code> (or \
-             <code>decision &lt;blob&gt;</code>, or <code>edit &lt;object&gt; \
-             &lt;edit&gt;</code>), <code>reject &lt;proposal&gt; because &lt;blob&gt;</code>, \
-             or <code>withdraw &lt;proposal&gt;</code>. Accepting a proposal is the form \
-             below.</p>\
-             <form method=\"post\" action=\"/talk/threads\">\
-             <input type=\"hidden\" name=\"group\" value=\"{}\">\
-             <label>Step <input name=\"line\" value=\"{}\" size=\"100\"></label> \
-             <button type=\"submit\">Send</button></form>",
-            escape(raw),
-            escape(&draft.line)
-        );
-        let media_type = if draft.media_type.is_empty() {
-            DEFAULT_ACCEPT_MEDIA_TYPE
-        } else {
-            draft.media_type.as_str()
-        };
-        let _ = write!(
-            content,
-            "<h2>Accept a proposal</h2>\
-             <p>Accepting revises the proposal's note with the content below, citing the \
-             proposal, on the revision the proposal was made against. It counts when this \
-             node may write the note.</p>\
-             <form method=\"post\" action=\"/talk/threads/accept\">\
-             <input type=\"hidden\" name=\"group\" value=\"{}\">\
-             <label>Proposal <input name=\"proposal\" value=\"{}\" size=\"66\" \
-             placeholder=\"64 hex characters\"></label> \
-             <label>Media type <input name=\"media_type\" value=\"{}\"></label>\
-             <label>Content <textarea name=\"content\" rows=\"8\" cols=\"80\">{}</textarea>\
-             </label> <button type=\"submit\">Accept</button></form>",
-            escape(raw),
-            escape(&draft.proposal),
-            escape(media_type),
-            escape(&draft.content)
-        );
-    }
-    (
-        status,
-        Html(render_page("Threads", &content, "", &state.assets)),
-    )
-        .into_response()
-}
-
-/// `GET /talk/threads?group=<hex>` (#7849): the page form of
-/// [`talk_threads_handler`]. It asks for a group and shows that group's thread
-/// lines, one per resolution head and per proposal, with the same statuses, and a
-/// form that sends a step there.
-async fn talk_threads_page_handler(
-    State(state): State<AppState>,
-    Query(query): Query<TalkThreadsPageQuery>,
-) -> Response {
-    let raw = query.group.as_deref().map_or("", str::trim);
-    threads_page(&state, raw, &ThreadsPageDraft::default(), None).await
-}
-
-/// `POST /talk/threads` (#7849): the page form of [`talk_thread_step_handler`].
-/// It signs the step and shows the group's page again, led by the outcome. A
-/// refused step keeps its line in the form, so it can be corrected.
-async fn talk_thread_step_page_handler(
-    State(state): State<AppState>,
-    Form(form): Form<TalkThreadStepForm>,
-) -> Response {
-    let raw = form.group.trim();
-    match send_thread_step(&state, raw, &form.line).await {
-        Ok((_, sent)) => {
-            let notice = format!("Sent {} {}: {}", sent.kind, sent.event.to_hex(), sent.line);
-            threads_page(&state, raw, &ThreadsPageDraft::default(), Some(Ok(notice))).await
-        }
-        Err(refused) => {
-            let draft = ThreadsPageDraft {
-                line: form.line,
-                ..ThreadsPageDraft::default()
-            };
-            threads_page(&state, raw, &draft, Some(Err(refused))).await
-        }
-    }
-}
-
-/// The media type the accept form and route assume when none is given.
-const DEFAULT_ACCEPT_MEDIA_TYPE: &str = "text/markdown";
-
-/// One proposal to accept: the conversation group and the proposal, as 64 hex
-/// characters each, the new content's media type (default `text/markdown`), and the
-/// content (`POST /api/talk/threads/accept` as JSON, `POST /talk/threads/accept` as
-/// a form).
-#[derive(Debug, Deserialize)]
-struct TalkThreadAcceptForm {
-    group: String,
-    proposal: String,
-    #[serde(default)]
-    media_type: Option<String>,
-    content: String,
-}
-
-/// Accepts a proposal as this node (#7849), by
-/// [`LocalEvents::accept_thread_proposal`](id_events::local_events::LocalEvents::accept_thread_proposal),
-/// the path `id talk accept` takes: the note's new revision cites the proposal and
-/// builds on the revision the proposal was made against.
-///
-/// A malformed group or proposal is a 400. A group this node is not a member of is
-/// a 403, and a proposal this node cannot see there is a 404. A refused revision or
-/// a store failure is a 500.
-async fn accept_thread_step(
-    state: &AppState,
-    form: &TalkThreadAcceptForm,
-) -> Result<
-    (
-        p2panda_core::Hash,
-        id_events::local_events::AcceptedThreadProposal,
-    ),
-    (StatusCode, String),
-> {
-    use id_groups::groups::log::hash_from_hex;
-
-    let group = hash_from_hex(form.group.trim())
-        .map_err(|err| (StatusCode::BAD_REQUEST, format!("group: {err:#}")))?;
-    let proposal = hash_from_hex(form.proposal.trim())
-        .map_err(|err| (StatusCode::BAD_REQUEST, format!("proposal: {err:#}")))?;
-    let media_type = form
-        .media_type
-        .as_deref()
-        .map(str::trim)
-        .filter(|media_type| !media_type.is_empty())
-        .unwrap_or(DEFAULT_ACCEPT_MEDIA_TYPE);
-    let mut events = state.local_events.lock().await;
-    let server_error = |err: anyhow::Error| {
-        tracing::error!("[routes] Could not accept the proposal: {err:#}");
-        (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
-    };
-    if !events.is_member(group).map_err(server_error)? {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "this node is not a member of the group, so it cannot accept a proposal there"
-                .to_owned(),
-        ));
-    }
-    let view = events.thread_view(group).map_err(server_error)?;
-    if !view.proposals.iter().any(|record| record.id == proposal) {
-        return Err((
-            StatusCode::NOT_FOUND,
-            format!(
-                "no proposal {} in the group's threads that this node can see",
-                proposal.to_hex()
-            ),
-        ));
-    }
-    events
-        .accept_thread_proposal(group, proposal, media_type, form.content.as_bytes(), &[])
-        .map(|accepted| (group, accepted))
-        .map_err(server_error)
-}
-
-/// Accepts one proposal (`POST /api/talk/threads/accept`, #7849) and answers
-/// `{group, proposal, note, revision, matches_proposal, line}`, or `{error}` with
-/// [`accept_thread_step`]'s status.
-async fn talk_thread_accept_handler(
-    State(state): State<AppState>,
-    Json(form): Json<TalkThreadAcceptForm>,
-) -> Response {
-    match accept_thread_step(&state, &form).await {
-        Ok((group, accepted)) => Json(serde_json::json!({
-            "group": group.to_hex(),
-            "proposal": form.proposal.trim(),
-            "note": accepted.note.to_hex(),
-            "revision": accepted.revision.to_hex(),
-            "matches_proposal": accepted.matches_proposal,
-            "line": accepted.line,
-        }))
-        .into_response(),
-        Err((status, error)) => {
-            (status, Json(serde_json::json!({ "error": error }))).into_response()
-        }
-    }
-}
-
-/// `POST /talk/threads/accept` (#7849): the page form of
-/// [`talk_thread_accept_handler`]. It accepts the proposal and shows the group's
-/// page again, led by the outcome. A refused accept keeps what was typed.
-async fn talk_thread_accept_page_handler(
-    State(state): State<AppState>,
-    Form(form): Form<TalkThreadAcceptForm>,
-) -> Response {
-    let raw = form.group.trim().to_owned();
-    match accept_thread_step(&state, &form).await {
-        Ok((_, accepted)) => {
-            let notice = format!(
-                "Accepted: revision {} of note {}, {} the proposal's content",
-                accepted.revision.to_hex(),
-                accepted.note.to_hex(),
-                if accepted.matches_proposal {
-                    "matching"
-                } else {
-                    "differing from"
-                }
-            );
-            threads_page(&state, &raw, &ThreadsPageDraft::default(), Some(Ok(notice))).await
-        }
-        Err(refused) => {
-            let draft = ThreadsPageDraft {
-                proposal: form.proposal,
-                media_type: form.media_type.unwrap_or_default(),
-                content: form.content,
-                ..ThreadsPageDraft::default()
-            };
-            threads_page(&state, &raw, &draft, Some(Err(refused))).await
         }
     }
 }
@@ -2741,7 +2346,38 @@ mod save_publication_tests {
         )
         .await
         .unwrap();
+        // The events store's durable admission ledger (#17179) appends
+        // by path lazily at save-commit time, under a sibling of the
+        // identity file inside this tempdir. Dropping `dir` here would
+        // delete that tree before any save runs (the fail-closed
+        // ledger panic diagnosed on #15142), so keep the directory
+        // alive for the rest of the test process.
+        std::mem::forget(dir);
         (state, endpoint, docs)
+    }
+
+    #[tokio::test]
+    async fn test_discussion_handlers_require_local_group_membership() {
+        // Oracle: a non-member sees neither history nor a signed write,
+        // and neither refusal may be stored by a shared HTTP cache.
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"other group").to_hex();
+        let read = serde_json::from_value(json!({ "group": group })).unwrap();
+        let write = serde_json::from_value(json!({
+            "group": group, "target": "id:app/forum", "text": "Not a member",
+        }))
+        .unwrap();
+        for response in [
+            discussions::list(State(state.clone()), Query(read)).await,
+            discussions::create(State(state), Json(write)).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert!(response_json(response).await["error"].is_string());
+        }
     }
 
     #[tokio::test]
@@ -2777,6 +2413,7 @@ mod save_publication_tests {
                 State(state.clone()),
                 Query(TalkThreadsPageQuery {
                     group: group.map(str::to_owned),
+                    object: None,
                 }),
             )
         };
@@ -2806,6 +2443,114 @@ mod save_publication_tests {
         let stranger = page(Some(&group)).await;
         assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
         assert!(text(stranger).await.contains("not a member"));
+    }
+
+    #[tokio::test]
+    async fn talk_object_answers_by_the_object_and_never_confirms_an_unseen_one() {
+        let (state, _endpoint, _docs) = state().await;
+        let lookup = |object: &str| {
+            talk_object_handler(
+                State(state.clone()),
+                Query(TalkObjectQuery {
+                    object: object.to_owned(),
+                }),
+            )
+        };
+
+        let bad = lookup("not-hex").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad).await["error"].is_string());
+
+        // An object this node has never seen gets the talk page's refusal, as a 404.
+        let unknown = lookup(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response_json(unknown).await["error"],
+            id_events::local_events::OBJECT_NOT_VISIBLE
+        );
+
+        // A note this node wrote, with no conversation bound to it, is unbound.
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = lookup(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::OK);
+        let body = response_json(unbound).await;
+        assert_eq!(body["state"], "unbound");
+        assert_eq!(body["object"], note.to_hex());
+        assert!(body["conversation"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_threads_page_by_object_opens_no_conversation_without_a_canonical_binding() {
+        let (state, _endpoint, _docs) = state().await;
+        let page = |object: &str| {
+            talk_threads_page_handler(
+                State(state.clone()),
+                Query(TalkThreadsPageQuery {
+                    group: None,
+                    object: Some(object.to_owned()),
+                }),
+            )
+        };
+        let text = |response: Response| async move {
+            String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+
+        let bad = page("<b>nope</b>").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let body = text(bad).await;
+        assert!(body.contains("class=\"error\""));
+        assert!(!body.contains("<b>nope</b>"));
+
+        let unknown = page(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert!(text(unknown).await.contains("not visible"));
+
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = page(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::NOT_FOUND);
+        let body = text(unbound).await;
+        assert!(body.contains("No conversation this node can read is the talk page"));
+        // No conversation is opened: the page is the plain group form, without the
+        // step and accept forms a named group brings.
+        assert!(body.contains("action=\"/talk/threads\""));
+        assert!(!body.contains("action=\"/talk/threads/accept\""));
+    }
+
+    #[test]
+    fn disputed_object_talk_copy_handles_one_distinct_conversation() {
+        let object = p2panda_core::Hash::digest(b"an object with competing bindings");
+        let conversation = p2panda_core::Hash::digest(b"the shared conversation");
+        let body = disputed_object_threads_content(&object, &[conversation]);
+
+        assert!(body.contains("talk-page bindings"));
+        assert!(body.contains("conflict"));
+        assert!(body.contains("none is opened"));
+        assert!(body.contains("This node can read 1 distinct conversation:"));
+        assert!(!body.contains("these distinct conversations"));
+        assert!(!body.contains("more than one conversation"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 1);
+        assert!(body.contains(&conversation.to_hex()));
+
+        let other = p2panda_core::Hash::digest(b"another distinct conversation");
+        let body = disputed_object_threads_content(&object, &[conversation, other]);
+        assert!(body.contains("This node can read 2 distinct conversations:"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 2);
     }
 
     #[tokio::test]
@@ -4217,6 +3962,69 @@ mod upload_router_tests {
     }
 
     #[tokio::test]
+    async fn seitan_reregistration_for_different_world_returns_conflict() {
+        let (_, mut state, _dir, _endpoint, _docs) = router_with_state().await;
+        let seitan = crate::SeitanState::default();
+        seitan
+            .sign_up_keyed(&seitan_account_key(), "joiner")
+            .unwrap();
+        state.seitan = seitan;
+
+        let opener = id_worlds::world_hub::testing::MemoryOpener::new(false);
+        let dyn_opener: std::sync::Arc<dyn id_worlds::world_hub::WorldOpener> = opener.clone();
+        let hub = id_worlds::world_hub::WorldHub::new(
+            dyn_opener,
+            Some("s3cret".to_owned()),
+            "arena",
+            id_worlds::world_hub::HubLimits::default(),
+        );
+        hub.create("arena").await.unwrap();
+        hub.create("vault").await.unwrap();
+        state.world = Some(hub);
+        let app = create_router(state, WebSecurity::default());
+
+        let token = id_directory::seitan::Token::generate();
+        let first = seitan_register(&app, token.as_str(), Some("s3cret")).await;
+        assert_eq!(first.status(), StatusCode::OK);
+
+        let cross_world_body = serde_json::json!({
+            "token": token.as_str(),
+            "world": "vault",
+            "expires_ms": seitan_now_ms() + 3_600_000,
+        })
+        .to_string();
+        let conflict = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/seitan/invite")
+                    .header("content-type", "application/json")
+                    .header("x-world-admin-token", "s3cret")
+                    .body(Body::from(cross_world_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(conflict.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            seitan_response_json(conflict).await["reason"],
+            "invite_world_mismatch"
+        );
+
+        // Same-world re-registration stays idempotent and admits to the original world.
+        let same_world = seitan_register(&app, token.as_str(), Some("s3cret")).await;
+        assert_eq!(same_world.status(), StatusCode::OK);
+
+        let proof =
+            id_directory::seitan::accept::sign(&token, &seitan_account_key(), 1, seitan_now_ms())
+                .unwrap();
+        let admitted = seitan_admit(&app, &proof).await;
+        assert_eq!(admitted.status(), StatusCode::OK);
+        assert_eq!(seitan_response_json(admitted).await["world"], "arena");
+    }
+
+    #[tokio::test]
     async fn public_entry_point_honours_a_configured_binding() {
         // A host that has already read its app manifest selects the
         // binding through the public API alone (Codex P2 on PR #3894):
@@ -4300,6 +4108,45 @@ mod upload_router_tests {
         let headers = response.headers().clone();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, headers, bytes.to_vec())
+    }
+
+    #[tokio::test]
+    async fn read_only_view_renders_plain_text_without_the_editor() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "notes & ideas.md", "text/markdown", b"A & B <C>").await;
+
+        let (status, headers, body) = get_blob(router, "/view/notes%20%26%20ideas.md").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!headers.contains_key(axum::http::header::LOCATION));
+        assert_eq!(
+            headers[axum::http::header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.contains("<h1>notes &amp; ideas.md</h1>"));
+        assert!(text.contains("<pre>A &amp; B &lt;C&gt;</pre>"));
+        assert!(!text.contains("<script"));
+        assert!(!text.contains("<form"));
+    }
+
+    #[tokio::test]
+    async fn read_only_view_handles_missing_and_nonpreviewable_files() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "sample.bin", "application/octet-stream", b"\0\xff").await;
+        let large = vec![b'x'; usize::try_from(MAX_READ_ONLY_PREVIEW_BYTES).unwrap() + 1];
+        add_tagged_blob(&state, "large.txt", "text/plain", &large).await;
+
+        for name in ["sample.bin", "large.txt"] {
+            let (status, _, body) = get_blob(router.clone(), &format!("/view/{name}")).await;
+            assert_eq!(status, StatusCode::OK);
+            let text = String::from_utf8(body).unwrap();
+            assert!(text.contains("href=\"/blob/"));
+            assert!(text.contains("Open original file"));
+            assert!(!text.contains("<pre>"));
+        }
+
+        let (status, _, _) = get_blob(router, "/view/missing.md").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     // `iroh_blobs::Hash::from_str` panics on text that is not 52 or 64
@@ -5616,7 +5463,12 @@ async fn identity_me_handler(
 ) -> impl IntoResponse {
     let Some((fresh_token, identity)) = state.identity.verify_and_refresh(&params.token).await
     else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        // RFC 9457 problem details (#21544 slice 1): API clients get
+        // the standard error envelope, not a bare status.
+        return super::problem::Problem::about_blank(StatusCode::UNAUTHORIZED)
+            .with_detail("invalid or expired identity token")
+            .with_instance("/api/identity/me")
+            .into_response();
     };
 
     (

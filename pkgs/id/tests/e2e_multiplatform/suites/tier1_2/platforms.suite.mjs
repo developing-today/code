@@ -38,6 +38,15 @@ function resolveDemoAppId(ctx) {
   return 'core-platform-demo';
 }
 
+function resolveNativeSemanticAppId(ctx) {
+  for (const candidate of ['core-platform-demo', 'phpbb', 'sheets', 'docs-viewer']) {
+    if (ctx.targets?.apps?.[candidate]) {
+      return candidate;
+    }
+  }
+  return 'core-platform-demo';
+}
+
 function resolveDemoWebWasm(ctx) {
   const appId = resolveDemoAppId(ctx);
   return requireWasmTarget(ctx, appId, 'web');
@@ -334,11 +343,12 @@ fn main() {
 
         // Verify WASM-in-HTML <roc-wasm-app> embed + <noscript> fallback over HTTP
         const httpBase = requireCoreEndpoint(ctx, 'coreHttp', 'http');
-        const embedRes = await ctx.probes.http.httpRequest(`${httpBase}/embed/core-platform-demo`, {
+        const embedAppId = resolveDemoAppId(ctx);
+        const embedRes = await ctx.probes.http.httpRequest(`${httpBase}/embed/${embedAppId}`, {
           timeoutMs: Math.min(ctx.timeoutMs, 10000),
         });
         ctx.assert.assertEqual(embedRes.status, 200, 'WASM-in-HTML embed route must return 200');
-        const embedCheck = ctx.probes.http.assertWasmInHtmlEmbed(embedRes.bytes, 'core-platform-demo');
+        const embedCheck = ctx.probes.http.assertWasmInHtmlEmbed(embedRes.bytes, embedAppId);
         ctx.assert.assertEqual(embedCheck.ok, true, 'Embed page must contain valid <roc-wasm-app> and <noscript> fallback');
       },
     },
@@ -357,9 +367,15 @@ fn main() {
           'id-platform-html Cargo.toml',
         );
         const httpBase = requireCoreEndpoint(ctx, 'coreHttp', 'http');
-        const url = `${httpBase}/native/core-platform-demo`;
+        const nativeAppId = resolveNativeSemanticAppId(ctx);
+        const url = `${httpBase}/native/${nativeAppId}`;
         const res = await ctx.probes.http.httpRequest(url, { timeoutMs: Math.min(ctx.timeoutMs, 10000) });
         ctx.assert.assertEqual(res.status, 200, `Expected 200 on ${url}`);
+
+        const missingRes = await ctx.probes.http.httpRequest(`${httpBase}/native/nonexistent-app-v36`, {
+          timeoutMs: Math.min(ctx.timeoutMs, 10000),
+        });
+        ctx.assert.assertEqual(missingRes.status, 404, 'Unknown app on /native/* must fail closed with 404');
 
         const semantic = ctx.probes.http.assertNativeSemanticHtmlNoWasm(res.bytes, {
           allowEmbedSlot: false,
@@ -989,7 +1005,8 @@ fn main() {
 
         // Bidirectional web compat gateways for Gopher & Gemini
         const httpBase = requireCoreEndpoint(ctx, 'coreHttp', 'http');
-        for (const route of ['/compat/gopher/core-platform-demo/', '/compat/gemini/core-platform-demo/']) {
+        const compatAppId = resolveNativeSemanticAppId(ctx);
+        for (const route of [`/compat/gopher/${compatAppId}/`, `/compat/gemini/${compatAppId}/`]) {
           const res = await ctx.probes.http.httpRequest(`${httpBase}${route}`, {
             timeoutMs: Math.min(ctx.timeoutMs, 10000),
           });
@@ -1000,6 +1017,12 @@ fn main() {
           });
           ctx.assert.assertEqual(sem.ok, true, `Compat gateway ${route} must serve clean zero-WASM semantic HTML`);
           ctx.assert.assertIncludes(res.text, '[1]', `Compat gateway ${route} must provide numbered links`);
+        }
+        for (const missing of ['/compat/gopher/nonexistent-app-v36/', '/compat/gemini/nonexistent-app-v36/']) {
+          const res = await ctx.probes.http.httpRequest(`${httpBase}${missing}`, {
+            timeoutMs: Math.min(ctx.timeoutMs, 10000),
+          });
+          ctx.assert.assertEqual(res.status, 404, `Unknown app compat gateway ${missing} must fail closed with 404`);
         }
       },
     },

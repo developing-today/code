@@ -52,10 +52,20 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::aggregate::embed_unit_into_shard;
 use crate::embed::DocEmbedder;
 use crate::error::{Error, Result};
+use crate::metadata::{
+    ItemMetadataV1Input, canonical_sensitivity_for_tier, compatibility_extras,
+    write_item_metadata_v1,
+};
 use crate::shards::Tier;
 use crate::stage::{
-    Registry, StagingUnit, check_stage_schema, chunk_artifact_text, open, sha256_hex,
+    Registry, StagingUnit, caller_tier_classification, check_stage_schema, chunk_artifact_text,
+    open, sha256_hex,
 };
+
+/// The decision method recorded on classification records written by
+/// the memory connector: every chunk takes the entry's or file's own
+/// recorded tier.
+pub const MEMORY_CLASSIFICATION_METHOD: &str = "memory-entry-tier";
 use crate::trace::rfc3339_utc;
 
 /// The staging-unit id of the agent-memory corpus — the corpus this
@@ -294,7 +304,17 @@ fn stage_memory_entry_in_transaction(
     let chunks = chunk_artifact_text(&entry.text);
     let source = entry.source_ref();
     let updated_at = entry.updated_at();
-    let meta = serde_json::json!({
+    // The entry's tier is an explicit decision for the whole entry, so
+    // every chunk carries a record at it; without records promotion
+    // fails closed to `secret-bearing` (#21438).
+    let classification = caller_tier_classification(
+        &source,
+        &chunks,
+        entry.sensitivity,
+        now,
+        MEMORY_CLASSIFICATION_METHOD,
+    );
+    let legacy_metadata = serde_json::json!({
         "corpus": AGENT_MEMORY_UNIT,
         "agent": entry.agent,
         "source_ref": source,
@@ -306,8 +326,22 @@ fn stage_memory_entry_in_transaction(
         "lancedb_id": entry.id,
         "staged_at": now,
         "chunks": chunks.len(),
-    })
-    .to_string();
+        "classification": classification,
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &entry.text,
+            kind: "prose",
+            sensitivity: canonical_sensitivity_for_tier(entry.sensitivity),
+            chunking_strategy: "boundary-safe",
+            chunk_count: chunks.len(),
+            producer: "memory",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     let existing = conn
         .query_row(
             "SELECT id, text, sensitivity, meta FROM items \
@@ -336,15 +370,16 @@ fn stage_memory_entry_in_transaction(
                 && sensitivity == entry.sensitivity.name()
                 && old_meta
                     .as_deref()
-                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .and_then(|raw| compatibility_extras(raw.as_bytes()))
                     .is_some_and(|old| {
-                        let new: serde_json::Value =
-                            serde_json::from_str(&meta).unwrap_or_default();
-                        old.get("updated_at") == new.get("updated_at")
-                            && old.get("agent") == new.get("agent")
-                            && old.get("category") == new.get("category")
-                            && old.get("importance") == new.get("importance")
-                            && old.get("sensitivity") == new.get("sensitivity")
+                        old.get("updated_at") == legacy_metadata.get("updated_at")
+                            && old.get("agent") == legacy_metadata.get("agent")
+                            && old.get("category") == legacy_metadata.get("category")
+                            && old.get("importance") == legacy_metadata.get("importance")
+                            && old.get("sensitivity") == legacy_metadata.get("sensitivity")
+                            // Items staged before classification records
+                            // existed re-stage once so they gain them.
+                            && old.get("classification").is_some()
                     });
             if unchanged {
                 return Ok((id, false));
@@ -850,7 +885,7 @@ impl MemoryFile {
 /// Format a filesystem modification instant as RFC 3339 UTC
 /// (second precision). Times before the unix epoch report `None`
 /// and let the caller fall back to the staging instant.
-fn system_time_rfc3339(mtime: std::time::SystemTime) -> Option<String> {
+pub(crate) fn system_time_rfc3339(mtime: std::time::SystemTime) -> Option<String> {
     let secs = mtime.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
     // Days-to-civil, shared with the `atlas-stage now_utc` helper:
     // RFC 3339 records when, not sub-second detail.
@@ -993,7 +1028,17 @@ fn stage_memory_file_in_transaction(
     check_stage_schema(conn)?;
     let chunks = chunk_artifact_text(&file.text);
     let source = file.source_ref();
-    let meta = serde_json::json!({
+    // The file's tier is an explicit decision for the whole file, so
+    // every chunk carries a record at it; without records promotion
+    // fails closed to `secret-bearing` (#21438).
+    let classification = caller_tier_classification(
+        &source,
+        &chunks,
+        file.sensitivity,
+        now,
+        MEMORY_CLASSIFICATION_METHOD,
+    );
+    let legacy_metadata = serde_json::json!({
         "corpus": FLEET_MEMORY_UNIT,
         "agent": Option::<String>::None,
         "source_ref": source,
@@ -1003,8 +1048,22 @@ fn stage_memory_file_in_transaction(
         "rel_path": file.rel_path,
         "staged_at": now,
         "chunks": chunks.len(),
-    })
-    .to_string();
+        "classification": classification,
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &file.text,
+            kind: "prose",
+            sensitivity: canonical_sensitivity_for_tier(file.sensitivity),
+            chunking_strategy: "boundary-safe",
+            chunk_count: chunks.len(),
+            producer: "memory_file",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     let existing = conn
         .query_row(
             "SELECT id, text, sensitivity, meta FROM items \
@@ -1033,12 +1092,13 @@ fn stage_memory_file_in_transaction(
                 && sensitivity == file.sensitivity.name()
                 && old_meta
                     .as_deref()
-                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .and_then(|raw| compatibility_extras(raw.as_bytes()))
                     .is_some_and(|old| {
-                        let new: serde_json::Value =
-                            serde_json::from_str(&meta).unwrap_or_default();
-                        old.get("updated_at") == new.get("updated_at")
-                            && old.get("sensitivity") == new.get("sensitivity")
+                        old.get("updated_at") == legacy_metadata.get("updated_at")
+                            && old.get("sensitivity") == legacy_metadata.get("sensitivity")
+                            // Items staged before classification records
+                            // existed re-stage once so they gain them.
+                            && old.get("classification").is_some()
                     });
             if unchanged {
                 return Ok((id, false));

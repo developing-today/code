@@ -1,7 +1,9 @@
-# Hosted data-plane scaffold (#5199). LOCAL ONLY: this config is for
-# wrangler dev / tests. No account-level deployment, production binding,
-# or billable resource is authorized by this package — deployment and the
-# real-account jurisdiction canary are gated on #2285 / #3403.
+# Hosted data-plane config (#5199). LOCAL DEV & TEST SCAFFOLD: keeps all
+# three jurisdiction R2 bindings (us/eu/fedramp) required by
+# test/routing.test.ts. Production deployment uses the sibling
+# wrangler.deploy.toml via .github/workflows/id-hosted-worker-deploy.yml
+# (#27686), which binds the provisioned US/EU buckets and omits
+# unentitled WFP/FedRAMP bindings.
 name = "id-hosted-worker"
 main = "src/worker.ts"
 compatibility_date = "2025-06-01"
@@ -29,6 +31,21 @@ class_name = "TenantOpsDO"
 name = "PUBLIC_PLANE"
 class_name = "PublicPlaneDO"
 
+# #29536: the plaintext blob holder ledger, one object per
+# (jurisdiction, hash shard), named through routing.blobHolderStub.
+# UserDO admits and releases holders on plaintext upload and delete.
+# Ledgers start dry: nothing is deleted until a backfill completes.
+[[durable_objects.bindings]]
+name = "BLOB_HOLDERS"
+class_name = "BlobHolderDO"
+
+# #15538: the authenticated front door dispatches D1 tenants into
+# per-tenant User Worker scripts. Each script is uploaded with only its
+# own TENANT_DB D1 binding; its name is derived from tenant_db.database_id.
+[[dispatch_namespaces]]
+binding = "TENANT_WORKERS"
+namespace = "id-tenant-workers"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserDO"]
@@ -41,29 +58,34 @@ new_sqlite_classes = ["TenantOpsDO"]
 tag = "v3"
 new_sqlite_classes = ["PublicPlaneDO"]
 
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["BlobHolderDO"]
+
 # GC sweep schedule (#12807): one sweep epoch per jurisdiction's
-# public plane every six hours, ending in the CDN epoch advance.
-# Declared for the local scaffold; it becomes a live trigger only
-# when this Worker deploys (gates #2285 / #3403), at which point it
-# is registered as a Surface 7 schedule in
-# doc/fleet-schedule-registry.md in the same pass.
+# public plane every six hours, ending in the CDN epoch advance. The
+# hourly trigger runs only the blob holder backfill (#29536) and the
+# metering rollup (#23109), which both trigger as well.
+# Deployed via wrangler.deploy.toml (#27686) and tracked as a Surface 7
+# schedule in doc/fleet-schedule-registry.md.
 [triggers]
-crons = ["23 */6 * * *"]
+crons = ["23 */6 * * *", "41 * * * *"]
 
 # One shared control-plane registry for every front-door request and
-# tenant-operations read. The placeholder is local-only; deployments
-# create and bind the central tenancy database separately.
+# tenant-operations read. Provisioned D1 database_id on Cloudflare account
+# 234b866b99ce2b142d7963d8d139cbfa with migrations 0001..0005 applied
+# (schema_version = '5', #27686).
 [[d1_databases]]
 binding = "TENANCY_DB"
 database_name = "id-hosted-tenancy"
-database_id = "00000000-0000-0000-0000-000000000001"
+database_id = "daf46d3c-3961-4ed7-8318-cf0bec6d2294"
 migrations_dir = "tenancy/migrations"
 
-# Slice A of #3811 (#9954) + #3401: local blob bytes use one immutable
-# bucket per supported jurisdiction. The routing module chooses the
-# binding from authoritative jurisdiction and fails closed if it is
-# missing. No production bucket is provisioned by this config (account
-# gates #2285 / #3403 stay untouched).
+# Slice A of #3811 (#9954) + #3401: blob bytes use one immutable bucket
+# per supported jurisdiction. The routing module chooses the binding from
+# authoritative jurisdiction and fails closed if missing. US and EU
+# buckets are provisioned (#27686); FedRAMP returns HTTP 403 code 10003
+# on the current account and is omitted from wrangler.deploy.toml.
 [[r2_buckets]]
 binding = "BLOBS_US"
 bucket_name = "id-hosted-blobs-us"
@@ -75,3 +97,19 @@ bucket_name = "id-hosted-blobs-eu"
 [[r2_buckets]]
 binding = "BLOBS_FEDRAMP"
 bucket_name = "id-hosted-blobs-fedramp"
+
+# #9935: world-owned blobs use separate jurisdiction buckets and must not
+# share the per-user BLOBS_* objects. US and EU buckets are provisioned
+# (#27686, deployed via wrangler.deploy.toml); FedRAMP returns HTTP 403
+# code 10003 on the current account and is omitted from wrangler.deploy.toml.
+[[r2_buckets]]
+binding = "WORLD_BLOBS_US"
+bucket_name = "id-world-blobs-us"
+
+[[r2_buckets]]
+binding = "WORLD_BLOBS_EU"
+bucket_name = "id-world-blobs-eu"
+
+[[r2_buckets]]
+binding = "WORLD_BLOBS_FEDRAMP"
+bucket_name = "id-world-blobs-fedramp"

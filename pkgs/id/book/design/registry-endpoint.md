@@ -26,9 +26,11 @@ fields of §4 (`attributed_search`, `fresh_search`, `list_freshness`);
 lists alone. `registry_view` turns those rows into the one view model every
 surface renders: rows with their keys, attribution, lookalike notices, tag
 hints and freshness, plus each served list's policy and each refused list's
-reason. The `id registry` CLI (#18468) prints it, as lines or with `--json`:
-`id registry --list <file or dir> browse`, `search [Q] --tag T --occupancy
-X` and `detail <world_id or prefix>`. The read-only HTTP routes (#18467)
+reason. The `id registry` CLI (#18468) prints it, as lines or with `--json`,
+accepting repeatable `--list <file or dir>` and optional repeatable
+`--registry-key <hex>`: `id registry --list <file or dir> browse
+[--occupancy X]`, `search [Q] [--tag T] [--occupancy X]` and `detail
+<world_id or prefix>`. The read-only HTTP routes (#18467)
 answer the same view under `/api/registry` (`worlds`, `worlds/{world}`,
 `lists` and `counters`). An operator serves them with `id serve --web
 --registry-list <file or dir>`, adding `--registry-key <hex>` to serve only
@@ -64,12 +66,12 @@ subscribed lists, no crawl and no aggregation feed.
 
 The filters are all optional and conjunctive:
 
-| Filter | Matches | Notes |
-| --- | --- | --- |
-| `q` | Case-insensitive substring over `name` and `description` | An empty `q` lists everything live |
-| `tag` | Exact, case-insensitive match against the announcement's `tags` | A tag is a discovery hint, never a claim the endpoint vouches for |
-| `occupancy` | Exactly one of `has_room`, `near_full`, `full` | Coarse on purpose; the endpoint never invents precision the announcements withhold |
-| `visibility` | `listed` only, always | Unlisted worlds are refused at inclusion and again at read time |
+| Filter       | Matches                                                         | Notes                                                                              |
+| ------------ | --------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `q`          | Case-insensitive substring over `name` and `description`        | An empty `q` lists everything live                                                 |
+| `tag`        | Exact, case-insensitive match against the announcement's `tags` | A tag is a discovery hint, never a claim the endpoint vouches for                  |
+| `occupancy`  | Exactly one of `has_room`, `near_full`, `full`                  | Coarse on purpose; the endpoint never invents precision the announcements withhold |
+| `visibility` | `listed` only, always                                           | Unlisted worlds are refused at inclusion and again at read time                    |
 
 Ordering is fixed: by name, then by `world_id`. There is no relevance
 ranking to tune.

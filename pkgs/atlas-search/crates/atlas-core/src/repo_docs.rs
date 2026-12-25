@@ -1,5 +1,9 @@
 //! Offline, replay-safe connector for the four fleet repositories' Markdown docs.
 use crate::error::{Error, Result};
+use crate::metadata::{
+    ItemMetadataV1Input, canonical_sensitivity_for_tier, compatibility_extras,
+    write_item_metadata_v1,
+};
 use crate::shards::Tier;
 use crate::stage::{check_stage_schema, chunk_artifact_text, sha256_hex};
 use crate::trace::rfc3339_utc;
@@ -79,22 +83,40 @@ pub fn ingest_repo_docs(
     for (repo, path, text, updated_at) in documents {
         let source = format!("{repo}:{path}");
         let chunks = chunk_artifact_text(&text);
-        let meta = serde_json::json!({
+        let legacy_metadata = serde_json::json!({
             "corpus": REPO_DOCS_UNIT, "agent": agent, "source_ref": source,
             "updated_at": updated_at, "sensitivity": sensitivity.name(), "zone": "fleet",
             "repo": repo, "path": path, "language": "markdown", "chunks": chunks.len()
-        })
-        .to_string();
+        });
+        let legacy_extras = legacy_metadata
+            .as_object()
+            .cloned()
+            .ok_or_else(|| Error::fatal("repo-docs: legacy metadata must be an object"))?;
+        let meta = write_item_metadata_v1(
+            ItemMetadataV1Input {
+                unit_id: REPO_DOCS_UNIT,
+                source: &source,
+                text: &text,
+                kind: "prose",
+                sensitivity: canonical_sensitivity_for_tier(sensitivity),
+                chunking_strategy: "boundary-safe",
+                chunk_count: chunks.len(),
+                producer: "repo_docs",
+                staged_at: now,
+            },
+            &legacy_metadata,
+        )?;
         let existing = tx.query_row(
             "SELECT id,text,meta,sensitivity FROM items WHERE unit_id=?1 AND kind='prose' AND source=?2",
             params![REPO_DOCS_UNIT, source],
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?))
         ).optional().map_err(db_error)?;
         let id = if let Some((id, old_text, old_meta, old_tier)) = existing {
-            if old_text == text
-                && old_meta.as_deref() == Some(meta.as_str())
-                && old_tier == sensitivity.name()
-            {
+            let metadata_unchanged = old_meta
+                .as_deref()
+                .and_then(|raw| compatibility_extras(raw.as_bytes()))
+                .is_some_and(|old_extras| old_extras == legacy_extras);
+            if old_text == text && metadata_unchanged && old_tier == sensitivity.name() {
                 continue;
             }
             tx.execute(

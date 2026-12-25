@@ -113,6 +113,7 @@ fn flip_signs_metadata_and_responses_with_the_new_key() {
             "http://127.0.0.1:8914/saml/acs",
             "_request-1",
             &[],
+            idp_provider::saml::AuthenticationContext::Unknown,
         )
         .unwrap();
     Crypto::verify_signed_xml(&response, &new.cert, Some("ID")).unwrap();

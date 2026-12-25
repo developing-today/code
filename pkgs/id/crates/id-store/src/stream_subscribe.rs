@@ -120,6 +120,12 @@ impl StreamCursor {
         self.sequence
     }
 
+    /// Returns `true` when this cursor points to genesis (sequence 0).
+    #[must_use]
+    pub const fn is_genesis(&self) -> bool {
+        self.sequence == 0
+    }
+
     /// The record ID of the chunk just before the resume point;
     /// `None` only at genesis.
     #[must_use]
@@ -335,6 +341,30 @@ impl SubscribePage {
     pub const fn terminal(&self) -> Option<TerminalOutcome> {
         self.terminal
     }
+
+    /// Number of [`Delivery::Chunk`] items carried by this page
+    /// (excluding any trailing heartbeat or terminal event).
+    #[must_use]
+    pub fn chunk_count(&self) -> usize {
+        self.events
+            .iter()
+            .filter(|event| matches!(event, Delivery::Chunk { .. }))
+            .count()
+    }
+
+    /// Returns `true` when this page carries a terminal outcome.
+    #[must_use]
+    pub const fn is_terminal(&self) -> bool {
+        self.terminal.is_some()
+    }
+
+    /// Returns `true` when this page carries a live-head heartbeat event.
+    #[must_use]
+    pub fn has_heartbeat(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event, Delivery::Heartbeat { .. }))
+    }
 }
 
 /// How a stream resolves for a reader right now, under the
@@ -506,15 +536,20 @@ impl StreamSubscription {
 
     /// Re-folds the subscription against the stream's current
     /// lifecycle and retained records as it grows (or is pruned).
-    /// The previously validated chain prefix must be preserved —
-    /// the fold checks it against the lifecycle's chain, which is
-    /// append-only, so a rewritten history cannot fold.
+    /// The previously validated chain prefix must be preserved:
+    /// the incoming lifecycle must contain the last accepted head
+    /// record at its original sequence. Its hash commits to the
+    /// entire prefix, including records no longer retained and
+    /// chunks this subscription has not consumed yet.
     ///
     /// # Errors
     ///
-    /// As the fold in [`StreamSubscription::subscribe`]. When the
-    /// retention floor has moved past this subscription's
-    /// position, refresh fails with
+    /// As the fold in [`StreamSubscription::subscribe`], plus
+    /// [`SubscribeError::ChainMismatch`] when the replacement
+    /// lifecycle rolls the head behind an accepted one or rewrites
+    /// its accepted prefix. Continuity or fold validation failures
+    /// leave the subscription unchanged. When the retention floor has moved
+    /// past this subscription's position, refresh fails with
     /// [`SubscribeError::CursorExpired`] and the subscription is
     /// dead: later polls fail the same way.
     pub fn refresh(
@@ -526,6 +561,7 @@ impl StreamSubscription {
         if lifecycle.descriptor().stream_id != self.stream_id {
             return Err(SubscribeError::Stream(StreamError::StreamMismatch));
         }
+        self.check_continuity(lifecycle)?;
         let folded = Self::fold(lifecycle, records, retained_from, &self.context)?;
         self.records = records.to_vec();
         self.retained_from = retained_from;
@@ -688,6 +724,74 @@ impl StreamSubscription {
         self.state
     }
 
+    /// Chain head sequence observed at the last fold.
+    #[must_use]
+    pub const fn head(&self) -> u64 {
+        self.head
+    }
+
+    /// Retention floor sequence observed at the last fold.
+    #[must_use]
+    pub const fn retained_from(&self) -> u64 {
+        self.retained_from
+    }
+
+    /// Number of undelivered chunks between this subscription's cursor
+    /// and the last folded chain head (consumer lag).
+    #[must_use]
+    pub const fn lag(&self) -> u64 {
+        self.head.saturating_sub(self.position.sequence())
+    }
+
+    /// Returns `true` when this subscription's cursor has reached the
+    /// last folded chain head.
+    #[must_use]
+    pub const fn is_caught_up(&self) -> bool {
+        self.position.sequence() >= self.head
+    }
+
+    /// Returns `true` if [`StreamSubscription::cancel`] has been called.
+    #[must_use]
+    pub const fn is_cancelled(&self) -> bool {
+        self.cancelled
+    }
+
+    /// Returns `true` if a refresh observed that the retention floor
+    /// moved past this subscription's cursor.
+    #[must_use]
+    pub const fn is_expired(&self) -> bool {
+        self.expired
+    }
+
+    /// Returns `true` once the terminal page has been delivered.
+    #[must_use]
+    pub const fn is_terminal_delivered(&self) -> bool {
+        self.terminal_delivered
+    }
+
+    /// Refuses a replacement lifecycle that rolls back or rewrites
+    /// the previously accepted chain. The stored head record ID
+    /// commits, through the chain's `prev_record_id` hash links, to
+    /// every earlier accepted record — so one lookup at
+    /// `head - 1` protects the entire prefix, retained or not.
+    fn check_continuity(&self, lifecycle: &StreamLifecycle) -> Result<(), SubscribeError> {
+        if self.head == 0 {
+            return Ok(());
+        }
+        let head_record_id = self.head_record_id.ok_or(SubscribeError::ChainMismatch {
+            sequence: self.head,
+        })?;
+        let index = usize::try_from(self.head - 1).map_err(|_| SubscribeError::ChainMismatch {
+            sequence: self.head,
+        })?;
+        if lifecycle.chain().get(index).copied() != Some(head_record_id) {
+            return Err(SubscribeError::ChainMismatch {
+                sequence: self.head,
+            });
+        }
+        Ok(())
+    }
+
     fn validate_cursor(
         lifecycle: &StreamLifecycle,
         sequence: u64,
@@ -816,9 +920,11 @@ pub enum SubscribeError {
         /// The chain head at validation time.
         head: u64,
     },
-    /// A retained record does not fold onto the accepted chain.
+    /// A retained record does not fold onto the accepted chain,
+    /// or a refresh does not preserve the accepted head anchor.
     ChainMismatch {
-        /// The first sequence that does not fold.
+        /// The mismatching record's sequence, or the previously
+        /// accepted head sequence when continuity is broken.
         sequence: u64,
     },
     /// The terminal page has already been delivered.
@@ -946,4 +1052,93 @@ fn content_id_from_value(value: &Value) -> Result<ContentId, SubscribeError> {
         .try_into()
         .map_err(|_| SubscribeError::malformed("content ID digest must be 32 bytes"))?;
     Ok(ContentId::new(profile, digest))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::stream_record::StreamDescriptor;
+
+    fn sample_content_id(byte: u8) -> ContentId {
+        let profile = HashProfile::from_token("raw-blake3-256").unwrap();
+        ContentId::new(profile, [byte; 32])
+    }
+
+    #[test]
+    fn cursor_and_page_health_queries_reflect_delivery_state() {
+        let genesis = StreamCursor::genesis();
+        assert!(genesis.is_genesis());
+
+        let record_id = ChunkRecordId::from_content_id(sample_content_id(1));
+        let next = StreamCursor::new(1, Some(record_id)).unwrap();
+        assert!(!next.is_genesis());
+
+        let live_page = SubscribePage {
+            events: vec![
+                Delivery::Chunk {
+                    sequence: 0,
+                    record_id,
+                    payload_id: sample_content_id(2),
+                    media_type: "text/plain".to_owned(),
+                },
+                Delivery::Heartbeat {
+                    watermark: next,
+                    state: StreamState::Open,
+                },
+            ],
+            next_cursor: next,
+            truncated: false,
+            terminal: None,
+        };
+        assert_eq!(live_page.chunk_count(), 1);
+        assert!(live_page.has_heartbeat());
+        assert!(!live_page.is_terminal());
+
+        let terminal_page = SubscribePage {
+            events: vec![Delivery::Terminal {
+                outcome: TerminalOutcome::Cancelled,
+            }],
+            next_cursor: next,
+            truncated: false,
+            terminal: Some(TerminalOutcome::Cancelled),
+        };
+        assert_eq!(terminal_page.chunk_count(), 0);
+        assert!(!terminal_page.has_heartbeat());
+        assert!(terminal_page.is_terminal());
+    }
+
+    #[test]
+    fn subscription_lag_and_lifecycle_queries_track_head_and_cancel() {
+        let desc = StreamDescriptor::open(
+            NamespaceId::new([3u8; 32]),
+            "text/plain",
+            [7u8; 32],
+            1_700_000_000,
+        )
+        .unwrap();
+        let lifecycle = StreamLifecycle::new(desc, b"tenant-a".to_vec(), None).unwrap();
+        let ctx =
+            SubscriberContext::new(b"tenant-a".to_vec(), NamespaceId::new([3u8; 32])).unwrap();
+
+        let mut sub = StreamSubscription::subscribe(&lifecycle, &[], 0, ctx, true).unwrap();
+        assert_eq!(sub.head(), 0);
+        assert_eq!(sub.retained_from(), 0);
+        assert_eq!(sub.lag(), 0);
+        assert!(sub.is_caught_up());
+        assert!(!sub.is_cancelled());
+        assert!(!sub.is_expired());
+        assert!(!sub.is_terminal_delivered());
+
+        let page = sub.poll(4, true).unwrap();
+        assert_eq!(page.chunk_count(), 0);
+        assert!(page.has_heartbeat());
+        assert!(!page.is_terminal());
+
+        sub.cancel();
+        assert!(sub.is_cancelled());
+        let cancelled = sub.poll(4, true).unwrap();
+        assert!(cancelled.is_terminal());
+        assert!(sub.is_terminal_delivered());
+    }
 }

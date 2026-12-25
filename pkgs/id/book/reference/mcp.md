@@ -2,19 +2,22 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-caps/src/mcp_bridge.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-caps/src/mcp_policy.rs
 
-This chapter documents the MCP bridge **as it stands**. The short version: there is a translator and a policy layer, and there is no server.
+This chapter documents the MCP bridge **as it stands**. ID also has a separate general-purpose MCP gateway with a stdio host; the agents-in-worlds bridge below remains a translator and policy layer, not the gateway's backend.
 
 ## What does not exist
 
-- There is **no MCP server** in `pkgs/id`: no standalone server binary.
-- There is **no MCP transport**: no stdio transport and no HTTP transport.
-- There is **no JSON-RPC `tools/list` implementation**.
-- There is **no mcpx or home wiring** for ID. Searching `home/common/mcpx-settings.nix` finds no ID or world MCP server at all; its remote MCP entry is Atlas Search, with a gate token from `services.mcpx.environmentFile`. Neither `home/` nor `nixos/` contains an ID MCP entry.
+- `id mcp serve` provides newline-delimited JSON-RPC stdio for the general `id_caps::mcp_gateway` surface. It answers initialization, tool listing and built-in management tools, and forwards calls to local MCP servers named with `--stdio`.
+- The stdio host has **no graph-backed publication resolver or endpoint transport yet**. Attach requests fail closed as unresolved, and published endpoint tools cannot be listed or called.
+- There is **no HTTP MCP transport** and **no mcpx or home wiring** for ID. Searching `home/common/mcpx-settings.nix` finds no ID or world MCP server at all; its remote MCP entry is Atlas Search, with a gate token from `services.mcpx.environmentFile`. Neither `home/` nor `nixos/` contains an ID MCP entry.
 - There is **no gate-token environment variable for the ID MCP bridge**. The bridge reads no environment variables. The nearest authentication environment names are the world and web ones in [Configuration and environment](configuration.md) — `ID_WORLD_CAPABILITY`, `ID_WORLD_ADMIN_TOKEN`, `ID_WEB_TOKEN` — and the bridge itself never reads any of them.
+
+## General gateway command
+
+Run `id mcp serve` as an MCP client's stdio child process. It reads one JSON-RPC message per input line, writes each response as one output line and exits cleanly at EOF. Its built-in `id_mcp_status`, `id_mcp_attach` and `id_mcp_detach` tools manage the runtime attach registry. Each `--stdio NAME=COMMAND` (repeatable) names a local MCP server that `id` starts with `sh -c` on first use and speaks to over its stdin and stdout. It attaches at start as `stdio:NAME`, and its tools are listed as `<name>_<tool>`. When one of these servers sends `notifications/tools/list_changed`, the gateway re-reads tool lists straight away and sends its own `notifications/tools/list_changed` to the client if the merged list changed. Changes that arrive within half a second of each other share one re-read. A runtime `id_mcp_attach` resolves only names configured this way, so it can never start a command of its own. Since this host does not yet resolve graph publications, any other attach target is reported as unresolved. With `--nav`, it also lists the read-only `id_nav` tool, the agent surface of the native graph navigation API: a call's arguments are one navigation request (`op`, `target`, and optionally `edge_kinds`, `direction`, `cursor`, `page_size`, `to`, `max_depth`), answered over this node's note graph in `--event-store` by the same executor as `id nav`. The result's text and `structuredContent` are the answer `id nav --json` prints; a refusal such as an unknown target or a cursor from another request is a result with `isError` set, not a JSON-RPC error. With `--board-store PATH --board HASH` (and optionally `--hide HASH` and `--mute KEY`, each repeatable), the composed view of that board joins the graph as it does for `id nav --board-store`, read from the store again for every call; if the store cannot be read, the call is a result with `isError` set. See [`id nav`](cli-host-nav.md#id-nav--native-graph-navigation). This command does not expose the agents-in-worlds tools described below.
 
 ### What a reader would need for a live MCP client
 
-A live MCP client needs a server process speaking MCP over a transport, advertising a tool list it can call. None of that exists for ID today. To use an agent with an ID world now, the agent must speak the world session protocol directly — the frames in [WebSocket protocols](websockets.md) — or be driven through the library translator below by a host that supplies its own transport. The design for a live bridge is carried in the design chapter [Design: agents in worlds and the MCP bridge](../design/agents-mcp.md); nothing in this chapter should be read as a connection recipe.
+A client can connect to `id mcp serve` over stdio and discover the gateway's built-in management tools. Local stdio MCP servers are usable through `--stdio`; graph-published MCP endpoints are not usable until graph resolution is implemented. To use an agent with an ID world, the agent still needs to speak the world session protocol directly — the frames in [WebSocket protocols](websockets.md) — or be driven through the library translator below by a host that supplies its own world-session transport. This general gateway does not implement the agents-in-worlds server or policy design.
 
 ## What exists: the id-caps translator
 
@@ -30,20 +33,19 @@ The bridge is **authority-free**:
 
 Tool definitions are pinned at session start by SHA-256 over their canonical JSON (`BridgeSession::start` / `verify_definitions`). If the definition set changes, the session terminates permanently. This is an anti-poisoning rule: a tool list that changes mid-session is treated as hostile, not as an update.
 
-## The 8 v1 tools
+## The 7 v1 tools
 
-`v1_tool_definitions()` in `mcp_bridge.rs` defines 8 tools, in this pinned order.
+`v1_tool_definitions()` in `mcp_bridge.rs` defines 7 tools, in this pinned order.
 
-| #   | Tool               | Maps to            | Ceiling key      | Parameters                                                                                                                             | Behaviour                                                                                                                                                                                                     |
-| --- | ------------------ | ------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `world.join`       | `session.presence` | `presence`       | `capability: string` (required), `after: u64` (optional)                                                                               | Sends `{type:"join", capability, after, agent_profile:true}`. A second join returns `AlreadyJoined`.                                                                                                          |
-| 2   | `world.leave`      | `session.presence` | `presence`       | none                                                                                                                                   | No frame exists for leaving: returns `ToolAction::Close`. Presence is connection-scoped, so leaving is closing.                                                                                               |
-| 3   | `screen.read`      | `screen.read`      | `screen.read`    | none                                                                                                                                   | Local answer: the latest full `view` text plus pending semantic-diff changes. Reading drains the pending changes. Sends no frame.                                                                             |
-| 4   | `screen.subscribe` | `screen.subscribe` | `screen.read`    | `region` (optional: `{x, y, width, height}`, all `u64`), `event_classes` (optional string array). At least one of the two is required. | Sends `{type:"screen_subscribe", …}`.                                                                                                                                                                         |
-| 5   | `object.inspect`   | `object.inspect`   | `screen.read`    | `entity_ref` (required, any JSON value; keyed by its JSON string)                                                                      | Local answer from observed `object_changed` diffs. When nothing is known: `"object not in the observed screen state"`. Sends no frame.                                                                        |
-| 6   | `program.invoke`   | `input`            | `program.invoke` | `program`: non-empty string, `object`: non-empty string, `arguments`: string, `screen_revision`: optional `u64`                        | Sends exactly one `{type:"input", data_hex: hex(arguments), screen_revision?}` frame. No chaining: one call, one frame. `program` and `object` are validated here and allowlist-enforced by the policy layer. |
-| 7   | `chat.post`        | `chat.post`        | `chat.post`      | `text: string` (required), `screen_revision`: optional `u64`                                                                           | Sends `{type:"chat", text, screen_revision?}`.                                                                                                                                                                |
-| 8   | `presence.set`     | `presence.set`     | `presence`       | —                                                                                                                                      | Listed but unimplemented in v1: always refused. See below.                                                                                                                                                    |
+| #   | Tool               | Maps to            | Ceiling key      | Parameters                                                                                                                                                                              | Behaviour                                                                                                                                                                                                     |
+| --- | ------------------ | ------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `world.join`       | `session.presence` | `presence`       | `capability: string` (required), `after: u64` (optional), `expected_module_hash: string` and `expected_release_identity: string` (optional; required by a world with an active program) | Sends `{type:"join", capability, after, agent_profile:true}`. A second join returns `AlreadyJoined`.                                                                                                          |
+| 2   | `world.leave`      | `session.presence` | `presence`       | none                                                                                                                                                                                    | No frame exists for leaving: returns `ToolAction::Close`. Presence is connection-scoped, so leaving is closing.                                                                                               |
+| 3   | `screen.read`      | `screen.read`      | `screen.read`    | none                                                                                                                                                                                    | Local answer: the latest full `view` text plus pending semantic-diff changes. Reading drains the pending changes. Sends no frame.                                                                             |
+| 4   | `screen.subscribe` | `screen.subscribe` | `screen.read`    | `region` (optional: `{x, y, width, height}`, all `u64`), `event_classes` (optional string array). At least one of the two is required.                                                  | Sends `{type:"screen_subscribe", …}`.                                                                                                                                                                         |
+| 5   | `object.inspect`   | `object.inspect`   | `screen.read`    | `entity_ref` (required, any JSON value; keyed by its JSON string)                                                                                                                       | Local answer from observed `object_changed` diffs. When nothing is known: `"object not in the observed screen state"`. Sends no frame.                                                                        |
+| 6   | `program.invoke`   | `input`            | `program.invoke` | `program`: non-empty string, `object`: non-empty string, `arguments`: string, `screen_revision`: optional `u64`                                                                         | Sends exactly one `{type:"input", data_hex: hex(arguments), screen_revision?}` frame. No chaining: one call, one frame. `program` and `object` are validated here and allowlist-enforced by the policy layer. |
+| 7   | `chat.post`        | `chat.post`        | `chat.post`      | `text: string` (required), `screen_revision`: optional `u64`                                                                                                                            | Sends `{type:"chat", text, screen_revision?}`.                                                                                                                                                                |
 
 Session rule: every tool except `world.join` requires a joined session. Calling one before joining returns `NotJoined`.
 
@@ -59,11 +61,18 @@ world.export
 host.exec
 ```
 
-Any other unrecognised name returns `BridgeError::UnknownTool`. The forbidden list and the unknown-tool error are different answers: a forbidden name is a name the surface has considered and excluded; an unknown name was never part of the surface.
+Any other unrecognised name returns `BridgeError::UnknownTool`. The forbidden list and the unknown-tool error are different answers: a forbidden name is a name the surface has considered and excluded; an unknown name is not on the current surface (including a removed name).
 
-### `presence.set`: a pinned tool the bridge always refuses (WEB-13)
+### `presence.set` was removed (WEB-13, resolved)
 
-`presence.set` is one of the 8 pinned `v1_tool_definitions()`, so a client discovering the surface is offered it. Calling it always fails: `tool_action` refuses it unconditionally with `BridgeError::NoFrameMapping`. The reason is structural — presence _is_ the join. There is no presence frame in the world session protocol to map the call onto. That is disagreement WEB-13: the v1 surface lists a tool that can never succeed in v1.
+The surface once pinned an eighth tool, `presence.set`. It could never succeed:
+`tool_action` refused it unconditionally with `BridgeError::NoFrameMapping`
+because presence _is_ the join and the world session protocol has no presence
+frame to map the call onto. That was disagreement WEB-13. #22376 resolved it by
+removing the tool from the definitions and dispatch rather than adding a frame.
+The name now returns `BridgeError::UnknownTool`, like any name outside the
+surface, before or after joining; a session pinned to the seven-tool set
+terminates if presented the former eight-tool set.
 
 ## The policy layer: PolicySession
 
@@ -82,16 +91,17 @@ Two further rules are enforced in the same layer:
 
 The ceiling and quota come from a `RoleGrant`, set by the owner at grant time and never widened by the session:
 
-| Field            | Meaning                                                       |
-| ---------------- | ------------------------------------------------------------- |
-| `agent_key`      | `[u8; 32]`, the agent's key.                                  |
-| `agent_label`    | The agent's label.                                            |
-| `owner`          | The granting owner.                                           |
-| `world`          | The world the grant covers.                                   |
-| `capability_ref` | The delegation/grant record ID, stamped on every audit event. |
-| `ceiling`        | A `CapabilityCeiling`.                                        |
-| `quota`          | A `Quota`.                                                    |
-| `rate_limits`    | A list of `RateLimit{tool, max_calls, window_secs}`.          |
+| Field            | Meaning                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `agent_key`      | `[u8; 32]`, the agent's key.                                                           |
+| `agent_label`    | The agent's label.                                                                     |
+| `owner`          | The granting owner.                                                                    |
+| `world`          | The world the grant covers.                                                            |
+| `capability_ref` | The delegation/grant record ID, stamped on every audit event.                          |
+| `ceiling`        | A `CapabilityCeiling`.                                                                 |
+| `role`           | The role name (`String`) the grant was made under; keys the per-role quota ledger.     |
+| `quota_class`    | A `QuotaClass` defining the role's `Quota` budget and replenishment cadence (`#8301`). |
+| `rate_limits`    | A list of `RateLimit{tool, max_calls, window_secs}`.                                   |
 
 `CapabilityCeiling` has four sets — `tools`, `worlds`, `object_classes`, `program_allowlist` — all `BTreeSet<String>`. Anything unnamed in the relevant set is outside the ceiling.
 
@@ -125,15 +135,15 @@ as a `ParkEvent{kind: "agent_parked", reason: "quota_exhausted", …}`. Parking 
 
 `AuditOutcome` records what happened to each action:
 
-| Outcome                                          | Meaning                                                                                                               |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `Executed`                                       | The action ran.                                                                                                       |
-| `RefusedCeiling`                                 | Outside the capability ceiling.                                                                                       |
-| `RefusedQuota{axis}`                             | A quota axis could not pay; `axis` names which one.                                                                   |
-| `RefusedParked`                                  | The agent is already parked.                                                                                          |
-| `RefusedStaleInput{token, current}`              | The supplied `screen_revision` (`token`) is not the latest observed revision (`current`).                             |
-| `RefusedRateLimit{tool, max_calls, window_secs}` | The tool's sliding-window limit was hit.                                                                              |
-| Bridge-error refusals                            | The underlying bridge returned an error, for example `NotJoined`, `AlreadyJoined`, `UnknownTool` or `NoFrameMapping`. |
+| Outcome                                      | Meaning                                                                                                                                       |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Executed`                                   | The action ran.                                                                                                                               |
+| `RefusedCeiling{detail}`                     | Outside the capability ceiling; `detail` names what fell outside.                                                                             |
+| `RefusedQuota{axis}`                         | A quota axis could not pay; `axis` names which one.                                                                                           |
+| `RefusedParked`                              | The agent is already parked.                                                                                                                  |
+| `RefusedStaleInput{token, current}`          | The supplied `screen_revision` (`token`) is not the latest observed revision (`current`).                                                     |
+| `RefusedRateLimit{tool, limit, window_secs}` | The tool's sliding-window limit was hit (`limit` is the admitted-calls cap for the window).                                                   |
+| `RefusedBridge{detail}`                      | The policy layer admitted the action and the bridge returned an error (`NotJoined`, `AlreadyJoined`, `UnknownTool`, etc.); the charge stands. |
 
 The agent is the audit subject, never its editor: the audit log and the spend figures are exposed to the agent read-only.
 
@@ -152,8 +162,6 @@ chat.post       {text: "hello", screen_revision: 3}
 chat.post       {text: "again", screen_revision: 3}     (revision 4 has since been observed)
                                            → no frame
                                              audit: RefusedStaleInput{token: 3, current: 4}
-presence.set    {…}                        → no frame
-                                             audit: bridge-error refusal, NoFrameMapping
 capability.mint {…}                        → no frame; forbidden name, not a tool
 world.leave     {}                         → ToolAction::Close; no charge
                                              audit: Executed

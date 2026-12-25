@@ -24,7 +24,7 @@ use atlas_core::shards::scan::{FanoutQuery, fanout_scan};
 use atlas_core::shards::{Tier, TierCeiling, open_from_spec};
 use atlas_core::stage::{
     ArtifactEntry, ChunkClassification, Registry, UnitState, chunk_classifications,
-    stage_classified_artifact_in_db,
+    stage_artifact_in_db, stage_classified_artifact_in_db,
 };
 
 const NOW: &str = "2026-11-22T00:00:00Z";
@@ -84,8 +84,8 @@ fn staging_transcript_turns_become_boundary_chunks_with_records() {
     let deploy = "Deploy: roll out the new queue worker tonight.\n";
     let text = format!("{trip}{deploy}");
     let segments = [
-        ClassificationSegment::certain(0, trip.len(), Sensitivity::Personal),
-        ClassificationSegment::certain(trip.len(), text.len(), Sensitivity::Shareable),
+        ClassificationSegment::certain(0, trip.len(), Sensitivity::Internal),
+        ClassificationSegment::certain(trip.len(), text.len(), Sensitivity::Public),
     ];
     let item_id = stage_classified_artifact_in_db(
         &db,
@@ -106,11 +106,11 @@ fn staging_transcript_turns_become_boundary_chunks_with_records() {
     assert_eq!(records.len(), 2);
     assert_eq!(
         (records[0].start, records[0].end, records[0].sensitivity),
-        (0, trip.len(), Sensitivity::Personal)
+        (0, trip.len(), Sensitivity::Internal)
     );
     assert_eq!(
         (records[1].start, records[1].end, records[1].sensitivity),
-        (trip.len(), text.len(), Sensitivity::Shareable)
+        (trip.len(), text.len(), Sensitivity::Public)
     );
     assert!(!records[0].uncertain && !records[1].uncertain);
     assert!(
@@ -132,9 +132,9 @@ fn staging_embedded_secret_is_isolated_in_its_own_chunk() {
     let secret_start = before.len();
     let secret_end = secret_start + secret.len();
     let segments = [
-        ClassificationSegment::certain(0, secret_start, Sensitivity::Shareable),
-        ClassificationSegment::certain(secret_start, secret_end, Sensitivity::SecretBearing),
-        ClassificationSegment::certain(secret_end, text.len(), Sensitivity::Shareable),
+        ClassificationSegment::certain(0, secret_start, Sensitivity::Public),
+        ClassificationSegment::certain(secret_start, secret_end, Sensitivity::Sensitive),
+        ClassificationSegment::certain(secret_end, text.len(), Sensitivity::Public),
     ];
     let mut e = entry("src/deploy.rs", &text);
     e.kind = "code".into();
@@ -157,9 +157,9 @@ fn staging_embedded_secret_is_isolated_in_its_own_chunk() {
     assert_eq!(
         sensitivities,
         vec![
-            Sensitivity::Shareable,
-            Sensitivity::SecretBearing,
-            Sensitivity::Shareable
+            Sensitivity::Public,
+            Sensitivity::Sensitive,
+            Sensitivity::Public
         ]
     );
     assert_eq!(
@@ -176,8 +176,8 @@ fn staging_code_and_log_units_align_to_declared_units() {
     // Code: one segment per declaration.
     let code = "fn alpha() {}\nfn beta() {}\n";
     let segments = [
-        ClassificationSegment::certain(0, 14, Sensitivity::Shareable),
-        ClassificationSegment::certain(14, code.len(), Sensitivity::Personal),
+        ClassificationSegment::certain(0, 14, Sensitivity::Public),
+        ClassificationSegment::certain(14, code.len(), Sensitivity::Internal),
     ];
     let mut e = entry("src/lib.rs", code);
     e.kind = "code".into();
@@ -191,8 +191,8 @@ fn staging_code_and_log_units_align_to_declared_units() {
     let logs = "2026-11-22T09:00:00Z INFO started\n2026-11-22T09:01:00Z ERROR boom\n";
     let first_len = "2026-11-22T09:00:00Z INFO started\n".len();
     let segments = [
-        ClassificationSegment::certain(0, first_len, Sensitivity::Shareable),
-        ClassificationSegment::certain(first_len, logs.len(), Sensitivity::LocalOnly),
+        ClassificationSegment::certain(0, first_len, Sensitivity::Public),
+        ClassificationSegment::certain(first_len, logs.len(), Sensitivity::Private),
     ];
     let item_id = stage_classified_artifact_in_db(
         &db,
@@ -204,7 +204,7 @@ fn staging_code_and_log_units_align_to_declared_units() {
     .unwrap();
     let records = classifications(&db, item_id);
     assert_eq!(records.len(), 2);
-    assert_eq!(records[1].sensitivity, Sensitivity::LocalOnly);
+    assert_eq!(records[1].sensitivity, Sensitivity::Private);
     assert_eq!((records[1].start, records[1].end), (first_len, logs.len()));
 }
 
@@ -214,9 +214,9 @@ fn staging_uncertain_segment_fails_closed() {
     let (_registry, db) = provision(&dir, "unit-uncertain");
     let text = "aaaaBBBBcccc";
     let segments = [
-        ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-        ClassificationSegment::uncertain(4, 8, Sensitivity::Personal),
-        ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+        ClassificationSegment::certain(0, 4, Sensitivity::Public),
+        ClassificationSegment::uncertain(4, 8, Sensitivity::Internal),
+        ClassificationSegment::certain(8, 12, Sensitivity::Public),
     ];
     let item_id = stage_classified_artifact_in_db(
         &db,
@@ -228,12 +228,12 @@ fn staging_uncertain_segment_fails_closed() {
     .unwrap();
     let records = classifications(&db, item_id);
     assert_eq!(records.len(), 3);
-    assert_eq!(records[0].sensitivity, Sensitivity::Shareable);
+    assert_eq!(records[0].sensitivity, Sensitivity::Public);
     // Oracle: uncertain material is secret-bearing and marked
     // uncertain — never joined to the less restricted neighbours.
-    assert_eq!(records[1].sensitivity, Sensitivity::SecretBearing);
+    assert_eq!(records[1].sensitivity, Sensitivity::Sensitive);
     assert!(records[1].uncertain);
-    assert_eq!(records[2].sensitivity, Sensitivity::Shareable);
+    assert_eq!(records[2].sensitivity, Sensitivity::Public);
     assert_eq!(staged_chunks(&db, item_id).concat(), text);
 }
 
@@ -245,8 +245,8 @@ fn staging_undeclared_gap_and_missing_segments_fail_closed() {
     // A gap between declared segments.
     let text = "aaaa----bbbb";
     let segments = [
-        ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-        ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+        ClassificationSegment::certain(0, 4, Sensitivity::Public),
+        ClassificationSegment::certain(8, 12, Sensitivity::Public),
     ];
     let item_id = stage_classified_artifact_in_db(
         &db,
@@ -258,7 +258,7 @@ fn staging_undeclared_gap_and_missing_segments_fail_closed() {
     .unwrap();
     let records = classifications(&db, item_id);
     assert_eq!(records.len(), 3);
-    assert_eq!(records[1].sensitivity, Sensitivity::SecretBearing);
+    assert_eq!(records[1].sensitivity, Sensitivity::Sensitive);
     assert!(records[1].uncertain);
     assert_eq!(&text[records[1].start..records[1].end], "----");
 
@@ -274,7 +274,7 @@ fn staging_undeclared_gap_and_missing_segments_fail_closed() {
     .unwrap();
     let records = classifications(&db, item_id);
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].sensitivity, Sensitivity::SecretBearing);
+    assert_eq!(records[0].sensitivity, Sensitivity::Sensitive);
     assert!(records[0].uncertain);
 }
 
@@ -284,8 +284,8 @@ fn staging_overlapping_declarations_fail_closed() {
     let (_registry, db) = provision(&dir, "unit-overlap");
     let text = "abcdefgh";
     let segments = [
-        ClassificationSegment::certain(0, 6, Sensitivity::Shareable),
-        ClassificationSegment::certain(4, 8, Sensitivity::Personal),
+        ClassificationSegment::certain(0, 6, Sensitivity::Public),
+        ClassificationSegment::certain(4, 8, Sensitivity::Internal),
     ];
     let item_id = stage_classified_artifact_in_db(
         &db,
@@ -305,9 +305,9 @@ fn staging_overlapping_declarations_fail_closed() {
     assert_eq!(
         got,
         vec![
-            (0, 4, Sensitivity::Shareable, false),
-            (4, 6, Sensitivity::SecretBearing, true),
-            (6, 8, Sensitivity::Personal, false),
+            (0, 4, Sensitivity::Public, false),
+            (4, 6, Sensitivity::Sensitive, true),
+            (6, 8, Sensitivity::Internal, false),
         ]
     );
 }
@@ -318,18 +318,18 @@ fn staging_boundary_revision_changes_only_affected_records() {
     let (_registry, db) = provision(&dir, "unit-revision");
     let text = "aaaabbbbcccc";
     let v1 = [
-        ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-        ClassificationSegment::certain(4, 8, Sensitivity::Personal),
-        ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+        ClassificationSegment::certain(0, 4, Sensitivity::Public),
+        ClassificationSegment::certain(4, 8, Sensitivity::Internal),
+        ClassificationSegment::certain(8, 12, Sensitivity::Public),
     ];
     let first =
         stage_classified_artifact_in_db(&db, "unit-revision", &entry("doc/r.md", text), &v1, NOW)
             .unwrap();
     // Revise only the middle segment's decision.
     let v2 = [
-        ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-        ClassificationSegment::certain(4, 8, Sensitivity::LocalOnly),
-        ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+        ClassificationSegment::certain(0, 4, Sensitivity::Public),
+        ClassificationSegment::certain(4, 8, Sensitivity::Private),
+        ClassificationSegment::certain(8, 12, Sensitivity::Public),
     ];
     let second =
         stage_classified_artifact_in_db(&db, "unit-revision", &entry("doc/r.md", text), &v2, NOW)
@@ -347,8 +347,8 @@ fn staging_boundary_revision_changes_only_affected_records() {
     assert_eq!(before[1].start, after[1].start);
     assert_eq!(before[1].end, after[1].end);
     assert_eq!(before[1].embed_id, after[1].embed_id);
-    assert_eq!(before[1].sensitivity, Sensitivity::Personal);
-    assert_eq!(after[1].sensitivity, Sensitivity::LocalOnly);
+    assert_eq!(before[1].sensitivity, Sensitivity::Internal);
+    assert_eq!(after[1].sensitivity, Sensitivity::Private);
 }
 
 /// A document embedder keyed on content: DNS text lands on the
@@ -374,8 +374,8 @@ fn promotion_applies_per_chunk_effective_sensitivity() {
     let secret = "dns token hunter2 do not share\n";
     let text = format!("{public}{secret}");
     let segments = [
-        ClassificationSegment::certain(0, public.len(), Sensitivity::Shareable),
-        ClassificationSegment::certain(public.len(), text.len(), Sensitivity::SecretBearing),
+        ClassificationSegment::certain(0, public.len(), Sensitivity::Public),
+        ClassificationSegment::certain(public.len(), text.len(), Sensitivity::Sensitive),
     ];
     stage_classified_artifact_in_db(
         &db,
@@ -450,6 +450,139 @@ fn promotion_applies_per_chunk_effective_sensitivity() {
     assert_eq!(hits[0].chunk_id, 1);
 }
 
+#[test]
+fn promotion_fails_closed_for_unclassified_chunks_and_preserves_classified_visibility() {
+    // Oracle: explicit source classification records are authoritative;
+    // a missing record is secret-bearing and must not inherit the unit's
+    // internal/personal tier representative.
+    let dir = temp_dir("unclassified-fail-closed");
+    let (registry, db) = provision(&dir, "unit-unclassified-fail-closed");
+    let classified = [
+        ("shareable", Sensitivity::Public),
+        ("personal", Sensitivity::Internal),
+        ("local-only", Sensitivity::Private),
+        ("secret-bearing", Sensitivity::Sensitive),
+    ];
+    for (name, sensitivity) in classified {
+        let text = format!("classified {name} vector chunk");
+        let segments = [ClassificationSegment::certain(0, text.len(), sensitivity)];
+        stage_classified_artifact_in_db(
+            &db,
+            "unit-unclassified-fail-closed",
+            &entry(&format!("classified/{name}.md"), &text),
+            &segments,
+            NOW,
+        )
+        .unwrap();
+    }
+    let unclassified = "unclassified local-only vector chunk";
+    stage_artifact_in_db(
+        &db,
+        "unit-unclassified-fail-closed",
+        &entry("unclassified/local-only.md", unclassified),
+        NOW,
+    )
+    .unwrap();
+
+    let report = embed_unit_into_shard(
+        &registry,
+        "unit-unclassified-fail-closed",
+        &dir.join("shards"),
+        "visibility",
+        &KeywordEmbedder,
+        NOW,
+    )
+    .unwrap();
+    let conn = rusqlite::Connection::open(&report.shard_path).unwrap();
+    let rows = conn
+        .prepare("SELECT id, text, sensitivity FROM chunks ORDER BY id")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .unwrap();
+    let expected_sensitivity = [
+        ("classified shareable vector chunk", "shareable"),
+        ("classified personal vector chunk", "personal"),
+        ("classified local-only vector chunk", "local-only"),
+        ("classified secret-bearing vector chunk", "secret-bearing"),
+        (unclassified, "secret-bearing"),
+    ];
+    for (text, sensitivity) in expected_sensitivity {
+        assert_eq!(
+            rows.iter()
+                .find(|(_, row_text, _)| row_text == text)
+                .map(|(_, _, row_sensitivity)| row_sensitivity.as_str()),
+            Some(sensitivity),
+            "promotion sensitivity for {text:?}",
+        );
+    }
+
+    let ids_for = |max_sensitivity: Sensitivity| {
+        let ceiling = TierCeiling::from_sensitivity(max_sensitivity);
+        let set = open_from_spec(
+            &format!("dir:{}", dir.join("shards").display()),
+            ceiling,
+            atlas_core::DEFAULT_VEC_TABLE,
+        )
+        .unwrap();
+        let filters = Filters::new(
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            max_sensitivity.name(),
+            None,
+            None,
+        )
+        .unwrap();
+        fanout_scan(
+            &set,
+            &FanoutQuery {
+                qvec: &[1.0, 0.0, 0.0],
+                shard_top_k: 10,
+                global_top_k: 10,
+                filters: &filters,
+                topics: None,
+                ceiling,
+            },
+        )
+        .unwrap()
+        .hits
+        .into_iter()
+        .map(|hit| hit.chunk_id)
+        .collect::<std::collections::BTreeSet<_>>()
+    };
+    let ids_with_sensitivity = |names: &[&str]| {
+        rows.iter()
+            .filter(|(_, _, sensitivity)| names.contains(&sensitivity.as_str()))
+            .map(|(id, _, _)| *id)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+
+    assert_eq!(
+        ids_for(Sensitivity::Internal),
+        ids_with_sensitivity(&["shareable", "personal"]),
+        "personal readers exclude both local-only and unclassified chunks",
+    );
+    assert_eq!(
+        ids_for(Sensitivity::Private),
+        ids_with_sensitivity(&["shareable", "personal", "local-only"]),
+        "local-only readers retain their classified row but not unclassified content",
+    );
+    assert_eq!(
+        ids_for(Sensitivity::Sensitive),
+        ids_with_sensitivity(&["shareable", "personal", "local-only", "secret-bearing"]),
+        "full-trust readers retain all classified rows and the locked unclassified row",
+    );
+}
+
 /// A document embedder that counts its calls: the oracle for
 /// "unchanged chunks are not re-embedded". Its vector is a pure
 /// function of the text, like the production model's.
@@ -480,8 +613,8 @@ fn promotion_preserves_unchanged_vectors_embeds_each_text_once() {
     let tail = "omega zone footer\n";
     let text = format!("{head}{tail}");
     let segments = [
-        ClassificationSegment::certain(0, head.len(), Sensitivity::Shareable),
-        ClassificationSegment::certain(head.len(), text.len(), Sensitivity::Personal),
+        ClassificationSegment::certain(0, head.len(), Sensitivity::Public),
+        ClassificationSegment::certain(head.len(), text.len(), Sensitivity::Internal),
     ];
     for path in ["infra/a.yaml", "infra/b.yaml"] {
         stage_classified_artifact_in_db(&db, "unit-dedup", &entry(path, &text), &segments, NOW)
@@ -564,7 +697,7 @@ fn promotion_embed_split_pieces_inherit_effective_sensitivity() {
     let segments = [ClassificationSegment::certain(
         0,
         text.len(),
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
     )];
     stage_classified_artifact_in_db(
         &db,

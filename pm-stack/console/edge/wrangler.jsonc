@@ -19,8 +19,11 @@
   "observability": { "enabled": true },
   "vars": {
     "PUBLIC_HOST": "pm.security.cab",
+    // CF-5a: the read pages use DECISION_EVENTS_SECRET server-side only.
+    "DECISION_PAGES": "on",
     "LEDGER_PAGES": "on",
     "LEDGER_STORE": "d1",
+    "DNS_PAGES": "on",
     // The queue transport watch (#13503 slice 2): the broker's public
     // route, which the object probes itself on the scheduled tick.
     // The Access service token that may ask it is a pair of Worker
@@ -42,6 +45,9 @@
   // sends the owner's messages through it with the PM stack's own
   // bridge credential, and reads the agents list and the message log
   // from it, instead of waiting for a machine's fleet binary.
+  // Read-only decision activity comes from the authenticated D1 service;
+  // its shared credential is a Worker secret, never a variable or URL.
+  // The edge also checks PM service deployment version on schedule (#15793).
   "services": [
     { "binding": "BRIDGE", "service": "message-bridge" },
     // The platform's Workers the edge checks on its schedule (#15793):
@@ -60,6 +66,15 @@
     { "binding": "MUSE_AGENT_HANDOFF", "service": "muse-agent-handoff" },
     { "binding": "DESKTOP_COMMANDER", "service": "desktop-commander" },
     { "binding": "FLEET_HOSTED", "service": "fleet-hosted" },
+    { "binding": "FLEET_CONDUCTOR_HOSTED", "service": "fleet-conductor-hosted" },
+    { "binding": "AGENT_INBOX", "service": "agent-inbox" },
+    { "binding": "WEBHOOK_GATEWAY", "service": "webhook-gateway" },
+    { "binding": "WEBHOOK_GATEWAY_SINK", "service": "webhook-gateway-sink" },
+    { "binding": "DRIVE_DOOR", "service": "drive-door" },
+    { "binding": "ID_HOSTED_WORKER", "service": "id-hosted-worker" },
+    { "binding": "ID_MAIL", "service": "mail" },
+    { "binding": "ID_EXPLORER", "service": "id-explorer" },
+    { "binding": "ID_LAUNCHPAD", "service": "id-launchpad" },
     { "binding": "ATLAS_SEARCH", "service": "atlas-search" },
     { "binding": "D1_GATEWAY", "service": "d1-gateway" },
     { "binding": "COLD_STORE_REHYDRATOR", "service": "cold-store-rehydrator" },
@@ -67,7 +82,8 @@
     { "binding": "FLEET_GIT_REHOST", "service": "fleet-git-rehost" },
     { "binding": "PKARR", "service": "pkarr" },
     { "binding": "LAB_OPS_HUB", "service": "lab-ops-hub" },
-    { "binding": "CF_CONTAINER_HELLO", "service": "cf-container-hello" }
+    { "binding": "CF_CONTAINER_HELLO", "service": "cf-container-hello" },
+    { "binding": "BEDSIDE_AND_AWAY_BACKEND", "service": "bedside-and-away-backend" }
   ],
   // The Worker checks above run on this trigger (#15793); registered
   // in doc/fleet-schedule-registry.md (Surface 7).

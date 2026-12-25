@@ -1,6 +1,7 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
 
 ## Reactive Excel-but-Python spreadsheet engine in pure Roc.
 ##
@@ -127,13 +128,15 @@ update = |model, _pid, raw_ev| {
 
 apply_json_event : Model, RocJson -> Model
 apply_json_event = |model, doc| {
-    cmd = upper_ascii(json_str_or(doc, "cmd", ""))
+    cmd = upper_ascii(RocJson.get_string_or(doc, "cmd", ""))
     if cmd == "SET" {
-        cell = json_str_or(doc, "cell", "")
-        expr = json_str_or(doc, "expr", "")
+        cell = RocJson.get_string_or(doc, "cell", "")
+        expr = RocJson.get_string_or(doc, "expr", "")
         apply_set(model, cell, expr)
+    } else if cmd == "UNSET" {
+        apply_unset(model, RocJson.get_string_or(doc, "cell", ""))
     } else if cmd == "GET" {
-        apply_get(model, json_str_or(doc, "cell", ""))
+        apply_get(model, RocJson.get_string_or(doc, "cell", ""))
     } else if cmd == "CLEAR" {
         apply_clear(model)
     } else if cmd == "EVAL" {
@@ -184,6 +187,10 @@ apply_line_cmd = |model, line| {
             split1 = split_first_word(split0.rest)
             apply_set(model, split1.first, split1.rest)
         }
+        "UNSET" => {
+            split1 = split_first_word(split0.rest)
+            apply_unset(model, split1.first)
+        }
         "GET" => {
             split1 = split_first_word(split0.rest)
             apply_get(model, split1.first)
@@ -201,7 +208,7 @@ apply_line_cmd = |model, line| {
             }
         }
         "HELP" => {
-            msg = "COMMANDS: SET <CELL> <EXPR> | GET <CELL> | LIST | EVAL | CLEAR | QUIT"
+            msg = "COMMANDS: SET <CELL> <EXPR> | UNSET <CELL> | GET <CELL> | LIST | EVAL | CLEAR | QUIT"
             {
                 cells: model.cells,
                 eval_order: model.eval_order,
@@ -247,6 +254,30 @@ apply_set = |model, raw_cell, expr| {
             steps: model.steps + 1,
             last_reply: reply,
             stdio_lines: [reply],
+        }
+    }
+}
+
+apply_unset : Model, Str -> Model
+apply_unset = |model, raw_cell| {
+    cell_id = normalize_cell_id(raw_cell)
+    if cell_id == "" {
+        msg = "ERR: invalid_cell"
+        { ..model, steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
+    } else {
+        saved = List.keep_if(model.cells, |c| c.id != cell_id)
+        msg = "UNSET_OK ${cell_id}"
+        if List.len(saved) == List.len(model.cells) {
+            { ..model, steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
+        } else {
+            evaled = evaluate_sheet(List.map(saved, |c| { id: c.id, expr: c.expr }))
+            {
+                cells: evaled.cells,
+                eval_order: evaled.order,
+                steps: model.steps + 1,
+                last_reply: msg,
+                stdio_lines: [msg],
+            }
         }
     }
 }
@@ -488,11 +519,11 @@ eval_literal = |raw| {
         bytes = Str.to_utf8(t)
         len = List.len(bytes)
         if len >= 2 and byte_at(bytes, 0) == 34 and byte_at(bytes, len - 1) == 34 {
-            Text(bytes_to_str(List.sublist(bytes, { start: 1, len: len - 2 })))
+            Text(RocText.text_of(List.sublist(bytes, { start: 1, len: len - 2 })))
         } else {
             match parse_fp_bytes(bytes, 0, len) {
                 Ok(n) => Num(n)
-                Err(_) => Text(bytes_to_str(bytes))
+                Err(_) => Text(RocText.text_of(bytes))
             }
         }
     }
@@ -503,8 +534,8 @@ eval_literal = |raw| {
 is_sandbox_forbidden : Str -> Bool
 is_sandbox_forbidden = |expr| {
     bytes = Str.to_utf8(expr)
-    clean = bytes_to_str(bytes)
-    low = bytes_to_str(lowercase_bytes(bytes))
+    clean = RocText.text_of(bytes)
+    low = RocText.text_of(lowercase_bytes(bytes))
     Str.contains(clean, "__import__")
         or Str.contains(clean, "__builtins__")
         or Str.contains(clean, "__subclasses__")
@@ -572,7 +603,7 @@ tokenize_loop = |bytes, idx, len, acc| {
             }
         } else if is_ident_start(b) {
             end_i = scan_ident(bytes, idx, len)
-            ident = bytes_to_str(List.sublist(bytes, { start: idx, len: end_i - idx }))
+            ident = RocText.text_of(List.sublist(bytes, { start: idx, len: end_i - idx }))
             tokenize_loop(bytes, end_i, len, List.append(acc, TIdent(ident)))
         } else {
             List.append(acc, TInvalid)
@@ -587,7 +618,7 @@ scan_string_lit = |bytes, idx, len, quote, acc| {
     } else {
         b = byte_at(bytes, idx)
         if b == quote {
-            { ok: Bool.True, text: bytes_to_str(acc), next: idx + 1 }
+            { ok: Bool.True, text: RocText.text_of(acc), next: idx + 1 }
         } else if b == 92 and idx + 1 < len {
             scan_string_lit(bytes, idx + 2, len, quote, List.append(acc, byte_at(bytes, idx + 1)))
         } else {
@@ -1254,10 +1285,10 @@ pad6 = |s| {
     bytes = Str.to_utf8(s)
     len = List.len(bytes)
     if len >= 6 {
-        bytes_to_str(bytes)
+        RocText.text_of(bytes)
     } else {
         zeros = List.repeat(48.U8, 6 - len)
-        bytes_to_str(List.concat(zeros, bytes))
+        RocText.text_of(List.concat(zeros, bytes))
     }
 }
 
@@ -1265,7 +1296,7 @@ trim_trailing_zeros : Str -> Str
 trim_trailing_zeros = |s| {
     bytes = Str.to_utf8(s)
     end_i = trim_tz_loop(bytes, List.len(bytes))
-    bytes_to_str(List.sublist(bytes, { start: 0, len: end_i }))
+    RocText.text_of(List.sublist(bytes, { start: 0, len: end_i }))
 }
 
 trim_tz_loop : List(U8), U64 -> U64
@@ -1322,7 +1353,7 @@ parse_cell_coord = |s| {
 }
 
 coord_to_id : U8, U64 -> Str
-coord_to_id = |col, row| "${bytes_to_str([col])}${U64.to_str(row)}"
+coord_to_id = |col, row| "${RocText.text_of([col])}${U64.to_str(row)}"
 
 normalize_cell_id : Str -> Str
 normalize_cell_id = |s| match parse_cell_coord(s) {
@@ -1472,20 +1503,20 @@ records = |model| {
             { key: "id", value: RocJson.String(c.id) },
             { key: "expr", value: RocJson.String(c.expr) },
             { key: "value", value: val_to_json(c.val) },
-            { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
+            { key: "deps", value: RocJson.from_strings(c.deps) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("sheets") },
             { key: "ok", value: RocJson.Bool(Bool.True) },
-            { key: "eval_order", value: RocJson.Array(List.map(model.eval_order, |s| RocJson.String(s))) },
+            { key: "eval_order", value: RocJson.from_strings(model.eval_order) },
             { key: "values", value: RocJson.Object(values_obj) },
             { key: "cells", value: RocJson.Array(cells_arr) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -1496,15 +1527,15 @@ snapshot = |model| {
             { key: "expr", value: RocJson.String(c.expr) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("SH1") },
             { key: "cells", value: RocJson.Array(cells_arr) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
+            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -1512,19 +1543,19 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(doc) =>
-            if json_str_or(doc, "v", "") != "SH1" {
+            if RocJson.get_string_or(doc, "v", "") != "SH1" {
                 init(0)
             } else {
                 raw_cells = List.fold(json_arr_or(doc, "cells"), [], |acc, item| {
-                    cid = normalize_cell_id(json_str_or(item, "id", ""))
+                    cid = normalize_cell_id(RocJson.get_string_or(item, "id", ""))
                     if cid == "" {
                         acc
                     } else {
-                        upsert_raw_pair(acc, cid, json_str_or(item, "expr", ""))
+                        upsert_raw_pair(acc, cid, RocJson.get_string_or(item, "expr", ""))
                     }
                 })
                 evaled = evaluate_sheet(raw_cells)
-                reply = json_str_or(doc, "last_reply", "RESTORED")
+                reply = RocJson.get_string_or(doc, "last_reply", "RESTORED")
                 lines = List.map(json_arr_or(doc, "stdio_lines"), |it| match RocJson.as_string(it) {
                     Ok(s) => s
                     Err(_) => ""
@@ -1533,7 +1564,7 @@ restore = |raw| {
                 {
                     cells: evaled.cells,
                     eval_order: evaled.order,
-                    steps: json_u64_or(doc, "steps", 0),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: stdio_lines,
                 }
@@ -1542,33 +1573,6 @@ restore = |raw| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {
@@ -1594,9 +1598,9 @@ split_first_word = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = skip_non_sp(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
     i2 = skip_sp(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
     { first: first, rest: rest }
 }
 
@@ -1614,7 +1618,7 @@ trim_spaces_str = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = trim_sp_end(bytes, len)
-    if i0 >= i1 { "" } else { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
+    if i0 >= i1 { "" } else { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
 }
 
 trim_sp_end : List(U8), U64 -> U64
@@ -1625,7 +1629,7 @@ drop_prefix_bytes : Str, U64 -> Str
 drop_prefix_bytes = |s, n| {
     bytes = Str.to_utf8(s)
     len = List.len(bytes)
-    if n >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: n, len: len - n })) }
+    if n >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: n, len: len - n })) }
 }
 
 upper_byte : U8 -> U8
@@ -1635,10 +1639,10 @@ lower_byte : U8 -> U8
 lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
 upper_ascii : Str -> Str
-upper_ascii = |s| bytes_to_str(List.map(Str.to_utf8(s), upper_byte))
+upper_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), upper_byte))
 
 lower_ascii : Str -> Str
-lower_ascii = |s| bytes_to_str(List.map(Str.to_utf8(s), lower_byte))
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bs| List.map(bs, lower_byte)
@@ -1654,12 +1658,6 @@ is_ident_char = |b| is_ident_start(b) or is_digit(b)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 
@@ -1768,4 +1766,46 @@ expect {
         and Str.contains(v, "\"kind\":\"semantic\"")
         and !Line.has_escape(st)
         and wants(m1) == "{}"
+}
+
+expect {
+    # A blank interior cell is part of a two-dimensional dependency range
+    # even when its endpoints are reversed.
+    a = update(update(init(0), 1, "CLEAR"), 1, "SET A1 2")
+    b = update(a, 1, "SET B3 8")
+    c = update(b, 1, "SET D1 =SUM(B3:A1)")
+    d = update(c, 1, "SET D2 =COUNT(B3:A1)")
+    sparse = update(d, 1, "SET D3 =SUM(A1:B3)")
+    filled = update(sparse, 1, "SET A2 5")
+    resumed = restore(snapshot(filled))
+    val_to_str(lookup_val(sparse.cells, "D1")) == "10"
+        and val_to_str(lookup_val(sparse.cells, "D2")) == "2"
+        and val_to_str(lookup_val(sparse.cells, "D3")) == "10"
+        and val_to_str(lookup_val(filled.cells, "D1")) == "15"
+        and val_to_str(lookup_val(filled.cells, "D2")) == "3"
+        and val_to_str(lookup_val(filled.cells, "D3")) == "15"
+        and records(resumed) == records(filled)
+}
+
+expect {
+    blank = update(init(0), 1, "CLEAR")
+    a = update(blank, 1, "SET A1 2")
+    b = update(a, 1, "SET A2 8")
+    sum = update(b, 1, "SET B1 =SUM(A1:A2)")
+    ready = update(sum, 1, "SET B2 =COUNT(A1:A2)")
+    removed = update(ready, 1, "UNSET a1")
+    replay = update(removed, 1, "{\"cmd\":\"UNSET\",\"cell\":\"A1\"}")
+    trimmed = update(replay, 1, "{\"cmd\":\"UNSET\",\"cell\":\"B2\"}")
+    invalid = update(trimmed, 1, "UNSET Z100")
+    resumed = restore(snapshot(trimmed))
+    val_to_str(lookup_val(ready.cells, "B1")) == "10"
+    and val_to_str(lookup_val(ready.cells, "B2")) == "2"
+    and stdio_view(removed) == "UNSET_OK A1"
+    and !List.any(removed.cells, |c| c.id == "A1")
+    and val_to_str(lookup_val(removed.cells, "B1")) == "8"
+    and val_to_str(lookup_val(removed.cells, "B2")) == "1"
+    and replay.cells == removed.cells and replay.eval_order == removed.eval_order
+    and !List.any(trimmed.cells, |c| c.id == "B2")
+    and invalid.last_reply == "ERR: invalid_cell" and invalid.cells == trimmed.cells
+    and records(resumed) == records(trimmed)
 }

@@ -43,22 +43,14 @@ func SamplingEraFrom(ctx context.Context) (SamplingEra, bool) {
 	return se, ok
 }
 
-// modernEra is the era as the atomic mirror sees it, safe to read while a
-// concurrent recovery may be writing Era.
+// modernEra returns the era from a coherent handshake snapshot.
 func (c *Client) modernEra() Era {
-	if c.modern.Load() {
-		return EraModern
-	}
-	return EraLegacy
+	return c.Metadata().Era
 }
 
-// negotiatedVersion is the negotiated version as the atomic mirror sees
-// it, safe to read while a concurrent recovery may be writing Negotiated.
-// Every path that settles a version publishes the mirror (finishLegacy,
-// probe, Resume), so a client with no mirror has settled none.
+// negotiatedVersion returns the version from a coherent handshake snapshot.
 func (c *Client) negotiatedVersion() string {
-	v, _ := c.negotiated.Load().(string)
-	return v
+	return c.Metadata().Negotiated
 }
 
 // rpcErrorFor is a handler error as the JSON-RPC error the server hears.

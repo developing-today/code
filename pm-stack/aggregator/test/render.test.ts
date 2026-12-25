@@ -41,6 +41,7 @@ import {
   fixtureSource,
 } from "../src/sources/fixtures.ts";
 import {
+  cardCommentHtml,
   renderAttention,
   renderBoard,
   renderItem,
@@ -53,6 +54,14 @@ import {
 } from "../src/render.ts";
 
 const items = new Map(FIXTURE_ITEMS.map((i) => [i.ref, i]));
+
+test("attention card comments expose the operator token control on a fresh browser", () => {
+  // Oracle: COMMENT_SCRIPT reads operatorToken from FormData and uses the
+  // forget control to clear localStorage; both controls must exist in the card form.
+  const html = cardCommentHtml("gh:developing-today/code#21876", undefined, [], { identities: [] });
+  expect(html).toContain('<input type="password" name="operatorToken"');
+  expect(html).toContain("data-forget-operator-token");
+});
 
 describe("ref parsing", () => {
   test("parses repo-qualified refs", () => {
@@ -589,6 +598,50 @@ describe("freshness chips (#1138)", () => {
     expect(readFileSync(join(import.meta.dir, "..", "src", "ui.css"), "utf8")).toContain("@media (max-width: 480px)");
     const fragmentBody = renderTodayBody(today, attention, quota, await src.coverage(), healthy);
     expect(fragmentBody).toContain("stack 2/2 up");
+
+    // Oracle: the Today health strip's rendered state is the contract. A stale
+    // quota measurement stays a warning even when the latest heartbeat says
+    // success, or when a failed tick leaves only retained stale readings.
+    for (const heartbeatOk of [true, false]) {
+      const staleQuota = {
+        ...quota,
+        pools: [
+          {
+            id: "p",
+            provider: "provider",
+            plan: "test",
+            state: "stale" as const,
+            windows: [],
+            freshness: { measuredAt: "2026-11-01T00:00:00Z", source: "test", state: "stale" as const },
+          },
+        ],
+        gatherer: {
+          ...quota.gatherer,
+          ok: heartbeatOk,
+          providers: [
+            {
+              providerId: "p",
+              serviceId: "p",
+              state: "stale" as const,
+              measuredAt: "2026-11-01T00:00:00Z",
+              source: "test",
+            },
+          ],
+        },
+      } satisfies QuotaView;
+      const staleHtml = renderToday(
+        today,
+        attention,
+        staleQuota,
+        await src.coverage(),
+        src.provenance(),
+        undefined,
+        healthy,
+      );
+      expect(staleHtml).toContain("quota stale 1");
+      expect(staleHtml).toMatch(/today-health-link warn[^>]*>quota stale 1<\/a>/);
+      expect(staleHtml).not.toContain("quota reads OK");
+    }
 
     const degraded = {
       ...healthy,

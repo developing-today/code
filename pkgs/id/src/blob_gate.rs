@@ -21,7 +21,9 @@
 //! it; and an unknown requester is refused.
 
 pub use id_groups::blob_gate::{
-    BlobPolicy, Request, blob_events, blob_events_with_blocks, decide, decide_with_blocks,
+    BlobPolicy, Request, blob_events, blob_events_with_blocks,
+    blob_events_with_blocks_and_range_budgets,
+    blob_events_with_blocks_and_range_budgets_and_activity, decide, decide_with_blocks,
     decide_with_local,
 };
 

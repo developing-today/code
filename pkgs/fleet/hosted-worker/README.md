@@ -1,12 +1,17 @@
 # fleet-hosted
 
-The hosted fleet front door: one Cloudflare Worker whose route modules
-are the component-C front doors — stamping, query, queue, ingestion,
-sync — over one shared auth/tenancy plumbing layer.
+The hosted fleet front door: one Cloudflare Worker putting twelve live
+front doors over one shared auth/tenancy plumbing layer — the five
+original component-C doors (`stamping`, `query`, `queue`, `ingestion`,
+`sync`) plus `actions-exec` (#18230), `bridge` (#14373), `kv` (#13316),
+`kv-upload` (#13318), `secrets` (#17180), `decisions` (#18224), and
+`feed` (#18229) (inventory of record: `HOSTED_DOORS` in
+`src/capabilities.ts`).
 
 Design: `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`
-(component C of epic #9078, design issue #9081), §3.1. This package is
-the service skeleton from #12583; each door is filled by its own issue.
+(component C of epic #9078, design issue #9081), §3.1. Started as the
+service skeleton from #12583; all twelve doors are now implemented (see
+`## What is a stub` below).
 
 ## Read-only live identity and RP verification (#16086)
 
@@ -173,9 +178,13 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   its `X-Hub-Signature-256` HMAC (503 unconfigured, 401
   unverified, both before any parsing); events/actions outside
   the §16 set are acknowledged as ignored. `POST
-/v1/ingestion/sweep` runs the interval sweeper over a named or
-  configured repo scope (the Worker's `scheduled` handler runs
-  the same sweep on the wrangler cron trigger). One check code
+/v1/ingestion/sweep` runs the interval sweeper on demand over a
+  named or configured repo scope (the scheduled ingestion sweep
+  was retired in C2-S4, #17079; the Worker's `scheduled` handler
+  on the `*/5 * * * *` cron trigger in `wrangler.toml` instead
+  runs the hosted feed builder `runHostedFeedBuild` in
+  `src/feed-builder.ts`, #20764, regenerating the feed projection
+  from `QUEUE_D1` into `FEED_KV`). One check code
   path serves both: the item is read fresh through the GitHub
   item source (never the payload's copy), its pm-metadata block
   is parsed (malformed fails closed, 400), the DB record is
@@ -248,6 +257,17 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
   not wired there → 503 `group_db_unprovisioned`. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
+  Group grant admission also requires the namespace owner to be the
+  authenticated caller. Group grant admission and group-door requests
+  require the separate authoritative `TENANCY_D1` binding. `POST
+/v1/kv/memberships` appends kv-admin membership add/remove events;
+  `POST /v1/kv/namespace-owners` appends namespace-owner assignments
+  and revocations. Both require `mutation_id` and `expected_revision`;
+  records retain the actor binding, target, operation, revision, and
+  UTC time. Without `TENANCY_D1`, mutations, grant admission, and
+  membership-dependent group access fail closed with 503. Fixture
+  membership never enables production access. The binding is kept
+  separate from `QUEUE_D1`, `FLEET_CONFIG_D1`, and the KV primary.
 - **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
   the PM stack's hosted path to the message bridge, over the same
   service binding and PM credential the console's edge Worker uses.
@@ -295,7 +315,20 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   reads a set back, `GET /v1/decisions/feed` answers resolutions
   in the fleet feed's `decisionResolutions[]` shape, and `POST
 /v1/decisions/sets/<setId>/retire` closes a set without deleting
-  it. The set page is served by the door itself: `GET
+  it. The decisions-store Cloudflare migration (2026-12-10) added
+  the store-of-record completion: `POST /v1/decisions/import`
+  imports one full stored record — verbatim when the door holds
+  no such setId (token, createdAt, source and resolutions
+  preserved), and as a resolution merge when it does (a
+  dual-held set keeps the door's token/createdAt/items; only
+  resolutions the door lacks are copied in, and a differing
+  door resolution is never overwritten — conflicts are
+  reported per question), recording a `set.imported` event
+  and publishing definitions like a raise; `GET
+/v1/decisions/sets` is the token-free set index (identity plus
+  counts); and drafts live in the `decisions_drafts` table
+  behind `GET`/`PUT /v1/decisions/sets/<setId>/draft` and the
+  `GET /v1/decisions/drafts` index. The set page is served by the door itself: `GET
 /decisions/<setId>?t=<token>` and `POST
 /decisions/<setId>/answers` are public routes whose authority is
   the set's per-set token; answers land as resolutions, first
@@ -306,8 +339,10 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   other door. Store: namespaced `decisions_*` tables in the
   `QUEUE_D1` binding's database when declared, else the fixture
   store (local/dev semantics); no store wired → 503. The
-  seat-side client is `decisions-cli.ts` (resolution order:
-  local aggregator → this door → laptop).
+  seat-side client is `decisions-cli.ts` (submit resolution
+  order: this door → local aggregator → laptop; plus the
+  door-only `list`, `import --store <path>`, `draft` and
+  `draft-put` verbs).
 
 ## What is a stub
 
@@ -327,8 +362,8 @@ so it does not appear in the capabilities `doors` list.
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
   (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus additive
-  fixture sources (`TENANCY_EXTRA_JSON`, then `TENANCY_EXTRA_2_JSON`
-  — secrets) whose records — per-caller service tokens issued after
+  fixture sources (`TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON`
+  in `src/config.ts`; KV tenancy authority uses `TENANCY_D1`) whose records — per-caller service tokens issued after
   the primary was set — are consulted after the primary, which wins
   on a key collision (#17074). A new issuance generation opens a new
   source rather than rewriting an older one whose full contents
@@ -337,12 +372,10 @@ so it does not appear in the capabilities `doors` list.
 - **Route paths** under `/v1/` are the skeleton's; each filling issue
   owns its door's final verb shapes (the queue door's broker-protocol
   transport is #12589's design surface).
-- **Session store**: the registry's production home is the fleet
-  metadata DB's session table (#9074's DB), so `SessionRegistry` is
-  an interface with a fixture in-memory implementation
-  (`FixtureSessionRegistry`; the worker entry holds one instance at
-  module scope). A DB-backed implementation replaces it behind the
-  same interface.
+- **Session store**: `QUEUE_D1` selects `D1SessionRegistry`
+  (`src/d1-session-registry.ts`, wired by `buildDeps` in `src/worker.ts`);
+  only unbound local/dev runs fall back to the module-scoped
+  `FixtureSessionRegistry`.
 - **Metadata and backfill stores**: `QUEUE_D1` selects `D1MetadataStore`
   and `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456).
   Stamp create, query, ingestion and backfill share `fleet_metadata`
@@ -366,19 +399,19 @@ so it does not appear in the capabilities `doors` list.
 - **Queue store**: the queue door's backend is the `QueueStore`
   interface (`src/queue-store.ts`) — task/ledger/lease/lane/event
   rows plus the one conditional-update primitive claim atomicity
-  rests on. Its production home is the existing fleet-queue Turso
-  DB (#6741), the same backend the native broker serves, behind a
-  libSQL implementation of the same interface; until it lands the
-  Worker wires the fixture in-memory store at module scope, like
-  the other seams. The dep-recheck probe is the same posture: the
+  rests on. When `QUEUE_D1` is bound (as in `wrangler.toml`,
+  `fleet-queue`, #14870), `buildDeps` selects `D1QueueStore`
+  (`src/d1-queue-store.ts`); otherwise it falls back to optional
+  libSQL (`QUEUE_LIBSQL_URL` / `QUEUE_LIBSQL_FILE`) or the
+  module-scoped `FixtureQueueStore` for unbound local/dev runs.
+  The dep-recheck probe is the same posture: the
   native broker runs with no GitHub probe configured, and so does
   this door by default (task deps resolve from the store; GitHub
   deps stay blocked until their TTL).
 - **GitHub writer**: `GitHubWriter` (`src/github.ts`) is the seam
   between the stamping route and the write itself. The Worker wires
   the App rotation writer when fleet App configuration is present
-  and the fixture writer otherwise (local/dev semantics — this
-  package is not deployed).
+  and the fixture writer otherwise (local/dev semantics).
 - **GitHub item source**: `GitHubItemSource` (`src/github.ts`) is
   the query door's read seam — current bodies for the §13 fallback
   scan and the §15 divergence check. Both writer classes implement
@@ -407,3 +440,18 @@ The same workflow remains available for manual rollbacks by version id.
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.
+
+## Schedule Registry
+
+Recurring schedules for `fleet-hosted` are inventoried in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md):
+
+- **Surface 7 (Cloudflare Worker cron):** `fleet-hosted feed builder`
+  (`*/5 * * * *` UTC in `wrangler.toml` `[triggers]`; `src/worker.ts`
+  `scheduled` regenerates the fleet-feed consumer projection into `FEED_KV` via
+  `src/feed-builder.ts`).
+- **Surface 4 (GitHub Actions):** `.github/workflows/fleet-hosted-worker-tests.yml`
+  (`29 7 * * *` daily UTC).
+
+Update `doc/fleet-schedule-registry.md` whenever `[triggers]` or the nightly
+workflow cadence changes.

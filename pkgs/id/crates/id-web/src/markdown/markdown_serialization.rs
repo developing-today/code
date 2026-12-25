@@ -1149,7 +1149,13 @@ fn fresh_spaced_destination_placeholder<'a>(
 /// opener (`"`, `'`, `(`). A plain `str::replace` would also rewrite
 /// the token in user prose or code that happens to contain it.
 fn restore_spaced_destination(output: &str, placeholder: &str, raw: &str) -> String {
-    let replacement = format!("<{raw}>");
+    // #24441: URLs are decoded in the AST; preserve literal backslashes and
+    // angle brackets when restoring CommonMark angle-form destinations.
+    let escaped = raw
+        .replace('\\', "\\\\")
+        .replace('<', "\\<")
+        .replace('>', "\\>");
+    let replacement = format!("<{escaped}>");
     let mut result = String::with_capacity(output.len());
     let mut rest = output;
     while let Some(pos) = rest.find(placeholder) {

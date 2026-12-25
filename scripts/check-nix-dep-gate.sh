@@ -94,16 +94,33 @@ pkgs/id | flake.nix | flake.lock | re-lock pkgs/id/flake.lock against the new in
 EOF
 }
 
-default_repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve symlinks before anchoring (#23949): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would use the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "::error::check-nix-dep-gate: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+default_repo="$(cd "$(dirname "$script_path")/.." && pwd)"
 base="origin/main"
 head="HEAD"
 repo="$default_repo"
 list_only=0
+seen_base=0
+seen_head=0
+seen_repo=0
+arg_count=$#
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
   --base)
-    if [[ $# -lt 2 || -z ${2:-} ]]; then
+    if [[ $seen_base -eq 1 ]]; then
+      echo "::error::Duplicate --base option." >&2
+      exit 2
+    fi
+    seen_base=1
+    if [[ $# -lt 2 || -z ${2:-} || $2 == -* ]]; then
       echo "::error::--base requires a non-empty ref." >&2
       exit 2
     fi
@@ -111,7 +128,12 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --base=*)
-    if [[ -z ${1#--base=} ]]; then
+    if [[ $seen_base -eq 1 ]]; then
+      echo "::error::Duplicate --base option." >&2
+      exit 2
+    fi
+    seen_base=1
+    if [[ -z ${1#--base=} || ${1#--base=} == -* ]]; then
       echo "::error::--base requires a non-empty ref." >&2
       exit 2
     fi
@@ -119,7 +141,12 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --head)
-    if [[ $# -lt 2 || -z ${2:-} ]]; then
+    if [[ $seen_head -eq 1 ]]; then
+      echo "::error::Duplicate --head option." >&2
+      exit 2
+    fi
+    seen_head=1
+    if [[ $# -lt 2 || -z ${2:-} || $2 == -* ]]; then
       echo "::error::--head requires a non-empty ref." >&2
       exit 2
     fi
@@ -127,7 +154,12 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --head=*)
-    if [[ -z ${1#--head=} ]]; then
+    if [[ $seen_head -eq 1 ]]; then
+      echo "::error::Duplicate --head option." >&2
+      exit 2
+    fi
+    seen_head=1
+    if [[ -z ${1#--head=} || ${1#--head=} == -* ]]; then
       echo "::error::--head requires a non-empty ref." >&2
       exit 2
     fi
@@ -135,7 +167,12 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --repo)
-    if [[ $# -lt 2 || -z ${2:-} ]]; then
+    if [[ $seen_repo -eq 1 ]]; then
+      echo "::error::Duplicate --repo option." >&2
+      exit 2
+    fi
+    seen_repo=1
+    if [[ $# -lt 2 || -z ${2:-} || $2 == -* ]]; then
       echo "::error::--repo requires a non-empty directory." >&2
       exit 2
     fi
@@ -143,7 +180,12 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --repo=*)
-    if [[ -z ${1#--repo=} ]]; then
+    if [[ $seen_repo -eq 1 ]]; then
+      echo "::error::Duplicate --repo option." >&2
+      exit 2
+    fi
+    seen_repo=1
+    if [[ -z ${1#--repo=} || ${1#--repo=} == -* ]]; then
       echo "::error::--repo requires a non-empty directory." >&2
       exit 2
     fi
@@ -151,10 +193,18 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --list)
+    if [[ $arg_count -ne 1 ]]; then
+      echo "::error::--list must be the only argument." >&2
+      exit 2
+    fi
     list_only=1
     shift
     ;;
   -h | --help)
+    if [[ $arg_count -ne 1 ]]; then
+      echo "::error::--help must be the only argument." >&2
+      exit 2
+    fi
     usage
     exit 0
     ;;
@@ -169,6 +219,16 @@ while [[ $# -gt 0 ]]; do
     exit 2
     ;;
   esac
+done
+
+# Padded or control-bearing values are usage errors (#23878): a
+# newline in a ref would forge ::error:: lines in the diagnostics
+# below, and padding is never part of a ref or path the caller meant.
+for value in "$base" "$head" "$repo"; do
+  if [[ $value =~ ^[[:space:]] || $value =~ [[:space:]]$ || $value =~ [[:cntrl:]] ]]; then
+    echo "::error::Option values must not be padded or contain control characters." >&2
+    exit 2
+  fi
 done
 
 if [[ $list_only -eq 1 ]]; then
@@ -186,10 +246,22 @@ fi
 
 # Fail closed: an uncomputable diff is never "clean" (same stance as the
 # retirement gate's unreadable-config rule, #5610).
-changed="$(git -C "$repo" diff --name-only "$base" "$head" -- 2>/dev/null)" || {
+# GIT_DIR/GIT_WORK_TREE in the caller's environment would redirect
+# git away from the named --repo tree (#23878); strip redirection
+# variables, and --no-renames so a renamed-away input still lists its
+# old path instead of only the rename destination. --name-status, not
+# --name-only: a companion file DELETED in the diff is not a hash
+# refresh (#23920) — its removed hash line would otherwise match the
+# hash-bearing-line grep below, and a deleted .lock companion would
+# count on "any change".
+changed_status="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+  -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+  -u GIT_COMMON_DIR \
+  git -C "$repo" diff --no-renames --name-status "$base" "$head" -- 2>/dev/null)" || {
   echo "::error::Cannot compute diff $base..$head in $repo; failing closed (exit 2)." >&2
   exit 2
 }
+changed="$(printf '%s\n' "$changed_status" | cut -f2-)"
 
 violations=0
 checked=0
@@ -211,9 +283,36 @@ while IFS='|' read -r dir inputs companions hint; do
   for companion in $companions; do
     companion="$(echo "$companion" | tr -d '[:space:]')"
     [[ -z $companion ]] && continue
+    if printf '%s\n' "$changed_status" | grep -qxF "$(printf 'D\t%s' "$dir/$companion")"; then
+      # Deleted companion (#23920): removing the derivation/lockfile
+      # is the opposite of refreshing its pin — never a refresh.
+      continue
+    fi
     if printf '%s\n' "$changed" | grep -qxF "$dir/$companion"; then
-      companion_hit="$dir/$companion"
-      break
+      # A comment-only touch of the companion does not refresh the
+      # pinned hash (#23878): the companion diff must change a
+      # hash-bearing line. A lockfile companion (flake.lock) is the
+      # pin itself, so any change to it counts.
+      if [[ $companion == *.lock ]]; then
+        companion_hit="$dir/$companion"
+        break
+      fi
+      companion_diff="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+        -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+        -u GIT_COMMON_DIR \
+        git -C "$repo" diff --no-renames "$base" "$head" -- "$dir/$companion" 2>/dev/null)" || companion_diff=""
+      # Only an ADDED, non-comment hash-bearing line is a refresh
+      # (#24043): a removed hash line is a deleted pin, and a hash
+      # spelled in a comment leaves the real pin untouched — both
+      # certified as refreshes when '^[+-]' lines were grepped raw.
+      if printf '%s\n' "$companion_diff" |
+        grep -E '^\+' | grep -vE '^\+\+\+' |
+        sed -E 's/^\+[[:space:]]*//; s/[[:space:]]#.*$//; s#(^|[[:space:]])//.*$#\1#' |
+        grep -vE '^(#|//)' |
+        grep -qE '[A-Za-z]*[Hh]ash[[:space:]]*[:=]|integrity[[:space:]]*[:=]|sha256-[A-Za-z0-9+/=]{20,}'; then
+        companion_hit="$dir/$companion"
+        break
+      fi
     fi
   done
   if [[ -z $companion_hit ]]; then

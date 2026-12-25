@@ -1,0 +1,23 @@
+[app]
+id = "ice-crown"
+name = "Ice Crown"
+version = "0.1.0"
+description = "Slide across the ice in one of eight directions. The tile you leave falls away. Trap your rivals to be the last skater moving."
+primary_genre = "board"
+genres = ["board", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/ice-crown"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/ice-crown-web.wasm"
+purity = "pure"
+permissions = []

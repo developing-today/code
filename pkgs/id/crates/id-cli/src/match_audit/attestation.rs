@@ -87,7 +87,12 @@ fn interval(
     ticks: &[u64],
     v0: CheckpointIntervalV0,
 ) -> Result<CheckpointInterval, AttestationReportError> {
-    let states = &ticks[..ticks.len() - 1];
+    if v0.end_tick < v0.start_tick {
+        return Err(AttestationReportError::UnknownCheckpoint(v0.end_tick));
+    }
+    let Some((_, states)) = ticks.split_last() else {
+        return Err(AttestationReportError::UnknownCheckpoint(v0.start_tick));
+    };
     let first = states
         .iter()
         .rposition(|tick| *tick == v0.start_tick)
@@ -224,7 +229,7 @@ pub fn attestation_report(
     Ok(report)
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -494,5 +499,81 @@ mod tests {
             attestation_report(b"not a log", &verdict, context(&agreement)),
             Err(AttestationReportError::Undecodable)
         ));
+    }
+
+    #[test]
+    fn inverted_or_empty_tick_intervals_are_refused() {
+        let non_monotonic = [0u64, 5, 2, 10];
+        let inverted = CheckpointIntervalV0 {
+            start_tick: 5,
+            end_tick: 2,
+        };
+        assert!(matches!(
+            super::interval(&non_monotonic, inverted),
+            Err(AttestationReportError::UnknownCheckpoint(2))
+        ));
+        assert!(matches!(
+            super::interval(
+                &[],
+                CheckpointIntervalV0 {
+                    start_tick: 0,
+                    end_tick: 0,
+                },
+            ),
+            Err(AttestationReportError::UnknownCheckpoint(0))
+        ));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod interval_tests {
+    use super::{AttestationReportError, interval};
+    use crate::match_audit::CheckpointIntervalV0;
+    use id_events::attestation::v1::audit::CheckpointInterval;
+
+    #[test]
+    fn empty_or_single_tick_slice_returns_unknown_checkpoint_without_panicking() {
+        let query = CheckpointIntervalV0 {
+            start_tick: 0,
+            end_tick: 0,
+        };
+        assert!(matches!(
+            interval(&[], query),
+            Err(AttestationReportError::UnknownCheckpoint(0))
+        ));
+        assert!(matches!(
+            interval(&[0], query),
+            Err(AttestationReportError::UnknownCheckpoint(0))
+        ));
+    }
+
+    #[test]
+    fn reversed_tick_interval_is_rejected_even_on_non_monotonic_logs() {
+        let non_monotonic = [0, 10, 5, 20];
+        let reversed = CheckpointIntervalV0 {
+            start_tick: 10,
+            end_tick: 5,
+        };
+        assert!(matches!(
+            interval(&non_monotonic, reversed),
+            Err(AttestationReportError::UnknownCheckpoint(5))
+        ));
+    }
+
+    #[test]
+    fn monotonic_tick_intervals_map_to_expected_checkpoint_indices() {
+        let ticks = [0, 5, 10, 20];
+        assert_eq!(
+            interval(
+                &ticks,
+                CheckpointIntervalV0 {
+                    start_tick: 5,
+                    end_tick: 10,
+                }
+            )
+            .unwrap(),
+            CheckpointInterval { first: 1, last: 2 }
+        );
     }
 }

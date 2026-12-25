@@ -24,6 +24,12 @@ function authFile(name: string, content: string): string {
   return path;
 }
 
+async function collectSessions(client: OpenCodeClient): Promise<unknown[]> {
+  const sessions: unknown[] = [];
+  for await (const session of client.listSessions()) sessions.push(session);
+  return sessions;
+}
+
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "dispatch-opencode-test-"));
   server = Bun.serve({
@@ -118,6 +124,46 @@ describe("OpenCodeClient response body boundary (#7085)", () => {
   });
 });
 
+describe("OpenCodeClient response stream failures (#19567; oracle = attributed upstream-error contract)", () => {
+  for (const failure of [
+    new DOMException("response body timed out", "TimeoutError"),
+    new DOMException("response body aborted", "AbortError"),
+    new Error("response stream disconnected"),
+  ]) {
+    test(`sendPrompt attributes a body ${failure.name} to its method/path and preserves the failure message`, async () => {
+      const originalFetch = globalThis.fetch;
+      let requests = 0;
+      globalThis.fetch = (async () => {
+        requests++;
+        // Headers have arrived successfully; only consuming the body fails.
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              controller.error(failure);
+            },
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch;
+      try {
+        const client = new OpenCodeClient(
+          "http://opencode.test",
+          authFile("stream.json", JSON.stringify({ password: "pw" })),
+        );
+        const err = await client.sendPrompt("ses/body", "hello").catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(OpenCodeError);
+        expect((err as OpenCodeError).status).toBe(502);
+        expect((err as OpenCodeError).httpStatus).toBeUndefined();
+        expect((err as Error).message).toContain("opencode POST /api/session/ses%2Fbody/prompt");
+        expect((err as Error).message).toContain(failure.message);
+        expect(requests).toBe(1);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+  }
+});
+
 describe("OpenCodeClient.getSession (#5555)", () => {
   let stub: ReturnType<typeof Bun.serve>;
   let stubUrl = "";
@@ -171,13 +217,18 @@ describe("OpenCodeClient.listSessions completeness (#13149)", () => {
   let stub: ReturnType<typeof Bun.serve>;
   let stubUrl = "";
   let requestedLimits: number[] = [];
+  let requestedCursors: (string | null)[] = [];
   let totalSessions = 0;
+  let paginationFailure: "none" | "missing-next" | "repeat-next" | "http-error" = "none";
   beforeAll(() => {
     stub = Bun.serve({
       port: 0,
       fetch(req) {
-        const limit = Number(new URL(req.url).searchParams.get("limit"));
+        const query = new URL(req.url).searchParams;
+        const limit = Number(query.get("limit"));
+        const cursor = query.get("cursor");
         requestedLimits.push(limit);
+        requestedCursors.push(cursor);
         // Mirror the real server: `limit` is capped at 200 and a larger
         // probe is rejected outright — the pre-#13149 ladder's first probe
         // (1000) therefore threw on every call.
@@ -191,8 +242,24 @@ describe("OpenCodeClient.listSessions completeness (#13149)", () => {
             { status: 400 },
           );
         }
-        const count = Math.min(totalSessions, limit);
-        return Response.json({ data: Array.from({ length: count }, (_, i) => ({ id: `ses-${i}` })) });
+        const start = cursor === null ? 0 : Number(cursor.replace("cursor-", ""));
+        if (paginationFailure === "http-error" && cursor !== null) {
+          return new Response("session page failed", { status: 502 });
+        }
+        const count = Math.min(totalSessions - start, limit);
+        const data = Array.from({ length: count }, (_, offset) => {
+          const index = start + offset;
+          return {
+            id: `ses-${index}`,
+            directory: index === 200 ? "/worktrees/occupied" : "/worktrees/other",
+          };
+        });
+        // The server includes a next cursor on every non-empty page; a
+        // short page is nevertheless the terminal page.
+        let next = count > 0 ? `cursor-${start + count}` : undefined;
+        if (paginationFailure === "missing-next" && cursor === null) next = undefined;
+        if (paginationFailure === "repeat-next" && cursor !== null) next = cursor;
+        return Response.json({ data, cursor: { next } });
       },
     });
     stubUrl = `http://127.0.0.1:${stub.port}`;
@@ -201,21 +268,72 @@ describe("OpenCodeClient.listSessions completeness (#13149)", () => {
     stub.stop(true);
   });
 
-  test("probes at the server's 200 cap and returns a below-cap list as complete", async () => {
+  test("follows cursor.next from a short page to confirm the list is complete", async () => {
     requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "none";
     totalSessions = 60;
     const client = new OpenCodeClient(stubUrl, authFile("ls-complete.json", JSON.stringify({ password: "pw" })));
-    const sessions = (await client.listSessions()) as unknown[];
-    expect(requestedLimits).toEqual([200]);
+    const sessions = await collectSessions(client);
+    expect(requestedLimits).toEqual([200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-60"]);
     expect(sessions).toHaveLength(60);
   });
 
-  test("fails closed when the response is at the cap (completeness unprovable)", async () => {
+  test("finds a live session beyond the first 200-entry page", async () => {
     requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "none";
     totalSessions = 250;
     const client = new OpenCodeClient(stubUrl, authFile("ls-full.json", JSON.stringify({ password: "pw" })));
-    await expect(client.listSessions()).rejects.toThrow(/maximum completeness limit \(200\)/);
+    const sessions = (await collectSessions(client)) as Array<{ id: string; directory: string }>;
+    expect(requestedLimits).toEqual([200, 200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-200", "cursor-250"]);
+    expect(sessions).toHaveLength(250);
+    expect(sessions[200]).toEqual({ id: "ses-200", directory: "/worktrees/occupied" });
+  });
+
+  test("follows an explicit next cursor even when the current page is short", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "none";
+    totalSessions = 150;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-short-page-next.json", JSON.stringify({ password: "pw" })));
+    const sessions = await collectSessions(client);
+    expect(requestedLimits).toEqual([200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-150"]);
+    expect(sessions).toHaveLength(150);
+  });
+
+  test("fails closed when a full page has no next cursor", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "missing-next";
+    totalSessions = 250;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-missing-cursor.json", JSON.stringify({ password: "pw" })));
+    await expect(collectSessions(client)).rejects.toThrow(/full page has no next cursor/);
     expect(requestedLimits).toEqual([200]);
+  });
+
+  test("fails closed when a cursor repeats", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "repeat-next";
+    totalSessions = 450;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-repeated-cursor.json", JSON.stringify({ password: "pw" })));
+    await expect(collectSessions(client)).rejects.toThrow(/cursor repeated/);
+    expect(requestedCursors).toEqual([null, "cursor-200"]);
+  });
+
+  test("does not treat a page request failure as a complete session list", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "http-error";
+    totalSessions = 250;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-page-error.json", JSON.stringify({ password: "pw" })));
+    await expect(collectSessions(client)).rejects.toThrow(/HTTP 502/);
+    expect(requestedCursors).toEqual([null, "cursor-200"]);
+    paginationFailure = "none";
   });
 });
 

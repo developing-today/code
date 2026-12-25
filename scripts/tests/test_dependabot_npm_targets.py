@@ -19,6 +19,8 @@ TARBALL_DIRS = {
     "pkgs/desktop-commander",
 }
 BUN_DIRS = {
+    "pkgs/fleet/conductor-hosted",
+    "pkgs/fleet/drive-door",
     "pkgs/id/e2e",
     "pkgs/id/web",
     "pkgs/mcpx/plugin/opencode",
@@ -30,7 +32,7 @@ BUN_DIRS = {
     "pm-stack/voice-line-worker",
     "pm-stack/voice-line-worker/ci",
 }
-BUN_TARGETS = BUN_DIRS - {"pm-stack/voice-line-worker/ci"}
+BUN_TARGETS = BUN_DIRS
 
 
 def npm_blocks(text):
@@ -69,14 +71,39 @@ def npm_single_directories(text):
     return singles
 
 
-def bun_block(text):
-    blocks = re.findall(
+def bun_blocks(text):
+    return re.findall(
         r'(?ms)^  - package-ecosystem: "bun"\n(.*?)(?=^  - package-ecosystem:|\Z)',
         text,
     )
-    if len(blocks) != 1:
-        raise AssertionError(f"expected one Bun update block, found {len(blocks)}")
-    return blocks[0]
+
+
+def bun_block(text):
+    # The shared enumerated block is the one carrying a `directories:`
+    # list. Single-directory Bun blocks can carry directory-specific
+    # ignores (the id e2e Playwright pin) and are covered separately.
+    enumerated = [
+        block
+        for block in bun_blocks(text)
+        if re.search(r"(?m)^    directories:", block)
+    ]
+    if len(enumerated) != 1:
+        raise AssertionError(
+            f"expected one enumerated Bun update block, found {len(enumerated)}"
+        )
+    return enumerated[0]
+
+
+def bun_single_directories(text):
+    singles = []
+    for block in bun_blocks(text):
+        if re.search(r"(?m)^    directories:", block):
+            continue
+        match = re.search(r'(?m)^    directory: "([^"]+)"', block)
+        if not match:
+            raise AssertionError("Bun block has neither directories nor directory")
+        singles.append(match.group(1))
+    return singles
 
 
 def list_values(block, key):
@@ -151,10 +178,17 @@ class DependabotNpmTargetTests(unittest.TestCase):
 
     def test_bun_targets_are_lockfile_backed_and_not_npm_targets(self):
         text = CONFIG.read_text()
-        bun_targets = {
+        enumerated_targets = {
             path.lstrip("/") for path in list_values(bun_block(text), "directories")
         }
+        single_dirs = {path.lstrip("/") for path in bun_single_directories(text)}
+        bun_targets = enumerated_targets | single_dirs
+        self.assertEqual(enumerated_targets, BUN_TARGETS - single_dirs)
         self.assertEqual(bun_targets, BUN_TARGETS)
+        self.assertTrue(
+            single_dirs.isdisjoint(enumerated_targets),
+            "single-directory Bun targets must not duplicate enumerated targets",
+        )
         self.assertTrue(
             bun_targets.isdisjoint(
                 {
@@ -165,11 +199,33 @@ class DependabotNpmTargetTests(unittest.TestCase):
             ),
             "Bun targets must not also be configured for npm",
         )
+        for directory in single_dirs:
+            self.assertTrue(
+                (ROOT / directory / "bun.lock").is_file(),
+                f"single-directory Bun target has no bun.lock: {directory}",
+            )
         for directory in bun_targets:
             self.assertTrue(
                 (ROOT / directory / "bun.lock").is_file(),
                 f"Bun target has no bun.lock: {directory}",
             )
+
+    def test_no_npm_target_is_managed_by_bun_alone(self):
+        # #18271: a directory with a bun.lock and no npm, yarn or pnpm
+        # lockfile fails the whole grouped npm_and_yarn job with
+        # misconfigured_tooling; it belongs in the bun block.
+        text = CONFIG.read_text()
+        npm_targets = {
+            path.lstrip("/") for path in list_values(npm_block(text), "directories")
+        } | {path.lstrip("/") for path in npm_single_directories(text)}
+        npm_locks = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml")
+        for directory in sorted(npm_targets):
+            base = ROOT / directory
+            if (base / "bun.lock").is_file() or (base / "bun.lockb").is_file():
+                self.assertTrue(
+                    any((base / lock).is_file() for lock in npm_locks),
+                    f"npm target has only a Bun lockfile: {directory}",
+                )
 
 
 if __name__ == "__main__":

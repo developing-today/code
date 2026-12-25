@@ -1,0 +1,4 @@
+# Rustix 0.37.25 enables removed compiler-internal attributes on nightly.
+# This example has no nightly-only features, so keep its check on stable.
+[toolchain]
+channel = "1.99.1"

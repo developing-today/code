@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { Packr } from "msgpackr";
-import { decodeViewPatch, decodeViewPatchAsync } from "./screen-codec";
+import {
+  decodeTaggedViewPatch,
+  decodeTaggedViewPatchAsync,
+  decodeViewPatch,
+  decodeViewPatchAsync,
+  MAX_SCREEN_FRAME_BYTES,
+  MAX_SCREEN_HEIGHT,
+  MAX_SCREEN_RUNS,
+  MAX_SCREEN_WIDTH,
+  SCREEN_CODEC_VERSION,
+  SCREEN_CODEC_VERSION_COMPRESSED,
+} from "./screen-codec";
 
 /**
  * Golden-vector parity with the Rust codec (id-core screen_codec,
@@ -59,6 +70,25 @@ describe("decodeViewPatch", () => {
         ],
       },
     });
+  });
+
+  it("rejects unknown cell fields per the strict Rust wire schema", () => {
+    const bytes = new Packr({ useRecords: false }).pack({
+      version: 1,
+      frame: {
+        sequence: 1,
+        view_revision: 1,
+        base_view_revision: null,
+        resume_token: null,
+        patch: {
+          version: 1,
+          width: 1,
+          height: 1,
+          runs: [{ start: 0, cells: [{ symbol: "A", fg: 0, bg: 0, bold: false, columns: 1, future: true }] }],
+        },
+      },
+    });
+    expect(decodeViewPatch(bytes)).toBeNull();
   });
 
   it("rejects an unsupported codec version", () => {
@@ -161,5 +191,115 @@ describe("decodeViewPatchAsync", () => {
   it("sync decode returns null for a version-2 envelope", async () => {
     const envelope = compressedEnvelope(1, await deflate(GOLDEN_VIEW_PATCH));
     expect(decodeViewPatch(envelope)).toBeNull();
+  });
+});
+
+describe("decodeTaggedViewPatchAsync (Screen v2 compressed parity)", () => {
+  const packr = new Packr({ useRecords: false });
+
+  async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
+    const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+
+  const TAGGED_FRAME = {
+    sequence: 11,
+    view_revision: 5,
+    base_view_revision: 4,
+    resume_token: "tok-v2",
+    patch: {
+      version: 2 as const,
+      width: 1,
+      height: 1,
+      runs: [
+        {
+          start: 0,
+          cells: [{ symbol: "X", fg: 7, bg: 0, bold: true, columns: 1, token: "heading", tags: [] }],
+        },
+      ],
+    },
+  };
+
+  const PLAIN_TAGGED = packr.pack({ version: SCREEN_CODEC_VERSION, frame: TAGGED_FRAME });
+
+  it("rejects invalid heights in both ordinary and tagged patches", () => {
+    for (const height of ["1", null, -1, 1.5, MAX_SCREEN_HEIGHT + 1]) {
+      const patch = { ...TAGGED_FRAME.patch, height, runs: [] };
+      const frame = { ...TAGGED_FRAME, patch };
+      expect(decodeTaggedViewPatch(packr.pack({ version: SCREEN_CODEC_VERSION, frame }))).toBeNull();
+      const ordinary = { ...frame, patch: { ...patch, version: 1 } };
+      expect(decodeViewPatch(packr.pack({ version: SCREEN_CODEC_VERSION, frame: ordinary }))).toBeNull();
+    }
+  });
+
+  it("decodes plain version-1 and compressed version-2 tagged frames", async () => {
+    expect(decodeTaggedViewPatch(PLAIN_TAGGED)).toEqual(TAGGED_FRAME);
+    expect(await decodeTaggedViewPatchAsync(PLAIN_TAGGED)).toEqual(TAGGED_FRAME);
+
+    const uncompressed = packr.pack({
+      version: SCREEN_CODEC_VERSION_COMPRESSED,
+      compression: 0,
+      payload: PLAIN_TAGGED,
+    });
+    expect(await decodeTaggedViewPatchAsync(uncompressed)).toEqual(TAGGED_FRAME);
+
+    const deflated = packr.pack({
+      version: SCREEN_CODEC_VERSION_COMPRESSED,
+      compression: 1,
+      payload: await deflate(PLAIN_TAGGED),
+    });
+    expect(await decodeTaggedViewPatchAsync(deflated)).toEqual(TAGGED_FRAME);
+  });
+
+  it("rejects v1 patches, unknown compression ids, and oversized inflated payloads", async () => {
+    const v1Deflated = packr.pack({
+      version: SCREEN_CODEC_VERSION_COMPRESSED,
+      compression: 1,
+      payload: await deflate(GOLDEN_VIEW_PATCH),
+    });
+    expect(await decodeTaggedViewPatchAsync(v1Deflated)).toBeNull();
+
+    const badCompression = packr.pack({
+      version: SCREEN_CODEC_VERSION_COMPRESSED,
+      compression: 9,
+      payload: PLAIN_TAGGED,
+    });
+    expect(await decodeTaggedViewPatchAsync(badCompression)).toBeNull();
+
+    const oversized = packr.pack({
+      version: SCREEN_CODEC_VERSION_COMPRESSED,
+      compression: 1,
+      payload: await deflate(new Uint8Array(MAX_SCREEN_FRAME_BYTES + 1)),
+    });
+    expect(await decodeTaggedViewPatchAsync(oversized)).toBeNull();
+  });
+});
+
+describe("dimension ceilings (#26185)", () => {
+  const frame = (width: number, height: number, runs: unknown[] = []) =>
+    new Packr({ useRecords: false }).pack({
+      version: 1,
+      frame: {
+        sequence: 1,
+        view_revision: 1,
+        base_view_revision: null,
+        resume_token: null,
+        patch: { version: 1, width, height, runs },
+      },
+    });
+  it("accepts the ceiling and rejects past it", () => {
+    expect(decodeViewPatch(frame(MAX_SCREEN_WIDTH, 1))).not.toBeNull();
+    expect(decodeViewPatch(frame(MAX_SCREEN_WIDTH + 1, 1))).toBeNull();
+    expect(decodeViewPatch(frame(1, MAX_SCREEN_HEIGHT))).not.toBeNull();
+    expect(decodeViewPatch(frame(1, MAX_SCREEN_HEIGHT + 1))).toBeNull();
+    expect(decodeViewPatch(frame(65535, 65535))).toBeNull();
+    // Area ceiling: each side legal, product is not.
+    expect(decodeViewPatch(frame(MAX_SCREEN_WIDTH, MAX_SCREEN_HEIGHT))).toBeNull();
+  });
+  it("rejects run-count and out-of-area starts", () => {
+    const run = { start: 0, cells: [] };
+    expect(decodeViewPatch(frame(2, 1, Array(MAX_SCREEN_RUNS + 1).fill(run)))).toBeNull();
+    expect(decodeViewPatch(frame(2, 1, [{ start: 2, cells: [] }]))).toBeNull();
+    expect(decodeViewPatch(frame(2, 1, [{ start: 1, cells: [] }]))).not.toBeNull();
   });
 });

@@ -1,0 +1,22 @@
+{
+  "pr": 1937,
+  "url": "https://github.com/developing-today-forks/opencode/pull/1937",
+  "verdict": "audit:complete",
+  "spawning_issue": 1912,
+  "issue_url": "https://github.com/developing-today-forks/opencode/issues/1912",
+  "merge_sha": "19a814256fbd10ba3fd2a30afc2cea009a07e540",
+  "reason": "Fallback branch now continues before label/reset derivation when parsed remainingFraction is null, omitting figureless model entries. Omission disposition is recorded in code, PR body and closing note. Matched summary path and real-fraction label derivation remain unchanged. Five new tests cover no quotaInfo, empty quotaInfo, reset-only quotaInfo, real-fraction control and mixed figured/figureless models. Every requested case is pinned. Completion comment reports quota suite 131 pass and negative control 4/5 tests fail without production fix.",
+  "files_read": 2,
+  "patches_complete": true,
+  "issue_comments_expected": 9,
+  "issue_comments_read": 9,
+  "pr_comments_read": 0,
+  "inline_comments_read": 0,
+  "reviews_read": 0,
+  "evidence": [
+    "https://github.com/developing-today-forks/opencode/pull/1937/files",
+    "https://github.com/developing-today-forks/opencode/issues/1912#issuecomment-6705153394"
+  ],
+  "remainder": [],
+  "later_work_search": "Not needed: no candidate omission/bug found."
+}

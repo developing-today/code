@@ -196,6 +196,29 @@ func TestStreamSeparatesRecordsFromOrdinaryOutput(t *testing.T) {
 	}
 }
 
+func TestStreamPreservesPassthroughFinalNewline(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{name: "without-final-newline", input: "stderr-sentinel"},
+		{name: "with-final-newline", input: "stderr-sentinel\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rendered, passthrough bytes.Buffer
+			err := logging.Stream(strings.NewReader(tc.input),
+				logging.NewWriter(&rendered, logging.FormatBare, slog.LevelDebug),
+				logging.StreamOptions{Passthrough: &passthrough})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := passthrough.String(); got != tc.input {
+				t.Fatalf("passthrough = %q, want original bytes %q", got, tc.input)
+			}
+		})
+	}
+}
+
 func TestSlogHandlerRendersThroughTheSameWriter(t *testing.T) {
 	var buf bytes.Buffer
 	l := slog.New(logging.NewSlogHandler(

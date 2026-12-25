@@ -19,8 +19,6 @@ use iroh::{
     EndpointAddr,
     endpoint::{Connection, Endpoint, ReadToEndError, RecvStream},
 };
-use iroh_base::EndpointId;
-
 use iroh_blobs::{
     ALPN as BLOBS_ALPN, Hash,
     api::Store,
@@ -324,6 +322,131 @@ mod tests {
             "the message must be exactly the named limit, with no leftover placeholder text"
         );
     }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn expect_ok_propagates_exact_error_message(message in ".*") {
+                let err = expect_ok(MetaResponse::Error {
+                    message: message.clone(),
+                })
+                .expect_err("MetaResponse::Error must always map to Err");
+                prop_assert_eq!(err.to_string(), message);
+            }
+
+            #[test]
+            fn expect_ok_passes_non_error_variants_unchanged(
+                flag in any::<bool>(),
+                hash_opt in prop::option::of(any::<[u8; 32]>()),
+                deleted in any::<u32>(),
+                migrated in any::<usize>(),
+                warning in prop::option::of(".*"),
+            ) {
+                let hash = hash_opt.map(Hash::from_bytes);
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::Put { success: flag }).unwrap(),
+                    MetaResponse::Put { success } if success == flag
+                ), "expected the matching MetaResponse variant");;
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::Get { hash }).unwrap(),
+                    MetaResponse::Get { hash: got } if got == hash
+                ), "expected the matching MetaResponse variant");;
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::Delete { success: flag }).unwrap(),
+                    MetaResponse::Delete { success } if success == flag
+                ), "expected the matching MetaResponse variant");;
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::Rename { success: flag }).unwrap(),
+                    MetaResponse::Rename { success } if success == flag
+                ), "expected the matching MetaResponse variant");;
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::Copy { success: flag }).unwrap(),
+                    MetaResponse::Copy { success } if success == flag
+                ), "expected the matching MetaResponse variant");;
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::SetTag { success: flag }).unwrap(),
+                    MetaResponse::SetTag { success } if success == flag
+                ), "expected the matching MetaResponse variant");;
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::DelTag { success: flag, deleted }).unwrap(),
+                    MetaResponse::DelTag { success, deleted: d } if success == flag && d == deleted
+                ), "expected the matching MetaResponse variant");;
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::MigrateTags { migrated }).unwrap(),
+                    MetaResponse::MigrateTags { migrated: m } if m == migrated
+                ), "expected the matching MetaResponse variant");;
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::Published { warning: warning.clone() }).unwrap(),
+                    MetaResponse::Published { warning: w } if w == warning
+                ), "expected the matching MetaResponse variant");;
+                prop_assert!(matches!(
+                    expect_ok(MetaResponse::Unpublished { success: flag }).unwrap(),
+                    MetaResponse::Unpublished { success } if success == flag
+                ), "expected the matching MetaResponse variant");;
+            }
+
+            #[test]
+            fn interpret_put_outcome_enforces_exact_contract(
+                message in ".*",
+                hash_opt in prop::option::of(any::<[u8; 32]>()),
+                flag in any::<bool>(),
+            ) {
+                prop_assert!(interpret_put_outcome(MetaResponse::Put { success: true }).is_ok(), "put success must be ok");
+
+                let rejected = interpret_put_outcome(MetaResponse::Put { success: false })
+                    .expect_err("Put { success: false } must error");
+                prop_assert!(rejected.to_string().contains("server rejected"));
+
+                let err_resp = interpret_put_outcome(MetaResponse::Error {
+                    message: message.clone(),
+                })
+                .expect_err("Error variant must propagate");
+                prop_assert_eq!(err_resp.to_string(), message);
+
+                let unexpected_get = interpret_put_outcome(MetaResponse::Get {
+                    hash: hash_opt.map(Hash::from_bytes),
+                })
+                .expect_err("non-Put variant must fail as unexpected response");
+                prop_assert!(unexpected_get.to_string().contains("unexpected response"));
+
+                let unexpected_del = interpret_put_outcome(MetaResponse::Delete { success: flag })
+                    .expect_err("Delete variant must fail as unexpected response");
+                prop_assert!(unexpected_del.to_string().contains("unexpected response"));
+            }
+
+            #[test]
+            fn build_put_request_selects_variant_and_roundtrips_postcard(
+                name in ".*",
+                hash_bytes in any::<[u8; 32]>(),
+                replace in any::<bool>(),
+            ) {
+                let hash = Hash::from_bytes(hash_bytes);
+                let req = build_put_request(&name, hash, replace);
+                let wire = postcard::to_allocvec(&req).expect("postcard encode must succeed");
+                let decoded: MetaRequest = crate::protocol::decode_meta_exact(&wire)
+                    .expect("decode_meta_exact must round-trip build_put_request");
+                match (replace, decoded) {
+                    (false, MetaRequest::Put { filename, hash: h }) => {
+                        prop_assert_eq!(filename, name);
+                        prop_assert_eq!(h, hash);
+                    }
+                    (true, MetaRequest::PutReplacing { filename, hash: h }) => {
+                        prop_assert_eq!(filename, name);
+                        prop_assert_eq!(h, hash);
+                    }
+                    (expected_replace, other) => {
+                        prop_assert!(
+                            false,
+                            "replace={expected_replace} decoded unexpected variant: {other:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 const PUT_FINALIZATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2 * 60);
@@ -350,6 +473,29 @@ pub async fn push_and_name(
     name: &str,
     hash: Hash,
 ) -> Result<()> {
+    push_and_register(store, endpoint, target, name, hash, false).await
+}
+
+/// Upload complete bytes, then install the explicit hash with archival replacement.
+/// Older servers reject this request; never fall back to mutable staging names.
+pub async fn push_and_replace(
+    store: &Store,
+    endpoint: &Endpoint,
+    target: EndpointAddr,
+    name: &str,
+    hash: Hash,
+) -> Result<()> {
+    push_and_register(store, endpoint, target, name, hash, true).await
+}
+
+async fn push_and_register(
+    store: &Store,
+    endpoint: &Endpoint,
+    target: EndpointAddr,
+    name: &str,
+    hash: Hash,
+    replace: bool,
+) -> Result<()> {
     let blobs_conn = id_core::connectivity::connect(endpoint, target.clone(), BLOBS_ALPN).await?;
     let push_request = PushRequest::new(hash, ChunkRangesSeq::from_ranges([ChunkRanges::all()]));
     store
@@ -363,10 +509,7 @@ pub async fn push_and_name(
         )?;
 
     let meta_conn = id_core::connectivity::connect(endpoint, target, META_ALPN).await?;
-    let req = MetaRequest::Put {
-        filename: name.to_owned(),
-        hash,
-    };
+    let req = build_put_request(name, hash, replace);
     let outcome = id_core::connectivity::within(
         PUT_FINALIZATION_TIMEOUT,
         "registering the blob name",
@@ -386,7 +529,25 @@ pub async fn push_and_name(
     .await;
     meta_conn.close(0u32.into(), b"done");
     blobs_conn.close(0u32.into(), b"done");
-    match expect_ok(outcome?)? {
+    interpret_put_outcome(outcome?)
+}
+
+fn build_put_request(name: &str, hash: Hash, replace: bool) -> MetaRequest {
+    if replace {
+        MetaRequest::PutReplacing {
+            filename: name.to_owned(),
+            hash,
+        }
+    } else {
+        MetaRequest::Put {
+            filename: name.to_owned(),
+            hash,
+        }
+    }
+}
+
+fn interpret_put_outcome(resp: MetaResponse) -> Result<()> {
+    match expect_ok(resp)? {
         MetaResponse::Put { success: true } => Ok(()),
         MetaResponse::Put { success: false } => bail!("server rejected"),
         _ => bail!("unexpected response"),

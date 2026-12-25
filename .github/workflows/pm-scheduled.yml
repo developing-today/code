@@ -41,13 +41,17 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Exactly one job. Permissions are the CALLER's: a reusable
-  # workflow runs with the calling job's token, so this workflow
-  # declares no permissions of its own. Callers grant:
-  #   permissions:
-  #     id-token: write   # pm-dispatch-task mints an OIDC token
-  #     contents: read
+  # Exactly one job. Direct workflow_dispatch runs need their own
+  # minimum permissions. When called reusable, GitHub limits these to
+  # the permissions granted by the caller, which must grant the same:
+  #   id-token: write   # self-pin and pm-dispatch-task mint OIDC tokens
+  #   contents: read
+  #   issues: write     # pm-dispatch-task may create the tracking issue
   run:
+    permissions:
+      id-token: write
+      contents: read
+      issues: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -98,7 +102,10 @@ jobs:
               echo "::error::pm-scheduled needs the calling job to grant 'id-token: write' to pin its own checkout"
               exit 1
             fi
-            token="$(curl -fsS \
+            # Bounded (#28781): an unbounded curl here can hold the
+            # whole scheduled run on a slow token endpoint, the same
+            # shape that expired OIDC tokens in post-session.sh.
+            token="$(curl -fsS --connect-timeout 10 --max-time 30 \
               -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=pm-scheduled-self-pin" | jq -r '.value')"
             echo "::add-mask::$token"
@@ -192,6 +199,23 @@ jobs:
         with:
           task: suggestions
           repo: ${{ steps.resolve.outputs.repo }}
+
+      - name: Attach code scheduled issues to the scheduled-tasks epic
+        if: steps.resolve.outputs.repo == 'developing-today/code'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPO: ${{ steps.resolve.outputs.repo }}
+          BOLT_ISSUE_NUMBER: ${{ steps.bolt.outputs.issue_number }}
+          PALETTE_ISSUE_NUMBER: ${{ steps.palette.outputs.issue_number }}
+          SUGGESTIONS_ISSUE_NUMBER: ${{ steps.suggestions.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          bash .pm-central/.github/scripts/attach-scheduled-issues-to-epic.sh \
+            --repo "$TARGET_REPO" \
+            --bolt "$BOLT_ISSUE_NUMBER" \
+            --palette "$PALETTE_ISSUE_NUMBER" \
+            --suggestions "$SUGGESTIONS_ISSUE_NUMBER"
 
       - name: Summarize the dispatched tasks
         if: always()

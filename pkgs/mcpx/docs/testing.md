@@ -42,17 +42,22 @@ writing it is genuinely expensive, and say so in the PR body.
 `basic: mcpx fix carries a test (#1969)` (workflow
 `.github/workflows/mcpx-fix-test-guard.yml`, script
 `.github/scripts/check-mcpx-fix-test.sh`, contract tests in
-`.github/scripts/check-mcpx-fix-test.test.sh`) runs on pull requests
-touching `pkgs/mcpx/**`. A PR counts as a fix when its title starts with
-`fix` (`fix:`, `fix(mcpx):`, …) or its body has a `Fixes`/`Closes`/
-`Resolves` link to an issue labelled `bug`/`kind/bug`. A fix PR passes
-when it changes a `*_test.go` or `*.test.ts` file under `pkgs/mcpx/`, or
-when its body contains `No test: <reason>` with a non-empty reason — the
-reason is printed in the check output and the job summary, so the skip
-is attested, not silent. The check proves presence only: whether the
-test actually fails without the fix stays a review item. Non-fix PRs
-and PRs that touch no mcpx file are unaffected (the workflow's path
-filter means no check fires for them at all).
+`.github/scripts/check-mcpx-fix-test.test.sh`) is currently triggered
+only on a nightly schedule (`17 7 * * *`, 07:17 UTC) and
+`workflow_dispatch` (no `pull_request` trigger or path filter under the
+nightly main CI policy in `.github/ci-policy.md`; see
+`doc/fleet-schedule-registry.md` Surface 4). Under those triggers, the
+workflow runs the guard's contract test suite nightly, while the
+PR-inspection step (`if: github.event_name == 'pull_request'`) is
+inactive until a `pull_request` trigger is restored. When invoked on a
+PR, a PR counts as a fix when its title starts with `fix` (`fix:`,
+`fix(mcpx):`, …) or its body has a `Fixes`/`Closes`/`Resolves` link to
+an issue labelled `bug`/`kind/bug`, and passes when it changes a
+`*_test.go` or `*.test.ts` file under `pkgs/mcpx/` or carries
+`No test: <reason>` with a non-empty reason — the reason is printed in
+the check output and the job summary, so the skip is attested, not
+silent. The check proves presence only: whether the test actually fails
+without the fix stays a review item.
 
 ## Guards, not instances
 
@@ -98,12 +103,17 @@ off the critical path, never by retrying a failure away:
   `-race -shuffle=<seed> -count=3` on `ubuntu-latest` **and** `macos-latest`.
   On failure it opens or updates the single "mcpx nightly stress failure"
   issue; it never blocks a PR.
-- **Explicit timeouts.** `-count=3` runs every pass of a package inside one
-  test binary, and one `internal/e2e` pass is about five minutes of
-  real-time waits, so go test's default 10m timeout cannot hold it (#10489).
-  The e2e stress run passes `-timeout 25m` and the nightly passes
-  `-timeout 50m`, each under its job's own limit, so a real hang still
-  panics with goroutine dumps instead of being killed by the runner.
+- **Explicit timeouts and reviewed budgets.** `-count=3` runs every pass of a
+  package inside one test binary. PR #20455 measured the three-pass
+  `internal/e2e` race workload at 2,507–2,842 seconds (42–47 minutes), so the
+  old 25m Go timeout could not finish the PR workload. The PR `stress-pr` job
+  now has a 75m runner limit and uses `-timeout 65m`: this leaves at least
+  17m beyond the longest measured test run and 10m after the Go timeout for
+  setup/cleanup, while preserving goroutine dumps for real hangs. Its budget
+  gate is 3,900s (65m); the basic-test gate remains 1,600s. Manual
+  `workflow_dispatch` budget overrides still apply to every completed leg.
+  The nightly full-suite job separately uses `-timeout 75m` under its 90m job
+  limit. Both Go timeouts stay strictly below their runner limits.
 - **Fix first.** A flake the stress jobs surface is a bug: fix it. Only when
   a fix genuinely cannot land yet, quarantine the test with
   `testsupport.Quarantine(t, "<issue URL>", "YYYY-MM-DD")` from

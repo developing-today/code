@@ -35,7 +35,7 @@ use id_store::store::load_or_create_keypair;
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// cmd_id(false).await?;
 /// // Prints: abc123def456... (64 hex characters)
 /// ```

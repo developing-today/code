@@ -3,11 +3,17 @@
 //! cross-cutting invariants 1, 6 and 7 — statements S1.12–S1.20,
 //! S3.4–S3.10, S4.19–S4.28).
 //!
-//! Every admission path — a remote producer's canonical bytes or a
-//! local producer's already-constructed envelope — passes this one
-//! gate before any state transition is accepted. Local producers
-//! sign before entering; there is no unsigned-local exception
-//! (invariant 1). The gate runs, in order:
+//! Every signed-envelope admission path — a remote producer's
+//! canonical bytes or a local producer's already-constructed envelope —
+//! passes this gate before any state transition is accepted. Local
+//! producers sign before entering; there is no unsigned-local
+//! exception (invariant 1). Receipt-authenticated carrier adapters use
+//! [`AdmissionGate::admit_transport_verified`] only after their own
+//! sealed transport proof and carried-object signatures have passed; it
+//! shares the semantic, payload, tenant, and policy checks but does not
+//! claim that the descriptor envelope itself was signed.
+//!
+//! The signed-envelope gate runs, in order:
 //!
 //! 1. **Semantic validation** — the body must encode under the
 //!    canonical profile (labels bounded, strict field set) and the
@@ -34,9 +40,10 @@
 //!    policy and the payload must fit the policy size budget.
 //!
 //! The only artifact of acceptance is an [`AdmissionReceipt`]. Its
-//! fields are private and it has no constructor outside this
-//! module: holding a receipt is proof the gate ran every check —
-//! no route bypass exists.
+//! fields are private and it has no constructor outside this module.
+//! A signed-envelope receipt proves the envelope gate ran; a
+//! transport-verified receipt proves the corresponding external carrier
+//! checks and shared semantic/tenant/policy gate ran.
 //!
 //! The crate-root export of this module belongs to slice 9110-02;
 //! the model test includes it by path, per the sibling-slice
@@ -156,10 +163,18 @@ impl GatePolicy {
         }
     }
 
-    /// Narrows the payload budget.
+    /// Narrows the payload budget. A value above the hard
+    /// budget compiled into the profile dispatch
+    /// ([`DEFAULT_MAX_CONTENT_BYTES`]) is clamped to that
+    /// budget: a deployment narrows the policy, it never widens
+    /// it past the hard budget.
     #[must_use]
     pub const fn with_max_payload_bytes(mut self, max_payload_bytes: u64) -> Self {
-        self.max_payload_bytes = max_payload_bytes;
+        self.max_payload_bytes = if max_payload_bytes > DEFAULT_MAX_CONTENT_BYTES {
+            DEFAULT_MAX_CONTENT_BYTES
+        } else {
+            max_payload_bytes
+        };
         self
     }
 
@@ -167,7 +182,9 @@ impl GatePolicy {
     /// admitted set is empty).
     #[must_use]
     pub fn admits_domain(&self, domain: &str) -> bool {
-        self.admitted_domains.is_empty() || self.admitted_domains.contains(domain)
+        !domain.is_empty()
+            && domain.bytes().all(|byte| byte.is_ascii_graphic())
+            && (self.admitted_domains.is_empty() || self.admitted_domains.contains(domain))
     }
 
     /// The payload size budget in bytes.
@@ -333,8 +350,24 @@ impl fmt::Display for AdmissionRejection {
 
 impl std::error::Error for AdmissionRejection {}
 
-/// Maps an envelope verification failure onto the gate stage that
-/// owns it.
+const fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
+    matches!(
+        error,
+        EnvelopeError::UnsupportedVersion(_)
+            | EnvelopeError::UnsupportedSuite(_)
+            | EnvelopeError::Id(IdShapeError::UnsupportedProfile { .. })
+    )
+}
+
+const fn map_decode_error(error: EnvelopeError) -> AdmissionRejection {
+    if unsupported_envelope_feature(&error) {
+        AdmissionRejection::Unsupported(error)
+    } else {
+        AdmissionRejection::Malformed(error)
+    }
+}
+
+/// Maps an envelope verification failure onto the gate stage that owns it.
 fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection {
     match error {
         EnvelopeError::BadSignature => AdmissionRejection::BadSignature,
@@ -342,26 +375,23 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
             signer_id: signer_id.to_owned(),
             problem: "the body key is not a valid Ed25519 public key",
         },
-        EnvelopeError::UnsupportedVersion(_) | EnvelopeError::UnsupportedSuite(_) => {
-            AdmissionRejection::Unsupported(error)
-        }
-        EnvelopeError::Id(IdShapeError::UnsupportedProfile { .. }) => {
-            AdmissionRejection::Unsupported(error)
-        }
+        other if unsupported_envelope_feature(&other) => AdmissionRejection::Unsupported(other),
         EnvelopeError::PayloadLength { .. } => AdmissionRejection::Payload(error),
-        EnvelopeError::Id(IdShapeError::DigestMismatch)
-        | EnvelopeError::Id(IdShapeError::InvalidProfileParameters { .. })
-        | EnvelopeError::Id(IdShapeError::ResourceLimit { .. }) => {
-            AdmissionRejection::Payload(error)
-        }
+        EnvelopeError::Id(
+            IdShapeError::DigestMismatch
+            | IdShapeError::InvalidProfileParameters { .. }
+            | IdShapeError::ResourceLimit { .. },
+        ) => AdmissionRejection::Payload(error),
         other => AdmissionRejection::Malformed(other),
     }
 }
 
-/// Proof of admission. Minted only by [`AdmissionGate::admit`] /
-/// [`AdmissionGate::admit_canonical`] after every check passed;
-/// the fields are private, so a receipt cannot be forged by a
-/// route that skipped the gate. The one other constructor,
+/// Proof of admission. Minted only by [`AdmissionGate::admit`],
+/// [`AdmissionGate::admit_canonical`], or the explicit
+/// [`AdmissionGate::admit_transport_verified`] adapter after its
+/// external transport proof and every shared check passed; the fields
+/// are private, so a receipt cannot be forged by a route that skipped
+/// its configured gate. The one other constructor,
 /// [`AdmissionReceipt::from_recorded`], reconstitutes a receipt
 /// from a durable ledger record of a minted receipt — it records
 /// a past admission, it does not mint a new one (see its docs).
@@ -421,7 +451,7 @@ impl AdmissionReceipt {
     /// only as the `AlreadyCommitted` readback of an operation
     /// the gate has just re-judged in the same call.
     #[must_use]
-    pub fn from_recorded(
+    pub const fn from_recorded(
         envelope_id: EnvelopeId,
         payload_id: PayloadId,
         signer_id: String,
@@ -447,6 +477,14 @@ pub struct AdmissionGate {
     directory: Box<dyn SignerDirectory>,
     authorizer: Box<dyn AdmissionAuthorizer>,
     dispatch: ProfileDispatch,
+}
+
+impl fmt::Debug for AdmissionGate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AdmissionGate")
+            .field("policy", &self.policy)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AdmissionGate {
@@ -488,14 +526,15 @@ impl AdmissionGate {
     ///
     /// # Errors
     ///
-    /// [`AdmissionRejection::Malformed`] for undecodable bytes,
-    /// then as [`Self::admit`].
+    /// [`AdmissionRejection::Unsupported`] for an unsupported version,
+    /// suite or profile and [`AdmissionRejection::Malformed`] for other
+    /// decode failures, then as [`Self::admit`].
     pub fn admit_canonical(
         &self,
         bytes: &[u8],
         context: &AdmissionContext,
     ) -> Result<AdmissionReceipt, AdmissionRejection> {
-        let envelope = Envelope::decode(bytes).map_err(AdmissionRejection::Malformed)?;
+        let envelope = Envelope::decode(bytes).map_err(map_decode_error)?;
         self.admit(&envelope, context)
     }
 
@@ -525,7 +564,7 @@ impl AdmissionGate {
         let canonical = envelope
             .canonical_bytes()
             .map_err(AdmissionRejection::Malformed)?;
-        let decoded = Envelope::decode(&canonical).map_err(AdmissionRejection::Malformed)?;
+        let decoded = Envelope::decode(&canonical).map_err(map_decode_error)?;
         if decoded != *envelope {
             return Err(AdmissionRejection::Malformed(EnvelopeError::Field {
                 field: "envelope",
@@ -596,5 +635,184 @@ impl AdmissionGate {
             tenant_scope: body.context.clone(),
             payload_length: body.payload_length,
         })
+    }
+
+    /// Admits a Bridge carrier descriptor after its transport adapter
+    /// verified an opaque peer receipt and every carried object's
+    /// signature. The descriptor still passes canonical semantics,
+    /// payload digest/length, principal-to-context, tenant authorization,
+    /// and domain/size policy. The transport receipt replaces only the
+    /// descriptor envelope's own signature and signer-directory checks.
+    ///
+    /// This is a trusted adapter seam, not a request-facing bypass. Only
+    /// a caller that has verified an unforgeable transport capability may
+    /// use it. Ordinary signed-envelope producers continue through
+    /// [`Self::admit`].
+    ///
+    /// # Errors
+    ///
+    /// The first failing semantic, payload, principal, tenant, or policy
+    /// stage.
+    pub fn admit_transport_verified(
+        &self,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+    ) -> Result<AdmissionReceipt, AdmissionRejection> {
+        let body = &envelope.body;
+        body.to_value().map_err(AdmissionRejection::Malformed)?;
+        let canonical = envelope
+            .canonical_bytes()
+            .map_err(AdmissionRejection::Malformed)?;
+        let decoded = Envelope::decode(&canonical).map_err(map_decode_error)?;
+        if decoded != *envelope {
+            return Err(AdmissionRejection::Malformed(EnvelopeError::Field {
+                field: "envelope",
+                problem: "is not in canonical form",
+            }));
+        }
+        // Payload verification reports through the same stage mapping
+        // as `admit`, so a length or digest failure is a `payload`
+        // rejection on both paths (#22990).
+        if body.payload_length != envelope.payload.len() as u64 {
+            return Err(map_verify_error(
+                EnvelopeError::PayloadLength {
+                    declared: body.payload_length,
+                    actual: envelope.payload.len() as u64,
+                },
+                &body.signer_id,
+            ));
+        }
+        self.dispatch
+            .verify_bytes(body.payload_id.content_id(), &envelope.payload)
+            .map_err(|error| map_verify_error(EnvelopeError::from(error), &body.signer_id))?;
+        if context.principal() != body.signer_id {
+            return Err(AdmissionRejection::SignerBinding {
+                signer_id: body.signer_id.clone(),
+                problem: "the verified transport principal is not the carrier principal",
+            });
+        }
+        self.authorizer.authorize(context, body)?;
+        if !self.policy.admits_domain(&body.domain) {
+            return Err(AdmissionRejection::Policy {
+                problem: format!("domain {:?} is not admitted by policy", body.domain),
+            });
+        }
+        if body.payload_length > self.policy.max_payload_bytes() {
+            return Err(AdmissionRejection::Policy {
+                problem: format!(
+                    "payload of {} bytes exceeds the policy maximum of {} bytes",
+                    body.payload_length,
+                    self.policy.max_payload_bytes()
+                ),
+            });
+        }
+        let envelope_id = envelope
+            .id(HashProfile::RawBlake3_256)
+            .map_err(AdmissionRejection::Malformed)?;
+        Ok(AdmissionReceipt {
+            envelope_id,
+            payload_id: body.payload_id,
+            signer_id: body.signer_id.clone(),
+            tenant_scope: body.context.clone(),
+            payload_length: body.payload_length,
+        })
+    }
+}
+
+#[cfg(test)]
+mod gate_policy_budget_tests {
+    use super::{
+        AdmissionGate, DEFAULT_MAX_CONTENT_BYTES, GatePolicy, ScopeBindingAuthorizer,
+        StaticSignerDirectory,
+    };
+
+    #[test]
+    fn policy_budget_cannot_exceed_the_hard_budget() {
+        let policy = GatePolicy::default().with_max_payload_bytes(u64::MAX);
+        assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+        let policy = GatePolicy::default().with_max_payload_bytes(DEFAULT_MAX_CONTENT_BYTES + 1);
+        assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+    }
+
+    #[test]
+    fn policy_budget_at_or_below_the_hard_budget_is_kept() {
+        let policy = GatePolicy::default().with_max_payload_bytes(DEFAULT_MAX_CONTENT_BYTES);
+        assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+        let policy = GatePolicy::default().with_max_payload_bytes(1024);
+        assert_eq!(policy.max_payload_bytes(), 1024);
+    }
+
+    #[test]
+    fn policy_rejects_empty_and_non_graphic_domains_even_under_wildcard() {
+        let policy = GatePolicy::default();
+        assert!(policy.admits_domain("id.events/v1"));
+        for bad in ["", " ", " id.events", "id.events ", "id.events\n", "id\0"] {
+            assert!(!policy.admits_domain(bad), "bad domain {bad:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn admission_gate_implements_debug() {
+        let gate = AdmissionGate::new(
+            GatePolicy::default(),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let formatted = format!("{gate:?}");
+        assert!(formatted.contains("AdmissionGate"));
+    }
+}
+
+#[cfg(test)]
+mod wire_diagnostic_tests {
+    use super::{
+        AdmissionRejection, EnvelopeError, IdShapeError, map_decode_error, map_verify_error,
+    };
+
+    #[test]
+    fn test_decode_and_verify_classify_the_same_unsupported_features() {
+        let errors = [
+            EnvelopeError::UnsupportedVersion(99),
+            EnvelopeError::UnsupportedSuite("future-suite".to_owned()),
+            EnvelopeError::Id(IdShapeError::UnsupportedProfile {
+                profile: "future-profile".to_owned(),
+            }),
+        ];
+        for error in errors {
+            let expected = AdmissionRejection::Unsupported(error.clone());
+            assert_eq!(map_decode_error(error.clone()), expected);
+            assert_eq!(map_verify_error(error, "synthetic-reader"), expected);
+        }
+    }
+
+    #[test]
+    fn test_other_decode_failures_stay_malformed() {
+        let error = EnvelopeError::Field {
+            field: "body",
+            problem: "missing value",
+        };
+        let expected = AdmissionRejection::Malformed(error.clone());
+        assert_eq!(map_decode_error(error.clone()), expected);
+        assert_eq!(map_verify_error(error, "synthetic-reader"), expected);
+        assert_eq!(
+            map_verify_error(EnvelopeError::BadSignature, "synthetic-reader"),
+            AdmissionRejection::BadSignature,
+        );
+    }
+
+    #[test]
+    fn test_payload_and_digest_errors_classify_as_payload() {
+        let len_err = EnvelopeError::PayloadLength {
+            declared: 10,
+            actual: 9,
+        };
+        let mapped_len = map_verify_error(len_err.clone(), "carrier-peer");
+        assert_eq!(mapped_len, AdmissionRejection::Payload(len_err));
+        assert_eq!(mapped_len.class(), "payload");
+
+        let digest_err = EnvelopeError::Id(IdShapeError::DigestMismatch);
+        let mapped_digest = map_verify_error(digest_err.clone(), "carrier-peer");
+        assert_eq!(mapped_digest, AdmissionRejection::Payload(digest_err));
+        assert_eq!(mapped_digest.class(), "payload");
     }
 }

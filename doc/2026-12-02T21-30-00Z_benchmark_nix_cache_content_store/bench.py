@@ -31,9 +31,15 @@ from pathlib import Path
 
 SYSTEM = "x86_64-linux"
 COMMON = [
-    "--option", "substituters", "",
-    "--option", "eval-cache", "false",
-    "--option", "max-jobs", "4",
+    "--option",
+    "substituters",
+    "",
+    "--option",
+    "eval-cache",
+    "false",
+    "--option",
+    "max-jobs",
+    "4",
 ]
 
 BUILDER = (
@@ -110,14 +116,18 @@ def drv_expr(content, ca):
         if ca
         else ""
     )
-    return BUILDER.format(name=item_name(content), system=SYSTEM, content=content, extra=extra)
+    return BUILDER.format(
+        name=item_name(content), system=SYSTEM, content=content, extra=extra
+    )
 
 
 def arm_raw(nix, work, items):
     work.mkdir(parents=True)
     expr = work / "raw.nix"
     expr.write_text(
-        "[\n" + "\n".join(f'(builtins.toFile "{item_name(c)}" "{c}")' for c in items) + "\n]\n"
+        "[\n"
+        + "\n".join(f'(builtins.toFile "{item_name(c)}" "{c}")' for c in items)
+        + "\n]\n"
     )
     before = store_listing()
     step = run([nix, "eval", *COMMON, "--json", "--file", str(expr)])
@@ -128,7 +138,11 @@ def write_mono(work, items, ca):
     work.mkdir(parents=True)
     body = "\n".join(f'      "{item_name(c)}" = {drv_expr(c, ca)};' for c in items)
     (work / "flake.nix").write_text(
-        "{\n  outputs = { self }: {\n    packages." + SYSTEM + " = {\n" + body + "\n    };\n  };\n}\n"
+        "{\n  outputs = { self }: {\n    packages."
+        + SYSTEM
+        + " = {\n"
+        + body
+        + "\n    };\n  };\n}\n"
     )
 
 
@@ -138,16 +152,46 @@ def arm_mono(nix, work, items, ca):
     before = store_listing()
     steps = {}
     steps["eval_drvpaths"] = strip(
-        run([nix, "eval", *COMMON, "--json", f"{flake}#packages.{SYSTEM}",
-             "--apply", "ps: builtins.mapAttrs (n: p: p.drvPath) ps"])
+        run(
+            [
+                nix,
+                "eval",
+                *COMMON,
+                "--json",
+                f"{flake}#packages.{SYSTEM}",
+                "--apply",
+                "ps: builtins.mapAttrs (n: p: p.drvPath) ps",
+            ]
+        )
     )
     steps["build_all"] = strip(
-        run([nix, "build", *COMMON, "--no-link", f"{flake}#packages.{SYSTEM}.{item_name(items[0])}"]
-            + [f"{flake}#packages.{SYSTEM}.{item_name(c)}" for c in items[1:]])
+        run(
+            [
+                nix,
+                "build",
+                *COMMON,
+                "--no-link",
+                f"{flake}#packages.{SYSTEM}.{item_name(items[0])}",
+            ]
+            + [f"{flake}#packages.{SYSTEM}.{item_name(c)}" for c in items[1:]]
+        )
     )
-    reeval = [strip(run([nix, "eval", *COMMON, "--json", f"{flake}#packages.{SYSTEM}",
-                          "--apply", "ps: builtins.length (builtins.attrNames ps)"]))
-              for _ in range(3)]
+    reeval = [
+        strip(
+            run(
+                [
+                    nix,
+                    "eval",
+                    *COMMON,
+                    "--json",
+                    f"{flake}#packages.{SYSTEM}",
+                    "--apply",
+                    "ps: builtins.length (builtins.attrNames ps)",
+                ]
+            )
+        )
+        for _ in range(3)
+    ]
     steps["reeval_median"] = median_step(reeval)
     return {"steps": steps, "store": growth(before, store_listing())}
 
@@ -163,41 +207,82 @@ def arm_per_item(nix, work, items, single_samples):
         d = items_dir / shard / name
         d.mkdir(parents=True)
         (d / "flake.nix").write_text(
-            "{\n  outputs = { self }: {\n    packages." + SYSTEM + ".default = "
-            + drv_expr(c, False) + ";\n  };\n}\n"
+            "{\n  outputs = { self }: {\n    packages."
+            + SYSTEM
+            + ".default = "
+            + drv_expr(c, False)
+            + ";\n  };\n}\n"
         )
         inputs.append(f'    "{name}".url = "path:{d}";')
         outputs.append(f'      "{name}" = inputs."{name}".packages.{SYSTEM}.default;')
     (root / "flake.nix").write_text(
         "{\n  inputs = {\n" + "\n".join(inputs) + "\n  };\n"
-        "  outputs = { self, ... }@inputs: {\n    packages." + SYSTEM + " = {\n"
-        + "\n".join(outputs) + "\n    };\n  };\n}\n"
+        "  outputs = { self, ... }@inputs: {\n    packages."
+        + SYSTEM
+        + " = {\n"
+        + "\n".join(outputs)
+        + "\n    };\n  };\n}\n"
     )
     flake = f"path:{root}"
     before = store_listing()
     steps = {}
     steps["lock"] = strip(run([nix, "flake", "lock", *COMMON, flake]))
     steps["eval_drvpaths"] = strip(
-        run([nix, "eval", *COMMON, "--json", f"{flake}#packages.{SYSTEM}",
-             "--apply", "ps: builtins.mapAttrs (n: p: p.drvPath) ps"])
+        run(
+            [
+                nix,
+                "eval",
+                *COMMON,
+                "--json",
+                f"{flake}#packages.{SYSTEM}",
+                "--apply",
+                "ps: builtins.mapAttrs (n: p: p.drvPath) ps",
+            ]
+        )
     )
     steps["build_all"] = strip(
-        run([nix, "build", *COMMON, "--no-link"]
-            + [f"{flake}#packages.{SYSTEM}.{item_name(c)}" for c in items])
+        run(
+            [nix, "build", *COMMON, "--no-link"]
+            + [f"{flake}#packages.{SYSTEM}.{item_name(c)}" for c in items]
+        )
     )
-    reeval = [strip(run([nix, "eval", *COMMON, "--json", f"{flake}#packages.{SYSTEM}",
-                          "--apply", "ps: builtins.length (builtins.attrNames ps)"]))
-              for _ in range(3)]
+    reeval = [
+        strip(
+            run(
+                [
+                    nix,
+                    "eval",
+                    *COMMON,
+                    "--json",
+                    f"{flake}#packages.{SYSTEM}",
+                    "--apply",
+                    "ps: builtins.length (builtins.attrNames ps)",
+                ]
+            )
+        )
+        for _ in range(3)
+    ]
     steps["reeval_median"] = median_step(reeval)
     singles = []
     for c in items[:single_samples]:
         name = item_name(c)
         shard = hashlib.sha256(c.encode()).hexdigest()[:2]
-        singles.append(run([nix, "eval", *COMMON, "--raw",
-                            f"path:{items_dir / shard / name}#packages.{SYSTEM}.default.drvPath"]))
+        singles.append(
+            run(
+                [
+                    nix,
+                    "eval",
+                    *COMMON,
+                    "--raw",
+                    f"path:{items_dir / shard / name}#packages.{SYSTEM}.default.drvPath",
+                ]
+            )
+        )
     steps["single_item_eval"] = {
         "samples": len(singles),
-        "median_seconds": round(statistics.median(s["seconds"] for s in singles), 3) if singles else None,
+        "median_seconds": round(statistics.median(s["seconds"] for s in singles), 3)
+        if singles
+        else None,
         "failures": sum(1 for s in singles if s["rc"]),
     }
     lock = root / "flake.lock"
@@ -231,20 +316,27 @@ def main():
     ap.add_argument("--no-ca", action="store_true", help="skip the mono-ca arm")
     args = ap.parse_args()
 
-    version = subprocess.run([args.nix, "--version"], capture_output=True, text=True).stdout.strip()
+    version = subprocess.run(
+        [args.nix, "--version"], capture_output=True, text=True
+    ).stdout.strip()
     receipt = {"tool": args.tool, "version": version, "size": args.size, "runs": []}
     work = Path(args.work)
     for n in [int(x) for x in args.counts.split(",")]:
+
         def fresh(arm):
             return contents(f"{args.run_id}:{args.tool}:{n}:{arm}", n, args.size)
+
         entry = {"n": n, "raw_content_bytes": n * args.size, "arms": {}}
         base = work / f"{args.tool}-{n}"
         entry["arms"]["raw"] = arm_raw(args.nix, base / "raw", fresh("raw"))
         entry["arms"]["mono"] = arm_mono(args.nix, base / "mono", fresh("mono"), False)
         if not args.no_ca:
-            entry["arms"]["mono-ca"] = arm_mono(args.nix, base / "mono-ca", fresh("mono-ca"), True)
+            entry["arms"]["mono-ca"] = arm_mono(
+                args.nix, base / "mono-ca", fresh("mono-ca"), True
+            )
         entry["arms"]["per-item"] = arm_per_item(
-            args.nix, base / "per-item", fresh("per-item"), args.single_samples)
+            args.nix, base / "per-item", fresh("per-item"), args.single_samples
+        )
         receipt["runs"].append(entry)
         print(f"done n={n}", file=sys.stderr)
     json.dump(receipt, sys.stdout, indent=1)

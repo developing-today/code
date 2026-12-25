@@ -25,8 +25,8 @@ class McpxAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("environment: mcpx-production", workflow)
         self.assertIn("npm run typecheck", workflow)
         self.assertIn("npm test", workflow)
-        self.assertIn("--commit \"$GITHUB_SHA\"", workflow)
-        self.assertIn("--secrets-file \"$secrets_file\"", workflow)
+        self.assertIn('--commit "$GITHUB_SHA"', workflow)
+        self.assertIn('--secrets-file "$secrets_file"', workflow)
         self.assertIn("--version-checker", workflow)
         self.assertIn("mcpx.security.cab/version", workflow)
         self.assertIn('"test": "vitest run"', package)
@@ -38,7 +38,12 @@ class McpxAutoReleaseContractTest(unittest.TestCase):
 
     def test_version_checker_requires_all_secrets_and_the_existing_oauth_kv(self):
         checker = CHECKER.read_text()
-        for binding in ("ACCESS_CLIENT_ID", "ACCESS_CLIENT_SECRET", "MACHINE_BEARER", "OAUTH_KV"):
+        for binding in (
+            "ACCESS_CLIENT_ID",
+            "ACCESS_CLIENT_SECRET",
+            "MACHINE_BEARER",
+            "OAUTH_KV",
+        ):
             self.assertIn(binding, checker)
         self.assertIn("11eb93dc9fa24087ae57b12483dc6172", checker)
         self.assertIn("deployed_commit", WORKFLOW.read_text())

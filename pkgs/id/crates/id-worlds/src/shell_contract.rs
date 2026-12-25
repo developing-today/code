@@ -76,6 +76,8 @@ pub enum Side {
 pub enum FrameClass {
     /// Becomes one committed, journaled world event.
     Event,
+    /// Mutates the world's bounded content-addressed blob store; journaled but not event-projected.
+    Blob,
     /// Connection-local presentation context; never journaled.
     Ephemeral,
     /// Read-only; never journaled.
@@ -614,7 +616,7 @@ impl<'c> Conformance<'c> {
                 Err(message) => self.violate(Side::Client, message),
             }
         }
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
     }
 
     /// Record a frame the host sent.
@@ -632,7 +634,7 @@ impl<'c> Conformance<'c> {
                 Phase::Joined | Phase::Closed => {}
             }
         }
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
     }
 
     fn violate(&mut self, side: Side, message: String) {
@@ -678,8 +680,9 @@ pub fn check_transcript(contract: &ShellContract, text: &str) -> anyhow::Result<
             continue;
         }
         let entry: TranscriptLine =
-            id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes())
-                .map_err(|error| anyhow::anyhow!("transcript line {}: {error}", number + 1))?;
+            id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes()).map_err(
+                |error| anyhow::anyhow!("transcript line {}: {error}", number.saturating_add(1)),
+            )?;
         match entry.from {
             Side::Client => check.client(&entry.frame),
             Side::Server => check.server(&entry.frame),
@@ -773,6 +776,251 @@ pub struct ShellSuite {
     pub version: u32,
     /// The shells, in presentation order.
     pub shells: Vec<SuiteShell>,
+}
+
+/// Strict external-author manifest for the public conformance profile.
+///
+/// The legacy `shell-suite` document remains intentionally permissive for
+/// first-party fixtures. Public authors opt into this profile explicitly;
+/// every object rejects unknown fields so misspelled or unsupported claims
+/// cannot silently become a pass.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicShellSuite {
+    /// Public profile identifier (`id-shell-conformance-suite`).
+    pub suite: String,
+    /// Profile schema version.
+    pub version: u32,
+    /// Exact embedded contract pin used by this runner.
+    pub contract: PublicContractPin,
+    /// Independent workflow expectations. The CLI hashes this exact file into
+    /// its report and labels every referenced behavior unverified.
+    #[serde(default)]
+    pub workflow_evidence: Option<String>,
+    /// External shells to assess.
+    pub shells: Vec<PublicSuiteShell>,
+}
+
+/// Independent behavioral expectations referenced by a public suite. The
+/// transcript checker records but does not execute or certify these cases.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicWorkflowEvidence {
+    /// Evidence document kind.
+    pub schema: String,
+    /// Evidence document schema version.
+    pub version: u32,
+    /// Oracle description.
+    pub oracle: String,
+    /// Independently specified expected behaviors.
+    pub cases: Vec<PublicWorkflowEvidenceCase>,
+}
+
+/// One expected behavior and its independent source references.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicWorkflowEvidenceCase {
+    /// Stable behavior identifier.
+    pub id: String,
+    /// Expected observable outcomes.
+    pub expected: Vec<String>,
+    /// Test or source references that define the behavioral oracle.
+    pub evidence: Vec<String>,
+}
+
+impl PublicWorkflowEvidence {
+    /// Parse and validate a workflow evidence document.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let evidence: Self =
+            id_core::json_unique::from_slice_without_duplicate_keys(text.as_bytes())
+                .map_err(|error| error.to_string())?;
+        if evidence.schema != "id-shell-workflow-evidence" || evidence.version != 1 {
+            return Err("unsupported public workflow evidence schema or version".to_owned());
+        }
+        if evidence.oracle.trim().is_empty() || evidence.cases.is_empty() {
+            return Err("workflow evidence requires an oracle and at least one case".to_owned());
+        }
+        let mut ids = BTreeSet::new();
+        for case in &evidence.cases {
+            if case.id.trim().is_empty()
+                || case.expected.is_empty()
+                || case.expected.iter().any(|item| item.trim().is_empty())
+                || case.evidence.is_empty()
+                || case.evidence.iter().any(|item| item.trim().is_empty())
+                || !ids.insert(case.id.as_str())
+            {
+                return Err(
+                    "workflow evidence cases need unique ids, expectations, and references"
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(evidence)
+    }
+}
+
+/// Contract version, revision and content digest asserted by an external kit.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicContractPin {
+    /// Contract wire version.
+    pub version: u32,
+    /// Additive contract revision.
+    pub revision: u32,
+    /// BLAKE3 digest in `blake3:<hex>` form.
+    pub digest: String,
+}
+
+/// One strict public shell entry.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicSuiteShell {
+    /// Stable external shell name.
+    pub name: String,
+    /// Published artifact identity and digest.
+    pub artifact: PublicShellArtifact,
+    /// Target triple the artifact claims to support.
+    pub target: String,
+    /// Capability statement assessed against the pinned contract.
+    pub statement: PublicCapabilityStatement,
+    /// Explicitly unclaimed areas of the shell.
+    #[serde(default)]
+    pub exclusions: Vec<String>,
+    /// Transcript path relative to the manifest, when recorded.
+    #[serde(deserialize_with = "deserialize_required_option")]
+    pub session: Option<String>,
+}
+
+/// Identity of an externally published shell artifact.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicShellArtifact {
+    /// Artifact name.
+    pub name: String,
+    /// Publisher-assigned artifact version.
+    pub version: String,
+    /// BLAKE3 digest in `blake3:<hex>` form.
+    pub digest: String,
+}
+
+/// Public profile capability statement with a closed field set.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicCapabilityStatement {
+    /// Client frames the shell may send.
+    pub sends: BTreeSet<String>,
+    /// Server frames the shell presents.
+    pub presents: BTreeSet<String>,
+    /// Providers declared by the shell.
+    #[serde(default)]
+    pub providers: Vec<String>,
+    /// Client frames its submitted workflow must exercise.
+    pub workflow: Vec<String>,
+}
+
+fn deserialize_required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
+impl PublicShellSuite {
+    /// Parse the strict external profile and bind it to the runner's embedded
+    /// contract. A manifest cannot select or substitute another contract.
+    pub fn parse(text: &str, contract: &ShellContract) -> Result<Self, String> {
+        let suite: Self = id_core::json_unique::from_slice_without_duplicate_keys(text.as_bytes())
+            .map_err(|error| error.to_string())?;
+        if suite.suite != "id-shell-conformance-suite" {
+            return Err(format!(
+                "not a public shell conformance suite: {:?}",
+                suite.suite
+            ));
+        }
+        if suite.version != 1 {
+            return Err(format!(
+                "unsupported public shell suite version {}",
+                suite.version
+            ));
+        }
+        if !matches!(suite.workflow_evidence.as_deref(), Some(path) if !path.is_empty()) {
+            return Err("public shell suite requires workflow_evidence".to_owned());
+        }
+        let expected_digest = blake3::hash(SHELL_CONTRACT_JSON.as_bytes())
+            .to_hex()
+            .to_string();
+        if suite.contract.version != contract.version
+            || suite.contract.revision != contract.revision
+            || suite.contract.digest != format!("blake3:{expected_digest}")
+        {
+            return Err(format!(
+                "public suite contract pin does not match embedded contract v{}.{} (blake3:{expected_digest})",
+                contract.version, contract.revision
+            ));
+        }
+        for shell in &suite.shells {
+            if shell.name.trim().is_empty()
+                || shell.artifact.name.trim().is_empty()
+                || shell.artifact.version.trim().is_empty()
+                || shell.target.trim().is_empty()
+            {
+                return Err(
+                    "public shell name, artifact identity, version, and target must be non-empty"
+                        .to_owned(),
+                );
+            }
+            for digest in [&shell.artifact.digest] {
+                if !is_blake3_digest(digest) {
+                    return Err(format!(
+                        "shell `{}` artifact digest must use blake3:<64 lowercase hex digits>",
+                        shell.name
+                    ));
+                }
+            }
+            for provider in &shell.statement.providers {
+                if crate::world_caps::PROVIDER_REGISTRY.get(provider).is_none() {
+                    return Err(format!(
+                        "shell `{}` declares unknown provider `{provider}`",
+                        shell.name
+                    ));
+                }
+            }
+        }
+        Ok(suite)
+    }
+
+    /// Adapt this strict profile to the existing shared transcript checker.
+    pub fn as_shell_suite(&self) -> ShellSuite {
+        ShellSuite {
+            suite: "shell-suite".to_owned(),
+            version: 1,
+            shells: self
+                .shells
+                .iter()
+                .map(|shell| SuiteShell {
+                    name: shell.name.clone(),
+                    statement: Some(CapabilityStatement {
+                        sends: shell.statement.sends.clone(),
+                        presents: shell.statement.presents.clone(),
+                        providers: shell.statement.providers.clone(),
+                        workflow: shell.statement.workflow.clone(),
+                    }),
+                    session: shell.session.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn is_blake3_digest(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix("blake3:") else {
+        return false;
+    };
+    hex.len() == 64
+        && hex
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 impl ShellSuite {
@@ -1009,3 +1257,61 @@ fn check_suite_shell(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod shell_contract_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn whitespace_only_transcripts_always_pass_with_zero_violations(
+            blank_lines in proptest::collection::vec("[ \t]{0,8}", 0..12),
+        ) {
+            let contract = ShellContract::embedded().unwrap();
+            let text = blank_lines.join("\n");
+            let violations = check_transcript(contract, &text).unwrap();
+            prop_assert!(violations.is_empty());
+        }
+
+        #[test]
+        fn malformed_transcript_lines_report_exact_one_based_line_number(
+            leading_blanks in 0usize..8,
+            garbage in "[a-zA-Z0-9_]{1,24}",
+        ) {
+            let contract = ShellContract::embedded().unwrap();
+            let mut text = "\n".repeat(leading_blanks);
+            text.push_str(&garbage);
+            let err = check_transcript(contract, &text).unwrap_err();
+            let expected = format!("transcript line {}", leading_blanks + 1);
+            prop_assert!(
+                err.to_string().contains(&expected),
+                "expected error containing {expected:?}, got {err}"
+            );
+        }
+
+        #[test]
+        fn unknown_client_and_server_frame_types_record_monotonic_violation_indices(
+            unknown_types in proptest::collection::vec("nonexistent_[a-z]{1,12}", 1..12),
+            is_client in proptest::collection::vec(any::<bool>(), 1..12),
+        ) {
+            let contract = ShellContract::embedded().unwrap();
+            let mut check = Conformance::new(contract);
+            let count = unknown_types.len().min(is_client.len());
+            for i in 0..count {
+                let frame = serde_json::json!({ "type": unknown_types[i] });
+                if is_client[i] {
+                    check.client(&frame);
+                } else {
+                    check.server(&frame);
+                }
+            }
+            let violations = check.finish();
+            prop_assert!(!violations.is_empty());
+            for pair in violations.windows(2) {
+                prop_assert!(pair[0].index <= pair[1].index);
+            }
+        }
+    }
+}

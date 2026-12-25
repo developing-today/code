@@ -67,6 +67,17 @@ fn delta_stats(got: &[f32; 768], want_bits: &[u32]) -> (f32, usize) {
     (max_delta, mismatches)
 }
 
+#[test]
+fn bit_difference_oracle_includes_signed_zero_and_nan_payloads() {
+    // Oracle: f32::to_bits identity, not subtraction (NaN and +/-0 hide deltas).
+    for (actual, expected) in [(0u32, 0x8000_0000), (0x7fc0_0001, 0x7fc0_0002)] {
+        let got = [f32::from_bits(actual); 768];
+        let want = vec![expected; 768];
+        assert_eq!(delta_stats(&got, &want).1, 768);
+        assert_eq!(delta_stats(&got, &vec![actual; 768]).1, 0);
+    }
+}
+
 /// Extract the ONNX Runtime version from a versioned shared-object
 /// file name: `libonnxruntime.so.1.31.1` -> `1.31.1`. Anything that is
 /// not exactly three numeric components is not a version.
@@ -135,11 +146,17 @@ fn ort_version_from_soname_parses_only_full_versions() {
 #[test]
 #[ignore = "requires ATLAS_ORT_LIB and the pinned model snapshot; see file docs"]
 fn gate_a_bit_identity() {
-    let fixtures_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("fixtures")
-        .join("embed-probes.json");
+    // Regression runner uses a temporary one-bit mutant as a negative control.
+    // This hook exists only in this test target, never in production embedding.
+    let fixtures_path = std::env::var_os("ATLAS_GATE_A_FIXTURES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("fixtures")
+                .join("embed-probes.json")
+        });
     let raw = std::fs::read_to_string(&fixtures_path)
         .unwrap_or_else(|e| panic!("read {}: {e}", fixtures_path.display()));
     let fixture: Fixture = serde_json::from_str(&raw).expect("parse embed-probes.json");
@@ -222,7 +239,8 @@ fn gate_a_bit_identity() {
             .expect("embed single")[0];
         let (sd, sb) = delta_stats(&single, &probe.single_bits);
         let (bd, bb) = delta_stats(&batch[i], &probe.batch_bits);
-        if sd != 0.0 || bd != 0.0 {
+        // Bit identity is the oracle, including signed zero and NaN payloads.
+        if sb != 0 || bb != 0 {
             all_ok = false;
         }
         report.push_str(&format!(

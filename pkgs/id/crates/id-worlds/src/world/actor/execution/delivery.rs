@@ -78,21 +78,53 @@ impl WorldActor {
         text: String,
         participant_id: Option<u64>,
     ) -> DeliveryOutcome {
+        let event = WorldEvent {
+            sequence: 0,
+            participant_id: 0,
+            kind: WorldEventKind::System { event: text },
+        };
+        self.deliver_host_event(event, participant_id).await
+    }
+
+    /// Deliver an Input produced by the per-user function mapper. It is
+    /// host-authored (participant 0) and is journaled as a system entry, so
+    /// no participant capability is synthesized for function output.
+    #[cfg(feature = "sandbox-exec")]
+    pub(in crate::world::actor) async fn deliver_function_input(
+        &mut self,
+        input: Vec<u8>,
+    ) -> DeliveryOutcome {
+        self.deliver_host_event(
+            WorldEvent {
+                sequence: 0,
+                participant_id: 0,
+                kind: WorldEventKind::Input(input),
+            },
+            None,
+        )
+        .await
+    }
+
+    async fn deliver_host_event(
+        &mut self,
+        event: WorldEvent,
+        participant_id: Option<u64>,
+    ) -> DeliveryOutcome {
         if self.read_only {
             return DeliveryOutcome::Failed;
         }
         if !self.program_healthy || self.storage_failed {
             return DeliveryOutcome::Failed;
         }
-        if text.len() > crate::world_caps::MAX_EVENT_BYTES {
+        let bytes = match &event.kind {
+            WorldEventKind::System { event } => event.len(),
+            WorldEventKind::Input(input) => input.len(),
+            _ => 0,
+        };
+        if bytes > crate::world_caps::MAX_EVENT_BYTES {
             tracing::error!("world event exceeds the delivery bound; dropped");
             return DeliveryOutcome::Failed;
         }
-        let event = WorldEvent {
-            sequence: 0,
-            participant_id: 0,
-            kind: WorldEventKind::System { event: text },
-        };
         if let Err(error) = self.program.update(&event) {
             if super::super::is_fuel_rate_refusal(&error) {
                 // Recoverable admission refusal (#1067): the program
@@ -146,8 +178,11 @@ impl WorldActor {
     /// is anchored to it at construction), so this bound holds on
     /// either clock.
     pub(super) fn note_fuel_refusal(&mut self) {
-        self.fuel_retry_not_before =
-            Some(self.core.clock().now_instant() + id_caps::account_quota::FUEL_RATE_WINDOW);
+        self.fuel_retry_not_before = self
+            .core
+            .clock()
+            .now_instant()
+            .checked_add(id_caps::account_quota::FUEL_RATE_WINDOW);
     }
 
     /// Deliver a capability result, or queue it when the account's fuel
@@ -209,5 +244,112 @@ impl WorldActor {
         })
         .to_string();
         let _ = self.deliver(event).await;
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use std::sync::{Arc, Mutex};
+
+    struct AccountTrackingProgram {
+        current_account: Arc<Mutex<Option<String>>>,
+        fail_update: bool,
+    }
+
+    impl WorldProgram for AccountTrackingProgram {
+        fn replace_caller_account(&mut self, account: Option<&str>) -> Option<String> {
+            let mut slot = self.current_account.lock().unwrap();
+            std::mem::replace(&mut *slot, account.map(str::to_owned))
+        }
+
+        fn update(&mut self, _event: &WorldEvent) -> Result<()> {
+            if self.fail_update {
+                anyhow::bail!("simulated update failure");
+            }
+            Ok(())
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        #[test]
+        fn prop_delivery_outcome_delivered_is_exact_bijection(idx in 0_u8..3) {
+            let (outcome, expected) = match idx {
+                0 => (DeliveryOutcome::Delivered, true),
+                1 => (DeliveryOutcome::FuelRefused, false),
+                _ => (DeliveryOutcome::Failed, false),
+            };
+            prop_assert_eq!(outcome.delivered(), expected);
+        }
+
+        #[test]
+        fn prop_update_for_caller_restores_previous_account_on_ok_and_err(
+            initial in prop::option::of("[a-z][a-z0-9_]{0,12}"),
+            acting in prop::option::of("[a-z][a-z0-9_]{0,12}"),
+            fail_update in any::<bool>(),
+        ) {
+            let slot = Arc::new(Mutex::new(initial.clone()));
+            let core = WorldCore::new("delivery-caller", WorldLimits::default()).unwrap();
+            let mut actor = WorldActor::for_test(
+                core,
+                Box::new(AccountTrackingProgram {
+                    current_account: Arc::clone(&slot),
+                    fail_update,
+                }),
+                None,
+            );
+            actor.acting_account = acting;
+
+            let event = WorldEvent {
+                sequence: 1,
+                participant_id: 1,
+                kind: WorldEventKind::Input(b"ping".to_vec()),
+            };
+            let res = actor.update_for_caller(&event);
+            prop_assert_eq!(res.is_err(), fail_update);
+            prop_assert_eq!(slot.lock().unwrap().clone(), initial);
+        }
+
+        #[test]
+        fn prop_deliver_enforces_fences_and_max_event_bytes(
+            read_only in any::<bool>(),
+            program_healthy in any::<bool>(),
+            storage_failed in any::<bool>(),
+            oversized in any::<bool>(),
+            body in "[a-z0-9]{0,32}",
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let core = WorldCore::new("delivery-fence", WorldLimits::default()).unwrap();
+            let mut actor = WorldActor::for_test(
+                core,
+                Box::<EmptyWorldProgram>::default(),
+                None,
+            );
+            actor.read_only = read_only;
+            actor.program_healthy = program_healthy;
+            actor.storage_failed = storage_failed;
+
+            let text = if oversized {
+                "x".repeat(crate::world_caps::MAX_EVENT_BYTES + 1)
+            } else {
+                body
+            };
+            let before = actor.core.since_checkpoint;
+            let outcome = rt.block_on(actor.deliver(text));
+
+            if read_only || !program_healthy || storage_failed || oversized {
+                prop_assert_eq!(outcome, DeliveryOutcome::Failed);
+                prop_assert_eq!(actor.core.since_checkpoint, before);
+            } else {
+                prop_assert_eq!(outcome, DeliveryOutcome::Delivered);
+                prop_assert_eq!(actor.core.since_checkpoint, before + 1);
+            }
+        }
     }
 }

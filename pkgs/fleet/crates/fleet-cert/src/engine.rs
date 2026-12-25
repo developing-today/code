@@ -31,8 +31,8 @@ use crate::profile::{KeyCustody, SanPolicy, check_broker_sans, resolve_profile};
 use crate::timeparse::Rfc3339;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, DnValue, IsCa, Issuer, KeyPair, KeyUsagePurpose,
-    PKCS_ECDSA_P256_SHA256, PKCS_ED25519, PKCS_ML_DSA_44, PKCS_RSA_SHA256, RsaKeySize,
-    SerialNumber,
+    PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384, PKCS_ED25519, PKCS_ML_DSA_44, PKCS_ML_DSA_65,
+    PKCS_ML_DSA_87, PKCS_RSA_SHA256, RsaKeySize, SerialNumber,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -44,14 +44,24 @@ pub fn generate_key(algo: AlgorithmId) -> Result<KeyPair> {
     let key = match algo {
         AlgorithmId::Ed25519 => KeyPair::generate_for(&PKCS_ED25519)?,
         AlgorithmId::P256 => KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?,
+        AlgorithmId::P384 => KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)?,
         AlgorithmId::MlDsa44 => KeyPair::generate_for(&PKCS_ML_DSA_44)?,
+        AlgorithmId::MlDsa65 => KeyPair::generate_for(&PKCS_ML_DSA_65)?,
+        AlgorithmId::MlDsa87 => KeyPair::generate_for(&PKCS_ML_DSA_87)?,
         AlgorithmId::Rsa4096 => KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_4096)?,
         AlgorithmId::Rsa2048 => KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048)?,
+        AlgorithmId::Rsa8192 => {
+            return Err(CertError::engine(
+                "rsa-8192 is registered but UNSUPPORTED in this build: \
+                 rcgen generates at most 4096-bit RSA keys",
+            ));
+        }
     };
     Ok(key)
 }
 
-/// An ML-DSA-44 signer wrapping aws-lc-rs directly.
+/// An ML-DSA signer wrapping aws-lc-rs directly, for any of the
+/// three FIPS 204 parameter sets (44/65/87).
 ///
 /// rcgen 0.14 generates ML-DSA keys but cannot *reload* them: its
 /// PKCS#8 loaders have no PQ branch (the typed loader panics, the
@@ -60,26 +70,62 @@ pub fn generate_key(algo: AlgorithmId) -> Result<KeyPair> {
 /// a reloaded `PqdsaKeyPair` through the same `Issuer` machinery as
 /// every classical key — one TBS builder, one extension profile,
 /// no second certificate engine.
-pub struct MlDsa44Signer {
+pub struct MlDsaSigner {
+    algo: AlgorithmId,
     key: aws_lc_rs::signature::PqdsaKeyPair,
     public_key: Vec<u8>,
 }
 
-impl MlDsa44Signer {
-    pub fn from_pkcs8(der: &[u8]) -> Result<Self> {
-        let key = aws_lc_rs::signature::PqdsaKeyPair::from_pkcs8(
-            &aws_lc_rs::signature::ML_DSA_44_SIGNING,
-            der,
-        )
-        .map_err(|e| CertError::engine(format!("ML-DSA-44 key load failed: {e}")))?;
+/// The aws-lc-rs signing algorithm for an ML-DSA parameter set.
+fn ml_dsa_signing(
+    algo: AlgorithmId,
+) -> Result<&'static aws_lc_rs::signature::PqdsaSigningAlgorithm> {
+    match algo {
+        AlgorithmId::MlDsa44 => Ok(&aws_lc_rs::signature::ML_DSA_44_SIGNING),
+        AlgorithmId::MlDsa65 => Ok(&aws_lc_rs::signature::ML_DSA_65_SIGNING),
+        AlgorithmId::MlDsa87 => Ok(&aws_lc_rs::signature::ML_DSA_87_SIGNING),
+        other => Err(CertError::engine(format!(
+            "{} is not an ML-DSA algorithm",
+            other.name()
+        ))),
+    }
+}
+
+/// The rcgen signature algorithm for an ML-DSA parameter set.
+fn ml_dsa_rcgen(algo: AlgorithmId) -> Result<&'static rcgen::SignatureAlgorithm> {
+    match algo {
+        AlgorithmId::MlDsa44 => Ok(&PKCS_ML_DSA_44),
+        AlgorithmId::MlDsa65 => Ok(&PKCS_ML_DSA_65),
+        AlgorithmId::MlDsa87 => Ok(&PKCS_ML_DSA_87),
+        other => Err(CertError::engine(format!(
+            "{} is not an ML-DSA algorithm",
+            other.name()
+        ))),
+    }
+}
+
+impl MlDsaSigner {
+    pub fn from_pkcs8(algo: AlgorithmId, der: &[u8]) -> Result<Self> {
+        let key = aws_lc_rs::signature::PqdsaKeyPair::from_pkcs8(ml_dsa_signing(algo)?, der)
+            .map_err(|e| {
+                CertError::engine(format!("{} key load failed: {e}", algo.display_name()))
+            })?;
         let public_key = aws_lc_rs::signature::KeyPair::public_key(&key)
             .as_ref()
             .to_vec();
-        Ok(MlDsa44Signer { key, public_key })
+        Ok(MlDsaSigner {
+            algo,
+            key,
+            public_key,
+        })
     }
 
     pub fn public_key(&self) -> &[u8] {
         &self.public_key
+    }
+
+    pub fn algorithm_id(&self) -> AlgorithmId {
+        self.algo
     }
 }
 
@@ -88,7 +134,9 @@ impl MlDsa44Signer {
 /// result, which is the metadata boundary used by `key inspect`.
 pub fn inspect_key(algo: AlgorithmId, pkcs8: &[u8]) -> Result<Vec<u8>> {
     match algo {
-        AlgorithmId::MlDsa44 => Ok(MlDsa44Signer::from_pkcs8(pkcs8)?.public_key().to_vec()),
+        AlgorithmId::MlDsa44 | AlgorithmId::MlDsa65 | AlgorithmId::MlDsa87 => {
+            Ok(MlDsaSigner::from_pkcs8(algo, pkcs8)?.public_key().to_vec())
+        }
         AlgorithmId::Ed25519 => Ok(KeyPair::from_pkcs8_der_and_sign_algo(
             &rustls_pki_types::PrivatePkcs8KeyDer::from(pkcs8.to_vec()),
             &PKCS_ED25519,
@@ -101,12 +149,20 @@ pub fn inspect_key(algo: AlgorithmId, pkcs8: &[u8]) -> Result<Vec<u8>> {
         )?
         .public_key_raw()
         .to_vec()),
-        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 => Ok(KeyPair::from_pkcs8_der_and_sign_algo(
+        AlgorithmId::P384 => Ok(KeyPair::from_pkcs8_der_and_sign_algo(
             &rustls_pki_types::PrivatePkcs8KeyDer::from(pkcs8.to_vec()),
-            &PKCS_RSA_SHA256,
+            &PKCS_ECDSA_P384_SHA384,
         )?
         .public_key_raw()
         .to_vec()),
+        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => {
+            Ok(KeyPair::from_pkcs8_der_and_sign_algo(
+                &rustls_pki_types::PrivatePkcs8KeyDer::from(pkcs8.to_vec()),
+                &PKCS_RSA_SHA256,
+            )?
+            .public_key_raw()
+            .to_vec())
+        }
     }
 }
 
@@ -126,14 +182,27 @@ pub fn public_key_spki_der(algo: AlgorithmId, public_key: &[u8]) -> Vec<u8> {
     const RSA: &[u8] = &[
         0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
     ];
+    const P384: &[u8] = &[
+        0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81,
+        0x04, 0x00, 0x22,
+    ];
     const ML_DSA_44: &[u8] = &[
         0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11,
+    ];
+    const ML_DSA_65: &[u8] = &[
+        0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12,
+    ];
+    const ML_DSA_87: &[u8] = &[
+        0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13,
     ];
     let algorithm_identifier = match algo {
         AlgorithmId::Ed25519 => ED25519,
         AlgorithmId::P256 => P256,
-        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 => RSA,
+        AlgorithmId::P384 => P384,
+        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => RSA,
         AlgorithmId::MlDsa44 => ML_DSA_44,
+        AlgorithmId::MlDsa65 => ML_DSA_65,
+        AlgorithmId::MlDsa87 => ML_DSA_87,
     };
     let mut bit_string = Vec::with_capacity(public_key.len() + 1);
     bit_string.push(0); // no unused bits
@@ -160,16 +229,16 @@ fn der_push(out: &mut Vec<u8>, tag: u8, content: &[u8]) {
     out.extend_from_slice(content);
 }
 
-impl rcgen::PublicKeyData for MlDsa44Signer {
+impl rcgen::PublicKeyData for MlDsaSigner {
     fn der_bytes(&self) -> &[u8] {
         &self.public_key
     }
     fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
-        &PKCS_ML_DSA_44
+        ml_dsa_rcgen(self.algo).expect("MlDsaSigner only wraps ML-DSA algorithms")
     }
 }
 
-impl rcgen::SigningKey for MlDsa44Signer {
+impl rcgen::SigningKey for MlDsaSigner {
     fn sign(&self, msg: &[u8]) -> std::result::Result<Vec<u8>, rcgen::Error> {
         let mut signature = vec![0; self.key.algorithm().signature_len()];
         self.key
@@ -182,7 +251,7 @@ impl rcgen::SigningKey for MlDsa44Signer {
 /// A loaded CA signing key, whatever the algorithm.
 pub enum CaSigner {
     Classical(KeyPair),
-    MlDsa(Box<MlDsa44Signer>),
+    MlDsa(Box<MlDsaSigner>),
 }
 
 impl CaSigner {
@@ -211,13 +280,20 @@ pub fn load_signer_key(
         ))
     })?;
     match algo {
-        AlgorithmId::MlDsa44 => Ok(CaSigner::MlDsa(Box::new(MlDsa44Signer::from_pkcs8(&der)?))),
+        AlgorithmId::MlDsa44 | AlgorithmId::MlDsa65 | AlgorithmId::MlDsa87 => Ok(CaSigner::MlDsa(
+            Box::new(MlDsaSigner::from_pkcs8(algo, &der)?),
+        )),
         _ => {
             let sign_alg: &'static rcgen::SignatureAlgorithm = match algo {
                 AlgorithmId::Ed25519 => &PKCS_ED25519,
                 AlgorithmId::P256 => &PKCS_ECDSA_P256_SHA256,
-                AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 => &PKCS_RSA_SHA256,
-                AlgorithmId::MlDsa44 => unreachable!(),
+                AlgorithmId::P384 => &PKCS_ECDSA_P384_SHA384,
+                AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => {
+                    &PKCS_RSA_SHA256
+                }
+                AlgorithmId::MlDsa44 | AlgorithmId::MlDsa65 | AlgorithmId::MlDsa87 => {
+                    unreachable!()
+                }
             };
             Ok(CaSigner::Classical(KeyPair::from_pkcs8_der_and_sign_algo(
                 &rustls_pki_types::PrivatePkcs8KeyDer::from(der),
@@ -250,10 +326,10 @@ pub(crate) fn distinguished_name(
     cn: &str,
 ) -> rcgen::DistinguishedName {
     let mut dn = rcgen::DistinguishedName::new();
-    if !country.is_empty() {
-        if let Ok(ps) = <rcgen::string::PrintableString as TryFrom<&str>>::try_from(country) {
-            dn.push(DnType::CountryName, DnValue::PrintableString(ps));
-        }
+    if !country.is_empty()
+        && let Ok(ps) = <rcgen::string::PrintableString as TryFrom<&str>>::try_from(country)
+    {
+        dn.push(DnType::CountryName, DnValue::PrintableString(ps));
     }
     dn.push(DnType::OrganizationName, organization);
     if let Some(ou) = ou {
@@ -317,6 +393,7 @@ impl CaHandle {
 /// Load a CA (cert + key) from a bundle record through an explicit
 /// signer source. The record supplies the cert path and the key file
 /// name; the key bytes come only from `signer`.
+#[allow(clippy::too_many_arguments)]
 fn load_ca(
     bundle: &Bundle,
     record: &CertRecord,
@@ -419,6 +496,7 @@ fn record_from_der(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn base_manifest(
     bundle_type: BundleType,
     name: &str,
@@ -449,6 +527,7 @@ fn base_manifest(
         parent,
         key_location: key_location.to_string(),
         cross_signing,
+        base_domain: None,
         certificates: Vec::new(),
         revocations: Vec::new(),
         files: Vec::new(),
@@ -850,10 +929,11 @@ fn create_issuer_set_at(
         warnings,
     )?;
     manifest.predecessor = predecessor;
+    manifest.base_domain = root_bundle.manifest.base_domain.clone();
     manifest.bundle_id = format!(
         "issuerset-{}-{}",
         manifest.slug,
-        &records
+        records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()
@@ -885,8 +965,11 @@ fn signature_algorithm_for(algo: AlgorithmId) -> &'static rcgen::SignatureAlgori
     match algo {
         AlgorithmId::Ed25519 => &PKCS_ED25519,
         AlgorithmId::P256 => &PKCS_ECDSA_P256_SHA256,
-        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 => &PKCS_RSA_SHA256,
+        AlgorithmId::P384 => &PKCS_ECDSA_P384_SHA384,
+        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => &PKCS_RSA_SHA256,
         AlgorithmId::MlDsa44 => &PKCS_ML_DSA_44,
+        AlgorithmId::MlDsa65 => &PKCS_ML_DSA_65,
+        AlgorithmId::MlDsa87 => &PKCS_ML_DSA_87,
     }
 }
 
@@ -1238,10 +1321,11 @@ pub fn renew_issuer_set(
     )?;
     manifest.revision = old.manifest.revision + 1;
     manifest.predecessor = Some(old.manifest.bundle_id.clone());
+    manifest.base_domain = old.manifest.base_domain.clone();
     manifest.bundle_id = format!(
         "issuerset-{}-{}",
         manifest.slug,
-        &records
+        records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()
@@ -1447,14 +1531,14 @@ fn issue_leaf_at(
     };
     let key_algo = match &csr {
         Some((_, csr_algo)) => {
-            if let Some(asked) = req.key_algorithm {
-                if asked != *csr_algo {
-                    return Err(CertError::usage(format!(
-                        "--algorithm {} does not match the CSR's {} key",
-                        asked.name(),
-                        csr_algo.name()
-                    )));
-                }
+            if let Some(asked) = req.key_algorithm
+                && asked != *csr_algo
+            {
+                return Err(CertError::usage(format!(
+                    "--algorithm {} does not match the CSR's {} key",
+                    asked.name(),
+                    csr_algo.name()
+                )));
             }
             if profile.key_custody == KeyCustody::HostCsrOnly && *csr_algo != profile.key_algorithm
             {
@@ -1488,17 +1572,16 @@ fn issue_leaf_at(
             )));
         }
     }
-    if profile.is_custom {
-        if let Some(requested) = req.key_algorithm {
-            if requested != profile.key_algorithm {
-                return Err(CertError::policy(format!(
-                    "profile '{}' fixes key algorithm {}, not {}",
-                    profile.name,
-                    profile.key_algorithm.name(),
-                    requested.name()
-                )));
-            }
-        }
+    if profile.is_custom
+        && let Some(requested) = req.key_algorithm
+        && requested != profile.key_algorithm
+    {
+        return Err(CertError::policy(format!(
+            "profile '{}' fixes key algorithm {}, not {}",
+            profile.name,
+            profile.key_algorithm.name(),
+            requested.name()
+        )));
     }
     let issuer_partition = req
         .issuer_partition
@@ -1673,6 +1756,7 @@ fn issue_leaf_at(
         warnings,
     )?;
     manifest.predecessor = predecessor;
+    manifest.base_domain = issuer_bundle.manifest.base_domain.clone();
     manifest.bundle_id = format!("leaf-{}-{}", manifest.slug, &rec.fingerprint_sha256[..12]);
     manifest.certificates = vec![rec];
     let manifest = write_bundle(out_dir, manifest, &artifacts)?;
@@ -1944,6 +2028,7 @@ pub fn renew_leaf(req: &crate::model::LeafRenewRequest, out_dir: &Path) -> Resul
     )?;
     manifest.revision = old.manifest.revision + 1;
     manifest.predecessor = Some(old.manifest.bundle_id.clone());
+    manifest.base_domain = old.manifest.base_domain.clone();
     manifest.bundle_id = format!("leaf-{}-{}", manifest.slug, &rec.fingerprint_sha256[..12]);
     manifest.certificates = vec![rec];
     let manifest = write_bundle(out_dir, manifest, &artifacts)?;
@@ -2033,7 +2118,7 @@ fn read_csr(path: &Path) -> Result<(rcgen::PublicKey, AlgorithmId)> {
     let der = match std::str::from_utf8(&raw) {
         Ok(text) if text.contains("-----BEGIN") => crate::bundle::pem_decode_all(text)?
             .into_iter()
-            .find(|(label, _)| label == "CERTIFICATE REQUEST" || label == "NEW CERTIFICATE REQUEST")
+            .find(|(label, _)| label == "CERTIFICATE REQUEST")
             .map(|(_, der)| der)
             .ok_or_else(|| {
                 CertError::usage(format!(
@@ -2153,13 +2238,43 @@ pub fn validate_root_bundle(dir: &Path) -> Result<Vec<crate::chain::Check>> {
         .map(CrossSigningMode::parse)
         .transpose()?
         .unwrap_or(CrossSigningMode::Both);
-    let expected = GraphPolicy::spec_default().expected_root_certificates(&algos, mode);
+    let graph = GraphPolicy::spec_default();
+    // Compare the complete directed matrix, retaining multiplicity. A count
+    // alone accepts a missing edge replaced by a duplicate valid certificate.
+    let mut expected_pairs: Vec<_> = algos.iter().map(|a| (*a, *a)).collect();
+    if mode.root_level_active() {
+        expected_pairs.extend(
+            graph
+                .root_edges
+                .iter()
+                .copied()
+                .filter(|(signer, subject)| algos.contains(signer) && algos.contains(subject)),
+        );
+    }
+    let mut actual_pairs = Vec::new();
+    let mut roles_valid = true;
+    for record in &bundle.manifest.certificates {
+        match record.role.as_str() {
+            "root" => actual_pairs.push((record.algorithm, record.algorithm)),
+            "root-cross" => match record.signer_algorithm {
+                Some(signer) if signer != record.algorithm => {
+                    actual_pairs.push((signer, record.algorithm));
+                }
+                _ => roles_valid = false,
+            },
+            _ => roles_valid = false,
+        }
+    }
+    expected_pairs.sort();
+    actual_pairs.sort();
+    let matrix_matches = roles_valid && expected_pairs == actual_pairs;
+    let expected = expected_pairs.len();
     let actual = bundle.manifest.certificates.len();
     checks.push(crate::chain::Check {
         name: "graph-inventory".into(),
-        ok: expected == actual,
+        ok: matrix_matches,
         detail: format!(
-            "policy expects {expected} root-level certificates for {} under {}, bundle carries {actual}",
+            "policy expects {expected} root-level certificates for {} under {}, bundle carries {actual}; exact directed matrix matches: {matrix_matches}",
             algos
                 .iter()
                 .map(|a| a.name())

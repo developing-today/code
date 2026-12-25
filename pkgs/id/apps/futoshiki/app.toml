@@ -1,0 +1,23 @@
+[app]
+id = "futoshiki"
+name = "Futoshiki"
+version = "0.1.0"
+description = "5x5 Futoshiki: fill a Latin square that obeys the greater-than signs, with seeded puzzles that each have one solution, pencil marks, conflict checks and hints."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/futoshiki"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/futoshiki-web.wasm"
+purity = "pure"
+permissions = []

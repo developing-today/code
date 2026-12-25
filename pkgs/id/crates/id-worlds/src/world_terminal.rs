@@ -20,13 +20,18 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 ///
 /// XTGETTCAP's special `Co` color-count capability is queried alongside an
 /// ANSI cursor-position report. The remaining
-/// sequences are Kitty's keyboard and graphics queries, DEC mode 2026 via
-/// DECRQM, and primary device attributes for Sixel detection. The burst
+/// sequences are Kitty's keyboard and graphics queries, DEC modes 2026
+/// (synchronized output), 1006 (SGR mouse), 1003 (any-event mouse) and 1016
+/// (SGR pixel mouse) via DECRQM, the text-area cell size in pixels
+/// (`CSI 16 t`, XTWINOPS), and primary device attributes for Sixel
+/// detection. The mouse modes and cell size are the pointer facts D5
+/// slice 3 reads (#14037); they do not gate a presentation tier. The burst
 /// ends with the kitty graphics payload-class queries of
 /// [`crate::kitty_graphics`] (IDs 41 to 43: PNG, raw RGBA, zlib RGBA), so
 /// the same round trip learns which stills formats this terminal accepts
-/// (#13623): detection alone is not support.
-pub(crate) const PROBE_QUERIES: &[u8] = b"\x1bP+q436F\x1b\\\x1b[6n\x1b[?u\x1b[?2026$p\x1b[c\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b_Ga=q,t=d,f=100,i=41;iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,i=42;AAAAAA==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,o=z,i=43;eJxjYGBgAAAABAAB\x1b\\";
+/// (#13623): detection alone is not support. ID 45 separately asks whether
+/// the terminal supports virtual placements for Unicode placeholders.
+pub(crate) const PROBE_QUERIES: &[u8] = b"\x1bP+q436F\x1b\\\x1b[6n\x1b[?u\x1b[?2026$p\x1b[?1006$p\x1b[?1003$p\x1b[?1016$p\x1b[16t\x1b[c\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b_Ga=q,t=d,f=100,i=41;iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,i=42;AAAAAA==\x1b\\\x1b_Ga=q,t=d,f=32,s=1,v=1,o=z,i=43;eJxjYGBgAAAABAAB\x1b\\\x1b_Ga=q,i=45,e=T,U=1\x1b\\";
 
 /// Injectable byte I/O used by the SSH PTY and interactive iroh TTY adapters.
 ///
@@ -64,6 +69,16 @@ pub struct TerminalProfile {
     pub kitty_rgba: bool,
     /// The kitty graphics zlib RGBA (`f=32,o=z`) payload query answered OK.
     pub kitty_rgba_zlib: bool,
+    /// The Kitty feature query explicitly confirmed Unicode virtual placement.
+    pub kitty_unicode_placeholders: bool,
+    /// DEC private mode 1006 (SGR mouse encoding) was recognized.
+    pub mouse_sgr: bool,
+    /// DEC private mode 1003 (report every pointer motion) was recognized.
+    pub mouse_any_event: bool,
+    /// DEC private mode 1016 (SGR mouse in pixels) was recognized.
+    pub mouse_pixels: bool,
+    /// One text cell's size in pixels as `(width, height)`, from `CSI 16 t`.
+    pub cell_pixels: Option<(u16, u16)>,
 }
 
 impl TerminalProfile {
@@ -246,11 +261,19 @@ impl ProbeDemux {
         let mut input = Vec::new();
         let mut consumed = 0;
         while consumed < self.pending.len() {
-            match scan_step(&self.pending[consumed..], &mut self.evidence) {
-                ScanStep::Reply(len) => consumed += len,
+            let Some(remaining) = self.pending.get(consumed..) else {
+                break;
+            };
+            match scan_step(remaining, &mut self.evidence) {
+                ScanStep::Reply(len) => {
+                    consumed = consumed.saturating_add(len).min(self.pending.len())
+                }
                 ScanStep::Unmatched(len) => {
-                    input.extend_from_slice(&self.pending[consumed..consumed + len]);
-                    consumed += len;
+                    let next = consumed.saturating_add(len).min(self.pending.len());
+                    if let Some(chunk) = self.pending.get(consumed..next) {
+                        input.extend_from_slice(chunk);
+                    }
+                    consumed = next;
                 }
                 ScanStep::Incomplete => break,
             }
@@ -1018,6 +1041,11 @@ struct Evidence {
     kitty_png: Option<bool>,
     kitty_rgba: Option<bool>,
     kitty_rgba_zlib: Option<bool>,
+    kitty_unicode_placeholders: Option<bool>,
+    mouse_sgr: Option<bool>,
+    mouse_any_event: Option<bool>,
+    mouse_pixels: Option<bool>,
+    cell_pixels: Option<(u16, u16)>,
     conflicted: bool,
 }
 
@@ -1027,6 +1055,13 @@ impl Evidence {
             *conflicted = true;
         }
         *slot = Some(value);
+    }
+
+    fn record_cell(&mut self, value: (u16, u16)) {
+        if self.cell_pixels.is_some_and(|previous| previous != value) {
+            self.conflicted = true;
+        }
+        self.cell_pixels = Some(value);
     }
 
     fn profile(self) -> TerminalProfile {
@@ -1043,6 +1078,12 @@ impl Evidence {
             kitty_png: self.kitty_png.unwrap_or(false),
             kitty_rgba: self.kitty_rgba.unwrap_or(false),
             kitty_rgba_zlib: self.kitty_rgba_zlib.unwrap_or(false),
+            kitty_unicode_placeholders: self.kitty_graphics.unwrap_or(false)
+                && self.kitty_unicode_placeholders.unwrap_or(false),
+            mouse_sgr: self.mouse_sgr.unwrap_or(false),
+            mouse_any_event: self.mouse_any_event.unwrap_or(false),
+            mouse_pixels: self.mouse_pixels.unwrap_or(false),
+            cell_pixels: self.cell_pixels,
         }
     }
 }
@@ -1072,35 +1113,44 @@ fn scan_step(input: &[u8], evidence: &mut Evidence) -> ScanStep {
     if first == 0x1b {
         match input.get(1) {
             None => return ScanStep::Incomplete,
-            Some(&b'P') | Some(&b'_') => {
-                let introducer = input[1];
+            Some(&introducer @ (b'P' | b'_')) => {
                 let Some(end) = find_st(input, 2) else {
                     return ScanStep::Incomplete;
                 };
-                let body = &input[2..end];
+                let Some(body) = input.get(2..end) else {
+                    return ScanStep::Incomplete;
+                };
                 let matched = if introducer == b'P' {
                     parse_xtgettcap(body, evidence)
                 } else {
                     parse_kitty_graphics(body, evidence)
                 };
+                let step = end.saturating_add(2);
                 return if matched {
-                    ScanStep::Reply(end + 2)
+                    ScanStep::Reply(step)
                 } else {
-                    ScanStep::Unmatched(end + 2)
+                    ScanStep::Unmatched(step)
                 };
             }
             Some(&b'[') => {
-                let Some(final_offset) =
-                    (2..input.len()).find(|&index| (0x40..=0x7e).contains(&input[index]))
+                let Some(final_offset) = (2..input.len()).find(|&index| {
+                    input
+                        .get(index)
+                        .is_some_and(|byte| (0x40..=0x7e).contains(byte))
+                }) else {
+                    return ScanStep::Incomplete;
+                };
+                let (Some(body), Some(&final_byte)) =
+                    (input.get(2..final_offset), input.get(final_offset))
                 else {
                     return ScanStep::Incomplete;
                 };
-                let body = &input[2..final_offset];
-                let matched = parse_csi(body, input[final_offset], evidence);
+                let matched = parse_csi(body, final_byte, evidence);
+                let step = final_offset.saturating_add(1);
                 return if matched {
-                    ScanStep::Reply(final_offset + 1)
+                    ScanStep::Reply(step)
                 } else {
-                    ScanStep::Unmatched(final_offset + 1)
+                    ScanStep::Unmatched(step)
                 };
             }
             Some(_) => return ScanStep::Unmatched(2),
@@ -1119,14 +1169,22 @@ fn parse_transcript(transcript: &[u8]) -> ProbeOutcome {
     let mut offset = 0;
 
     while offset < transcript.len() {
-        match scan_step(&transcript[offset..], &mut evidence) {
-            ScanStep::Reply(consumed) => offset += consumed,
+        let Some(remaining) = transcript.get(offset..) else {
+            break;
+        };
+        match scan_step(remaining, &mut evidence) {
+            ScanStep::Reply(consumed) => {
+                offset = offset.saturating_add(consumed).min(transcript.len())
+            }
             ScanStep::Unmatched(consumed) => {
-                replay.extend_from_slice(&transcript[offset..offset + consumed]);
-                offset += consumed;
+                let next = offset.saturating_add(consumed).min(transcript.len());
+                if let Some(chunk) = transcript.get(offset..next) {
+                    replay.extend_from_slice(chunk);
+                }
+                offset = next;
             }
             ScanStep::Incomplete => {
-                replay.extend_from_slice(&transcript[offset..]);
+                replay.extend_from_slice(remaining);
                 break;
             }
         }
@@ -1186,7 +1244,7 @@ fn parse_xtgettcap(body: &[u8], evidence: &mut Evidence) -> bool {
 fn parse_kitty_graphics(body: &[u8], evidence: &mut Evidence) -> bool {
     // Kitty graphics protocol query responses echo the request id and report OK
     // on success; an error response is still a complete, matching negative.
-    // ID 31 is the detection query; 41 to 43 are the payload-class queries.
+    // ID 31 is detection; 41 to 43 are payload classes; 45 is virtual placement.
     let Some((id, status)) = body.strip_prefix(b"Gi=").and_then(|rest| {
         rest.iter()
             .position(|&b| b == b';')
@@ -1194,6 +1252,15 @@ fn parse_kitty_graphics(body: &[u8], evidence: &mut Evidence) -> bool {
     }) else {
         return false;
     };
+    if id == b"45" || id.starts_with(b"45,") {
+        let supported = status == b";OK" && matches!(id, b"45,e=T,U=1" | b"45,U=1,e=T");
+        Evidence::record(
+            &mut evidence.kitty_unicode_placeholders,
+            supported,
+            &mut evidence.conflicted,
+        );
+        return true;
+    }
     let slot = match id {
         b"31" => &mut evidence.kitty_graphics,
         b"41" => &mut evidence.kitty_png,
@@ -1231,8 +1298,8 @@ fn parse_csi(body: &[u8], final_byte: u8, evidence: &mut Evidence) -> bool {
             true
         }
         (Some(b'?'), b'y') => {
-            // DECRPM: CSI ? 2026 ; Pm $ y. Pm 1/2 means mode recognized;
-            // 0, 3, and 4 do not establish a safely toggleable sync mode.
+            // DECRPM: CSI ? mode ; Pm $ y. Pm 1/2 means mode recognized;
+            // 0, 3, and 4 do not establish a safely toggleable mode.
             let Some(parameters) = body.strip_suffix(b"$") else {
                 return false;
             };
@@ -1243,14 +1310,34 @@ fn parse_csi(body: &[u8], final_byte: u8, evidence: &mut Evidence) -> bool {
             let Some(state) = parts.next().and_then(parse_decimal) else {
                 return false;
             };
-            if parts.next().is_some() || mode != 2026 || state > 4 {
+            if parts.next().is_some() || state > 4 {
                 return false;
             }
-            Evidence::record(
-                &mut evidence.synchronized_output,
-                matches!(state, 1 | 2),
-                &mut evidence.conflicted,
-            );
+            let slot = match mode {
+                2026 => &mut evidence.synchronized_output,
+                1006 => &mut evidence.mouse_sgr,
+                1003 => &mut evidence.mouse_any_event,
+                1016 => &mut evidence.mouse_pixels,
+                _ => return false,
+            };
+            Evidence::record(slot, matches!(state, 1 | 2), &mut evidence.conflicted);
+            true
+        }
+        (Some(b'6'), b't') => {
+            // XTWINOPS 16 reply: CSI 6 ; height ; width t, in pixels.
+            let Some(parameters) = parse_parameter_list(body) else {
+                return false;
+            };
+            let [6, height, width] = parameters[..] else {
+                return false;
+            };
+            let (Ok(width), Ok(height)) = (u16::try_from(width), u16::try_from(height)) else {
+                return false;
+            };
+            if width == 0 || height == 0 {
+                return false;
+            }
+            evidence.record_cell((width, height));
             true
         }
         (Some(b'?'), b'c') => {
@@ -1391,9 +1478,39 @@ mod tests {
                 kitty_png: true,
                 kitty_rgba: false,
                 kitty_rgba_zlib: false,
+                kitty_unicode_placeholders: false,
+                mouse_sgr: false,
+                mouse_any_event: false,
+                mouse_pixels: false,
+                cell_pixels: None,
             }
         );
         assert_eq!(outcome.replay, b"jk");
+    }
+
+    #[test]
+    fn kitty_unicode_placeholder_bit_requires_explicit_feature_reply() {
+        for explicit in [
+            b"\x1b_Gi=45,e=T,U=1;OK\x1b\\".as_slice(),
+            b"\x1b_Gi=45,U=1,e=T;OK\x1b\\".as_slice(),
+        ] {
+            let outcome = parse_transcript(&[KITTY_GRAPHICS_REPLY, explicit].concat());
+            assert!(outcome.profile.kitty_unicode_placeholders);
+            assert!(outcome.replay.is_empty());
+        }
+
+        let legacy = b"\x1b_Gi=45;OK\x1b\\";
+        let outcome = parse_transcript(&[KITTY_GRAPHICS_REPLY, legacy.as_slice()].concat());
+        assert!(outcome.profile.kitty_graphics);
+        assert!(!outcome.profile.kitty_unicode_placeholders);
+        assert!(outcome.replay.is_empty());
+
+        let feature_only = b"\x1b_Gi=45,e=T,U=1;OK\x1b\\";
+        assert!(
+            !parse_transcript(feature_only)
+                .profile
+                .kitty_unicode_placeholders
+        );
     }
 
     #[test]
@@ -1423,11 +1540,12 @@ mod tests {
     }
 
     #[test]
-    fn the_probe_burst_ends_with_the_payload_class_queries() {
+    fn the_probe_burst_ends_with_payload_class_and_feature_queries() {
         let tail = [
             crate::kitty_graphics::PNG_QUERY,
             crate::kitty_graphics::RGBA_QUERY,
             crate::kitty_graphics::RGBA_ZLIB_QUERY,
+            "\x1b_Ga=q,i=45,e=T,U=1\x1b\\",
         ]
         .concat();
         assert!(PROBE_QUERIES.ends_with(tail.as_bytes()));
@@ -1462,6 +1580,79 @@ mod tests {
             .concat(),
         );
         assert_eq!(conflicted.profile, TerminalProfile::default());
+    }
+
+    #[test]
+    fn pointer_facts_are_probed_and_parsed() {
+        for query in [
+            b"\x1b[?1006$p".as_slice(),
+            b"\x1b[?1003$p",
+            b"\x1b[?1016$p",
+            b"\x1b[16t",
+        ] {
+            assert!(
+                PROBE_QUERIES
+                    .windows(query.len())
+                    .any(|window| window == query),
+                "probe burst is missing {query:?}"
+            );
+        }
+
+        let outcome = parse_transcript(
+            &[
+                b"\x1b[?1006;2$y".as_slice(),
+                b"\x1b[?1003;1$y",
+                b"\x1b[?1016;0$y",
+                b"\x1b[6;18;9t",
+                SYNC_OUTPUT_REPLY,
+            ]
+            .concat(),
+        );
+        assert!(outcome.profile.mouse_sgr);
+        assert!(outcome.profile.mouse_any_event);
+        assert!(!outcome.profile.mouse_pixels);
+        assert_eq!(outcome.profile.cell_pixels, Some((9, 18)));
+        assert!(outcome.profile.synchronized_output);
+        assert!(outcome.replay.is_empty());
+
+        // Pointer facts never change the presentation tier on their own.
+        assert_eq!(outcome.tier(), PresentationTier::Tier3);
+    }
+
+    #[test]
+    fn malformed_pointer_replies_are_user_input() {
+        for reply in [
+            b"\x1b[?1007;2$y".as_slice(), // a mode we did not ask about
+            b"\x1b[?1006;5$y",            // DECRPM state out of range
+            b"\x1b[6;0;9t",               // zero height
+            b"\x1b[6;18t",                // missing width
+            b"\x1b[6;18;70000t",          // does not fit a cell
+            b"\x1b[4;600;800t",           // a window-size report, not cells
+        ] {
+            let outcome = parse_transcript(reply);
+            assert_eq!(outcome.profile, TerminalProfile::default(), "{reply:?}");
+            assert_eq!(outcome.replay, reply, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn conflicting_cell_sizes_void_the_profile() {
+        let outcome = parse_transcript(
+            &[
+                KITTY_GRAPHICS_REPLY,
+                SYNC_OUTPUT_REPLY,
+                b"\x1b[6;18;9t".as_slice(),
+                b"\x1b[6;20;10t",
+            ]
+            .concat(),
+        );
+        assert_eq!(outcome.profile, TerminalProfile::default());
+        assert_eq!(outcome.tier(), PresentationTier::Tier3);
+
+        let mut demux = ProbeDemux::new();
+        assert!(demux.push(b"\x1b[6;1").is_empty());
+        assert!(demux.push(b"8;9tq").as_slice() == b"q");
+        assert_eq!(demux.outcome().profile.cell_pixels, Some((9, 18)));
     }
 
     #[test]
@@ -1836,6 +2027,37 @@ mod tests {
             assert_eq!(iroh.profile, ssh.profile, "{name}: profile differs");
             assert_eq!(iroh.conflicted, ssh.conflicted, "{name}: conflict differs");
             assert_eq!(iroh.replay, replay, "{name}: replay differs");
+        }
+    }
+
+    #[test]
+    fn fragmented_kitty_feature_reply_matches_across_terminal_transports() {
+        for (reply, expected) in [
+            (b"\x1b_Gi=45,e=T,U=1;OK\x1b\\".as_slice(), true),
+            (b"\x1b_Gi=45;OK\x1b\\".as_slice(), false),
+        ] {
+            let prefix = [KITTY_GRAPHICS_REPLY, b"x"].concat();
+            let (first, last) = reply.split_at(reply.len() - 1);
+            let suffix = [last, b"y"].concat();
+            let mut io = TranscriptIo::new(
+                Duration::from_millis(5),
+                [prefix.as_slice(), first, suffix.as_slice()],
+            );
+            let iroh = TerminalNegotiator::probe(&mut io).expect("scripted I/O succeeds");
+
+            let mut demux = ProbeDemux::new();
+            let mut replay = demux.push(&prefix);
+            replay.extend(demux.push(first));
+            replay.extend(demux.push(&suffix));
+            replay.extend(demux.expire());
+            let ssh = demux.outcome();
+
+            assert_eq!(iroh.profile, ssh.profile);
+            assert_eq!(iroh.profile.kitty_unicode_placeholders, expected);
+            assert!(!iroh.conflicted);
+            assert!(!ssh.conflicted);
+            assert_eq!(iroh.replay, b"xy");
+            assert_eq!(replay, b"xy");
         }
     }
 
@@ -2308,6 +2530,54 @@ mod tests {
             }
             assert_eq!(a.counters(), b.counters(), "{name}: counters differ");
             assert_eq!(a.finish(), b.finish(), "{name}: restore differs");
+        }
+    }
+
+    mod world_terminal_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn parse_transcript_never_panics_and_replay_never_exceeds_input(
+                raw in proptest::collection::vec(any::<u8>(), 0..256),
+            ) {
+                let outcome = parse_transcript(&raw);
+                prop_assert!(outcome.replay.len() <= raw.len());
+            }
+
+            #[test]
+            fn plain_bytes_without_escape_pass_through_parse_transcript_unchanged(
+                raw in proptest::collection::vec(any::<u8>().prop_filter("no ESC", |&b| b != 0x1b), 0..256),
+            ) {
+                let outcome = parse_transcript(&raw);
+                prop_assert_eq!(&outcome.replay, &raw);
+                prop_assert!(!outcome.conflicted);
+            }
+
+            #[test]
+            fn probe_demux_chunking_matches_full_transcript_replay(
+                raw in proptest::collection::vec(any::<u8>(), 0..192),
+                chunk_sizes in proptest::collection::vec(1usize..=24, 1..24),
+            ) {
+                let whole = parse_transcript(&raw);
+                let mut demux = ProbeDemux::new();
+                let mut streamed = Vec::new();
+                let mut pos = 0usize;
+                for &sz in &chunk_sizes {
+                    if pos >= raw.len() {
+                        break;
+                    }
+                    let end = pos.saturating_add(sz).min(raw.len());
+                    streamed.extend_from_slice(&demux.push(&raw[pos..end]));
+                    pos = end;
+                }
+                if pos < raw.len() {
+                    streamed.extend_from_slice(&demux.push(&raw[pos..]));
+                }
+                streamed.extend_from_slice(&demux.expire());
+                prop_assert_eq!(streamed, whole.replay);
+            }
         }
     }
 }

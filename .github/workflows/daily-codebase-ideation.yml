@@ -40,7 +40,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -108,6 +108,10 @@ jobs:
         uses: ./.github/actions/pm-dispatch-start
         with:
           title: "Daily codebase innovation & maintenance"
+          # The workflow only needs the tracking issue number below. Let the
+          # dispatch service launch the session asynchronously after enqueue,
+          # instead of holding this run open for laptop/OpenCode startup.
+          wait: "false"
           prompt: >-
             Perform a comprehensive daily codebase review, innovation scan, and issue/PR maintenance pass across developing-today/code.
 

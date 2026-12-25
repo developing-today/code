@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { clickWorldJoin } from "./world-test-connect";
 
 /**
  * Slice F of #787: the per-connection keyboard opt-in. The page's keydown
@@ -99,17 +100,33 @@ async function bootWorld(search: string): Promise<{ root: HTMLElement; session: 
   const capability = root.querySelector<HTMLInputElement>("[data-world-capability]");
   if (!capability) throw new Error("missing capability input");
   capability.value = "guest-capability";
-  root.querySelector<HTMLButtonElement>("[data-world-join]")?.click();
+  await clickWorldJoin(root);
   const session = FakeSocket.all.at(-1) as FakeSocket;
   session.open();
   expect(session.sent("join")).toHaveLength(1);
+  // Oracle: an open socket has sent a join request, but cannot carry
+  // typed or pasted input until the server acknowledges the session.
+  keydown(root, { key: "a" });
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  const readClipboard = vi.fn(() => "private");
+  Object.defineProperty(paste, "clipboardData", { value: { getData: readClipboard } });
+  root.querySelector("[data-world-view]")!.dispatchEvent(paste);
+  expect(readClipboard).not.toHaveBeenCalled();
+  expect(session.sent("paste")).toHaveLength(0);
+  expect(session.sent("input")).toHaveLength(0);
+  session.deliver({
+    type: "snapshot",
+    snapshot: { world_id: "lobby", current_sequence: 0, participants: [] },
+  });
   return { root, session };
 }
 
-function keydown(root: HTMLElement, init: KeyboardEventInit): void {
+function keydown(root: HTMLElement, init: KeyboardEventInit): KeyboardEvent {
   const view = root.querySelector("[data-world-view]");
   if (!view) throw new Error("missing world view");
-  view.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  view.dispatchEvent(event);
+  return event;
 }
 
 function inputHexes(session: FakeSocket): unknown[] {
@@ -142,6 +159,61 @@ describe("keyboard opt-in (#787 Slice F)", () => {
     // CSI 27 u (Escape, unambiguous), CSI 105;5 u (Ctrl+i, distinct from
     // Tab), CSI 120;3 u (Alt+x, distinct from Escape-then-x), plain text.
     expect(inputHexes(session)).toEqual(["1b5b323775", "1b5b3130353b3575", "1b5b3132303b3375", "61"]);
+  });
+
+  it.each(["", "?keyboard=kitty"])("leaves interim composition keys to the IME (%s)", async (search) => {
+    const { root, session } = await bootWorld(search);
+    for (const init of [
+      { key: "Dead" },
+      { key: "Process" },
+      { key: "a", isComposing: true },
+      { key: "Enter", isComposing: true },
+      { key: "é", isComposing: true },
+    ]) {
+      expect(keydown(root, init).defaultPrevented).toBe(false);
+    }
+    expect(inputHexes(session)).toEqual([]);
+    expect(keydown(root, { key: "é", isComposing: false }).defaultPrevented).toBe(true);
+    expect(inputHexes(session)).toEqual(["c3a9"]);
+  });
+
+  // Remapped layouts and dead-key sequences commit plain text, which the
+  // kitty profile keeps as UTF-8 exactly like the default path (#26294).
+  // Each sequence is the browser's own event order: an interim Dead or
+  // composing key, then the committed scalar.
+  const composedSequences: Array<{ name: string; events: KeyboardEventInit[]; hex: string[] }> = [
+    { name: "dead acute then e", events: [{ key: "Dead" }, { key: "é" }], hex: ["c3a9"] },
+    {
+      name: "dead circumflex then Shift+E",
+      events: [
+        { key: "Dead", shiftKey: true },
+        { key: "Ê", shiftKey: true },
+      ],
+      hex: ["c38a"],
+    },
+    { name: "dead tilde then n", events: [{ key: "Dead" }, { key: "ñ" }], hex: ["c3b1"] },
+    { name: "dead key then space keeps the accent", events: [{ key: "Dead" }, { key: "`" }], hex: ["60"] },
+    { name: "AZERTY & without Shift", events: [{ key: "&" }], hex: ["26"] },
+    { name: "AZERTY 1 with Shift", events: [{ key: "1", shiftKey: true }], hex: ["31"] },
+    { name: "AltGr euro", events: [{ key: "€", ctrlKey: true, altKey: true }], hex: ["e282ac"] },
+    { name: "German AltGr at sign", events: [{ key: "@", ctrlKey: true, altKey: true }], hex: ["40"] },
+    { name: "decomposed e with combining acute", events: [{ key: "e\u0301" }], hex: ["65cc81"] },
+    {
+      name: "IME composition then committed key",
+      events: [{ key: "Process" }, { key: "n", isComposing: true }, { key: "Enter", isComposing: true }, { key: "日" }],
+      hex: ["e697a5"],
+    },
+  ];
+
+  it.each(composedSequences)("sends the same bytes on both paths for $name", async ({ events, hex }) => {
+    const sent: unknown[][] = [];
+    for (const search of ["", "?keyboard=kitty"]) {
+      const { root, session } = await bootWorld(search);
+      for (const init of events) keydown(root, init);
+      sent.push(inputHexes(session));
+    }
+    expect(sent[0]).toEqual(hex);
+    expect(sent[1]).toEqual(sent[0]);
   });
 
   it("keeps paste and shortcut exclusions unchanged under the opt-in", async () => {

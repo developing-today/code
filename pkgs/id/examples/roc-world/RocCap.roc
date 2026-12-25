@@ -8,11 +8,37 @@
 ## documents — in every program. This module keeps that in one place.
 ##
 ## Everything here is pure; the app owns its model and decides when to send.
+##
+## ABI boundary: pure Roc capability-protocol helper for the `plaza_wants` /
+## `roc_wants` JSON wire contract in ./ABI.md (`plaza_*`, v1) and ./platform.roc;
+## defines no raw Wasm exports or FFI symbols directly.
 import RocJson
 RocCap := {
 	next : U64,
 	pending : List({ id : Str, cap : Str, document : RocJson }),
 }.{
+	## Active games request one logical beat. The interval controls the
+	## host's scheduler; elapsed wall time is never read by simulation code.
+	beat_subscription : Bool, U64 -> Str
+	beat_subscription = |active, interval|
+		if active {
+			"{\"v\":1,\"subscribe\":[\"time.tick:${interval.to_str()}\"],\"requests\":[]}"
+		} else {
+			"{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+		}
+
+	## The line host uses a plain command. Browser and World deliver JSON.
+	is_beat : Str -> Bool
+	is_beat = |event|
+		if event == "tick" or event == "time.tick" { Bool.True }
+		else if !Str.starts_with(event, "{") or List.len(Str.to_utf8(event)) > 512 { Bool.False }
+		else {
+			match RocJson.decode(event) {
+				Ok(doc) => string_field(doc, "cap") == "time.tick"
+				Err(_) => Bool.False
+			}
+		}
+
 	## A session with no outstanding requests.
 	empty : RocCap
 	empty = { next: 0, pending: [] }
@@ -197,7 +223,191 @@ RocCap := {
 	is_empty : RocCap -> Bool
 	is_empty = |session| List.is_empty(session.pending)
 
+	## Number of outstanding requests in the session.
+	pending_count : RocCap -> U64
+	pending_count = |session| List.len(session.pending)
+
+	## Whether a specific request `id` is currently outstanding.
+	is_pending : RocCap, Str -> Bool
+	is_pending = |session, id| List.any(session.pending, |entry| entry.id == id)
+
+	## Whether any outstanding request targets capability `cap`.
+	has_pending_cap : RocCap, Str -> Bool
+	has_pending_cap = |session, cap| List.any(session.pending, |entry| entry.cap == cap)
+
+	## Retire all pending requests for capability `cap`, preserving `next`.
+	cancel_cap : RocCap, Str -> RocCap
+	cancel_cap = |session, cap|
+		{ next: session.next, pending: List.keep_if(session.pending, |entry| entry.cap != cap) }
+
+	## Build the `{"v":1,"subscribe":[...],"requests":[...]}` wants document
+	## combining subscriptions and outstanding session requests.
+	wants_document : List(Str), RocCap -> RocJson
+	wants_document = |subscriptions, session|
+		RocJson.Object([
+			{ key: "v", value: RocJson.Number("1") },
+			{ key: "subscribe", value: RocJson.Array(List.map(subscriptions, |sub| RocJson.String(sub))) },
+			{ key: "requests", value: RocJson.Array(requests(session)) },
+		])
+
+	## Encode `wants_document` to JSON text, falling back to an empty wants
+	## envelope if encoding exceeds the output budget.
+	wants_json : List(Str), RocCap -> Str
+	wants_json = |subscriptions, session| match RocJson.encode(wants_document(subscriptions, session)) {
+		Ok(text) => text
+		Err(_) => "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+	}
+
+	## Placeholder returned by `parse_result` when an event is not a capability
+	## result envelope.
+	no_result : { is_result : Bool, id : Str, ok : Bool, value : RocJson, error : Str }
+	no_result = { is_result: Bool.False, id: "", ok: Bool.False, value: RocJson.Null, error: "" }
+
+	## Decode a server capability result envelope
+	## `{"cap":"result","id":...,"ok":true,"value":...}` or
+	## `{"cap":"result","id":...,"ok":false,"error":...}`. Any other event text
+	## returns `no_result`.
+	parse_result : Str -> { is_result : Bool, id : Str, ok : Bool, value : RocJson, error : Str }
+	parse_result = |text| match RocJson.decode(text) {
+		Ok(doc) =>
+			if string_field(doc, "cap") == "result" {
+				value = match RocJson.get(doc, "value") {
+					Ok(found) => found
+					Err(_) => RocJson.Null
+				}
+				{
+					is_result: Bool.True,
+					id: string_field(doc, "id"),
+					ok: bool_field(doc, "ok"),
+					value: value,
+					error: string_field(doc, "error"),
+				}
+			} else {
+				no_result
+			}
+		Err(_) => no_result
+	}
+
 	route : List({ id : Str, cap : Str, document : RocJson }), Str -> Str
 	route = |pending, id|
 		List.fold(pending, "", |found, entry| if found == "" and entry.id == id { entry.cap } else { found })
+
+	## Grants before the host's `cap_state` event has arrived, or when an event
+	## is not a `cap_state` event: nothing granted, `known` false.
+	no_grants : { known : Bool, granted : List(Str), optional : List({ id : Str, granted : Bool }) }
+	no_grants = { known: Bool.False, granted: [], optional: [] }
+
+	## Read the host's `cap_state` bootstrap event (#21539). The host sends it
+	## under participant 0 right after `init(seed)` and before any input:
+	## `{"kind":"cap_state","version":1,"granted":{cap:params,...},
+	## "optional":{id:{"granted":bool,...},...}}`. Keep the result in the model
+	## and branch on `optional_granted` so `wants` never asks for an optional
+	## capability that was not granted. Any other text gives `no_grants`.
+	cap_state : Str -> { known : Bool, granted : List(Str), optional : List({ id : Str, granted : Bool }) }
+	cap_state = |text| match RocJson.decode(text) {
+		Ok(doc) => {
+			if string_field(doc, "kind") == "cap_state" and number_text(doc, "version") == "1" {
+				granted = List.map(object_fields(doc, "granted"), |field| field.key)
+				optional = List.map(object_fields(doc, "optional"), |field| { id: field.key, granted: bool_field(field.value, "granted") })
+				{ known: Bool.True, granted: granted, optional: optional }
+			} else {
+				no_grants
+			}
+		}
+		Err(_) => no_grants
+	}
+
+	## Whether the `cap_state` event granted capability `cap`.
+	cap_granted : { known : Bool, granted : List(Str), optional : List({ id : Str, granted : Bool }) }, Str -> Bool
+	cap_granted = |grants, cap| List.any(grants.granted, |name| name == cap)
+
+	## Whether optional clause `id` was granted. Unknown ids, and every id
+	## before the event arrives, are not granted, so the safe default is to
+	## skip the optional feature.
+	optional_granted : { known : Bool, granted : List(Str), optional : List({ id : Str, granted : Bool }) }, Str -> Bool
+	optional_granted = |grants, id| List.any(grants.optional, |clause| clause.id == id and clause.granted)
+
+	## The fields of an object field, or `[]` when missing or not an object.
+	object_fields : RocJson, Str -> List({ key : Str, value : RocJson })
+	object_fields = |value, key| match RocJson.get(value, key) {
+		Ok(found) => match RocJson.as_object(found) {
+			Ok(fields) => fields
+			Err(_) => []
+		}
+		Err(_) => []
+	}
+
+	## A boolean field, or `Bool.False` when missing or not a boolean.
+	bool_field : RocJson, Str -> Bool
+	bool_field = |value, key| match RocJson.get(value, key) {
+		Ok(found) => match RocJson.as_bool(found) {
+			Ok(flag) => flag
+			Err(_) => Bool.False
+		}
+		Err(_) => Bool.False
+	}
+
+	## A number field's text, or `""` when missing or not a number.
+	number_text : RocJson, Str -> Str
+	number_text = |value, key| match RocJson.get(value, key) {
+		Ok(found) => match RocJson.as_number(found) {
+			Ok(text) => text
+			Err(_) => ""
+		}
+		Err(_) => ""
+	}
 }
+
+# --- Inline expect tests: the cap_state bootstrap event (#21539) ---
+
+expect {
+	grants = RocCap.cap_state("{\"agreement_hash\":\"ab\",\"granted\":{\"http.fetch\":{}},\"kind\":\"cap_state\",\"optional\":{\"forecast-cache\":{\"granted\":false,\"reason\":\"not_offered_by_host\"}},\"version\":1}")
+	grants.known and RocCap.cap_granted(grants, "http.fetch") and !RocCap.cap_granted(grants, "fs.sandbox.write") and !RocCap.optional_granted(grants, "forecast-cache")
+}
+
+expect {
+	grants = RocCap.cap_state("{\"agreement_hash\":\"ab\",\"granted\":{\"http.fetch\":{},\"fs.sandbox.write\":{\"max_files\":10}},\"kind\":\"cap_state\",\"optional\":{\"forecast-cache\":{\"granted\":true}},\"version\":1}")
+	RocCap.optional_granted(grants, "forecast-cache") and RocCap.cap_granted(grants, "fs.sandbox.write") and !RocCap.optional_granted(grants, "other")
+}
+
+expect !RocCap.cap_state("{\"kind\":\"tick\",\"version\":1,\"granted\":{\"x\":{}}}").known
+expect !RocCap.cap_state("{\"kind\":\"cap_state\",\"version\":2,\"granted\":{},\"optional\":{}}").known
+expect !RocCap.cap_state("not json").known
+expect !RocCap.optional_granted(RocCap.no_grants, "forecast-cache")
+
+# --- Inline expect tests: pending bookkeeping, wants_json, and parse_result ---
+
+expect {
+	s1 = RocCap.issue(RocCap.empty, "time.now")
+	s2 = RocCap.issue(RocCap.attach(s1.session, s1.id, RocCap.now_request(s1.id)), "world.info")
+	session = RocCap.attach(s2.session, s2.id, RocCap.world_request(s2.id))
+	RocCap.pending_count(session) == 2
+		and RocCap.is_pending(session, "r0")
+		and RocCap.has_pending_cap(session, "world.info")
+		and !RocCap.has_pending_cap(session, "players.list")
+		and RocCap.pending_count(RocCap.cancel_cap(session, "time.now")) == 1
+		and !RocCap.is_pending(RocCap.cancel_cap(session, "time.now"), "r0")
+}
+
+expect {
+	issued = RocCap.issue(RocCap.empty, "time.now")
+	session = RocCap.attach(issued.session, issued.id, RocCap.now_request(issued.id))
+	encoded = RocCap.wants_json(["time.tick:500"], session)
+	match RocJson.decode(encoded) {
+		Ok(doc) => List.len(RocCap.list_field(doc, "subscribe")) == 1 and List.len(RocCap.list_field(doc, "requests")) == 1
+		Err(_) => Bool.False
+	}
+}
+
+expect {
+	res = RocCap.parse_result("{\"cap\":\"result\",\"id\":\"r0\",\"ok\":true,\"value\":{\"ms\":42}}")
+	res.is_result and res.ok and res.id == "r0" and RocCap.number_text(res.value, "ms") == "42"
+}
+
+expect {
+	res = RocCap.parse_result("{\"cap\":\"result\",\"id\":\"r1\",\"ok\":false,\"error\":\"denied\"}")
+	res.is_result and !res.ok and res.id == "r1" and res.error == "denied"
+}
+
+expect !RocCap.parse_result("{\"cap\":\"time.tick\"}").is_result
+expect !RocCap.parse_result("not json").is_result

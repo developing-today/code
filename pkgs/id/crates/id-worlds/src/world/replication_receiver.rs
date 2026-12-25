@@ -41,11 +41,15 @@
 //! stores, at `<dir>/journal.jsonl`. Serving spectators from it is phase
 //! 4; this module only receives, verifies, and persists.
 //!
-//! One scope note: the v1 frame contract carries journal bytes only —
-//! there is no module-bytes frame kind. Module hashes named by journal
-//! entries (e.g. `BuilderInstalled`) are covered by the chain like every
-//! other entry byte; transferring the module bytes themselves is not
-//! part of the phase-1/2 contract this receiver verifies against.
+//! One scope note: the phase-1/2 frame contract carried journal bytes
+//! only — there was no module-bytes frame kind, so module hashes named
+//! by journal entries were covered by the chain like every other entry
+//! byte but the module bytes themselves never transferred. Phase 5
+//! (below) closed that gap, and the commit path now also verifies the
+//! transferred bytes per-module: when the journal the batch leaves
+//! behind names one or more module hashes (install entries), staged
+//! module bytes whose content hash is none of them refuse the commit
+//! ([`ReceiverError::ModuleHashMismatch`]) instead of being stored.
 //!
 //! Phase 5 adds the authenticated sidecars that note deferred:
 //! [`ReplicationKind::Directory`] and [`ReplicationKind::Module`] frames
@@ -134,6 +138,9 @@ pub enum ReceiverError {
     /// header. Refused at open, before anything is served or appended.
     #[error("durable replica journal is corrupt: {0}")]
     CorruptReplica(String),
+    /// A committed snapshot is required before a tail-only session can begin.
+    #[error("incremental replication requires a previously committed snapshot")]
+    NoCommittedBase,
     /// One uncommitted transfer staged more than
     /// [`MAX_STAGED_TRANSFER_BYTES`]; the session is poisoned.
     #[error("staged transfer exceeds the {MAX_STAGED_TRANSFER_BYTES}-byte bound")]
@@ -145,6 +152,24 @@ pub enum ReceiverError {
     /// journal, so the receiver refuses it before the tracker sees it.
     #[error("replication session does not start with a snapshot frame")]
     SessionMustStartWithSnapshot,
+    /// A batch carried module bytes whose content hash is not any of
+    /// the module hashes the journal's install entries name
+    /// (`BuilderInstalled` / `ProgramInstalled`, in the journal as it
+    /// stands after the batch). The sender only
+    /// ever sends the active module's bytes, loaded by the journal's
+    /// own hash, so a mismatch means the bytes are not the module the
+    /// verified journal installs; the commit is refused before any
+    /// sidecar or journal byte is installed, leaving the previous
+    /// committed replica exactly as it was.
+    #[error(
+        "replication module bytes hash {actual} is not named by the journal (named: {named:?})"
+    )]
+    ModuleHashMismatch {
+        /// Content hash of the staged module bytes.
+        actual: String,
+        /// Module hashes the post-batch journal names.
+        named: Vec<String>,
+    },
 }
 
 /// What one accepted frame did to the receiver.
@@ -327,6 +352,44 @@ impl DurableReceiver {
         self.staged_module = None;
     }
 
+    /// Begin a tail-only session from the cursor of the currently committed
+    /// journal. The cursor is recomputed by `open` under the pinned source,
+    /// never accepted from the incremental sender. A first tail in this
+    /// session therefore appends only to the exact chain already on disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReceiverError::NoCommittedBase`] when no snapshot has
+    /// committed yet, or the underlying replication error if the stored
+    /// journal's version cannot resume.
+    pub fn begin_incremental_session(
+        &mut self,
+        session_nonce: [u8; SESSION_NONCE_BYTES],
+    ) -> Result<(), ReceiverError> {
+        let cursor = self
+            .committed_cursor
+            .ok_or(ReceiverError::NoCommittedBase)?;
+        let version = self.header_version.ok_or(ReceiverError::NoCommittedBase)?;
+        self.session = ReplicationTracker::resume_from_verified_cursor(
+            &self.world_id,
+            self.pinned_source,
+            version,
+            session_nonce,
+            cursor,
+        )
+        .ok();
+        if self.session.is_none() {
+            return Err(ReceiverError::NoCommittedBase);
+        }
+        // Mark the session as started: unlike a reset session, the first
+        // accepted frame must be a tail at the verified committed cursor.
+        self.session_started = true;
+        self.staged = None;
+        self.staged_directory = None;
+        self.staged_module = None;
+        Ok(())
+    }
+
     /// Abandon the live session (disconnect): staged bytes are dropped
     /// and the committed replica is left exactly as it was.
     pub fn abort_session(&mut self) {
@@ -460,10 +523,46 @@ impl DurableReceiver {
         Ok(())
     }
 
+    /// The journal bytes as they will stand once the staged batch
+    /// commits: a snapshot replaces the committed journal wholesale, a
+    /// tail batch appends to it, and a sidecar-only batch leaves it
+    /// unchanged.
+    fn journal_after_commit(&self) -> Result<Vec<u8>, ReceiverError> {
+        match &self.staged {
+            Some(Staged::Snapshot(bytes)) => Ok(bytes.clone()),
+            Some(Staged::Tails(bytes)) => {
+                let mut journal = self.read_journal()?;
+                journal.extend_from_slice(bytes);
+                Ok(journal)
+            }
+            None => self.read_journal(),
+        }
+    }
+
     /// Make the staged batch durable. Snapshot batches install
     /// atomically (scratch file + fsync + rename + directory fsync);
     /// tail batches append and fsync.
     fn commit_staged(&mut self) -> Result<(), ReceiverError> {
+        // Per-module hash verification (#20529) runs before anything
+        // installs: when the journal as it stands after this batch
+        // names module hashes, staged module bytes must hash to one of
+        // them. A mismatch refuses the commit with the previous
+        // committed replica untouched (the terminal-frame arm poisons
+        // the session on any commit error). A journal that names no
+        // module hash carries no expectation, so un-named sidecar
+        // bytes keep the phase-5 behaviour (content-addressed store,
+        // load-time hash filter).
+        if let Some(module) = &self.staged_module {
+            if !module.is_empty() {
+                let named = journal_named_module_hashes(&self.journal_after_commit()?);
+                if !named.is_empty() {
+                    let actual = crate::world_session::module_hash(module);
+                    if !named.iter().any(|hash| hash == &actual) {
+                        return Err(ReceiverError::ModuleHashMismatch { actual, named });
+                    }
+                }
+            }
+        }
         // Sidecars install before the journal: the journal is the
         // commit point, so a crash here leaves the previous committed
         // journal paired with newer sidecars — a pairing the open path
@@ -591,6 +690,34 @@ impl DurableReceiver {
         }
         Ok(())
     }
+}
+
+/// Every module hash a journal's install entries name, in journal
+/// order: the `module_hash` of each `BuilderInstalled` entry and of
+/// each committed (or host-delivered) `ProgramInstalled` event. Lines
+/// that do not decode are skipped — the journal bytes here have
+/// already passed the tracker's chain verification (staged) or
+/// [`validate_committed_journal`] (committed), so a decode failure is
+/// not this check's to re-litigate.
+fn journal_named_module_hashes(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split_inclusive(|byte| *byte == b'\n')
+        .filter_map(|line| {
+            id_core::json_unique::from_slice_without_duplicate_keys::<JournalEntry>(line).ok()
+        })
+        .filter_map(|entry| match entry {
+            JournalEntry::BuilderInstalled { module_hash, .. } => Some(module_hash),
+            JournalEntry::Committed { event } | JournalEntry::System { event } => {
+                match event.kind {
+                    super::WorldEventKind::ProgramInstalled { module_hash, .. } => {
+                        Some(module_hash)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// A directory sidecar chunk must be complete directory-entry lines:
@@ -970,6 +1097,137 @@ mod tests {
         );
     }
 
+    /// Journal bytes whose install entry names `module_hash`:
+    /// a `Created` header, a `BuilderInstalled` for the hash, and a
+    /// capability grant. The header version is
+    /// `JOURNAL_VERSION_EXECUTION_PROFILE` (2), the version
+    /// `BuilderInstalled` entries require.
+    const MODULE_JOURNAL_VERSION: u32 = 2;
+
+    fn journal_payload_with_module(module_hash: &str) -> Vec<u8> {
+        let entries = [
+            JournalEntry::Created {
+                world_id: WORLD.to_string(),
+                version: MODULE_JOURNAL_VERSION,
+            },
+            JournalEntry::BuilderInstalled {
+                by: 0,
+                module_hash: module_hash.to_string(),
+                seed: 0,
+            },
+            JournalEntry::CapsGranted {
+                granted: vec!["chat".to_string()],
+            },
+        ];
+        entries.iter().flat_map(journal_entry_line).collect()
+    }
+
+    /// Drive one snapshot batch carrying `payload` plus `wasm` as
+    /// module-frame chunks, returning the terminal frame's result.
+    fn feed_snapshot_with_module(
+        receiver: &mut DurableReceiver,
+        key: &SigningKey,
+        nonce: [u8; SESSION_NONCE_BYTES],
+        payload: &[u8],
+        wasm: &[u8],
+    ) -> Result<ReceiverProgress, ReceiverError> {
+        let source = source_of(key);
+        let envelope = ReplicationEnvelope::snapshot(
+            WORLD,
+            source,
+            MODULE_JOURNAL_VERSION,
+            nonce,
+            [0; 32],
+            payload.to_vec(),
+        )
+        .unwrap();
+        let cursor = envelope.cursor_after;
+        let frame = sign(envelope, key);
+        let mut prev = frame_digest(&frame);
+        receiver.accept_frame(&frame).unwrap();
+        for chunk in wasm.chunks(4) {
+            let module = ReplicationEnvelope::module(
+                WORLD,
+                source,
+                MODULE_JOURNAL_VERSION,
+                nonce,
+                cursor,
+                prev,
+                chunk.to_vec(),
+            );
+            let frame = sign(module, key);
+            prev = frame_digest(&frame);
+            receiver.accept_frame(&frame).unwrap();
+        }
+        let terminal = ReplicationEnvelope::terminal(
+            WORLD,
+            source,
+            MODULE_JOURNAL_VERSION,
+            nonce,
+            cursor,
+            prev,
+        );
+        receiver.accept_frame(&sign(terminal, key))
+    }
+
+    #[test]
+    fn module_bytes_matching_the_journal_named_hash_commit_and_persist() {
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let mut receiver = receiver(&dir, &key);
+        let wasm: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x42];
+        let hash = crate::world_session::module_hash(&wasm);
+        let payload = journal_payload_with_module(&hash);
+        receiver.begin_session(NONCE);
+        let progress =
+            feed_snapshot_with_module(&mut receiver, &key, NONCE, &payload, &wasm).unwrap();
+        assert!(matches!(progress, ReceiverProgress::Committed { .. }));
+        assert_eq!(receiver.read_journal().unwrap(), payload);
+        assert_eq!(
+            std::fs::read(dir.path().join("modules").join(format!("{hash}.wasm"))).unwrap(),
+            wasm
+        );
+    }
+
+    #[test]
+    fn module_bytes_with_a_mismatched_hash_are_refused_and_the_previous_journal_is_preserved() {
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let mut receiver = receiver(&dir, &key);
+        // Commit a first replica with no module sidecar.
+        let first = journal_payload(1);
+        receiver.begin_session(NONCE);
+        let committed = feed_snapshot(&mut receiver, &key, NONCE, 1, &first);
+        assert!(matches!(committed, ReceiverProgress::Committed { .. }));
+
+        // The next batch's journal installs module A, but the module
+        // frames carry different bytes (module B): the commit must be
+        // refused, the previous journal preserved, and B never stored.
+        let wasm_a: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x42];
+        let wasm_b: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x05, 0x00, 0x00, 0x00, 0x99];
+        let hash_a = crate::world_session::module_hash(&wasm_a);
+        let hash_b = crate::world_session::module_hash(&wasm_b);
+        let payload = journal_payload_with_module(&hash_a);
+        receiver.begin_session(NONCE2);
+        let error =
+            feed_snapshot_with_module(&mut receiver, &key, NONCE2, &payload, &wasm_b).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ReceiverError::ModuleHashMismatch { ref actual, ref named }
+                    if actual == &hash_b && named == &vec![hash_a.clone()]
+            ),
+            "unexpected error: {error:?}"
+        );
+        assert_eq!(receiver.read_journal().unwrap(), first);
+        assert!(
+            !dir.path()
+                .join("modules")
+                .join(format!("{hash_b}.wasm"))
+                .exists()
+        );
+    }
+
     #[test]
     fn malformed_directory_frame_is_refused_before_the_tracker() {
         let dir = TempDir::new().unwrap();
@@ -1007,6 +1265,56 @@ mod tests {
         // The refusal touched neither the committed state nor the disk.
         assert_eq!(receiver.committed_cursor(), None);
         assert!(!dir.path().join(REPLICA_DIRECTORY_FILE).exists());
+    }
+
+    #[test]
+    fn incremental_session_appends_tail_to_verified_committed_cursor() {
+        // Oracle: the receiver's journal bytes and cursor after a signed
+        // tail-only session, following a previously committed snapshot.
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let source = source_of(&key);
+        let mut receiver = receiver(&dir, &key);
+        receiver.begin_session(NONCE);
+        let original = journal_payload(1);
+        feed_snapshot(&mut receiver, &key, NONCE, 1, &original);
+        let before = receiver.committed_cursor().unwrap();
+        let extra = extra_entry();
+
+        receiver.begin_incremental_session(NONCE2).unwrap();
+        let tail =
+            ReplicationEnvelope::tail(WORLD, source, 1, NONCE2, before, [0; 32], extra.clone())
+                .unwrap();
+        let after = tail.cursor_after;
+        let frame = sign(tail, &key);
+        let digest = frame_digest(&frame);
+        assert!(matches!(
+            receiver.accept_frame(&frame).unwrap(),
+            ReceiverProgress::Staged {
+                kind: ReplicationKind::Tail,
+                ..
+            }
+        ));
+        let terminal = ReplicationEnvelope::terminal(WORLD, source, 1, NONCE2, after, digest);
+        assert_eq!(
+            receiver.accept_frame(&sign(terminal, &key)).unwrap(),
+            ReceiverProgress::Committed { cursor: after }
+        );
+
+        let mut expected = original;
+        expected.extend_from_slice(&extra);
+        assert_eq!(receiver.read_journal().unwrap(), expected);
+        assert_eq!(receiver.committed_cursor(), Some(after));
+    }
+
+    #[test]
+    fn incremental_session_is_unavailable_without_a_committed_base() {
+        // Oracle: an empty replica has no cursor from which to accept a tail.
+        let dir = TempDir::new().unwrap();
+        let key = signing_key(1);
+        let mut receiver = receiver(&dir, &key);
+        assert!(receiver.begin_incremental_session(NONCE).is_err());
+        assert!(!receiver.session_active());
     }
 
     #[test]
@@ -1442,5 +1750,106 @@ mod tests {
         .unwrap();
         let error = receiver.accept_frame(&sign(envelope, &key)).unwrap_err();
         assert!(matches!(error, ReceiverError::NoSession));
+    }
+
+    mod property_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn validate_committed_journal_computes_exact_cursor_and_version(
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                caps in proptest::collection::vec("[a-z._]{1,16}", 0..=8),
+                seed in any::<u8>(),
+            ) {
+                let source = source_of(&signing_key(seed));
+                let mut entries = vec![JournalEntry::Created {
+                    world_id: WORLD.to_string(),
+                    version,
+                }];
+                for cap in &caps {
+                    entries.push(JournalEntry::CapsGranted {
+                        granted: vec![cap.clone()],
+                    });
+                }
+                let bytes: Vec<u8> = entries.iter().flat_map(journal_entry_line).collect();
+                let (cursor, parsed_version) =
+                    validate_committed_journal(&bytes, WORLD, &source).unwrap();
+                prop_assert_eq!(parsed_version, version);
+                prop_assert_eq!(cursor.ordinal, entries.len() as u64);
+                let mut expected_cursor = chain_base_cursor(WORLD, &source, version);
+                for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+                    expected_cursor = advance_cursor(expected_cursor, line);
+                }
+                prop_assert_eq!(cursor, expected_cursor);
+            }
+
+            #[test]
+            fn validate_committed_journal_rejects_wrong_world_or_truncated_newline(
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                other_suffix in "[a-z0-9]{1,8}",
+            ) {
+                let source = source_of(&signing_key(1));
+                let bytes = journal_payload(version);
+                let wrong_world = format!("{WORLD}-{other_suffix}");
+                prop_assert!(matches!(
+                    validate_committed_journal(&bytes, &wrong_world, &source),
+                    Err(ReceiverError::CorruptReplica(_))
+                ));
+                prop_assert!(matches!(
+                    validate_committed_journal(&bytes[..bytes.len() - 1], WORLD, &source),
+                    Err(ReceiverError::CorruptReplica(_))
+                ));
+            }
+
+            #[test]
+            fn validate_committed_journal_rejects_out_of_range_versions(
+                bad_offset in 0u32..=100,
+                use_zero in any::<bool>(),
+            ) {
+                let source = source_of(&signing_key(2));
+                let bad_version = if use_zero {
+                    0
+                } else {
+                    MAX_JOURNAL_VERSION.saturating_add(1).saturating_add(bad_offset)
+                };
+                let bytes = journal_payload(bad_version);
+                prop_assert!(matches!(
+                    validate_committed_journal(&bytes, WORLD, &source),
+                    Err(ReceiverError::CorruptReplica(_))
+                ));
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            #[test]
+            fn open_rolls_back_interrupted_append_to_exact_prior_bytes(
+                version in 1u32..=MAX_JOURNAL_VERSION,
+                garbage in proptest::collection::vec(any::<u8>(), 1..=128),
+            ) {
+                let dir = TempDir::new().unwrap();
+                let source = source_of(&signing_key(3));
+                let base = journal_payload(version);
+                let (expected_cursor, _) =
+                    validate_committed_journal(&base, WORLD, &source).unwrap();
+
+                let mut torn = base.clone();
+                torn.extend_from_slice(&garbage);
+                fs::write(dir.path().join(REPLICA_JOURNAL_FILE), &torn).unwrap();
+                fs::write(
+                    dir.path().join(APPEND_PENDING_FILE),
+                    format!("{}\n", base.len()),
+                )
+                .unwrap();
+
+                let receiver = DurableReceiver::open(dir.path(), WORLD, source).unwrap();
+                prop_assert_eq!(receiver.committed_cursor(), Some(expected_cursor));
+                prop_assert!(!dir.path().join(APPEND_PENDING_FILE).exists());
+                prop_assert_eq!(fs::read(dir.path().join(REPLICA_JOURNAL_FILE)).unwrap(), base);
+            }
+        }
     }
 }

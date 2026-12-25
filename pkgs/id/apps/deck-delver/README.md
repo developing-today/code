@@ -1,0 +1,147 @@
+# Deck Delver
+
+A pure Roc roguelike deckbuilder inspired by _Slay the Spire_ and _Balatro_. Climb a seeded 8-floor branching spire by chaining combo multipliers, stacking block for massive slams, igniting enemies with escalating Burn synergies, buying upgrades and relics from the merchant, and surviving multi-phase bosses.
+
+Built on `id-rpg-core` (`Health`), `id-economy` (`Currency`), and `id-roguelike` (`RunHistory`, `Progression`). `app.toml` declares route `/deck-delver`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/deck-delver-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and contains 42 `expect` checks).
+
+## Controls
+
+| Command                                       | Context         | Action                                                                                 |
+| --------------------------------------------- | --------------- | -------------------------------------------------------------------------------------- |
+| `play <N> [target]` / `p <N> [T]`             | Combat          | Play card `N` from hand (optional 1-based enemy target `T`)                            |
+| `end` / `e`                                   | Combat          | Discard hand, tick Burn, resolve telegraphed enemy intents, draw 5                     |
+| `pick <1-3>` / `skip`                         | Reward          | Draft one reward card into your deck or skip                                           |
+| `go <1\|2>` / `1` / `2`                       | Map             | Choose left (`1`) or right (`2`) branch to the next floor                              |
+| `buy card <1-3>`                              | Shop            | Buy a card from the merchant using `GOLD` (`econ.Currency`)                            |
+| `buy relic <1-2>`                             | Shop            | Buy an unowned relic from the merchant                                                 |
+| `remove <deck#>`                              | Shop            | Burn gold to permanently remove a card (min 5-card deck)                               |
+| `rest`                                        | Campfire        | Recover 30% max HP (scaled by ascension `healing_bps`)                                 |
+| `smith <deck#>`                               | Campfire        | Upgrade a deck card (`+`)                                                              |
+| `event <1\|2>`                                | Event           | Choose bold risk/reward (`1`) or safe boon (`2`)                                       |
+| `leave`                                       | Shop/Camp/Event | Continue to the map branch selector                                                    |
+| `deck` / `relics` / `map` / `help` / `status` | Any             | Toggle overlay views without modifying `cmd_log`                                       |
+| `ascend <0-20>`                               | Floor 1 turn 0  | Set Ascension / heat difficulty before first action                                    |
+| `next`                                        | Any             | Start a new seeded run while keeping `RunHistory` & `Progression`                      |
+| `reset`                                       | Any             | Hard reset to `init(seed)`                                                             |
+| `records`                                     | `roc-stdio`     | Emit canonical JSON (`app_result`, `graph_records`, `run_history`, `stats`, `profile`) |
+
+## Core Mechanics
+
+- **Energy & Piles**: Base 3 Energy/turn; Draw → Hand (5 cards, max 10) → Discard → Exhaust. Deterministic Fisher-Yates reshuffle seeded per run via `Progression.next_word`. Block resets each turn unless retained by `barricade` (`Bulwark`) or `Obsidian Sigil`.
+- **Combo Multiplier (_Balatro_-style)**: Each Combo stack adds `+20%` to Attack damage (`x1.00`, `x1.20`, `x1.40`, ...), capped at `x2.00` (5 stacks); Finisher likewise counts at most 5 Combo, and Shield Bash converts at most 20 Block.
+- **Status Effects**:
+  - `Burn`: Deals true damage (bypasses enemy block) at end of turn, then decays by 1.
+  - `Vulnerable`: Incoming Attack damage increased by `+50%`.
+  - `Weak`: Outgoing Attack damage reduced by `-25%`.
+  - `Focus`: Increases Burn applied and Arcane card damage/block.
+  - `Thorns`: Reflects damage back to attacking enemies.
+- **Multi-Phase Bosses**: Floor 8 features _Cinder Sovereign_ or _Iron Warden_. At ≤50% HP, bosses shift to Phase 2: clearing `Weak`/`Vulnerable`, gaining `+12 Block` and `+2 Strength`, and switching to escalated intents.
+- **Economy**: `GOLD` uses `econ.Currency.Bank` with `mint` (combat/event rewards), `transfer` (merchant purchases), and `burn` (card removal). Every `records` snapshot reports `conserved`.
+- **Snapshots**: Canonical replay format `DD1:<seed>:<ascension>:<cmd;cmd;...>`. Malformed or non-round-tripping snapshots safely fall back to `init(0)`.
+
+## Card Catalog (27 Cards)
+
+Starter deck (10 cards): 4× `Strike`, 4× `Defend`, 1× `Quick Jab`, 1× `Ember Spark`.
+
+### Starter (3)
+
+| Card        | Cost | Effect        | Upgraded (`+`) |
+| ----------- | ---- | ------------- | -------------- |
+| Strike      | 1E   | 6 dmg         | 9 dmg          |
+| Defend      | 1E   | 5 blk         | 8 blk          |
+| Ember Spark | 1E   | 4 dmg, 2 Burn | 6 dmg, 3 Burn  |
+
+### Strike / Momentum (8)
+
+| Card        | Cost     | Effect                       | Upgraded (`+`)          |
+| ----------- | -------- | ---------------------------- | ----------------------- |
+| Quick Jab   | 0E       | 4 dmg, +1 Combo              | 6 dmg, +1 Combo         |
+| Flurry      | 1E       | 3×2 dmg, +1 Combo            | 4×2 dmg, +1 Combo       |
+| Tempo Surge | 1E (0E+) | +2 Combo, Draw 1             | 0E cost                 |
+| Finisher    | 2E       | 6 + 4/Combo dmg, reset Combo | 9 + 6/Combo dmg         |
+| Twin Fang   | 1E       | 5×2 dmg, 1 Vulnerable        | 6×2 dmg, 2 Vulnerable   |
+| Feint       | 0E       | 3 blk, +1 Combo, Draw 1      | 5 blk, +1 Combo, Draw 1 |
+| Adrenaline  | 0E       | +2E, Draw 1 _(Exhaust)_      | +2E, Draw 2 _(Exhaust)_ |
+| Riposte     | 1E       | 7 dmg, 5 blk, +1 Combo       | 10 dmg, 7 blk, +1 Combo |
+
+### Guard / Bastion (8)
+
+| Card          | Cost     | Effect                       | Upgraded (`+`)        |
+| ------------- | -------- | ---------------------------- | --------------------- |
+| Raise Shield  | 1E       | 8 blk                        | 11 blk                |
+| Iron Wall     | 2E       | 15 blk, 1 Weak all           | 20 blk, 2 Weak all    |
+| Fortify       | 1E (0E+) | 2× current Block _(Exhaust)_ | 0E cost               |
+| Shield Bash   | 1E       | Damage equal to Block        | Block + 4 dmg         |
+| Bulwark       | 1E       | 6 blk, Retain Block 2 turns  | 9 blk, Retain 3 turns |
+| Spiked Plate  | 1E       | 6 blk, +3 Thorns             | 9 blk, +4 Thorns      |
+| Aegis Oath    | 2E       | 12 blk, Draw 2               | 16 blk, Draw 2        |
+| Braced Strike | 1E       | 7 dmg, 7 blk                 | 10 dmg, 10 blk        |
+
+### Arcane / Burn (8)
+
+| Card        | Cost     | Effect                                | Upgraded (`+`)              |
+| ----------- | -------- | ------------------------------------- | --------------------------- |
+| Searing Ray | 1E       | 6 dmg, 4 Burn                         | 8 dmg, 6 Burn               |
+| Catalyst    | 1E (0E+) | 2× target Burn _(Exhaust)_            | 0E, 2× Burn + 3 _(Exhaust)_ |
+| Ember Nova  | 2E       | 7 dmg, 5 Burn all                     | 10 dmg, 7 Burn all          |
+| Focus       | 1E       | +2 Focus, Draw 1                      | +3 Focus, Draw 1            |
+| Hex Bolt    | 1E       | 5 dmg, 2 Vuln, 2 Weak                 | 7 dmg, 3 Vuln, 3 Weak       |
+| Cinder Veil | 1E       | 7 blk, 3 Burn                         | 10 blk, 4 Burn              |
+| Kindle      | 0E       | 3 Burn, Draw 1                        | 5 Burn, Draw 1              |
+| Pyroclasm   | 2E       | Detonate 2× Burn true dmg _(Exhaust)_ | 3× Burn _(Exhaust)_         |
+
+## Relic Synergy Table (9 Relics)
+
+| Relic          | Base Price     | Passive Effect                             | Best Archetype                     |
+| -------------- | -------------- | ------------------------------------------ | ---------------------------------- |
+| Iron Buckle    | Starter / 110G | Start every combat with +6 Block           | Bastion / All                      |
+| Ruby Ring      | 125G           | +2 base Attack damage per hit              | Momentum (`Flurry`, `Twin Fang`)   |
+| Lucky Coin     | 110G           | +25% gold from combat rewards              | Economy / Shop                     |
+| Whetstone      | 125G           | First Attack each turn deals +4 damage     | Momentum / Tempo                   |
+| Ember Core     | 125G           | Whenever you apply Burn, apply +2 extra    | Arcane (`Catalyst`, `Ember Nova`)  |
+| Hourglass      | 145G           | +1 Energy on Turn 1 and every 3rd turn     | High-cost / All                    |
+| Vampiric Fang  | 110G           | Heal +3 HP after combat and +1 HP per kill | Sustain / Ascension                |
+| Tome of Echoes | 145G           | Every 4th card played: Draw 1 & +1 Combo   | Momentum / 0-cost spam             |
+| Obsidian Sigil | 145G           | Retain up to 10 Block between turns        | Bastion (`Shield Bash`, `Fortify`) |
+
+## Spire Map Legend
+
+| Glyph           | Node     | Description                                                       |
+| --------------- | -------- | ----------------------------------------------------------------- |
+| `B`             | Battle   | Standard encounter → gold + 3-card draft                          |
+| `E`             | Elite    | Tougher encounter → extra gold + relic + card draft               |
+| `S`             | Shop     | Merchant (guaranteed on Floor 4 lane 1)                           |
+| `C`             | Campfire | `rest` or `smith` (guaranteed on Floor 6 lane 2 & Floor 7 lane 1) |
+| `?`             | Event    | _Shrine of Embers_, _Gilded Altar_, or _Cursed Tome_              |
+| `X`             | Boss     | Floor 8 multi-phase boss (_Cinder Sovereign_ / _Iron Warden_)     |
+| `*` / `v` / `>` | Marker   | Current node / visited / selectable next floor branch             |
+
+## Verified Seed-0 Run
+
+Input sequence against `roc pkgs/id/apps/deck-delver/stdio/main.roc`:
+
+```text
+play 4
+play 1
+play 1
+end
+play 4
+play 4
+records
+```
+
+Verified outcome:
+
+- Floor 1 opens against **Cinder Cultist** (32/32 HP, Intent `BUFF +2`), with `HP 72/72`, `BLK 6`, `85G`, `Pts 299`.
+- Turn 1: `Quick Jab` (4 dmg, `+1 Combo` → `x1.20`) + `Strike` (6 dmg) + `Strike` (6 dmg) drops the cultist to `16/32 HP`.
+- Turn 2: Two `Strike` cards scaled by `x1.20` defeat the cultist with `72/72 HP` remaining, mint `+31G` (`116G`, `conserved:true`), score `370`, and offer draft choices: `Flurry`, `Focus`, `Cinder Veil`.
+
+## Verification
+
+```bash
+export PATH="/home/antigravity/.local/bin:$PATH"
+roc test pkgs/id/apps/deck-delver/game/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app deck-delver
+```
+
+`hint` names an affordable play (or the screen's options) and totals telegraphed incoming damage against your block/HP; combat view shows that danger line live. `undo` rewinds the last logged command by replay. Every screen declares its button row (`[play N] [end] [hint] [undo]`, `[pick N]`, `[go 1] [go 2]`, …) for the default button deck.

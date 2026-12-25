@@ -155,6 +155,29 @@ function commentRecordProblem(value: unknown): string | null {
 }
 
 /**
+ * Parse the existing comments.json envelope for the explicit shared-store
+ * backfill. Unlike the runtime loader, this migration path fails closed on
+ * any invalid or duplicate row and never quarantines or rewrites its input.
+ */
+export function parseCommentsForBackfill(value: unknown): DashComment[] {
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.comments)) {
+    throw new Error("comments file must have {version:1,comments:[...]}");
+  }
+  const seen = new Set<string>();
+  return value.comments.map((comment, index) => {
+    const problem = commentRecordProblem(comment);
+    if (problem) throw new Error(`comment row ${index}: ${problem}`);
+    const row = comment as DashComment;
+    if (seen.has(row.id)) throw new Error(`duplicate comment id ${JSON.stringify(row.id)} at row ${index}`);
+    seen.add(row.id);
+    return {
+      ...row,
+      provenance: commentProvenance(row),
+    };
+  });
+}
+
+/**
  * A comment's author provenance (#1253 §5). Records written before the
  * marker existed carry an author that was only ever the caller's claim,
  * so a missing marker reads as asserted-legacy, never as verified.
@@ -418,7 +441,11 @@ export class CommentsStore {
    *  comment boxes (#1446) render from this. */
   async byObject(): Promise<Map<string, DashComment[]>> {
     const out = new Map<string, DashComment[]>();
-    for (const c of await this.all()) out.set(c.objectRef, [...(out.get(c.objectRef) ?? []), c]);
+    for (const c of await this.all()) {
+      const grouped = out.get(c.objectRef);
+      if (grouped) grouped.push(c);
+      else out.set(c.objectRef, [c]);
+    }
     return out;
   }
 
@@ -454,9 +481,9 @@ export class CommentsStore {
   /** Kind/state-aware counts per object ref, for 💬 badges (#1210):
    *  badges distinguish notes from actionable comments instead of one
    *  conflated total. */
-  async countsDetailed(): Promise<Map<string, CommentKindCounts>> {
+  async countsDetailed(grouped?: ReadonlyMap<string, DashComment[]>): Promise<Map<string, CommentKindCounts>> {
     const out = new Map<string, CommentKindCounts>();
-    for (const [ref, list] of await this.byObject()) out.set(ref, commentKindCounts(list));
+    for (const [ref, list] of grouped ?? (await this.byObject())) out.set(ref, commentKindCounts(list));
     return out;
   }
 

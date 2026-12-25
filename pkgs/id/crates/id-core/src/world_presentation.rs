@@ -53,8 +53,6 @@
 //! and bold of overlapping style spans and retain their background. Text
 //! strips styling. Rendering and dithering are trusted adapter operations.
 
-use std::fmt::Write as _;
-
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -64,6 +62,8 @@ use unicode_width::UnicodeWidthStr;
 /// Maximum dimensions accepted from one world screen.
 mod form;
 pub use form::*;
+mod paint;
+use paint::LogicalCell;
 mod semantic;
 pub use semantic::*;
 
@@ -366,8 +366,8 @@ impl ScreenSurface {
         for y in 0..height {
             let start = y * usize::from(self.width);
             let mut row = self.cells[start..start + width].to_vec();
-            if row.last().is_some_and(|cell| cell.columns == 2) {
-                if let Some(last) = row.last_mut() {
+            if row.last().is_some_and(|cell| cell.columns == 2)
+                && let Some(last) = row.last_mut() {
                     *last = ScreenCell {
                         symbol: " ".to_owned(),
                         fg: 0,
@@ -377,7 +377,6 @@ impl ScreenSurface {
                         token: None,
                     };
                 }
-            }
             cells.extend(row);
         }
         Self {
@@ -585,6 +584,33 @@ pub struct AudioSurface {
     pub cues: Vec<AudioCue>,
 }
 
+/// Logical mixer bus routing for an [`AudioCue`].
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioBus {
+    /// Foreground interactive sound effects.
+    Sfx,
+    /// Background music score or adaptive stems.
+    Music,
+    /// Continuous atmospheric ambient loops.
+    Ambient,
+    /// Spoken narration or dialog lines.
+    Voice,
+}
+
+impl AudioBus {
+    /// The canonical document spelling of the mixer bus.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Sfx => "sfx",
+            Self::Music => "music",
+            Self::Ambient => "ambient",
+            Self::Voice => "voice",
+        }
+    }
+}
+
 /// One named sound in an [`AudioSurface`].
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -601,6 +627,18 @@ pub struct AudioCue {
     pub duration_ms: u32,
     /// Whether the sound repeats until the view changes.
     pub repeat: bool,
+    /// Optional mixer bus classification (`sfx`, `music`, `ambient`, `voice`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bus: Option<AudioBus>,
+    /// Optional cue gain level as an integer percentage (`0..=100`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_percent: Option<u8>,
+    /// Optional 3D source coordinates `[x, y, z]` bounded within `-10_000..=10_000`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spatial: Option<[i32; 3]>,
+    /// Optional musical tempo in beats per minute (`20..=320`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo_bpm: Option<u16>,
 }
 
 /// The closed set of sound encodings an `audio/1` cue may name. Guest
@@ -614,6 +652,10 @@ pub enum AudioFormat {
     Ogg,
     /// MP3 audio.
     Mp3,
+    /// Standard MIDI sequence.
+    Midi,
+    /// Text-based Music Macro Language sequence.
+    Mml,
 }
 
 impl AudioFormat {
@@ -624,6 +666,8 @@ impl AudioFormat {
             Self::Wav => "wav",
             Self::Ogg => "ogg",
             Self::Mp3 => "mp3",
+            Self::Midi => "midi",
+            Self::Mml => "mml",
         }
     }
 }
@@ -637,7 +681,7 @@ impl AudioSurface {
     ///
     /// Rejects unsupported versions, unsafe titles, empty or oversized
     /// cue sets, duplicate ids, unsafe labels, out-of-bound durations,
-    /// and oversize documents.
+    /// out-of-bound gain/tempo/spatial metadata, and oversize documents.
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.version == 1,
@@ -663,6 +707,19 @@ impl AudioSurface {
                 (1..=MAX_AUDIO_DURATION_MS).contains(&cue.duration_ms),
                 "audio cue duration out of bounds"
             );
+            ensure!(
+                cue.gain_percent.is_none_or(|gain| gain <= 100),
+                "audio cue gain out of bounds"
+            );
+            ensure!(
+                cue.tempo_bpm.is_none_or(|bpm| (20..=320).contains(&bpm)),
+                "audio cue tempo out of bounds"
+            );
+            ensure!(
+                cue.spatial
+                    .is_none_or(|coords| coords.iter().all(|c| (-10_000..=10_000).contains(c))),
+                "audio cue spatial coordinates out of bounds"
+            );
         }
         ensure!(
             serde_json::to_vec(self)?.len() <= MAX_AUDIO_BYTES,
@@ -680,15 +737,23 @@ impl AudioSurface {
     pub fn text_projection(&self) -> String {
         let mut lines = vec![self.title.clone().unwrap_or_else(|| "Audio".to_owned())];
         for (index, cue) in self.cues.iter().enumerate() {
-            let repeat = if cue.repeat { "; repeats" } else { "" };
-            lines.push(format!(
-                "{}. {} ({}; {} ms{})",
-                index + 1,
-                cue.label,
-                cue.format.as_str(),
-                cue.duration_ms,
-                repeat,
-            ));
+            let mut details = format!("{}; {} ms", cue.format.as_str(), cue.duration_ms);
+            if let Some(bus) = cue.bus {
+                details.push_str(&format!("; bus {}", bus.as_str()));
+            }
+            if let Some(gain) = cue.gain_percent {
+                details.push_str(&format!("; {gain}%"));
+            }
+            if let Some(bpm) = cue.tempo_bpm {
+                details.push_str(&format!("; {bpm} BPM"));
+            }
+            if let Some([x, y, z]) = cue.spatial {
+                details.push_str(&format!("; at {x}, {y}, {z}"));
+            }
+            if cue.repeat {
+                details.push_str("; repeats");
+            }
+            lines.push(format!("{}. {} ({details})", index + 1, cue.label));
         }
         lines.join("\n")
     }
@@ -2089,366 +2154,6 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
     })))
 }
 
-/// One grapheme-addressed cell of a screen's logical grid: the unit the
-/// primary-mode painter contract (`Term.paint_primary`, #14861) diffs and
-/// paints. A wide glyph appears once, at its head cell; the stored
-/// continuation cell is presentation detail, not a logical cell.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LogicalCell {
-    symbol: String,
-    fg: u8,
-    bg: u8,
-    bold: bool,
-}
-
-impl Default for LogicalCell {
-    fn default() -> Self {
-        Self {
-            symbol: " ".to_owned(),
-            fg: 0,
-            bg: 0,
-            bold: false,
-        }
-    }
-}
-
-/// The byte string that paints `next` over `previous` in primary mode,
-/// mirroring `Term.paint_primary` in
-/// `pkgs/id/examples/roc-world/Term.roc` exactly: the union grid is
-/// blank-padded, changed cells fold into maximal same-style runs per
-/// row, each run is cursor-addressed and either erase-in-line (a run of
-/// default-styled spaces reaching the frame's last column) or a reset
-/// plus per-attribute SGR sequences plus the run text, and a non-empty
-/// paint ends with one reset. Identical frames paint as the empty
-/// string. Both implementations are pinned to the shared fixtures in
-/// `pkgs/id/test-data/paint-primary-fixtures.json`.
-fn paint_primary_logical(previous: &[Vec<LogicalCell>], next: &[Vec<LogicalCell>]) -> String {
-    fn logical_width(grid: &[Vec<LogicalCell>]) -> usize {
-        grid.iter().map(Vec::len).max().unwrap_or(0)
-    }
-    let blank = LogicalCell::default();
-    let height = previous.len().max(next.len());
-    let union_width = logical_width(previous).max(logical_width(next));
-    let next_width = logical_width(next);
-    let mut output = String::new();
-    let mut run: Vec<&LogicalCell> = Vec::new();
-    let mut run_start = (0usize, 0usize);
-    for y in 0..height {
-        for x in 0..union_width {
-            let before = previous.get(y).and_then(|row| row.get(x)).unwrap_or(&blank);
-            let after = next.get(y).and_then(|row| row.get(x)).unwrap_or(&blank);
-            if before == after {
-                continue;
-            }
-            let extends = run.first().is_some_and(|first| {
-                run_start.0 == y
-                    && run_start.1 + run.len() == x
-                    && first.fg == after.fg
-                    && first.bg == after.bg
-                    && first.bold == after.bold
-            });
-            if !extends {
-                emit_primary_run(&mut output, &run, run_start, next_width);
-                run.clear();
-                run_start = (y, x);
-            }
-            run.push(after);
-        }
-    }
-    emit_primary_run(&mut output, &run, run_start, next_width);
-    if !output.is_empty() {
-        output.push_str("\x1b[0m");
-    }
-    output
-}
-
-/// Append one run of a primary-mode paint: its cursor address, then
-/// either erase-in-line or the reset/SGR/text form. Mirrors
-/// `Term.emit_run`.
-fn emit_primary_run(
-    output: &mut String,
-    run: &[&LogicalCell],
-    (y, x): (usize, usize),
-    next_width: usize,
-) {
-    let Some(first) = run.first() else {
-        return;
-    };
-    output.push_str(&format!("\x1b[{};{}H", y + 1, x + 1));
-    let default_style = first.fg == 0 && first.bg == 0 && !first.bold;
-    let all_spaces = run.iter().all(|cell| cell.symbol == " ");
-    if all_spaces && default_style && x + run.len() == next_width {
-        output.push_str("\x1b[K");
-        return;
-    }
-    output.push_str("\x1b[0m");
-    if first.bold {
-        output.push_str("\x1b[1m");
-    }
-    if first.fg != 0 {
-        output.push_str(&format!("\x1b[38;5;{}m", first.fg));
-    }
-    if first.bg != 0 {
-        output.push_str(&format!("\x1b[48;5;{}m", first.bg));
-    }
-    for cell in run {
-        output.push_str(&cell.symbol);
-    }
-}
-
-impl ScreenSurface {
-    /// The screen's text projection: one line per row, cell symbols in
-    /// order (wide-glyph continuation cells contribute nothing), trailing
-    /// blanks trimmed, rows joined by `\n`. Styles are dropped, so the
-    /// projection is escape-free and line-oriented.
-    #[must_use]
-    pub fn text_projection(&self) -> String {
-        let width = usize::from(self.width);
-        if width == 0 {
-            return String::new();
-        }
-        let mut rows = Vec::with_capacity(usize::from(self.height));
-        for row in self.cells.chunks(width) {
-            let mut line = String::new();
-            for cell in row {
-                if cell.columns != 0 {
-                    line.push_str(&cell.symbol);
-                }
-            }
-            rows.push(line.trim_end().to_owned());
-        }
-        rows.join("\n")
-    }
-
-    /// Render a safe terminal frame. Escape sequences are generated only from
-    /// validated numeric style fields; guest-provided glyphs contain no controls.
-    #[must_use]
-    pub fn render_ansi(&self) -> Option<String> {
-        if !self.is_valid() {
-            return None;
-        }
-        let width = usize::from(self.width);
-        let height = usize::from(self.height);
-        let mut output = String::from("\x1b[H\x1b[2J");
-        for row in 0..height {
-            let mut previous_style: Option<(u8, u8, bool)> = None;
-            for cell in &self.cells[row * width..(row + 1) * width] {
-                if cell.columns == 0 {
-                    continue;
-                }
-                let style = (cell.fg, cell.bg, cell.bold);
-                if previous_style != Some(style) {
-                    output.push_str(&style_sequence(style.0, style.1, style.2));
-                    previous_style = Some(style);
-                }
-                output.push_str(&cell.symbol);
-            }
-            output.push_str("\x1b[0m");
-            if row + 1 < height {
-                output.push_str("\r\n");
-            }
-        }
-        Some(output)
-    }
-
-    /// Render only rows that differ from the preceding screen. A changed row
-    /// is rewritten from column one so wide-to-narrow glyph transitions cannot
-    /// leave a stale continuation cell behind. `None` means the caller must
-    /// use a full repaint (invalid screen or changed dimensions/version).
-    #[must_use]
-    pub fn render_ansi_diff(&self, previous: &Self) -> Option<String> {
-        if !self.is_valid()
-            || !previous.is_valid()
-            || self.version != previous.version
-            || self.width != previous.width
-            || self.height != previous.height
-        {
-            return None;
-        }
-
-        let width = usize::from(self.width);
-        let height = usize::from(self.height);
-        let mut output = String::new();
-        for row in 0..height {
-            let start = row * width;
-            let end = start + width;
-            if self.cells[start..end] == previous.cells[start..end] {
-                continue;
-            }
-
-            // Repaint a complete changed row. This also replaces both cells
-            // when a glyph changes between narrow and wide forms.
-            write!(&mut output, "\x1b[{};1H", row + 1).ok()?;
-            let mut previous_style: Option<(u8, u8, bool)> = None;
-            for cell in &self.cells[start..end] {
-                if cell.columns == 0 {
-                    continue;
-                }
-                let style = (cell.fg, cell.bg, cell.bold);
-                if previous_style != Some(style) {
-                    output.push_str(&style_sequence(style.0, style.1, style.2));
-                    previous_style = Some(style);
-                }
-                output.push_str(&cell.symbol);
-            }
-            output.push_str("\x1b[0m");
-        }
-        if !output.is_empty() {
-            // An absolute move clears the terminal's pending-wrap state after
-            // writing a row through its last column, without changing cells.
-            write!(&mut output, "\x1b[{};{}H", height, width).ok()?;
-        }
-        Some(output)
-    }
-
-    /// Paint this frame over `previous` in primary mode: no alternate
-    /// screen, the previous frame stays in the terminal's scrollback,
-    /// and each transition is a sequence of cursor-addressed
-    /// erase/rewrite runs. This is the host-side implementation of the
-    /// slice-1 harness contract `Term.paint_primary`
-    /// (`pkgs/id/examples/roc-world/Term.roc`, #14861 D2); the two
-    /// implementations are pinned to the same shared frame fixtures
-    /// (`pkgs/id/test-data/paint-primary-fixtures.json`) by the tests in
-    /// this file and by `scripts/term-parity-test.sh`, so they cannot
-    /// drift.
-    ///
-    /// Frames are compared as logical grids — one cell per grapheme, a
-    /// wide glyph occupying its head cell only — because the contract's
-    /// screens are grapheme-addressed; a stored continuation cell never
-    /// paints on its own. Differing dimensions are blank-padded to the
-    /// union grid, as in `Screen.diff_cells`; hosts answer a size
-    /// change with [`ScreenSurface::paint_primary_full`] instead.
-    /// Returns `None` when either screen is invalid.
-    pub fn paint_primary(&self, previous: &Self) -> Option<String> {
-        if !self.is_valid() || !previous.is_valid() {
-            return None;
-        }
-        Some(paint_primary_logical(
-            &previous.logical_grid(),
-            &self.logical_grid(),
-        ))
-    }
-
-    /// Erase the visible page and paint this frame in primary mode from
-    /// a blank screen: the host-side `Term.paint_primary_full`. Returns
-    /// `None` when the screen is invalid.
-    pub fn paint_primary_full(&self) -> Option<String> {
-        if !self.is_valid() {
-            return None;
-        }
-        let grid = self.logical_grid();
-        // The blank screen shares the frame's logical shape row for
-        // row, so the union grid is exactly the frame's own grid.
-        let blank: Vec<Vec<LogicalCell>> = grid
-            .iter()
-            .map(|row| vec![LogicalCell::default(); row.len()])
-            .collect();
-        Some(format!("\x1b[2J{}", paint_primary_logical(&blank, &grid)))
-    }
-
-    /// This screen as a logical grid: one [`LogicalCell`] per grapheme,
-    /// wide glyphs represented by their head cell alone.
-    fn logical_grid(&self) -> Vec<Vec<LogicalCell>> {
-        let width = usize::from(self.width);
-        let mut rows = Vec::with_capacity(usize::from(self.height));
-        for y in 0..usize::from(self.height) {
-            let mut row = Vec::new();
-            for x in 0..width {
-                let cell = &self.cells[y * width + x];
-                if cell.columns == 0 {
-                    continue;
-                }
-                row.push(LogicalCell {
-                    symbol: cell.symbol.clone(),
-                    fg: cell.fg,
-                    bg: cell.bg,
-                    bold: cell.bold,
-                });
-            }
-            rows.push(row);
-        }
-        rows
-    }
-
-    fn is_valid(&self) -> bool {
-        let width = usize::from(self.width);
-        let height = usize::from(self.height);
-        if width == 0
-            || width > MAX_SCREEN_WIDTH
-            || height == 0
-            || height > MAX_SCREEN_HEIGHT
-            || width.checked_mul(height) != Some(self.cells.len())
-        {
-            return false;
-        }
-        for (index, cell) in self.cells.iter().enumerate() {
-            let x = index % width;
-            if cell.columns == 0 {
-                if x == 0 {
-                    return false;
-                }
-                let Some(previous) = index
-                    .checked_sub(1)
-                    .and_then(|previous| self.cells.get(previous))
-                else {
-                    return false;
-                };
-                if previous.columns != 2
-                    || previous.fg != cell.fg
-                    || previous.bg != cell.bg
-                    || previous.bold != cell.bold
-                    || previous.token != cell.token
-                    || !cell.symbol.is_empty()
-                {
-                    return false;
-                }
-            } else if cell.columns == 1 || cell.columns == 2 {
-                if cell.symbol.graphemes(true).count() != 1
-                    || cell.symbol.chars().any(char::is_control)
-                    || UnicodeWidthStr::width(cell.symbol.as_str()) != usize::from(cell.columns)
-                    || (cell.columns == 2 && x + 1 == width)
-                {
-                    return false;
-                }
-                if cell.columns == 2 {
-                    let Some(continuation) = index
-                        .checked_add(1)
-                        .and_then(|continuation| self.cells.get(continuation))
-                    else {
-                        return false;
-                    };
-                    if continuation.columns != 0
-                        || continuation.fg != cell.fg
-                        || continuation.bg != cell.bg
-                        || continuation.bold != cell.bold
-                        || continuation.token != cell.token
-                        || !continuation.symbol.is_empty()
-                    {
-                        return false;
-                    }
-                }
-            } else {
-                return false;
-            }
-        }
-        true
-    }
-}
-
-fn style_sequence(fg: u8, bg: u8, bold: bool) -> String {
-    let mut codes = vec!["0".to_owned()];
-    if bold {
-        codes.push("1".to_owned());
-    }
-    if fg != 0 {
-        codes.push(format!("38;5;{fg}"));
-    }
-    if bg != 0 {
-        codes.push(format!("48;5;{bg}"));
-    }
-    format!("\x1b[{}m", codes.join(";"))
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -3112,6 +2817,10 @@ mod tests {
             panic!("expected form surface")
         };
         assert_eq!(
+            form.revision, 1,
+            "legacy form documents default to revision 1"
+        );
+        assert_eq!(
             form.text_projection(),
             "Join\n1. Name (text, max 40)\n2. Role (choice: Builder, Guide)\n3. Age (number: 0..120)\n4. Start date (date: 2026-01-01..2027-12-31)\n5. Accept? (confirm)\n1. Continue"
         );
@@ -3133,7 +2842,7 @@ mod tests {
                 .as_object()
                 .unwrap()
                 .clone(),
-            ..valid_result.clone()
+            ..valid_result
         };
         assert!(form.validate_result(&invalid_result).is_err());
         let with_html = serde_json::json!({
@@ -3152,6 +2861,7 @@ mod tests {
         let oversized = FormSurface {
             version: 1,
             form_id: "join-4".into(),
+            revision: 1,
             presentation_token: None,
             title: "Join".into(),
             fields: vec![FormField::Text {
@@ -3160,6 +2870,7 @@ mod tests {
                 required: false,
                 max_length: 1,
             }],
+            branches: vec![],
             actions: vec![FormAction {
                 id: "cancel".into(),
                 label: "Cancel".into(),
@@ -3167,6 +2878,107 @@ mod tests {
             }],
         };
         assert!(oversized.validate().is_err());
+    }
+
+    #[test]
+    fn optional_form_results_accept_explicit_skip_values() {
+        // The field validator is the oracle: null means skipped only for
+        // optional fields, while required fields remain unsatisfied.
+        let form = FormSurface {
+            version: 1,
+            form_id: "skip-form".into(),
+            revision: 1,
+            presentation_token: None,
+            title: "Field notes".into(),
+            fields: vec![
+                FormField::Text {
+                    id: "comment".into(),
+                    label: "Comment".into(),
+                    required: false,
+                    max_length: 100,
+                },
+                FormField::Confirm {
+                    id: "consent".into(),
+                    label: "Consent".into(),
+                    required: true,
+                },
+            ],
+            branches: vec![],
+            actions: vec![FormAction {
+                id: "submit".into(),
+                label: "Submit".into(),
+                kind: FormActionKind::Submit,
+            }],
+        };
+        let result = FormResult {
+            form_id: "skip-form".into(),
+            presentation_token: "0123456789abcdef0123456789abcdef".into(),
+            action: "submit".into(),
+            values: serde_json::json!({"comment": null, "consent": true})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        assert!(form.validate_result(&result).is_ok());
+
+        let required_skip = FormResult {
+            values: serde_json::json!({"comment": null, "consent": null})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..result
+        };
+        assert!(form.validate_result(&required_skip).is_err());
+    }
+
+    #[test]
+    fn form_revision_and_branch_contract_reject_stale_or_hidden_answers() {
+        // Oracle: a pinned surface accepts answers only for its current host
+        // presentation; branch-hidden fields are neither required nor answerable.
+        let document = serde_json::json!({
+            "kind": "form", "version": 1, "revision": 2,
+            "form_id": "field-notes", "presentation_token": "fedcba9876543210fedcba9876543210",
+            "title": "Field notes",
+            "fields": [
+                {"kind": "confirm", "id": "needs_details", "label": "Add detail?", "required": true},
+                {"kind": "text", "id": "details", "label": "Details", "required": true, "max_length": 120}
+            ],
+            "branches": [{"field_id": "details", "depends_on": "needs_details", "equals": true}],
+            "actions": [{"id": "submit", "label": "Submit"}]
+        });
+        let parsed = parse_surface(&document.to_string()).unwrap().unwrap();
+        let WorldSurface::Form(form) = parsed else {
+            panic!("expected form surface")
+        };
+        let hidden = FormResult {
+            form_id: "field-notes".into(),
+            presentation_token: "fedcba9876543210fedcba9876543210".into(),
+            action: "submit".into(),
+            values: serde_json::json!({"needs_details": false})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        assert!(form.validate_result(&hidden).is_ok());
+
+        let stale_branch_value = FormResult {
+            values: serde_json::json!({"needs_details": false, "details": "stale answer"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..hidden.clone()
+        };
+        assert!(form.validate_result(&stale_branch_value).is_err());
+
+        let old_revision_token = FormResult {
+            presentation_token: "0123456789abcdef0123456789abcdef".into(),
+            values: serde_json::json!({"needs_details": true, "details": "bridge is out"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..hidden
+        };
+        assert!(form.validate_result(&old_revision_token).is_err());
     }
 
     #[test]
@@ -3774,6 +3586,7 @@ mod tests {
         let form = FormSurface {
             version: 1,
             form_id: "cancel-form".into(),
+            revision: 1,
             presentation_token: None,
             title: "Required form".into(),
             fields: vec![FormField::Text {
@@ -3782,6 +3595,7 @@ mod tests {
                 required: true,
                 max_length: 30,
             }],
+            branches: vec![],
             actions: vec![
                 FormAction {
                     id: "submit".into(),
@@ -3829,6 +3643,7 @@ mod tests {
         let encoder_form = FormSurface {
             version: 1,
             form_id: "encoder-form".into(),
+            revision: 1,
             presentation_token: None,
             title: "Choose".into(),
             fields: vec![FormField::Choice {
@@ -3837,6 +3652,7 @@ mod tests {
                 required: true,
                 options: vec!["quiet".into(), "loud".into()],
             }],
+            branches: vec![],
             actions: vec![FormAction {
                 id: "submit".into(),
                 label: "Submit".into(),

@@ -76,6 +76,51 @@ index 1234567..abcdef0 100644
             sorted(p["name"] for p in self.packages),
         )
 
+    def test_git_quoted_name_only_path_selects_its_crate(self) -> None:
+        # git --name-only C-style-quotes non-ASCII paths by default;
+        # the quoted form must not fall outside pkgs/id/ and select
+        # nothing (fail-open).
+        paths = affected_crates.diff_paths(
+            '"pkgs/id/crates/id-core/src/caf\\303\\251.rs"\n'
+        )
+        self.assertEqual(paths, ["pkgs/id/crates/id-core/src/café.rs"])
+        self.assertIn("id-core", affected_crates.select_affected(paths, self.metadata))
+
+    def test_git_quoted_patch_headers_select_their_crate(self) -> None:
+        patch = (
+            'diff --git "a/pkgs/id/crates/id-render/src/caf\\303\\251.rs" '
+            '"b/pkgs/id/crates/id-render/src/caf\\303\\251.rs"\n'
+            '--- "a/pkgs/id/crates/id-render/src/caf\\303\\251.rs"\n'
+            '+++ "b/pkgs/id/crates/id-render/src/caf\\303\\251.rs"\n'
+        )
+        paths = affected_crates.diff_paths(patch)
+        self.assertEqual(paths, ["pkgs/id/crates/id-render/src/café.rs"])
+        self.assertEqual(
+            affected_crates.select_affected(paths, self.metadata),
+            ["id-cli", "id-render", "id-web"],
+        )
+
+    def test_binary_patch_with_space_in_path_selects_its_crate(self) -> None:
+        # Binary diffs have no ---/+++ headers, and an unquoted path
+        # with a space does not split into two sides.
+        patch = (
+            "diff --git a/pkgs/id/crates/id-core/my file.bin "
+            "b/pkgs/id/crates/id-core/my file.bin\n"
+            "Binary files a/pkgs/id/crates/id-core/my file.bin and "
+            "b/pkgs/id/crates/id-core/my file.bin differ\n"
+        )
+        paths = affected_crates.diff_paths(patch)
+        self.assertEqual(paths, ["pkgs/id/crates/id-core/my file.bin"])
+        self.assertIn("id-core", affected_crates.select_affected(paths, self.metadata))
+
+    def test_non_utf8_patch_file_is_a_clean_error(self) -> None:
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(delete=False) as handle:
+            handle.write(b"\xff\xfe not utf-8")
+            name = handle.name
+        self.assertEqual(affected_crates.main([name]), 1)
+
     def test_deleted_file_uses_old_path(self) -> None:
         patch = """diff --git a/pkgs/id/crates/id-render/src/old.rs b/pkgs/id/crates/id-render/src/old.rs
 deleted file mode 100644

@@ -1,0 +1,185 @@
+{
+  "manifest": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/manifest.json",
+  "results": [
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-forks-openchamber-slice-6.json",
+      "stderr": "warning: payload size: 4313 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today-forks/openchamber:issue:13879:slice-6\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today-forks/openchamber slice 6 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-forks-openchamber-slice-7.json",
+      "stderr": "warning: payload size: 4168 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today-forks/openchamber:issue:13879:slice-7\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today-forks/openchamber slice 7 (221 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-forks-opencode-slice-6.json",
+      "stderr": "packet valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today-forks/opencode:issue:13879:slice-6\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today-forks/opencode slice 6 (171 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-15.json",
+      "stderr": "packet valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-15\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 15 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-16.json",
+      "stderr": "warning: payload size: 4264 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-16\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 16 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-17.json",
+      "stderr": "warning: payload size: 4264 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-17\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 17 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-18.json",
+      "stderr": "warning: payload size: 4264 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-18\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 18 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-19.json",
+      "stderr": "warning: payload size: 4264 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-19\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 19 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-20.json",
+      "stderr": "warning: payload size: 4264 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-20\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 20 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-21.json",
+      "stderr": "warning: payload size: 4264 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-21\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 21 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-22.json",
+      "stderr": "warning: payload size: 4264 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-22\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 22 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-23.json",
+      "stderr": "warning: payload size: 4264 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-23\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 23 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-24.json",
+      "stderr": "warning: payload size: 4493 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-24\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 24 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-25.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-25\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 25 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-26.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-26\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 26 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-27.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-27\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 27 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-28.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-28\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 28 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-29.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-29\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 29 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-30.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-30\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 30 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-31.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-31\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 31 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-32.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-32\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 32 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-33.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-33\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 33 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-34.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-34\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 34 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-35.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-35\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 35 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-36.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-36\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 36 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-37.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-37\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 37 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-38.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-38\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 38 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-39.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-39\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 39 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-40.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-40\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 40 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-41.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-41\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 41 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-42.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-42\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 42 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-43.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-43\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 43 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-44.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-44\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 44 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-45.json",
+      "stderr": "warning: payload size: 4514 bytes is above the 4096-byte design target\npacket valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-45\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 45 (250 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-46.json",
+      "stderr": "packet valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-46\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 46 (155 PRs)\"\n}\n"
+    },
+    {
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/dezren39-fleet-slice-2.json",
+      "stderr": "packet valid (repo-task/v1)\n",
+      "stdout": "{\n  \"valid\": true,\n  \"dedupe_key\": \"repo-health:v1:slice:developing-today/code:issue:13879:slice-47\",\n  \"kind\": \"feature_slice\",\n  \"title\": \"AUDIT-7 Lane 4 merged-PR frontier: dezren39/fleet slice 2 (26 PRs)\"\n}\n"
+    }
+  ]
+}

@@ -137,8 +137,9 @@ func TestUnresolvedInternalAnchor(t *testing.T) {
 	if !errors.As(err, &ure) {
 		t.Fatalf("err = %T %v, want UnresolvedRefError", err, err)
 	}
-	if ure.Ref != "#missing" {
-		t.Fatalf("UnresolvedRefError.Ref = %q, want %q", ure.Ref, "#missing")
+	const want = "schemaval:///schema.json#missing"
+	if ure.Ref != want {
+		t.Fatalf("UnresolvedRefError.Ref = %q, want %q", ure.Ref, want)
 	}
 }
 
@@ -268,6 +269,31 @@ func TestSchemaTooLarge(t *testing.T) {
 func TestFormatsAreAnnotations(t *testing.T) {
 	s := mustCompile(t, `{"type": "string", "format": "email"}`)
 	mustValidate(t, s, `"not-an-email"`)
+}
+
+func TestFormatsAreAnnotationsForLegacyDrafts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		schema string
+	}{
+		{
+			name:   "draft-04",
+			schema: `{"$schema":"http://json-schema.org/draft-04/schema#","type":"object","properties":{"address":{"type":"string","format":"email"}}}`,
+		},
+		{
+			name:   "draft-06",
+			schema: `{"$schema":"http://json-schema.org/draft-06/schema#","type":"object","properties":{"address":{"type":"string","format":"email"}}}`,
+		},
+		{
+			name:   "draft-07",
+			schema: `{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"address":{"type":"string","format":"email"}}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := mustCompile(t, tc.schema)
+			mustValidate(t, s, `{"address":"not-an-email"}`)
+		})
+	}
 }
 
 // A malformed schema is a CompileError, not a dialect or ref error.

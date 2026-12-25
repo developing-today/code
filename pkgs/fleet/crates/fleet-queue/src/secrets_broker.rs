@@ -1,4 +1,5 @@
 //! secrets-broker — resident Bitwarden Secrets Manager cache (code#5362).
+
 //!
 //! Fetches the vault's secrets ONCE per TTL via the `bws` CLI on the
 //! laptop and serves them to token-authed local consumers, replacing the
@@ -36,6 +37,20 @@
 //!                          (#10358 S3); an empty `project=` is a 400
 //!   GET /secret/<name> -> {key, value, fetched_at_unix, age_seconds,
 //!                          source} | 404 | 503 (not loaded yet)
+//!   POST /put          -> one-store-node put escalation (#18693,
+//!                          #13948 S5 §5.5): body {name, value}; the
+//!                          broker dual-writes through its seat's
+//!                          stores (Bitwarden commit first, then the
+//!                          1Password mirror, both stamped) and
+//!                          answers name-only outcome JSON —
+//!                          {name, committed, propagation, stores,
+//!                          pending_record} — never the value. A
+//!                          committed put is installed into the
+//!                          cache at once, so it reads back without
+//!                          a refresh tick. Served only with
+//!                          SECRETS_BROKER_PUT=1; unauthenticated
+//!                          callers are refused by the pre-body gate
+//!                          before either store is touched.
 //!
 //! Every cached value carries the time the broker last fetched it
 //! from Bitwarden (#6767), and /secret/<name> exposes that age plus
@@ -71,7 +86,10 @@
 //!      SECRETS_BROKER_TOKEN_FILE (default ~/.config/secrets-broker/token),
 //!      SECRETS_BROKER_TLS_CERT_FILE + SECRETS_BROKER_TLS_KEY_FILE
 //!      (optional PEM identity on TCP only; unset preserves plaintext;
-//!      configured TCP dual-accepts TLS and Phase 0 plaintext). Authenticated
+//!      configured TCP dual-accepts TLS and Phase 0 plaintext), and
+//!      SECRETS_BROKER_TLS_CLIENT_TRUST_STORE (optional active BT-2
+//!      trust store; requests, but does not require, a verified
+//!      broker-client leaf on TLS connections). Authenticated
 //!      /health adds trust_bundle_clients (peer IP, presented version,
 //!      last-seen and age); public health retains its historical payload.
 //!      Presented is client-reported, not a server-verified validation claim.
@@ -79,8 +97,21 @@
 //!      production enablement stays gated on #9155.
 //!      SECRETS_BROKER_WATERMARK_FILE (default
 //!      ~/.config/secrets-broker/watermark, #13948 S2),
+//!      SECRETS_BROKER_CACHE_FILE (default
+//!      ~/.config/secrets-broker/cache/last-good-cache.json; owner-only
+//!      atomic snapshot of the last-good secret set, ChaCha20-Poly1305
+//!      sealed under a key derived from the broker token — values are
+//!      never written in the clear; a pre-sealing version-1 plaintext
+//!      snapshot is still read once for migration and rewritten sealed
+//!      on the next persist; override must be absolute),
 //!      SECRETS_BROKER_TTL_S (default 900, minimum 30 — validated
-//!      at startup, #5860).
+//!      at startup, #5860),
+//!      FLEET_BINARY_TRANSITION_LOCK_FILE (default
+//!      ~/tools/.muse-binary-transition.lock; shared with the Muse
+//!      binary keeper to exclude refresh during its gate/swap/health interval),
+//!      SECRETS_BROKER_PUT (1/true enables POST /put, #18693; off
+//!      by default — the operator enables it on the dual-store
+//!      broker seat as the rollout step).
 //!
 //! S2 delta refresh (#13948 §5.1): each refresh is still the single
 //! `bws secret list` call S1 landed, but entries are applied by
@@ -92,13 +123,31 @@
 //! persisted watermark is the SINGLE quantity the peer chain
 //! consumes (S3 exposes it, S4 compares and adopts it); no second
 //! un-skewed timestamp exists.
+//!
+//! Socket self-heal (durability fix, 2026-12-10): a seat supervisor
+//! that restarts the broker can unlink the UDS socket file while
+//! this process still holds the listening socket — the file is then
+//! gone for the rest of the process's life and every socket health
+//! check fails against a healthy broker, which reads as "broker
+//! down" and invites more restarts. When this process bound the
+//! socket itself, a watchdog re-binds it if the file disappears; if
+//! a live broker owns the path by then, the watchdog stands down.
+
+mod secrets_url;
+use secrets_url::{secrets_list_prefix, secrets_list_project, url_decode};
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+static CACHE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static CACHE_PERSIST_LOCK: Mutex<()> = Mutex::new(());
 
 /// One cached secret: its value plus when the broker last fetched
 /// it from Bitwarden (#6767). The age is what lets a consumer (or a
@@ -109,11 +158,109 @@ use serde_json::{Value, json};
 /// read-through install (#6275) does not know the id, so it stores
 /// an empty id, which the delta apply retains conservatively — an
 /// unknown id can never prove absence.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 struct CachedSecret {
     id: String,
     value: String,
     fetched_at_unix: u64,
+}
+
+/// One complete cache snapshot, separate from the watermark-only file.
+/// Secret values are sensitive and must only be written to a private
+/// owner-readable state file.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct PersistedCache {
+    version: u32,
+    secrets: HashMap<String, CachedSecret>,
+    projects: HashMap<String, String>,
+    last_refresh: Option<u64>,
+    last_refresh_leg: Option<String>,
+}
+
+/// On-disk envelope for a snapshot (cache file format version 2): the
+/// `PersistedCache` JSON, ChaCha20-Poly1305 sealed under a key derived
+/// from the broker token. The file never carries a value — or a name —
+/// in the clear, so the snapshot is only readable by a process holding
+/// the broker token, the same credential that already gates every
+/// read. Sealing is the broker's own mechanism (ring, the crate's
+/// crypto stack); the owner-only file/directory discipline below is
+/// kept as the second layer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct SealedCacheFile {
+    version: u32,
+    sealed: String,
+}
+
+const SEALED_CACHE_FILE_VERSION: u32 = 2;
+
+/// Derive the cache sealing key from the broker token. The domain
+/// separator keeps this key independent of every other use of the
+/// token (bearer auth compares the token itself, never a hash of it).
+fn sealed_cache_key(token: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"fleet-secrets-broker sealed cache v2\0");
+    hasher.update(token.as_bytes());
+    hasher.finalize().into()
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// Seal a snapshot payload. Output is hex(nonce || ciphertext||tag)
+/// with a fresh random nonce per seal.
+fn seal_cache_payload(token: &str, plaintext: &[u8]) -> Result<String, String> {
+    use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
+    use ring::rand::{SecureRandom, SystemRandom};
+    let key = sealed_cache_key(token);
+    let unbound =
+        UnboundKey::new(&CHACHA20_POLY1305, &key).map_err(|_| "cache key rejected".to_string())?;
+    let key = LessSafeKey::new(unbound);
+    let mut nonce_bytes = [0u8; 12];
+    SystemRandom::new()
+        .fill(&mut nonce_bytes)
+        .map_err(|_| "cache nonce generation failed".to_string())?;
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    let mut buffer = plaintext.to_vec();
+    key.seal_in_place_append_tag(nonce, Aad::empty(), &mut buffer)
+        .map_err(|_| "cache seal failed".to_string())?;
+    let mut out = nonce_bytes.to_vec();
+    out.extend_from_slice(&buffer);
+    Ok(hex_encode(&out))
+}
+
+/// Open a payload produced by `seal_cache_payload`. Any mismatch —
+/// wrong token, tampered bytes, truncation — is an error, never a
+/// partial plaintext.
+fn open_cache_payload(token: &str, sealed_hex: &str) -> Result<Vec<u8>, String> {
+    use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
+    let raw = hex_decode(sealed_hex.trim()).ok_or("cache payload is not hex")?;
+    if raw.len() <= 12 {
+        return Err("cache payload too short".to_string());
+    }
+    let (nonce_bytes, ciphertext) = raw.split_at(12);
+    let key = sealed_cache_key(token);
+    let unbound =
+        UnboundKey::new(&CHACHA20_POLY1305, &key).map_err(|_| "cache key rejected".to_string())?;
+    let key = LessSafeKey::new(unbound);
+    let nonce = Nonce::try_assume_unique_for_key(nonce_bytes)
+        .map_err(|_| "cache nonce invalid".to_string())?;
+    let mut buffer = ciphertext.to_vec();
+    let plain = key
+        .open_in_place(nonce, Aad::empty(), &mut buffer)
+        .map_err(|_| "cache open failed (wrong token or tampered)".to_string())?;
+    Ok(plain.to_vec())
 }
 
 /// One in-flight refresh's progress (#13081): the unix time it
@@ -140,6 +287,18 @@ struct State {
     /// peer-status flag is enabled and this URL is configured.
     peer_url: Option<String>,
     peer_token: String,
+    /// Whether the one-store-node put escalation is served
+    /// (#18693, #13948 S5 §5.5). Off by default: with it off,
+    /// POST /put is an unknown route and the broker behaves as it
+    /// did before the escalation existed. Enabling it is the
+    /// operator's rollout step; no code path enables it implicitly.
+    put_enabled: bool,
+    /// The dual-store writer a POST /put drives (#18693): on the
+    /// laptop this is the seat's own fleet-config stores (Bitwarden
+    /// primary + 1Password mirror, the pair `fleet secrets put`
+    /// writes locally). `None` refuses the route with a 503 naming
+    /// the missing writer — a broker never half-writes.
+    put_writer: Option<Arc<dyn PutWriter>>,
     /// The most recent vault-refresh failure, cleared by the next
     /// successful refresh. Served on the not-loaded 503 so a client
     /// can see WHY the broker has no secrets (#10743) instead of
@@ -178,6 +337,18 @@ struct State {
     trust_bundle_clients: Mutex<std::collections::BTreeMap<(std::net::IpAddr, Option<u32>), u64>>,
 }
 
+/// Restore a persisted cache into a fresh broker state.
+fn restore_cache_snapshot(state: &Arc<State>, path: &std::path::Path) -> Result<bool, String> {
+    let Some(snapshot) = read_cache_snapshot_file(path, &state.peer_token)? else {
+        return Ok(false);
+    };
+    *state.secrets.write().unwrap() = snapshot.secrets;
+    *state.projects.write().unwrap() = snapshot.projects;
+    *state.last_refresh.write().unwrap() = snapshot.last_refresh;
+    *state.last_refresh_leg.write().unwrap() = snapshot.last_refresh_leg;
+    Ok(true)
+}
+
 /// Only authenticated TLS observations enter the inventory. Versions are
 /// client-reported, never a server-verified claim about client validation.
 fn handle_http(
@@ -206,12 +377,13 @@ fn handle_http(
             .and_modify(|seen| *seen = (*seen).max(now))
             .or_insert(now);
     }
-    handle_request(
+    handle_request_with_body(
         state,
         token,
         &req.method,
         &req.target,
         req.header("X-Agent-Token"),
+        &req.body,
     )
 }
 
@@ -316,7 +488,15 @@ fn bws_run(args: &[&str], token: &str) -> Result<String, String> {
         token: token.to_string(),
         timeout: BWS_CHILD_TIMEOUT,
     };
-    fleet_secrets::CommandRunner::run(&runner, "bws", args)
+    bws_run_with(&runner, args)
+}
+
+fn bws_run_with(
+    runner: &dyn fleet_secrets::CommandRunner,
+    args: &[&str],
+) -> Result<String, String> {
+    runner
+        .run("bws", args)
         .map_err(|e| format!("bws {} failed: {e}", args.join(" ")))
 }
 
@@ -487,6 +667,72 @@ fn peer_sync(state: &Arc<State>) -> Result<Option<usize>, String> {
 /// One full vault refresh: one `bws secret list` call carrying values,
 /// validated strictly, then installed atomically (#13948 S1).
 fn refresh(state: &Arc<State>) -> Result<usize, String> {
+    refresh_with_upstream(state, do_refresh)
+}
+
+/// Shared refresh coordinator with an injected upstream operation. Keeping
+/// the operation boundary explicit lets tests prove that a failed fetch
+/// leaves both the serving map and its persisted snapshot untouched.
+fn refresh_with_upstream(
+    state: &Arc<State>,
+    upstream_refresh: impl FnOnce(&Arc<State>) -> Result<usize, String>,
+) -> Result<usize, String> {
+    let lock_path = shared_transition_lock_path()?;
+    refresh_with_upstream_at_lock(state, upstream_refresh, &lock_path)
+}
+
+fn shared_transition_lock_path() -> Result<std::path::PathBuf, String> {
+    if let Some(path) = std::env::var_os("FLEET_BINARY_TRANSITION_LOCK_FILE") {
+        return Ok(std::path::PathBuf::from(path));
+    }
+    let home = crate::home::from_env().map_err(|error| error.to_string())?;
+    Ok(std::path::PathBuf::from(home).join("tools/.muse-binary-transition.lock"))
+}
+
+#[cfg(unix)]
+fn try_shared_transition_lock(path: &std::path::Path) -> Result<std::fs::File, String> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("create transition-lock directory: {error}"))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)
+        .map_err(|error| format!("open transition lock: {error}"))?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::EWOULDBLOCK)
+            || error.raw_os_error() == Some(libc::EAGAIN)
+        {
+            return Err("shared transition lock busy".into());
+        }
+        return Err(format!("acquire transition lock: {error}"));
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn try_shared_transition_lock(_path: &std::path::Path) -> Result<std::fs::File, String> {
+    Err("shared transition locking requires Unix flock".into())
+}
+
+fn refresh_with_upstream_at_lock(
+    state: &Arc<State>,
+    upstream_refresh: impl FnOnce(&Arc<State>) -> Result<usize, String>,
+    lock_path: &std::path::Path,
+) -> Result<usize, String> {
+    // Do not advertise a refresh until its shared admission lock is held.
+    // A keeper holding the same lock may then trust refreshing=false and
+    // complete its gate/swap/health interval without a refresh entering.
+    let _transition_lock = try_shared_transition_lock(lock_path)?;
     {
         let mut r = state.refreshing.write().unwrap();
         if *r {
@@ -507,7 +753,7 @@ fn refresh(state: &Arc<State>) -> Result<usize, String> {
             } else {
                 "upstream-delta"
             };
-            (Some(leg), do_refresh(state))
+            (Some(leg), upstream_refresh(state))
         }
         Err(e) => (None, Err(e)),
     };
@@ -524,6 +770,14 @@ fn refresh(state: &Arc<State>) -> Result<usize, String> {
         Ok(_) => {
             *state.last_refresh_error.write().unwrap() = None;
             *state.last_refresh_leg.write().unwrap() = leg.map(str::to_string);
+            if let Err(error) = persist_cache_snapshot(state) {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("last-good cache persist failed: {error}"),
+                );
+                *state.last_refresh_error.write().unwrap() =
+                    Some("last-good cache persistence failed".to_string());
+            }
         }
         Err(e) => *state.last_refresh_error.write().unwrap() = Some(e.clone()),
     }
@@ -637,6 +891,239 @@ fn persist_watermark(watermark: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// The last-good cache contains secret values, unlike the watermark.
+/// Keep it beside the broker token and watermark, with an override for
+/// tests and installations that use a non-default state directory.
+fn cache_file_path() -> Result<std::path::PathBuf, String> {
+    if let Ok(path) = std::env::var("SECRETS_BROKER_CACHE_FILE")
+        && !path.trim().is_empty()
+    {
+        let path = std::path::PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err("SECRETS_BROKER_CACHE_FILE must be an absolute path".to_string());
+        }
+        return Ok(path);
+    }
+    let home = crate::home::from_env().map_err(|_| "no cache path (HOME unset)".to_string())?;
+    Ok(std::path::PathBuf::from(home).join(".config/secrets-broker/cache/last-good-cache.json"))
+}
+
+#[cfg(unix)]
+fn set_owner_private_permissions(path: &std::path::Path, mode: u32) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .map_err(|error| format!("cache permission update failed: {}", error.kind()))
+}
+
+#[cfg(not(unix))]
+fn set_owner_private_permissions(_path: &std::path::Path, _mode: u32) -> Result<(), String> {
+    Ok(())
+}
+
+fn ensure_private_cache_directory(path: &std::path::Path) -> Result<(), String> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(path)
+                .map_err(|error| format!("cache directory create failed: {}", error.kind()))?;
+            set_owner_private_permissions(path, 0o700)?;
+            std::fs::symlink_metadata(path)
+                .map_err(|error| format!("cache directory metadata failed: {}", error.kind()))?
+        }
+        Err(error) => {
+            return Err(format!("cache directory metadata failed: {}", error.kind()));
+        }
+    };
+    if !metadata.file_type().is_dir() {
+        return Err("cache parent is not a regular directory".to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err("cache directory permissions are not owner-only".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Decode cache file bytes into a snapshot. The sealed envelope
+/// (format version 2) is the only form written now; a version-1
+/// plaintext snapshot written by a pre-sealing build is still read —
+/// once, for migration — and the next persist rewrites it sealed.
+/// A snapshot is only valid complete: version 1 payload with a
+/// successful-refresh watermark.
+fn decode_cache_snapshot(bytes: &[u8], token: &str) -> Result<PersistedCache, String> {
+    let snapshot = if let Ok(envelope) = serde_json::from_slice::<SealedCacheFile>(bytes) {
+        if envelope.version != SEALED_CACHE_FILE_VERSION {
+            return Err(format!(
+                "unsupported sealed cache version {}",
+                envelope.version
+            ));
+        }
+        let plain = open_cache_payload(token, &envelope.sealed)?;
+        serde_json::from_slice::<PersistedCache>(&plain).map_err(|error| {
+            format!(
+                "sealed cache decode failed at line {} column {}",
+                error.line(),
+                error.column()
+            )
+        })?
+    } else {
+        serde_json::from_slice::<PersistedCache>(bytes).map_err(|error| {
+            format!(
+                "cache decode failed at line {} column {}",
+                error.line(),
+                error.column()
+            )
+        })?
+    };
+    if snapshot.version != 1 {
+        return Err(format!(
+            "unsupported cache snapshot version {}",
+            snapshot.version
+        ));
+    }
+    if snapshot.last_refresh.is_none() {
+        return Err("cache snapshot has no successful-refresh watermark".to_string());
+    }
+    Ok(snapshot)
+}
+
+/// Read a complete persisted snapshot. Missing or invalid state is a cold
+/// start; a permissive or non-regular file is rejected rather than serving
+/// secret material from an unexpected path.
+fn read_cache_snapshot_file(
+    path: &std::path::Path,
+    token: &str,
+) -> Result<Option<PersistedCache>, String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or("cache path has no parent directory")?;
+    let parent_metadata = match std::fs::symlink_metadata(parent) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!("cache parent metadata failed: {}", error.kind()));
+        }
+    };
+    if !parent_metadata.file_type().is_dir() {
+        return Err("cache parent is not a regular directory".to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if parent_metadata.permissions().mode() & 0o077 != 0 {
+            return Err("cache directory permissions are not owner-only".to_string());
+        }
+    }
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cache metadata read failed: {}", error.kind())),
+    };
+    if !metadata.file_type().is_file() {
+        return Err("cache path is not a regular file".to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err("cache file permissions are not owner-only".to_string());
+        }
+    }
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("cache read failed: {}", error.kind()))?;
+    Ok(Some(decode_cache_snapshot(&bytes, token)?))
+}
+
+/// Atomically write a complete snapshot. The temporary file is created
+/// with owner-only access in the same private directory as the final file;
+/// rename never exposes a partially written cache.
+fn write_cache_snapshot_file(
+    path: &std::path::Path,
+    snapshot: &PersistedCache,
+    token: &str,
+) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or("cache path has no parent directory")?;
+    ensure_private_cache_directory(parent)?;
+    let inner =
+        serde_json::to_vec(snapshot).map_err(|error| format!("cache encode failed: {error}"))?;
+    let envelope = SealedCacheFile {
+        version: SEALED_CACHE_FILE_VERSION,
+        sealed: seal_cache_payload(token, &inner)?,
+    };
+    let bytes =
+        serde_json::to_vec(&envelope).map_err(|error| format!("cache encode failed: {error}"))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("cache path has no utf8 filename")?;
+    let sequence = CACHE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = parent.join(format!(".{name}.tmp-{}-{sequence}", std::process::id()));
+    let write_result = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&temporary)
+            .map_err(|error| format!("cache temp create failed: {}", error.kind()))?;
+        file.write_all(&bytes)
+            .map_err(|error| format!("cache temp write failed: {}", error.kind()))?;
+        file.sync_all()
+            .map_err(|error| format!("cache temp sync failed: {}", error.kind()))?;
+        drop(file);
+        std::fs::rename(&temporary, path)
+            .map_err(|error| format!("cache atomic rename failed: {}", error.kind()))?;
+        set_owner_private_permissions(path, 0o600)?;
+        #[cfg(unix)]
+        std::fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| format!("cache directory sync failed: {}", error.kind()))?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    write_result
+}
+
+fn cache_snapshot(state: &State) -> PersistedCache {
+    // Match the broker's project -> cache lock order and hold every
+    // snapshot field stable until the clone is complete.
+    let projects = state.projects.read().unwrap();
+    let secrets = state.secrets.read().unwrap();
+    let last_refresh = state.last_refresh.read().unwrap();
+    let last_refresh_leg = state.last_refresh_leg.read().unwrap();
+    PersistedCache {
+        version: 1,
+        secrets: secrets.clone(),
+        projects: projects.clone(),
+        last_refresh: *last_refresh,
+        last_refresh_leg: last_refresh_leg.clone(),
+    }
+}
+
+fn persist_cache_snapshot(state: &State) -> Result<(), String> {
+    let _writer = CACHE_PERSIST_LOCK.lock().unwrap();
+    let snapshot = cache_snapshot(state);
+    if snapshot.last_refresh.is_none() {
+        // A read-through or put before the first complete refresh is not
+        // yet a full last-good set, so it must not seed a restart cache.
+        return Ok(());
+    }
+    let path = cache_file_path()?;
+    write_cache_snapshot_file(&path, &snapshot, &state.peer_token)
+}
+
 /// Parse an RFC 3339 timestamp (`bws secret list` `revisionDate`,
 /// e.g. `2026-10-07T07:23:52.457179600Z`) to unix seconds, without a
 /// date-time crate (none in the workspace). Accepts `Z` and numeric
@@ -646,6 +1133,13 @@ fn persist_watermark(watermark: u64) -> Result<(), String> {
 /// reason to skip it.
 fn parse_rfc3339_unix(s: &str) -> Option<u64> {
     let s = s.trim();
+    // RFC 3339 is ASCII-only. Reject anything else up front so the
+    // byte slicing below (`split_at`, `&tail[1..3]`) can never hit a
+    // non-char-boundary and panic on a malformed `revisionDate`
+    // (#21001, issue: the function promises `None`, never a panic).
+    if !s.is_ascii() {
+        return None;
+    }
     let (dt, offset_s): (&str, i64) =
         if let Some(z) = s.strip_suffix('Z').or_else(|| s.strip_suffix('z')) {
             (z, 0)
@@ -847,7 +1341,18 @@ fn do_refresh(state: &Arc<State>) -> Result<usize, String> {
     let started_unix = now_unix();
     let watermark = *state.last_refresh.read().unwrap();
     let token = bws_token().ok_or("no Bitwarden access token available")?;
-    let list_raw = bws_run(&["secret", "list", "-o", "json"], &token)?;
+    let list_raw = bws_run(&["secret", "list", "-o", "json"], &token);
+    do_refresh_from_list(state, started, started_unix, watermark, list_raw)
+}
+
+fn do_refresh_from_list(
+    state: &Arc<State>,
+    started: std::time::Instant,
+    started_unix: u64,
+    watermark: Option<u64>,
+    list_raw: Result<String, String>,
+) -> Result<usize, String> {
+    let list_raw = list_raw?;
     let list: Value =
         serde_json::from_str(&list_raw).map_err(|e| format!("bws list not json: {e}"))?;
     let entries = parse_delta_entries(&list)?;
@@ -951,27 +1456,68 @@ fn apply_list_refresh(state: &Arc<State>, list: &Value, now: u64) -> Result<usiz
     Ok(install_list_refresh(state, &items, now))
 }
 
-/// One name, straight from Bitwarden: resolve the key to its id via
-/// the list, then get the value — the read-through path for a single
-/// cache miss (#6275). Ok(None) is a definite "not in the vault"; Err
-/// is a source failure (its detail carries the exit status only, per
-/// BwsRunner's discipline).
-fn fetch_one(name: &str) -> Result<Option<String>, String> {
-    let token = bws_token().ok_or("no Bitwarden access token available")?;
-    let list_raw = bws_run(&["secret", "list", "-o", "json"], &token)?;
+fn configured_bws_project_id() -> Option<String> {
+    let config = fleet_config::Config::load().unwrap_or_default();
+    let clean = |value: Option<String>| {
+        value
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    clean(std::env::var("FLEET_BWS_PROJECT_ID").ok())
+        .or_else(|| clean(config.secrets.bws_project_id))
+}
+
+fn resolve_id_from_bws_list(
+    runner: &dyn fleet_secrets::CommandRunner,
+    args: &[&str],
+    name: &str,
+) -> Result<Option<String>, String> {
+    let list_raw = bws_run_with(runner, args)?;
     let list: Value =
         serde_json::from_str(&list_raw).map_err(|e| format!("bws list not json: {e}"))?;
-    let id = resolve_list_id(&list, name)?;
+    resolve_list_id(&list, name)
+}
+
+/// Resolve the key to its id, then fetch its value for a single cache
+/// miss (#6275). The configured write project is the first probe: new
+/// secrets minted through Fleet land there, and `bws secret list
+/// <project-id>` avoids downloading every vault secret. If the name is
+/// not in that project, retain the existing cross-project behavior by
+/// checking the full list before declaring it absent. A failed targeted
+/// probe is a source failure, never evidence of absence.
+fn fetch_one_with_runner(
+    name: &str,
+    project_id: Option<&str>,
+    runner: &dyn fleet_secrets::CommandRunner,
+) -> Result<Option<String>, String> {
+    let id = if let Some(project_id) = project_id {
+        let project_args = ["secret", "list", project_id, "-o", "json"];
+        match resolve_id_from_bws_list(runner, &project_args, name)? {
+            Some(id) => Some(id),
+            None => resolve_id_from_bws_list(runner, &["secret", "list", "-o", "json"], name)?,
+        }
+    } else {
+        resolve_id_from_bws_list(runner, &["secret", "list", "-o", "json"], name)?
+    };
     let Some(id) = id else {
         return Ok(None);
     };
-    let got_raw = bws_run(&["secret", "get", &id, "-o", "json"], &token)?;
+    let got_raw = bws_run_with(runner, &["secret", "get", &id, "-o", "json"])?;
     let got: Value =
         serde_json::from_str(&got_raw).map_err(|e| format!("bws get not json: {e}"))?;
     match got.get("value").and_then(|v| v.as_str()) {
         Some(v) => Ok(Some(v.to_string())),
         None => Err("bws get response has no string value".to_string()),
     }
+}
+
+fn fetch_one(name: &str) -> Result<Option<String>, String> {
+    let token = bws_token().ok_or("no Bitwarden access token available")?;
+    let runner = BwsRunner {
+        token,
+        timeout: BWS_CHILD_TIMEOUT,
+    };
+    fetch_one_with_runner(name, configured_bws_project_id().as_deref(), &runner)
 }
 
 /// Read-through on a cache miss (#6275; Drew 2026-11-05: "broker
@@ -1031,6 +1577,12 @@ fn fetch_through_with(
                     fetched_at_unix: now_unix(),
                 },
             );
+            if let Err(error) = persist_cache_snapshot(state) {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("last-good cache persist after read-through failed: {error}"),
+                );
+            }
             crate::log::info(
                 "secrets-broker",
                 &format!("read-through: fetched {name:?} from Bitwarden on a cache miss"),
@@ -1133,18 +1685,200 @@ fn pre_body_refusal(
     None
 }
 
+/// The dual-store writer a broker `POST /put` drives (#18693): one
+/// call performs the stamped dual write of [`fleet_secrets::dual_put`]
+/// (Bitwarden primary is the commit point, 1Password the mirror).
+/// The seam the /put tests drive with a fake writer. Errors are
+/// value-free by the platform discipline (SecretError shapes carry
+/// store names and statuses, never values).
+trait PutWriter: Send + Sync {
+    fn put(&self, name: &str, value: &str) -> Result<fleet_secrets::PutReport, String>;
+}
+
+/// The production put writer: the broker seat's own fleet-config
+/// stores, resolved fresh per call so a seat provisioned after the
+/// broker started still writes. A seat missing either store refuses
+/// by name — the escalation exists precisely for nodes that hold
+/// only one store, and this broker must hold both.
+struct ConfigPutWriter;
+
+impl PutWriter for ConfigPutWriter {
+    fn put(&self, name: &str, value: &str) -> Result<fleet_secrets::PutReport, String> {
+        let config = fleet_config::Config::load().unwrap_or_default();
+        let primary = fleet_secrets::BwsStore::from_config(&config).ok_or_else(|| {
+            "dual-store writer unavailable: no Bitwarden project is configured on this broker seat"
+                .to_string()
+        })?;
+        let mirror =
+            fleet_secrets::OpStore::from_config_or_discovery(&config).ok_or_else(|| {
+                "dual-store writer unavailable: no 1Password vault resolves on this broker seat"
+                    .to_string()
+            })?;
+        fleet_secrets::dual_put(&primary, &mirror, name, value).map_err(|e| e.to_string())
+    }
+}
+
+/// Parse a `POST /put` body (#18693): exactly `{name, value}`, both
+/// non-empty strings. Anything else is a 400 whose text names the
+/// shape, never the content — a refused body is not echoed.
+fn parse_put_body(body: &[u8]) -> Result<(String, String), &'static str> {
+    let parsed: Value =
+        serde_json::from_slice(body).map_err(|_| "put body must be a JSON object")?;
+    let name = parsed
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or("put body needs a non-empty string \"name\"")?;
+    let value = parsed
+        .get("value")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or("put body needs a non-empty string \"value\"")?;
+    Ok((name.to_string(), value.to_string()))
+}
+
+/// Handle an authenticated `POST /put` (#18693): dual-write through
+/// the state's writer, install a committed write into the cache so
+/// it reads back without a refresh tick, and answer the name-only
+/// outcome. Statuses: 200 when the primary committed (propagation
+/// complete or pending), 400 for a malformed body, 502 when the
+/// primary write failed (nothing landed), 503 when this broker has
+/// no writer. The audit line and every response field carry names,
+/// store kinds and counts only — never the value.
+fn handle_put(state: &Arc<State>, body: &[u8]) -> (u16, Value) {
+    let (name, value) = match parse_put_body(body) {
+        Ok(pair) => pair,
+        Err(message) => return (400, json!({"error": message})),
+    };
+    let writer = match &state.put_writer {
+        Some(writer) => Arc::clone(writer),
+        None => {
+            return (
+                503,
+                json!({"error": "put writer not configured on this broker"}),
+            );
+        }
+    };
+    match writer.put(&name, &value) {
+        Ok(report) => {
+            // The primary committed (dual_put only returns Ok past
+            // the primary write): serve the new value from cache at
+            // once. The id is unknown until the next list refresh —
+            // the empty id a read-through install also carries, so
+            // the delta apply can never read it as an absence proof.
+            let previous_id = state
+                .secrets
+                .read()
+                .unwrap()
+                .get(&name)
+                .map(|c| c.id.clone())
+                .unwrap_or_default();
+            state.secrets.write().unwrap().insert(
+                name.clone(),
+                CachedSecret {
+                    id: previous_id,
+                    value,
+                    fetched_at_unix: now_unix(),
+                },
+            );
+            if let Err(error) = persist_cache_snapshot(state) {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("last-good cache persist after put failed: {error}"),
+                );
+            }
+            if report.both_landed() {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("put {name}: committed, propagation complete"),
+                );
+                (
+                    200,
+                    json!({
+                        "name": name,
+                        "committed": true,
+                        "propagation": "complete",
+                        "stores": {"bitwarden": "ok", "1password": "ok"},
+                        "pending_record": false,
+                    }),
+                )
+            } else {
+                let (failed_kind, detail) = report
+                    .failed
+                    .clone()
+                    .unwrap_or_else(|| ("1password", "unknown failure".to_string()));
+                let pending_left = matches!(report.pending_record, Some(Ok(())));
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("put {name}: committed, propagation pending ({failed_kind} failed)"),
+                );
+                (
+                    200,
+                    json!({
+                        "name": name,
+                        "committed": true,
+                        "propagation": "pending",
+                        "stores": {"bitwarden": "ok", failed_kind: "failed"},
+                        "failed_store": failed_kind,
+                        "detail": detail,
+                        "pending_record": pending_left,
+                    }),
+                )
+            }
+        }
+        Err(detail) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!("put {name}: refused before commit ({detail})"),
+            );
+            (502, json!({"error": detail}))
+        }
+    }
+}
+
 /// Transport-agnostic request handling (#6216): the TCP loop adapts
 /// tiny_http requests to this function and the UDS loop adapts
 /// Unix-socket requests; routes and auth are identical on both
 /// transports by construction. Returns (status, JSON body). The
-/// request body is part of the shared shape but unused here: the one
-/// body-carrying route, POST /refresh, ignores its body.
+/// request body is part of the shared shape: POST /refresh ignores
+/// its body; POST /put (#18693) is the one route that reads it.
 fn handle_request(
     state: &Arc<State>,
     token: &str,
     method: &str,
     url: &str,
     provided_token: Option<&str>,
+) -> (u16, Value) {
+    handle_request_with_body(state, token, method, url, provided_token, &[])
+}
+
+fn handle_request_with_body(
+    state: &Arc<State>,
+    token: &str,
+    method: &str,
+    url: &str,
+    provided_token: Option<&str>,
+    body: &[u8],
+) -> (u16, Value) {
+    handle_request_with_body_and_readthrough(
+        state,
+        token,
+        method,
+        url,
+        provided_token,
+        body,
+        &fetch_through,
+    )
+}
+
+fn handle_request_with_body_and_readthrough(
+    state: &Arc<State>,
+    token: &str,
+    method: &str,
+    url: &str,
+    provided_token: Option<&str>,
+    body: &[u8],
+    readthrough: &dyn Fn(&Arc<State>, &str) -> Result<Option<String>, String>,
 ) -> (u16, Value) {
     let path = url.split('?').next().unwrap_or("").to_string();
     if method == "GET" && path == "/health" {
@@ -1258,6 +1992,12 @@ fn handle_request(
             let _ = refresh(&st);
         });
         (202, json!({"ok": true, "refresh": "started"}))
+    } else if method == "POST" && path == "/put" && state.put_enabled {
+        // #18693: the auth check above has already run — an
+        // unauthenticated caller was refused before this route, and
+        // the transports' pre-body gate refused it before the body
+        // was read, so neither store is touched on a refusal.
+        handle_put(state, body)
     } else if method == "GET" && path.starts_with("/secret/") {
         let name = path.trim_start_matches("/secret/").to_string();
         let name = url_decode(&name);
@@ -1287,7 +2027,7 @@ fn handle_request(
                     // the last refresh resolves now, not at the next
                     // TTL tick. A source failure is a loud 502, never
                     // a silent 404-as-if-absent.
-                    match fetch_through(state, &name) {
+                    match readthrough(state, &name) {
                         Ok(Some(v)) => (
                             200,
                             json!({
@@ -1361,6 +2101,51 @@ pub fn parse_ttl_s(raw: Option<&str>) -> Result<TtlParse, String> {
     }
 }
 
+/// How often the socket watchdog checks that the UDS socket file
+/// this process bound still exists (durability fix, 2026-12-10).
+const UDS_SOCKET_WATCHDOG_INTERVAL: Duration = Duration::from_secs(20);
+
+/// Serve one bound UDS listener with the broker's handler. Shared by
+/// the initial bind in `run` and the socket watchdog's re-bind, so
+/// both serve the identical surface.
+fn spawn_uds_server(listener: std::os::unix::net::UnixListener, state: &Arc<State>, token: &str) {
+    let st = Arc::clone(state);
+    let tok = token.to_string();
+    std::thread::spawn(move || {
+        let pre_tok = tok.clone();
+        crate::uds_http::serve_with_precheck(
+            listener,
+            move |head| {
+                // #6515: same pre-body gate as the TCP loop.
+                let content_length = head
+                    .header("Content-Length")
+                    .and_then(|v| v.parse::<u64>().ok());
+                pre_body_refusal(
+                    &head.method,
+                    &head.target,
+                    head.header("X-Agent-Token"),
+                    &pre_tok,
+                    content_length,
+                )
+                .map(|(status, value)| {
+                    (
+                        status,
+                        serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+                    )
+                })
+            },
+            move |req| {
+                let (status, value) = handle_http(&st, &tok, req);
+                crate::uds_http::log_ctx_trip("secrets-broker", req, status);
+                (
+                    status,
+                    serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+                )
+            },
+        );
+    });
+}
+
 pub fn run() -> i32 {
     // Stage-2 broker resilience: on the sandbox the broker is a
     // local capability, never a LAN surface — force loopback
@@ -1414,17 +2199,30 @@ pub fn run() -> i32 {
             return 2;
         }
     };
-
-    // The durable watermark (#13948 §5.1): the previous process's
-    // refresh-start-minus-skew, reloaded here so a restart resumes
-    // delta filtering where the last successful refresh left off. A
-    // missing file is a cold start — the next refresh applies the
-    // whole list. This single quantity is also what the peer chain
-    // consumes (S3 `last_upstream_refresh_at`, S4 compare-and-adopt).
-    let loaded_watermark = load_watermark();
-    if loaded_watermark.is_some() {
-        crate::log::info("secrets-broker", "loaded durable watermark from disk");
+    let phase2_pairing_enabled = tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional());
+    if phase2_pairing_enabled {
+        crate::log::info(
+            "secrets-broker",
+            "BT-6 optional broker-client verification is enabled; bearer-token authorization remains required",
+        );
     }
+
+    // A watermark without the matching last-good cache cannot establish
+    // that this process is serving. Restore both from the complete cache
+    // snapshot, or cold-start with a full upstream refresh.
+    let cache_path = match cache_file_path() {
+        Ok(path) => Some(path),
+        Err(error) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!("last-good cache path unavailable: {error}"),
+            );
+            None
+        }
+    };
+    let legacy_watermark_exists = load_watermark().is_some();
     let peer_status_enabled = std::env::var("SECRETS_BROKER_PEER_STATUS")
         .map(|v| matches!(v.as_str(), "1" | "true"))
         .unwrap_or(false);
@@ -1432,12 +2230,23 @@ pub fn run() -> i32 {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .map(|v| v.trim_end_matches('/').to_string());
+    // #18693: the put escalation stays dark until the operator
+    // enables it on a broker whose seat holds both stores.
+    let put_enabled = std::env::var("SECRETS_BROKER_PUT")
+        .map(|v| matches!(v.as_str(), "1" | "true"))
+        .unwrap_or(false);
     let state = Arc::new(State {
         secrets: RwLock::new(HashMap::new()),
-        last_refresh: RwLock::new(loaded_watermark),
+        last_refresh: RwLock::new(None),
         peer_status_enabled,
         peer_url,
         peer_token: token.clone(),
+        put_enabled,
+        put_writer: if put_enabled {
+            Some(Arc::new(ConfigPutWriter) as Arc<dyn PutWriter>)
+        } else {
+            None
+        },
         last_refresh_error: RwLock::new(None),
         last_refresh_leg: RwLock::new(None),
         refreshing: RwLock::new(false),
@@ -1446,6 +2255,33 @@ pub fn run() -> i32 {
         projects: RwLock::new(HashMap::new()),
         trust_bundle_clients: Mutex::new(std::collections::BTreeMap::new()),
     });
+    let restored_cache = match cache_path.as_deref() {
+        Some(path) => match restore_cache_snapshot(&state, path) {
+            Ok(restored) => restored,
+            Err(error) => {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("last-good cache restore skipped: {error}"),
+                );
+                false
+            }
+        },
+        None => false,
+    };
+    if restored_cache {
+        crate::log::info(
+            "secrets-broker",
+            &format!(
+                "restored last-good cache with {} secrets",
+                state.secrets.read().unwrap().len()
+            ),
+        );
+    } else if legacy_watermark_exists {
+        crate::log::info(
+            "secrets-broker",
+            "watermark exists without a last-good cache; performing a cold-start refresh",
+        );
+    }
 
     // Background refresh loop: initial load + TTL refresh,
     // stale-while-revalidate (the cache keeps serving during a refresh,
@@ -1479,72 +2315,107 @@ pub fn run() -> i32 {
     let socket_path = fleet_config::Config::load()
         .unwrap_or_default()
         .secrets_broker_socket();
-    match crate::uds_http::bind_socket(&socket_path) {
+    let uds_owned = match crate::uds_http::bind_socket(&socket_path) {
         Ok(Some(listener)) => {
-            let st = Arc::clone(&state);
-            let tok = token.clone();
             crate::log::info(
                 "secrets-broker",
                 &format!("listening on uds {}", socket_path.display()),
             );
-            std::thread::spawn(move || {
-                let pre_tok = tok.clone();
-                crate::uds_http::serve_with_precheck(
-                    listener,
-                    move |head| {
-                        // #6515: same pre-body gate as the TCP loop.
-                        let content_length = head
-                            .header("Content-Length")
-                            .and_then(|v| v.parse::<u64>().ok());
-                        pre_body_refusal(
-                            &head.method,
-                            &head.target,
-                            head.header("X-Agent-Token"),
-                            &pre_tok,
-                            content_length,
-                        )
-                        .map(|(status, value)| {
-                            (
-                                status,
-                                serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
-                            )
-                        })
-                    },
-                    move |req| {
-                        let (status, value) = handle_http(&st, &tok, req);
-                        crate::uds_http::log_ctx_trip("secrets-broker", req, status);
-                        (
-                            status,
-                            serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
-                        )
-                    },
-                );
-            });
+            spawn_uds_server(listener, &state, &token);
+            true
         }
-        Ok(None) => crate::log::info(
-            "secrets-broker",
-            &format!(
-                "uds {} already owned by a live broker; TCP only",
-                socket_path.display()
-            ),
-        ),
-        Err(e) => crate::log::info(
-            "secrets-broker",
-            &format!("cannot bind uds {}: {e}; TCP only", socket_path.display()),
-        ),
+        Ok(None) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!(
+                    "uds {} already owned by a live broker; TCP only",
+                    socket_path.display()
+                ),
+            );
+            false
+        }
+        Err(e) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!("cannot bind uds {}: {e}; TCP only", socket_path.display()),
+            );
+            false
+        }
+    };
+    if uds_owned {
+        // Socket self-heal (durability fix, 2026-12-10): a seat
+        // supervisor restarting the broker can unlink this socket
+        // file while this process still holds the listening socket
+        // (e.g. it kills by pattern, sleeps briefly, removes the
+        // file, and its replacement spawn then dies on the TCP bind
+        // because this process never exited). The kernel listener
+        // keeps the old inode, but every path-based health check
+        // fails from then on, which reads as "broker down" and
+        // invites more restarts. If the file disappears, re-bind:
+        // `bind_socket` re-checks liveness first, so if another live
+        // broker has taken the path over in the meantime, this
+        // watchdog stands down instead of fighting over it.
+        let watch_state = Arc::clone(&state);
+        let watch_token = token.clone();
+        let watch_path = socket_path.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(UDS_SOCKET_WATCHDOG_INTERVAL);
+                if watch_path.exists() {
+                    continue;
+                }
+                match crate::uds_http::bind_socket(&watch_path) {
+                    Ok(Some(listener)) => {
+                        crate::log::info(
+                            "secrets-broker",
+                            &format!(
+                                "uds socket file {} was removed externally; re-bound",
+                                watch_path.display()
+                            ),
+                        );
+                        spawn_uds_server(listener, &watch_state, &watch_token);
+                    }
+                    Ok(None) => {
+                        crate::log::info(
+                            "secrets-broker",
+                            &format!(
+                                "uds {} is now owned by a live broker; socket watchdog standing down",
+                                watch_path.display()
+                            ),
+                        );
+                        break;
+                    }
+                    Err(e) => crate::log::info(
+                        "secrets-broker",
+                        &format!(
+                            "uds re-bind of {} failed: {e}; will retry",
+                            watch_path.display()
+                        ),
+                    ),
+                }
+            }
+        });
     }
 
     let pre_token = token.clone();
+    let phase2_pairing_enabled = phase2_pairing_enabled;
     let precheck = move |head: &crate::uds_http::HttpRequest| {
-        pre_body_refusal(
+        let refusal = pre_body_refusal(
             &head.method,
             &head.target,
             head.header("X-Agent-Token"),
             &pre_token,
             head.header("Content-Length")
                 .and_then(|v| v.parse::<u64>().ok()),
-        )
-        .map(|(status, value)| {
+        );
+        let outcome = match refusal.as_ref().map(|(status, _)| *status) {
+            None => "passed",
+            Some(401) => "unauthorized",
+            Some(413) => "oversized",
+            Some(_) => "refused",
+        };
+        log_phase2_pairing(head, phase2_pairing_enabled, outcome);
+        refusal.map(|(status, value)| {
             (
                 status,
                 serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
@@ -1567,77 +2438,102 @@ pub fn run() -> i32 {
     0
 }
 
-/// The `prefix` query parameter of a `GET /secrets` target (#10358
-/// D6): `Ok(None)` when absent, `Err` when present but empty. Only
-/// `%XX` decodes, as in a path segment.
-fn secrets_list_prefix(url: &str) -> Result<Option<String>, &'static str> {
-    secrets_list_param(url, "prefix", "empty prefix")
+fn phase2_pairing_log_line(
+    request: &crate::uds_http::HttpRequest,
+    precheck: &str,
+) -> Option<String> {
+    if request.transport.kind != crate::uds_http::RequestTransportKind::TcpTls {
+        return None;
+    }
+    let cert_identity = request
+        .transport
+        .client_cert_fingerprint
+        .as_ref()
+        .map(|fingerprint| hex_identity(fingerprint))
+        .unwrap_or_else(|| "none".to_string());
+    let token_identity = request
+        .header("X-Agent-Token")
+        .map(|token| sha256_identity(token.as_bytes()))
+        .unwrap_or_else(|| "missing".to_string());
+    Some(format!(
+        "BT-6 client identity pairing cert_sha256={cert_identity} token_sha256={token_identity} precheck={precheck}"
+    ))
 }
 
-/// The `project` query parameter of a `GET /secrets` target (#10358
-/// S3): `Ok(None)` when absent, `Err` when present but empty.
-fn secrets_list_project(url: &str) -> Result<Option<String>, &'static str> {
-    secrets_list_param(url, "project", "empty project")
-}
-
-/// One named query parameter of a request target: the first
-/// occurrence wins; `%XX` decodes, as in a path segment.
-fn secrets_list_param(
-    url: &str,
-    param: &str,
-    empty_error: &'static str,
-) -> Result<Option<String>, &'static str> {
-    let Some((_, query)) = url.split_once('?') else {
-        return Ok(None);
-    };
-    for pair in query.split('&') {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if key == param {
-            let decoded = url_decode(value);
-            if decoded.is_empty() {
-                return Err(empty_error);
-            }
-            return Ok(Some(decoded));
+fn log_phase2_pairing(request: &crate::uds_http::HttpRequest, enabled: bool, precheck: &str) {
+    if enabled {
+        if let Some(line) = phase2_pairing_log_line(request, precheck) {
+            crate::log::info("secrets-broker", &line);
         }
     }
-    Ok(None)
 }
 
-fn url_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) =
-                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
-            {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        // A path segment is not a form query: '+' is a literal plus
-        // here (RFC 3986), never a space. Only %XX decodes (issue #5584).
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
+fn hex_identity(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sha256_identity(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex_identity(&Sha256::digest(bytes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::handle_http;
     use super::{
-        CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, State, WATERMARK_SKEW_S,
-        apply_delta_refresh, apply_list_refresh, begin_refresh_progress, end_refresh_progress,
-        entry_revision_unix, fetch_through_with, handle_request, hmac_sha256, install_list_refresh,
-        keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, parse_delta_entries,
-        parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
-        pre_body_refusal, resolve_list_id, secrets_list_prefix, secrets_list_project, url_decode,
+        CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, PersistedCache, PutWriter, State,
+        WATERMARK_SKEW_S, apply_delta_refresh, apply_list_refresh, begin_refresh_progress,
+        cache_snapshot, do_refresh_from_list, end_refresh_progress, entry_revision_unix,
+        fetch_one_with_runner, fetch_through_with, handle_request, handle_request_with_body,
+        handle_request_with_body_and_readthrough, hmac_sha256, install_list_refresh,
+        keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, open_cache_payload,
+        parse_delta_entries, parse_list_entries, parse_peer_secrets, parse_rfc3339_unix,
+        parse_ttl_s, persist_watermark, pre_body_refusal, read_cache_snapshot_file,
+        refresh_with_upstream, refresh_with_upstream_at_lock, resolve_list_id,
+        restore_cache_snapshot, seal_cache_payload, secrets_list_prefix, secrets_list_project,
+        try_shared_transition_lock, url_decode, write_cache_snapshot_file,
     };
     use serde_json::{Value, json};
+    use std::sync::Mutex as StdMutex;
     use std::time::Duration;
+
+    struct TargetedLookupRunner {
+        calls: StdMutex<Vec<Vec<String>>>,
+        project_listing: Result<String, String>,
+        full_listing: Result<String, String>,
+        get: Result<String, String>,
+    }
+
+    impl fleet_secrets::CommandRunner for TargetedLookupRunner {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "bws");
+            self.calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|arg| (*arg).to_string()).collect());
+            match args {
+                ["secret", "list", project, "-o", "json"] if *project == "project-fixture" => {
+                    self.project_listing.clone()
+                }
+                ["secret", "list", "-o", "json"] => self.full_listing.clone(),
+                ["secret", "get", "id-fixture", "-o", "json"] => self.get.clone(),
+                _ => Err("unexpected fake bws command".to_string()),
+            }
+        }
+    }
+
+    fn targeted_lookup_runner(
+        project_listing: Result<String, String>,
+        full_listing: Result<String, String>,
+        get: Result<String, String>,
+    ) -> TargetedLookupRunner {
+        TargetedLookupRunner {
+            calls: StdMutex::new(Vec::new()),
+            project_listing,
+            full_listing,
+            get,
+        }
+    }
 
     #[test]
     fn pre_body_refusal_decides_from_headers_alone() {
@@ -1661,6 +2557,360 @@ mod tests {
         // The health probe stays unauthenticated, as in handle_request.
         assert_eq!(pre_body_refusal("GET", "/health", None, "tok", None), None);
     }
+
+    #[test]
+    fn phase2_optional_client_certificate_logs_pairing_and_keeps_token_auth() {
+        use super::phase2_pairing_log_line;
+        use crate::broker_tls::BrokerTlsServer;
+        use crate::uds_http::RequestTransport;
+        use rcgen::{
+            BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair, SanType,
+        };
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+        use sha2::{Digest, Sha256};
+        use std::io::{Read, Write};
+        use std::net::{IpAddr, TcpListener, TcpStream};
+        use std::sync::mpsc;
+
+        // Oracle: the real TCP/TLS adapter supplies a CA-verified
+        // broker-client leaf to the pairing log; an unknown cert/token
+        // pairing with a valid token is accepted, while a wrong token
+        // remains unauthorized. The log contains hashes only.
+        let root_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut root_params = CertificateParams::new(vec!["fleet-test-root".into()]).unwrap();
+        root_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let root = root_params.self_signed(&root_key).unwrap();
+        let issuer = rcgen::Issuer::new(root_params, &root_key);
+
+        let client_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut client_params =
+            CertificateParams::new(vec!["broker-client.internal".into()]).unwrap();
+        client_params.is_ca = IsCa::ExplicitNoCa;
+        client_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        client_params.subject_alt_names.push(SanType::IpAddress(
+            "100.99.113.50".parse::<IpAddr>().unwrap(),
+        ));
+        let client_leaf = client_params.signed_by(&client_key, &issuer).unwrap();
+        let client_chain_pem = format!("{}{}", client_leaf.pem(), root.pem());
+        let expected_fingerprint: [u8; 32] = Sha256::digest(client_leaf.der().as_ref()).into();
+        let client_key_pem = client_key.serialize_pem();
+
+        let server_cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let server = Arc::new(
+            BrokerTlsServer::from_pem_with_client_roots(
+                server_cert.cert.pem().as_bytes(),
+                server_cert.signing_key.serialize_pem().as_bytes(),
+                root.pem().as_bytes(),
+            )
+            .unwrap(),
+        );
+        let mut server_roots = rustls::RootCertStore::empty();
+        server_roots.add(server_cert.cert.der().clone()).unwrap();
+        let client_certs: Vec<CertificateDer<'static>> =
+            CertificateDer::pem_slice_iter(client_chain_pem.as_bytes())
+                .collect::<Result<_, _>>()
+                .unwrap();
+        let client_key = PrivateKeyDer::from_pem_slice(client_key_pem.as_bytes()).unwrap();
+        let client_config = Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(server_roots)
+            .with_client_auth_cert(client_certs, client_key)
+            .unwrap(),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let state = empty_state();
+        let (logs_tx, logs_rx) = mpsc::channel();
+        let (transport_tx, transport_rx) = mpsc::channel::<RequestTransport>();
+        let server_state = Arc::clone(&state);
+        std::thread::spawn(move || {
+            crate::tcp_http::serve_tls(
+                listener,
+                server,
+                move |request| {
+                    let refusal = pre_body_refusal(
+                        &request.method,
+                        &request.target,
+                        request.header("X-Agent-Token"),
+                        "secrets-token",
+                        request
+                            .header("Content-Length")
+                            .and_then(|v| v.parse().ok()),
+                    );
+                    let outcome = match refusal.as_ref().map(|(status, _)| *status) {
+                        None => "passed",
+                        Some(401) => "unauthorized",
+                        Some(413) => "oversized",
+                        Some(_) => "refused",
+                    };
+                    if let Some(line) = phase2_pairing_log_line(request, outcome) {
+                        let _ = logs_tx.send(line);
+                    }
+                    refusal.map(|(status, body)| (status, serde_json::to_vec(&body).unwrap()))
+                },
+                move |request| {
+                    let _ = transport_tx.send(request.transport);
+                    let result = handle_http(&server_state, "secrets-token", request);
+                    (result.0, serde_json::to_vec(&result.1).unwrap())
+                },
+            )
+        });
+
+        let send_request = |client_config: Arc<rustls::ClientConfig>, token: &str| {
+            let stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let connection = rustls::ClientConnection::new(
+                Arc::clone(&client_config),
+                "localhost".try_into().unwrap(),
+            )
+            .unwrap();
+            let mut stream = rustls::StreamOwned::new(connection, stream);
+            write!(
+                stream,
+                "GET /secrets HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {token}\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        };
+
+        let mut anonymous_roots = rustls::RootCertStore::empty();
+        anonymous_roots.add(server_cert.cert.der().clone()).unwrap();
+        let anonymous_config = Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(anonymous_roots)
+            .with_no_client_auth(),
+        );
+        let anonymous = send_request(anonymous_config, "secrets-token");
+        assert!(anonymous.starts_with("HTTP/1.1 200"), "{anonymous}");
+        let anonymous_transport = transport_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(anonymous_transport.client_cert_fingerprint, None);
+        let anonymous_log = logs_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("TLS request should emit a Phase 2 identity log");
+        assert!(
+            anonymous_log.contains("cert_sha256=none"),
+            "{anonymous_log}"
+        );
+
+        let accepted = send_request(Arc::clone(&client_config), "secrets-token");
+        assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
+        let accepted_transport = transport_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            accepted_transport.client_cert_fingerprint,
+            Some(expected_fingerprint),
+            "the TLS request must carry the verified broker-client leaf"
+        );
+        let accepted_log = logs_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let cert_hash = expected_fingerprint
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let token_hash = Sha256::digest(b"secrets-token")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert!(accepted_log.contains(&cert_hash), "{accepted_log}");
+        assert!(accepted_log.contains(&token_hash), "{accepted_log}");
+        assert!(!accepted_log.contains("secrets-token"), "{accepted_log}");
+        eprintln!("BT6_SYNTHETIC_EVIDENCE broker=secrets-broker {accepted_log}");
+
+        let refused = send_request(client_config, "wrong-token");
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+        let refused_log = logs_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(refused_log.contains(&cert_hash), "{refused_log}");
+        assert!(
+            refused_log.contains("precheck=unauthorized"),
+            "{refused_log}"
+        );
+        eprintln!("BT6_SYNTHETIC_EVIDENCE broker=secrets-broker {refused_log}");
+    }
+
+    /// A fake put writer for the #18693 route tests: records every
+    /// call (name only in assertions; the value is compared, never
+    /// printed) and answers with a scripted outcome.
+    struct FakePutWriter {
+        calls: std::sync::Mutex<Vec<(String, String)>>,
+        outcome: Result<fleet_secrets::PutReport, String>,
+    }
+
+    impl PutWriter for FakePutWriter {
+        fn put(&self, name: &str, value: &str) -> Result<fleet_secrets::PutReport, String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((name.to_string(), value.to_string()));
+            self.outcome.clone()
+        }
+    }
+
+    fn put_state(
+        outcome: Result<fleet_secrets::PutReport, String>,
+    ) -> (Arc<State>, Arc<FakePutWriter>) {
+        let writer = Arc::new(FakePutWriter {
+            calls: std::sync::Mutex::new(Vec::new()),
+            outcome,
+        });
+        let mut state = empty_state_with_peer_status_enabled(true);
+        let mutable = Arc::get_mut(&mut state).expect("fresh state is uniquely held");
+        mutable.put_enabled = true;
+        mutable.put_writer = Some(writer.clone() as Arc<dyn PutWriter>);
+        (state, writer)
+    }
+
+    fn both_landed_report() -> fleet_secrets::PutReport {
+        fleet_secrets::PutReport {
+            landed: vec!["bitwarden", "1password"],
+            failed: None,
+            pending_record: None,
+        }
+    }
+
+    #[test]
+    fn put_route_refuses_unauthenticated_before_the_writer() {
+        // #18693 oracle: an unauthenticated POST /put is refused
+        // (401 in the handler; the transports' pre-body gate refuses
+        // it even earlier) and the writer is never called — neither
+        // store is touched.
+        let (state, writer) = put_state(Ok(both_landed_report()));
+        let body = br#"{"name":"alpha","value":"canary"}"#;
+        let (status, _) = handle_request_with_body(&state, "tok", "POST", "/put", None, body);
+        assert_eq!(status, 401);
+        let (status, _) =
+            handle_request_with_body(&state, "tok", "POST", "/put", Some("wrong"), body);
+        assert_eq!(status, 401);
+        assert!(writer.calls.lock().unwrap().is_empty());
+        // The pre-body gate refuses /put from headers alone, too.
+        assert_eq!(
+            pre_body_refusal("POST", "/put", None, "tok", Some(10)).map(|r| r.0),
+            Some(401)
+        );
+    }
+
+    #[test]
+    fn put_route_is_dark_until_enabled() {
+        // #18693 oracle: with the flag off, POST /put is the same
+        // 404 as any unknown route, even authenticated.
+        let state = empty_state();
+        let (status, _) = handle_request_with_body(
+            &state,
+            "tok",
+            "POST",
+            "/put",
+            Some("tok"),
+            br#"{"name":"alpha","value":"canary"}"#,
+        );
+        assert_eq!(status, 404);
+    }
+
+    #[test]
+    fn put_route_commits_and_installs_into_the_cache() {
+        // #18693 oracle: a both-landed put answers committed /
+        // propagation complete with store names only, and the value
+        // is served from the cache immediately (no refresh tick).
+        let (state, writer) = put_state(Ok(both_landed_report()));
+        let (status, body) = handle_request_with_body(
+            &state,
+            "tok",
+            "POST",
+            "/put",
+            Some("tok"),
+            br#"{"name":"alpha","value":"canary-value"}"#,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["committed"], json!(true));
+        assert_eq!(body["propagation"], json!("complete"));
+        assert_eq!(body["pending_record"], json!(false));
+        assert!(
+            !body.to_string().contains("canary-value"),
+            "the put response must never carry the value"
+        );
+        assert_eq!(writer.calls.lock().unwrap().len(), 1);
+        let (status, got) = handle_request(&state, "tok", "GET", "/secret/alpha", Some("tok"));
+        assert_eq!(status, 200);
+        assert_eq!(got["value"], json!("canary-value"));
+        assert_eq!(got["source"], json!("cache"));
+    }
+
+    #[test]
+    fn put_route_reports_mirror_failure_as_committed_pending() {
+        // #18693 oracle: a mirror failure after the primary commit
+        // answers committed / propagation pending, names the failed
+        // store, records whether the pending record was left, and
+        // still never carries the value.
+        let report = fleet_secrets::PutReport {
+            landed: vec!["bitwarden"],
+            failed: Some(("1password", "op exit status".to_string())),
+            pending_record: Some(Ok(())),
+        };
+        let (state, _) = put_state(Ok(report));
+        let (status, body) = handle_request_with_body(
+            &state,
+            "tok",
+            "POST",
+            "/put",
+            Some("tok"),
+            br#"{"name":"alpha","value":"canary-value"}"#,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["committed"], json!(true));
+        assert_eq!(body["propagation"], json!("pending"));
+        assert_eq!(body["failed_store"], json!("1password"));
+        assert_eq!(body["pending_record"], json!(true));
+        assert!(!body.to_string().contains("canary-value"));
+    }
+
+    #[test]
+    fn put_route_primary_failure_and_bad_bodies_land_nothing() {
+        // #18693 oracle: a writer error (the primary failed) is a
+        // 502 and installs nothing; malformed bodies are 400s the
+        // writer never sees.
+        let (state, writer) = put_state(Err("bitwarden unavailable".to_string()));
+        let (status, _) = handle_request_with_body(
+            &state,
+            "tok",
+            "POST",
+            "/put",
+            Some("tok"),
+            br#"{"name":"alpha","value":"canary"}"#,
+        );
+        assert_eq!(status, 502);
+        assert!(
+            state.secrets.read().unwrap().get("alpha").is_none(),
+            "a refused put must not install a cache entry"
+        );
+        for bad in [
+            &b""[..],
+            b"not json",
+            br#"{"name":"alpha"}"#,
+            br#"{"name":"","value":"x"}"#,
+            br#"{"name":"alpha","value":""}"#,
+        ] {
+            let (status, _) =
+                handle_request_with_body(&state, "tok", "POST", "/put", Some("tok"), bad);
+            assert_eq!(status, 400, "body {bad:?} must be refused");
+        }
+        assert_eq!(
+            writer.calls.lock().unwrap().len(),
+            1,
+            "only the well-formed body reached the writer"
+        );
+    }
     use proptest::prelude::*;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1677,6 +2927,8 @@ mod tests {
             peer_status_enabled: enabled,
             peer_url: None,
             peer_token: "tok".into(),
+            put_enabled: false,
+            put_writer: None,
             last_refresh_error: RwLock::new(None),
             last_refresh_leg: RwLock::new(None),
             refreshing: RwLock::new(false),
@@ -1685,6 +2937,433 @@ mod tests {
             projects: RwLock::new(HashMap::new()),
             trust_bundle_clients: Mutex::new(std::collections::BTreeMap::new()),
         })
+    }
+
+    fn private_cache_test_dir(label: &str) -> std::path::PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "secrets-broker-cache-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir(&directory).unwrap();
+        super::set_owner_private_permissions(&directory, 0o700).unwrap();
+        directory
+    }
+
+    #[test]
+    fn persisted_cache_restores_full_served_set_before_upstream_refresh() {
+        // Oracle: after restart, health is serving and /secrets returns
+        // the exact persisted set before any upstream refresh is run.
+        let directory = private_cache_test_dir("restore");
+        let path = directory.join("last-good-cache.json");
+        let snapshot = PersistedCache {
+            version: 1,
+            secrets: HashMap::from([
+                (
+                    "alpha".to_string(),
+                    CachedSecret {
+                        id: "id-alpha".to_string(),
+                        value: "alpha-value".to_string(),
+                        fetched_at_unix: 1_700_000_010,
+                    },
+                ),
+                (
+                    "beta".to_string(),
+                    CachedSecret {
+                        id: "id-beta".to_string(),
+                        value: "beta-value".to_string(),
+                        fetched_at_unix: 1_700_000_020,
+                    },
+                ),
+            ]),
+            projects: HashMap::from([
+                ("alpha".to_string(), "project-a".to_string()),
+                ("beta".to_string(), "project-b".to_string()),
+            ]),
+            last_refresh: Some(1_700_000_000),
+            last_refresh_leg: Some("upstream-full".to_string()),
+        };
+        write_cache_snapshot_file(&path, &snapshot, "tok").unwrap();
+        let state = empty_state();
+
+        let restored = restore_cache_snapshot(&state, &path).expect("cache file is valid");
+        assert!(restored, "a valid last-good cache must restore at startup");
+        assert_eq!(*state.secrets.read().unwrap(), snapshot.secrets);
+        assert_eq!(*state.projects.read().unwrap(), snapshot.projects);
+        assert_eq!(*state.last_refresh.read().unwrap(), snapshot.last_refresh);
+        assert_eq!(
+            *state.last_refresh_leg.read().unwrap(),
+            snapshot.last_refresh_leg
+        );
+
+        let (_, health) = handle_request(&state, "tok", "GET", "/health", Some("tok"));
+        assert_eq!(health["serving"], true);
+        assert_eq!(health["last_refresh_unix"], 1_700_000_000);
+        assert_eq!(health["last_refresh_leg"], "upstream-full");
+        let (_, listing) = handle_request(&state, "tok", "GET", "/secrets", Some("tok"));
+        assert_eq!(listing["names"].as_array().unwrap().len(), 2);
+        assert!(
+            listing["names"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("alpha"))
+        );
+        assert!(
+            listing["names"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("beta"))
+        );
+        let (_, secret) = handle_request(&state, "tok", "GET", "/secret/alpha", Some("tok"));
+        assert_eq!(secret["value"], "alpha-value");
+        assert_eq!(secret["fetched_at_unix"], 1_700_000_010);
+        assert_eq!(secret["source"], "cache");
+        let (_, project_listing) = handle_request(
+            &state,
+            "tok",
+            "GET",
+            "/secrets?project=project-a",
+            Some("tok"),
+        );
+        assert_eq!(project_listing["names"], json!(["alpha"]));
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn canary_snapshot() -> PersistedCache {
+        PersistedCache {
+            version: 1,
+            secrets: HashMap::from([(
+                "alpha".to_string(),
+                CachedSecret {
+                    id: "id-alpha".to_string(),
+                    value: "alpha-value-cleartext-canary".to_string(),
+                    fetched_at_unix: 1_700_000_010,
+                },
+            )]),
+            projects: HashMap::from([("alpha".to_string(), "project-a".to_string())]),
+            last_refresh: Some(1_700_000_000),
+            last_refresh_leg: Some("upstream-full".to_string()),
+        }
+    }
+
+    #[test]
+    fn sealed_cache_file_never_contains_names_or_values_in_the_clear() {
+        // Oracle: the bytes on disk contain neither a secret value nor
+        // a secret name — the snapshot only exists sealed — and the
+        // same file restores under the same token.
+        let directory = private_cache_test_dir("sealed-content");
+        let path = directory.join("last-good-cache.json");
+        let snapshot = canary_snapshot();
+        write_cache_snapshot_file(&path, &snapshot, "tok").unwrap();
+        let raw = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(
+            !raw.contains("alpha-value-cleartext-canary"),
+            "cache file must not contain a value in the clear"
+        );
+        assert!(
+            !raw.contains("alpha"),
+            "cache file must not contain a name in the clear"
+        );
+        assert!(
+            raw.contains("\"sealed\""),
+            "cache file is a sealed envelope"
+        );
+        let state = empty_state();
+        assert!(restore_cache_snapshot(&state, &path).unwrap());
+        assert_eq!(
+            state.secrets.read().unwrap()["alpha"].value,
+            "alpha-value-cleartext-canary"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn sealed_cache_refuses_wrong_token_and_tampering() {
+        // Oracle: a snapshot sealed under one token does not open
+        // under another, and a single flipped hex digit is refused.
+        let directory = private_cache_test_dir("sealed-refusal");
+        let path = directory.join("last-good-cache.json");
+        write_cache_snapshot_file(&path, &canary_snapshot(), "tok").unwrap();
+        assert!(
+            read_cache_snapshot_file(&path, "other-token").is_err(),
+            "wrong token must refuse the snapshot"
+        );
+        let mut raw = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        let pos = raw
+            .rfind(|c: char| c.is_ascii_hexdigit())
+            .expect("sealed payload is hex");
+        let replacement = if raw.as_bytes()[pos] == b'0' {
+            "1"
+        } else {
+            "0"
+        };
+        raw.replace_range(pos..pos + 1, replacement);
+        std::fs::write(&path, &raw).unwrap();
+        assert!(
+            read_cache_snapshot_file(&path, "tok").is_err(),
+            "tampered snapshot must be refused"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn legacy_plaintext_cache_still_restores_for_migration() {
+        // Oracle: a version-1 plaintext snapshot (written by a
+        // pre-sealing build) restores, and re-persisting the same
+        // snapshot produces a sealed file.
+        let directory = private_cache_test_dir("legacy-migration");
+        let path = directory.join("last-good-cache.json");
+        let snapshot = canary_snapshot();
+        std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        super::set_owner_private_permissions(&path, 0o600).unwrap();
+        let state = empty_state();
+        assert!(restore_cache_snapshot(&state, &path).unwrap());
+        assert_eq!(*state.secrets.read().unwrap(), snapshot.secrets);
+        write_cache_snapshot_file(&path, &snapshot, "tok").unwrap();
+        let raw = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(raw.contains("\"sealed\""), "re-persisted cache is sealed");
+        assert!(!raw.contains("alpha-value-cleartext-canary"));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    proptest! {
+        #[test]
+        fn seal_open_round_trips_any_payload(
+            token in "[ -~]{1,64}",
+            payload in prop::collection::vec(any::<u8>(), 0..512),
+        ) {
+            // Oracle: opening a sealed payload under the same token
+            // returns exactly the bytes that were sealed.
+            let sealed = seal_cache_payload(&token, &payload).unwrap();
+            prop_assert_eq!(open_cache_payload(&token, &sealed).unwrap(), payload);
+        }
+
+        #[test]
+        fn seal_open_refuses_any_other_token(
+            token in "[ -~]{1,64}",
+            other in "[ -~]{1,64}",
+            payload in prop::collection::vec(any::<u8>(), 1..128),
+        ) {
+            // Oracle: a payload sealed under one token never opens
+            // under a different one.
+            prop_assume!(token != other);
+            let sealed = seal_cache_payload(&token, &payload).unwrap();
+            prop_assert!(open_cache_payload(&other, &sealed).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uds_socket_rebinds_after_external_unlink() {
+        // Oracle: after an external actor removes the socket file of a
+        // live listener, bind_socket re-binds the same path — the step
+        // the socket watchdog performs.
+        let directory = private_cache_test_dir("uds-rebind");
+        let path = directory.join("broker.sock");
+        let first = crate::uds_http::bind_socket(&path)
+            .unwrap()
+            .expect("first bind owns the socket");
+        assert!(path.exists());
+        std::fs::remove_file(&path).unwrap();
+        let second = crate::uds_http::bind_socket(&path)
+            .unwrap()
+            .expect("re-bind after unlink owns the socket again");
+        assert!(path.exists());
+        drop(first);
+        drop(second);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    proptest! {
+        #[test]
+        fn persisted_cache_json_round_trips_every_secret_field(
+            rows in prop::collection::vec(
+                ("[a-z]{1,8}", "[a-z]{1,8}", "[A-Za-z0-9_-]{1,24}", any::<u64>()),
+                0..16
+            ),
+            project_rows in prop::collection::vec(("[a-z]{1,8}", "[a-z]{1,8}"), 0..16),
+            last_refresh in prop::option::of(any::<u64>()),
+            last_refresh_leg in prop::option::of("[a-z-]{1,16}"),
+        ) {
+            // Oracle: JSON round-trip preserves each generated secret's
+            // id, value and age, plus its project and refresh metadata.
+            let secrets = rows.into_iter().map(|(name, id, value, fetched_at_unix)| {
+                (name, CachedSecret { id, value, fetched_at_unix })
+            }).collect::<HashMap<_, _>>();
+            let projects = project_rows.into_iter().collect::<HashMap<_, _>>();
+            let snapshot = PersistedCache {
+                version: 1,
+                secrets,
+                projects,
+                last_refresh,
+                last_refresh_leg,
+            };
+            let bytes = serde_json::to_vec(&snapshot).expect("snapshot serializes");
+            let restored: PersistedCache =
+                serde_json::from_slice(&bytes).expect("snapshot deserializes");
+            prop_assert_eq!(restored, snapshot);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn persisted_cache_file_and_directory_are_owner_only() {
+        // Oracle: the cache directory exposes no group/world access and
+        // the file exposes no access outside its owner.
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = private_cache_test_dir("permissions");
+        let path = directory.join("last-good-cache.json");
+        let snapshot = PersistedCache {
+            version: 1,
+            secrets: HashMap::from([(
+                "alpha".to_string(),
+                CachedSecret {
+                    id: "id-alpha".to_string(),
+                    value: "fixture-only".to_string(),
+                    fetched_at_unix: 1,
+                },
+            )]),
+            projects: HashMap::new(),
+            last_refresh: Some(1),
+            last_refresh_leg: Some("upstream-full".to_string()),
+        };
+
+        write_cache_snapshot_file(&path, &snapshot, "tok").expect("snapshot persists");
+        assert_eq!(
+            std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn upstream_timeout_preserves_last_good_memory_and_disk_cache() {
+        // Oracle: the refresh error path leaves the exact serving map and
+        // persisted snapshot unchanged.
+        let directory = private_cache_test_dir("timeout");
+        let path = directory.join("last-good-cache.json");
+        let state = seeded_state_ids(&[
+            ("id-alpha", "alpha", "alpha-value", 100),
+            ("id-beta", "beta", "beta-value", 200),
+        ]);
+        state
+            .projects
+            .write()
+            .unwrap()
+            .insert("alpha".to_string(), "project-a".to_string());
+        *state.last_refresh.write().unwrap() = Some(300);
+        *state.last_refresh_leg.write().unwrap() = Some("upstream-full".to_string());
+        write_cache_snapshot_file(&path, &cache_snapshot(&state), "tok")
+            .expect("seed disk snapshot");
+        let before_memory = cache_snapshot(&state);
+        let before_disk = std::fs::read(&path).unwrap();
+
+        let result = refresh_with_upstream_at_lock(
+            &state,
+            |_| Err("bws secret list failed: timed out after 60s".to_string()),
+            &directory.join("transition.lock"),
+        );
+
+        assert!(result.unwrap_err().contains("timed out"));
+        assert_eq!(cache_snapshot(&state), before_memory);
+        assert_eq!(std::fs::read(&path).unwrap(), before_disk);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn partial_refresh_preserves_last_good_memory_and_disk_cache() {
+        // Oracle: a malformed, partial upstream list never replaces the
+        // in-memory set or the atomically persisted last-good snapshot.
+        let directory = private_cache_test_dir("partial-refresh");
+        let path = directory.join("last-good-cache.json");
+        let state = seeded_state_ids(&[
+            ("id-alpha", "alpha", "alpha-value", 100),
+            ("id-beta", "beta", "beta-value", 200),
+        ]);
+        state
+            .projects
+            .write()
+            .unwrap()
+            .insert("alpha".to_string(), "project-a".to_string());
+        *state.last_refresh.write().unwrap() = Some(300);
+        *state.last_refresh_leg.write().unwrap() = Some("upstream-full".to_string());
+        write_cache_snapshot_file(&path, &cache_snapshot(&state), "tok")
+            .expect("seed disk snapshot");
+        let before_memory = cache_snapshot(&state);
+        let before_disk = std::fs::read(&path).unwrap();
+        let partial = json!([
+            {"id": "id-alpha", "key": "alpha", "value": "new-alpha"},
+            {"id": "id-beta", "key": "beta"}
+        ]);
+
+        let result = refresh_with_upstream_at_lock(
+            &state,
+            |state| {
+                do_refresh_from_list(
+                    state,
+                    std::time::Instant::now(),
+                    400,
+                    Some(300),
+                    Ok(partial.to_string()),
+                )
+            },
+            &directory.join("transition.lock"),
+        );
+
+        assert!(result.is_err(), "a partial list must be refused");
+        assert_eq!(cache_snapshot(&state), before_memory);
+        assert_eq!(std::fs::read(&path).unwrap(), before_disk);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn shared_transition_lock_excludes_refresh_and_keeper_swap_interval() {
+        // Oracle: when the keeper owns the shared lock, refresh admission
+        // refuses before setting refreshing or invoking upstream. Conversely,
+        // an admitted refresh holds the same OS lock until its operation ends.
+        let directory = private_cache_test_dir("transition-lock");
+        let lock_path = directory.join("transition.lock");
+        let state = empty_state();
+        let keeper_lock = try_shared_transition_lock(&lock_path).unwrap();
+        let mut upstream_called = false;
+        let refused = refresh_with_upstream_at_lock(
+            &state,
+            |_| {
+                upstream_called = true;
+                Ok(1)
+            },
+            &lock_path,
+        );
+        assert!(refused.unwrap_err().contains("transition lock busy"));
+        assert!(
+            !upstream_called,
+            "a refresh must not enter while keeper holds the lock"
+        );
+        assert!(!*state.refreshing.read().unwrap());
+        drop(keeper_lock);
+
+        let in_refresh = refresh_with_upstream_at_lock(
+            &state,
+            |_| {
+                assert!(
+                    try_shared_transition_lock(&lock_path).is_err(),
+                    "a keeper must not enter while refresh admission owns the lock"
+                );
+                Err("fixture refresh complete".into())
+            },
+            &lock_path,
+        );
+        assert_eq!(in_refresh.unwrap_err(), "fixture refresh complete");
+        assert!(!*state.refreshing.read().unwrap());
+        assert!(try_shared_transition_lock(&lock_path).is_ok());
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -1841,6 +3520,8 @@ mod tests {
         let root_dir = tmp.join("roots");
         engine::create_root_set(
             &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
                 organization: "Test Org A LLC".into(),
                 country: "US".into(),
                 algorithms: vec![AlgorithmId::P256],
@@ -2055,6 +3736,8 @@ mod tests {
         let root_dir = tmp.join("roots");
         engine::create_root_set(
             &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
                 organization: "Test Org A LLC".into(),
                 country: "US".into(),
                 algorithms: vec![AlgorithmId::P256],
@@ -2432,6 +4115,112 @@ mod tests {
     }
 
     #[test]
+    fn targeted_project_readthrough_survives_full_list_timeout_and_reports_its_source() {
+        // Oracle: when the named secret is in the configured project,
+        // a project-scoped list plus `secret get` succeeds even though
+        // the full-vault list would time out; the HTTP result retains
+        // its read-through source and the fixture value stays test-only.
+        let state = empty_state();
+        *state.last_refresh.write().unwrap() = Some(1);
+        let runner = targeted_lookup_runner(
+            Ok(json!([{"id":"id-fixture","key":"new.name"}]).to_string()),
+            Err("timed out after 60s".to_string()),
+            Ok(json!({"value":"fixture-value-not-a-secret"}).to_string()),
+        );
+        let fetch = |name: &str| fetch_one_with_runner(name, Some("project-fixture"), &runner);
+        let readthrough =
+            |state: &std::sync::Arc<State>, name: &str| fetch_through_with(state, name, &fetch);
+
+        let (status, body) = handle_request_with_body_and_readthrough(
+            &state,
+            "tok",
+            "GET",
+            "/secret/new.name",
+            Some("tok"),
+            &[],
+            &readthrough,
+        );
+
+        assert_eq!(status, 200);
+        assert_eq!(body["value"], "fixture-value-not-a-secret");
+        assert_eq!(body["source"], "bitwarden-read-through");
+        assert_eq!(
+            *runner.calls.lock().unwrap(),
+            vec![
+                vec!["secret", "list", "project-fixture", "-o", "json"],
+                vec!["secret", "get", "id-fixture", "-o", "json"],
+            ]
+        );
+    }
+
+    #[test]
+    fn targeted_lookup_absence_checks_the_global_list_before_returning_not_found() {
+        // Oracle: absence from the configured write project alone is
+        // not treated as global absence; the existing cross-project
+        // check still determines the broker's 404 path.
+        let state = empty_state();
+        *state.last_refresh.write().unwrap() = Some(1);
+        let runner = targeted_lookup_runner(
+            Ok("[]".to_string()),
+            Ok("[]".to_string()),
+            Ok("{}".to_string()),
+        );
+        let fetch = |name: &str| fetch_one_with_runner(name, Some("project-fixture"), &runner);
+        let readthrough =
+            |state: &std::sync::Arc<State>, name: &str| fetch_through_with(state, name, &fetch);
+        let (status, body) = handle_request_with_body_and_readthrough(
+            &state,
+            "tok",
+            "GET",
+            "/secret/absent.name",
+            Some("tok"),
+            &[],
+            &readthrough,
+        );
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], "no such secret");
+        assert_eq!(
+            *runner.calls.lock().unwrap(),
+            vec![
+                vec!["secret", "list", "project-fixture", "-o", "json"],
+                vec!["secret", "list", "-o", "json"],
+            ]
+        );
+    }
+
+    #[test]
+    fn targeted_lookup_failure_remains_a_source_error() {
+        // Oracle: an unavailable project-scoped lookup cannot become a
+        // false 404, and it does not silently retry through the slow
+        // full-vault listing path.
+        let state = empty_state();
+        *state.last_refresh.write().unwrap() = Some(1);
+        let runner = targeted_lookup_runner(
+            Err("timed out after 60s".to_string()),
+            Ok("[]".to_string()),
+            Ok("{}".to_string()),
+        );
+        let fetch = |name: &str| fetch_one_with_runner(name, Some("project-fixture"), &runner);
+        let readthrough =
+            |state: &std::sync::Arc<State>, name: &str| fetch_through_with(state, name, &fetch);
+        let (status, body) = handle_request_with_body_and_readthrough(
+            &state,
+            "tok",
+            "GET",
+            "/secret/new.name",
+            Some("tok"),
+            &[],
+            &readthrough,
+        );
+        assert_eq!(status, 502);
+        assert_eq!(body["error"], "bitwarden read-through failed");
+        assert_eq!(
+            *runner.calls.lock().unwrap(),
+            vec![vec!["secret", "list", "project-fixture", "-o", "json"]]
+        );
+    }
+
+    #[test]
     fn read_through_installs_the_fetched_value_in_the_cache() {
         let state = empty_state();
         let calls = AtomicUsize::new(0);
@@ -2729,6 +4518,13 @@ mod tests {
             "2026-13-01T00:00:00Z",
             "2026-01-01 00:00:00",
             "2026-01-01T25:00:00Z",
+            // Non-ASCII must return None, never panic (#21001): the
+            // pre-fix `split_at`/`&tail[1..3]` byte slicing panicked on
+            // inputs whose multi-byte characters straddle those offsets.
+            "ééé",
+            "2026-01-01T00:00:00+éé:00",
+            "2026-01-01T00:00:00Zé",
+            "2026-01-01T00:00:00+02:0é",
         ] {
             assert_eq!(parse_rfc3339_unix(bad), None, "reject {bad}");
         }

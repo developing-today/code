@@ -1,0 +1,48 @@
+{
+  "schema": "browser-tilt-trace/v1",
+  "cases": [
+    {
+      "name": "portrait sample preserves device-local axes",
+      "screenAngleDeg": 0,
+      "rotationRate": { "alpha": 180, "beta": 90, "gamma": -45 },
+      "elapsedMs": 12.5,
+      "expected": {
+        "xRadS": 1.5707963267948966,
+        "yRadS": -0.7853981633974483,
+        "zRadS": 3.141592653589793,
+        "elapsedSinceActivationUs": 12500
+      }
+    },
+    {
+      "name": "clockwise landscape keeps device-local axes unchanged",
+      "screenAngleDeg": 90,
+      "rotationRate": { "alpha": 180, "beta": 90, "gamma": -45 },
+      "elapsedMs": 25,
+      "expected": {
+        "xRadS": 1.5707963267948966,
+        "yRadS": -0.7853981633974483,
+        "zRadS": 3.141592653589793,
+        "elapsedSinceActivationUs": 25000
+      }
+    },
+    {
+      "name": "counterclockwise landscape keeps device-local axes unchanged",
+      "screenAngleDeg": 270,
+      "rotationRate": { "alpha": 180, "beta": 90, "gamma": -45 },
+      "elapsedMs": 40.25,
+      "expected": {
+        "xRadS": 1.5707963267948966,
+        "yRadS": -0.7853981633974483,
+        "zRadS": 3.141592653589793,
+        "elapsedSinceActivationUs": 40250
+      }
+    },
+    {
+      "name": "unavailable beta axis produces no sample",
+      "screenAngleDeg": 0,
+      "rotationRate": { "alpha": 15, "beta": null, "gamma": 30 },
+      "elapsedMs": 10,
+      "expected": null
+    }
+  ]
+}

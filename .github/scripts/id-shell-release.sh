@@ -23,6 +23,10 @@
 # OUTDIR as a workflow artifact (a snapshot); publishing a release joins
 # release-gate.sh when tag-push releases are re-armed (ci-policy.md).
 #
+# Argument contract: `APP PLATFORM OUTDIR` or `--plan APP PLATFORM`;
+# unknown flags, missing values, and extra positionals fail before any
+# subprocess or filesystem reads.
+#
 # Usage: id-shell-release.sh APP PLATFORM OUTDIR
 #        id-shell-release.sh --plan APP PLATFORM   (print tag/asset names only)
 set -euo pipefail
@@ -36,21 +40,65 @@ plan_only=0
 if [[ ${1:-} == "--plan" ]]; then
   plan_only=1
   shift
+elif [[ ${1:-} == -* ]]; then
+  # %q on caller-controlled values: a newline-bearing argument/env
+  # value echoed raw forges a PASS verdict line (#24163, cf. #23863).
+  printf 'id-shell-release: unknown argument %q\n' "$1" >&2
+  usage
 fi
-[[ $# -ge 2 ]] || usage
+if [[ $plan_only == 1 ]]; then
+  [[ $# == 2 ]] || usage
+else
+  [[ $# == 3 ]] || usage
+fi
+for arg in "$@"; do
+  if [[ $arg == -* ]]; then
+    printf 'id-shell-release: unknown argument %q\n' "$arg" >&2
+    usage
+  fi
+done
 app=$1
 platform=$2
 outdir=${3:-}
 [[ $plan_only == 1 || -n $outdir ]] || usage
+# OUTDIR is first touched by mkdir after gate+build; a file/FIFO there
+# must refuse before any subprocess (#23766).
+if [[ $plan_only == 0 && (-e $outdir || -L $outdir) && ! -d $outdir ]]; then
+  printf 'id-shell-release: OUTDIR exists and is not a directory: %q\n' "$outdir" >&2
+  exit 2
+fi
+# GRADLE_VERSION is interpolated into a path and a download URL; only a
+# bounded dotted-numeric version may reach either (#23766).
+if [[ -n ${GRADLE_VERSION:-} && ! $GRADLE_VERSION =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+  printf 'id-shell-release: GRADLE_VERSION must be a dotted numeric version: %q\n' "$GRADLE_VERSION" >&2
+  exit 2
+fi
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree. Python is present on
+# the supported release runners and works with both BSD and GNU utilities.
+script_path="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  printf 'id-shell-release: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 idroot="$root/pkgs/id"
+
+# A directly dispatched Darwin package command may start under macOS's
+# system Bash 3.2 and BSD utilities. Re-enter with the pinned flake's GNU
+# Bash and coreutils package, without evaluating the full Roc dev shell.
+if [[ $platform == macos-aarch64 && $plan_only == 0 && ${ID_SHELL_RELEASE_TOOLS:-} != 1 ]]; then
+  exec nix shell "$idroot#id-shell-release-tools" --command env \
+    ID_SHELL_RELEASE_TOOLS=1 bash "$script_path" "$@"
+fi
 
 # Supported (app, platform) pairs and what gates them. A pair is added
 # here when its package and its gate exist; anything else is refused.
 #
 # Two kinds of pair:
-#   nix: a flake package, gated by its flake check, shipped as a closure;
+#   nix: a flake package, gated by its flake checks, shipped as a closure;
 #   apk: the Android app in pkgs/id/android, gated by its structure check
 #        and its Rust bridge's tests, built with Gradle and shipped as a
 #        debug-signed APK (the release key is not in CI).
@@ -58,8 +106,38 @@ case "$app/$platform" in
 id-native-shell/linux-x86_64)
   kind=nix
   system=x86_64-linux
-  gate_check=test-native-shell
+  package=$app
+  gate_checks=(test-native-shell)
   manifest="$idroot/crates/$app/Cargo.toml"
+  run_hint="$app --help"
+  ;;
+id-native-shell/macos-aarch64)
+  kind=nix
+  system=aarch64-darwin
+  package=$app
+  gate_checks=(test-native-shell)
+  manifest="$idroot/crates/$app/Cargo.toml"
+  run_hint="$app --help"
+  ;;
+id-tui-shell/linux-x86_64)
+  kind=nix
+  system=x86_64-linux
+  package=id-tui-shell
+  gate_checks=(test-tui-shell)
+  manifest="$idroot/crates/$app/Cargo.toml"
+  run_hint="$app --help"
+  ;;
+id-web-shell/web)
+  # The browser shell ships inside the `id` binary: the id-web package
+  # embeds the built web UI and `id serve --web` serves it, so the
+  # artifact is that package's closure for the Linux host that serves
+  # it. Its own checks are the web unit tests and the web typecheck.
+  kind=nix
+  system=x86_64-linux
+  package=id-web
+  gate_checks=(test-web-unit test-web-typecheck)
+  manifest="$idroot/Cargo.toml"
+  run_hint="id serve --web   (then open http://localhost:3000 in a browser)"
   ;;
 id-android-shell/android)
   # One APK carries both ABIs the Gradle build cross-compiles for
@@ -68,11 +146,15 @@ id-android-shell/android)
   manifest="$idroot/crates/id-android-remote/Cargo.toml"
   ;;
 *)
-  echo "id-shell-release: unsupported app/platform: $app/$platform" >&2
+  printf 'id-shell-release: unsupported app/platform: %q/%q\n' "$app" "$platform" >&2
   exit 2
   ;;
 esac
 
+[[ -f $manifest ]] || {
+  echo "id-shell-release: manifest is not a regular file: $manifest" >&2
+  exit 1
+}
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
 [[ -n $version ]] || {
   echo "id-shell-release: no version in $manifest" >&2
@@ -81,6 +163,10 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
 if [[ $kind == apk ]]; then
   # The APK names its own version; it must be the one the tag carries.
   gradle_app="$idroot/android/app/build.gradle.kts"
+  [[ -f $gradle_app ]] || {
+    echo "id-shell-release: gradle file is not a regular file: $gradle_app" >&2
+    exit 1
+  }
   apk_version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' "$gradle_app" | head -n 1)
   [[ $apk_version == "$version" ]] || {
     echo "id-shell-release: $gradle_app versionName '$apk_version' differs from $manifest version '$version'" >&2
@@ -155,16 +241,22 @@ NOTE
   exit 0
 fi
 
-echo "--- gate: $gate_check"
-nix build -L --no-link "$idroot#checks.$system.$gate_check"
+for gate_check in "${gate_checks[@]}"; do
+  echo "--- gate: $gate_check"
+  nix build -L --no-link "$idroot#checks.$system.$gate_check"
+done
 
 echo "--- gate: shell conformance suite"
-nix develop "$idroot" --command bash -c \
-  'cd "$1" && cargo run --locked -q -p id --no-default-features --features world -- world contract --check-suite contract/shell-suite.v1.json' \
-  _ "$idroot"
+if [[ $system == aarch64-darwin ]]; then
+  nix build -L --no-link "$idroot#checks.$system.shell-conformance"
+else
+  nix develop "$idroot" --command bash -c \
+    'cd "$1" && cargo run --locked -q -p id --no-default-features --features world -- world contract --check-suite contract/shell-suite.v1.json' \
+    _ "$idroot"
+fi
 
-echo "--- build: $app for $system"
-out=$(nix build -L --no-link --print-out-paths "$idroot#packages.$system.$app")
+echo "--- build: $app ($package) for $system"
+out=$(nix build -L --no-link --print-out-paths "$idroot#packages.$system.$package")
 echo "store path: $out"
 
 mkdir -p "$outdir"
@@ -181,11 +273,11 @@ printf '%s\n' "$out" >"$outdir/$base.storepath"
 cat >"$outdir/$base.INSTALL.txt" <<NOTE
 $app $version for $platform (tag $tag)
 
-Install on a Linux machine with Nix:
+Install on a $platform machine with Nix:
   zstd -dc $base.closure.zst | nix-store --import
   nix profile install $out
 
-Then run: $app --help
+Then run: $run_hint
 NOTE
 (cd "$outdir" && sha256sum "$base".* >"$base.sha256.tmp" && mv "$base.sha256.tmp" "$base.sha256")
 echo "--- packaged"

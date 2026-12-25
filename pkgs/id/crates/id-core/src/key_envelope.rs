@@ -162,6 +162,16 @@ mod tests {
     }
 
     #[test]
+    fn repeated_envelopes_are_distinct_and_both_restore_the_same_key() {
+        let passphrase = b"synthetic test fixture only";
+        let first = encrypt(passphrase, &TEST_KEY).unwrap();
+        let second = encrypt(passphrase, &TEST_KEY).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(decrypt(passphrase, &first).unwrap(), TEST_KEY);
+        assert_eq!(decrypt(passphrase, &second).unwrap(), TEST_KEY);
+    }
+
+    #[test]
     fn rejects_wrong_passphrase() {
         let envelope = encrypt(b"correct horse battery staple", &TEST_KEY).unwrap();
         assert!(decrypt(b"wrong passphrase", &envelope).is_err());

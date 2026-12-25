@@ -7,7 +7,7 @@ import { raiseNeedsUser, validateNeedsUser } from "./needs-drew.ts";
 import { getDecisionSet, raiseDecisionSet, validateDecisionSet } from "./decisions.ts";
 import { setStackHealth, validateStackHealth } from "./stack-health.ts";
 import { validateHealthHook, type HealthHookRecord } from "./health-hook.ts";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
   getAlertsStore,
   requestAlertTick,
@@ -53,7 +53,34 @@ export async function alertsIntakeAuthorized(req: Request): Promise<boolean> {
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function handleAlertIntakeRoutes(req: Request, path: string): Promise<Response | null> {
+export async function handleAlertIntakeRoutes(
+  req: Request,
+  path: string,
+  storeGetter: typeof getAlertsStore = getAlertsStore,
+): Promise<Response | null> {
+  // #14084 S4: the app compares this shared key and endpoint marks at
+  // startup, then posts an already-authorized subscription if needed.
+  // Return only hashes: the endpoint and its encryption keys stay private.
+  if (path === "/api/push/status") {
+    if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+    try {
+      const store = await storeGetter();
+      if (!store) return json({ error: "alerts store unavailable" }, 503);
+      const subscriptions = await store.listSubscriptions();
+      const response = json({
+        key: VAPID_PUBLIC_KEY,
+        devices: subscriptions.length,
+        known: subscriptions.map((subscription) =>
+          createHash("sha256").update(subscription.endpoint).digest("base64url").slice(0, 16),
+        ),
+      });
+      response.headers.set("cache-control", "no-store");
+      return response;
+    } catch {
+      return json({ error: "alerts store unavailable" }, 503);
+    }
+  }
+
   // --- Alert throat (#3676): subscription API -------------------------
   // #13979: method gating precedes the store check so a removed GET
   // stays a 405 even when the alerts store is unavailable (fixtures /
@@ -174,14 +201,19 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
         if (!hv.ok) return json({ error: hv.error }, 400);
         healthHook = hv.value;
       }
-      const { incident, created } = await store.postIncident(parsed.value, healthHook ? { healthHook } : undefined);
-      const status = created ? 201 : 200;
       // #8568/#8766 producer extensions: exactly one needsUser or
       // legacy needsDrew / stackHealth / decisionSet may ride an incident
       // post. #12602 adds healthHook, which may co-ride with stackHealth
       // (health-hook source only, gated above) and with nothing else. An
       // extension validation failure is a 400; a store failure is logged
       // and never fails the incident post.
+      //
+      // #22061: extension compatibility and EVERY extension value are
+      // validated here, BEFORE postIncident persists anything.
+      // postIncident inserts the incident (or increments occurrences)
+      // durably, so a 400 returned after it left the rejected
+      // submission behind in the ledger. Only extension *storage*
+      // below stays post-insert and best-effort.
       if ([hasNeedsUserQuestion, hasStackHealth, hasDecisionSet].filter(Boolean).length > 1) {
         return json(
           { error: "needsUser/needsDrew, stackHealth and decisionSet extensions are mutually exclusive" },
@@ -191,9 +223,25 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
       if (hasHealthHook && (hasNeedsUserQuestion || hasDecisionSet)) {
         return json({ error: "healthHook extension may only co-ride with stackHealth" }, 400);
       }
+      let needsUserCheck: ReturnType<typeof validateNeedsUser> | undefined;
       if (needsUserExtension.kind === "selected") {
-        const v = validateNeedsUser(needsUserExtension.value);
-        if (!v.ok) return json({ error: v.error }, 400);
+        needsUserCheck = validateNeedsUser(needsUserExtension.value);
+        if (!needsUserCheck.ok) return json({ error: needsUserCheck.error }, 400);
+      }
+      let stackHealthCheck: ReturnType<typeof validateStackHealth> | undefined;
+      if (hasStackHealth) {
+        stackHealthCheck = validateStackHealth(ext.stackHealth);
+        if (!stackHealthCheck.ok) return json({ error: stackHealthCheck.error }, 400);
+      }
+      let decisionSetCheck: ReturnType<typeof validateDecisionSet> | undefined;
+      if (hasDecisionSet) {
+        decisionSetCheck = validateDecisionSet(ext.decisionSet);
+        if (!decisionSetCheck.ok) return json({ error: decisionSetCheck.error }, 400);
+      }
+      const { incident, created } = await store.postIncident(parsed.value, healthHook ? { healthHook } : undefined);
+      const status = created ? 201 : 200;
+      if (needsUserExtension.kind === "selected" && needsUserCheck?.ok) {
+        const v = needsUserCheck;
         try {
           const item = await raiseNeedsUser(cfg.needsDrewFile, v.value, parsed.value.source, parsed.value.key);
           // #14084 S1: the question enters the staged pipeline at
@@ -218,9 +266,8 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
           return json({ incident, created }, status);
         }
       }
-      if (hasStackHealth) {
-        const v = validateStackHealth(ext.stackHealth);
-        if (!v.ok) return json({ error: v.error }, 400);
+      if (stackHealthCheck?.ok) {
+        const v = stackHealthCheck;
         try {
           await setStackHealth(cfg.stackHealthFile, v.value);
           const auditEvent = healthHookAuditEvent({
@@ -252,9 +299,8 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
         }
         return json({ incident, created }, status);
       }
-      if (hasDecisionSet) {
-        const v = validateDecisionSet(ext.decisionSet);
-        if (!v.ok) return json({ error: v.error }, 400);
+      if (decisionSetCheck?.ok) {
+        const v = decisionSetCheck;
         try {
           const beforeSet = await getDecisionSet(cfg.decisionsFile, v.value.setId).catch(() => null);
           const set = await raiseDecisionSet(cfg.decisionsFile, v.value, parsed.value.source);
@@ -353,6 +399,12 @@ export async function handleAlertPreferences(
   path: string,
   prov: () => ReturnType<Source["provenance"]>,
 ): Promise<Response> {
+  // #14084 S4: the console owns the app's notification controls. Keep
+  // the aggregator's old bookmark as a direct route to that screen.
+  if (path === "/alerts/preferences") {
+    return Response.redirect("https://pm.security.cab/console/#more/notify", 302);
+  }
+
   // #3318: subscription preferences — per-class toggles, quiet
   // hours, this-browser state, per-class test sends. Writes go
   // through the existing /api/push/subscriptions upsert; this

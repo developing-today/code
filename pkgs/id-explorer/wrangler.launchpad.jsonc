@@ -1,0 +1,51 @@
+{
+  "name": "id-launchpad",
+  "main": "src/realms-release.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": { "RUN_ISSUER_ORIGIN": "https://id-launchpad.developing-today.workers.dev", "SUPER_MOD_ACTORS": "" },
+  "preview_urls": false,
+  "placement": { "mode": "smart" },
+  "assets": { "directory": "./built", "binding": "STARTER", "run_worker_first": true },
+  "d1_databases": [{ "binding": "GRAPH" }],
+  "r2_buckets": [
+    { "binding": "GRAPH_BLOBS" },
+    { "binding": "PACKAGES", "bucket_name": "id-launchpad-releases" }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "STORE", "class_name": "PublicLaunchpad" },
+      { "name": "SUPER_WORLD", "class_name": "SuperWorld" }
+    ]
+  },
+  "migrations": [
+    { "new_sqlite_classes": ["PublicLaunchpad"], "tag": "v1" },
+    { "new_sqlite_classes": ["SuperWorld"], "tag": "v2-super" }
+  ]
+  // Ready-to-enable Cloudflare primitives (keep commented until provisioned under #27686;
+  // id-explorer-deploy.yml only auto-creates R2 bucket `id-launchpad-releases`).
+  //
+  // S4.12 — Custom domain CDN (NEVER use r2.dev in production):
+  // "routes": [{ "pattern": "assets.developing-today.example/*", "custom_domain": true }],
+  // Required vars/secrets (set via `wrangler secret put` / `--var`):
+  //   - ASSET_CDN_BASE_URL (https://<custom-domain>, rejected if hostname ends with .r2.dev)
+  //   - R2_SIGNED_URL_SECRET (HMAC-SHA256 signing secret for /try/r2/signed/<kind>/<key>)
+  //
+  // S4.13 — Idempotent async jobs queue (see src/queues.mjs):
+  // "queues": {
+  //   "producers": [
+  //     { "binding": "SUPER_JOBS", "queue": "id-super-jobs" },
+  //     { "binding": "SUPER_JOBS_DLQ", "queue": "id-super-jobs-dlq" }
+  //   ],
+  //   "consumers": [
+  //     {
+  //       "queue": "id-super-jobs",
+  //       "max_batch_size": 100,
+  //       "max_batch_timeout": 5,
+  //       "max_retries": 5,
+  //       "dead_letter_queue": "id-super-jobs-dlq"
+  //     }
+  //   ]
+  // }
+}

@@ -1,0 +1,628 @@
+import lib.RocJson
+import lib.Pointer
+import lib.RocText
+import lib.RocList
+
+## Gravity Slalom: steer a probe through a course of gates using planetary
+## gravity and at most three thrust pulses.
+##
+## The field is 48 by 24 cells; positions and velocities are integers in
+## thousandths of a cell (per tick). Before launch the player picks one of
+## 16 headings (22.5 degrees apart, 0 is east, 4 is north) and a power from
+## 1 to 9 (60 thousandths of a cell per tick per step). A dotted preview
+## shows the first 40 ticks of the coasting path.
+##
+## Each tick, every well in course order pulls the probe toward its centre
+## with acceleration mass * 10^7 / r^2 (r in thousandths of a cell, at
+## least one cell), split along x and y with integer division rounding
+## toward zero; then the velocity is added to the position. Crossing a gate
+## column inside its opening clears it; gates must be cleared in order.
+## The flight ends when the last gate is cleared, the probe touches a well
+## or leaves the field, or after 600 ticks.
+##
+## A pulse adds 120 thousandths of a cell per tick in one of 8 directions.
+## Score: 100 per gate, plus 100 and 50 per unused pulse on arrival.
+
+Pulse : { t : U64, d : U64 }
+
+Model : {
+    seed : U64,
+    course : U64,
+    aim : U64,
+    power : U64,
+    phase : Str,
+    t : U64,
+    px : I64,
+    py : I64,
+    vx : I64,
+    vy : I64,
+    gate : U64,
+    pulses : U64,
+    log : List(Pulse),
+}
+
+Game := {}.{
+    State : Model
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = { init: init, update: |m, line| update(m, 0, line), view: view }
+}
+
+## ---- the courses -----------------------------------------------------------------
+
+unit : I64
+unit = 1000
+
+field_w : I64
+field_w = 48
+
+field_h : I64
+field_h = 24
+
+max_ticks : U64
+max_ticks = 600
+
+start_x : I64
+start_x = 2
+
+start_y : I64
+start_y = 12
+
+Well : { x : I64, y : I64, mass : I64, radius : I64 }
+
+Gate : { x : I64, y0 : I64, y1 : I64 }
+
+Course : { wells : List(Well), gates : List(Gate) }
+
+## Four courses; the seed picks one. Each was laid along a coasting path,
+## so every course can be flown without a pulse.
+courses : List(Course)
+courses = [
+    {
+        wells: [{ x: 14, y: 6, mass: 160, radius: 1 }, { x: 26, y: 18, mass: 220, radius: 2 }, { x: 37, y: 8, mass: 140, radius: 1 }],
+        gates: [{ x: 11, y0: 4, y1: 8 }, { x: 21, y0: 3, y1: 7 }, { x: 31, y0: 3, y1: 7 }, { x: 42, y0: 12, y1: 16 }],
+    },
+    {
+        wells: [{ x: 18, y: 12, mass: 260, radius: 2 }, { x: 33, y: 5, mass: 150, radius: 1 }, { x: 33, y: 19, mass: 150, radius: 1 }],
+        gates: [{ x: 11, y0: 18, y1: 22 }, { x: 21, y0: 17, y1: 21 }, { x: 31, y0: 12, y1: 16 }, { x: 42, y0: 7, y1: 11 }],
+    },
+    {
+        wells: [{ x: 12, y: 17, mass: 180, radius: 1 }, { x: 24, y: 7, mass: 240, radius: 2 }, { x: 36, y: 16, mass: 180, radius: 1 }],
+        gates: [{ x: 11, y0: 21, y1: 23 }, { x: 21, y0: 19, y1: 23 }, { x: 31, y0: 10, y1: 14 }, { x: 42, y0: 3, y1: 7 }],
+    },
+    {
+        wells: [{ x: 20, y: 12, mass: 300, radius: 2 }, { x: 36, y: 12, mass: 200, radius: 1 }],
+        gates: [{ x: 11, y0: 0, y1: 3 }, { x: 21, y0: 0, y1: 3 }, { x: 31, y0: 9, y1: 13 }, { x: 42, y0: 10, y1: 14 }],
+    },
+]
+
+course_of : U64 -> Course
+course_of = |k| List.get(courses, k) ?? { wells: [], gates: [] }
+
+## Cosine and sine of the 16 headings, in thousandths (y up).
+cosines : List(I64)
+cosines = [1000, 924, 707, 383, 0, -383, -707, -924, -1000, -924, -707, -383, 0, 383, 707, 924]
+
+sines : List(I64)
+sines = [0, 383, 707, 924, 1000, 924, 707, 383, 0, -383, -707, -924, -1000, -924, -707, -383]
+
+cos_of : U64 -> I64
+cos_of = |k| List.get(cosines, k) ?? 0
+
+sin_of : U64 -> I64
+sin_of = |k| List.get(sines, k) ?? 0
+
+## ---- integer arithmetic ----------------------------------------------------------
+
+abs : I64 -> I64
+abs = |v| if v < 0 { 0 - v } else { v }
+
+## c * k / 1000, rounding toward zero.
+scaled : I64, I64 -> I64
+scaled = |c, k| if c >= 0 { c * k / 1000 } else { 0 - (0 - c) * k / 1000 }
+
+## The integer square root by bisection; values stay below 2^32.
+root : I64 -> I64
+root = |value| {
+    bounds = List.fold(List.repeat(0, 17), { lo: 0, hi: 65536 }, |span, _k| {
+        mid = (span.lo + span.hi) / 2
+        if mid * mid > value { { lo: span.lo, hi: mid } } else { { lo: mid, hi: span.hi } }
+    })
+    bounds.lo
+}
+
+## The cell of a coordinate; anything left of or above the field is -1.
+cell_of : I64 -> I64
+cell_of = |v| if v < 0 { -1 } else { v / unit }
+
+## ---- flight ------------------------------------------------------------------------
+
+init : U64 -> Model
+init = |seed| fresh(seed, 0, 5)
+
+fresh : U64, U64, U64 -> Model
+fresh = |seed, aim, power| {
+    seed: seed,
+    course: seed % 4,
+    aim: aim,
+    power: power,
+    phase: "aiming",
+    t: 0,
+    px: start_x * unit,
+    py: start_y * unit,
+    vx: 0,
+    vy: 0,
+    gate: 0,
+    pulses: 3,
+    log: [],
+}
+
+launch : Model -> Model
+launch = |m| {
+    speed = 60 * m.power.to_i64_wrap()
+    { ..m, phase: "flying", vx: scaled(cos_of(m.aim), speed), vy: 0 - scaled(sin_of(m.aim), speed) }
+}
+
+fire : Model, U64 -> Model
+fire = |m, d| {
+    { ..m, vx: m.vx + scaled(cos_of(2 * d), 120), vy: m.vy - scaled(sin_of(2 * d), 120), pulses: m.pulses - 1, log: List.append(m.log, { t: m.t, d }) }
+}
+
+## The pull of one well, added to an acceleration.
+pull : { ax : I64, ay : I64 }, I64, I64, Well -> { ax : I64, ay : I64 }
+pull = |acc, px, py, w| {
+    dx = w.x * unit - px
+    dy = w.y * unit - py
+    d2 = dx * dx + dy * dy
+    r2 = if d2 < unit * unit { unit * unit } else { d2 }
+    den = r2 * root(r2)
+    mx = w.mass * 10000000 * abs(dx) / den
+    my = w.mass * 10000000 * abs(dy) / den
+    { ax: if dx >= 0 { acc.ax + mx } else { acc.ax - mx }, ay: if dy >= 0 { acc.ay + my } else { acc.ay - my } }
+}
+
+touches : List(Well), I64, I64 -> Bool
+touches = |wells, x, y| List.any(wells, |w| {
+    dx = w.x * unit - x
+    dy = w.y * unit - y
+    dx * dx + dy * dy < w.radius * unit * w.radius * unit
+})
+
+step : Model -> Model
+step = |m| {
+    c = course_of(m.course)
+    a = List.fold(c.wells, { ax: 0, ay: 0 }, |acc, w| pull(acc, m.px, m.py, w))
+    vx = m.vx + a.ax
+    vy = m.vy + a.ay
+    nx = m.px + vx
+    ny = m.py + vy
+    gate = match List.get(c.gates, m.gate) {
+        Ok(g) => {
+            gx = g.x * unit
+            crossed = (m.px < gx and gx <= nx) or (nx < gx and gx <= m.px)
+            if crossed and ny >= g.y0 * unit and ny < (g.y1 + 1) * unit { m.gate + 1 } else { m.gate }
+        }
+        Err(_) => m.gate
+    }
+    t = m.t + 1
+    phase = if gate == List.len(c.gates) {
+        "arrived"
+    } else if touches(c.wells, nx, ny) {
+        "crashed"
+    } else if nx < 0 or nx >= field_w * unit or ny < 0 or ny >= field_h * unit {
+        "lost"
+    } else if t >= max_ticks {
+        "lost"
+    } else {
+        "flying"
+    }
+    { ..m, px: nx, py: ny, vx: vx, vy: vy, gate: gate, t: t, phase: phase }
+}
+
+advance : Model, U64 -> Model
+advance = |model, n| List.fold(RocList.range(0, n), model, |m, _k| if m.phase == "flying" { step(m) } else { m })
+
+## The coasting path from the launch, as cells, for up to n ticks.
+preview : Model, U64 -> List({ x : I64, y : I64 })
+preview = |m, n| {
+    walk = List.fold(RocList.range(0, n), { m: launch(m), cells: [] }, |acc, _k| {
+        if acc.m.phase == "flying" {
+            next = step(acc.m)
+            { m: next, cells: List.append(acc.cells, { x: cell_of(next.px), y: cell_of(next.py) }) }
+        } else {
+            acc
+        }
+    })
+    List.keep_if(walk.cells, |p| p.x >= 0 and p.x < field_w and p.y >= 0 and p.y < field_h)
+}
+
+score : Model -> U64
+score = |m| 100 * m.gate + (if m.phase == "arrived" { 100 + 50 * m.pulses } else { 0 })
+
+## ---- input ---------------------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |model, _player, raw| {
+    text = Str.trim(raw)
+    if Str.contains(text, "{") {
+        update_event(model, text)
+    } else {
+        args = List.keep_if(Str.split_on(text, " "), |part| part != "")
+        command = RocText.lowercase(List.get(args, 0) ?? "")
+        nums = List.map(List.drop_first(args, 1), |a| match U64.from_str(a) { Ok(v) => v Err(_) => 1000000 })
+        arg = |k| List.get(nums, k) ?? 1000000
+        count = List.len(args)
+        aiming = model.phase == "aiming"
+        flying = model.phase == "flying"
+        if aiming and count == 1 and (command == "a" or command == "left") {
+            { ..model, aim: (model.aim + 15) % 16 }
+        } else if aiming and count == 1 and (command == "d" or command == "right") {
+            { ..model, aim: (model.aim + 1) % 16 }
+        } else if aiming and count == 1 and (command == "w" or command == "up") and model.power < 9 {
+            { ..model, power: model.power + 1 }
+        } else if aiming and count == 1 and (command == "s" or command == "down") and model.power > 1 {
+            { ..model, power: model.power - 1 }
+        } else if aiming and count == 1 and (command == "launch" or command == "space" or command == "enter" or command == "fire") {
+            launch(model)
+        } else if command == "next" and count == 1 and model.phase == "arrived" {
+            init(model.seed + 1)
+        } else if command == "aim" and count == 2 and aiming and arg(0) < 16 and arg(0) != model.aim {
+            { ..model, aim: arg(0) }
+        } else if command == "power" and count == 2 and aiming and arg(0) >= 1 and arg(0) <= 9 and arg(0) != model.power {
+            { ..model, power: arg(0) }
+        } else if command == "launch" and count == 1 and aiming {
+            launch(model)
+        } else if command == "pulse" and count == 2 and flying and model.pulses > 0 and arg(0) < 8 {
+            fire(model, arg(0))
+        } else if command == "tick" and count == 1 and flying {
+            step(model)
+        } else if command == "tick" and count == 2 and flying and arg(0) >= 1 and arg(0) <= max_ticks {
+            advance(model, arg(0))
+        } else if command == "reset" and count == 1 and !aiming {
+            fresh(model.seed, model.aim, model.power)
+        } else if command == "new" and count == 2 and arg(0) < 1000000 {
+            init(arg(0))
+        } else {
+            model
+        }
+    }
+}
+
+## The heading (of 16, or of the 8 even ones) closest to a direction.
+heading_toward : I64, I64, U64 -> U64
+heading_toward = |dx, dy, stride| {
+    best = List.fold(RocList.range(0, 16 / stride), { k: 0, dot: -2000000000 }, |acc, j| {
+        k = j * stride
+        dot = cos_of(k) * dx + sin_of(k) * dy
+        if dot > acc.dot { { k: k, dot: dot } } else { acc }
+    })
+    best.k / stride
+}
+
+## A host tick advances the flight. Before launch a primary click aims at
+## the clicked cell and a secondary click launches; in flight a primary
+## click fires a pulse toward the clicked cell.
+update_event : Model, Str -> Model
+update_event = |model, raw| match RocJson.decode(raw) {
+    Ok(doc) => {
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
+            if model.phase == "flying" { step(model) } else { model }
+        } else {
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release
+            x = tap.x.to_i64_wrap()
+            y = tap.y.to_i64_wrap()
+            inside = x < field_w and y < field_h
+            if !valid or !inside {
+                model
+            } else if model.phase == "aiming" and button == "primary" {
+                dx = x - start_x
+                dy = start_y - y
+                if dx == 0 and dy == 0 { model } else { { ..model, aim: heading_toward(dx, dy, 1) } }
+            } else if model.phase == "aiming" and button == "secondary" {
+                launch(model)
+            } else if model.phase == "flying" and button == "primary" and model.pulses > 0 {
+                dx = x - cell_of(model.px)
+                dy = cell_of(model.py) - y
+                if dx == 0 and dy == 0 { model } else { fire(model, heading_toward(dx, dy, 2)) }
+            } else {
+                model
+            }
+        }
+    }
+    Err(_) => model
+}
+
+## ---- views -----------------------------------------------------------------------
+
+## The field: O and o for wells, | for gates still to clear and : for
+## cleared ones, S for the launch pad, dots for the preview, @ for the probe.
+rows_text : Model -> List(Str)
+rows_text = |m| {
+    c = course_of(m.course)
+    w = field_w.to_u64_wrap()
+    put = |cells, x, y, glyph| {
+        if x >= 0 and x < field_w and y >= 0 and y < field_h {
+            match List.set(cells, (y * field_w + x).to_u64_wrap(), glyph) {
+                Ok(next) => next
+                Err(_) => cells
+            }
+        } else {
+            cells
+        }
+    }
+    blank = List.repeat(" ", (field_w * field_h).to_u64_wrap())
+    gated = List.fold(List.map_with_index(c.gates, |g, k| { g: g, k: k }), blank, |cells, e| {
+        glyph = if e.k < m.gate { ":" } else { "|" }
+        List.fold(RocList.range(e.g.y0.to_u64_wrap(), e.g.y1.to_u64_wrap() + 1), cells, |acc, y| put(acc, e.g.x, y.to_i64_wrap(), glyph))
+    })
+    welled = List.fold(c.wells, gated, |cells, wl| {
+        ring = if wl.radius > 1 { List.fold([{ dx: -1, dy: 0 }, { dx: 1, dy: 0 }, { dx: 0, dy: -1 }, { dx: 0, dy: 1 }], cells, |acc, o| put(acc, wl.x + o.dx, wl.y + o.dy, "o")) } else { cells }
+        put(ring, wl.x, wl.y, "O")
+    })
+    dotted = if m.phase == "aiming" { List.fold(preview(m, 40), welled, |cells, p| put(cells, p.x, p.y, ".")) } else { welled }
+    padded = put(dotted, start_x, start_y, "S")
+    drawn = if m.phase == "aiming" { padded } else { put(padded, cell_of(m.px), cell_of(m.py), "@") }
+    List.map(RocList.range(0, field_h.to_u64_wrap()), |y| Str.join_with(List.sublist(drawn, { start: y * w, len: w }), ""))
+}
+
+view : Model -> Str
+view = |m| {
+    gates = List.len(course_of(m.course).gates)
+    head = "GRAVITY SLALOM seed=${m.seed.to_str()} course ${(m.course + 1).to_str()} - ${m.phase}, tick ${m.t.to_str()}, gates ${m.gate.to_str()}/${gates.to_str()}, pulses ${m.pulses.to_str()}, score ${score(m).to_str()}"
+    edge = "+${Str.join_with(List.repeat("-", field_w.to_u64_wrap()), "")}+"
+    body = List.map(rows_text(m), |row| "|${row}|")
+    aim = "heading ${m.aim.to_str()} (of 16, 0 east, 4 north), power ${m.power.to_str()}"
+    help = if m.phase == "aiming" {
+        "[<][>] aim  [^][v] power  [LAUNCH] space  |  aim <0-15>, power <1-9>, launch, new <seed>"
+    } else if m.phase == "flying" {
+        "click/tap to pulse toward a cell  |  pulse <0-7> (0 east, 2 north), tick [n], reset"
+    } else {
+        if m.phase == "arrived" { "ARRIVED in ${m.t.to_str()} ticks — [NEXT] next course, reset to refly, new <seed>" } else { "reset to fly again, new <seed>" }
+    }
+    Str.join_with(List.concat(List.concat([head, edge], body), [edge, aim, help]), "\n")
+}
+
+layout : Model, U64, U64 -> Str
+layout = |model, _width, _height| view(model)
+
+wants : Model -> Str
+wants = |m| if m.phase == "flying" { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+
+int_json : I64 -> RocJson
+int_json = |n| RocJson.Number(n.to_str())
+
+outcome : Model -> Str
+outcome = |m| if m.phase == "arrived" { "won" } else if m.phase == "crashed" or m.phase == "lost" { "lost" } else { "in_progress" }
+
+records : Model -> Str
+records = |m| {
+    c = course_of(m.course)
+    RocJson.encode_or(
+        RocJson.Object([
+            { key: "app_id", value: RocJson.String("gravity-slalom") },
+            { key: "seed", value: RocJson.Number(m.seed.to_str()) },
+            { key: "course", value: RocJson.Number(m.course.to_str()) },
+            { key: "phase", value: RocJson.String(m.phase) },
+            { key: "tick", value: RocJson.Number(m.t.to_str()) },
+            { key: "aim", value: RocJson.Number(m.aim.to_str()) },
+            { key: "power", value: RocJson.Number(m.power.to_str()) },
+            { key: "probe", value: RocJson.Array([int_json(m.px), int_json(m.py), int_json(m.vx), int_json(m.vy)]) },
+            { key: "gate", value: RocJson.Number(m.gate.to_str()) },
+            { key: "gates", value: RocJson.Array(List.map(c.gates, |g| RocJson.Array([int_json(g.x), int_json(g.y0), int_json(g.y1)]))) },
+            { key: "wells", value: RocJson.Array(List.map(c.wells, |w| RocJson.Array([int_json(w.x), int_json(w.y), int_json(w.mass), int_json(w.radius)]))) },
+            { key: "pulses", value: RocJson.Number(m.pulses.to_str()) },
+            { key: "log", value: RocJson.Array(List.map(m.log, |p| RocJson.Array([RocJson.Number(p.t.to_str()), RocJson.Number(p.d.to_str())]))) },
+            { key: "score", value: RocJson.Number(score(m).to_str()) },
+            { key: "rows", value: RocJson.from_strings(rows_text(m)) },
+            {
+                key: "app_result",
+                value: RocJson.Object([
+                    { key: "app_id", value: RocJson.String("gravity-slalom") },
+                    { key: "result_kind", value: RocJson.String("score") },
+                    { key: "players", value: RocJson.Array([RocJson.String("pilot")]) },
+                    { key: "score", value: RocJson.Number(score(m).to_str()) },
+                    { key: "outcome", value: RocJson.String(outcome(m)) },
+                    { key: "summary", value: RocJson.String("course ${(m.course + 1).to_str()}: ${m.gate.to_str()} of ${List.len(c.gates).to_str()} gates, ${m.pulses.to_str()} pulses left (${m.phase})") },
+                ]),
+            },
+        ]),
+        "{}",
+    )
+}
+
+## ---- snapshot and restore ------------------------------------------------------
+
+## A snapshot is the seed, the launch settings, the pulses with their ticks
+## and the tick reached; restore replays the flight.
+snapshot : Model -> Str
+snapshot = |m| RocJson.encode_or(
+    RocJson.Object([
+        { key: "version", value: RocJson.Number("1") },
+        { key: "seed", value: RocJson.Number(m.seed.to_str()) },
+        { key: "aim", value: RocJson.Number(m.aim.to_str()) },
+        { key: "power", value: RocJson.Number(m.power.to_str()) },
+        { key: "launched", value: RocJson.Bool(m.phase != "aiming") },
+        { key: "pulses", value: RocJson.Array(List.map(m.log, |p| RocJson.Array([RocJson.Number(p.t.to_str()), RocJson.Number(p.d.to_str())]))) },
+        { key: "tick", value: RocJson.Number(m.t.to_str()) },
+        { key: "phase", value: RocJson.String(m.phase) },
+    ]),
+    "{}",
+)
+
+## Replay pulses in order: fly to each pulse's tick, fire, continue.
+replay : Model, List(Pulse), U64 -> Try(Model, [Bad])
+replay = |launched, log, t| {
+    flown = List.fold(log, Ok(launched), |acc, p| { match acc {
+        Ok(m) => {
+            if p.t < m.t or p.d >= 8 or m.pulses == 0 {
+                Err(Bad)
+            } else {
+                at = advance(m, p.t - m.t)
+                if at.t == p.t and at.phase == "flying" { Ok(fire(at, p.d)) } else { Err(Bad) }
+            }
+        }
+        Err(e) => Err(e)
+    } })
+    match flown {
+        Ok(m) => if t >= m.t { Ok(advance(m, t - m.t)) } else { Err(Bad) }
+        Err(e) => Err(e)
+    }
+}
+
+pair_of : RocJson -> Pulse
+pair_of = |json| match RocJson.as_array(json) {
+    Ok(values) => { t: RocJson.as_number_u64_or(List.get(values, 0) ?? RocJson.Null, 0), d: if List.len(values) == 2 { RocJson.as_number_u64_or(List.get(values, 1) ?? RocJson.Null, 0) } else { 99 } }
+    Err(_) => { t: 0, d: 99 }
+}
+
+restore : Str -> Model
+restore = |text| match RocJson.decode(text) {
+    Ok(doc) => {
+        aim = RocJson.get_number_u64_or(doc, "aim", 0)
+        power = RocJson.get_number_u64_or(doc, "power", 0)
+        launched = match RocJson.as_bool(RocJson.get_or_null(doc, "launched")) {
+            Ok(b) => b
+            Err(_) => Bool.False
+        }
+        log = match RocJson.as_array(RocJson.get_or_null(doc, "pulses")) {
+            Ok(values) => List.map(values, pair_of)
+            Err(_) => []
+        }
+        t = RocJson.get_number_u64_or(doc, "tick", 0)
+        base = fresh(RocJson.get_number_u64_or(doc, "seed", 0), aim, power)
+        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and List.len(log) <= 3
+        if !ok {
+            init(0)
+        } else if !launched {
+            if t == 0 and List.is_empty(log) and RocJson.get_string_or(doc, "phase", "") == "aiming" { base } else { init(0) }
+        } else {
+            match replay(launch(base), log, t) {
+                Ok(m) => if m.t == t and m.phase == RocJson.get_string_or(doc, "phase", "") { m } else { init(0) }
+                Err(_) => init(0)
+            }
+        }
+    }
+    Err(_) => init(0)
+}
+
+## ---- helpers -------------------------------------------------------------------
+
+
+## ---- deterministic test oracle -------------------------------------------------
+
+play : Model, List(Str) -> Model
+play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
+
+host_tick : Str
+host_tick = "{\"cap\":\"time.tick\"}"
+
+state : Model -> { phase : Str, t : U64, px : I64, py : I64, vx : I64, vy : I64, gate : U64, pulses : U64, score : U64 }
+state = |m| { phase: m.phase, t: m.t, px: m.px, py: m.py, vx: m.vx, vy: m.vy, gate: m.gate, pulses: m.pulses, score: score(m) }
+
+flight : U64, U64, U64 -> Model
+flight = |seed, aim, power| play(init(seed), ["aim ${aim.to_str()}", "power ${power.to_str()}", "launch", "tick 600"])
+
+## Each course can be flown without a pulse; the end states match an
+## independent reference model of the same integer physics.
+expect state(flight(0, 2, 4)) == { phase: "arrived", t: 53, px: 42549, py: 14348, vx: 748, vy: 1110, gate: 4, pulses: 3, score: 650 }
+expect state(flight(1, 13, 6)) == { phase: "arrived", t: 72, px: 42404, py: 9490, vx: 499, vy: -280, gate: 4, pulses: 3, score: 650 }
+expect state(flight(2, 12, 8)) == { phase: "arrived", t: 77, px: 42315, py: 5511, vx: 473, vy: -209, gate: 4, pulses: 3, score: 650 }
+expect state(flight(3, 4, 5)) == { phase: "arrived", t: 91, px: 42501, py: 12623, vx: 580, vy: -428, gate: 4, pulses: 3, score: 650 }
+
+## Wrong launches crash into a well or leave the field.
+expect state(flight(1, 0, 5)) == { phase: "crashed", t: 25, px: 17460, py: 12000, vx: 1759, vy: 0, gate: 0, pulses: 3, score: 0 }
+expect state(flight(0, 0, 5)) == { phase: "lost", t: 35, px: 15983, py: -45, vx: -217, vy: -632, gate: 0, pulses: 3, score: 0 }
+
+## Pulses change the course; each is logged with its tick.
+expect {
+    m = play(init(0), ["aim 2", "power 4", "launch", "tick 20"])
+    pulsed = play(m, ["pulse 1", "tick 600"])
+    state(m) == { phase: "flying", t: 20, px: 8637, py: 7766, vx: 568, vy: -271, gate: 0, pulses: 3, score: 0 } and state(pulsed) == { phase: "crashed", t: 25, px: 13492, py: 5705, vx: 1460, vy: -467, gate: 1, pulses: 2, score: 100 } and pulsed.log == [{ t: 20, d: 1 }]
+}
+expect {
+    m = play(init(3), ["aim 4", "launch", "tick 30", "pulse 7", "tick 5", "pulse 2", "tick 600"])
+    state(m) == { phase: "crashed", t: 127, px: 35321, py: 11681, vx: -1728, vy: -1333, gate: 2, pulses: 1, score: 200 }
+}
+
+## Clicks aim, launch and pulse; host ticks equal tick commands.
+expect List.map([{ dx: 8, dy: 8 }, { dx: -3, dy: 0 }, { dx: 0, dy: -5 }, { dx: 10, dy: 1 }], |v| heading_toward(v.dx, v.dy, 1)) == [2, 8, 12, 0]
+expect heading_toward(5, -5, 2) == 7 and heading_toward(1, 9, 2) == 2
+expect {
+    aimed = play(init(0), [Pointer.click("primary", 10, 4), "power 4", Pointer.click("secondary", 0, 0)])
+    aimed.aim == 2 and aimed.phase == "flying" and state(advance(aimed, 600)).phase == "arrived"
+}
+expect {
+    m = play(init(2), ["aim 12", "power 8", "launch", host_tick, "tick 8", host_tick])
+    clicked = update(m, 0, Pointer.click("primary", 8, 12))
+    m.t == 10 and clicked.log == [{ t: 10, d: 1 }] and state(advance(clicked, 15)) == { phase: "flying", t: 25, px: 11866, py: 21509, vx: 856, vy: -18, gate: 1, pulses: 2, score: 100 }
+}
+
+## Pulses run out; the flight ends; reset keeps the launch settings.
+expect {
+    m = play(init(1), ["aim 3", "power 2", "launch", "pulse 0", "pulse 0", "pulse 0"])
+    m.pulses == 0 and update(m, 0, "pulse 0") == m and update(m, 0, Pointer.click("primary", 40, 2)) == m
+}
+expect {
+    done = flight(1, 13, 6)
+    again = update(done, 0, "reset")
+    List.all(["tick", "pulse 1", "aim 3", "launch", host_tick], |bad| update(done, 0, bad) == done) and again == play(init(1), ["aim 13", "power 6"]) and Str.contains(wants(done), "[]") and Str.contains(wants(launch(init(1))), "time.tick:50")
+}
+
+## Illegal input leaves the state unchanged.
+expect {
+    m = init(2)
+    List.all(["", "fly", "aim 16", "aim 0", "power 0", "power 10", "power 5", "pulse 1", "tick", "tick 5", "reset", "new x", Pointer.click("primary", 2, 12), Pointer.click("primary", 48, 3), Pointer.click("middle", 4, 4), "{\"type\":\"pointer\",\"event\":\"press\",\"button\":\"primary\",\"x\":4,\"y\":4}", "{bad"], |bad| update(m, 0, bad) == m)
+}
+expect {
+    m = play(init(0), ["launch", "tick 3"])
+    List.all(["aim 3", "power 2", "launch", "pulse 8", "tick 0", "tick 601", Pointer.click("secondary", 9, 9)], |bad| update(m, 0, bad) == m)
+}
+
+## Snapshot and restore replay the flight, before and after the end.
+expect {
+    m = play(init(3), ["aim 4", "launch", "tick 30", "pulse 7", "tick 5", "pulse 2", "tick 12"])
+    back = restore(snapshot(m))
+    back == m and advance(back, 600) == advance(m, 600)
+}
+expect {
+    m = flight(2, 12, 8)
+    restore(snapshot(m)) == m and restore(snapshot(play(init(5), ["aim 7"]))) == play(init(5), ["aim 7"])
+}
+expect restore("{}") == init(0)
+expect {
+    m = play(init(3), ["aim 4", "launch", "tick 30", "pulse 7"])
+    restore(snapshot(m)) == m and restore(snapshot({ ..m, phase: "arrived" })) == init(0) and restore(snapshot({ ..m, t: 900 })) == init(0)
+}
+
+## The view shows the course and the launch preview.
+expect {
+    v = view(play(init(0), ["aim 2", "power 4"]))
+    Str.contains(v, "GRAVITY SLALOM seed=0 course 1 - aiming") and Str.contains(v, "S") and Str.contains(v, "O") and Str.contains(v, "heading 2 (of 16, 0 east, 4 north), power 4") and Str.contains(v, ".")
+}
+
+# Single-key aiming + next-course progression (lane RG oracle).
+expect {
+    aimed = play(init(0), ["d", "d", "w"])
+    done = flight(0, 2, 4)
+    aimed.aim == (init(0).aim + 2) % 16 and aimed.power == init(0).power + 1
+        and update(done, 0, "next") == init(1)
+        and update(init(0), 0, "next") == init(0)
+        and Str.contains(view(done), "[NEXT]")
+        and Str.contains(view(init(0)), "[LAUNCH]")
+}

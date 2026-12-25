@@ -52,14 +52,81 @@ describe("fetchOpenCodeProviderQuota", () => {
     expect(JSON.stringify(result)).not.toContain("fixture-password");
   });
 
-  test("falls back when the server does not yet expose the route", async () => {
+  test("keeps an unbound server route authoritative instead of using the managed store", async () => {
     const result = await fetchOpenCodeProviderQuota({
       baseUrl: "http://127.0.0.1:13420",
       auth: { username: "opencode", password: "fixture-password" },
       providerId: "opendesign",
       fetchImpl: (async () => new Response(null, { status: 404 })) as unknown as typeof fetch,
     });
+    // Oracle: an HTTP response, even 404 for an unbound server credential,
+    // is authoritative; the managed-store fallback is reserved for a
+    // transport failure.
+    expect(result).toMatchObject({
+      providerId: "opendesign",
+      ok: false,
+      configured: true,
+      usage: null,
+      error: "OpenCode provider quota returned HTTP 404",
+    });
+    expect(shouldRunOpenDesignRenewal(result)).toBe(false);
+  });
+
+  test("falls back only when the server request fails at the transport layer", async () => {
+    const result = await fetchOpenCodeProviderQuota({
+      baseUrl: "http://127.0.0.1:13420",
+      auth: { username: "opencode", password: "fixture-password" },
+      providerId: "opendesign",
+      fetchImpl: (async () => {
+        throw new TypeError("connection refused");
+      }) as unknown as typeof fetch,
+    });
     expect(result).toBeNull();
+    expect(shouldRunOpenDesignRenewal(result)).toBe(true);
+  });
+
+  test("keeps malformed server answers authoritative as errors", async () => {
+    const result = await fetchOpenCodeProviderQuota({
+      baseUrl: "http://127.0.0.1:13420",
+      auth: { username: "opencode", password: "fixture-password" },
+      providerId: "opendesign",
+      fetchImpl: (async () => Response.json({ data: { providerId: "other" } })) as unknown as typeof fetch,
+    });
+    expect(result).toMatchObject({
+      providerId: "opendesign",
+      ok: false,
+      configured: true,
+      usage: null,
+      error: "OpenCode provider quota returned an invalid response",
+    });
+    expect(shouldRunOpenDesignRenewal(result)).toBe(false);
+  });
+
+  test("accepts the deployed schema's nullable error field", async () => {
+    // Oracle: GET /openapi.json declares `error: string | null` for the
+    // provider quota payload; a null error is a valid quota answer, not a
+    // malformed response, so the gatherer must adopt it instead of falling
+    // back to the managed-store read.
+    const answer = {
+      data: {
+        providerId: "opendesign",
+        providerName: "Open Design",
+        ok: true,
+        configured: true,
+        usage: { windows: {} },
+        fetchedAt: 1,
+        error: null,
+      },
+    };
+    const result = await fetchOpenCodeProviderQuota({
+      baseUrl: "http://127.0.0.1:13420",
+      auth: { username: "opencode", password: "fixture-password" },
+      providerId: "opendesign",
+      fetchImpl: (async () => Response.json(answer)) as unknown as typeof fetch,
+    });
+    const { error: _error, ...expected } = answer.data;
+    expect(result).toEqual(expected);
+    expect(result?.error).toBeUndefined();
   });
 
   test("rejects malformed or mismatched provider responses", async () => {
@@ -79,6 +146,12 @@ describe("fetchOpenCodeProviderQuota", () => {
           },
         })) as unknown as typeof fetch,
     });
-    expect(result).toBeNull();
+    expect(result).toMatchObject({
+      providerId: "opendesign",
+      ok: false,
+      configured: true,
+      usage: null,
+      error: "OpenCode provider quota returned an invalid response",
+    });
   });
 });

@@ -22,7 +22,7 @@
 //! of recorded DATA frames above each delivered sequence, ordered by stream
 //! then sequence; every rejected RESUME leaves the registry unchanged.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use crate::serve_proxy::{Frame, FrameType, HEADER_BYTES, MAX_FRAME_BODY};
 use crate::serve_proxy_keepalive::ResumeWindow;
 use crate::serve_proxy_resume::{ReplayBuffer, ReplayError};
+use crate::serve_proxy_scheduler::StreamPriority;
 
 /// Length of an opaque session token.
 pub const SESSION_TOKEN_BYTES: usize = 32;
@@ -195,8 +196,117 @@ impl ResumeRequest {
     }
 }
 
-fn unsigned_body(token: &SessionToken, delivered: &[(u32, u64)]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(FIXED_BYTES + delivered.len() * ENTRY_BYTES);
+/// A broker's accepted RESUME boundary: the highest contiguous sequence the
+/// broker will deliver in this replay batch for each restored stream.
+///
+/// Wire payload: stream count (`u32` big-endian), followed by sorted
+/// `(stream ID u32, replay-through sequence u64)` pairs, all big-endian.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumeAck {
+    replay_through: Vec<(u32, u64)>,
+}
+
+impl ResumeAck {
+    /// Builds the replay high-water vector from the accepted request and the
+    /// exact unacknowledged DATA frames returned by the registry.
+    pub fn from_replay(request: &ResumeRequest, replay: &[Frame]) -> Result<Self, ResumeError> {
+        let mut replay_through = request.delivered.clone();
+        replay_through.sort_unstable_by_key(|&(stream_id, _)| stream_id);
+        let mut previous: Option<u32> = None;
+        for &(stream_id, _) in &replay_through {
+            if stream_id == 0 {
+                return Err(ResumeError::Malformed);
+            }
+            if previous == Some(stream_id) {
+                return Err(ResumeError::DuplicateStream { stream_id });
+            }
+            previous = Some(stream_id);
+        }
+        for frame in replay {
+            if frame.ty != FrameType::Data || frame.stream_id == 0 {
+                return Err(ResumeError::Malformed);
+            }
+            let Ok(index) =
+                replay_through.binary_search_by_key(&frame.stream_id, |&(stream_id, _)| stream_id)
+            else {
+                return Err(ResumeError::MissingStream {
+                    stream_id: frame.stream_id,
+                });
+            };
+            if let Some((_, through)) = replay_through.get_mut(index) {
+                *through = (*through).max(frame.seq);
+            }
+        }
+        Ok(Self { replay_through })
+    }
+
+    /// Highest sequence included in this replay batch per stream, sorted by
+    /// leg-local stream ID. A value equal to the delivered position means
+    /// that stream has no DATA frame to replay.
+    pub fn replay_through(&self) -> &[(u32, u64)] {
+        &self.replay_through
+    }
+
+    /// Encodes this acknowledgement as a leg-level RESUME_ACK frame.
+    pub fn to_frame(&self) -> Result<Frame, ResumeError> {
+        if self.replay_through.len() > MAX_RESUME_STREAMS
+            || self
+                .replay_through
+                .iter()
+                .any(|(stream_id, _)| *stream_id == 0)
+            || !self
+                .replay_through
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        {
+            return Err(ResumeError::Malformed);
+        }
+        let count =
+            u32::try_from(self.replay_through.len()).map_err(|_overflow| ResumeError::Malformed)?;
+        let mut payload = Vec::with_capacity(COUNT_BYTES + self.replay_through.len() * ENTRY_BYTES);
+        payload.extend_from_slice(&count.to_be_bytes());
+        for (stream_id, sequence) in &self.replay_through {
+            payload.extend_from_slice(&stream_id.to_be_bytes());
+            payload.extend_from_slice(&sequence.to_be_bytes());
+        }
+        Frame::new(FrameType::ResumeAck, 0, 0, payload).map_err(|_invalid| ResumeError::Malformed)
+    }
+
+    /// Decodes and validates a leg-level RESUME_ACK frame.
+    pub fn from_frame(frame: &Frame) -> Result<Self, ResumeError> {
+        if frame.ty != FrameType::ResumeAck || frame.stream_id != 0 || frame.seq != 0 {
+            return Err(ResumeError::Malformed);
+        }
+        let (count, entries) = frame
+            .payload
+            .split_first_chunk::<COUNT_BYTES>()
+            .ok_or(ResumeError::Malformed)?;
+        let count = usize::try_from(u32::from_be_bytes(*count))
+            .map_err(|_overflow| ResumeError::Malformed)?;
+        if count > MAX_RESUME_STREAMS || entries.len() != count * ENTRY_BYTES {
+            return Err(ResumeError::Malformed);
+        }
+        let mut replay_through = Vec::with_capacity(count);
+        for entry in entries.as_chunks::<ENTRY_BYTES>().0 {
+            let (stream_id, sequence) = entry
+                .split_first_chunk::<4>()
+                .ok_or(ResumeError::Malformed)?;
+            let sequence = sequence.first_chunk::<8>().ok_or(ResumeError::Malformed)?;
+            let stream_id = u32::from_be_bytes(*stream_id);
+            if stream_id == 0
+                || replay_through
+                    .last()
+                    .is_some_and(|(previous, _)| *previous >= stream_id)
+            {
+                return Err(ResumeError::Malformed);
+            }
+            replay_through.push((stream_id, u64::from_be_bytes(*sequence)));
+        }
+        Ok(Self { replay_through })
+    }
+}
+
+fn write_unsigned_body(out: &mut Vec<u8>, token: &SessionToken, delivered: &[(u32, u64)]) {
     out.extend_from_slice(token.as_bytes());
     let count = u32::try_from(delivered.len()).unwrap_or(u32::MAX);
     out.extend_from_slice(&count.to_be_bytes());
@@ -204,12 +314,20 @@ fn unsigned_body(token: &SessionToken, delivered: &[(u32, u64)]) -> Vec<u8> {
         out.extend_from_slice(&stream.to_be_bytes());
         out.extend_from_slice(&seq.to_be_bytes());
     }
+}
+
+fn unsigned_body(token: &SessionToken, delivered: &[(u32, u64)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(FIXED_BYTES + delivered.len() * ENTRY_BYTES);
+    write_unsigned_body(&mut out, token, delivered);
     out
 }
 
 fn signed_message(token: &SessionToken, delivered: &[(u32, u64)]) -> Vec<u8> {
-    let mut message = RESUME_DOMAIN.to_vec();
-    message.extend_from_slice(&unsigned_body(token, delivered));
+    let mut message = Vec::with_capacity(
+        RESUME_DOMAIN.len() + SESSION_TOKEN_BYTES + COUNT_BYTES + delivered.len() * ENTRY_BYTES,
+    );
+    message.extend_from_slice(RESUME_DOMAIN);
+    write_unsigned_body(&mut message, token, delivered);
     message
 }
 
@@ -274,6 +392,7 @@ impl std::error::Error for ResumeError {}
 struct Session {
     identity: VerifyingKey,
     replay: ReplayBuffer,
+    priorities: HashMap<u32, StreamPriority>,
     dead: Option<ResumeWindow>,
 }
 
@@ -303,6 +422,7 @@ impl SessionRegistry {
             Session {
                 identity,
                 replay: ReplayBuffer::new(),
+                priorities: HashMap::new(),
                 dead: None,
             },
         );
@@ -324,6 +444,30 @@ impl SessionRegistry {
         self.sessions
             .get_mut(token)
             .map(|session| &mut session.replay)
+    }
+
+    /// Opens a replay stream with the priority negotiated for the session.
+    pub fn open_stream(
+        &mut self,
+        token: &SessionToken,
+        stream_id: u32,
+        priority: StreamPriority,
+    ) -> bool {
+        let Some(session) = self.sessions.get_mut(token) else {
+            return false;
+        };
+        if !session.replay.open_stream(stream_id) {
+            return false;
+        }
+        session.priorities.insert(stream_id, priority);
+        true
+    }
+
+    /// Priority restored for one stream on a resumed leg.
+    pub fn stream_priority(&self, token: &SessionToken, stream_id: u32) -> Option<StreamPriority> {
+        self.sessions
+            .get(token)
+            .and_then(|session| session.priorities.get(&stream_id).copied())
     }
 
     /// Records that the session's leg died at `now`, opening its resume
@@ -358,6 +502,22 @@ impl SessionRegistry {
         self.sessions.is_empty()
     }
 
+    /// Number of sessions currently holding a live leg (not waiting for resume).
+    pub fn active_count(&self) -> usize {
+        self.sessions
+            .values()
+            .filter(|session| session.dead.is_none())
+            .count()
+    }
+
+    /// Number of disconnected sessions currently inside their resume window.
+    pub fn dead_count(&self) -> usize {
+        self.sessions
+            .values()
+            .filter(|session| session.dead.is_some())
+            .count()
+    }
+
     /// Validates a RESUME arriving on a leg that authenticated as
     /// `authenticated`, and on success returns the unacknowledged DATA tail
     /// ordered by stream then sequence. Nothing changes unless every check
@@ -382,22 +542,24 @@ impl SessionRegistry {
         if !request.verify(&session.identity) {
             return Err(ResumeError::BadSignature);
         }
-        let mut seen = HashSet::with_capacity(request.delivered.len());
-        for &(stream_id, delivered) in &request.delivered {
-            if !seen.insert(stream_id) {
+        let mut ordered = request.delivered.clone();
+        ordered.sort_unstable_by_key(|&(stream_id, _)| stream_id);
+        let mut previous: Option<u32> = None;
+        for &(stream_id, delivered) in &ordered {
+            if previous == Some(stream_id) {
                 return Err(ResumeError::DuplicateStream { stream_id });
             }
+            previous = Some(stream_id);
             session
                 .replay
                 .check_resume(stream_id, delivered)
                 .map_err(|error| ResumeError::Replay { stream_id, error })?;
         }
-        if let Some(stream_id) = session
-            .replay
-            .stream_ids()
-            .into_iter()
-            .find(|stream_id| !seen.contains(stream_id))
-        {
+        if let Some(stream_id) = session.replay.stream_ids().into_iter().find(|stream_id| {
+            ordered
+                .binary_search_by_key(stream_id, |&(seen_id, _)| seen_id)
+                .is_err()
+        }) {
             return Err(ResumeError::MissingStream { stream_id });
         }
 
@@ -405,8 +567,6 @@ impl SessionRegistry {
             .sessions
             .get_mut(&request.token)
             .ok_or(ResumeError::UnknownSession)?;
-        let mut ordered = request.delivered.clone();
-        ordered.sort_unstable_by_key(|&(stream_id, _)| stream_id);
         let mut frames = Vec::new();
         for (stream_id, delivered) in ordered {
             frames.extend(
@@ -430,7 +590,9 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use proptest::prelude::*;
 
-    use super::{MAX_RESUME_STREAMS, ResumeError, ResumeRequest, SessionRegistry, SessionToken};
+    use super::{
+        MAX_RESUME_STREAMS, ResumeAck, ResumeError, ResumeRequest, SessionRegistry, SessionToken,
+    };
     use crate::serve_proxy::{Frame, FrameType};
     use crate::serve_proxy_keepalive::RESUME_WINDOW;
     use crate::serve_proxy_resume::ReplayError;
@@ -731,6 +893,31 @@ mod tests {
             ResumeRequest::sign(token(1), vec![(1, 0); MAX_RESUME_STREAMS], &identity).unwrap();
         let frame = largest.to_frame().unwrap();
         assert_eq!(ResumeRequest::from_frame(&frame).unwrap(), largest);
+    }
+
+    #[test]
+    fn registry_counts_active_and_dead_sessions_and_ack_rejects_bad_vectors() {
+        let identity = key(1);
+        let (mut registry, tok) = registry(&identity);
+        let second = token(11);
+        registry.issue(identity.verifying_key(), second).unwrap();
+        assert_eq!(registry.active_count(), 2);
+        assert_eq!(registry.dead_count(), 0);
+
+        assert!(registry.mark_dead(&tok, Duration::from_secs(5)));
+        assert_eq!(registry.active_count(), 1);
+        assert_eq!(registry.dead_count(), 1);
+
+        let dup_req = ResumeRequest::sign(tok, vec![(2, 0), (2, 1)], &identity).unwrap();
+        assert_eq!(
+            ResumeAck::from_replay(&dup_req, &[]),
+            Err(ResumeError::DuplicateStream { stream_id: 2 })
+        );
+        let zero_req = ResumeRequest::sign(tok, vec![(0, 0), (1, 1)], &identity).unwrap();
+        assert_eq!(
+            ResumeAck::from_replay(&zero_req, &[]),
+            Err(ResumeError::Malformed)
+        );
     }
 
     proptest! {

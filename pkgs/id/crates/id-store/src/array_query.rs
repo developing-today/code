@@ -155,7 +155,9 @@ impl ArraySnapshot {
     pub fn new(mut rows: Vec<QueryRow>) -> Result<Self, QueryError> {
         rows.sort_by(|a, b| cmp_address(a.address.slots(), b.address.slots()));
         for pair in rows.windows(2) {
-            if pair[0].address == pair[1].address {
+            if let [a, b] = pair
+                && a.address == b.address
+            {
                 return Err(QueryError::DuplicateAddress);
             }
         }
@@ -249,7 +251,7 @@ impl ArrayQuery {
     fn matches(&self, address: &ArrayAddress) -> bool {
         let prefix = self.prefix.slots();
         let slots = address.slots();
-        slots.len() >= prefix.len() && slots[..prefix.len()] == prefix[..]
+        slots.starts_with(prefix)
     }
 }
 
@@ -453,6 +455,14 @@ impl CursorPager {
             }
             rows.push(row.clone());
         }
+        if !cancelled && !truncated && cancel.is_some_and(CancelFlag::is_cancelled) {
+            // The scan ended without any row reaching the in-loop check
+            // (no row matched the query/cursor filters, or the snapshot
+            // was empty): a cancelled flag is still the terminal state,
+            // never a completed page.
+            cancelled = true;
+            truncated = true;
+        }
         let terminal = if cancelled {
             Some(TerminalReason::Cancelled)
         } else if truncated {
@@ -512,7 +522,7 @@ impl CursorPager {
         if sealed.len() <= 32 {
             return Err(QueryError::MalformedCursor);
         }
-        let (payload, mac) = sealed.split_at(sealed.len() - 32);
+        let (payload, mac) = sealed.split_at(sealed.len().saturating_sub(32));
         let expected = blake3::keyed_hash(&self.key, payload);
         if mac != expected.as_bytes() {
             return Err(QueryError::UnauthenticatedCursor);
@@ -581,7 +591,7 @@ fn text(s: &str) -> Value {
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
         out.push_str(&format!("{byte:02x}"));
     }

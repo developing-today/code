@@ -2,17 +2,13 @@ name: fleet python tests
 
 # Test verification for the Python suites under pkgs/fleet (#17753).
 #
-# The fleet book's testing chapter catalogues pkgs/fleet/tests/ (five
-# suites: the broker heartbeat/lease SQL, the laptop-agent cutover gate
-# for #16089, the fetch-failure parity suite for #16088, the Python CLI
-# v1 selector contract, and the tailnet proxy env contract) plus the
-# two pkgs/fleet/archer-slack suites as the package's Python test
-# surface — but no workflow, flake check, or other runner ever executed
-# them. This workflow runs all seven on every PR and push to main that
-# touches pkgs/fleet/**.
+# The fleet Python suites are stdlib unittest with no network or
+# credentials. This main-only workflow runs the matching suites after a
+# push to main that touches the paths below. It has no PR trigger, per the
+# repository CI policy.
 #
-# All seven suites are stdlib unittest with no network and no
-# credentials; each file is run individually (the fleet-queue-backup
+# These suites are stdlib unittest with no network and no credentials;
+# each file is run individually (the fleet-queue-backup
 # pattern) so one suite's import-time failure cannot mask the others,
 # and the run fails loudly if the enumeration ever comes up empty.
 
@@ -26,6 +22,8 @@ on:
         pkgs/fleet/crates/fleet-queue/src/turso_queue/**,
         pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py,
         pkgs/fleet/laptop-agent.py,
+        pkgs/fleet/laptop-agent-legacy.py,
+        pkgs/fleet/speculative-verify.py,
         .github/workflows/fleet-python-tests.yml,
       ]
 permissions:
@@ -36,8 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
       - name: pkgs/fleet Python suites (#17753)

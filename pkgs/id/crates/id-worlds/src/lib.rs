@@ -2,22 +2,25 @@
 //!
 //! Step 5 of the pkgs/id crate split (#3447 umbrella, #4408): the
 //! world family lives here, over `id-core`, `id-caps`, `id-store`,
-//! `id-events`, `id-groups` and `id-sync`.
+//! `id-events`, `id-groups`, `id-sync`, and `id-directory`.
 //!
 //! Contents:
 //!
 //! - The runtime: [`world`] (core, actor, replica, replication,
 //!   handle), [`world_session`], [`world_hub`], [`world_net`],
 //!   [`world_store`], [`world_records`], [`world_compile`],
-//!   [`world_functions`], [`world_native`], [`world_fixture`],
-//!   [`world_cache`] and, under the `sandbox` feature, [`sandbox`] —
+//!   [`world_functions`], [`world_intent`], [`world_native`], [`world_fixture`],
+//!   [`world_cache`] and, under the `sandbox-exec` feature, [`sandbox`] —
 //!   the wasmtime guest runner whose fuel budgets are the split's
-//!   determinism canary — and `world_function_host`, the per-function
-//!   instances behind [`world_functions`].
+//!   determinism canary — `world_function_host`, the per-function
+//!   instances behind [`world_functions`], and `world_function_tick`,
+//!   the per-tick mapping over them.
 //! - [`host`]: host mode's supervisor state for #10693 (packet P1) — the
 //!   lifecycle host file, transitions, rebuild, per-state census, and
 //!   the replaying supervisor over one data root; [`host_opener`] puts
-//!   its admission rule around a hub's storage opener.
+//!   its admission rule around a hub's storage opener; [`host_migration`]
+//!   orchestrates atomic live world migration between hosts (#20627);
+//!   [`host_replica`] manages hosted read-only world replicas (#20628).
 //! - [`creator_announcements`]: scheduled creator announcements — the
 //!   durable local schedule and its evaluator, which fires late after
 //!   downtime and records the lateness (#13743).
@@ -45,6 +48,9 @@
 //!   design D1-D3): export, verify and fork, fully offline.
 //! - [`program_update`]: update discovery and the update envelope
 //!   decision for installed program bundles (#8546, design v2 §§4–5).
+//! - [`release_manifest`]: the release manifest — the journal-format
+//!   support window this build reads and writes, derived from the
+//!   journal constants so it cannot drift from the binary (#18850).
 //! - [`program_publish_state`]: draft / published journal facts per
 //!   program version (#13742), keyed to the #6278 bundle record.
 //! - [`safety_appeal`]: appeals against logged moderation actions,
@@ -64,10 +70,61 @@
 //!   folds through the bridge above (step 4 parked it in the facade
 //!   to move together with the bridge; it cannot live in `id-groups`,
 //!   which is below this crate and must not name world types).
+//! - [`capacity_honesty`]: the operator's capacity report — distance
+//!   to cap, measured trend and time-to-cap for members, storage and
+//!   fan-out, with unmeasured or stale dimensions reported as
+//!   unavailable (#23054).
+//! - [`capture_bridge`]: the flat-file high-frequency capture bridge —
+//!   a MAC-chained local ring whose frames seal into compressed
+//!   `id.blob/v1` segments, each committed by one signed journal entry
+//!   and replayed with exact equivalence (#21503).
+//! - Hosted-world operations & persistence: [`host_snapshots`],
+//!   [`host_drill`], [`host_drill_schedule`], [`instance_persistence`],
+//!   [`instance_pool`], [`world_export`], [`world_template`],
+//!   [`world_storage`], [`world_owner_report`], [`world_doctor`],
+//!   [`release_preflight`], plus `#[cfg(unix)]` `host_control` and
+//!   `node_control`.
+//! - Transport, terminal & presentation surfaces: [`multi_transport`],
+//!   [`multi_node_session`], [`world_replication_net`], [`world_profile`],
+//!   [`world_line`], [`world_terminal`], [`world_telnet`],
+//!   [`input_framing`], [`chat_anchor_render`], [`kitty_graphics`],
+//!   [`kitty_still`], [`kitty_fastpath`], [`shell_listing`], plus
+//!   `#[cfg(feature = "ssh")]` `world_ssh` and
+//!   `#[cfg(feature = "sandbox-exec")]` `world_dev`.
+//! - Program gallery & registry: [`program_registry`],
+//!   [`program_registry_net`], [`program_registry_pkarr`],
+//!   [`program_gallery`], [`program_gallery_admission`],
+//!   [`program_gallery_operator`].
+//! - Metering, memoization, attachments & authorization:
+//!   [`account_charge`], [`guest_burn`], [`attachment_dispatch`],
+//!   [`runtime_memo`], [`world_memo`], [`world_memo_shared`],
+//!   [`world_blob_authorization`], [`world_caller_context`].
 //! - The directory cluster — [`directory`], [`directory_auth`],
 //!   [`directory_view`], [`directory_mail`] — is owned by `id-directory`.
 //!   This crate re-exports those modules for compatibility; `WorldCore`
 //!   persists directory state as part of the world runtime.
+//! - Runtime, multi-node, and transport plumbing: [`attachment_dispatch`]
+//!   (#12640), [`instance_persistence`], [`instance_pool`] (#6285),
+//!   [`multi_node_session`] (#20629), [`multi_transport`],
+//!   [`world_blob_authorization`], [`world_caller_context`],
+//!   [`world_profile`], and [`world_replication_net`].
+//! - Hosted-world operations, drills, and custody: [`host_snapshots`]
+//!   (#13739), [`host_drill`] (#13744), [`host_drill_schedule`] (#22982),
+//!   [`release_preflight`], [`world_export`] (#10695), [`world_template`],
+//!   [`world_storage`] (#11776), [`world_owner_report`] (#11774),
+//!   [`world_doctor`], and (`#[cfg(unix)]`) `host_control` (#10696) and
+//!   `node_control` (#10697), plus (`sandbox-exec` feature) `world_dev`.
+//! - Billing and deterministic memoisation: [`account_charge`] (#1067),
+//!   [`guest_burn`] (#1067), [`runtime_memo`], [`world_memo`] (#18747),
+//!   and [`world_memo_shared`].
+//! - Program registry and gallery: [`program_registry`] (#8281),
+//!   [`program_registry_net`], [`program_registry_pkarr`],
+//!   [`program_gallery`] (#10003), [`program_gallery_admission`] (#10005),
+//!   [`program_gallery_operator`] (#10004), and [`shell_listing`].
+//! - Terminal, graphics, and line-mode surfaces: [`chat_anchor_render`]
+//!   (#5873), [`input_framing`], [`kitty_graphics`] (#13623),
+//!   [`kitty_still`] (#13623), [`kitty_fastpath`] (#21541), [`world_line`],
+//!   [`world_terminal`], [`world_telnet`], and (`ssh` feature) `world_ssh`.
 //!
 //! The facade re-exports each module at its historical `id::` path,
 //! so no call site outside the moved modules changed. The module
@@ -82,6 +139,8 @@ pub use id_core::port;
 pub mod account_charge;
 pub mod attachment_dispatch;
 pub mod blob_gate;
+pub mod capacity_honesty;
+pub mod capture_bridge;
 pub mod chat_anchor_render;
 pub mod creator_announcements;
 pub mod creator_dashboard;
@@ -96,11 +155,19 @@ pub mod host;
 #[cfg(unix)]
 pub mod host_control;
 pub mod host_drill;
+pub mod host_drill_schedule;
+pub mod host_migration;
 pub mod host_opener;
+pub mod host_replica;
 pub mod host_snapshots;
 pub mod input_framing;
+pub mod instance_persistence;
+pub mod instance_pool;
+pub mod kitty_fastpath;
 pub mod kitty_graphics;
 pub mod kitty_still;
+pub mod multi_node_session;
+pub mod multi_transport;
 #[cfg(unix)]
 pub mod node_control;
 pub mod program_bundle;
@@ -112,31 +179,42 @@ pub mod program_registry;
 pub mod program_registry_net;
 pub mod program_registry_pkarr;
 pub mod program_update;
+pub mod release_manifest;
+pub mod release_preflight;
+pub mod runtime_memo;
 pub mod safety_appeal;
 pub mod safety_report;
 pub mod safety_review_queue;
 pub mod safety_transparency;
-pub mod multi_transport;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub mod sandbox;
 mod session_host;
 pub mod shell_contract;
+pub mod shell_listing;
 pub mod world;
+pub mod world_blob_authorization;
 pub mod world_cache;
+pub mod world_caller_context;
 pub mod world_compile;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub mod world_dev;
 pub mod world_doctor;
 pub mod world_export;
 pub mod world_fixture;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub mod world_function_host;
+#[cfg(feature = "sandbox-exec")]
+pub mod world_function_tick;
 pub mod world_functions;
 pub mod world_hub;
+pub mod world_intent;
 pub mod world_line;
+pub mod world_memo;
+pub mod world_memo_shared;
 pub mod world_native;
 pub mod world_net;
 pub mod world_owner_report;
+pub mod world_profile;
 pub mod world_records;
 pub mod world_replication_net;
 pub mod world_session;

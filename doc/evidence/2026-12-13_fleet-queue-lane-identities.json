@@ -1,0 +1,15 @@
+{
+  "checked_at": "2026-12-13T12:28:55.726621Z",
+  "d1_database_id": "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb",
+  "interpretation": "Aggregate lane-key identities only; differences are evidence for review, not instructions to copy, delete, or cut over data.",
+  "lane_ids": {
+    "d1_count": 351,
+    "d1_only": 88,
+    "overlap": 263,
+    "turso_count": 263,
+    "turso_only": 0
+  },
+  "read_only": true,
+  "table": "lanes",
+  "turso_database": "fleet-queue"
+}

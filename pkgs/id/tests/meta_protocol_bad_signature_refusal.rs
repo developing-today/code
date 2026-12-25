@@ -1,0 +1,131 @@
+//! Corrupted signature refusal oracle for MetaProtocolAdmission
+//! (P-ING-03, issue #10192).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ed25519_dalek::SigningKey;
+use id::admission::{
+    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK, MAX_ANNOTATIONS_PER_HOOK,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent,
+    OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+};
+use id::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+    ScopeBindingAuthorizer, StaticSignerDirectory,
+};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_sync::protocol::{
+    META_PROTOCOL_DOMAIN, MetaProtocolAdmission, MetaProtocolAdmissionOutcome, MetaRequest,
+};
+
+const RAW: HashProfile = HashProfile::RawBlake3_256;
+const TENANT_A: &str = "tenant-a";
+
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn carrier_full(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    subject: Option<ContentId>,
+    payload: Vec<u8>,
+) -> Envelope {
+    let body = Body {
+        domain: domain.to_string(),
+        context: TENANT_A.to_string(),
+        subject,
+        graph: None,
+        predecessor: None,
+        signer_id: signer.to_string(),
+        key: k.verifying_key().to_bytes(),
+        suite: SUITE_ED25519.to_string(),
+        payload_id: PayloadId::of(RAW, &payload).unwrap(),
+        payload_length: payload.len() as u64,
+    };
+    Envelope::sign(body, payload, k).unwrap()
+}
+
+fn carrier(signer: &str, k: &SigningKey, payload: Vec<u8>) -> Envelope {
+    carrier_full(META_PROTOCOL_DOMAIN, signer, k, None, payload)
+}
+
+fn ctx() -> AdmissionContext {
+    AdmissionContext::new("alice", TENANT_A, "admission:write").unwrap()
+}
+
+fn gate() -> AdmissionGate {
+    let mut dir = StaticSignerDirectory::new();
+    dir.register("alice", key(11).verifying_key().to_bytes());
+    AdmissionGate::new(
+        GatePolicy::admitting([META_PROTOCOL_DOMAIN.to_string()]),
+        dir,
+        ScopeBindingAuthorizer,
+    )
+}
+
+fn gate_with_budget(max_bytes: u64) -> AdmissionGate {
+    let mut dir = StaticSignerDirectory::new();
+    dir.register("alice", key(11).verifying_key().to_bytes());
+    AdmissionGate::new(
+        GatePolicy::admitting([META_PROTOCOL_DOMAIN.to_string()]).with_max_payload_bytes(max_bytes),
+        dir,
+        ScopeBindingAuthorizer,
+    )
+}
+
+struct AllowReauth;
+impl Reauthorizer for AllowReauth {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
+}
+
+#[test]
+fn meta_corrupted_signature_refused_at_gate() {
+    let ledger = Arc::new(MemoryOperationLedger::new());
+    let admission = MetaProtocolAdmission::new(AdmissionPipeline::new(
+        gate(),
+        Arc::new(AllowReauth),
+        ledger.clone(),
+        Arc::new(MemoryOutboxJournal::new()),
+    ));
+    let alice = key(11);
+    let mut env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
+    env.signature[0] ^= 0xff;
+
+    let op_id = OperationId::new("mp-bad-sig").unwrap();
+    let commits = AtomicUsize::new(0);
+    let err = admission
+        .admit_request(op_id.clone(), &env, &ctx(), |_| {
+            commits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(err.stage(), "gate");
+    assert_eq!(err.class(), "bad_signature");
+    assert_eq!(commits.load(Ordering::SeqCst), 0);
+    assert!(ledger.entry(&op_id).is_none());
+}

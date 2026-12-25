@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Drift Haven · Sky Courier</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a2838'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%2380f1c6' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23eef5ff'%3EH%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header>
+      <div class="top">
+        <a class="wordmark" href="/try/store/">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="20" cy="20" r="13" fill="#ffbd7e" />
+            <path d="M3 27Q20 30 37 10Q42 25 3 27" fill="#b6f8dd" />
+            <path
+              d="M10 20Q-3 32 21 25T35 12"
+              fill="none"
+              stroke="#111939"
+              stroke-width="3"
+            />
+            <path d="M33 1l1 4 4 1-4 1-1 4-1-4-4-1 4-1z" fill="#fff" />
+          </svg>
+          Drift Haven</a
+        >
+        <nav aria-label="Play">
+          <a href="#fly" id="solo">Fly solo</a>
+          <a href="#dock" id="social">Shared dock</a>
+        </nav>
+      </div>
+    </header>
+    <main id="main-content" tabindex="-1">
+      <noscript>Enable JavaScript to fly or visit a dock.</noscript>
+      <section id="fly">
+        <div class="headline">
+          <div>
+            <div class="eyebrow" id="voyage">Solo adventure</div>
+            <h1>Sky Courier</h1>
+          </div>
+          <div id="wallet" class="balance"></div>
+        </div>
+        <div class="layout">
+          <div>
+            <figure>
+              <div id="scene" class="scene" aria-hidden="true"></div>
+              <figcaption>
+                <strong id="station"></strong><span id="flights"></span>
+              </figcaption>
+            </figure>
+            <div class="panel routes">
+              <div class="row">
+                <h2>Flight map</h2>
+                <span class="small">Flights are free</span>
+              </div>
+              <p class="muted">
+                Compare prices. Tap a destination to fly with your cargo.
+              </p>
+              <div id="routes" class="trio"></div>
+            </div>
+          </div>
+          <div>
+            <div class="panel contract">
+              <div class="row">
+                <h2 id="request">Your delivery list</h2>
+                <span id="pack" class="badge"></span>
+              </div>
+              <p id="coach" class="coach" role="status">Starting your ship…</p>
+              <div id="market"></div>
+              <p id="report" class="muted" role="status"></p>
+              <button type="button" id="next" class="hot" hidden>Start next voyage →</button>
+            </div>
+            <div class="panel pet">
+              <div class="row">
+                <h2>Pick a companion</h2>
+                <span class="badge" id="tier"></span>
+              </div>
+              <div id="pets" class="trio"></div>
+              <p id="growth" class="muted"></p>
+            </div>
+          </div>
+        </div>
+        <details class="panel">
+          <summary>How to play &amp; keep your voyage</summary>
+          <p>
+            Buy at a low price, fly to another port and sell for more. The port
+            buttons show prices in the same order as the market. Only cargo
+            flown in counts toward a delivery. You can visit a port as often as
+            you like.
+          </p>
+          <p>
+            Meet each delivery target and the credit goal to advance. Each
+            voyage changes the routes and prices. Companions grow with your
+            flights, adding cargo slots. Choose a new companion at any time.
+          </p>
+          <p id="save-help">
+            Progress is cached locally for fast offline access and syncs to
+            Cloudflare when signed in on Launchpad. Your solo game and dock
+            supplies are separate.
+          </p>
+          <div class="actions">
+            <button type="button" id="download">Save to file</button
+            ><button type="button" id="import">Open voyage</button>
+            <input
+              type="file"
+              accept=".json,application/json"
+              id="file"
+              hidden
+            /><button type="button" id="reset">Restart voyage</button>
+          </div>
+          <p>
+            <a
+              data-copy
+              href="/try/haven.download"
+              download="ID-Sky-Courier.html"
+              >Download offline game</a
+            >
+          </p>
+          <p id="storage" role="status"></p>
+        </details>
+      </section>
+      <section id="dock" hidden>
+        <div class="headline">
+          <div>
+            <div class="eyebrow">Public spaceport</div>
+            <h1 id="dock-title">Shared dock</h1>
+          </div>
+          <label
+            >Visit
+            <select id="number" aria-label="Choose a dock"></select
+          ></label>
+        </div>
+        <div class="actions">
+          <button type="button" id="invite">Copy dock link</button
+          ><button type="button" id="refresh">Refresh</button> <a id="chat">Dock chat ↗</a
+          ><a id="forum">Bulletin board ↗</a
+          ><button type="button" hidden id="logout">Sign out</button>
+        </div>
+        <p id="status" role="status"></p>
+        <div id="community"></div>
+      </section>
+      <section class="elsewhere">
+        <a id="puzzle" href="../signal/"
+          ><b>Signal Loom ↗</b
+          ><span
+            >Reconnect a star grid. Share the same puzzle with a friend.</span
+          ></a
+        >
+        <a id="planner" href="../crew/"
+          ><b>Crew Calls ↗</b
+          ><span
+            >Pick a time to meet across time zones and collect replies.</span
+          ></a
+        >
+      </section>
+      <footer>
+        <a href="/try/store/">Open Launchpad</a>
+        <span>Drift Haven · ID</span>
+      </footer>
+    </main>
+    <dialog id="modal">
+      <button type="button" id="close">Close</button>
+      <div id="form"></div>
+    </dialog>
+  </body>
+</html>

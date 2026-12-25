@@ -234,8 +234,8 @@ ${elig.eligible ? `<form method="post" action="/console/api/quota/reset"><input 
         `<p>Reset ${esc(r.poolId)}: ${esc(r.status)}${r.queueTaskId ? ` · queue/task ${esc(r.queueTaskId)}` : ""}${r.confirmedBy ? ` · confirmed by ${esc(r.confirmedBy)} at ${esc(r.confirmedAt)}` : ""}${r.result ? ` · ${esc(r.result)}` : ""}</p>`,
     )
     .join("");
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quota</title>
-<style>*{box-sizing:border-box}body{font:18px/1.5 system-ui,sans-serif;margin:0;padding:1rem;max-width:100%;overflow-x:hidden;overflow-wrap:anywhere}section{margin:0 0 1.25rem}button{min-height:44px}</style>
-<main><h1>Quota</h1><p>As of ${esc(env.asOf)} · Revision ${env.revision} · ${f.stale ? `STALE — showing last-good data (age ${Math.round(f.ageMs / 1000)}s, budget ${Math.round(env.freshnessBudgetMs / 1000)}s)` : "Fresh"}</p>
-${pools}${qs}${rs}</main>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quota</title>
+<style>*{box-sizing:border-box}body{font:18px/1.5 system-ui,sans-serif;margin:0;padding:1rem;max-width:100%;overflow-x:hidden;overflow-wrap:anywhere}section{margin:0 0 1.25rem}button{min-height:44px}</style></head>
+<body><main><h1>Quota</h1><p>As of ${esc(env.asOf)} · Revision ${env.revision} · ${f.stale ? `STALE — showing last-good data (age ${Math.round(f.ageMs / 1000)}s, budget ${Math.round(env.freshnessBudgetMs / 1000)}s)` : "Fresh"}</p>
+${pools}${qs}${rs}</main></body></html>`;
 }

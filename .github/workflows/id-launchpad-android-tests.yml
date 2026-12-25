@@ -1,0 +1,66 @@
+name: id launchpad android tests
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Runs nightly on main and on manual workflow_dispatch (no pull_request
+# triggers per ci-policy.md). Exercises Launchpad Android publisher Python
+# tests, debug/release JVM unit tests, and unsigned debug APK packaging.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "29 7 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: id-launchpad-android-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launchpad-android:
+    name: "full (main tier): Launchpad Android unit tests and debug APK"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Gradle packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-id-launchpad-${{ hashFiles('pkgs/id/android/**/*.gradle.kts', 'pkgs/id/android/gradle.properties') }}
+          restore-keys: |
+            gradle-id-launchpad-
+
+      - name: Run Launchpad Android tests and unsigned debug build
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
+          bash pkgs/id/android/check-android-shell.sh
+          stage="$(mktemp -d)"
+          trap 'rm -rf -- "$stage"' EXIT
+          url=https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          curl --retry 3 -fsSL "$url" -o "$stage/gradle.zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $stage/gradle.zip" | sha256sum -c -
+          unzip -qo "$stage/gradle.zip" -d "$stage"
+          (
+            cd pkgs/id/android
+            "$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
+              -PlaunchpadUnsignedInputs=true \
+              :launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest :launchpad:assembleDebug
+          )

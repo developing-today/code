@@ -1,6 +1,8 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
+import kit.Commands
 
 ## Sticky Notes + Did-It Habit & Expectation Tracker.
 ##
@@ -88,22 +90,7 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -123,7 +110,7 @@ apply_json_cmd = |model, doc| {
             str_field(doc, "id"),
             str_field(doc, "title"),
             str_field(doc, "cadence"),
-            u64_field(doc, "target_count"),
+            RocJson.get_number_u64_or(doc, "target_count", 0),
         )
     } else if kind == "record" or kind == "didit" {
         add_completion(model, str_field(doc, "id"), str_field(doc, "expectation_id"), str_field(doc, "author"))
@@ -151,7 +138,7 @@ apply_line_cmd = |model, raw_line| {
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "note" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             if sp.first == "" {
                 { ..model, stdio_reply: "ERR: usage note <id> <body>" }
             } else {
@@ -163,8 +150,8 @@ apply_line_cmd = |model, raw_line| {
         }
         "expect" => {
             rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             target = match U64.from_str(sp2.first) {
                 Ok(n) => if n == 0 { 1 } else { n }
                 Err(_) => 1
@@ -239,21 +226,48 @@ add_expectation = |model, id, title, cadence, target| {
     { ..model, expectations: List.append(model.expectations, entry), outcome: "expectation-created" }
 }
 
+next_completion_id : List(CompletionRec), U64 -> Str
+next_completion_id = |completions, candidate| {
+    cid = "rec-${U64.to_str(candidate)}"
+    if List.any(completions, |c| c.id == cid) {
+        # The collision path builds one index rather than rescanning the
+        # completions list for every reserved numeric suffix.
+        used = Dict.from_list(List.map_with_index(completions, |c, idx| (c.id, idx)))
+        first_unused_completion_id(used, candidate + 1)
+    } else {
+        cid
+    }
+}
+
+first_unused_completion_id : Dict(Str, U64), U64 -> Str
+first_unused_completion_id = |used, candidate| {
+    cid = "rec-${U64.to_str(candidate)}"
+    if Dict.contains(used, cid) {
+        first_unused_completion_id(used, candidate + 1)
+    } else {
+        cid
+    }
+}
+
 add_completion : Model, Str, Str, Str -> Model
 add_completion = |model, raw_id, exp_id, author| {
-    cid = if raw_id == "" { "rec-${U64.to_str(List.len(model.completions) + 1)}" } else { raw_id }
-    rec = { id: cid, expectation_id: exp_id, author: if author == "" { "A" } else { author } }
-    next_comps = List.append(model.completions, rec)
-    m_mid = { ..model, completions: next_comps }
-    ev = evaluate_expectation(m_mid, exp_id)
-    next_exps = List.map(model.expectations, |e| {
-        if e.id == exp_id and ev.verdict == "satisfied" {
-            { ..e, streak: e.streak + 1 }
-        } else {
-            e
-        }
-    })
-    { ..m_mid, expectations: next_exps, outcome: "completed" }
+    if raw_id != "" and List.any(model.completions, |c| c.id == raw_id) {
+        { ..model, outcome: "completion-already-recorded" }
+    } else {
+        cid = if raw_id == "" { next_completion_id(model.completions, List.len(model.completions) + 1) } else { raw_id }
+        rec = { id: cid, expectation_id: exp_id, author: if author == "" { "A" } else { author } }
+        next_comps = List.append(model.completions, rec)
+        m_mid = { ..model, completions: next_comps }
+        ev = evaluate_expectation(m_mid, exp_id)
+        next_exps = List.map(model.expectations, |e| {
+            if e.id == exp_id and ev.verdict == "satisfied" {
+                { ..e, streak: e.streak + 1 }
+            } else {
+                e
+            }
+        })
+        { ..m_mid, expectations: next_exps, outcome: "completed" }
+    }
 }
 
 add_trusted : Model, Str -> Model
@@ -360,33 +374,33 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "SD1" {
             init(0)
         } else {
-            revs = List.map(arr_field(doc, "revs"), |i| {
+            revs = List.map(RocJson.get_array_or(doc, "revs", []), |i| {
                 note_id: str_field(i, "note_id"),
                 rev_id: str_field(i, "rev_id"),
                 supersedes: str_field(i, "supersedes"),
                 author: str_field(i, "author"),
                 body: str_field(i, "body"),
             })
-            exps = List.map(arr_field(doc, "exps"), |i| {
+            exps = List.map(RocJson.get_array_or(doc, "exps", []), |i| {
                 id: str_field(i, "id"),
                 title: str_field(i, "title"),
                 cadence: str_field(i, "cadence"),
-                target_count: u64_field(i, "target_count"),
-                streak: u64_field(i, "streak"),
+                target_count: RocJson.get_number_u64_or(i, "target_count", 0),
+                streak: RocJson.get_number_u64_or(i, "streak", 0),
             })
-            comps = List.map(arr_field(doc, "comps"), |i| {
+            comps = List.map(RocJson.get_array_or(doc, "comps", []), |i| {
                 id: str_field(i, "id"),
                 expectation_id: str_field(i, "expectation_id"),
                 author: str_field(i, "author"),
             })
-            trusted = List.map(arr_field(doc, "trusted"), as_str_or_empty)
+            trusted = List.map(RocJson.get_array_or(doc, "trusted", []), as_str_or_empty)
             {
                 revs: revs,
                 expectations: exps,
                 completions: comps,
                 trusted_writers: if List.is_empty(trusted) { ["A", "B"] } else { trusted },
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY sticky-didit",
@@ -396,37 +410,13 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str
@@ -436,19 +426,7 @@ tail_after_first_space = |s| {
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
+    if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64
@@ -461,12 +439,6 @@ skip_non_spaces = |bytes, idx, len|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -494,4 +466,34 @@ expect {
     m1 = stdio_update(stdio_init(0), "note n1 Buy milk")
     restored = restore(snapshot(m1))
     List.len(restored.revs) == 1 and restore("bad").events == 0
+}
+
+expect {
+    started = update(init(0), 1, "{\"kind\":\"expectation\",\"id\":\"reading\",\"target_count\":2}")
+    command = "{\"kind\":\"record\",\"id\":\"rec-2\",\"expectation_id\":\"reading\",\"author\":\"A\"}"
+    once = update(started, 1, command)
+    restored = restore(snapshot(once))
+    repeated = update(restored, 1, command)
+    generated = stdio_update(repeated, "didit reading A")
+    conflicting = update(generated, 1, "{\"kind\":\"record\",\"id\":\"rec-3\",\"expectation_id\":\"elsewhere\",\"author\":\"B\"}")
+    evaluate_expectation(once, "reading") == { listed: 1, trusted: 1, verdict: "due" }
+    and repeated.outcome == "completion-already-recorded"
+    and repeated.completions == once.completions and repeated.expectations == once.expectations
+    and stdio_view(generated) == "DIDIT exp=reading listed=2 trusted=2 verdict=satisfied"
+    and List.map(generated.completions, |c| c.id) == ["rec-2", "rec-3"]
+    and List.map(generated.expectations, |e| e.streak) == [1]
+    and conflicting.outcome == "completion-already-recorded"
+    and conflicting.completions == generated.completions and conflicting.expectations == generated.expectations
+}
+
+expect {
+    started = update(init(0), 1, "{\"kind\":\"expectation\",\"id\":\"reading\",\"target_count\":5}")
+    a = update(started, 1, "{\"kind\":\"record\",\"id\":\"rec-4\",\"expectation_id\":\"reading\",\"author\":\"A\"}")
+    b = update(a, 1, "{\"kind\":\"record\",\"id\":\"rec-5\",\"expectation_id\":\"reading\",\"author\":\"A\"}")
+    c = update(b, 1, "{\"kind\":\"record\",\"id\":\"rec-6\",\"expectation_id\":\"reading\",\"author\":\"A\"}")
+    d = stdio_update(c, "didit reading A")
+    e = stdio_update(d, "didit reading A")
+    List.map(e.completions, |r| r.id) == ["rec-4", "rec-5", "rec-6", "rec-7", "rec-8"]
+    and evaluate_expectation(d, "reading") == { listed: 4, trusted: 4, verdict: "due" }
+    and evaluate_expectation(e, "reading") == { listed: 5, trusted: 5, verdict: "satisfied" }
 }

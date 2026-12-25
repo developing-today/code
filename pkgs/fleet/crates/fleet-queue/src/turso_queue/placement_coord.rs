@@ -725,14 +725,35 @@ const LOAD_HEARTBEAT_SECS: i64 = 300;
 /// runner-host repos — the same reads `build_ctx` makes. The
 /// production implementation lives in queue_broker.rs (broker-owned
 /// token, full-coverage host); tests substitute a fake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CoordRunState {
+    Live,
+    Succeeded,
+    OtherTerminal,
+    Unknown,
+}
+
 pub(crate) trait CoordGh {
     /// (running, queued) totals for one host repo.
     fn load_counts(&self, repo: &str) -> Result<(i64, i64), String>;
-    /// Live (in_progress or queued) run ids for one host repo.
+    /// Live (in_progress or queued) run ids for one host repo. An error
+    /// means the list may be incomplete, so no terminal claim is released.
     fn live_run_ids(&self, repo: &str) -> Result<Vec<i64>, String>;
+    /// Read a run's state and verify the response belongs to `run_id`.
+    /// Errors are API failures; Unknown is a successful but inconclusive read.
+    fn run_state(&self, repo: &str, run_id: i64) -> Result<CoordRunState, String>;
     /// Terminal runs resolve to their billable minutes; live runs
     /// resolve to None. Errors leave the claim alone.
     fn run_actual_minutes(&self, repo: &str, run_id: i64) -> Result<Option<f64>, String>;
+}
+
+/// Cap detail reads in one pass so stale confirmed rows cannot make a
+/// coordinator sweep issue an unbounded number of GitHub requests.
+const MAX_GITHUB_TERMINAL_LOOKUPS_PER_SWEEP: i64 = 50;
+
+fn coordinator_sweep_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
 }
 
 /// Runner-host repos per owner — the same derivation `build_ctx`
@@ -843,6 +864,135 @@ pub(crate) fn coord_minutes_between(start: &str, end: &str) -> Option<f64> {
     Some(1.0f64.max((secs as f64 / 60.0).ceil()))
 }
 
+/// Bound the diagnostic sample so coordinator observability cannot
+/// make a sweep proportional to an unbounded historical claims table.
+const MAX_COORDINATOR_CLAIM_AGE_SAMPLE: i64 = 10_000;
+
+/// Count a bounded sample of claims by lifecycle state and creation
+/// age. Buckets are `<5m`, `5m-30m`, `30m-2h`, `>=2h`, and `unknown`
+/// (malformed timestamps). At most the first 10,000 rows are read;
+/// `truncated` warns when one additional row proves the sample incomplete.
+fn coordinator_claim_state_age_counts(t: &TursoBackend, now: &str) -> Result<Value, TErr> {
+    let mut rows = t.query_objs(
+        "SELECT state, created_at FROM placement_claims LIMIT ?",
+        &[Arg::Int(MAX_COORDINATOR_CLAIM_AGE_SAMPLE + 1)],
+        &[],
+    )?;
+    let truncated = rows.len() as i64 > MAX_COORDINATOR_CLAIM_AGE_SAMPLE;
+    rows.truncate(MAX_COORDINATOR_CLAIM_AGE_SAMPLE as usize);
+    let states = [
+        "claimed",
+        "queued",
+        "granted",
+        "confirmed",
+        "released",
+        "expired",
+        "settled",
+        "other",
+    ];
+    let buckets = ["lt_5m", "5m_to_30m", "30m_to_2h", "gte_2h", "unknown"];
+    let mut counts = serde_json::Map::new();
+    for state in states {
+        let mut by_age = serde_json::Map::new();
+        for bucket in buckets {
+            by_age.insert(bucket.to_string(), json!(0));
+        }
+        counts.insert(state.to_string(), Value::Object(by_age));
+    }
+    let now_epoch = coord_parse_iso(now);
+    for row in &rows {
+        let raw_state = row.get("state").and_then(Value::as_str).unwrap_or("other");
+        let state = if counts.contains_key(raw_state) {
+            raw_state
+        } else {
+            "other"
+        };
+        let age_bucket = match (
+            now_epoch,
+            row.get("created_at")
+                .and_then(Value::as_str)
+                .and_then(coord_parse_iso),
+        ) {
+            (Some(now), Some(created)) => {
+                let age = (now - created).max(0);
+                if age < 5 * 60 {
+                    "lt_5m"
+                } else if age < 30 * 60 {
+                    "5m_to_30m"
+                } else if age < 2 * 60 * 60 {
+                    "30m_to_2h"
+                } else {
+                    "gte_2h"
+                }
+            }
+            _ => "unknown",
+        };
+        let n = counts[state][age_bucket].as_i64().unwrap_or(0) + 1;
+        counts[state][age_bucket] = json!(n);
+    }
+    Ok(json!({
+        "as_of": now,
+        "bucket_boundaries_seconds": {"lt_5m": [0, 299], "5m_to_30m": [300, 1799], "30m_to_2h": [1800, 7199], "gte_2h": [7200, null]},
+        "sample_limit": MAX_COORDINATOR_CLAIM_AGE_SAMPLE,
+        "sampled_claims": rows.len(),
+        "truncated": truncated,
+        "counts": counts,
+    }))
+}
+
+/// Drain the claim-contention counters into one aggregate
+/// `claim_contention` event for the interval since the last
+/// report (#26841 item 3, design §4.3): total claims, total race
+/// losses, and the conflict fraction losses / (claims + losses).
+/// One event per sweep interval WITH activity — an idle interval
+/// records nothing, so the 20 s sweep cannot flood the event
+/// store, and a lost race never gets its own event. Returns the
+/// event detail, or Null when the interval had no pick activity.
+/// The reported_* watermark advances to the totals read here, so
+/// increments landing during the drain count in the next
+/// interval, never twice and never lost.
+fn record_claim_contention_event(t: &TursoBackend, now: &str) -> Result<Value, TErr> {
+    let rows = t.query_objs(
+        "SELECT claims, losses, reported_claims, reported_losses, reported_at \
+         FROM claim_contention_counters WHERE id = 1",
+        &[],
+        &[],
+    )?;
+    let Some(row) = rows.into_iter().next() else {
+        return Ok(Value::Null);
+    };
+    let get = |k: &str| row.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let (claims_total, losses_total) = (get("claims"), get("losses"));
+    let claims = (claims_total - get("reported_claims")).max(0);
+    let losses = (losses_total - get("reported_losses")).max(0);
+    if claims + losses == 0 {
+        return Ok(Value::Null);
+    }
+    let detail = json!({
+        "claims": claims,
+        "losses": losses,
+        "conflict_fraction": losses as f64 / (claims + losses) as f64,
+        "interval_start": row.get("reported_at").cloned().unwrap_or(Value::Null),
+        "interval_end": now,
+    });
+    t.exec(
+        "INSERT INTO events (worker_id, task_id, kind, detail, created_at) \
+         VALUES ('coordinator-sweep', NULL, 'claim_contention', ?, ?)",
+        &[Arg::Text(detail.to_string()), Arg::Text(now.to_string())],
+    )?;
+    t.exec(
+        "UPDATE claim_contention_counters \
+         SET reported_claims = ?, reported_losses = ?, reported_at = ? \
+         WHERE id = 1",
+        &[
+            Arg::Int(claims_total),
+            Arg::Int(losses_total),
+            Arg::Text(now.to_string()),
+        ],
+    )?;
+    Ok(detail)
+}
+
 /// The sweep: refresh the true load view, expire stale holds,
 /// settle finished Blacksmith runs, recompute the counters from
 /// the claims table (self-healing), and grant the waitlist FIFO
@@ -852,10 +1002,17 @@ pub(crate) fn coord_minutes_between(start: &str, end: &str) -> Option<f64> {
 /// bad row never aborts the pass. Returns the pass summary (the
 /// broker thread logs it).
 pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -> Value {
+    // The broker caller has its own single-flight flag. This shared
+    // guard also serializes direct callers and multiple broker states
+    // in one process, so recompute and FIFO grant cannot race each other.
+    let _sweep_guard = coordinator_sweep_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut errors: Vec<Value> = Vec::new();
     let mut refreshed: i64 = 0;
     let mut expired: i64 = 0;
     let mut settled: i64 = 0;
+    let mut github_released: i64 = 0;
     let mut granted: i64 = 0;
     let registry = match coord_registry() {
         Ok(r) => r,
@@ -1029,8 +1186,8 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
         }
         Err(e) => errors.push(json!(format!("expire scan: {e}"))),
     }
-    // (3) Settle: confirmed Blacksmith claims whose runs are
-    // terminal convert the reservation to actual use.
+    // (3) Settle confirmed Blacksmith claims whose runs are terminal
+    // and convert their reservation to actual use.
     let done = t.query_objs(
         "SELECT handle, surface, run_id, est_minutes, budget_month \
         FROM placement_claims WHERE state = 'confirmed' AND kind = 'blacksmith' \
@@ -1067,12 +1224,20 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                 }
                 match gh.run_actual_minutes(&repo, run_id) {
                     Ok(Some(actual)) => {
-                        let step: Result<(), TErr> = (|| {
-                            t.exec(
+                        let step: Result<bool, TErr> = (|| {
+                            let changed = t.exec(
                                 "UPDATE placement_claims SET state = 'settled', updated_at = ? \
-                                WHERE handle = ?",
-                                &[Arg::Text(now.to_string()), Arg::Text(handle.clone())],
+                                WHERE handle = ? AND state = 'confirmed' AND kind = 'blacksmith' \
+                                AND run_id = ?",
+                                &[
+                                    Arg::Text(now.to_string()),
+                                    Arg::Text(handle.clone()),
+                                    Arg::Int(run_id),
+                                ],
                             )?;
+                            if changed.affected == 0 {
+                                return Ok(false);
+                            }
                             t.exec(
                                 "UPDATE placement_budgets \
                                 SET reserved_minutes = CASE WHEN reserved_minutes > ? \
@@ -1088,10 +1253,11 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                                     Arg::Text(surface.clone()),
                                 ],
                             )?;
-                            Ok(())
+                            Ok(true)
                         })();
                         match step {
-                            Ok(()) => settled += 1,
+                            Ok(true) => settled += 1,
+                            Ok(false) => {}
                             Err(e) => errors.push(json!(format!("settle {handle}: {e}"))),
                         }
                     }
@@ -1101,6 +1267,82 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             }
         }
         Err(e) => errors.push(json!(format!("settle scan: {e}"))),
+    }
+    // Confirmed GitHub claims are released only after a complete owner
+    // live-list read and a correlated, recognized terminal result. A failed
+    // job still frees its slot. Its session conclusion is unchanged.
+    // Live IDs need no detail call; a run absent from a complete list
+    // is checked directly to distinguish a stale list from completion.
+    let gh_done = t.query_objs(
+        "SELECT handle, owner, surface, run_id FROM placement_claims \
+        WHERE state = 'confirmed' AND kind = 'github-actions' AND run_id IS NOT NULL \
+        ORDER BY updated_at, handle LIMIT ?",
+        &[Arg::Int(MAX_GITHUB_TERMINAL_LOOKUPS_PER_SWEEP)],
+        &[],
+    );
+    match gh_done {
+        Ok(rows) => {
+            for row in rows {
+                let handle = row.get("handle").and_then(|v| v.as_str()).unwrap_or("");
+                let owner = row.get("owner").and_then(|v| v.as_str()).unwrap_or("");
+                let surface = row.get("surface").and_then(|v| v.as_str()).unwrap_or("");
+                let Some(run_id) = row.get("run_id").and_then(|v| v.as_i64()) else {
+                    continue;
+                };
+                // Rotate every examined row, even when live or inconclusive:
+                // otherwise the same first 50 claims starve all later rows.
+                // This is observation bookkeeping, not terminal evidence.
+                if let Err(e) = t.exec(
+                    "UPDATE placement_claims SET updated_at = ? \
+                    WHERE handle = ? AND state = 'confirmed' AND kind = 'github-actions' \
+                    AND owner = ? AND surface = ? AND run_id = ?",
+                    &[
+                        Arg::Text(now.to_string()),
+                        Arg::Text(handle.to_string()),
+                        Arg::Text(owner.to_string()),
+                        Arg::Text(surface.to_string()),
+                        Arg::Int(run_id),
+                    ],
+                ) {
+                    errors.push(json!(format!("observe {handle}: {e}")));
+                    continue;
+                }
+                let Some(live) = live_by_owner.get(owner) else {
+                    // The owner refresh failed or was incomplete.
+                    continue;
+                };
+                if live.contains(&run_id) {
+                    continue;
+                }
+                let repo = coord_surface_repo(&registry, surface);
+                if repo.is_empty() {
+                    continue;
+                }
+                match gh.run_state(&repo, run_id) {
+                    Ok(CoordRunState::Succeeded | CoordRunState::OtherTerminal) => {
+                        match t.exec(
+                            "UPDATE placement_claims SET state = 'released', updated_at = ? \
+                            WHERE handle = ? AND owner = ? AND surface = ? \
+                            AND state = 'confirmed' AND kind = 'github-actions' AND run_id = ?",
+                            &[
+                                Arg::Text(now.to_string()),
+                                Arg::Text(handle.to_string()),
+                                Arg::Text(owner.to_string()),
+                                Arg::Text(surface.to_string()),
+                                Arg::Int(run_id),
+                            ],
+                        ) {
+                            Ok(changed) if changed.affected == 1 => github_released += 1,
+                            Ok(_) => {}
+                            Err(e) => errors.push(json!(format!("release {handle}: {e}"))),
+                        }
+                    }
+                    Ok(CoordRunState::Live | CoordRunState::Unknown) => {}
+                    Err(e) => errors.push(json!(format!("run {repo}/{run_id}: {e}"))),
+                }
+            }
+        }
+        Err(e) => errors.push(json!(format!("github terminal scan: {e}"))),
     }
     // (4) Recompute: claims_active from the claims table, so a
     // crashed or partitioned broker heals instead of leaking
@@ -1241,8 +1483,8 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             let grant_at = coord_parse_iso(now)
                 .map(|base| coord_iso_from_epoch(base + GRANT_TTL_SECS))
                 .unwrap_or_else(|| now.to_string());
-            let step: Result<(), TErr> = (|| {
-                t.exec(
+            let step: Result<bool, TErr> = (|| {
+                let changed = t.exec(
                     "UPDATE placement_claims SET state = 'granted', expires_at = ?, \
                     updated_at = ? WHERE handle = ? AND state = 'queued'",
                     &[
@@ -1251,15 +1493,34 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                         Arg::Text(handle.clone()),
                     ],
                 )?;
+                if changed.affected == 0 {
+                    // Another sweep won the queued->granted transition. Undo
+                    // only the budget reservation made by this losing attempt.
+                    if kind == "blacksmith" && !bmonth.is_empty() && bmonth == month {
+                        t.exec(
+                            "UPDATE placement_budgets \
+                            SET reserved_minutes = MAX(0, reserved_minutes - ?), updated_at = ? \
+                            WHERE month = ? AND surface = ?",
+                            &[
+                                Arg::Float(est),
+                                Arg::Text(now.to_string()),
+                                Arg::Text(bmonth.clone()),
+                                Arg::Text(surface.clone()),
+                            ],
+                        )?;
+                    }
+                    return Ok(false);
+                }
                 t.exec(
                     "UPDATE placement_owner_state SET claims_active = claims_active + 1, \
                     updated_at = ? WHERE owner = ?",
                     &[Arg::Text(now.to_string()), Arg::Text(owner.clone())],
                 )?;
-                Ok(())
+                Ok(true)
             })();
             match step {
-                Ok(()) => granted += 1,
+                Ok(true) => granted += 1,
+                Ok(false) => break,
                 Err(e) => {
                     errors.push(json!(format!("grant {handle}: {e}")));
                     break;
@@ -1267,12 +1528,32 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             }
         }
     }
+    let claim_state_age_counts = match coordinator_claim_state_age_counts(t, now) {
+        Ok(counts) => counts,
+        Err(e) => {
+            errors.push(json!(format!("claim state/age counts: {e}")));
+            Value::Null
+        }
+    };
+    // (6) Claim contention: one aggregate event for the interval
+    // since the last report (#26841 item 3). Failure-tolerant
+    // like every other leg.
+    let claim_contention = match record_claim_contention_event(t, now) {
+        Ok(detail) => detail,
+        Err(e) => {
+            errors.push(json!(format!("claim contention: {e}")));
+            Value::Null
+        }
+    };
     json!({
         "ok": true,
         "refreshed": refreshed,
         "expired": expired,
         "settled": settled,
+        "github_released": github_released,
         "granted": granted,
+        "claim_state_age_counts": claim_state_age_counts,
+        "claim_contention": claim_contention,
         "errors": errors,
     })
 }
@@ -1656,7 +1937,11 @@ mod placement_coord_tests {
                 ("developing-today/code".to_string(), (2, 1)),
             ]),
             live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::new(),
+            run_errors: HashMap::new(),
             terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
         };
         for i in 0..9 {
             let out = claim(&t, &format!("gh{i:02}"), "fleet-org", json!({}));
@@ -1776,7 +2061,11 @@ mod placement_coord_tests {
     struct FakeGh {
         loads: HashMap<String, (i64, i64)>,
         live: HashMap<String, Vec<i64>>,
+        live_errors: HashMap<String, String>,
+        run_states: HashMap<(String, i64), CoordRunState>,
+        run_errors: HashMap<(String, i64), String>,
         terminal: HashMap<(String, i64), f64>,
+        run_calls: Mutex<Vec<i64>>,
     }
 
     impl CoordGh for FakeGh {
@@ -1784,11 +2073,410 @@ mod placement_coord_tests {
             Ok(self.loads.get(repo).copied().unwrap_or((0, 0)))
         }
         fn live_run_ids(&self, repo: &str) -> Result<Vec<i64>, String> {
+            if let Some(error) = self.live_errors.get(repo) {
+                return Err(error.clone());
+            }
             Ok(self.live.get(repo).cloned().unwrap_or_default())
+        }
+        fn run_state(&self, repo: &str, run_id: i64) -> Result<CoordRunState, String> {
+            self.run_calls.lock().unwrap().push(run_id);
+            let key = (repo.to_string(), run_id);
+            if let Some(error) = self.run_errors.get(&key) {
+                return Err(error.clone());
+            }
+            Ok(self
+                .run_states
+                .get(&key)
+                .copied()
+                .unwrap_or(CoordRunState::Unknown))
         }
         fn run_actual_minutes(&self, repo: &str, run_id: i64) -> Result<Option<f64>, String> {
             Ok(self.terminal.get(&(repo.to_string(), run_id)).copied())
         }
+    }
+
+    fn seed_confirmed_github_with_waiter(t: &TursoBackend, run_id: i64) {
+        for i in 0..20 {
+            let handle = format!("gh-held-{i:02}");
+            let out = claim(t, &handle, "fleet-org", json!({}));
+            assert_eq!(out["status"], "claimed", "{i}: {out}");
+            if i == 0 {
+                let confirmed =
+                    verb_placement_confirm(t, &json!({"handle": handle, "run_id": run_id}));
+                assert_eq!(confirmed["state"], "confirmed", "{confirmed}");
+            }
+        }
+        let queued = claim(t, "gh-waiter", "fleet-org", json!({}));
+        assert_eq!(queued["status"], "queued", "{queued}");
+        let younger = claim(t, "gh-waiter-younger", "fleet-org", json!({}));
+        assert_eq!(younger["status"], "queued", "{younger}");
+        // Oracle: deterministic FIFO ages, independent of wall-clock resolution.
+        t.exec(
+            "UPDATE placement_claims SET created_at = ? WHERE handle = 'gh-waiter'",
+            &[Arg::Text("2020-01-01T00:00:00Z".to_string())],
+        )
+        .unwrap();
+    }
+
+    fn confirmed_state(t: &TursoBackend, handle: &str) -> String {
+        verb_placement_claim_status(t, &json!({"handle": handle}))["claim"]["state"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn coordinator_sweep_bounded_scan_rotates_past_fifty_unknown_claims() {
+        // Oracle: two bounded passes must reach the 51st row even while
+        // the first 50 remain unresolved. Each pass reads at most 50 details.
+        let t = fake_backend();
+        let now = now_iso();
+        let old = coord_iso_from_epoch(coord_parse_iso(&now).unwrap() - 10);
+        for id in 1..=51 {
+            t.exec(
+                "INSERT INTO placement_claims \
+                (handle, owner, surface, kind, seat, state, run_id, created_at, updated_at) \
+                VALUES (?, 'developing-today', 'fleet-org', 'github-actions', 'test', 'confirmed', ?, ?, ?)",
+                &[
+                    Arg::Text(format!("rotate-{id:03}")),
+                    Arg::Int(id),
+                    Arg::Text(old.clone()),
+                    Arg::Text(old.clone()),
+                ],
+            ).unwrap();
+        }
+        let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+        let gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, 51), CoordRunState::Succeeded)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+        let first = coordinator_sweep(&t, &gh, &now);
+        assert_eq!(first["github_released"], 0, "{first}");
+        assert_eq!(gh.run_calls.lock().unwrap().len(), 50);
+        gh.run_calls.lock().unwrap().clear();
+        let later = coord_iso_from_epoch(coord_parse_iso(&now).unwrap() + 1);
+        let second = coordinator_sweep(&t, &gh, &later);
+        assert_eq!(second["github_released"], 1, "{second}");
+        assert!(gh.run_calls.lock().unwrap().contains(&51));
+        assert!(gh.run_calls.lock().unwrap().len() <= 50);
+        assert_eq!(confirmed_state(&t, "rotate-051"), "released");
+        assert_eq!(confirmed_state(&t, "rotate-001"), "confirmed");
+    }
+
+    #[test]
+    fn coordinator_sweep_confirmed_github_success_releases_once_and_grants_fifo() {
+        check_terminal_release(CoordRunState::Succeeded);
+    }
+
+    #[test]
+    fn coordinator_sweep_failed_or_cancelled_run_also_releases_exactly_one_slot() {
+        check_terminal_release(CoordRunState::OtherTerminal);
+    }
+
+    fn check_terminal_release(state: CoordRunState) {
+        let t = fake_backend();
+        let run_id = 7001;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+        let gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, run_id), state)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+
+        let first = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(first["github_released"], 1, "{first}");
+        assert_eq!(first["granted"], 1, "{first}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+
+        let second = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(second["github_released"], 0, "{second}");
+        assert_eq!(second["granted"], 0, "{second}");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+    }
+
+    #[test]
+    fn coordinator_sweep_concurrent_terminal_passes_release_and_grant_once() {
+        let t = std::sync::Arc::new(fake_backend());
+        let run_id = 7050;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+        let gh = std::sync::Arc::new(FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        });
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let t = t.clone();
+                let gh = gh.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    coordinator_sweep(&t, gh.as_ref(), &now_iso())
+                })
+            })
+            .collect();
+        barrier.wait();
+        let summaries: Vec<_> = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect();
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|s| s["github_released"].as_i64().unwrap())
+                .sum::<i64>(),
+            1,
+            "{summaries:?}"
+        );
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|s| s["granted"].as_i64().unwrap())
+                .sum::<i64>(),
+            1,
+            "{summaries:?}"
+        );
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        let load = verb_placement_load(&t, &json!({}));
+        let owner = load["owners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["owner"] == "developing-today")
+            .unwrap();
+        assert_eq!(owner["claims_active"], 20, "{load}");
+    }
+
+    #[test]
+    fn coordinator_sweep_confirmed_github_live_and_uncertain_states_keep_reservation() {
+        for state in [CoordRunState::Live, CoordRunState::Unknown] {
+            let t = fake_backend();
+            let run_id = 7100;
+            seed_confirmed_github_with_waiter(&t, run_id);
+            let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+            let gh = FakeGh {
+                loads: HashMap::new(),
+                live: HashMap::new(),
+                live_errors: HashMap::new(),
+                run_states: HashMap::from([((repo, run_id), state)]),
+                run_errors: HashMap::new(),
+                terminal: HashMap::new(),
+                run_calls: Mutex::new(Vec::new()),
+            };
+            let summary = coordinator_sweep(&t, &gh, &now_iso());
+            assert_eq!(summary["github_released"], 0, "{state:?}: {summary}");
+            assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+            assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        }
+    }
+
+    #[test]
+    fn coordinator_sweep_confirmed_github_partial_live_list_and_detail_errors_keep_reservation() {
+        let t = fake_backend();
+        let run_id = 7200;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let registry = coord_registry().unwrap();
+        let repo = coord_surface_repo(&registry, "fleet-org");
+        let owner_repo = coord_hosts(&registry)["developing-today"][0].clone();
+        let mut gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::from([(owner_repo, "partial GitHub live-list read".to_string())]),
+            run_states: HashMap::from([((repo.clone(), run_id), CoordRunState::Succeeded)]),
+            run_errors: HashMap::from([((repo, run_id), "GitHub detail unavailable".to_string())]),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+
+        let summary = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(summary["github_released"], 0, "{summary}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert!(
+            !summary["errors"].as_array().unwrap().is_empty(),
+            "{summary}"
+        );
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+        // Independently exercise a detail error after a complete list.
+        gh.live_errors.clear();
+        let failed_detail = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+        assert_eq!(failed_detail["github_released"], 0, "{failed_detail}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+    }
+
+    #[test]
+    fn coordinator_sweep_confirmed_github_run_lifecycle_releases_once_and_grants_fifo() {
+        let t = fake_backend();
+        let run_id = 7300;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let registry = coord_registry().unwrap();
+        let repo = coord_surface_repo(&registry, "fleet-org");
+        let mut gh = FakeGh {
+            // A complete live snapshot plus (running=0, queued=1) models the
+            // queued observation after the client has stopped polling.
+            loads: HashMap::from([(repo.clone(), (0, 1))]),
+            live: HashMap::from([(repo.clone(), vec![run_id])]),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo.clone(), run_id), CoordRunState::Live)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+
+        let queued = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(queued["github_released"], 0, "{queued}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+
+        // The next complete snapshot observes the same run executing. The
+        // coordinator still trusts live-list membership and does not poll a
+        // client or ask for terminal detail.
+        gh.loads.insert(repo.clone(), (1, 0));
+        let running = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(running["github_released"], 0, "{running}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+
+        // After the run leaves the complete live snapshot, successful
+        // terminal detail releases exactly once and advances the oldest
+        // waiter, leaving the younger waiter queued.
+        gh.loads.insert(repo.clone(), (0, 0));
+        gh.live.clear();
+        gh.run_states
+            .insert((repo.clone(), run_id), CoordRunState::Succeeded);
+        let terminal = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(terminal["github_released"], 1, "{terminal}");
+        assert_eq!(terminal["granted"], 1, "{terminal}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+
+        let repeated = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(repeated["github_released"], 0, "{repeated}");
+        assert_eq!(repeated["granted"], 0, "{repeated}");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+    }
+
+    /// The fixed-clock oracle pins every inclusive lower bucket edge,
+    /// malformed timestamp handling, and zero-filled state/age cells.
+    #[test]
+    fn coordinator_claim_state_age_counts() {
+        let t = fake_backend();
+        for (handle, state, created_at) in [
+            ("age-fresh", "claimed", "2026-12-13T00:55:01Z"),
+            ("age-5m", "queued", "2026-12-13T00:55:00Z"),
+            ("age-30m", "granted", "2026-12-13T00:30:00Z"),
+            ("age-2h", "confirmed", "2026-12-12T23:00:00Z"),
+            ("age-invalid", "released", "not-a-timestamp"),
+        ] {
+            let sql = format!(
+                "INSERT INTO placement_claims (handle, owner, surface, kind, seat, state, est_minutes, created_at, updated_at) VALUES ('{handle}', 'developing-today', 'fleet-org', 'github-actions', 'test-seat', '{state}', 1, '{created_at}', '2026-12-13T01:00:00Z')"
+            );
+            t.exec(&sql, &[]).unwrap();
+        }
+
+        let counts = super::coordinator_claim_state_age_counts(&t, "2026-12-13T01:00:00Z").unwrap();
+        assert_eq!(counts["sampled_claims"], 5, "{counts}");
+        assert_eq!(counts["truncated"], false, "{counts}");
+        assert_eq!(counts["counts"]["claimed"]["lt_5m"], 1, "{counts}");
+        assert_eq!(counts["counts"]["queued"]["5m_to_30m"], 1, "{counts}");
+        assert_eq!(counts["counts"]["granted"]["30m_to_2h"], 1, "{counts}");
+        assert_eq!(counts["counts"]["confirmed"]["gte_2h"], 1, "{counts}");
+        assert_eq!(counts["counts"]["released"]["unknown"], 1, "{counts}");
+        assert_eq!(counts["counts"]["claimed"]["gte_2h"], 0, "{counts}");
+        assert_eq!(counts["counts"]["settled"]["lt_5m"], 0, "{counts}");
+        assert_eq!(counts["bucket_boundaries_seconds"]["5m_to_30m"][0], 300);
+        assert_eq!(counts["bucket_boundaries_seconds"]["30m_to_2h"][0], 1800);
+    }
+
+    /// #26841 item 3 oracle: pick activity recorded in the
+    /// counters drains into exactly one claim_contention event
+    /// per sweep interval with the expected conflict fraction;
+    /// an idle interval records nothing (no per-loss events, no
+    /// idle flood), and the next interval reports only its own
+    /// delta.
+    #[test]
+    fn sweep_records_one_claim_contention_event_per_interval_26841() {
+        let t = fake_backend();
+        let gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::new(),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+        let events = |t: &TursoBackend| -> Vec<Value> {
+            t.query_objs(
+                "SELECT detail FROM events WHERE kind = 'claim_contention' ORDER BY id",
+                &[],
+                &[],
+            )
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_str(r["detail"].as_str().unwrap()).unwrap())
+            .collect()
+        };
+        // Idle before any pick: no event.
+        let sum = coordinator_sweep(&t, &gh, "2026-12-24T00:00:00Z");
+        assert_eq!(sum["claim_contention"], Value::Null, "{sum}");
+        assert!(events(&t).is_empty());
+        // 3 claims, 1 loss -> fraction 1/4.
+        record_claim_contention(&t, 2, 1);
+        record_claim_contention(&t, 1, 0);
+        let sum = coordinator_sweep(&t, &gh, "2026-12-24T00:01:00Z");
+        assert_eq!(sum["claim_contention"]["claims"], 3, "{sum}");
+        assert_eq!(sum["claim_contention"]["losses"], 1, "{sum}");
+        assert_eq!(sum["claim_contention"]["conflict_fraction"], 0.25, "{sum}");
+        let ev = events(&t);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert_eq!(ev[0]["claims"], 3);
+        assert_eq!(ev[0]["losses"], 1);
+        assert_eq!(ev[0]["conflict_fraction"], 0.25);
+        assert_eq!(ev[0]["interval_end"], "2026-12-24T00:01:00Z");
+        // Idle interval: still exactly one event.
+        let sum = coordinator_sweep(&t, &gh, "2026-12-24T00:02:00Z");
+        assert_eq!(sum["claim_contention"], Value::Null, "{sum}");
+        assert_eq!(events(&t).len(), 1);
+        // Next interval reports only its delta: 1 claim, 3 losses.
+        record_claim_contention(&t, 1, 3);
+        let sum = coordinator_sweep(&t, &gh, "2026-12-24T00:03:00Z");
+        assert_eq!(sum["claim_contention"]["conflict_fraction"], 0.75, "{sum}");
+        let ev = events(&t);
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        assert_eq!(ev[1]["claims"], 1);
+        assert_eq!(ev[1]["losses"], 3);
+        assert_eq!(ev[1]["interval_start"], "2026-12-24T00:01:00Z");
     }
 
     /// Test 4: saturation queues, and the sweep grants FIFO as
@@ -1813,7 +2501,11 @@ mod placement_coord_tests {
         let gh = FakeGh {
             loads: HashMap::new(),
             live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::new(),
+            run_errors: HashMap::new(),
             terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
         };
         let now = now_iso();
         let sum = coordinator_sweep(&t, &gh, &now);
@@ -1822,6 +2514,10 @@ mod placement_coord_tests {
         assert_eq!(sum["expired"], 0, "{sum}");
         assert_eq!(sum["settled"], 0, "{sum}");
         assert_eq!(sum["granted"], 1, "{sum}");
+        assert!(
+            sum["claim_state_age_counts"]["counts"]["claimed"].is_object(),
+            "{sum}"
+        );
         assert!(sum["errors"].as_array().unwrap().is_empty(), "{sum}");
         // Exactly the older waiter holds the grant; the younger
         // still waits. The grant resolves cross-seat (the status

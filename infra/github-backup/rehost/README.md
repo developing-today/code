@@ -34,9 +34,16 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   wants against the published oids, answers `NAK`, and streams the
   pack from R2. Read-only by construction: there is no receive-pack.
 - **Schedule**: `github-backup-rehost.timer`, daily 03:20 + 30m
-  randomized delay on the laptop (after the 00:00 fetch, 01:30 R2
-  bundles and 02:15 mirror sync; before the 04:10 freshness probe).
-  Registry row in `doc/fleet-schedule-registry.md`.
+  randomized delay (`Persistent=true`) on the laptop (after the 00:00
+  fetch, 01:30 R2 bundles and 02:15 mirror sync; before the 04:10
+  freshness probe). Registry row in `doc/fleet-schedule-registry.md`
+  (recorded as installed-but-disabled 2026-12-05 until the local mirror
+  plan covers all four fleet repos; note that
+  `../systemd/install-units.sh` currently enables all seven
+  `github-backup-*` timers unconditionally).
+- **Credentials**: the publisher uses a dedicated Object Read & Write
+  R2 token scoped to `fleet-git-rehost` (`cloudflare.r2-rehost-*`). The
+  `supabase-backups` bundle token cannot write this bucket.
 - **Verification**: the freshness probe's `cloudflare_rehost`
   checker compares the HEAD oid in this Worker's live advertisement
   against the local mirror HEAD for each fleet repo — the copy is

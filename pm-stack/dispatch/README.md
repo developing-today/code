@@ -53,11 +53,20 @@ Body:
   // inside it — anything else is rejected (400) before any side effect
   // (issues #2903, #2664).
   // Bearer callers are scoped by the same containment rule (issue #2664).
-  "priority": "high", // optional: integer 10-90 (number or decimal string), or critical|high|normal|low → 10/20/40/70
+  "priority": "high", // optional: integer 1..=999 (number or decimal string), or critical|high|normal|low → customary anchors 10/20/40/70
   "issue": true, // optional; default true
   "wait": true, // optional; default true
 }
 ```
+
+Callers that may retry a request should send one Idempotency-Key header
+for the entire invocation. The key is scoped to the target repository and
+bound to the canonical request body: a replay returns the original status
+and receipt, while reusing the key with a changed body returns 409.
+Successful receipts are stored under PM_DISPATCH_SESSION_IDEMPOTENCY_DIR
+(default ~/.local/state/pm-dispatch/session-idempotency). A matching key
+whose record is still in progress returns 503 without repeating side
+effects. Requests without the header keep the legacy behavior.
 
 Flow:
 
@@ -277,7 +286,10 @@ thin in-CI wrapper over that entry point:
 
 - `.github/actions/pm-dispatch-start` ("the starter") — POSTs to
   `/v1/sessions`; outputs `task_id`, `session_id`, `issue_number`
-  and `issue_url`.
+  and `issue_url`. A `409` that names a task (a fleet worker claimed
+  it before the launch could) is not a failure: the step succeeds with
+  that `task_id` and an empty `session_id`, since the work runs under
+  the worker that claimed it.
 - `.github/actions/pm-dispatch-queue` ("the queuer") — POSTs to
   `/v1/tasks`, including the `issue` / `issue_number` inputs;
   outputs `task_id`, `issue_number` and `issue_url`.
@@ -512,19 +524,25 @@ jobs:
 ### pm-scheduled — the reusable scheduled workflow
 
 `.github/workflows/pm-scheduled.yml` is the fleet's single
-scheduled-agents runner: a reusable workflow (`workflow_call`) with
-exactly one job, `run`. A run dispatches each task in its resolved
-task list through one `pm-dispatch-task` step per task (THE LIST in
-the workflow: `bolt`, `palette`, `suggestions`, in that order), and
-a final `always()` step writes each task step's outputs (`task_id`,
-`session_id`, `issue_number`, `issue_url` — blank when the step was
-skipped) to the step summary under the repo name. It declares no
-permissions of its own: a reusable workflow runs with the calling
-job's token, so callers grant `id-token: write` + `contents: read`.
+scheduled-agents runner: a reusable workflow (`workflow_call` +
+`workflow_dispatch`) with exactly one job, `run`. Before dispatching,
+the job resolves the commit SHA it is running from via OIDC
+(`job_workflow_sha`) or `github.sha` (self-pinning, #15764) and checks
+out `developing-today/code` at that exact SHA into `.pm-central` so
+the resolver script and `./.pm-central/.github/actions/pm-dispatch-task`
+run locally (#4742). A run dispatches each task in its resolved task
+list through one `pm-dispatch-task` step per task (THE LIST in the
+workflow: `bolt`, `palette`, `suggestions`, in that order). When the
+target repo is `developing-today/code`, an additional step runs
+`.github/scripts/attach-scheduled-issues-to-epic.sh` to attach created
+issues to the scheduled-tasks epic. A final `always()` step writes
+each task step's outputs (`task_id`, `session_id`, `issue_number`,
+`issue_url` — blank when the step was skipped) to the step summary
+under the repo name.
 
-The callers are the thin per-repo `agents.yml` files, which carry
-only triggers (their cron lines, `workflow_dispatch`, ...) and pass
-the fired schedule through:
+`jobs.run` declares `permissions: id-token: write`, `contents: read`,
+and `issues: write` (needed for direct `workflow_dispatch` runs and
+to bound reusable calls); callers must grant those same permissions:
 
 ```yaml
 jobs:
@@ -533,6 +551,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      issues: write
     with:
       schedule: ${{ github.event.schedule }}
 ```
@@ -540,23 +559,29 @@ jobs:
 Inputs (all optional strings, default `""`): `schedule` (the cron
 expression that fired), `tasks` (an explicit comma-separated task
 list), and `repo` (target repo; default: the caller's repository).
-Resolution, in the workflow's `resolve` step: a non-empty `tasks`
-input is used verbatim; otherwise `schedule` is mapped through the
-slot table — a bash `case` statement in that step, which is the
-single place schedule → tasks resolution lives (and where future
-repo-name / time filtering will be added; the caller repo is
-available to the case as a variable). The table (cron is UTC;
-America/Chicago / CDT equivalents in the workflow's comments):
+Resolution delegates to the shared contract-tested resolver
+`.github/scripts/resolve-pm-scheduled-tasks.sh` (covered by
+`.github/scripts/resolve-pm-scheduled-tasks.test.sh` and
+`.github/workflows/pm-scheduled-task-resolver.yml`):
 
-- Task slots → `bolt,palette`: `0 1 * * *` (code), `0 2 * * *`
-  (openchamber), `0 0 * * *` (opencode), `0 5 * * *` (nix +
-  dezren39), `30 13 * * *` (zettel).
-- Suggestions slots → `suggestions`: `0 13 * * *` (code 08:00),
-  `0 14 * * *` (openchamber 09:00), `0 15 * * *` (opencode 10:00),
-  `0 16 * * *` (nix 11:00), `0 17 * * *` (zettel 12:00),
-  `0 18 * * *` (dezren39 13:00).
-- An empty or unknown schedule runs all three:
-  `bolt,palette,suggestions`.
+- Non-empty `tasks` input is validated and trimmed per token
+  (`bolt`, `palette`, `suggestions`; empty, duplicate, unknown, or
+  non-ASCII/control-character tokens fail atomically, #24053) and
+  bypasses the slot table.
+- Otherwise `schedule` is validated (rejecting newlines, non-ASCII /
+  control characters, and option-like values, #23837/#24023) and
+  whitespace-normalized before matching the slot table in
+  `resolve-pm-scheduled-tasks.sh` (cron is UTC; America/Chicago / CDT
+  equivalents in the script's comments):
+  - Task slots → `bolt,palette`: `0 1 * * *` (code), `0 2 * * *`
+    (openchamber), `0 0 * * *` (opencode), `0 5 * * *` (darwin-nix +
+    dezren39), `30 13 * * *` (zettel).
+  - Suggestions slots → `suggestions`: `0 13 * * *` (code 08:00),
+    `0 14 * * *` (openchamber 09:00), `0 15 * * *` (opencode 10:00),
+    `0 16 * * *` (darwin-nix 11:00), `0 17 * * *` (zettel 12:00),
+    `0 18 * * *` (dezren39 13:00).
+  - An empty or unknown printable-ASCII schedule runs all three:
+    `bolt,palette,suggestions`.
 
 To add a common task (per the workflow's header comment): add its
 prompt to the pm-dispatch-task prompt library
@@ -576,20 +601,20 @@ touching any caller.
 
 ## Configuration (env)
 
-| Name                                              | Default                                     | Notes                                                                                 |
-| ------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `DISPATCH_HOSTS`                                  | `127.0.0.1`                                 | install.sh renders loopback + the laptop tailnet IP                                   |
-| `DISPATCH_PORT`                                   | `4879`                                      |                                                                                       |
-| `DISPATCH_BUILD_VERSION`                          | `dev`                                       | set by install.sh to the deployed commit                                              |
-| `DISPATCH_API_TOKEN`                              | —                                           | from `~/secrets/dispatch.env`                                                         |
-| `DISPATCH_OIDC_AUDIENCE`                          | `pm-dispatch`                               |                                                                                       |
-| `DISPATCH_REPO_ALLOWLIST`                         | the six fleet repos                         |                                                                                       |
-| `QUEUE_BROKER_URL`                                | `http://100.99.113.103:4801`                | rendered by install.sh (the laptop queue broker, #9028)                               |
-| `QUEUE_BROKER_TOKEN_FILE`                         | `~/.config/queue-broker/token`              | the broker token stays in its own file; dispatch holds no database credential (#9028) |
-| `QUEUE_BROKER_TOKEN`                              | —                                           | inline token override; wins over the token file                                       |
-| `OPENCODE_URL`                                    | `http://127.0.0.1:13420`                    | laptop standing server                                                                |
-| `OPENCODE_AUTH_FILE`                              | `~/.local/state/opencode/service-prod.json` | password read at runtime, never logged                                                |
-| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY_BASE64` | —                                           | rendered by install.sh from `~/secrets/pm-stack.sops.yaml`                            |
+| Name                                              | Default                                     | Notes                                                                                                                 |
+| ------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `DISPATCH_HOSTS`                                  | `127.0.0.1`                                 | install.sh renders loopback + the laptop tailnet IP                                                                   |
+| `DISPATCH_PORT`                                   | `4879`                                      |                                                                                                                       |
+| `DISPATCH_BUILD_VERSION`                          | `dev`                                       | fallback: set by install.sh to the deployed commit; managed: pinned by the Nix package wrapper to `nix-<source-hash>` |
+| `DISPATCH_API_TOKEN`                              | —                                           | from `~/secrets/dispatch.env`                                                                                         |
+| `DISPATCH_OIDC_AUDIENCE`                          | `pm-dispatch`                               |                                                                                                                       |
+| `DISPATCH_REPO_ALLOWLIST`                         | the six fleet repos                         |                                                                                                                       |
+| `QUEUE_BROKER_URL`                                | `http://100.99.113.103:4801`                | rendered by install.sh (the laptop queue broker, #9028)                                                               |
+| `QUEUE_BROKER_TOKEN_FILE`                         | `~/.config/queue-broker/token`              | the broker token stays in its own file; dispatch holds no database credential (#9028)                                 |
+| `QUEUE_BROKER_TOKEN`                              | —                                           | inline token override; wins over the token file                                                                       |
+| `OPENCODE_URL`                                    | `http://127.0.0.1:13420`                    | laptop standing server                                                                                                |
+| `OPENCODE_AUTH_FILE`                              | `~/.local/state/opencode/service-prod.json` | password read at runtime, never logged                                                                                |
+| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY_BASE64` | —                                           | rendered by install.sh from `~/secrets/pm-stack.sops.yaml`                                                            |
 
 GitHub issue creation uses the pm-stack GitHub App (installed on
 developing-today/code and dezren39/darwin-nix — **not** on
@@ -628,7 +653,23 @@ URL, ensures `~/secrets/dispatch.env` exists (generating
 `pm-stack/systemd/pm-dispatch.service` as a user unit, restarts only on
 change, and fails loudly unless `/health` reports the deployed build
 version. On `amd` that unit-install step is superseded by the
-NixOS module; the env rendering is not.
+NixOS module; the env rendering is not. Concretely (#23342): when
+`~/.config/systemd/user/pm-dispatch.service` is a symlink (the
+Home Manager link into the Nix store), install.sh treats the unit
+as Nix-managed — it never copies the hand-written unit through the
+symlink and never runs `systemctl --user enable`. The managed unit
+runs the Nix package (`pkgs/pm-dispatch`), whose wrapper pins
+`DISPATCH_BUILD_VERSION` to `nix-<source-hash>`, so install.sh does
+not copy the source tree or claim a checkout change as deployed:
+it renders `.env` (without a build-version line) and restarts only
+when runtime env inputs (tailnet address, SOPS file, operator
+secrets) change, and a source-only change prints that a
+NixOS/Home Manager activation is required to update the running
+app. The health gate accepts the package version `/health`
+reports as authoritative and never compares it to the checkout
+commit. On a fallback host (regular or absent unit
+file) it installs and enables the hand-written unit as before.
+Both modes are covered by `test/install-managed-unit.sh`.
 
 ## Public reachability
 
@@ -648,3 +689,12 @@ bun test        # auth (bearer + stubbed-JWKS OIDC + repo binding),
                 # priority mapping, model parsing, validation, packets
 bunx tsc --noEmit
 ```
+
+## Process intervals
+
+While the dispatch server is running (`pm-stack/dispatch/src/server.ts`), it runs an
+in-process worktree cleanup sweep (`sweepWorktrees()`) immediately at startup and on a
+recurring interval configured by `PM_DISPATCH_WORKTREE_SWEEP_SECONDS` in
+`pm-stack/dispatch/src/config.ts` (default `900` seconds; accepts an integer from `1` to
+`2147483`, or `off` to disable the timer). Update `doc/fleet-schedule-registry.md`
+(Surface 6) in the same pass whenever this interval or default changes.

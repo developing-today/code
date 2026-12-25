@@ -142,6 +142,21 @@ impl NodeControl {
                 self.host.set_disk_limit(&world, bytes)?;
                 settings_body(&self.host.snapshot(), &world)
             }
+            ControlRequest::BindJurisdiction {
+                world,
+                jurisdiction,
+            } => {
+                self.host.bind_jurisdiction(&world, &jurisdiction)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
+            ControlRequest::BindRegion {
+                world,
+                region,
+                shard,
+            } => {
+                self.host.bind_region(&world, &region, &shard)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
             ControlRequest::Export { world, path } => {
                 let service = self.hub.open_service(&world).with_context(|| {
                     format!("world {world:?} is not live: start it before exporting")
@@ -161,6 +176,111 @@ impl NodeControl {
                 let source = parse_source(&source)?;
                 let manifest = self.host.import(&path, source, &actor).await?;
                 export_body(&manifest, &path)
+            }
+            ControlRequest::MigratePrepare { world, path, actor } => {
+                let receipt = crate::host_migration::prepare_node_control(
+                    &self.host,
+                    &self.hub,
+                    self.signing_key.as_ref(),
+                    &world,
+                    path.as_deref(),
+                    &actor,
+                )
+                .await?;
+                Ok(serde_json::to_value(receipt)?)
+            }
+            ControlRequest::MigrateApply {
+                receipt,
+                start,
+                resume,
+                actor,
+            } => {
+                let outcome = crate::host_migration::apply_node_control(
+                    &self.host, &self.hub, &receipt, start, resume, &actor,
+                )
+                .await?;
+                Ok(serde_json::to_value(outcome)?)
+            }
+            ControlRequest::MigrateCommit {
+                world,
+                journal_digest,
+                head_entries,
+                actor,
+            } => {
+                let result = crate::host_migration::commit_node_control(
+                    &self.host,
+                    &world,
+                    &journal_digest,
+                    head_entries,
+                    &actor,
+                )?;
+                Ok(serde_json::to_value(result)?)
+            }
+            ControlRequest::MigrateRollback {
+                world,
+                journal_digest,
+                restart_live,
+                actor,
+            } => {
+                let result = crate::host_migration::rollback_node_control(
+                    &self.host,
+                    &self.hub,
+                    &world,
+                    &journal_digest,
+                    restart_live,
+                    &actor,
+                )
+                .await?;
+                Ok(serde_json::to_value(result)?)
+            }
+            ControlRequest::ReplicaPlace {
+                name,
+                path,
+                source,
+                refresh,
+            } => {
+                let pinned = parse_source(&source)?;
+                let mut registry =
+                    crate::host_replica::HostReplicaRegistry::open(self.host.root())?;
+                let host_file = self.host.snapshot();
+                let status = registry
+                    .place_from_export_with_host_file(
+                        &host_file,
+                        name.as_deref(),
+                        &path,
+                        pinned,
+                        refresh,
+                    )
+                    .await?;
+                Ok(serde_json::to_value(status)?)
+            }
+            ControlRequest::ReplicaStatus {
+                name,
+                writer_entries,
+                writer_sequence,
+            } => {
+                let registry = crate::host_replica::HostReplicaRegistry::open(self.host.root())?;
+                let status =
+                    registry.status_with_writer_coords(&name, writer_entries, writer_sequence)?;
+                Ok(serde_json::to_value(status)?)
+            }
+            ControlRequest::ReplicaList => {
+                let registry = crate::host_replica::HostReplicaRegistry::open(self.host.root())?;
+                Ok(serde_json::to_value(registry.list()?)?)
+            }
+            ControlRequest::ReplicaRemove { name } => {
+                let mut registry =
+                    crate::host_replica::HostReplicaRegistry::open(self.host.root())?;
+                Ok(serde_json::to_value(registry.remove(&name)?)?)
+            }
+            // A serving node holds its worlds in the hub, not a supervisor;
+            // migration runs on `id host run` for now (#20627). The fence
+            // itself is enforced here too: a restore of a migrated-out world
+            // is refused by the lifecycle transition.
+            ControlRequest::MigrateOut { .. } | ControlRequest::AbortMigration { .. } => {
+                bail!(
+                    "migration is not served by `id serve --world-host` yet: stop the node and run it under `id host run`"
+                )
             }
         }
     }

@@ -77,6 +77,7 @@ struct StreamReplay {
 pub struct ReplayBuffer {
     streams: HashMap<u32, StreamReplay>,
     buffered_bytes: u64,
+    buffered_frames: usize,
 }
 
 impl ReplayBuffer {
@@ -131,6 +132,7 @@ impl ReplayBuffer {
         stream.last_sent = frame.seq;
         stream.buffered_bytes += bytes;
         self.buffered_bytes += bytes;
+        self.buffered_frames = self.buffered_frames.saturating_add(1);
         stream.frames.push_back(frame);
         Ok(())
     }
@@ -182,10 +184,14 @@ impl ReplayBuffer {
             .pop_front_if(|frame| frame.seq <= delivered_up_to)
         {
             let bytes = frame.payload.len() as u64;
-            stream.buffered_bytes -= bytes;
-            self.buffered_bytes -= bytes;
+            stream.buffered_bytes = stream.buffered_bytes.saturating_sub(bytes);
+            self.buffered_bytes = self.buffered_bytes.saturating_sub(bytes);
+            self.buffered_frames = self.buffered_frames.saturating_sub(1);
         }
         stream.delivered_up_to = delivered_up_to;
+        if stream.frames.is_empty() {
+            return Ok(Vec::new());
+        }
         Ok(stream.frames.iter().cloned().collect())
     }
 
@@ -194,12 +200,27 @@ impl ReplayBuffer {
         let Some(stream) = self.streams.remove(&stream_id) else {
             return false;
         };
-        self.buffered_bytes -= stream.buffered_bytes;
+        self.buffered_bytes = self.buffered_bytes.saturating_sub(stream.buffered_bytes);
+        self.buffered_frames = self.buffered_frames.saturating_sub(stream.frames.len());
         true
     }
 
+    /// Total ciphertext bytes currently retained across all open streams.
+    #[must_use]
     pub fn buffered_bytes(&self) -> u64 {
         self.buffered_bytes
+    }
+
+    /// Total DATA frames currently retained across all open streams, in O(1).
+    #[must_use]
+    pub fn buffered_frame_count(&self) -> usize {
+        self.buffered_frames
+    }
+
+    /// Number of currently tracked open streams, in O(1).
+    #[must_use]
+    pub fn open_stream_count(&self) -> usize {
+        self.streams.len()
     }
 
     pub fn stream_buffered_bytes(&self, stream_id: u32) -> Option<u64> {
@@ -220,6 +241,7 @@ impl ReplayBuffer {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use proptest::prelude::*;
 
@@ -334,8 +356,36 @@ mod tests {
             let acknowledged = if frames.is_empty() { 0 } else { u64::from(ack_seed) % (frames.len() as u64 + 1) };
             let expected = frames.iter().skip(acknowledged as usize).cloned().collect::<Vec<_>>();
             let expected_bytes = expected.iter().map(|frame| frame.payload.len()).sum::<usize>() as u64;
-            prop_assert_eq!(replay.resume_stream(7, acknowledged).unwrap(), expected);
+            prop_assert_eq!(replay.resume_stream(7, acknowledged).unwrap(), expected.clone());
             prop_assert_eq!(replay.buffered_bytes(), expected_bytes);
+            prop_assert_eq!(replay.buffered_frame_count(), expected.len());
         }
+    }
+
+    #[test]
+    fn o1_metrics_track_open_streams_and_buffered_frames_across_resume_and_close() {
+        let mut replay = ReplayBuffer::new();
+        assert_eq!(replay.open_stream_count(), 0);
+        assert_eq!(replay.buffered_frame_count(), 0);
+
+        assert!(replay.open_stream(1));
+        assert!(replay.open_stream(2));
+        assert_eq!(replay.open_stream_count(), 2);
+
+        replay.record_sent(data(1, 1, b"aa".to_vec())).unwrap();
+        replay.record_sent(data(1, 2, b"bbb".to_vec())).unwrap();
+        replay.record_sent(data(2, 1, b"cccc".to_vec())).unwrap();
+        assert_eq!(replay.buffered_frame_count(), 3);
+        assert_eq!(replay.buffered_bytes(), 9);
+
+        // Fully caught-up resume hits empty-tail fast path and decrements O(1) counts.
+        assert!(replay.resume_stream(1, 2).unwrap().is_empty());
+        assert_eq!(replay.buffered_frame_count(), 1);
+        assert_eq!(replay.buffered_bytes(), 4);
+
+        assert!(replay.close_stream(2));
+        assert_eq!(replay.open_stream_count(), 1);
+        assert_eq!(replay.buffered_frame_count(), 0);
+        assert_eq!(replay.buffered_bytes(), 0);
     }
 }

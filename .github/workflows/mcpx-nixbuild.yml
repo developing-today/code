@@ -11,11 +11,11 @@ name: mcpx nix build
 # only when the go-modules derivation is actually built), and the
 # vendorHash-repair job covers bot branches only.
 #
-# This workflow restores the build check exactly where the risk lives: it
-# runs only when the dependency inputs change — go.mod, go.sum, or
-# package.nix — so the overwhelming majority of PRs never pay for it and
-# the mcpx speed win stands. It includes itself in the path filter so
-# changes to this workflow are exercised by it, like mcpx.yml does.
+# This workflow restores the Nix package build check (#297). Originally
+# scoped via a PR path filter on go.mod, go.sum, package.nix, and this
+# workflow file, it now runs on nightly `schedule` (`17 7 * * *`,
+# 07:17 UTC) and `workflow_dispatch` only (no push or PR trigger; see
+# .github/ci-policy.md and doc/fleet-schedule-registry.md Surface 4).
 
 on:
   schedule:
@@ -27,16 +27,10 @@ on:
 permissions:
   contents: read
 
-# Push-to-main runs each get their own group (keyed by run_id), so a
-# later merge can never cancel — or displace a pending — verification
-# run for an earlier merge: every merged tree gets its own completed
-# run. Pull-request runs keep sharing a per-ref group, so a new push
-# to a PR still supersedes its stale run (#392). A conditional
-# cancel-in-progress (the mcpx-conformance pattern) would still let a
-# third rapid merge displace the second merge's pending run, so push
-# runs are keyed by run_id here, matching dezren39/nix PR #495.
+# Runs only on nightly schedule and workflow_dispatch (no push/PR trigger),
+# so a per-ref concurrency group supersedes overlapping runs on the same ref.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -45,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:

@@ -21,6 +21,7 @@ import {
   emptyRelayState,
   inQuietHours,
   normalizeNotifyClass,
+  NOTIFY_RETRY_MIN_MS,
   notifyFlushDue,
   notifyTargets,
   settleNotifyDelivery,
@@ -297,6 +298,49 @@ describe("POST /notify (Durable Object wiring)", () => {
     const status = await (await worker.fetch(new Request("https://pm-notify.example.workers.dev/status"), env)).json();
     expect(status).toMatchObject({ pendingNotify: 1 });
     expect(status.lastNotifyDelivery).toMatchObject({ eventId: "proof-1", outcome: "held", holdReason: "no-targets" });
+  });
+
+  test("flushing another due event does not mask the posted event's delivery result", async () => {
+    const { env, values } = fixture();
+    await worker.fetch(notifyRequest(evt({ eventId: "older-A" }), TEST_SECRET), env);
+    await worker.fetch(
+      new Request("https://pm-notify.example.workers.dev/mirror/subscriptions", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${TEST_SECRET}` },
+        body: JSON.stringify({
+          snapshotSeq: 1,
+          subscriptions: [sub({ quiet: { start: "22:00", end: "06:00", tz: "UTC", enabled: false } })],
+        }),
+      }),
+      env,
+    );
+
+    // Quiet disabled on this subscription: the fixture window
+    // (22:00-06:00 UTC) otherwise holds needs-user events when the
+    // suite runs overnight, and the flush records a quiet hold
+    // instead of the send-failed attempt this oracle pins (#20532).
+    const state = values.get("relay-state") as {
+      pendingNotify: { eventId: string; lastAttemptAt: number | null }[];
+      notifyDeliveries: { eventId: string; outcome: string }[];
+    };
+    const olderEvent = state.pendingNotify.find((event) => event.eventId === "older-A");
+    if (!olderEvent) throw new Error("older event should still be pending");
+    olderEvent.lastAttemptAt = Date.now() - NOTIFY_RETRY_MIN_MS - 1;
+    values.set("relay-state", state);
+
+    const response = await worker.fetch(notifyRequest(evt({ eventId: "current-B" }), TEST_SECRET), env);
+    const result = await response.json();
+    const persisted = values.get("relay-state") as { notifyDeliveries: { eventId: string; outcome: string }[] };
+
+    expect(response.status).toBe(200);
+    expect(result).toMatchObject({ ok: true, outcome: "held", eventId: "current-B" });
+    expect(result.delivery).toMatchObject({ eventId: "current-B", outcome: "held", holdReason: "send-failed" });
+    expect(persisted.notifyDeliveries.map((record) => record.eventId)).toEqual([
+      "older-A",
+      "older-A",
+      "current-B",
+      "older-A",
+    ]);
   });
 
   test("a later subscription snapshot flushes the held event (send attempted, VAPID absence recorded)", async () => {

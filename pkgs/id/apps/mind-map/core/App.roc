@@ -1,6 +1,7 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
 
 ## Stable-ID Mind Map.
 ##
@@ -9,7 +10,7 @@ import lib.Ui
 ##   (e.g., `U` and `V` both initially named `"Archive"` under root `"R"`).
 ## - Cycle-rejecting reparenting (`refused-cycle` on self or descendant cycles,
 ##   leaving the tree unchanged) and non-mutating positions.
-## - Persistent typed cross-links across reparent and rename operations.
+## - Persistent untyped cross-links (`{ from, to }`) across reparent and rename operations.
 ## - Indented outline + Semantic JSON v1 view and escape-free `roc-stdio` CLI.
 
 Node : {
@@ -176,7 +177,7 @@ stdio_update = |model, raw_line| {
         "quit" => { ..model, stdio_reply: "BYE" }
         "rename" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             m1 = rename_node(model, sp.first, sp.rest)
             { ..m1, stdio_reply: "RENAME ${sp.first} outcome=${m1.outcome}" }
         }
@@ -194,8 +195,8 @@ stdio_update = |model, raw_line| {
         }
         "add" => {
             rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             m1 = add_node(model, sp1.first, sp2.rest, sp2.first, List.len(model.nodes), 2)
             { ..m1, stdio_reply: "ADD ${sp1.first} outcome=${m1.outcome}" }
         }
@@ -203,13 +204,16 @@ stdio_update = |model, raw_line| {
             lines = outline_lines(model.nodes, model.root, 0, 8)
             { ..model, stdio_reply: "OUTLINE ${Str.join_with(lines, " ; ")}" }
         }
-        "help" => {
-            ..model,
-            stdio_reply: "COMMANDS: rename <id> <name> | reparent <id> <parent> | link <src> <dst> | add <id> <parent> <name> | outline | quit",
-        }
+        "reset" => initial
+        "clear" => initial
+        "help" => { ..model, stdio_reply: help_text }
+        "usage" => { ..model, stdio_reply: help_text }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
 }
+
+help_text : Str
+help_text = "COMMANDS: rename <id> <name> | reparent <id> <parent> | link <src> <dst> | add <id> <parent> <name> | outline | reset | clear | help | usage | quit"
 
 stdio_view : Model -> Str
 stdio_view = |model| Line.format_line(model.stdio_reply)
@@ -291,14 +295,14 @@ restore = |text| match RocJson.decode(text) {
     Err(_) => initial
     Ok(doc) => {
         root_id = str_field(doc, "root")
-        raw_nodes = arr_field(doc, "nodes")
-        if root_id == "" or List.is_empty(raw_nodes) {
+        nodes = List.map(RocJson.get_array_or(doc, "nodes", []), decode_node)
+        if !valid_parent_tree(root_id, nodes) {
             initial
         } else {
             {
                 root: root_id,
-                nodes: List.map(raw_nodes, decode_node),
-                links: List.map(arr_field(doc, "cross_links"), decode_link),
+                nodes: nodes,
+                links: List.map(RocJson.get_array_or(doc, "cross_links", []), decode_link),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY mind-map",
             }
@@ -306,24 +310,100 @@ restore = |text| match RocJson.decode(text) {
     }
 }
 
-decode_node : RocJson -> Node
-decode_node = |item| {
-    pos = arr_field(item, "position")
-    px = match List.get(pos, 0) {
-        Ok(v) => as_u64(v)
-        Err(_) => 0
+# Index stable IDs once. A compact per-index flag list avoids hashing the
+# same string IDs again to remember which ancestors have been checked.
+valid_parent_tree : Str, List(Node) -> Bool
+valid_parent_tree = |root_id, nodes| {
+    indices = Dict.from_list(List.map_with_index(nodes, |node, idx| (node.id, idx)))
+    if root_id == "" or Dict.len(indices) != List.len(nodes) or Dict.contains(indices, "") {
+        Bool.False
+    } else match Dict.get(indices, root_id) {
+        Err(_) => Bool.False
+        Ok(root_idx) => match List.get(nodes, root_idx) {
+            Err(_) => Bool.False
+            Ok(root_node) =>
+                if root_node.parent != "" {
+                    Bool.False
+                } else {
+                    flags = List.repeat(0.U8, List.len(nodes))
+                    marked = List.set(flags, root_idx, 1.U8) ?? flags
+                    validate_tree_indices(nodes, indices, 0, marked)
+                }
+        }
     }
-    py = match List.get(pos, 1) {
-        Ok(v) => as_u64(v)
-        Err(_) => 0
+}
+
+validate_tree_indices : List(Node), Dict(Str, U64), U64, List(U8) -> Bool
+validate_tree_indices = |nodes, indices, idx, flags|
+    match List.get(nodes, idx) {
+        Err(_) => Bool.True
+        Ok(node) =>
+            if (List.get(flags, idx) ?? 0.U8) == 1.U8 {
+                validate_tree_indices(nodes, indices, idx + 1, flags)
+            } else match confirm_index_chain(nodes, indices, node.parent, List.len(nodes), [idx], flags) {
+                Err(_) => Bool.False
+                Ok(next) => validate_tree_indices(nodes, indices, idx + 1, next)
+            }
+    }
+
+# Each new edge on a valid tree is visited once, never revisiting a
+# confirmed ancestor. Fuel bounds the walk for malformed cycles.
+confirm_index_chain : List(Node), Dict(Str, U64), Str, U64, List(U64), List(U8) -> Try(List(U8), {})
+confirm_index_chain = |nodes, indices, parent, fuel, path, flags|
+    if fuel == 0 or parent == "" {
+        Err({})
+    } else match Dict.get(indices, parent) {
+        Err(_) => Err({})
+        Ok(idx) =>
+            if (List.get(flags, idx) ?? 0.U8) == 1.U8 {
+                Ok(List.fold(path, flags, |acc, member| List.set(acc, member, 1.U8) ?? acc))
+            } else match List.get(nodes, idx) {
+                Err(_) => Err({})
+                Ok(node) => confirm_index_chain(nodes, indices, node.parent, fuel - 1, List.append(path, idx), flags)
+            }
+    }
+
+decode_node : RocJson -> Node
+decode_node = |item|
+    match item {
+        RocJson.Object(fields) =>
+            match (List.get(fields, 0), List.get(fields, 1), List.get(fields, 2), List.get(fields, 3)) {
+                (Ok(id), Ok(name), Ok(parent), Ok(pos)) =>
+                    if id.key == "id" and name.key == "name" and parent.key == "parent" and pos.key == "position" {
+                        decode_node_fields(id.value, name.value, parent.value, pos.value)
+                    } else {
+                        decode_node_named(item)
+                    }
+                _ => decode_node_named(item)
+            }
+        _ => decode_node_named(item)
+    }
+
+# Ordinary snapshots use the exact writer order. For reordered objects
+# retain the existing named lookup, including its first-value semantics.
+decode_node_named : RocJson -> Node
+decode_node_named = |item|
+    decode_node_fields(RocJson.get_or_null(item, "id"), RocJson.get_or_null(item, "name"), RocJson.get_or_null(item, "parent"), RocJson.get_or_null(item, "position"))
+
+decode_node_fields : RocJson, RocJson, RocJson, RocJson -> Node
+decode_node_fields = |id, name, parent, position| {
+    pos = match position {
+        RocJson.Array(items) => items
+        _ => []
     }
     {
-        id: str_field(item, "id"),
-        name: str_field(item, "name"),
-        parent: str_field(item, "parent"),
-        x: px,
-        y: py,
+        id: node_text(id),
+        name: node_text(name),
+        parent: node_text(parent),
+        x: as_u64(List.get(pos, 0) ?? RocJson.Null),
+        y: as_u64(List.get(pos, 1) ?? RocJson.Null),
     }
+}
+
+node_text : RocJson -> Str
+node_text = |value| match value {
+    RocJson.String(text) => text
+    _ => ""
 }
 
 decode_link : RocJson -> CrossLink
@@ -331,17 +411,8 @@ decode_link = |item| { from: str_field(item, "from"), to: str_field(item, "to") 
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_u64 : RocJson -> U64
 as_u64 = |val| match RocJson.as_number(val) {
@@ -353,13 +424,7 @@ as_u64 = |val| match RocJson.as_number(val) {
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| as_u64(field(val, key))
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
-}
+u64_field = |val, key| as_u64(RocJson.get_or_null(val, key))
 
 tail_after_first_space : Str -> Str
 tail_after_first_space = |s| {
@@ -368,19 +433,7 @@ tail_after_first_space = |s| {
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
+    if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64
@@ -393,12 +446,6 @@ skip_non_spaces = |bytes, idx, len|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -430,4 +477,61 @@ expect {
     m1 = update(init(1), 1, "{\"kind\":\"AddCrossLink\",\"source\":\"U\",\"target\":\"V\"}")
     restored = restore(snapshot(m1))
     List.len(restored.links) == 1 and restore("invalid").root == "R"
+}
+
+expect {
+    linked = update(init(1), 1, "{\"kind\":\"AddCrossLink\",\"source\":\"U\",\"target\":\"V\"}")
+    moved = update(linked, 1, "{\"kind\":\"Reparent\",\"id\":\"U\",\"new_parent\":\"Q\"}")
+    good = restore(snapshot(moved))
+    cycle_nodes = List.map(moved.nodes, |n| if n.id == "Q" { { ..n, parent: "U" } } else { n })
+    orphan_nodes = List.map(moved.nodes, |n| if n.id == "V" { { ..n, parent: "missing" } } else { n })
+    duplicate_nodes = List.concat(moved.nodes, moved.nodes)
+    good.nodes == moved.nodes
+    and good.links == moved.links
+    and restore(snapshot({ ..moved, nodes: cycle_nodes })) == initial
+    and restore(snapshot({ ..moved, nodes: orphan_nodes })) == initial
+    and restore(snapshot({ ..moved, nodes: duplicate_nodes })) == initial
+    and restore(snapshot({ ..moved, root: "missing" })) == initial
+}
+
+# Ordinary edits can build much deeper trees than the clipped outline.
+# Assert the full serialized tree restores, independently of node order.
+expect {
+    descendants = List.map_with_index(List.repeat("branch", 512), |name, idx| {
+        id: "D${U64.to_str(idx + 1)}",
+        name: name,
+        parent: if idx == 0 { "R" } else { "D${U64.to_str(idx)}" },
+        x: 0,
+        y: idx + 1,
+    })
+    root = { id: "R", name: "Root", parent: "", x: 0, y: 0 }
+    root_first = { ..initial, nodes: List.concat([root], descendants) }
+    reversed = List.fold(root_first.nodes, [], |acc, node| List.concat([node], acc))
+    leaf_first = { ..initial, nodes: reversed }
+    restore(snapshot(root_first)).nodes == root_first.nodes
+    and restore(snapshot(leaf_first)).nodes == leaf_first.nodes
+}
+
+# Snapshots from JSON tools may reorder keys; keep the legacy named path.
+expect {
+    normal = restore("{\"root\":\"R\",\"nodes\":[{\"id\":\"R\",\"name\":\"root\",\"parent\":null,\"position\":[1,2]}]}")
+    reordered = restore("{\"root\":\"R\",\"nodes\":[{\"position\":[1,2],\"parent\":null,\"name\":\"root\",\"id\":\"R\"}]}")
+    List.len(normal.nodes) == 1 and reordered.nodes == normal.nodes
+}
+
+# Interactive help/usage enumerate real commands, reset/clear return initial state, invalid command reports error.
+expect {
+    m1 = stdio_update(stdio_update(init(0), "add X R Branch"), "link Q X")
+    helped = stdio_update(m1, "help")
+    used = stdio_update(m1, "usage")
+    bad = stdio_update(m1, "bogus")
+    Str.starts_with(stdio_view(helped), "COMMANDS:")
+    and Str.contains(stdio_view(helped), "add <id> <parent> <name>")
+    and Str.contains(stdio_view(helped), "reset")
+    and Str.contains(stdio_view(helped), "clear")
+    and stdio_view(used) == stdio_view(helped)
+    and List.len(helped.nodes) == 5
+    and stdio_update(m1, "reset") == init(0)
+    and stdio_update(m1, "clear") == init(0)
+    and Str.starts_with(stdio_view(bad), "ERR:")
 }

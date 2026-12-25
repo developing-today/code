@@ -42,6 +42,7 @@
   python3,
   bash,
   util-linux,
+  git,
   callPackage,
   craneLib ? null,
   doCheck ? true,
@@ -65,11 +66,16 @@ let
 
   # Tools the workspace test suite needs in the check phase: Python's
   # sqlite3 for the concurrency regressions, and bash plus util-linux
-  # (setsid) for the fleet-agent shell tests.
+  # (setsid) for the fleet-agent shell tests, and git for the
+  # fleet-cert publish tests (crates/fleet-cert/tests/publish.rs
+  # spawns `git init/commit/push` against a scratch bare repo; without
+  # git on PATH they panic with ENOENT at publish.rs:90 and the
+  # fleet-static release stays red — #14999, #25908).
   checkTools = [
     python3
     bash
     util-linux
+    git
   ];
 
   # The search serve role (#5604) consumes atlas-core / atlas-embed /
@@ -253,6 +259,11 @@ let
           # the check phase (#6400).
           preCheck = ''
             export HOME="$TMPDIR/fleet-check-home"
+            # The Nix package check's parallel harness can exit abruptly
+            # (exit 3) in fleet-queue after partial output. A serialized
+            # harness passed the same queue-broker package derivation on
+            # Fleet; tests still exercise their own internal concurrency.
+            export RUST_TEST_THREADS=1
             mkdir -p "$HOME"
           '';
 
@@ -287,6 +298,11 @@ let
         # Same check-phase HOME fix as the crane path above (#6400).
         preCheck = ''
           export HOME="$TMPDIR/fleet-check-home"
+          # Keep the Nix package check deterministic across the monolithic
+          # callPackage path and the crane path above. The serialized
+          # harness passed on Fleet after the parallel run exited 3 during
+          # fleet-queue tests; individual tests retain their own concurrency.
+          export RUST_TEST_THREADS=1
           mkdir -p "$HOME"
         '';
 

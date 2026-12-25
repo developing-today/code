@@ -1,0 +1,42 @@
+dialog.id-discussion-dock {
+  box-sizing: border-box;
+  width: min(56rem, 96vw);
+  max-height: 90dvh;
+  color: var(--id-text, #edf4ff);
+  background: var(--id-panel, #101826);
+  border: 1px solid var(--id-border, #334960);
+  border-radius: 1rem;
+  padding: 0.65rem;
+  margin: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+dialog.id-discussion-dock::backdrop {
+  background: #030914ba;
+}
+dialog.id-discussion-dock > nav {
+  position: sticky;
+  top: -0.65rem;
+  z-index: 1;
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem;
+  background: var(--id-panel, #101826);
+}
+dialog.id-discussion-dock > nav > * {
+  background: var(--id-raised, #203048);
+  color: var(--id-accent, #9cf7dc);
+  border: 1px solid var(--id-border, #415977);
+  border-radius: 0.65rem;
+  padding: 0.65rem;
+  font:
+    600 0.9rem / 1.35 system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+dialog.id-discussion-dock :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

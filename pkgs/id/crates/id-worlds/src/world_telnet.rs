@@ -375,9 +375,7 @@ pub async fn serve_telnet(
 ) -> Result<()> {
     serve_telnet_sessions(
         listener,
-        move || -> Box<dyn TelnetAppDriver> {
-            Box::new(SharedTelnetDriver(Arc::clone(&driver)))
-        },
+        move || -> Box<dyn TelnetAppDriver> { Box::new(SharedTelnetDriver(Arc::clone(&driver))) },
         policy,
         line_mode,
     )
@@ -492,10 +490,8 @@ async fn handle_telnet_connection(
                     line_buf.clear();
                     line_buf.shrink_to(1024);
                     slice = &slice[nl_pos + 1..];
-                    let err_view = format_telnet_view(
-                        "ERROR: input line exceeds maximum length",
-                        line_mode,
-                    );
+                    let err_view =
+                        format_telnet_view("ERROR: input line exceeds maximum length", line_mode);
                     if stream.write_all(err_view.as_bytes()).await.is_err() {
                         break 'session;
                     }
@@ -507,10 +503,8 @@ async fn handle_telnet_connection(
                 line_buf.clear();
                 line_buf.shrink_to(1024);
                 dropping_oversize_line = true;
-                let err_view = format_telnet_view(
-                    "ERROR: input line exceeds maximum length",
-                    line_mode,
-                );
+                let err_view =
+                    format_telnet_view("ERROR: input line exceeds maximum length", line_mode);
                 if stream.write_all(err_view.as_bytes()).await.is_err() {
                     break 'session;
                 }
@@ -519,6 +513,109 @@ async fn handle_telnet_connection(
         }
     }
     let _ = stream.shutdown().await;
+}
+
+/// Line-delimited world-session transport over a Telnet connection
+/// (#18621): each NVT line is one session frame (the JSON one-object-per-
+/// frame protocol of [`crate::world_session`]), with IAC negotiation
+/// sequences stripped on receipt via [`parse_iac_stream`]. Unlike the
+/// standalone app driver above, this carrier runs the real world
+/// session: the peer joins with a capability and shares the world's
+/// authority and journal, exactly as on WebSocket, Iroh or SSH.
+pub struct TelnetSessionIo {
+    reader: tokio::io::BufReader<tokio::io::ReadHalf<TcpStream>>,
+    writer: tokio::io::WriteHalf<TcpStream>,
+    state: TelnetClientState,
+}
+
+impl TelnetSessionIo {
+    /// Wrap one accepted Telnet stream as a world-session transport.
+    #[must_use]
+    pub fn new(stream: TcpStream) -> Self {
+        let (read_half, write_half) = tokio::io::split(stream);
+        Self {
+            reader: tokio::io::BufReader::new(read_half),
+            writer: write_half,
+            state: TelnetClientState {
+                line_mode: true,
+                ..TelnetClientState::default()
+            },
+        }
+    }
+}
+
+impl crate::world_session::SessionIo for TelnetSessionIo {
+    fn recv(&mut self) -> impl std::future::Future<Output = crate::world_session::Inbound> + Send {
+        use tokio::io::AsyncBufReadExt as _;
+        async move {
+            let mut raw = Vec::new();
+            match self.reader.read_until(b'\n', &mut raw).await {
+                Ok(0) => crate::world_session::Inbound::Closed,
+                Ok(_) => {
+                    let payload = parse_iac_stream(&raw, &mut self.state);
+                    let text = String::from_utf8_lossy(&payload).into_owned();
+                    let text = text.trim_end_matches(['\r', '\n']).to_owned();
+                    if text.len() > crate::frames::MAX_FRAME_BYTES {
+                        crate::world_session::Inbound::Oversized
+                    } else if text.is_empty() {
+                        // A bare negotiation/keepalive line carries no
+                        // frame; read the next line instead.
+                        Box::pin(self.recv()).await
+                    } else {
+                        crate::world_session::Inbound::Text(text)
+                    }
+                }
+                Err(_) => crate::world_session::Inbound::Closed,
+            }
+        }
+    }
+
+    fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
+        async move {
+            let mut bytes = frame.into_bytes();
+            bytes.extend_from_slice(b"\r\n");
+            self.writer.write_all(&bytes).await.is_ok() && self.writer.flush().await.is_ok()
+        }
+    }
+}
+
+/// Serve world sessions on a Telnet `listener` (#18621): every accepted
+/// connection runs [`crate::world_session::run_session_with`] against
+/// `hub` with `carrier = Telnet`, so the world's declared
+/// [`crate::multi_transport::WorldJoinPolicy`] gates its joins — a world
+/// requiring a higher tier refuses Telnet joins with the policy's named
+/// reason, or admits them read-only when it allows that. The `#13929 Q4`
+/// plaintext gate (`policy`) is enforced on the bind address and every
+/// peer, exactly as for the standalone app listener.
+///
+/// # Errors
+///
+/// Returns an error when the Q4 gate rejects the bind address, or when
+/// the listener itself fails.
+pub async fn serve_telnet_world_sessions(
+    listener: TcpListener,
+    hub: crate::world_hub::WorldHub,
+    policy: TelnetSecurityPolicy,
+    join_policy: Option<crate::multi_transport::WorldJoinPolicy>,
+) -> Result<()> {
+    let local_addr = listener.local_addr()?;
+    policy.check_peer(local_addr.ip())?;
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        if policy.check_peer(peer.ip()).is_err() {
+            continue;
+        }
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            let mut io = TelnetSessionIo::new(stream);
+            let config = crate::world_session::SessionConfig {
+                carrier: Some(crate::multi_transport::CarrierKind::Telnet),
+                join_policy,
+                ..crate::world_session::SessionConfig::default()
+            };
+            crate::world_session::run_session_with(&hub, &mut io, config).await;
+        });
+    }
 }
 
 #[cfg(test)]
@@ -534,20 +631,27 @@ mod tests {
         let strict = TelnetSecurityPolicy::default();
         assert!(strict.check_peer(IpAddr::V4(Ipv4Addr::LOCALHOST)).is_ok());
         assert!(strict.check_peer(IpAddr::V6(Ipv6Addr::LOCALHOST)).is_ok());
-        assert!(strict.check_peer(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))).is_err());
+        assert!(
+            strict
+                .check_peer(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)))
+                .is_err()
+        );
 
         let overlay = TelnetSecurityPolicy {
             allow_encrypted_overlay_plaintext: true,
         };
-        assert!(overlay.check_peer(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1))).is_ok());
+        assert!(
+            overlay
+                .check_peer(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)))
+                .is_ok()
+        );
     }
 
     #[test]
     fn parses_naws_and_ttype_iac_subnegotiations() {
         let mut state = TelnetClientState::default();
         let mut bytes = vec![
-            IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE,
-            IAC, SB, OPT_TTYPE, 0,
+            IAC, SB, OPT_NAWS, 0, 120, 0, 40, IAC, SE, IAC, SB, OPT_TTYPE, 0,
         ];
         bytes.extend_from_slice(b"xterm-256color");
         bytes.extend_from_slice(&[IAC, SE]);
@@ -728,7 +832,10 @@ mod tests {
         .await;
 
         // Terminate the oversized line, then send a normal command and /quit.
-        client.write_all(b"\r\nrecovered\r\n/quit\r\n").await.unwrap();
+        client
+            .write_all(b"\r\nrecovered\r\n/quit\r\n")
+            .await
+            .unwrap();
         read_until_contains(&mut client, &mut acc, b"count=1:recovered\r\n").await;
 
         // Server must close the connection cleanly after /quit (no wedge).
@@ -741,5 +848,184 @@ mod tests {
         assert!(!acc.contains(&0x1b));
 
         handle.abort();
+    }
+
+    #[tokio::test]
+    async fn telnet_listener_carries_a_world_session() {
+        // Oracle: #18621 acceptance — the Telnet listener carries the
+        // world session: a client joins with a capability over Telnet
+        // and receives the world snapshot, as on any session transport.
+        use crate::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
+        use crate::world_hub::WorldHub;
+        use crate::world_session::WorldService;
+
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let hub = WorldHub::single(WorldService::new(world, None));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(serve_telnet_world_sessions(
+            listener,
+            hub,
+            TelnetSecurityPolicy::default(),
+            None,
+        ));
+
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let join = format!(
+            "{{\"type\":\"join\",\"capability\":\"{}\"}}\r\n",
+            capability.expose()
+        );
+        client.write_all(join.as_bytes()).await.unwrap();
+        let mut acc = Vec::new();
+        read_until_contains(&mut client, &mut acc, b"\"type\":\"snapshot\"").await;
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn telnet_join_refused_when_world_requires_a_higher_tier() {
+        // Oracle: #18621 acceptance — a world whose join policy requires
+        // HTTPS refuses a Telnet join with the named carrier-downgrade
+        // reason, delivered over the Telnet carrier itself.
+        use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
+        use crate::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
+        use crate::world_hub::WorldHub;
+        use crate::world_session::WorldService;
+
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let hub = WorldHub::single(WorldService::new(world, None));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(serve_telnet_world_sessions(
+            listener,
+            hub,
+            TelnetSecurityPolicy::default(),
+            Some(WorldJoinPolicy {
+                min_join_carrier: CarrierKind::Https,
+                allow_read_only_below_min: false,
+            }),
+        ));
+
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let join = format!(
+            "{{\"type\":\"join\",\"capability\":\"{}\"}}\r\n",
+            capability.expose()
+        );
+        client.write_all(join.as_bytes()).await.unwrap();
+        let mut acc = Vec::new();
+        read_until_contains(&mut client, &mut acc, b"carrier downgrade refused").await;
+        handle.abort();
+    }
+
+    #[allow(clippy::panic)]
+    mod property_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn push_iac_escaped(dst: &mut Vec<u8>, bytes: &[u8]) {
+            for &b in bytes {
+                dst.push(b);
+                if b == IAC {
+                    dst.push(IAC);
+                }
+            }
+        }
+
+        proptest! {
+            #[test]
+            fn telnet_parser_is_invariant_to_chunk_boundaries(
+                raw in proptest::collection::vec(any::<u8>(), 0..=256),
+                chunk_size in 1usize..=32,
+            ) {
+                let mut whole_state = TelnetClientState::default();
+                let mut whole_parser = TelnetConnectionParser::default();
+                let whole = whole_parser.feed(&raw, &mut whole_state);
+
+                let mut chunk_state = TelnetClientState::default();
+                let mut chunk_parser = TelnetConnectionParser::default();
+                let mut payload = Vec::new();
+                let mut request_ttype = false;
+                let mut naws_updates = Vec::new();
+                let mut ttype_updates = Vec::new();
+                for chunk in raw.chunks(chunk_size) {
+                    let part = chunk_parser.feed(chunk, &mut chunk_state);
+                    payload.extend_from_slice(&part.payload);
+                    request_ttype |= part.request_ttype;
+                    naws_updates.extend(part.naws_updates);
+                    ttype_updates.extend(part.ttype_updates);
+                }
+
+                prop_assert_eq!(payload, whole.payload);
+                prop_assert_eq!(request_ttype, whole.request_ttype);
+                prop_assert_eq!(naws_updates, whole.naws_updates);
+                prop_assert_eq!(ttype_updates, whole.ttype_updates);
+                prop_assert_eq!(chunk_state, whole_state);
+            }
+
+            #[test]
+            fn naws_subnegotiation_clamps_dimensions_and_ignores_zero(
+                w in any::<u16>(),
+                h in any::<u16>(),
+            ) {
+                let mut wire = vec![IAC, SB, OPT_NAWS];
+                push_iac_escaped(&mut wire, &w.to_be_bytes());
+                push_iac_escaped(&mut wire, &h.to_be_bytes());
+                wire.extend_from_slice(&[IAC, SE]);
+
+                let mut state = TelnetClientState::default();
+                let initial_w = state.width;
+                let initial_h = state.height;
+                let mut parser = TelnetConnectionParser::default();
+                let outcome = parser.feed(&wire, &mut state);
+
+                prop_assert!(outcome.payload.is_empty());
+                let expected_w = if w > 0 { w.min(240) } else { initial_w };
+                let expected_h = if h > 0 { h.min(100) } else { initial_h };
+                prop_assert_eq!(state.width, expected_w);
+                prop_assert_eq!(state.height, expected_h);
+                if w > 0 || h > 0 {
+                    prop_assert_eq!(outcome.naws_updates, vec![(expected_w, expected_h)]);
+                } else {
+                    prop_assert!(outcome.naws_updates.is_empty());
+                }
+            }
+
+            #[test]
+            fn format_telnet_view_line_mode_is_strictly_escape_free(
+                prefix in "[a-zA-Z0-9 ]{0,24}",
+                ansi_param in "[0-9;]{0,8}",
+                osc_title in "[a-zA-Z0-9 _-]{0,16}",
+                suffix in "[a-zA-Z0-9 ]{0,24}",
+            ) {
+                let raw = format!(
+                    "{prefix}\x1b[{ansi_param}m\x1b]0;{osc_title}\x07\u{009b}2J{suffix}\nline2"
+                );
+                let formatted = format_telnet_view(&raw, true);
+                prop_assert!(!formatted.contains('\x1b'));
+                prop_assert!(!formatted.contains('\u{009b}'), "CSI control must be stripped");
+                for ch in formatted.chars() {
+                    if ch.is_control() {
+                        prop_assert!(ch == '\r' || ch == '\n');
+                    }
+                }
+                prop_assert!(formatted.ends_with("\r\n"));
+            }
+
+            #[test]
+            fn security_policy_enforces_ipv4_loopback_gate(
+                a in any::<u8>(),
+                b in any::<u8>(),
+                c in any::<u8>(),
+                d in any::<u8>(),
+                allow_overlay in any::<bool>(),
+            ) {
+                let policy = TelnetSecurityPolicy {
+                    allow_encrypted_overlay_plaintext: allow_overlay,
+                };
+                let addr = IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+                prop_assert_eq!(policy.check_peer(addr).is_ok(), a == 127 || allow_overlay);
+            }
+        }
     }
 }

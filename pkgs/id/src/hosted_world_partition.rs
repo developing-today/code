@@ -14,8 +14,8 @@
 //!   `hosted_migration` (`[a-z0-9-]`, at most 63 bytes); the name rule
 //!   mirrors [`validate_world_name`] in `id-worlds`
 //!   (`crates/id-worlds/src/world_hub.rs`).
-//! - [`resolve_world`]: partition lookup over a `name -> jurisdiction`
-//!   map. Wrong partition and absent name both yield
+//! - [`resolve_world`]: partition lookup over a `jurisdiction/name ->
+//!   jurisdiction` catalog. Wrong partition and absent name both yield
 //!   [`WorldRefusal::NotFound`], so a same-name world in another
 //!   partition is indistinguishable from nonexistent (criterion 1).
 //! - [`GuestPolicy::Disabled`] with [`check_guest`]: the explicit
@@ -40,6 +40,7 @@
 //! [`validate_world_name`]: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-worlds/src/world_hub.rs
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -79,13 +80,51 @@ impl WorldPartitionKey {
     }
 
     /// The partition this key addresses.
+    #[must_use]
     pub fn jurisdiction(&self) -> &str {
         &self.jurisdiction
     }
 
     /// The world name this key addresses.
+    #[must_use]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The logical catalog key. Both components exclude `/`, so the
+    /// delimiter cannot alias two different `(jurisdiction, name)` pairs.
+    #[must_use]
+    pub fn catalog_key(&self) -> String {
+        format!("{}/{}", self.jurisdiction, self.name)
+    }
+
+    /// Parse a logical `<jurisdiction>/<name>` catalog key produced by
+    /// [`Self::catalog_key`], rejecting missing or extra `/` separators and
+    /// any invalid label.
+    #[must_use]
+    pub fn parse_catalog_key(raw: &str) -> Option<Self> {
+        let (jurisdiction, name) = raw.split_once('/')?;
+        Self::parse(jurisdiction, name).ok()
+    }
+
+    /// Whether this key belongs to `jurisdiction`.
+    #[must_use]
+    pub fn belongs_to(&self, jurisdiction: &str) -> bool {
+        self.jurisdiction == jurisdiction
+    }
+
+    /// Durable directory for this world under a partition-aware host root.
+    ///
+    /// The namespace keeps same-name worlds in different jurisdictions
+    /// physically separate. Callers must construct this key from a trusted
+    /// jurisdiction and the catalog's world identity; a request hint is not
+    /// an authority source.
+    #[must_use]
+    pub fn storage_dir(&self, root: &Path) -> PathBuf {
+        root.join("partitions")
+            .join(self.jurisdiction())
+            .join("worlds")
+            .join(self.name())
     }
 }
 
@@ -111,8 +150,10 @@ fn valid_partition_world_name(name: &str) -> bool {
 /// never stored state.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PartitionError {
+    /// Jurisdiction label failed `[a-z0-9-]` / length validation.
     #[error("invalid jurisdiction label: {0:?}")]
     InvalidJurisdiction(String),
+    /// World name failed `[a-z0-9-_]` / length / dot-segment validation.
     #[error("invalid world name: {0:?}")]
     InvalidName(String),
 }
@@ -121,14 +162,16 @@ pub enum PartitionError {
 /// wrong-partition lookups: the caller cannot tell them apart.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum WorldRefusal {
+    /// Absent world, wrong partition, or disallowed guest lookup.
     #[error("world not found")]
     NotFound,
+    /// Shard creation named a jurisdiction invalid or different from the world's.
     #[error("shard jurisdiction does not match the world's jurisdiction")]
     PartitionMismatch,
 }
 
-/// Resolve `key` against the stored `name -> jurisdiction` map for a
-/// caller whose home jurisdiction is `caller_home`.
+/// Resolve `key` against the stored `jurisdiction/name -> jurisdiction`
+/// catalog for a caller whose home jurisdiction is `caller_home`.
 ///
 /// - Absent name → [`WorldRefusal::NotFound`].
 /// - Present name in a different partition than `key` → `NotFound`
@@ -141,7 +184,7 @@ pub fn resolve_world(
     stored: &BTreeMap<String, String>,
     caller_home: &str,
 ) -> Result<(), WorldRefusal> {
-    match stored.get(key.name()) {
+    match stored.get(&key.catalog_key()) {
         Some(stored_jurisdiction) if stored_jurisdiction == key.jurisdiction() => {}
         _ => return Err(WorldRefusal::NotFound),
     }
@@ -173,6 +216,17 @@ pub struct GuestGrant {
     pub revoked: bool,
 }
 
+impl GuestGrant {
+    /// Whether this grant is neither expired nor revoked.
+    ///
+    /// Note: while [`GuestPolicy::Disabled`] is in force, [`check_guest`] still
+    /// refuses active grants fail-closed.
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        !self.expired && !self.revoked
+    }
+}
+
 /// Check a (possibly absent) guest grant against the policy. While
 /// [`GuestPolicy::Disabled`] every input — absent, expired, revoked,
 /// or valid — is refused with [`WorldRefusal::NotFound`], so the
@@ -189,7 +243,10 @@ pub fn check_shard_partition(
     world_jurisdiction: &str,
     shard_jurisdiction: &str,
 ) -> Result<(), WorldRefusal> {
-    if world_jurisdiction == shard_jurisdiction {
+    if valid_partition_jurisdiction(world_jurisdiction)
+        && valid_partition_jurisdiction(shard_jurisdiction)
+        && world_jurisdiction == shard_jurisdiction
+    {
         Ok(())
     } else {
         Err(WorldRefusal::PartitionMismatch)
@@ -203,7 +260,8 @@ mod tests {
     use proptest::prelude::*;
 
     fn stored_pair(world_jurisdiction: &str) -> BTreeMap<String, String> {
-        BTreeMap::from([("arena".to_string(), world_jurisdiction.to_string())])
+        let key = WorldPartitionKey::parse(world_jurisdiction, "arena").unwrap();
+        BTreeMap::from([(key.catalog_key(), world_jurisdiction.to_string())])
     }
 
     #[test]
@@ -228,6 +286,47 @@ mod tests {
         let stored = stored_pair("us");
         let key = WorldPartitionKey::parse("us", "arena").unwrap();
         assert_eq!(resolve_world(&key, &stored, "us"), Ok(()));
+    }
+
+    #[test]
+    fn same_name_worlds_resolve_independently_across_partitions() {
+        let us = WorldPartitionKey::parse("us", "arena").unwrap();
+        let eu = WorldPartitionKey::parse("eu", "arena").unwrap();
+        let stored = BTreeMap::from([
+            (us.catalog_key(), "us".to_owned()),
+            (eu.catalog_key(), "eu".to_owned()),
+        ]);
+
+        // The catalog holds both same-name worlds under their full partition
+        // keys, and each home partition resolves only its own world.
+        assert_eq!(resolve_world(&us, &stored, "us"), Ok(()));
+        assert_eq!(resolve_world(&eu, &stored, "eu"), Ok(()));
+
+        // A name present only in another partition is observationally the
+        // same as a name absent from the catalog.
+        let other_partition = BTreeMap::from([(eu.catalog_key(), "eu".to_owned())]);
+        let missing = WorldPartitionKey::parse("us", "missing").unwrap();
+        assert_eq!(
+            resolve_world(&us, &other_partition, "us"),
+            resolve_world(&missing, &other_partition, "us"),
+        );
+    }
+
+    #[test]
+    fn same_name_world_storage_paths_are_partition_local() {
+        let us = WorldPartitionKey::parse("us", "arena").unwrap();
+        let eu = WorldPartitionKey::parse("eu", "arena").unwrap();
+        let root = Path::new("/srv/id-worlds");
+
+        assert_eq!(
+            us.storage_dir(root),
+            root.join("partitions/us/worlds/arena"),
+        );
+        assert_eq!(
+            eu.storage_dir(root),
+            root.join("partitions/eu/worlds/arena"),
+        );
+        assert_ne!(us.storage_dir(root), eu.storage_dir(root));
     }
 
     #[test]
@@ -273,6 +372,18 @@ mod tests {
     }
 
     #[test]
+    fn shard_partition_rejects_malformed_matching_jurisdictions() {
+        let overlong = "a".repeat(MAX_JURISDICTION_LEN + 1);
+        for invalid in ["", "US", "../escape", "us/eu", overlong.as_str()] {
+            assert_eq!(
+                check_shard_partition(invalid, invalid),
+                Err(WorldRefusal::PartitionMismatch),
+                "malformed jurisdiction {invalid:?} must fail closed even when equal",
+            );
+        }
+    }
+
+    #[test]
     fn malformed_labels_are_rejected_at_parse() {
         assert!(WorldPartitionKey::parse("", "arena").is_err());
         assert!(WorldPartitionKey::parse("US", "arena").is_err());
@@ -313,5 +424,57 @@ mod tests {
                 Err(WorldRefusal::NotFound),
             );
         }
+    }
+
+    #[test]
+    fn catalog_key_roundtrips_and_rejects_malformed_shapes() {
+        let key = WorldPartitionKey::parse("eu", "arena_1").unwrap();
+        assert!(key.belongs_to("eu"));
+        assert!(!key.belongs_to("us"));
+        assert_eq!(
+            WorldPartitionKey::parse_catalog_key(&key.catalog_key()),
+            Some(key)
+        );
+
+        for invalid in [
+            "",
+            "eu",
+            "/arena",
+            "eu/",
+            "eu/arena/extra",
+            "EU/arena",
+            "eu/../escape",
+        ] {
+            assert_eq!(
+                WorldPartitionKey::parse_catalog_key(invalid),
+                None,
+                "invalid catalog key {invalid:?} must not parse"
+            );
+        }
+    }
+
+    #[test]
+    fn guest_grant_is_active_reflects_expiry_and_revocation() {
+        assert!(
+            GuestGrant {
+                expired: false,
+                revoked: false,
+            }
+            .is_active()
+        );
+        assert!(
+            !GuestGrant {
+                expired: true,
+                revoked: false,
+            }
+            .is_active()
+        );
+        assert!(
+            !GuestGrant {
+                expired: false,
+                revoked: true,
+            }
+            .is_active()
+        );
     }
 }
