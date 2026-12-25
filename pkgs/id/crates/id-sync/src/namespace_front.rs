@@ -190,11 +190,13 @@ impl<V: Clone> ResolverFront<V> {
             }
             Fetched::NotFound { ttl_ms } => {
                 self.forget(key);
-                self.negative.insert(*key, now / 1000, ttl_ms.div_ceil(1000));
+                self.negative
+                    .insert(*key, now / 1000, ttl_ms.div_ceil(1000));
                 Answer::NotFound
             }
-            Fetched::Unavailable => offline_answer(self.bindings.get(key), now)
-                .map_or(Answer::Unknown, Answer::Offline),
+            Fetched::Unavailable => {
+                offline_answer(self.bindings.get(key), now).map_or(Answer::Unknown, Answer::Offline)
+            }
         };
         Completion { answer, waiters }
     }
@@ -255,7 +257,10 @@ mod tests {
         let mut waiters = Vec::new();
         for _ in 0..999 {
             match front.lookup(&key, 1) {
-                Lookup::Wait { waiter, serve: None } => waiters.push(waiter),
+                Lookup::Wait {
+                    waiter,
+                    serve: None,
+                } => waiters.push(waiter),
                 other => panic!("expected a waiter, got {other:?}"),
             }
         }
