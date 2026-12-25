@@ -102,10 +102,6 @@ class NativeBridge {
         const val KEY_DOWN = 5
         const val KEY_RIGHT = 6
         const val KEY_LEFT = 7
-        const val TOUCH_DOWN = NativeBridgeInput.TOUCH_DOWN
-        const val TOUCH_MOVE = NativeBridgeInput.TOUCH_MOVE
-        const val TOUCH_UP = NativeBridgeInput.TOUCH_UP
-        const val TOUCH_CANCEL = NativeBridgeInput.TOUCH_CANCEL
     }
 
     external fun nativeStart(address: String, world: String, capability: String): Long
