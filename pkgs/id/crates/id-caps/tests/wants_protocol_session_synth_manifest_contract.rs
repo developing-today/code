@@ -37,7 +37,9 @@ fn sample_manifest() -> Result<WorldPreflightManifest, PreflightManifestError> {
     };
 
     let mut host_ceiling = CapOfferSet::default();
-    host_ceiling.caps.insert(String::from("Ui"), BTreeMap::new());
+    host_ceiling
+        .caps
+        .insert(String::from("Ui"), BTreeMap::new());
     host_ceiling
         .caps
         .insert(String::from("RocJson"), BTreeMap::new());
@@ -159,12 +161,7 @@ fn storage_scope_policy_narrow_takes_lattice_meet_and_partition_digest_isolates_
     );
 
     // PerUser ignores world_id but isolates by user_pk.
-    let pu = StorageScopePolicy::new(
-        StorageScopeKind::PerUser,
-        StorageAccessMode::Ro,
-        None,
-        None,
-    );
+    let pu = StorageScopePolicy::new(StorageScopeKind::PerUser, StorageAccessMode::Ro, None, None);
     assert_eq!(
         pu.partition_digest("w1", &pk_a),
         pu.partition_digest("w2", &pk_a)
@@ -175,12 +172,8 @@ fn storage_scope_policy_narrow_takes_lattice_meet_and_partition_digest_isolates_
     );
 
     // Access mode separates Ro vs Rw partition digests.
-    let pu_rw = StorageScopePolicy::new(
-        StorageScopeKind::PerUser,
-        StorageAccessMode::Rw,
-        None,
-        None,
-    );
+    let pu_rw =
+        StorageScopePolicy::new(StorageScopeKind::PerUser, StorageAccessMode::Rw, None, None);
     assert_ne!(
         pu.partition_digest("w1", &pk_a),
         pu_rw.partition_digest("w1", &pk_a)
@@ -224,10 +217,7 @@ fn world_preflight_manifest_build_canonical_json_cbor_and_etag_roundtrip() {
     assert!(manifest.matches_if_none_match("*"));
     assert!(manifest.matches_if_none_match(&etag));
     assert!(manifest.matches_if_none_match(&format!("W/{etag}")));
-    assert!(manifest.matches_if_none_match(&format!(
-        "\"{}\", {etag}",
-        "0".repeat(64)
-    )));
+    assert!(manifest.matches_if_none_match(&format!("\"{}\", {etag}", "0".repeat(64))));
     assert!(!manifest.matches_if_none_match(manifest.manifest_digest_hex()));
     assert!(!manifest.matches_if_none_match(&format!("w/{etag}")));
     assert!(!manifest.matches_if_none_match(&format!("\"{}\"", "0".repeat(64))));
