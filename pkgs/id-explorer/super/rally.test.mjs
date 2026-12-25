@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {courtExplanation,advance,claim,decode,hoop,idle,over,passTurn,rallyGame,release,replayRally,serve,snapshot} from './rally.mjs'
 import {createRun,verifyRun} from './sdk.mjs'
@@ -352,3 +353,86 @@ test('Court explanation oracle • guest totals, sharing, paused and practice tu
   assert.match(courtExplanation({...valid,offline:true}),/Disconnected/)
   assert.match(courtExplanation(valid),/server checks/)
 })
+
+test('F20 Rally steer pad oracle • .r-pad buttons steer with valid direction -1/0/1 and stay hidden when idle',()=>{
+  const src=readFileSync(new URL('./rally.mjs',import.meta.url),'utf8')
+  assert.match(src,/class="r-pad" hidden/)
+  assert.match(src,/data-steer-left/)
+  assert.match(src,/data-steer-right/)
+  assert.match(src,/data-steer-stick/)
+  assert.match(src,/createVirtualStick/)
+  assert.match(src,/steerStick\?\.destroy\(\)/)
+  assert.equal(rallyGame.validInput({direction:-1}),true)
+  assert.equal(rallyGame.validInput({direction:0}),true)
+  assert.equal(rallyGame.validInput({direction:1}),true)
+  assert.equal(rallyGame.validInput({direction:0.5}),false)
+})
+
+test('F20 Rally steer buttons release on off-button window pointerup after capture failure and leak zero listeners on close',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const winListeners=new Map()
+  const addWin=(ev,fn)=>{if(!winListeners.has(ev))winListeners.set(ev,new Set());winListeners.get(ev).add(fn)}
+  const rmWin=(ev,fn)=>{winListeners.get(ev)?.delete(fn)}
+  const fireWin=(ev,e)=>{for(const fn of [...(winListeners.get(ev)||[])])fn(e)}
+  let rafQueue=[],now=performance.now()
+  const makeEl=tag=>({
+    tag,style:{},children:[],textContent:'',hidden:false,disabled:false,value:'0',checked:false,
+    parentElement:{hidden:false},className:'',
+    append(...a){this.children.push(...a)},appendChild(a){this.children.push(a);return a},
+    replaceChildren(){this.children=[]},setAttribute(){},focus(){},
+    getBoundingClientRect:()=>({left:0,top:0,width:480,height:360}),
+    setPointerCapture(){throw Error('synthetic capture fail')},
+    getContext:()=>new Proxy({createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})
+  })
+  const map={},root=makeEl('div')
+  root.querySelector=s=>{
+    if(!map[s]) map[s]=makeEl(s==='canvas'?'canvas':'button')
+    return map[s]
+  }
+  let currentRoot=root
+  Object.defineProperty(globalThis,'document',{value:{hidden:false,createElement:t=>t==='div'&&currentRoot?(t=currentRoot,currentRoot=null,t):makeEl(t),addEventListener(){},removeEventListener(){}},configurable:true})
+  Object.defineProperty(globalThis,'window',{value:{addEventListener:addWin,removeEventListener:rmWin},configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:cb=>{rafQueue.push(cb);return rafQueue.length},configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  t.after(()=>{
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+  const logs=[]
+  let closeFn=null
+  rally({
+    player:{id:'p1',game:'',view:''},people:()=>[],online:()=>true,read:()=>idle(),
+    local:(_,f)=>f,save(){},log:(_,e)=>logs.push(e),say(){},sound(){},write:()=>true,
+    panel:()=>({appendChild(){}}),watch:()=>()=>{},onClose:fn=>{closeFn=fn}
+  },false)
+  const pumpRaf=(stepMs=20)=>{const cb=rafQueue.shift();if(cb){now=Math.max(now,performance.now())+stepMs;cb(now)}}
+
+  map['[data-practice]'].onclick()
+  const leftBtn=map['[data-steer-left]']
+  const rightBtn=map['[data-steer-right]']
+
+  // Press left with throwing setPointerCapture -> steers -1 and attaches window fallback
+  leftBtn.onpointerdown({button:0,pointerId:11,preventDefault(){}})
+  assert.equal(winListeners.get('pointerup')?.size,1,'window pointerup fallback attached')
+  pumpRaf(20)
+  assert.equal(logs.filter(e=>e.action==='input').at(-1)?.angle,-1,'steerLeft steers -1')
+
+  // Off-button window pointerup releases steer button cleanly
+  fireWin('pointerup',{pointerId:11})
+  assert.equal(winListeners.get('pointerup')?.size,0,'window pointerup fallback removed on release')
+  pumpRaf(20)
+  assert.equal(logs.filter(e=>e.action==='input').at(-1)?.angle,0,'off-button release returns steer to 0')
+
+  // Closing mid-hold leaks zero window listeners
+  rightBtn.onpointerdown({button:0,pointerId:12,preventDefault(){}})
+  assert.equal(winListeners.get('pointerup')?.size,1)
+  closeFn?.()
+  for(const set of winListeners.values()) assert.equal(set.size,0,'zero window listeners leaked after close')
+})
+
