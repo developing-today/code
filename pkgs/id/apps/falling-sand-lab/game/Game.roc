@@ -23,6 +23,14 @@ import lib.RocText
 ##
 ## Every random choice comes from the seed, the tick and the cell index,
 ## so the same seed and the same inputs always give the same grid.
+##
+## Arcade layer: each level is a collector contract. Deliver the level's
+## target element into the collector (columns 28-39, rows 17-18) by
+## dropping it in from above before the tick deadline; painting straight
+## into the collector does not count, only net arrivals during ticks do.
+## Deliveries score live, winning adds a time bonus reduced by painting
+## (and by clearing), quotas rise and deadlines shrink per level, and a
+## win unlocks the next level while running out of ticks loses the level.
 
 Blueprint : {
     name : Str,
@@ -32,6 +40,8 @@ Blueprint : {
     grid : List(U64),
 }
 
+## status: 0 playing, 1 won, 2 lost. start_score is the score when the
+## current level began, so restarting a level rolls its points back.
 Model : {
     seed : U64,
     tick : U64,
@@ -40,6 +50,13 @@ Model : {
     brush : U64,
     blueprints : List(Blueprint),
     inspect : Str,
+    level : U64,
+    score : U64,
+    progress : U64,
+    ticks_left : U64,
+    status : U64,
+    paints : U64,
+    start_score : U64,
 }
 
 Scan : { g : List(U64), moved : List(Bool) }
@@ -201,7 +218,55 @@ scene_grid = |n| {
 }
 
 init : U64 -> Model
-init = |seed| { seed: seed, tick: 0, grid: scene_grid(seed % List.len(scenes)), element: sand, brush: 1, blueprints: [], inspect: "" }
+init = |seed| { seed: seed, tick: 0, grid: scene_grid(seed % List.len(scenes)), element: sand, brush: 1, blueprints: [], inspect: "", level: 1, score: 0, progress: 0, ticks_left: deadline_of(1), status: 0, paints: 0, start_score: 0 }
+
+## ---- arcade contracts ----------------------------------------------------------
+
+smaller : U64, U64 -> U64
+smaller = |a, b| if a < b { a } else { b }
+
+minus_floor : U64, U64 -> U64
+minus_floor = |a, b| if a > b { a - b } else { 0 }
+
+## Target element per level, cycling sand, oil, acid, water.
+target_of : U64 -> U64
+target_of = |level| List.get([sand, oil, acid, water], minus_floor(level, 1) % 4) ?? sand
+
+## Cells to deliver: 8 on level 1, two more per level, capped at 22
+## (the collector holds 24).
+quota_of : U64 -> U64
+quota_of = |level| smaller(6 + 2 * smaller(level, 100), 22)
+
+## Tick deadline: 600 on level 1 (60 s on the host clock), 40 fewer per
+## level, floored at 240.
+deadline_of : U64 -> U64
+deadline_of = |level| {
+    cut = 40 * minus_floor(smaller(level, 100), 1)
+    if cut >= 360 { 240 } else { 600 - cut }
+}
+
+## Target cells currently inside the collector (x 28-39, rows 17-18).
+collector_count : List(U64), U64 -> U64
+collector_count = |grid, target| List.fold(RocList.range(17, 19), 0.U64, |acc, y| List.fold(RocList.range(28, 40), acc, |row_acc, x| {
+    if element_of(List.get(grid, y * width + x) ?? empty) == target { row_acc + 1 } else { row_acc }
+}))
+
+status_name : U64 -> Str
+status_name = |status| if status == 1 { "won" } else if status == 2 { "lost" } else { "playing" }
+
+## Restart the current contract: same seed, scene and level, score rolled
+## back to the level start; tools and blueprints are kept.
+restart_level : Model -> Model
+restart_level = |model| { ..init(model.seed), level: model.level, score: model.start_score, start_score: model.start_score, ticks_left: deadline_of(model.level), element: model.element, brush: model.brush, blueprints: model.blueprints }
+
+## Advance to the next contract (only meaningful after a win): next seed
+## and scene, score carried over, tools and blueprints kept.
+next_level : Model -> Model
+next_level = |model| {
+    next_seed = if model.seed >= 999999 { 0 } else { model.seed + 1 }
+    next_lvl = model.level + 1
+    { ..init(next_seed), level: next_lvl, score: model.score, start_score: model.score, ticks_left: deadline_of(next_lvl), element: model.element, brush: model.brush, blueprints: model.blueprints }
+}
 
 ## ---- the tick ------------------------------------------------------------------
 
@@ -356,10 +421,62 @@ drift = |st, i, l, r| {
     }
 }
 
+## One tick of physics plus contract bookkeeping. Only net arrivals of
+## the target element in the collector during the tick count as
+## deliveries (25 points each, capped at the quota), so painting the
+## collector full scores nothing. Meeting the quota wins at once, even
+## on the final tick, and adds a bonus of ticks_left / 5 reduced by the
+## cells painted this level (clearing counts as 20). Running out of
+## ticks loses. A finished level is frozen until restart or next.
+advance_one : Model -> Model
+advance_one = |model| {
+    if model.status != 0 {
+        model
+    } else {
+        target = target_of(model.level)
+        quota = quota_of(model.level)
+        before = collector_count(model.grid, target)
+        grid = step_grid(model.grid, model.seed, model.tick)
+        gained = smaller(minus_floor(collector_count(grid, target), before), minus_floor(quota, model.progress))
+        progress = model.progress + gained
+        left = minus_floor(model.ticks_left, 1)
+        delivered_score = model.score + 25 * gained
+        if progress >= quota {
+            bonus = minus_floor(left / 5, model.paints)
+            { ..model, tick: model.tick + 1, grid, progress, ticks_left: left, score: delivered_score + bonus, status: 1 }
+        } else if left == 0 {
+            { ..model, tick: model.tick + 1, grid, progress, ticks_left: left, score: delivered_score, status: 2 }
+        } else {
+            { ..model, tick: model.tick + 1, grid, progress, ticks_left: left, score: delivered_score }
+        }
+    }
+}
+
 advance : Model, U64 -> Model
-advance = |model, n| List.fold(RocList.range(0, n), model, |m, _k| { ..m, tick: m.tick + 1, grid: step_grid(m.grid, m.seed, m.tick) })
+advance = |model, n| List.fold(RocList.range(0, n), model, |m, _k| advance_one(m))
 
 ## ---- input ---------------------------------------------------------------------
+
+## Plain-word aliases canonicalise to the existing command tokens, so
+## button taps, typed words and old tapes all drive the same commands:
+## step/play/go/wait -> tick, retry/again -> restart, continue -> next,
+## eraser -> erase (then picked like any element name). Element names on
+## their own (sand, water, ...) canonicalise to pick <element>, and a
+## bare brush cycles the brush size.
+canonical : Str -> Str
+canonical = |word| {
+    if word == "step" or word == "play" or word == "go" or word == "wait" {
+        "tick"
+    } else if word == "retry" or word == "again" {
+        "restart"
+    } else if word == "continue" {
+        "next"
+    } else if word == "eraser" {
+        "erase"
+    } else {
+        word
+    }
+}
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
@@ -368,32 +485,44 @@ update = |model, _player, raw| {
         update_event(model, text)
     } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = RocText.lowercase(List.get(args, 0) ?? "")
+        command = canonical(RocText.lowercase(List.get(args, 0) ?? ""))
         nums = List.map(List.drop_first(args, 1), |a| match U64.from_str(a) { Ok(v) => v Err(_) => 1000000 })
         arg = |k| List.get(nums, k) ?? 1000000
         count = List.len(args)
-        if command == "tick" and count == 1 {
+        playing = model.status == 0
+        if command == "tick" and count == 1 and playing {
             { ..advance(model, 1), inspect: "" }
-        } else if command == "tick" and count == 2 and arg(0) >= 1 and arg(0) <= 500 {
+        } else if command == "tick" and count == 2 and arg(0) >= 1 and arg(0) <= 500 and playing {
             { ..advance(model, arg(0)), inspect: "" }
         } else if command == "pick" and count == 2 {
             k = element_index(RocText.lowercase(List.get(args, 1) ?? ""))
             if k < 8 and k != model.element { { ..model, element: k, inspect: "" } } else { model }
+        } else if count == 1 and element_index(command) < 8 {
+            k = element_index(command)
+            if k != model.element { { ..model, element: k, inspect: "" } } else { model }
+        } else if command == "brush" and count == 1 {
+            { ..model, brush: model.brush % 3 + 1, inspect: "" }
         } else if command == "brush" and count == 2 and arg(0) >= 1 and arg(0) <= 3 and arg(0) != model.brush {
             { ..model, brush: arg(0), inspect: "" }
-        } else if command == "paint" and count == 3 and arg(0) < width and arg(1) < height {
+        } else if command == "paint" and count == 3 and arg(0) < width and arg(1) < height and playing {
             { ..paint(model, arg(0), arg(1), model.element), inspect: "" }
-        } else if command == "rect" and count == 5 and arg(0) <= arg(2) and arg(1) <= arg(3) and arg(2) < width and arg(3) < height {
+        } else if command == "rect" and count == 5 and arg(0) <= arg(2) and arg(1) <= arg(3) and arg(2) < width and arg(3) < height and playing {
             changed = fill_rect(model.grid, { e: model.element, x0: arg(0), y0: arg(1), x1: arg(2), y1: arg(3) })
-            { ..model, grid: changed, inspect: "" }
-        } else if command == "clear" and count == 1 {
-            { ..model, grid: List.repeat(empty, width * height), inspect: "" }
-        } else if command == "reset" and count == 1 {
-            init(model.seed)
+            { ..model, grid: changed, paints: model.paints + (arg(2) - arg(0) + 1) * (arg(3) - arg(1) + 1), inspect: "" }
+        } else if command == "clear" and count == 1 and playing {
+            { ..model, grid: List.repeat(empty, width * height), paints: model.paints + 20, inspect: "" }
+        } else if (command == "restart" or command == "reset") and count == 1 {
+            restart_level(model)
+        } else if command == "next" and count == 1 and model.status == 1 {
+            next_level(model)
         } else if command == "new" and count == 2 and arg(0) < 1000000 {
             init(arg(0))
         } else if command == "graph" and count == 1 {
             { ..model, inspect: if model.inspect == "graph" { "" } else { "graph" } }
+        } else if command == "blueprints" and count == 1 {
+            { ..model, inspect: "blueprints" }
+        } else if command == "help" and count == 1 {
+            { ..model, inspect: "" }
         } else if command == "blueprint" {
             handle_blueprint(model, List.drop_first(args, 1))
         } else {
@@ -430,7 +559,7 @@ handle_blueprint = |model, args| {
             updated
         }
         { ..model, blueprints: capped, inspect: "" }
-    } else if sub == "load" and name != "" {
+    } else if sub == "load" and name != "" and model.status == 0 {
         match List.find_first(model.blueprints, |bp| bp.name == name) {
             Ok(bp) => { ..model, grid: bp.grid, tick: bp.tick, inspect: "" }
             Err(_) => model
@@ -453,7 +582,7 @@ element_index = |name| List.fold(RocList.range(0, 8), 8, |found, k| if found == 
 update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" and model.status == 0 {
             { ..advance(model, 1), inspect: "" }
         } else {
             event = RocJson.get_string_or(doc, "event", "")
@@ -461,7 +590,7 @@ update_event = |model, raw| match RocJson.decode(raw) {
             valid = RocJson.get_string_or(doc, "type", "") == "pointer" and (event == "release" or event == "press" or event == "drag") and RocJson.has_number_u64(doc, "x") and RocJson.has_number_u64(doc, "y") and (button == "primary" or button == "secondary")
             x = RocJson.get_number_u64_or(doc, "x", 0)
             y = RocJson.get_number_u64_or(doc, "y", 0)
-            if valid and x < width and y < height {
+            if valid and x < width and y < height and model.status == 0 {
                 { ..paint(model, x, y, if button == "primary" { model.element } else { empty }), inspect: "" }
             } else {
                 model
@@ -471,13 +600,16 @@ update_event = |model, raw| match RocJson.decode(raw) {
     Err(_) => model
 }
 
-## Paint a square of side 1, 3 or 5 (brush 1, 2 or 3) centred on x, y.
+## Paint a square of side 1, 3 or 5 (brush 1, 2 or 3) centred on x, y,
+## clipped to the grid. Painted cells count against the win bonus.
 paint : Model, U64, U64, U64 -> Model
 paint = |model, x, y, e| {
     reach = model.brush - 1
     x0 = if x >= reach { x - reach } else { 0 }
     y0 = if y >= reach { y - reach } else { 0 }
-    { ..model, grid: fill_rect(model.grid, { e, x0, y0, x1: x + reach, y1: y + reach }) }
+    x1 = smaller(width - 1, x + reach)
+    y1 = smaller(height - 1, y + reach)
+    { ..model, grid: fill_rect(model.grid, { e, x0, y0, x1, y1 }), paints: model.paints + (x1 - x0 + 1) * (y1 - y0 + 1) }
 }
 
 ## ---- views -----------------------------------------------------------------------
@@ -585,11 +717,24 @@ view = |model| {
         graph_records_json(model, target)
     } else {
         head = "FALLING SAND LAB seed=${model.seed.to_str()} tick=${model.tick.to_str()} - painting ${List.get(names, model.element) ?? "?"}, brush ${model.brush.to_str()}"
+        target_name = List.get(names, target_of(model.level)) ?? "?"
+        goal = "GOAL level ${model.level.to_str()}: deliver ${quota_of(model.level).to_str()} ${target_name} into the collector (x28-39, rows 17-18) - drop it in from above, painting straight in does not count. Progress ${model.progress.to_str()}/${quota_of(model.level).to_str()}  score ${model.score.to_str()}  ticks-left ${model.ticks_left.to_str()}"
         edge = "+${Str.join_with(List.repeat("-", width), "")}+"
         body = List.map(rows_text(model.grid), |row| "|${row}|")
         tally = Str.join_with(List.map(RocList.range(1, 9), |e| "${List.get(glyphs, e) ?? "?"} ${List.get(names, e) ?? "?"} ${count_of(model.grid, e).to_str()}"), "  ")
-        help = "tick [n], pick <sand|water|oil|fire|wood|acid|wall|erase>, brush 1-3, paint x y, rect x0 y0 x1 y1, blueprint <save|load|list|export|delete>, graph, clear, reset, new <seed>"
-        Str.join_with(List.concat(List.concat([head, edge], body), [edge, tally, help]), "\n")
+        status_line =
+            if model.status == 1 {
+                "YOU WIN level ${model.level.to_str()}! Score ${model.score.to_str()}. Press [Next] (or type next/continue) for level ${(model.level + 1).to_str()}, or [Restart] to replay this level."
+            } else if model.status == 2 {
+                "TIME UP - level ${model.level.to_str()} failed at ${model.progress.to_str()}/${quota_of(model.level).to_str()} ${target_name} delivered. Press [Restart] (or type restart/retry) to try again."
+            } else if model.ticks_left <= 100 {
+                "WARNING: only ${model.ticks_left.to_str()} ticks left - deliver ${minus_floor(quota_of(model.level), model.progress).to_str()} more ${target_name} into the collector, or [Restart]."
+            } else {
+                "Deliveries score 25 each; winning adds ticks-left/5 minus cells painted (clear counts 20), so drop the ${target_name} you already have. [Next] unlocks on a win."
+            }
+        buttons = "Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next]"
+        help = "tick/step [n], pick <sand|water|oil|fire|wood|acid|wall|erase> or just the element name, brush [1-3], paint x y, rect x0 y0 x1 y1, blueprint <save|load|list|export|delete>, graph, clear, restart/retry/reset, next/continue, new <seed>"
+        Str.join_with(List.concat(List.concat([head, goal, edge], body), [edge, tally, status_line, buttons, help]), "\n")
     }
 }
 
@@ -615,6 +760,14 @@ records = |model| {
             { key: "height", value: RocJson.Number(height.to_str()) },
             { key: "element", value: RocJson.String(List.get(names, model.element) ?? "?") },
             { key: "brush", value: RocJson.Number(model.brush.to_str()) },
+            { key: "level", value: RocJson.Number(model.level.to_str()) },
+            { key: "score", value: RocJson.Number(model.score.to_str()) },
+            { key: "progress", value: RocJson.Number(model.progress.to_str()) },
+            { key: "quota", value: RocJson.Number(quota_of(model.level).to_str()) },
+            { key: "target", value: RocJson.String(List.get(names, target_of(model.level)) ?? "?") },
+            { key: "ticks_left", value: RocJson.Number(model.ticks_left.to_str()) },
+            { key: "status", value: RocJson.String(status_name(model.status)) },
+            { key: "paints", value: RocJson.Number(model.paints.to_str()) },
             { key: "counts", value: counts_json(model.grid) },
             { key: "hash", value: RocJson.Number(grid_hash(model.grid).to_str()) },
             { key: "rows", value: RocJson.from_strings(rows_text(model.grid)) },
@@ -626,8 +779,8 @@ records = |model| {
                     { key: "app_id", value: RocJson.String("falling-sand-lab") },
                     { key: "result_kind", value: RocJson.String("sandbox") },
                     { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                    { key: "outcome", value: RocJson.String("in_progress") },
-                    { key: "summary", value: RocJson.String("tick ${model.tick.to_str()}, ${count_of(model.grid, sand).to_str()} sand, ${count_of(model.grid, water).to_str()} water") },
+                    { key: "outcome", value: RocJson.String(if model.status == 1 { "won" } else if model.status == 2 { "lost" } else { "in_progress" }) },
+                    { key: "summary", value: RocJson.String("tick ${model.tick.to_str()}, ${count_of(model.grid, sand).to_str()} sand, ${count_of(model.grid, water).to_str()} water, level ${model.level.to_str()} score ${model.score.to_str()} progress ${model.progress.to_str()}/${quota_of(model.level).to_str()}") },
                 ]),
             },
         ]),
@@ -665,8 +818,10 @@ grid_from_hex = |rows| {
 }
 
 ## The complete state: seed, tick, brush, element and every cell, with the
-## grid hash as a check. Blue-prints are appended only when non-empty so
-## legacy snapshots keep their exact canonical encoding.
+## grid hash as a check. Arcade fields and blueprints are appended only
+## when non-default/non-empty so legacy snapshots keep their exact
+## canonical encoding; restore derives a fresh level-1 contract (clock
+## from the saved tick) when the arcade fields are absent.
 snapshot : Model -> Str
 snapshot = |model| {
     base = [
@@ -678,10 +833,24 @@ snapshot = |model| {
         { key: "grid", value: RocJson.from_strings(hex_rows(model.grid)) },
         { key: "hash", value: RocJson.Number(grid_hash(model.grid).to_str()) },
     ]
-    fields = if List.is_empty(model.blueprints) {
+    arcade_default = model.level == 1 and model.score == 0 and model.progress == 0 and model.ticks_left == deadline_of(1) and model.status == 0 and model.paints == 0 and model.start_score == 0
+    with_arcade = if arcade_default {
         base
     } else {
-        List.append(base, { key: "blueprints", value: RocJson.Array(List.map(model.blueprints, blueprint_json)) })
+        List.concat(base, [
+            { key: "level", value: RocJson.Number(model.level.to_str()) },
+            { key: "score", value: RocJson.Number(model.score.to_str()) },
+            { key: "progress", value: RocJson.Number(model.progress.to_str()) },
+            { key: "ticks_left", value: RocJson.Number(model.ticks_left.to_str()) },
+            { key: "status", value: RocJson.Number(model.status.to_str()) },
+            { key: "paints", value: RocJson.Number(model.paints.to_str()) },
+            { key: "start_score", value: RocJson.Number(model.start_score.to_str()) },
+        ])
+    }
+    fields = if List.is_empty(model.blueprints) {
+        with_arcade
+    } else {
+        List.append(with_arcade, { key: "blueprints", value: RocJson.Array(List.map(model.blueprints, blueprint_json)) })
     }
     RocJson.encode_or(RocJson.Object(fields), "{}")
 }
@@ -708,11 +877,26 @@ restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         element = RocJson.get_number_u64_or(doc, "element", 0)
         brush = RocJson.get_number_u64_or(doc, "brush", 0)
-        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick") and element < 8 and brush >= 1 and brush <= 3
+        saved_tick = RocJson.get_number_u64_or(doc, "tick", 0)
+        has_arcade = RocJson.has_number_u64(doc, "level")
+        level = if has_arcade { RocJson.get_number_u64_or(doc, "level", 0) } else { 1 }
+        score = RocJson.get_number_u64_or(doc, "score", 0)
+        progress = RocJson.get_number_u64_or(doc, "progress", 0)
+        ticks_left = if has_arcade { RocJson.get_number_u64_or(doc, "ticks_left", 0) } else { minus_floor(deadline_of(1), saved_tick) }
+        status = if has_arcade { RocJson.get_number_u64_or(doc, "status", 0) } else if saved_tick >= deadline_of(1) { 2 } else { 0 }
+        paints = RocJson.get_number_u64_or(doc, "paints", 0)
+        start_score = RocJson.get_number_u64_or(doc, "start_score", 0)
+        arcade_ok =
+            if has_arcade {
+                level >= 1 and level <= 1000 and progress <= quota_of(level) and ticks_left <= deadline_of(level) and status <= 2 and paints <= 1000000 and start_score <= score and RocJson.has_number_u64(doc, "score") and RocJson.has_number_u64(doc, "progress") and RocJson.has_number_u64(doc, "ticks_left") and RocJson.has_number_u64(doc, "status") and RocJson.has_number_u64(doc, "paints") and RocJson.has_number_u64(doc, "start_score")
+            } else {
+                Bool.True
+            }
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick") and element < 8 and brush >= 1 and brush <= 3 and arcade_ok
         match grid_from_hex(RocJson.get_strings_or(doc, "grid", [])) {
             Ok(grid) =>
                 if well_formed and grid_hash(grid) == RocJson.get_number_u64_or(doc, "hash", 0) {
-                    { seed: RocJson.get_number_u64_or(doc, "seed", 0), tick: RocJson.get_number_u64_or(doc, "tick", 0), grid, element, brush, blueprints: decode_blueprints(doc), inspect: "" }
+                    { seed: RocJson.get_number_u64_or(doc, "seed", 0), tick: saved_tick, grid, element, brush, blueprints: decode_blueprints(doc), inspect: "", level, score, progress, ticks_left, status, paints, start_score }
                 } else {
                     init(0)
                 }
@@ -870,5 +1054,79 @@ expect {
 expect {
     gview = view(update(init(1), 0, "graph"))
     Str.contains(gview, "falling-sand-lab:blueprint:current") and Str.contains(gview, "id.sand-blueprint/v1")
+}
+
+## Arcade contracts: quotas rise, deadlines shrink, targets cycle.
+expect quota_of(1) == 8 and quota_of(2) == 10 and quota_of(9) == 22 and deadline_of(1) == 600 and deadline_of(2) == 560 and deadline_of(20) == 240
+expect target_of(1) == sand and target_of(2) == oil and target_of(3) == acid and target_of(4) == water and target_of(5) == sand
+
+## Play to completion: drop 8 sand above the collector, they sink
+## through the basin water into it, the level is won and scored, the
+## finished level is frozen, and next starts level 2 with score kept.
+expect {
+    won = play(init(0), ["rect 28 8 35 8", "tick 40"])
+    next_m = update(won, 0, "next")
+    won.status == 1 and won.progress == 8 and won.score > 200 and
+        Str.contains(view(won), "YOU WIN level 1") and
+        update(won, 0, "paint 0 0") == won and update(won, 0, "tick") == won and
+        next_m.level == 2 and next_m.seed == 1 and next_m.status == 0 and
+        next_m.progress == 0 and next_m.ticks_left == 560 and
+        next_m.score == won.score and next_m.start_score == won.score and
+        target_of(next_m.level) == oil and quota_of(next_m.level) == 10
+}
+
+## Painting straight into the collector scores nothing; only arrivals
+## during ticks count.
+expect {
+    m = play(init(0), ["rect 28 17 31 18", "tick 5"])
+    m.progress == 0 and m.score == 0 and m.status == 0
+}
+
+## Running out of ticks loses (with a warning first); the level freezes
+## and restart/retry starts the same contract over.
+expect {
+    warned = play(init(0), ["tick 500"])
+    lost = play(warned, ["tick 100"])
+    retried = update(lost, 0, "again")
+    warned.status == 0 and warned.ticks_left == 100 and Str.contains(view(warned), "WARNING: only 100 ticks left") and
+        lost.status == 2 and lost.ticks_left == 0 and Str.contains(view(lost), "TIME UP") and
+        update(lost, 0, "tick") == lost and update(lost, 0, "next") == lost and
+        retried.status == 0 and retried.level == 1 and retried.tick == 0 and retried.ticks_left == 600 and retried.grid == (init(0)).grid
+}
+
+## Restart rolls the score back to the level start and keeps tools and
+## blueprints; next before a win is a no-op.
+expect {
+    won = play(init(0), ["rect 28 8 35 8", "tick 40"])
+    level2 = play(won, ["continue", "blueprint save keep", "water", "brush", "rect 28 8 31 8", "step 5"])
+    restarted = update(level2, 0, "retry")
+    update(init(0), 0, "next") == init(0) and
+        level2.level == 2 and level2.element == water and level2.brush == 2 and
+        restarted.level == 2 and restarted.seed == 1 and restarted.score == won.score and
+        restarted.progress == 0 and restarted.element == water and restarted.brush == 2 and
+        List.len(restarted.blueprints) == 1 and restarted.grid == (init(1)).grid
+}
+
+## Button words and plain aliases canonicalise to the existing commands,
+## and the view declares the button row and the goal.
+expect {
+    m = play(init(0), ["Water", "Brush", "Erase", "step"])
+    v = view(init(0))
+    m.element == empty and m.brush == 2 and m.tick == 1 and
+        play(init(0), ["go 3"]) == play(init(0), ["tick 3"]) and
+        Str.contains(v, "GOAL level 1: deliver 8 sand into the collector") and
+        Str.contains(v, "Buttons: [Tick] [Sand] [Water] [Oil] [Fire] [Wood] [Acid] [Wall] [Erase] [Brush] [Clear] [Restart] [Next]")
+}
+
+## Arcade state survives a snapshot round-trip mid-level and after a
+## win; a fresh level keeps the exact legacy snapshot encoding.
+expect {
+    mid = play(init(0), ["rect 28 8 31 8", "tick 20"])
+    won = play(init(0), ["rect 28 8 35 8", "tick 40"])
+    restore(snapshot(mid)) == mid and restore(snapshot(won)) == won and
+        Str.contains(snapshot(init(0)), "\"level\"") == Bool.False and
+        Str.contains(snapshot(won), "\"level\":1") and
+        Str.contains(records(won), "\"status\":\"won\"") and
+        Str.contains(records(won), "\"outcome\":\"won\"")
 }
 
