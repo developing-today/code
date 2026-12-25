@@ -35,7 +35,7 @@ lost laptop or a dead cloud database is a restore, not a loss.
 order (a failing step records its failure without starving downstream steps,
 and the script exits non-zero at the end if any step failed; guarded skips are
 not failures). The laptop scheduler reaches it through
-`scripts/nightly-from-main.sh`, which refreshes a dedicated checkout from
+`pkgs/cold-store-reaper/scripts/nightly-from-main.sh`, which refreshes a dedicated checkout from
 `origin/main` first, so a scheduled run is never pinned to the branch the
 shared development checkout happens to sit on (#6581).
 
@@ -111,6 +111,6 @@ checks the SQLite snapshot before filing it under `db-backups/d1/`.
 
 - Register entry X6 (pm-stack/design-register-2026-11-11.md, developing-today/code)
 - Design: `cold-store-r2-layout-design-2026-10-25.md` (this directory)
-- Nightly orchestration & export scripts: `pkgs/cold-store-reaper/scripts/nightly-backup.sh`, `export-d1-gateway.sh`, `export-turso.sh`, `repair_dump.py`, `dedupe_dump.py`, `vector_index_dump.py`, `paged_dump.py`
+- Nightly orchestration & export scripts: `pkgs/cold-store-reaper/scripts/nightly-backup.sh`, `nightly-from-main.sh`, `export-d1-gateway.sh`, `export-turso.sh`, `repair_dump.py`, `dedupe_dump.py`, `vector_index_dump.py`, `paged_dump.py`
 - Fix PRs: developing-today/code#1373, #1383
 - Upstream-quirk filing: developing-today/code#8811
