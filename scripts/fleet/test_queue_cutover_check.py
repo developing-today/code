@@ -78,8 +78,7 @@ class TimerEvidence(unittest.TestCase):
             self.db.execute("UPDATE events SET detail=? WHERE id=3", (bad,))
             self.assertFalse(self.series(), bad)
 
-    def test_oracle_missed_tick_and_recent_legacy_writes(self):
-        self.assertEqual(self.read(check.LEGACY)[0]["count(*)"], 4)
+    def test_oracle_missed_tick(self):
         self.db.execute("DELETE FROM events WHERE id=3")
         self.assertFalse(self.series())
 
@@ -93,19 +92,32 @@ class TimerEvidence(unittest.TestCase):
         call.assert_not_called()
 
 
-class MissingCredential(unittest.TestCase):
-    def test_missing_credential_names_the_secret(self):
-        # #30093: the failure must name which credential is absent.
-        with patch.dict(os.environ, {}, clear=True):
+    def test_live_lease_mirror_and_orphan_oracle(self):
+        self.db.executescript("""
+            CREATE TABLE tasks(id, status, worker_id, lease_until, priority, last_error);
+            CREATE TABLE leases(task_id, worker_id, lease_until);
+            INSERT INTO tasks VALUES (1, 'claimed', 'a', 1, 15, NULL);
+        """)
+        self.assertFalse(check.live_checks(self.read)["consistent"])
+        self.db.execute("INSERT INTO leases VALUES (1, 'a', 1)")
+        self.assertTrue(check.live_checks(self.read)["consistent"])
+        self.db.execute("UPDATE leases SET worker_id='b'")
+        self.assertFalse(check.live_checks(self.read)["consistent"])
+        self.db.execute("UPDATE tasks SET status='done'")
+        self.assertEqual(check.live_checks(self.read)["leases"]["orphaned"], 1)
+        self.db.execute("DELETE FROM leases")
+        self.db.execute("UPDATE agent_repo_snapshots SET head_sha=?", ("0"*40,))
+        self.assertFalse(check.live_checks(self.read)["consistent"])
+
+    def test_legacy_rejected_before_network_and_d1_needs_only_cf(self):
+        with patch.object(check.parity, "_read_d1") as read:
             with self.assertRaises(SystemExit) as err:
                 check.main(["legacy"])
-        self.assertIn("CLOUDFLARE_API_TOKEN", str(err.exception))
-        self.assertIn("TURSO_FLEET_QUEUE_RW_TOKEN", str(err.exception))
-        with patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "x"}, clear=True):
-            with self.assertRaises(SystemExit) as err:
-                check.main(["legacy"])
-        self.assertIn("TURSO_FLEET_QUEUE_RW_TOKEN", str(err.exception))
-        self.assertNotIn("CLOUDFLARE_API_TOKEN,", str(err.exception))
+            self.assertEqual(err.exception.code, 2)
+            with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit) as err:
+                check.main(["d1"])
+            self.assertIn("CLOUDFLARE_API_TOKEN", str(err.exception))
+            read.assert_not_called()
 
 
 class FailureSummary(unittest.TestCase):
