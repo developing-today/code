@@ -31,13 +31,13 @@ Below the plot the app lists up to four roots in the window, found where a sampl
 
 ## Records and snapshots
 
-- `records` emits JSON with `app_id` (`"calc-graph"`), `expr`, `window` (`{ xmin, xmax, ymin, ymax }` encoded as exact `Dec` strings), and `roots` (array of up to 4 root strings rounded to 6 decimal places).
-- `snapshot` emits JSON `{ steps, expr, window }` with `Dec` bounds stored as exact decimal strings.
-- `restore` decodes JSON and falls back to `init(0)` on malformed JSON; on valid JSON it clears `expr` to `""` if `expr` fails syntax compilation, resets `window` to `[-10, 10] x [-10, 10]` if bounds are invalid, preserves `steps`, and sets `last_msg` to `"RESTORED"`.
+- `records` emits JSON with `app_id` (`"calc-graph"`), `expr`, `window` (`{ xmin, xmax, ymin, ymax }` encoded as exact `Dec` strings), `roots` (array of up to 4 root strings rounded to 6 decimal places), and additive challenge fields (`challenge_round`, `challenge_score`, `challenge_lives`, `challenge_hints`, `challenge_grade`, `challenge_seed`).
+- `snapshot` emits JSON `{ steps, expr, window, game, seed, game_check }` with `Dec` bounds stored as exact decimal strings. `game_check` is a tamper-evident checksum over `game` and `expr` (not a secret).
+- `restore` decodes JSON and falls back to `init(0)` on malformed JSON; on valid JSON it clears `expr` to `""` if `expr` fails syntax compilation, resets `window` to `[-10, 10] x [-10, 10]` if bounds are invalid, preserves `steps`, and sets `last_msg` to `"RESTORED"`. Legacy snapshots without `game`/`seed`/`game_check` still restore (calculator-only, seed 0), and legacy 4-field `game` values are accepted; games outside reachable round/score/lives/state/hint ranges, inconsistent states, or with a mismatched `game_check` are dropped to calculator-only instead of softlocking.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 68 `expect` tests):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 77 `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-graph/core/main.roc
@@ -52,4 +52,4 @@ Build outputs (`program/calc-graph.wasm`, `web/calc-graph-web.wasm`, and `stdio/
 
 ## Challenge mode
 
-`challenge` starts a scored root-target round (plot a quadratic with roots exactly -2 and 2, then other root, reciprocal and cubic rounds). Plot freely, then `check` submits the plot: a wrong check costs one of 3 lives, `hint` costs 25 points, winning banks 100 + 25 per remaining life, and `next` escalates after a win or retries after a loss. The view declares `[Challenge] [Check] [Hint] [Next] [Help]` buttons for the default-controls deck, auto text box and Quake terminal; challenge state is in records and snapshots (legacy snapshots restore calculator-only).
+`challenge` starts a scored root-target round; the init seed picks the starting round (seed 0 starts at roots exactly -2 and 2, then other root, reciprocal and cubic rounds cycle). Plot freely, then `check` submits the plot, judged in fixed default and wide windows so panning/zooming cannot hide or invent roots and factored or spaced forms such as `(x - 2)(x + 2)` and `X ^ 2 - 4` count. A wrong check costs a life and reports your current roots (the last life is flagged `DANGER`); checking with nothing plotted is refused without costing a life. Up to two hints per round (method first, exact plot second) each add a 25-point debt taken from the win payout, so hints are never free at score 0; winning banks 100 + 25 per remaining life minus hint debt and earns a grade (S/A/B/C, F for a loss). `next` escalates after a win (2 lives from round 6, 1 life from round 11) or retries after a loss; `restart` retries a lost round with score kept and is refused mid-round, and `challenge` never wipes an open or finished round. Both views declare the verbatim row `Buttons: [Challenge] [Check] [Hint] [Next] [Restart] [Help]` for the default-controls deck; the buttons, text box and Quake terminal send the same commands, case-insensitively with aliases such as `submit`, `clue` and `retry`. Challenge state is in records and snapshots (legacy snapshots restore calculator-only).
