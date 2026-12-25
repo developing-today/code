@@ -1,0 +1,79 @@
+# LIKO-12 platform declaration — catalogue entry for Epic #31813 / #31705.
+#
+# Written in the provider declaration format family (IDEA-0524):
+# format version 1, host-attested catalogue filing, forward-only
+# version/epoch.
+#
+# IMPORTANT HONESTY NOTE: LIKO-12 (upstream LIKO-12/LIKO-12, archived
+# 2024-01-24, MIT) executes Lua/DiskOS virtual disks (.lk12). This
+# clean-room profile excludes LuaJIT, FFI, Native_DLLs, and LÖVE host
+# filesystem/network/subprocess APIs. Display is 192x128 4bpp/16-color
+# at 60 Hz, which exceeds minimal-profile.toml's 160x160 / 4-color bounds.
+
+format_version = 1
+kind = "platform"
+name = "liko12"
+display_name = "LIKO-12 fantasy computer (DiskOS Lua subset)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[components.display]
+kind = "framebuffer"
+width = 192
+height = 128
+bits_per_pixel = 4
+palette_colors = 16
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "lk12-disk"
+max_bytes = 1048576
+fixed_bytecode_vm = false
+sandbox_boundary = "no-luajit-ffi-no-native-dll-no-fs-no-net-no-wall-clock"
+
+[components.memory]
+kind = "sandboxed-heap"
+bytes = 4194304
+
+[components.input]
+kind = "gamepad"
+players = 2
+buttons_per_pad = 7
+button_names = ["left", "right", "up", "down", "a", "b", "start"]
+
+[components.audio]
+kind = "tone"
+channels = 4
+channel_kinds = ["wave", "wave", "wave", "wave"]
+
+[components.storage]
+kind = "disk"
+bytes = 4096
+
+# Zero ambient authority: no LuaJIT FFI, Native_DLLs, filesystem (fs.*),
+# network (net.*, http.*, ws.*), wall clock (time.*), host RNG (random.*),
+# clipboard, or subprocess/exec access.
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "audio.tone",
+  "storage.disk",
+  "program.cartridge",
+]
+optional = [
+  "input.pointer",
+  "input.keyboard",
+]
+
+[specializations]
+optional = ["input.pointer", "input.keyboard"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "full-entity-set-per-frame"

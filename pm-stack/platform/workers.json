@@ -157,7 +157,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "1aa08a43ade40e129baabcea83396f89e831cb78"
+      "lastDeployedCommit": "8f47ee005e594ccbcfd0001aea355a97ca0da683"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -248,7 +248,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "c5dc419d2b880c9cd071af3a6a80290cbd01bbc9"
+      "lastDeployedCommit": "6014057201465e681b98ec9a265c3bed4e6976fb"
     },
     {
       "name": "d1-gateway",

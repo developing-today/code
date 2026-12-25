@@ -35,6 +35,8 @@ Hosted tenancy is designed in `2026-11-17T16-55-00Z_design_hosted-tenancy-archit
 - `2026-11-08_design_id5804.md` (2026-11-08) designs the IndexedDB adapter: origin-scoped addressing, live versus materialized reads, structured-clone type mapping, and storage limits and eviction — the browser's store as an ID store.
 - `2026-11-21T21-40-00Z_design_self_hosted-tier-adapters` (2026-11-21) designs the self-hosted tier (component I, #9087): storage, transport and placement adapter design, so a self-hosted node and the hosted edition differ by adapters, not by protocol.
 - `2026-11-08T23-22-53Z_design_id_adapter-conformance` (2026-11-08) designs the adapter conformance harness and interop matrix CI: an adapter is admitted by passing the harness, and the matrix is the record of which adapters pass.
+
+[PR #30672](https://github.com/developing-today/code/pull/30672) adds a standalone Python reference harness at `scripts/foreign_store_conformance.py`. It checks byte round trips (including empty and binary values), overwrite, deletion, absent reads, sorted and isolated prefix listings, and invalid keys. A matrix row records each result; admission requires all nine checks. Run `python3 scripts/foreign_store_conformance.py` from the repository root to exercise the in-memory reference. This is contract evidence for that reference only: it does not connect a foreign store to an ID host, certify a live adapter, or publish the proposed interop matrix.
 - `2026-11-14T13-10-00Z_design_id5812_adapter_record.md` (2026-11-14) is the adapter decision record for WebRTC, TCP/TLS and local IPC (#5812).
 - `2026-11-09_design_id5815_security_binding.md` (2026-11-09) reviews the security binding across adapters and relays.
 

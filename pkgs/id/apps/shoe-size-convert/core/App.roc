@@ -52,6 +52,7 @@ Model : {
     ch_hint_used : Bool,
     ch_tries : U64,
     ch_set : U64,
+    ch_variant : U64,
     ch_phase : ChallengePhase,
 }
 
@@ -60,7 +61,7 @@ app_id = "shoe-size-convert"
 history_cap = 32
 max_ascii_cols = 78
 help = "Enter shoe men 9 or shoe women 8 for shoe sizes, or clothing M for a letter size."
-ch_help = "Challenge arcade: challenge/play starts 6 rounds (3 tries, 100/60/30 + streak), answer/guess <size>, hint/clue costs 30 pts (once/round, refused under 30 pts), next/continue advances or starts the harder set, restart restarts the set, reset clears the run keeping setup. WIN 4+ rounds."
+ch_help = "Challenge arcade: challenge/play starts 6 rounds (seed-varied sizes, 3 tries, 100/60/30 + streak), answer/guess <size>, hint/clue costs 30+ pts (once/round, refused if unaffordable), next/continue advances; winning escalates (5+ wins needed, pricier hints, 2 tries from set 3), losing retries the same set, restart restarts the set, reset clears the run keeping setup. WIN 4+ rounds in set 1."
 ws_help = "Workspace: preset save|load|del <name>, preset defaults, presets, history [clear], pin a|b [seq], pin clear, compare, undo, redo, export csv|md|json|graph, chart shoe men|women | chart clothing."
 
 wants : Model -> Str
@@ -85,7 +86,7 @@ join_from : List(Str), U64 -> Str
 join_from = |words, start| Str.join_with(List.drop_first(words, start), " ")
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     words: [],
     message: help,
     ok: Bool.True,
@@ -100,6 +101,7 @@ init = |_seed| {
     ch_hint_used: Bool.False,
     ch_tries: 0,
     ch_set: 0,
+    ch_variant: seed % 11,
     ch_phase: Idle,
 }
 
@@ -192,7 +194,7 @@ parse_calc = |model, words| {
     } else if Commands.arg(words, 0) == "clothing" {
         apply_clothing(model, words)
     } else {
-        { ..model, ok: Bool.False, message: "Try shoe men 9, shoe women 8 or clothing M." }
+        { ..model, ok: Bool.False, message: "ERROR: Try shoe men 9, shoe women 8 or clothing M." }
     }
 }
 
@@ -219,13 +221,13 @@ apply_shoe = |model, words| {
     us = Portions.amount(Commands.arg(words, 2), 1)
     kind = Commands.arg(words, 1)
     if List.len(words) != 3 or (kind != "men" and kind != "women") {
-        { ..model, ok: Bool.False, message: "Enter shoe, then men or women, then the US size, like shoe men 9." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter shoe, then men or women, then the US size, like shoe men 9." }
     } else if us == Portions.invalid or us % 5 != 0 {
-        { ..model, ok: Bool.False, message: "Enter the US size in half-size steps, like 9 or 9.5." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter the US size in half-size steps, like 9 or 9.5." }
     } else if kind == "men" and (us < 50 or us > 160) {
-        { ..model, ok: Bool.False, message: "Enter a men's US size from 5 to 16." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter a men's US size from 5 to 16." }
     } else if kind == "women" and (us < 40 or us > 130) {
-        { ..model, ok: Bool.False, message: "Enter a women's US size from 4 to 13." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter a women's US size from 4 to 13." }
     } else {
         { ..model, words, ok: Bool.True, message: "Shoe sizes converted." }
     }
@@ -234,9 +236,9 @@ apply_shoe = |model, words| {
 apply_clothing : Model, List(Str) -> Model
 apply_clothing = |model, words| {
     if List.len(words) != 2 {
-        { ..model, ok: Bool.False, message: "Enter clothing, then a letter size, like clothing M." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter clothing, then a letter size, like clothing M." }
     } else if Str.is_empty(clothing_eu(Commands.arg(words, 1))) {
-        { ..model, ok: Bool.False, message: "Use a clothing letter size: S, M, L, XL or XXL." }
+        { ..model, ok: Bool.False, message: "ERROR: Use a clothing letter size: S, M, L, XL or XXL." }
     } else {
         { ..model, words, ok: Bool.True, message: "Clothing sizes converted." }
     }
@@ -248,17 +250,17 @@ handle_workspace = |model, words| match words {
     ["preset", "load", ..] => Handled(load_preset(model, join_from(words, 2)))
     ["preset", "del", ..] => Handled(delete_preset(model, join_from(words, 2)))
     ["preset", "defaults"] => Handled(load_default_presets(model))
-    ["preset", ..] => Handled({ ..model, ok: Bool.False, message: "Use: preset save|load|del <name> | preset defaults" })
+    ["preset", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: preset save|load|del <name> | preset defaults" })
     ["presets"] => Handled(show_presets(model))
     ["history"] => Handled(show_history(model))
     ["history", "clear"] => Handled({ ..model, workspace: Workspace.clear_history(model.workspace), workspace_view: Lines([]), ok: Bool.True, message: "Cleared history." })
-    ["history", ..] => Handled({ ..model, ok: Bool.False, message: "Use: history | history clear" })
+    ["history", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: history | history clear" })
     ["pin", "a"] => Handled(pin_current(model, SlotA))
     ["pin", "b"] => Handled(pin_current(model, SlotB))
     ["pin", "a", seq_str] => Handled(pin_by_seq(model, SlotA, seq_str))
     ["pin", "b", seq_str] => Handled(pin_by_seq(model, SlotB, seq_str))
     ["pin", "clear"] => Handled({ ..model, workspace: Workspace.clear_slots(model.workspace), workspace_view: Lines([]), ok: Bool.True, message: "Cleared comparison slots." })
-    ["pin", ..] => Handled({ ..model, ok: Bool.False, message: "Use: pin a|b [seq] | pin clear" })
+    ["pin", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: pin a|b [seq] | pin clear" })
     ["compare"] => Handled(show_compare(model))
     ["undo"] => Handled(do_undo(model))
     ["redo"] => Handled(do_redo(model))
@@ -266,11 +268,11 @@ handle_workspace = |model, words| match words {
     ["export", "md"] => Handled(export_workspace(model, Md))
     ["export", "json"] => Handled(export_workspace(model, Json))
     ["export", "graph"] => Handled(export_workspace(model, Graph))
-    ["export", ..] => Handled({ ..model, ok: Bool.False, message: "Use: export csv | export md | export json | export graph" })
+    ["export", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: export csv | export md | export json | export graph" })
     ["chart", "shoe", "men"] => Handled(show_shoe_chart(model, "men"))
     ["chart", "shoe", "women"] => Handled(show_shoe_chart(model, "women"))
     ["chart", "clothing"] => Handled(show_clothing_chart(model))
-    ["chart", ..] => Handled({ ..model, ok: Bool.False, message: "Use: chart shoe men | chart shoe women | chart clothing" })
+    ["chart", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: chart shoe men | chart shoe women | chart clothing" })
     _ => NotWorkspace
 }
 
@@ -326,11 +328,11 @@ save_preset = |model, raw_name| {
     cmd = calc_snapshot(model)
     name = Str.trim(raw_name)
     if cmd == "" or !model.ok {
-        { ..model, ok: Bool.False, message: "Convert a valid size before saving a preset." }
+        { ..model, ok: Bool.False, message: "ERROR: Convert a valid size before saving a preset." }
     } else {
         summary = summary_line(model)
         match Workspace.save_preset(model.workspace, raw_name, cmd, summary) {
-            Err(EmptyPresetName) => { ..model, ok: Bool.False, message: "Enter a preset name. Try: preset save <name>" }
+            Err(EmptyPresetName) => { ..model, ok: Bool.False, message: "ERROR: Enter a preset name. Try: preset save <name>" }
             Ok(next_ws) => { ..model, workspace: next_ws, workspace_view: Calc, ok: Bool.True, message: "Saved preset \"${name}\"." }
         }
     }
@@ -340,10 +342,10 @@ load_preset : Model, Str -> Model
 load_preset = |model, raw_name| {
     name = Str.trim(raw_name)
     if name == "" {
-        { ..model, ok: Bool.False, message: "Enter a preset name. Try: preset load <name>" }
+        { ..model, ok: Bool.False, message: "ERROR: Enter a preset name. Try: preset load <name>" }
     } else {
         match Workspace.load_preset(model.workspace, raw_name) {
-            Err(PresetNotFound) => { ..model, ok: Bool.False, message: "Preset not found: ${name}. Enter presets to list saved presets." }
+            Err(PresetNotFound) => { ..model, ok: Bool.False, message: "ERROR: Preset not found: ${name}. Enter presets to list saved presets." }
             Ok(next_ws) => apply_snapshot(model, next_ws, next_ws.active.input, "Loaded preset \"${name}\".")
         }
     }
@@ -353,10 +355,10 @@ delete_preset : Model, Str -> Model
 delete_preset = |model, raw_name| {
     name = Str.trim(raw_name)
     if name == "" {
-        { ..model, ok: Bool.False, message: "Enter a preset name. Try: preset del <name>" }
+        { ..model, ok: Bool.False, message: "ERROR: Enter a preset name. Try: preset del <name>" }
     } else {
         match Workspace.delete_preset(model.workspace, raw_name) {
-            Err(PresetNotFound) => { ..model, ok: Bool.False, message: "Preset not found: ${name}." }
+            Err(PresetNotFound) => { ..model, ok: Bool.False, message: "ERROR: Preset not found: ${name}." }
             Ok(next_ws) => { ..model, workspace: next_ws, ok: Bool.True, message: "Deleted preset \"${name}\"." }
         }
     }
@@ -403,7 +405,7 @@ pin_current = |model, slot| {
         SlotB => "B"
     }
     if cmd == "" or !model.ok {
-        { ..model, ok: Bool.False, message: "Convert a valid size before pinning slot ${slot_label}." }
+        { ..model, ok: Bool.False, message: "ERROR: Convert a valid size before pinning slot ${slot_label}." }
     } else {
         entry = current_entry(model, cmd)
         next_ws = match slot {
@@ -421,9 +423,9 @@ pin_by_seq = |model, slot, seq_str| {
         SlotB => "B"
     }
     match U64.from_str(seq_str) {
-        Err(_) => { ..model, ok: Bool.False, message: "Enter a numeric history sequence, like pin a 1." }
+        Err(_) => { ..model, ok: Bool.False, message: "ERROR: Enter a numeric history sequence, like pin a 1." }
         Ok(seq) => match Workspace.pin_recent(model.workspace, slot, seq) {
-            Err(HistoryEntryNotFound) => { ..model, ok: Bool.False, message: "History entry #${seq.to_str()} not found." }
+            Err(HistoryEntryNotFound) => { ..model, ok: Bool.False, message: "ERROR: History entry #${seq.to_str()} not found." }
             Ok(next_ws) => { ..model, workspace: next_ws, ok: Bool.True, message: "Pinned history #${seq.to_str()} to slot ${slot_label}." }
         }
     }
@@ -489,7 +491,7 @@ show_compare = |model| match (model.workspace.slot_a, model.workspace.slot_b) {
 
 do_undo : Model -> Model
 do_undo = |model| match Workspace.undo(model.workspace) {
-    Err(NothingToUndo) => { ..model, ok: Bool.False, message: "Nothing to undo." }
+    Err(NothingToUndo) => { ..model, ok: Bool.False, message: "ERROR: Nothing to undo." }
     Ok(next_ws) => {
         msg = if next_ws.active.input == "" { "Undid to empty state." } else { "Undid to ${next_ws.active.input}." }
         apply_snapshot(model, next_ws, next_ws.active.input, msg)
@@ -498,7 +500,7 @@ do_undo = |model| match Workspace.undo(model.workspace) {
 
 do_redo : Model -> Model
 do_redo = |model| match Workspace.redo(model.workspace) {
-    Err(NothingToRedo) => { ..model, ok: Bool.False, message: "Nothing to redo." }
+    Err(NothingToRedo) => { ..model, ok: Bool.False, message: "ERROR: Nothing to redo." }
     Ok(next_ws) => {
         msg = if next_ws.active.input == "" { "Redid to empty state." } else { "Redid to ${next_ws.active.input}." }
         apply_snapshot(model, next_ws, next_ws.active.input, msg)
@@ -725,28 +727,42 @@ is_escape_free_ascii_78 = |text| {
 }
 
 ## --- Challenge arcade -------------------------------------------------
-## Six deterministic rounds per set, computed from the same conversion
+## Six seed-varied rounds per set (init seed % 11 shifts every posed
+## size, so set 1 is not one memorisable answer key; seed 0 keeps the
+## original sizes), computed from the same conversion
 ## offsets as the converter (men EU +33.5 / JP +18.0, women UK -2.0 /
 ## EU +31.0, clothing EU 46 + 2 per letter step, plus an inverse
 ## EU -> US men's round). Three tries per round pay 100/60/30 pts plus
 ## a 25-pt streak bonus per consecutive win already banked; a wrong try
 ## breaks the streak and warns DANGER, the third wrong try loses the
 ## round (-50 pts) and reveals the answer. A hint costs 30 pts, once
-## per round. WIN the campaign by winning 4+ of 6 rounds (grade
-## S/A/B/C/D for 6/5/4/3/fewer wins); otherwise LOSE. `next` after the
-## finish starts the next harder set (fresh sizes from the same
-## tables); `challenge` restarts set 1 from idle/finished and is
+## per round. WIN set 1 by winning 4+ of 6 rounds (grade
+## S/A/B/C/D for 6/5/4/3/fewer wins); otherwise LOSE. `next` after a
+## WIN escalates: fresh sizes, 5+ wins needed from set 2, hints cost
+## 40 pts in set 2 and 50 from set 3, and only 2 tries per round from
+## set 3. `next` after a LOSS retries the same set at the same
+## difficulty instead of escalating a beaten player. `challenge`
+## restarts set 1 from idle/finished and is
 ## refused mid-run, `restart` replays the current set and `reset`
 ## clears the run, both keeping the calculator/workspace setup. A
-## hint is refused (no charge) below its 30-pt cost, so it is never
-## free. The converter, charts, workspace lookups and the previous
+## hint is refused (no charge) below its cost, so it is never free. The converter, charts, workspace lookups and the previous
 ## conversion output are locked/hidden for the whole active run,
 ## between rounds included, so no answer can be looked up.
 
 challenge_rounds = 6
-win_rounds = 4
-hint_cost = 30
 wrong_cost = 50
+
+## Real escalation, not just shifted sizes: later sets demand more
+## round wins, charge more per hint, and eventually allow fewer tries.
+win_rounds_for : U64 -> U64
+win_rounds_for = |set| if set >= 2 { 5 } else { 4 }
+
+hint_cost_for : U64 -> U64
+hint_cost_for = |set| if set >= 3 { 50 } else if set == 2 { 40 } else { 30 }
+
+tries_allowed : U64 -> U64
+tries_allowed = |set| if set >= 3 { 2 } else { 3 }
+
 ## A run is active from the first round until the finish verdict,
 ## including between rounds: the converter stays locked the whole time
 ## so the next round cannot be pre-answered during the pause.
@@ -764,7 +780,7 @@ button_row : Model -> Str
 button_row = |model| match model.ch_phase {
     Idle => "Buttons: [Challenge] [Example] [Help] [Reset]"
     Playing =>
-        if !model.ch_hint_used and model.ch_score >= hint_cost {
+        if !model.ch_hint_used and model.ch_score >= hint_cost_for(model.ch_set) {
             "Buttons: [Hint] [Restart] [Help] [Reset]"
         } else {
             "Buttons: [Restart] [Help] [Reset]"
@@ -774,11 +790,12 @@ button_row = |model| match model.ch_phase {
     Finished => "Buttons: [Next] [Challenge] [Restart] [Help] [Reset]"
 }
 
-## US size (tenths) posed by a round, shifted per set so each harder
-## set poses fresh sizes inside the converter's valid ranges.
-round_us : U64, U64 -> U64
-round_us = |set, round| {
-    offset = if set <= 1 { 0 } else { set - 1 }
+## US size (tenths) posed by a round, shifted per set and per seed
+## variant so each harder set (and each seed) poses fresh sizes
+## inside the converter's valid ranges.
+round_us : U64, U64, U64 -> U64
+round_us = |variant, set, round| {
+    offset = variant + (if set <= 1 { 0 } else { set - 1 })
     if round == 1 {
         90 + (offset * 25) % 60
     } else if round == 2 {
@@ -792,11 +809,11 @@ round_us = |set, round| {
     }
 }
 
-clothing_index : U64 -> U64
-clothing_index = |set| set % 5
+clothing_index : U64, U64 -> U64
+clothing_index = |variant, set| (set + variant) % 5
 
-clothing_letter : U64 -> Str
-clothing_letter = |set| match clothing_index(set) {
+clothing_letter : U64, U64 -> Str
+clothing_letter = |variant, set| match clothing_index(variant, set) {
     0 => "S"
     1 => "M"
     2 => "L"
@@ -806,15 +823,15 @@ clothing_letter = |set| match clothing_index(set) {
 
 ## Expected answer in tenths of a size, matching Portions.amount(_, 1)
 ## and computed with the converter's own offsets.
-round_answer : U64, U64 -> U64
-round_answer = |set, round| {
-    us = round_us(set, round)
+round_answer : U64, U64, U64 -> U64
+round_answer = |variant, set, round| {
+    us = round_us(variant, set, round)
     if round == 1 {
         us + 335
     } else if round == 2 {
         us - 20
     } else if round == 3 {
-        (46 + 2 * clothing_index(set)) * 10
+        (46 + 2 * clothing_index(variant, set)) * 10
     } else if round == 4 {
         us + 180
     } else if round == 5 {
@@ -824,21 +841,21 @@ round_answer = |set, round| {
     }
 }
 
-round_scenario : U64, U64 -> Str
-round_scenario = |set, round| {
-    us = decimal1(round_us(set, round))
+round_scenario : U64, U64, U64 -> Str
+round_scenario = |variant, set, round| {
+    us = decimal1(round_us(variant, set, round))
     if round == 1 {
         "Round 1: a runner wears US men's ${us}. What is the EU size?"
     } else if round == 2 {
         "Round 2: US women's ${us} boots ship from London. UK size?"
     } else if round == 3 {
-        "Round 3: a clothing ${clothing_letter(set)} jacket, EU numeric size?"
+        "Round 3: a clothing ${clothing_letter(variant, set)} jacket, EU numeric size?"
     } else if round == 4 {
         "Round 4: US men's ${us}, foot length in JP cm?"
     } else if round == 5 {
         "Round 5: US women's ${us}, EU size?"
     } else {
-        "Round 6: EU men's ${decimal1(round_us(set, round) + 335)} in the shop. US size?"
+        "Round 6: EU men's ${decimal1(round_us(variant, set, round) + 335)} in the shop. US size?"
     }
 }
 
@@ -862,7 +879,7 @@ grade_for : U64 -> Str
 grade_for = |wins| if wins >= 6 { "S" } else if wins == 5 { "A" } else if wins == 4 { "B" } else if wins == 3 { "C" } else { "D" }
 
 verdict : Model -> Str
-verdict = |model| if model.ch_wins >= win_rounds { "YOU WIN!" } else { "YOU LOSE" }
+verdict = |model| if model.ch_wins >= win_rounds_for(model.ch_set) { "YOU WIN!" } else { "YOU LOSE" }
 
 try_points : U64 -> U64
 try_points = |tries| if tries == 0 { 100 } else if tries == 1 { 60 } else { 30 }
@@ -870,11 +887,11 @@ try_points = |tries| if tries == 0 { 100 } else if tries == 1 { 60 } else { 30 }
 score_line : Model -> Str
 score_line = |model|
     if model.ch_phase == Idle {
-        "GOAL: WIN ${win_rounds.to_str()}+ of ${challenge_rounds.to_str()} size rounds (100/60/30, 3 tries) - challenge"
+        "GOAL: WIN ${win_rounds_for(1).to_str()}+ of ${challenge_rounds.to_str()} size rounds (100/60/30, 3 tries) - challenge"
     } else if model.ch_phase == Finished {
-        "GOAL: WIN ${win_rounds.to_str()}+/${challenge_rounds.to_str()} | Final set ${model.ch_set.to_str()}: score ${model.ch_score.to_str()} | W ${model.ch_wins.to_str()} L ${model.ch_losses.to_str()} | grade ${grade_for(model.ch_wins)}"
+        "GOAL: WIN ${win_rounds_for(model.ch_set).to_str()}+/${challenge_rounds.to_str()} | Final set ${model.ch_set.to_str()}: score ${model.ch_score.to_str()} | W ${model.ch_wins.to_str()} L ${model.ch_losses.to_str()} | grade ${grade_for(model.ch_wins)}"
     } else {
-        "GOAL: WIN ${win_rounds.to_str()}+/${challenge_rounds.to_str()} | Set ${model.ch_set.to_str()} Round ${model.ch_round.to_str()}/${challenge_rounds.to_str()} | Score ${model.ch_score.to_str()} | Streak ${model.ch_streak.to_str()} | Tries ${(3 - model.ch_tries).to_str()} | W ${model.ch_wins.to_str()} L ${model.ch_losses.to_str()}"
+        "GOAL: WIN ${win_rounds_for(model.ch_set).to_str()}+/${challenge_rounds.to_str()} | Set ${model.ch_set.to_str()} Round ${model.ch_round.to_str()}/${challenge_rounds.to_str()} | Score ${model.ch_score.to_str()} | Streak ${model.ch_streak.to_str()} | Tries ${(tries_allowed(model.ch_set) - model.ch_tries).to_str()} | W ${model.ch_wins.to_str()} L ${model.ch_losses.to_str()}"
     }
 
 ## View-only lines: GOAL/score, the live scenario or verdict, a
@@ -885,16 +902,16 @@ panel_lines = |model| {
     extra = match model.ch_phase {
         Idle => [
             score_line(model),
-            "DANGER: 3 wrong tries lose a round (-50 pts); converter locks mid-run.",
+            "DANGER: wrong tries lose a round (-50 pts); converter locks mid-run.",
         ]
         Playing => [
             score_line(model),
-            round_scenario(model.ch_set, model.ch_round),
-            "DANGER: converter locked. Wrong tries drop 100 to 60 to 30.",
+            round_scenario(model.ch_variant, model.ch_set, model.ch_round),
+            "DANGER: converter locked. Wrong tries drop the payout and break streaks.",
         ]
         RoundWon => [score_line(model), "Round won! DANGER: converter locked between rounds - type next."]
         RoundLost => [score_line(model), "DANGER: round lost, streak broken, converter locked - type next."]
-        Finished => [score_line(model), "${verdict(model)} grade ${grade_for(model.ch_wins)} - next = harder set ${next_set(model.ch_set).to_str()}."]
+        Finished => [score_line(model), if model.ch_wins >= win_rounds_for(model.ch_set) { "${verdict(model)} grade ${grade_for(model.ch_wins)} - next = harder set ${next_set(model.ch_set).to_str()}." } else { "${verdict(model)} grade ${grade_for(model.ch_wins)} - next = retry set ${model.ch_set.to_str()}." }]
     }
     ## Calculator/workspace output is suppressed while a run is active:
     ## a conversion done before starting (or a preset summary) would
@@ -919,7 +936,7 @@ start_set = |model, set| {
     ch_set: set,
     ch_phase: Playing,
     ok: Bool.True,
-    message: "Challenge set ${set.to_str()} started! ${round_scenario(set, 1)} Answer: answer <size>",
+    message: "Challenge set ${set.to_str()} started! WIN ${win_rounds_for(set).to_str()}+/${challenge_rounds.to_str()}, ${tries_allowed(set).to_str()} tries/round, hint ${hint_cost_for(set).to_str()} pts. ${round_scenario(model.ch_variant, set, 1)} Answer: answer <size>",
 }
 
 ## Challenge starts set 1 from idle or after a finish; mid-run it is
@@ -928,7 +945,7 @@ start_set = |model, set| {
 start_challenge : Model -> Model
 start_challenge = |model|
     if is_active(model) {
-        { ..model, ok: Bool.False, message: "Warning: set ${model.ch_set.to_str()} round ${model.ch_round.to_str()} is live - answer <size>, restart the set, or reset the run." }
+        { ..model, ok: Bool.False, message: "ERROR: set ${model.ch_set.to_str()} round ${model.ch_round.to_str()} is live - answer <size>, restart the set, or reset the run." }
     } else {
         start_set(model, 1)
     }
@@ -961,14 +978,14 @@ restart_model = |model|
         start_set(model, 1)
     } else {
         started = start_set(model, model.ch_set)
-        { ..started, message: "Restarted set ${model.ch_set.to_str()} (setup kept). ${round_scenario(model.ch_set, 1)} Answer: answer <size>" }
+        { ..started, message: "Restarted set ${model.ch_set.to_str()} (setup kept). ${round_scenario(model.ch_variant, model.ch_set, 1)} Answer: answer <size>" }
     }
 
 next_round : Model -> Model
 next_round = |model| match model.ch_phase {
     Idle => start_challenge(model)
-    Playing => { ..model, ok: Bool.False, message: "Warning: finish round ${model.ch_round.to_str()} first - answer <size> or hint." }
-    Finished => start_set(model, next_set(model.ch_set))
+    Playing => { ..model, ok: Bool.False, message: "ERROR: finish round ${model.ch_round.to_str()} first - answer <size> or hint." }
+    Finished => if model.ch_wins >= win_rounds_for(model.ch_set) { start_set(model, next_set(model.ch_set)) } else { start_set(model, model.ch_set) }
     RoundWon => advance_round(model)
     RoundLost => advance_round(model)
 }
@@ -981,7 +998,7 @@ advance_round = |model|
             workspace_view: Calc,
             ch_phase: Finished,
             ok: Bool.True,
-            message: "${verdict(model)} Score ${model.ch_score.to_str()}, ${model.ch_wins.to_str()} wins, grade ${grade_for(model.ch_wins)}. Next = harder set ${next_set(model.ch_set).to_str()}.",
+            message: if model.ch_wins >= win_rounds_for(model.ch_set) { "${verdict(model)} Score ${model.ch_score.to_str()}, ${model.ch_wins.to_str()} wins, grade ${grade_for(model.ch_wins)}. Next = harder set ${next_set(model.ch_set).to_str()}." } else { "${verdict(model)} Score ${model.ch_score.to_str()}, ${model.ch_wins.to_str()} wins, grade ${grade_for(model.ch_wins)}. Next = retry set ${model.ch_set.to_str()} (no escalation)." },
         }
     } else {
         round = model.ch_round + 1
@@ -993,20 +1010,20 @@ advance_round = |model|
             ch_tries: 0,
             ch_phase: Playing,
             ok: Bool.True,
-            message: "${round_scenario(model.ch_set, round)} Worth 100/60/30 pts. Answer: answer <size>",
+            message: "${round_scenario(model.ch_variant, model.ch_set, round)} Answer: answer <size>",
         }
     }
 
 use_hint : Model -> Model
 use_hint = |model|
     if model.ch_phase != Playing {
-        { ..model, ok: Bool.False, message: "No live round. Type challenge to start, next to advance." }
+        { ..model, ok: Bool.False, message: "ERROR: No live round. Type challenge to start, next to advance." }
     } else if model.ch_hint_used {
-        { ..model, ok: Bool.False, message: "Warning: hint already used this round - no extra charge." }
-    } else if model.ch_score < hint_cost {
-        { ..model, ok: Bool.False, message: "Warning: hint costs ${hint_cost.to_str()} pts and you have ${model.ch_score.to_str()} - win a round first. No charge, hint not used." }
+        { ..model, ok: Bool.False, message: "ERROR: hint already used this round - no extra charge." }
+    } else if model.ch_score < hint_cost_for(model.ch_set) {
+        { ..model, ok: Bool.False, message: "ERROR: hint costs ${hint_cost_for(model.ch_set).to_str()} pts and you have ${model.ch_score.to_str()} - win a round first. No charge, hint not used." }
     } else {
-        score = model.ch_score - hint_cost
+        score = model.ch_score - hint_cost_for(model.ch_set)
         {
             ..model,
             workspace_view: Calc,
@@ -1014,7 +1031,7 @@ use_hint = |model|
             ch_hints: model.ch_hints + 1,
             ch_hint_used: Bool.True,
             ok: Bool.True,
-            message: "${round_hint(model.ch_round)} (-${hint_cost.to_str()} pts)",
+            message: "${round_hint(model.ch_round)} (-${hint_cost_for(model.ch_set).to_str()} pts)",
         }
     }
 
@@ -1022,10 +1039,10 @@ answer_round : Model, List(Str) -> Model
 answer_round = |model, words| {
     given = Portions.amount(Commands.arg(words, 1), 1)
     if model.ch_phase != Playing {
-        { ..model, ok: Bool.False, message: "No live round to answer. Type challenge to start, next to advance." }
+        { ..model, ok: Bool.False, message: "ERROR: No live round to answer. Type challenge to start, next to advance." }
     } else if List.len(words) != 2 or given == Portions.invalid {
-        { ..model, ok: Bool.False, message: "Warning: enter one numeric answer, like answer 42.5 - no penalty." }
-    } else if given == round_answer(model.ch_set, model.ch_round) {
+        { ..model, ok: Bool.False, message: "ERROR: enter one numeric answer, like answer 42.5 - no penalty." }
+    } else if given == round_answer(model.ch_variant, model.ch_set, model.ch_round) {
         bonus = 25 * model.ch_streak
         gained = try_points(model.ch_tries) + bonus
         {
@@ -1038,7 +1055,7 @@ answer_round = |model, words| {
             ok: Bool.True,
             message: "Correct! +${gained.to_str()} pts (streak bonus ${bonus.to_str()}). Type next.",
         }
-    } else if model.ch_tries + 1 >= 3 {
+    } else if model.ch_tries + 1 >= tries_allowed(model.ch_set) {
         deducted = if model.ch_score > wrong_cost { wrong_cost } else { model.ch_score }
         score = model.ch_score - deducted
         {
@@ -1047,10 +1064,10 @@ answer_round = |model, words| {
             ch_score: score,
             ch_streak: 0,
             ch_losses: model.ch_losses + 1,
-            ch_tries: 3,
+            ch_tries: tries_allowed(model.ch_set),
             ch_phase: RoundLost,
             ok: Bool.True,
-            message: "DANGER: wrong - correct answer was ${decimal1(round_answer(model.ch_set, model.ch_round))}. -${deducted.to_str()} pts, streak lost. Type next.",
+            message: "DANGER: wrong - correct answer was ${decimal1(round_answer(model.ch_variant, model.ch_set, model.ch_round))}. -${deducted.to_str()} pts, streak lost. Type next.",
         }
     } else {
         tries = model.ch_tries + 1
@@ -1060,7 +1077,7 @@ answer_round = |model, words| {
             ch_streak: 0,
             ch_tries: tries,
             ok: Bool.False,
-            message: "DANGER: wrong, streak broken. ${(3 - tries).to_str()} tries left, worth ${try_points(tries).to_str()} pts.",
+            message: "DANGER: wrong, streak broken. ${(tries_allowed(model.ch_set) - tries).to_str()} tries left, worth ${try_points(tries).to_str()} pts.",
         }
     }
 }
@@ -1080,31 +1097,32 @@ locked_model = |model|
 handle_challenge : Model, List(Str) -> [Handled(Model), NotWorkspace]
 handle_challenge = |model, words| match words {
     ["challenge"] => Handled(start_challenge(model))
-    ["challenge", ..] => Handled({ ..model, ok: Bool.False, message: "Use: challenge | answer <size> | hint | next | restart | reset" })
+    ["challenge", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: challenge | answer <size> | hint | next | restart | reset" })
     ["restart"] => Handled(restart_model(model))
-    ["restart", ..] => Handled({ ..model, ok: Bool.False, message: "Use: restart (replay the current set, setup kept)" })
+    ["restart", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: restart (replay the current set, setup kept)" })
     ["reset"] => Handled(reset_model(model))
-    ["reset", ..] => Handled({ ..model, ok: Bool.False, message: "Use: reset (clear the run, setup kept)" })
+    ["reset", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: reset (clear the run, setup kept)" })
     ["next"] => Handled(next_round(model))
-    ["next", ..] => Handled({ ..model, ok: Bool.False, message: "Use: next (advance after a verdict, or start the harder set)" })
+    ["next", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: next (advance after a verdict; win escalates, loss retries)" })
     ["hint"] => Handled(use_hint(model))
-    ["hint", ..] => Handled({ ..model, ok: Bool.False, message: "Use: hint (formula for the live round, ${hint_cost.to_str()} pts)" })
+    ["hint", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: hint (formula for the live round, ${hint_cost_for(model.ch_set).to_str()} pts)" })
     ["answer", ..] => Handled(answer_round(model, words))
-    ["help", ..] => Handled({ ..model, ok: Bool.False, message: "Use: help" })
-    ["example", ..] => Handled({ ..model, ok: Bool.False, message: "Use: example" })
+    ["help", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: help" })
+    ["example", ..] => Handled({ ..model, ok: Bool.False, message: "ERROR: Use: example" })
     [_, ..] if is_active(model) => Handled(locked_model(model))
     _ => NotWorkspace
 }
 
-## Snapshot: an idle challenge keeps the legacy format exactly (the last
-## accepted shoe/clothing command, or empty), so old snapshots and the
-## workspace history/preset inputs are unchanged. A live or finished run
-## appends a canonical "#ch ..." tape after the calculator words:
-## round score streak wins losses hints phase hint_used ok tries set,
-## then " ~" and the exact message, so restore rebuilds the challenge
-## state (and, by replaying the calculator words, the workspace)
-## exactly. The previous 10-token tape (no tries/set) still restores,
-## as set 1 with no tries spent.
+## Snapshot: an idle seed-0 challenge keeps the legacy format exactly
+## (the last accepted shoe/clothing command, or empty), so old
+## snapshots and the workspace history/preset inputs are unchanged.
+## Any other state appends a canonical "#ch ..." tape after the
+## calculator words: round score streak wins losses hints phase
+## hint_used ok tries set variant, then " ~" and the exact message,
+## so restore rebuilds the challenge state (and, by replaying the
+## calculator words, the workspace) exactly, seed variant included.
+## The previous 12-token tape (no variant, seed 0) and 10-token tape
+## (no tries/set, set 1) still restore.
 calc_snapshot : Model -> Str
 calc_snapshot = |model| Str.join_with(model.words, " ")
 
@@ -1122,13 +1140,13 @@ phase_of = |code| if code == 1 { Playing } else if code == 2 { RoundWon } else i
 
 snapshot : Model -> Str
 snapshot = |model|
-    if model.ch_phase == Idle and model.ch_round == 0 {
+    if model.ch_phase == Idle and model.ch_round == 0 and model.ch_variant == 0 {
         calc_snapshot(model)
     } else {
         prefix = if List.is_empty(model.words) { "" } else { "${calc_snapshot(model)} " }
         hint_used = if model.ch_hint_used { "1" } else { "0" }
         ok_flag = if model.ok { "1" } else { "0" }
-        "${prefix}#ch ${model.ch_round.to_str()} ${model.ch_score.to_str()} ${model.ch_streak.to_str()} ${model.ch_wins.to_str()} ${model.ch_losses.to_str()} ${model.ch_hints.to_str()} ${phase_code(model.ch_phase).to_str()} ${hint_used} ${ok_flag} ${model.ch_tries.to_str()} ${model.ch_set.to_str()} ~${model.message}"
+        "${prefix}#ch ${model.ch_round.to_str()} ${model.ch_score.to_str()} ${model.ch_streak.to_str()} ${model.ch_wins.to_str()} ${model.ch_losses.to_str()} ${model.ch_hints.to_str()} ${phase_code(model.ch_phase).to_str()} ${hint_used} ${ok_flag} ${model.ch_tries.to_str()} ${model.ch_set.to_str()} ${model.ch_variant.to_str()} ~${model.message}"
     }
 
 num_or : Str, U64 -> U64
@@ -1163,7 +1181,9 @@ restore_challenge = |text| {
     parts = Str.split_on(text, " ~")
     tokens = Str.split_on(Commands.arg(parts, 0), " ")
     count = List.len(tokens)
-    tape = if count >= 12 and Commands.arg(tokens, count - 12) == "#ch" {
+    tape = if count >= 13 and Commands.arg(tokens, count - 13) == "#ch" {
+        13
+    } else if count >= 12 and Commands.arg(tokens, count - 12) == "#ch" {
         12
     } else if count >= 10 and Commands.arg(tokens, count - 10) == "#ch" {
         10
@@ -1183,8 +1203,9 @@ restore_challenge = |text| {
         phase = num_or(Commands.arg(tokens, base_at + 7), 999)
         hint_used = num_or(Commands.arg(tokens, base_at + 8), 999)
         ok_flag = num_or(Commands.arg(tokens, base_at + 9), 999)
-        tries = if tape == 12 { num_or(Commands.arg(tokens, base_at + 10), 999) } else { 0 }
-        set = if tape == 12 { num_or(Commands.arg(tokens, base_at + 11), 999) } else { 1 }
+        tries = if tape >= 12 { num_or(Commands.arg(tokens, base_at + 10), 999) } else { 0 }
+        set = if tape >= 12 { num_or(Commands.arg(tokens, base_at + 11), 999) } else { 1 }
+        variant = if tape == 13 { num_or(Commands.arg(tokens, base_at + 12), 999) } else { 0 }
         words = List.take_first(tokens, base_at)
         base = if List.is_empty(words) { init(0) } else { update(init(0), 1, Str.join_with(words, " ")) }
         msg = join_tilde(List.drop_first(parts, 1))
@@ -1192,21 +1213,34 @@ restore_challenge = |text| {
         hint_cap = if hint_used == 1 { round } else if phase == 1 { completed } else if completed == 0 { 0 } else { completed - 1 }
         ## Forgery is bounded to states the game can actually reach:
         ## completed rounds must match round/phase, tries must match
-        ## the verdict, the streak cannot exceed wins, hints cannot
-        ## exceed rounds that could have bought one, and the score
-        ## cannot exceed the best bankable for the win count (975).
-        phase_consistent = (phase == 1 and completed + 1 == round and tries <= 2)
-            or (phase == 2 and completed == round and tries <= 2 and wins >= 1)
-            or (phase == 3 and completed == round and tries == 3 and losses >= 1 and streak == 0)
-            or (phase == 4 and round == challenge_rounds and completed == challenge_rounds)
-        valid = round >= 1 and round <= challenge_rounds and score <= max_score_for_wins(wins)
+        ## the verdict and the set's try allowance, a spent wrong try
+        ## forces the streak it broke (0 live, exactly 1 after a
+        ## comeback win), the streak cannot exceed wins, hints cannot
+        ## exceed rounds that could have bought one, and score plus
+        ## hint spend cannot exceed the best bankable for the win
+        ## count (975). An idle tape must be exactly the zero state
+        ## plus a seed variant.
+        allowed = tries_allowed(set)
+        phase_consistent = (phase == 1 and completed + 1 == round and tries < allowed and (tries == 0 or streak == 0))
+            or (phase == 2 and completed == round and tries < allowed and wins >= 1 and (tries == 0 or streak == 1))
+            or (phase == 3 and completed == round and tries == allowed and losses >= 1 and streak == 0)
+            or (phase == 4 and round == challenge_rounds and completed == challenge_rounds and tries <= allowed and ((tries == allowed and losses >= 1 and streak == 0) or (tries < allowed and wins >= 1 and streak >= 1 and (tries == 0 or streak == 1))))
+        valid = if phase == 0 {
+            round == 0 and score == 0 and streak == 0 and wins == 0 and losses == 0
+            and hints == 0 and hint_used == 0 and tries == 0 and set == 0 and variant <= 10
+            and ok_flag <= 1 and base.ok
+            and List.len(Str.to_utf8(msg)) <= 800 and !Str.contains(msg, "\n")
+            and (List.is_empty(words) or base.words == words)
+        } else {
+            round >= 1 and round <= challenge_rounds and score + hint_cost_for(set) * hints <= max_score_for_wins(wins)
             and streak <= wins and wins <= challenge_rounds
             and losses <= challenge_rounds and completed <= challenge_rounds
             and hints <= hint_cap and phase >= 1 and phase <= 4 and phase_consistent
-            and hint_used <= 1 and ok_flag <= 1 and tries <= 3
-            and set >= 1 and set <= 999 and base.ok
+            and hint_used <= 1 and ok_flag <= 1 and tries <= allowed
+            and set >= 1 and set <= 999 and variant <= 10 and base.ok
             and List.len(Str.to_utf8(msg)) <= 800 and !Str.contains(msg, "\n")
             and (List.is_empty(words) or base.words == words)
+        }
         if !valid {
             init(0)
         } else {
@@ -1222,6 +1256,7 @@ restore_challenge = |text| {
                 ch_hint_used: hint_used == 1,
                 ch_tries: tries,
                 ch_set: set,
+                ch_variant: variant,
                 ch_phase: phase_of(phase),
                 ok: ok_flag == 1,
                 message: msg,
@@ -1612,8 +1647,8 @@ expect {
 
 ## Second pass, lose to completion: three wrong guesses every round
 ## (aliases included) grade D, YOU LOSE, score 0; the pre-start
-## conversion never leaks, next then escalates to the harder set 2,
-## and reset/restart from there keep the setup.
+## conversion never leaks, next then retries the same set 1 (a loss
+## never escalates), and reset/restart from there keep the setup.
 expect {
     setup = update(init(0), 1, "shoe women 8")
     m1 = update(setup, 1, "start")
@@ -1638,14 +1673,16 @@ expect {
     and m7.ch_score == 0
     and Str.contains(view(m7), "YOU LOSE")
     and Str.contains(view(m7), "grade D")
-    and harder.ch_set == 2
+    and harder.ch_set == 1
     and harder.ch_round == 1
     and harder.ch_score == 0
-    and Str.contains(view(harder), "US men's 11.5")
+    and Str.contains(m7.message, "Next = retry set 1 (no escalation)")
+    and Str.contains(harder.message, "Challenge set 1 started! WIN 4+/6, 3 tries/round, hint 30 pts")
+    and Str.contains(view(harder), "US men's 9")
     and !Str.contains(view(harder), "EU 39.0")
     and reset_branch.ch_phase == Idle
     and reset_branch.words == ["shoe", "women", "8"]
-    and restart_branch.ch_set == 2
+    and restart_branch.ch_set == 1
     and restart_branch.ch_round == 1
     and restart_branch.words == ["shoe", "women", "8"]
 }
@@ -1669,4 +1706,119 @@ expect {
     and restore("#ch 2 0 0 0 1 0 3 0 1 1 1 ~fake") == init(0)
     and restore("#ch 1 0 0 0 0 0 1 0 1 0 1 ~a\nb") == init(0)
     and restore("#ch 6 975 6 6 0 0 4 0 1 0 1 ~real shape").ch_phase == Finished
+}
+
+## Quarter pass, seed variant: init seed shifts every posed size, so
+## set 1 is not one memorisable key (seed 1 poses US men's 11.5, EU
+## 45.0); the variant survives live and idle snapshots, seed 0 keeps
+## the legacy idle snapshot byte-identical.
+expect {
+    m1 = update(init(1), 1, "challenge")
+    won = update(m1, 1, "answer 45")
+    idle_seeded = update(init(1), 1, "shoe men 9")
+    init(1).ch_variant == 1
+    and init(11).ch_variant == 0
+    and Str.contains(view(m1), "US men's 11.5")
+    and won.ch_phase == RoundWon
+    and restore(snapshot(m1)) == m1
+    and restore(snapshot(idle_seeded)) == idle_seeded
+    and snapshot(update(init(0), 1, "shoe men 9")) == "shoe men 9"
+}
+
+## Quarter pass, win escalates for real: winning set 1 opens set 2
+## (WIN 5+, hint 40 pts), winning set 2 opens set 3 (hint 50 pts,
+## only 2 tries - the second wrong guess loses the round).
+expect {
+    a1 = update(init(0), 1, "challenge")
+    a2 = update(update(a1, 1, "answer 42.5"), 1, "next")
+    a3 = update(update(a2, 1, "answer 6"), 1, "next")
+    a4 = update(update(a3, 1, "answer 48"), 1, "next")
+    a5 = update(update(a4, 1, "answer 28.5"), 1, "next")
+    a6 = update(update(a5, 1, "answer 40.5"), 1, "next")
+    a7 = update(update(a6, 1, "answer 10.5"), 1, "next")
+    b1 = update(a7, 1, "next")
+    b_hint0 = update(b1, 1, "hint")
+    b2 = update(update(b1, 1, "answer 45"), 1, "next")
+    b_hint = update(b2, 1, "hint")
+    b3 = update(update(b2, 1, "answer 7.5"), 1, "next")
+    b4 = update(update(b3, 1, "answer 50"), 1, "next")
+    b5 = update(update(b4, 1, "answer 30.5"), 1, "next")
+    b6 = update(update(b5, 1, "answer 42"), 1, "next")
+    b7 = update(update(b6, 1, "answer 12.5"), 1, "next")
+    c1 = update(b7, 1, "next")
+    c_lost = update(update(c1, 1, "answer 1"), 1, "answer 1")
+    b1.ch_set == 2
+    and Str.contains(view(b1), "GOAL: WIN 5+/6")
+    and !b_hint0.ok
+    and Str.contains(b_hint0.message, "ERROR: hint costs 40 pts")
+    and b_hint.ch_score == 60
+    and b7.ch_phase == Finished
+    and b7.ch_wins == 6
+    and c1.ch_set == 3
+    and Str.contains(c1.message, "2 tries/round, hint 50 pts")
+    and c_lost.ch_phase == RoundLost
+    and c_lost.ch_tries == 2
+    and c_lost.ch_losses == 1
+    and restore(snapshot(c_lost)) == c_lost
+}
+
+## Quarter pass, lose retries: losing every round grades D and next
+## retries set 1 at the same difficulty (no escalation), where the
+## revealed answers can now be banked.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(update(update(update(m1, 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "next")
+    m3 = update(update(update(update(m2, 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "next")
+    m4 = update(update(update(update(m3, 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "next")
+    m5 = update(update(update(update(m4, 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "next")
+    m6 = update(update(update(update(m5, 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "next")
+    m7 = update(update(update(update(m6, 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "next")
+    retry = update(m7, 1, "[Next]")
+    banked = update(retry, 1, "answer 42.5")
+    m7.ch_phase == Finished
+    and Str.contains(view(m7), "YOU LOSE")
+    and Str.contains(view(m7), "next = retry set 1")
+    and retry.ch_set == 1
+    and retry.ch_round == 1
+    and Str.contains(view(retry), "GOAL: WIN 4+/6")
+    and banked.ch_phase == RoundWon
+    and banked.ch_score == 100
+}
+
+## Quarter pass, junk is loud and free: unknown verbs, malformed
+## answers and locked converter calls mid-run (and junk while idle)
+## refuse with ERROR/DANGER and change no game or calculator state.
+expect {
+    setup = update(init(0), 1, "shoe men 9")
+    idle_junk = update(setup, 1, "banana split")
+    m1 = update(setup, 1, "challenge")
+    w1 = update(m1, 1, "answer 1")
+    junk1 = update(w1, 1, "answr 42.5")
+    junk2 = update(w1, 1, "answer banana")
+    junk3 = update(w1, 1, "shoe men 9")
+    junk4 = update(w1, 1, "hint please")
+    !idle_junk.ok
+    and Str.starts_with(idle_junk.message, "ERROR:")
+    and idle_junk.words == ["shoe", "men", "9"]
+    and !junk1.ok and !junk2.ok and !junk3.ok and !junk4.ok
+    and Str.starts_with(junk1.message, "DANGER:")
+    and Str.starts_with(junk2.message, "ERROR:")
+    and Str.starts_with(junk4.message, "ERROR:")
+    and junk1.ch_round == 1 and junk2.ch_tries == 1 and junk3.ch_score == 0
+    and junk4.ch_hints == 0 and !junk4.ch_hint_used
+    and junk1.words == ["shoe", "men", "9"]
+}
+
+## Quarter pass, forged tapes: score that ignores hint spend, a
+## streak surviving spent wrong tries, a finish whose last round was
+## won with no streak, and an out-of-range seed variant all restore
+## to init; the 12-token tape and a valid idle variant tape restore.
+expect {
+    restore("#ch 6 975 6 6 0 6 4 1 1 0 1 0 ~fake") == init(0)
+    and restore("#ch 3 60 1 1 1 0 1 0 1 2 1 0 ~fake") == init(0)
+    and restore("#ch 6 550 0 4 2 0 4 0 1 0 1 0 ~fake") == init(0)
+    and restore("#ch 1 0 0 0 0 0 1 0 1 0 1 11 ~fake") == init(0)
+    and restore("#ch 2 100 1 1 0 0 1 0 1 0 1 ~old tape").ch_variant == 0
+    and restore("#ch 0 0 0 0 0 0 0 0 1 0 0 3 ~idle").ch_variant == 3
+    and restore("#ch 0 0 0 0 0 0 0 0 1 0 0 3 ~idle").ch_phase == Idle
 }
