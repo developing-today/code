@@ -72,6 +72,7 @@ all (a failure never masquerades as "nothing due").
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 import json
 import math
 import os
@@ -305,50 +306,58 @@ class TursoStore:
                     "sql": (
                         "INSERT INTO agent_watermarks (key, value, updated_at) VALUES (?, ?, ?) "
                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
-                        "updated_at = excluded.updated_at"
+                        "updated_at = excluded.updated_at "
+                        "WHERE CAST(excluded.value AS INTEGER) > "
+                        "COALESCE(CAST(agent_watermarks.value AS INTEGER), 0)"
                     ),
                     "args": [_targ(key), _targ(value), _targ(now_iso)],
                 }
             ]
         )
 
-    def delete_watermark(self, key: str) -> None:
-        self._pipeline(
-            [
-                {
-                    "sql": "DELETE FROM agent_watermarks WHERE key = ?",
-                    "args": [_targ(key)],
-                }
-            ]
+    def clear_if_caught_up(self, kind: str, high: int) -> bool:
+        # Check for concurrent arrivals in the DELETE itself. A separate
+        # read followed by an unconditional delete loses the next wake.
+        key = f"drain-due:{kind}"
+        self._rows(
+            "DELETE FROM agent_watermarks WHERE key = ? "
+            "AND NOT EXISTS (SELECT 1 FROM events WHERE kind = ? AND id > ?)",
+            [_targ(key), _targ(kind), _iarg(high)],
         )
+        return self.get_watermark(key) is None
 
     def high_water(self, kind: str) -> int:
         rows = self._rows("SELECT MAX(id) FROM events WHERE kind = ?", [_targ(kind)])
         value = self._cell_int(rows[0][0]) if rows else None
         return value or 0
 
-    def events_between(self, kind: str, cursor: int, high: int) -> list[dict]:
-        rows = self._rows(
-            "SELECT id, kind, detail, created_at FROM events "
-            "WHERE kind = ? AND id > ? AND id <= ? ORDER BY id ASC",
-            [_targ(kind), _iarg(cursor), _iarg(high)],
-        )
-        out = []
-        for row in rows:
-            detail_raw = self._cell_text(row[2])
-            try:
-                detail = json.loads(detail_raw) if detail_raw else {}
-            except ValueError:
-                detail = {}
-            out.append(
-                {
-                    "id": self._cell_int(row[0]),
+    def events_between(self, kind: str, cursor: int, high: int) -> Iterator[dict]:
+        # Bound each gateway response even on a first drain.
+        # Continue from the last ID, never an offset.
+        while cursor < high:
+            rows = self._rows(
+                "SELECT id, kind, detail, created_at FROM events "
+                "WHERE kind = ? AND id > ? AND id <= ? ORDER BY id ASC LIMIT 100",
+                [_targ(kind), _iarg(cursor), _iarg(high)],
+            )
+            if not rows:
+                raise StoreError("drain page ended before the start high water")
+            for row in rows:
+                event_id = self._cell_int(row[0])
+                if event_id is None or not cursor < event_id <= high:
+                    raise StoreError("invalid drain event order")
+                cursor = event_id
+                detail_raw = self._cell_text(row[2])
+                try:
+                    detail = json.loads(detail_raw) if detail_raw else {}
+                except ValueError:
+                    detail = {}
+                yield {
+                    "id": event_id,
                     "kind": self._cell_text(row[1]),
                     "detail": detail if isinstance(detail, dict) else {},
                     "created_at": self._cell_text(row[3]),
                 }
-            )
-        return out
 
 
 class FixtureStore:
@@ -366,8 +375,11 @@ class FixtureStore:
     def set_watermark(self, key: str, value: str, now_iso: str) -> None:
         self.watermarks[key] = value
 
-    def delete_watermark(self, key: str) -> None:
-        self.watermarks.pop(key, None)
+    def clear_if_caught_up(self, kind: str, high: int) -> bool:
+        if self.high_water(kind) > high:
+            return False
+        self.watermarks.pop(f"drain-due:{kind}", None)
+        return True
 
     def high_water(self, kind: str) -> int:
         ids = [int(e["id"]) for e in self.events if e.get("kind") == kind]
@@ -782,7 +794,7 @@ def drain_kind(store, enqueuer, kind: str, now_iso: str, run: bool) -> dict:
         "kind": kind,
         "cursor_before": cursor,
         "high_water": high,
-        "read": len(rows),
+        "read": 0,
         "created": 0,
         "found": 0,
         "unrouted": 0,
@@ -794,6 +806,7 @@ def drain_kind(store, enqueuer, kind: str, now_iso: str, run: bool) -> dict:
     }
     handled_to = cursor
     for row in rows:
+        entry["read"] += 1
         detail = row.get("detail") or {}
         packet = packet_for(kind, detail, now_iso)
         if packet is None:
@@ -838,9 +851,7 @@ def drain_kind(store, enqueuer, kind: str, now_iso: str, run: bool) -> dict:
     # the high water (which includes the already-caught-up case
     # cursor == high: everything up to the high water is handled).
     if run and entry["failed_at"] is None and handled_to >= high:
-        if store.get_watermark(f"drain-due:{kind}") is not None:
-            store.delete_watermark(f"drain-due:{kind}")
-        entry["signal_cleared"] = True
+        entry["signal_cleared"] = store.clear_if_caught_up(kind, high)
         entry["cursor_after"] = handled_to
     return entry
 
