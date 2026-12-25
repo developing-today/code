@@ -245,6 +245,12 @@ shows as a notice while the app is open. It never becomes a system
 notification, a background wake or a push, and turning the switch off withdraws
 the offer at once.
 
+The bridge joins with `screen_patches`, so after the first full screen the host
+can send each change as the cells that changed (#31584). The bridge applies the
+patch to the screen it holds, with the same id-core code the host diffs with, and
+the app draws the whole screen as before. A patch that does not fit the held
+screen is never guessed at: the bridge rejoins and gets a full screen.
+
 The native session
 continues while the activity is open and stops when the user disconnects or
 leaves the activity.
