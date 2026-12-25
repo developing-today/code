@@ -100,8 +100,8 @@ proptest! {
         prop_assert!(resp.decision(&vk2, "srv-a", t0 + 41).is_err());
         prop_assert_eq!(
             blast.record_count(),
-            blast.count_in_window(Window::PriorToSuspicion)
-                + blast.count_in_window(Window::DuringIncident)
+            blast.count_in_window(Window::Prior)
+                + blast.count_in_window(Window::Suspect)
         );
     }
 
@@ -121,15 +121,13 @@ proptest! {
                     format!("rec-{i:02}"),
                     "world/alpha",
                     "domain-1",
-                    true,
-                    now - (count - i) as u64,
-                    None,
                     format!("dig-{i:02}"),
+                    now - (count - i) as u64,
                 )
             })
             .collect();
 
-        let (kept, overflow) = within_capacity(&records, cap);
+        let (kept, overflow) = within_capacity(&records, &cfg, now);
         prop_assert_eq!(kept.len() + overflow.len(), records.len());
         prop_assert!(kept.len() <= cap);
 

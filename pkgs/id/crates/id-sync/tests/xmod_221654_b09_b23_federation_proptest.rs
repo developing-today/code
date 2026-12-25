@@ -89,7 +89,13 @@ proptest! {
             prop_assert_eq!(&f.missing_remote, &r.missing_local);
             prop_assert_eq!(f.missing_count(), f.missing_local.len() + f.missing_remote.len());
             prop_assert_eq!(f.is_symmetric(), f.missing_local.len() == f.missing_remote.len());
-            prop_assert!(f.missing_count() > 0);
+            // A diverged object has versions to transfer exactly when
+            // at least one side holds a non-empty version set for it:
+            // an object present with an empty set on one side and
+            // absent on the other diverges with nothing to transfer.
+            let transferable = local.versions(&f.object_id).is_some_and(|v| !v.is_empty())
+                || remote.versions(&f.object_id).is_some_and(|v| !v.is_empty());
+            prop_assert_eq!(f.missing_count() > 0, transferable);
         }
     }
 
@@ -162,9 +168,13 @@ proptest! {
         prop_assert_eq!(&fwd.links_added, &rev.links_lost);
         prop_assert_eq!(&fwd.links_lost, &rev.links_added);
 
-        // Every peer reachable in `before` must appear as target of some link in `before.links`.
-        let expected_reachable: BTreeSet<String> =
-            before.links.iter().map(|(_, peer)| peer.clone()).collect();
+        // Reachable peers are the current observers plus both
+        // endpoints of every link in `before.links`.
+        let mut expected_reachable: BTreeSet<String> = before.current_observers.clone();
+        for (a, b) in &before.links {
+            expected_reachable.insert(a.clone());
+            expected_reachable.insert(b.clone());
+        }
         prop_assert_eq!(before.reachable(), expected_reachable);
     }
 }

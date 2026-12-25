@@ -71,7 +71,10 @@ proptest! {
         prop_assert_eq!(&decoded, &signed);
         prop_assert!(decoded.verify().is_ok());
         prop_assert!(decoded.verify_at(issued_at).is_ok());
-        prop_assert!(decoded.verify_at(ann.expires_at).is_ok());
+        // The validity window is half-open: the announcement is
+        // expired AT expires_at.
+        prop_assert!(decoded.verify_at(ann.expires_at - 1).is_ok());
+        prop_assert!(decoded.verify_at(ann.expires_at).is_err());
         prop_assert!(decoded.verify_at(ann.expires_at.saturating_add(1)).is_err());
     }
 

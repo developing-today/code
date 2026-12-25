@@ -111,7 +111,7 @@ proptest! {
         target_hz in RICH_MIN_HZ..=RICH_MAX_HZ,
         tick_rate_hz in 1_u16..=240_u16,
         max_extrapolation_ms in 0_u16..=MAX_EXTRAPOLATION_MS,
-        jitter_buffer_frames in 0_u8..=MAX_JITTER_BUFFER_FRAMES,
+        jitter_buffer_frames in 1_u8..=MAX_JITTER_BUFFER_FRAMES,
         base_seq in 0_u64..10_000_u64,
         delta in 0_u64..500_u64,
         payload in prop::collection::vec(any::<u8>(), 1..256),

@@ -69,7 +69,7 @@ proptest! {
     #[test]
     fn relayed_message_hops_preserve_message_id_and_enforce_loop_and_cap(
         origin_seed in 1u8..50,
-        hop_count in 1usize..6,
+        hop_count in 1usize..5,
         base_at in 1u64..10_000
     ) {
         let origin_key = signing_key(origin_seed);

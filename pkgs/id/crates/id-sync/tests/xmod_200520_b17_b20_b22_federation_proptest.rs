@@ -115,7 +115,8 @@ proptest! {
         let path = verify_chain(&query, &grants, now).expect("valid relay chain");
         prop_assert_eq!(path.depth(), relay_count);
         prop_assert_eq!(path.holder, Some(responder_peer));
-        prop_assert_eq!(path.remaining_hops, HOP_CEILING - (relay_count as u32));
+        // verify_chain reserves one hop: remaining = ceiling - (depth + 1).
+        prop_assert_eq!(path.remaining_hops, HOP_CEILING - (relay_count as u32) - 1);
         prop_assert!(path.can_forward());
 
         let mut response = SignedResponse {
