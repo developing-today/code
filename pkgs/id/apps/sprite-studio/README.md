@@ -54,7 +54,7 @@ The derived asset has no digest until the host hashes its new pixels. Its source
 
 ## Build and verify
 
-Use the pinned ID toolchain on a Fleet runner. `core/App.roc` includes 3 inline `expect` tests. From `pkgs/id`, with the shared catalog present, run
+Use the pinned ID toolchain on a Fleet runner. `core/App.roc` includes 15 inline `expect` tests. From `pkgs/id`, with the shared catalog present, run
 
 ```sh
 roc test apps/sprite-studio/core/main.roc
@@ -138,25 +138,40 @@ Public descriptors carry a content-addressed blob, dimensions, frame count, slot
 - **Surface & input mode:** `default_surface = "screen"`, `line_mode = true`
 - **WebAssembly bundle:** `web/sprite-studio-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (pixel editing itself stays pure inside the Roc model, while playback requests the host timer capability)
-- **Host capability subscription (`wants`):** `core/App.roc` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.playing` is true, and `{"v":1,"subscribe":[],"requests":[]}` when stopped.
+- **Host capability subscription (`wants`):** `core/App.roc` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.playing` is true, and `{}` when stopped.
 
 ## Copy-the-target challenge (game)
 
-`challenge` blanks the canvas and shows a target pattern to copy into the
-top-left corner (target grid under the canvas on both the screen and
-stdio surfaces, under a goal line). Paint it exactly with the usual draw
-commands — ink outside the target counts as wrong — then `check`. Five
-levels grow the target 3x3 to 7x7; the move budget is 3x the painted
-cells (exceeding it loses the level, with a DANGER warning as it runs
-low), `hint` parks the cursor on the first wrong cell with the right ink
-set (-25 from the level bonus, at most 3 hints per level), and `next`
-advances after a win or retries after a loss. Structural editor escapes
-(undo, clear, blank, flip, frame edits, open, import, play) are locked
-mid-challenge and refused with a DANGER notice; `restart` retries the
-current level with the banked score kept, `quit` pauses back to the
-editor, and `challenge` resumes a paused level instead of resetting the
-campaign. Clearing level 5 wins the campaign with a grade. Buttons:
-`[paint] [check] [hint] [next] [restart] [quit]`. Commands are
-case-insensitive (sprite names keep their case). Challenge state rides
-in records and the IDSP1 snapshot (older patches restore with it off;
-impossible challenge fields are rejected whole).
+`challenge` blanks the canvas (base sprite and theme are preserved) and
+shows a target pattern to copy into the top-left corner (target grid
+under the canvas on both the screen and stdio surfaces, under a `GOAL:`
+line; a `DANGER:` warning fires as the move budget runs low). A canvas
+smaller than the target refuses the level instead of letting the visible
+intersection pass. Paint it exactly with the usual draw commands — ink
+outside the target counts as wrong — then `check`. Five levels grow the
+target 3x3 to 7x7 and each `next` also advances the ink variant; the
+host seed picks the first variant (seed 0 is the legacy pattern). The
+move budget is 3x the painted cells (exceeding it loses the level),
+`hint` parks the cursor on the first wrong cell with the right ink set
+(-25 from the level bonus, at most 3 hints per level), and the hint debt
+survives `restart` and quit/resume — every retry also advances the
+variant, so a memorised or hinted pattern cannot be replayed for free.
+Structural editor escapes (undo, clear, blank, flip, frame edits, delay,
+open, import, play) are locked mid-challenge and refused with a DANGER
+notice; junk commands likewise change nothing but the notice. `restart`
+retries the current level with the banked score kept, `quit` pauses back
+to the editor, and `challenge` resumes a paused level instead of
+resetting the campaign. Clearing level 5 wins the campaign with an S-F
+grade (perfect play scores 4160; the slowest hinted clear scores 2125).
+The declared `Buttons:` rows are state-aware and every label is a
+verbatim typed command: the editor offers
+`Buttons: [challenge] [paint] [play] [theme] [help]`, a live level
+offers `Buttons: [w] [a] [s] [d] [+] [-] [paint] [check]` plus
+`Buttons: [erase] [hint] [restart] [quit]` (enough to win button-only),
+a banked level offers `[next]`, and a lost level offers
+`[restart] [quit]`. Commands are case-insensitive (sprite names keep
+their case). Challenge state, including the variant, rides in records
+and the IDSP1 snapshot (older patches restore with it off and variant 0;
+a present challenge must be a reachable state — hint cap, exact loss
+budget, payout-consistent score, and a live canvas no more painted than
+the moves spent — or the whole patch is rejected).

@@ -20,11 +20,11 @@ cp "$web/web/runtime.mjs" "$dest/"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club" "$dest/player/touch"
 cp player/touch/*.mjs "$dest/player/touch/"
-cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,app-services,score-proof,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,app-services,score-proof,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,cli-sprites,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,run-replay.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer}.mjs "$dest/player/"
+cp player/{saves,checkpoints,progress,hold,default-controls,virtual-stick,boards,board-bot,checklist,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer}.mjs "$dest/player/"
 cp player/{boards,checklist,vault,replay}.css "$dest/player/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";

@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocApart
 import rpg.Health
@@ -90,9 +91,6 @@ max_cards_per_turn = 15
 
 sat_sub : U64, U64 -> U64
 sat_sub = |a, b| if b >= a { 0 } else { a - b }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 next_rng : U64 -> { rng : U64, word : U64 }
 next_rng = |s| {
@@ -431,7 +429,7 @@ heal_player : Model, U64 -> Model
 heal_player = |m, amount| { ..m, health: (Health.heal(m.health, amount)).state }
 
 reset_shield : Health.State, U64 -> Health.State
-reset_shield = |h, keep_cap| { ..h, shield: min_u64(h.shield, keep_cap) }
+reset_shield = |h, keep_cap| { ..h, shield: RocNum.min_u64(h.shield, keep_cap) }
 
 # =============================================================================
 # Branching 8-Floor Spire Map
@@ -640,7 +638,7 @@ start_combat = |m, kind| {
 combo_mult_pct : U64 -> U64
 # Combo multiplier caps at x2.00 (5 stacks): farming combo past 5 must not
 # turn Finisher into a one-shot boss kill.
-combo_mult_pct = |combo| 100 + min_u64(combo, 5) * 20
+combo_mult_pct = |combo| 100 + RocNum.min_u64(combo, 5) * 20
 
 format_mult : U64 -> Str
 format_mult = |combo| {
@@ -685,11 +683,11 @@ set_enemy_burn = |m, idx, new_burn| match List.get(m.enemies, idx) {
 deal_damage_to_enemy : Enemy, U64, Bool -> { enemy : Enemy, hp_lost : U64 }
 deal_damage_to_enemy = |enemy, amount, bypass_block| {
     if bypass_block {
-        lost = min_u64(enemy.hp, amount)
+        lost = RocNum.min_u64(enemy.hp, amount)
         { enemy: { ..enemy, hp: enemy.hp - lost }, hp_lost: lost }
     } else {
-        absorbed = min_u64(enemy.block, amount)
-        lost = min_u64(enemy.hp, amount - absorbed)
+        absorbed = RocNum.min_u64(enemy.block, amount)
+        lost = RocNum.min_u64(enemy.hp, amount - absorbed)
         { enemy: { ..enemy, block: enemy.block - absorbed, hp: enemy.hp - lost }, hp_lost: lost }
     }
 }
@@ -784,7 +782,7 @@ apply_momentum_card = |m, id, u, idx| match id {
     Flurry => add_combo(resolve_multi_hit(m, idx, if u { 4 } else { 3 }, 2), 1)
     TempoSurge => draw_cards(add_combo(m, 2), 1)
     Finisher => {
-        base = (if u { 9 } else { 6 }) + min_u64(m.combo, 5) * (if u { 6 } else { 4 })
+        base = (if u { 9 } else { 6 }) + RocNum.min_u64(m.combo, 5) * (if u { 6 } else { 4 })
         { ..resolve_multi_hit(m, idx, base, 1), combo: 0 }
     }
     TwinFang => add_enemy_vuln_weak(resolve_multi_hit(m, idx, if u { 6 } else { 5 }, 2), idx, if u { 2 } else { 1 }, 0)
@@ -802,10 +800,10 @@ apply_bastion_card = |m, id, u, idx| match id {
         wk = if u { 2 } else { 1 }
         { ..m1, enemies: List.map(m1.enemies, |e| { ..e, weak: e.weak + wk }) }
     }
-    Fortify => gain_block(m, min_u64(m.health.shield, 15))
+    Fortify => gain_block(m, RocNum.min_u64(m.health.shield, 15))
     # ShieldBash converts at most 20 block: stall-stacking block is defense,
     # not a nuke.
-    ShieldBash => resolve_multi_hit(m, idx, min_u64(m.health.shield, 20) + (if u { 4 } else { 0 }), 1)
+    ShieldBash => resolve_multi_hit(m, idx, RocNum.min_u64(m.health.shield, 20) + (if u { 4 } else { 0 }), 1)
     Bulwark => {
         m1 = gain_block(m, if u { 9 } else { 6 })
         { ..m1, barricade: m1.barricade + (if u { 3 } else { 2 }) }
@@ -1541,7 +1539,7 @@ hint_line = |m| match m.screen {
         }
     }
     EventView => "event 1 is the bold gamble, event 2 the safe boon, leave skips both. You have ${m.health.hp.to_str()} HP; check the listed costs first."
-    Won => "next climbs at ascension ${min_u64(m.ascension + 1, Progression.max_ascension_level).to_str()} (harder, more score); rematch replays this seed."
+    Won => "next climbs at ascension ${RocNum.min_u64(m.ascension + 1, Progression.max_ascension_level).to_str()} (harder, more score); rematch replays this seed."
     Lost => "next starts a new seed at ascension ${m.ascension.to_str()}; rematch replays this exact seed."
 }
 
@@ -1606,7 +1604,7 @@ next_command : Model -> Model
 next_command = |m| {
     ns = (Progression.next_word(m.seed + 1)) % 1000000
     if m.screen == Won {
-        asc2 = min_u64(m.ascension + 1, Progression.max_ascension_level)
+        asc2 = RocNum.min_u64(m.ascension + 1, Progression.max_ascension_level)
         restart_run(m, ns, asc2, "Victory banked! Next run at ascension ${asc2.to_str()} (harder enemies, higher score multiplier), new seed. History kept.")
     } else if m.screen == Lost {
         restart_run(m, ns, m.ascension, "New climb: new seed at ascension ${m.ascension.to_str()}. History kept; rematch would replay the old seed.")
@@ -1885,7 +1883,7 @@ view_body = |m| match m.overlay {
         }
         CampfireView => "=== CAMPFIRE (HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}) ===\n${buttons_line(m)}\n> rest (+30% HP) | smith <deck#> (upgrade card) | leave\nDeck:\n${render_cards(m.deck, "\n")}"
         EventView => "=== EVENT: ${event_title(m.event_id)} (HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}) ===\n${event_choices(m.event_id)}\nDANGER: event 1 costs are listed above and can kill at low HP; event 2 and leave are safe.\n${buttons_line(m)}\n> event 1 | event 2 | leave"
-        Won => "=== VICTORY ===\nFloor ${m.floor.to_str()} cleared! Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n${score_breakdown(m)}\n${buttons_line(m)}\n> next (ascension ${min_u64(m.ascension + 1, Progression.max_ascension_level).to_str()}, new seed) | rematch (same seed) | reset"
+        Won => "=== VICTORY ===\nFloor ${m.floor.to_str()} cleared! Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n${score_breakdown(m)}\n${buttons_line(m)}\n> next (ascension ${RocNum.min_u64(m.ascension + 1, Progression.max_ascension_level).to_str()}, new seed) | rematch (same seed) | reset"
         Lost => "=== DEFEAT ===\nReached Floor ${m.floor.to_str()}/${max_floor.to_str()}. Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n${score_breakdown(m)}\n${buttons_line(m)}\n> next (new seed, ascension ${m.ascension.to_str()}) | rematch (same seed) | reset"
     }
 }

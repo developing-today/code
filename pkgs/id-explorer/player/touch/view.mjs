@@ -15,6 +15,8 @@
 //   loop   an on/off switch that sends its command every so many milliseconds
 import { cardFace } from "./parts.mjs";
 import { screens } from "./screens.mjs";
+import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "../club/cli-sprites.mjs";
+import { createVirtualStick, getPadStyle, setPadStyle } from "../virtual-stick.mjs";
 
 export const usesTouchScreen = id => Object.hasOwn(screens, id);
 
@@ -144,7 +146,13 @@ export function tileAt({ rows }, box, x, y) {
   return column >= 0 && line >= 0 && column < width && line < rows.length ? [column, line] : null;
 }
 
-function drawTiles(canvas, tiles) {
+const PURE_FILL_TILE_GAMES = new Set(["tangram", "orb-merge", "falling-sand-lab", "wireworld-lab"]);
+const CUSTOM_FILL_WALL_GAMES = new Set([
+  "sand-factory", "stix-slice", "stunt-bike-trials", "vector-tank", "arc-sling",
+  "tangram", "orb-merge", "falling-sand-lab", "wireworld-lab",
+]);
+
+function drawTiles(canvas, tiles, id = "") {
   const { rows, look, marks = [], aspect = 1 } = tiles;
   const width = Math.max(...rows.map(row => row.length)), height = rows.length;
   canvas.style.setProperty("--ratio", String(width * aspect / height));
@@ -158,11 +166,34 @@ function drawTiles(canvas, tiles) {
   c.textAlign = "center";
   c.textBaseline = "middle";
   const small = w / scale < 11, gap = small ? 0 : Math.max(1, Math.round(w * 0.05));
+  const gameType = tiles.gameType ?? resolveCliGameType(id, rows);
+  const pureFillGame = PURE_FILL_TILE_GAMES.has(id);
+  const customFillWall = CUSTOM_FILL_WALL_GAMES.has(id);
+  const preserveDigits = id === "vector-tank" || id === "orb-merge" || id === "tangram";
+  const cellW = Math.max(1, w - 2 * gap);
+  const cellH = Math.max(1, h - 2 * gap);
+  const spritePad = small ? 0 : Math.max(1, Math.round(Math.min(w, h) * 0.08));
+
   rows.forEach((row, y) => [...row.padEnd(width)].forEach((ch, x) => {
-    const { icon, fill = "#14233a", color = "#d8ecff" } = shown(ch, look);
+    const entry = shown(ch, look);
+    const { icon, fill = "#14233a", color = "#d8ecff" } = entry;
     c.fillStyle = fill;
     if (gap) { c.beginPath(); c.roundRect(x * w + gap, y * h + gap, w - 2 * gap, h - 2 * gap, w * 0.14); c.fill(); }
     else if (fill !== "#14233a") c.fillRect(x * w, y * h, w, h);
+
+    const isTetrominoBlock = id === "tetromino-well" && (ch === "@" || ch === "#");
+    const isDefaultWallOrWater = !customFillWall && !look?.[ch]?.fill && (ch === "#" || ch === "~");
+    const allowSprite = Math.min(w, h) >= 4 && ch !== " " && (ch !== "." || Boolean(look?.[ch]?.icon)) && (
+      isTetrominoBlock ||
+      (!pureFillGame && (Boolean(icon) || isDefaultWallOrWater))
+    );
+    if (allowSprite) {
+      const sprite = resolveCliSprite(gameType, ch, { id, preserveDigits });
+      if (sprite && drawPixelSprite(c, sprite, x * w + gap, y * h + gap, cellW, cellH, { pad: spritePad })) {
+        return;
+      }
+    }
+
     if (!icon) return;
     c.fillStyle = color;
     if (small && icon.length === 1 && !/\w/.test(icon)) { c.beginPath(); c.arc((x + 0.5) * w, (y + 0.5) * h, w * 0.42, 0, 7); c.fill(); return; }
@@ -225,10 +256,95 @@ export function createTouch(id, { send, active = () => true }) {
   root.dataset.puzzle = id;
   const state = {};
   let screen = null, last = null, held = null, painted = "", looping = null, checking = null, refused = false;
+  let padStyle = getPadStyle();
+  const sticks = new Map();
+
+  function isUnderRoot(node) {
+    for (let cur = node; cur; cur = cur.parentNode) {
+      if (cur === root) return true;
+    }
+    return false;
+  }
+
+  function buildStickMap(grp) {
+    const map = {};
+    const atToSector = { up: "n", left: "w", down: "s", right: "e", nw: "nw", ne: "ne", sw: "sw", se: "se", mid: "mid" };
+    for (const item of grp.items ?? []) {
+      const sector = atToSector[item?.at];
+      if (sector) map[sector] = item;
+    }
+    return map;
+  }
+
+  function sendStickItem(item) {
+    if (!item || item.off || item.do === undefined) return;
+    if (typeof item.do === "object" && !Array.isArray(item.do)) {
+      Object.assign(state, item.do);
+      redraw();
+      return;
+    }
+    if (item.then) Object.assign(state, item.then);
+    send(itemCommands(item));
+  }
+
+  function mountStick(slot, grp) {
+    const map = buildStickMap(grp);
+    const repeat = typeof grp.repeat === "number" ? grp.repeat : 0;
+    const stickRelease = Boolean(grp.stickRelease);
+    const existing = sticks.get(slot);
+    if (existing && existing.mode === grp.stick && existing.stickRelease === stickRelease) {
+      existing.cfg.map = map;
+      existing.cfg.repeat = repeat;
+      existing.cfg.stickRelease = stickRelease;
+      return;
+    }
+    if (existing) {
+      existing.ctrl.destroy();
+      sticks.delete(slot);
+    }
+    const cfg = { map, repeat, stickRelease, lastSector: null };
+    const labels = grp.stick === "2way-x"
+      ? { w: "◀", e: "▶" }
+      : grp.stick === "2way-y"
+        ? { n: "▲", s: "▼" }
+        : { n: "▲", w: "◀", s: "▼", e: "▶" };
+    const ctrl = createVirtualStick({
+      container: slot,
+      mode: grp.stick,
+      labels,
+      active: () => active() && !document.hidden,
+      initialDelayMs: 260,
+      repeatMs: () => (cfg.stickRelease ? 0 : cfg.repeat),
+      onChange: cfg.stickRelease
+        ? next => {
+            if (next.sector === cfg.lastSector) return;
+            const prev = cfg.lastSector;
+            cfg.lastSector = next.sector;
+            if (next.sector) {
+              sendStickItem(cfg.map[next.sector]);
+            } else if (prev !== null && cfg.map.mid) {
+              sendStickItem(cfg.map.mid);
+            }
+          }
+        : undefined,
+      onStep: cfg.stickRelease
+        ? undefined
+        : sector => {
+            sendStickItem(cfg.map[sector]);
+          },
+    });
+    sticks.set(slot, { mode: grp.stick, stickRelease, ctrl, cfg });
+  }
 
   function redraw() { if (last) draw(last); }
   function act(item) {
     if (!item || item.off || item.do === undefined) return;
+    if (item.do && typeof item.do === "object" && !Array.isArray(item.do) && item.do.__togglePadStyle) {
+      for (const entry of sticks.values()) entry.ctrl.reset();
+      padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
+      redraw();
+      return;
+    }
     if (item.loop) { toggleLoop(item); return; }
     if (typeof item.do === "object" && !Array.isArray(item.do)) { Object.assign(state, item.do); redraw(); return; }
     if (item.then) Object.assign(state, item.then);
@@ -332,11 +448,14 @@ export function createTouch(id, { send, active = () => true }) {
     const { status, cells, hex, phrase, groups = [], notes = [], field, guide, shown: words } = screen;
     root.classList.toggle("touch-arcade", !!screen.arcade);
     root.classList.toggle("touch-compact", !!screen.compact);
+    const hasStick = groups.some(grp => grp.kind === "pad" && grp.stick && grp.items.length);
+    if (hasStick) root.dataset.padStyle = padStyle;
+    else delete root.dataset.padStyle;
     patch(root, [
       status && el("strong", "puzzle-status", { text: status, part: "status", attributes: { role: "status" } }),
       ...touchBoards(screen).map((board, i) => el("canvas", ["touch-board", board.drag && "touch-drag", board.small && "touch-small", board.rows && board.rows.length > 1.4 * board.rows[0].length * (board.aspect ?? 1) && "touch-tall"].filter(Boolean).join(" "), {
         part: `board${i}`, attributes: { role: "img", "aria-label": "Game board. Choose Text in Options to read it." },
-        ready: canvas => { boards.set(canvas, board); watch(canvas); if (board.rows) drawTiles(canvas, board); else drawLoop(canvas, board); },
+        ready: canvas => { boards.set(canvas, board); watch(canvas); if (board.rows) drawTiles(canvas, board, id); else drawLoop(canvas, board); },
       })),
       cells && el("div", "touch-cells " + (cells.look ?? ""), {
         part: "cells", style: { "--side": String(cells.columns), "--ratio": String(cells.columns / Math.ceil(cells.items.length / cells.columns)) },
@@ -348,10 +467,19 @@ export function createTouch(id, { send, active = () => true }) {
       words && flow(words),
       ...notes.filter(Boolean).map(note => el("p", "deck-note", { text: note })),
       groups.length > 0 && el("div", "touch-groups", { part: "groups", kids: groups.filter(group => group.items.length).map(group =>
-        el("div", "touch-group", { attributes: { "data-kind": group.kind, role: "group", "aria-label": group.label }, kids: [
+        el("div", "touch-group", { attributes: { "data-kind": group.kind, "data-stick": group.stick, role: "group", "aria-label": group.label }, kids: [
           group.label && el("span", "touch-title", { text: group.label }),
+          group.kind === "pad" && group.stick && el("div", "touch-stick-slot", { part: "stick", ready: slot => mountStick(slot, group) }),
           el("div", "touch-items", { style: { "--across": String(group.items.length > 6 ? 5 : group.items.length) }, kids: group.items.map(item => button(item.loop ? { ...item, on: looping?.command === item.do } : item, "", item.at)) }),
         ] })) }),
+      hasStick && el("div", "touch-pad-bar", { part: "padbar", kids: [
+        el("button", "touch-pad-toggle", {
+          part: "padtoggle",
+          text: padStyle === "stick" ? "Pad: Stick" : "Pad: D-pad",
+          attributes: { type: "button", "aria-pressed": String(padStyle === "stick") },
+          item: { do: { __togglePadStyle: true } },
+        }),
+      ] }),
       refused && el("p", "touch-refused", { part: "refused", text: "Nothing changed.", attributes: { role: "status" } }),
       field && el("form", "touch-field", { part: "field", kids: [
         el("input", "", { attributes: { "aria-label": field.label, placeholder: field.hint ?? field.label, autocomplete: "off",
@@ -360,6 +488,12 @@ export function createTouch(id, { send, active = () => true }) {
       ] }),
       guide && el("p", "puzzle-guide", { text: guide }),
     ]);
+    for (const [slot, entry] of [...sticks.entries()]) {
+      if (!isUnderRoot(slot)) {
+        entry.ctrl.destroy();
+        sticks.delete(slot);
+      }
+    }
     return true;
   }
 
@@ -381,7 +515,14 @@ export function createTouch(id, { send, active = () => true }) {
       act(touchItems(name.length > 1 ? screen : { groups: [{ items: typed }] }).find(item => labels.includes(item.t)));
       return true;
     },
-    stop() { release(); stopLoop(); clearTimeout(checking); refused = false; },
+    stop() {
+      release();
+      stopLoop();
+      clearTimeout(checking);
+      refused = false;
+      for (const entry of sticks.values()) entry.ctrl.destroy();
+      sticks.clear();
+    },
     state,
   };
 }

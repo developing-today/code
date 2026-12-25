@@ -4,6 +4,7 @@ import sync.Cursor
 import sync.Outbox
 import sync.Reconcile
 import sync.OrderedLog
+import sync.Watermark
 
 Consumer := {}.{}
 
@@ -416,4 +417,14 @@ expect {
         same(LogicalClock.max(b, a), b) and
         same(LogicalClock.max(b, c), c) and
         same(LogicalClock.max(c, c), c)
+}
+
+## Watermark: a lagging replica's floor is the cluster's checkpoint, and the
+## applied sequence never moves backward.
+expect {
+    lagging = Watermark.advance(Watermark.observe_target(Watermark.init(0), 40), 10)
+    current = Watermark.advance(Watermark.observe_target(Watermark.init(0), 40), 40)
+    Watermark.cluster_floor([lagging, current]) == Ok(10)
+        and Watermark.is_caught_up(current)
+        and Watermark.lag(Watermark.advance(lagging, 5)) == 30
 }

@@ -3,6 +3,7 @@ import interaction.Validate
 import interaction.Focus
 import interaction.Selection
 import interaction.Page
+import interaction.Shortcut
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -282,3 +283,6 @@ expect {
         and Form.unexpected_fields(batch, ["name", "role"]) == ["avatar", "extra"]
         and Form.failure_count(batch, ["name", "role", "avatar", "missing"]) == 3
 }
+
+## Shortcut: key names normalize, and a chord needs a key.
+expect Shortcut.normalize_key("esc") == "Escape" and Shortcut.chord("", Shortcut.none) == Err(EmptyKey)

@@ -1,3 +1,10 @@
+# ABI scope: pure Roc game module exporting `Game.State` and the 8-callback
+# `Game.program` record (`init`, `update`, `view`, `layout`, `records`, `wants`,
+# `snapshot`, `restore`) consumed by `../program/main.roc` (Plaza ABI v1,
+# `../../../examples/roc-world/ABI.md`), `../web/main.roc` (Web Wasm ABI v1,
+# `../../../examples/roc-web-wasm/ABI.md`), and `../stdio/main.roc` via
+# `Inspect.stdio` (`../../../examples/roc-stdio/platform.roc`); defines no direct FFI.
+
 import lib.RocCap
 import kit.Record
 import kit.Tape

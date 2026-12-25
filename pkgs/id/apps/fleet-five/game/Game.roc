@@ -7,9 +7,9 @@
 # a GOAL line, DANGER warnings, a NOTICE for every refused command, and
 # backward-compatible F1/F2 save snapshots (F3 only when a notice/panel/undo/
 # spent-hint state must persist). Undo never refunds a scout peek or a hint.
+import lib.RocNum
 import lib.RocText
 import kit.Tape
-
 
 VoyageLog : {
     num : U64,
@@ -121,9 +121,6 @@ die_at = |dice, i|
 hand_str : List(U64) -> Str
 hand_str = |dice| List.fold(dice, "", |s, n| "${s}${n.to_str()}")
 
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a >= b { a - b } else { 0 }
-
 # ---- Mode, ship, wind & rank definitions -----------------------------------
 
 mode_config : U64 -> ModeConfig
@@ -206,7 +203,7 @@ cargo_of : List(U64) -> U64
 cargo_of = |dice|
     if aboard_dice(dice, 6) and aboard_dice(dice, 5) and aboard_dice(dice, 4) {
         total = List.fold(dice, 0, |sum, n| sum + n)
-        sub_floor(total, 15)
+        RocNum.sub_floor(total, 15)
     } else {
         0
     }
@@ -369,7 +366,7 @@ unheld_unique_role = |m|
 notice_text : Model -> Str
 notice_text = |m| {
     cfg = mode_config(m.mode)
-    undos_left = sub_floor(cfg.undos, m.undos)
+    undos_left = RocNum.sub_floor(cfg.undos, m.undos)
     if m.notice == "unknown" { "Unknown command - try help, or Buttons: [roll] [bank] [hint]" }
     else if m.notice == "bank-none" { "Cannot bank yet - missing ${missing_roles_text(m.dice)}; need 6+5+4" }
     else if m.notice == "roll-held" { "Cannot roll - all 5 dice held; release one or bank" }
@@ -400,8 +397,8 @@ danger_text = |m| {
         ""
     } else {
         pts = cargo(m)
-        need = sub_floor(cfg.quota, m.score)
-        voyages_left = sub_floor(cfg.voyages, m.voyages)
+        need = RocNum.sub_floor(cfg.quota, m.score)
+        voyages_left = RocNum.sub_floor(cfg.voyages, m.voyages)
         max_total = m.score + voyages_left * 12
         final_voyage = m.voyages + 1 >= cfg.voyages
         risky_role = unheld_unique_role(m)
@@ -449,8 +446,8 @@ compute_hint : Model -> Str
 compute_hint = |m| {
     cfg = mode_config(m.mode)
     pts = cargo(m)
-    need = sub_floor(cfg.quota, m.score)
-    voyages_left = sub_floor(cfg.voyages, m.voyages)
+    need = RocNum.sub_floor(cfg.quota, m.score)
+    voyages_left = RocNum.sub_floor(cfg.voyages, m.voyages)
     final_voyage = m.voyages + 1 >= cfg.voyages
     if m.phase != "in_progress" {
         "Finished (${m.phase}, grade ${grade_of(m)}). Press next or reset."
@@ -905,7 +902,7 @@ clip_str = |s, max_len| {
 pad_right : Str, U64 -> Str
 pad_right = |s, width| {
     clipped = clip_str(s, width)
-    gap = sub_floor(width, str_len(clipped))
+    gap = RocNum.sub_floor(width, str_len(clipped))
     "${clipped}${repeat_str(" ", gap)}"
 }
 
@@ -1035,7 +1032,7 @@ view_hint = |m| {
         box_line("Hand: ${hand_str(m.dice)}   Cargo: ${cargo(m).to_str()}   Missing: ${missing}"),
         box_line("Advice: ${tip}"),
         box_line(sonar_line),
-        box_line("Tokens: Tack ${m.tacks.to_str()} | Scout ${m.scouts.to_str()} | Hint ${m.hints.to_str()} left (paid) | Undo ${sub_floor(cfg.undos, m.undos).to_str()} left"),
+        box_line("Tokens: Tack ${m.tacks.to_str()} | Scout ${m.scouts.to_str()} | Hint ${m.hints.to_str()} left (paid) | Undo ${RocNum.sub_floor(cfg.undos, m.undos).to_str()} left"),
         box_line("Early bank bonus: Roll 1 = +2 | Roll 2 = +1 | Perfect fleet = +3"),
         box_border,
     ])
@@ -1045,7 +1042,7 @@ view_board : Model -> Str
 view_board = |m| {
     cfg = mode_config(m.mode)
     current = if m.voyages >= cfg.voyages { cfg.voyages } else { m.voyages + 1 }
-    cur_idx = if m.voyages >= cfg.voyages { sub_floor(cfg.voyages, 1) } else { m.voyages }
+    cur_idx = if m.voyages >= cfg.voyages { RocNum.sub_floor(cfg.voyages, 1) } else { m.voyages }
     wind = voyage_wind(m.seed, m.mode, cur_idx)
     rating = rating_of(m)
     rank = rank_name(rating)
@@ -1055,7 +1052,7 @@ view_board = |m| {
     pts = cargo(m)
     header = "FLEET FIVE [${cfg.label}] Seed ${m.seed.to_str()}  Cargo ${m.score.to_str()}/${cfg.quota.to_str()}  Rating ${rating.to_str()} (${rank})"
     goal = "GOAL: Bank ${cfg.quota.to_str()} cargo in ${cfg.voyages.to_str()} voyages - each ship needs 6+5+4, other 2 = cargo"
-    sub1 = "Voy ${current.to_str()}/${cfg.voyages.to_str()} ${pad_right(ship_name(cur_idx), 9)} Roll ${m.rolls.to_str()}/3  Wind:${pad_right(wind, 8)} | Tack:${m.tacks.to_str()} Scout:${m.scouts.to_str()} Hint:${m.hints.to_str()} Undo:${sub_floor(cfg.undos, m.undos).to_str()}"
+    sub1 = "Voy ${current.to_str()}/${cfg.voyages.to_str()} ${pad_right(ship_name(cur_idx), 9)} Roll ${m.rolls.to_str()}/3  Wind:${pad_right(wind, 8)} | Tack:${m.tacks.to_str()} Scout:${m.scouts.to_str()} Hint:${m.hints.to_str()} Undo:${RocNum.sub_floor(cfg.undos, m.undos).to_str()}"
     sub2 = "Rival ${pad_right(cfg.rival_name, 12)} ${pad_right(rival.total.to_str(), 2)} (${rival.ships.to_str()} ships) Target:${rival_target.to_str()} | Best:${m.best_streak.to_str()} High:${m.high_cargo.to_str()} Eff:${fmt_x10(efficiency_x10(m))}"
     left_labels = " D1     D2     D3     D4     D5  "
     mid_head = "ROLES      "
@@ -1066,11 +1063,11 @@ view_board = |m| {
     r4 = "${pad_right("'---'  '---'  '---'  '---'  '---'", 36)} | [${marker(4)}] Crew  4  | ${fleet_row(m, 2)}"
     r5 = "${pad_right(flags_row(m), 36)} | Cargo: ${pad_right(pts.to_str(), 5)} | ${fleet_row(m, 3)}"
     r6 = "${pad_right(cursor_row(m), 36)} | Hold:  ${count_held(m.held).to_str()}/5  | ${fleet_row(m, 4)}"
-    need = sub_floor(cfg.quota, m.score)
-    rolls_left = if m.phase == "in_progress" { sub_floor(3, m.rolls) } else { 0 }
+    need = RocNum.sub_floor(cfg.quota, m.score)
+    rolls_left = if m.phase == "in_progress" { RocNum.sub_floor(3, m.rolls) } else { 0 }
     missing = missing_roles_text(m.dice)
     projected = m.score + pts
-    need_after_bank = sub_floor(cfg.quota, projected)
+    need_after_bank = RocNum.sub_floor(cfg.quota, projected)
     next_seed = (m.seed + 1) % 6000
     feedback =
         if m.phase == "delivered" { "*** DELIVERED *** Grade ${grade_of(m)} Cargo ${m.score.to_str()}/${cfg.quota.to_str()}! Press next for seed ${next_seed.to_str()}." }
@@ -1146,7 +1143,7 @@ records = |m| {
     rival = simulate_rival(m.seed, m.mode, m.voyages)
     summary = "Fleet Five [${cfg.slug}] ${m.phase}, ${m.score.to_str()} cargo (rating ${rating.to_str()}) from ${m.ships.to_str()} ships"
     result = "{\"app_id\":\"fleet-five\",\"result_kind\":\"completion\",\"players\":[\"skipper\"],\"score\":${m.score.to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"${summary}\"}"
-    "{\"voyages\":${m.voyages.to_str()},\"ships\":${m.ships.to_str()},\"score\":${m.score.to_str()},\"bonus\":${m.bonus.to_str()},\"rating\":${rating.to_str()},\"rank\":\"${rank}\",\"grade\":\"${grade_of(m)}\",\"cargo\":${cargo(m).to_str()},\"roll\":${m.rolls.to_str()},\"total_rolls\":${m.total_rolls.to_str()},\"mode\":\"${cfg.slug}\",\"quota\":${cfg.quota.to_str()},\"streak\":${m.streak.to_str()},\"best_streak\":${m.best_streak.to_str()},\"high_cargo\":${m.high_cargo.to_str()},\"tacks_left\":${m.tacks.to_str()},\"scouts_left\":${m.scouts.to_str()},\"hints_left\":${m.hints.to_str()},\"undos_left\":${sub_floor(cfg.undos, m.undos).to_str()},\"rival_score\":${rival.total.to_str()},\"rival_target\":${simulate_rival(m.seed, m.mode, cfg.voyages).total.to_str()},\"efficiency_x10\":${efficiency_x10(m).to_str()},\"app_result\":${result}}"
+    "{\"voyages\":${m.voyages.to_str()},\"ships\":${m.ships.to_str()},\"score\":${m.score.to_str()},\"bonus\":${m.bonus.to_str()},\"rating\":${rating.to_str()},\"rank\":\"${rank}\",\"grade\":\"${grade_of(m)}\",\"cargo\":${cargo(m).to_str()},\"roll\":${m.rolls.to_str()},\"total_rolls\":${m.total_rolls.to_str()},\"mode\":\"${cfg.slug}\",\"quota\":${cfg.quota.to_str()},\"streak\":${m.streak.to_str()},\"best_streak\":${m.best_streak.to_str()},\"high_cargo\":${m.high_cargo.to_str()},\"tacks_left\":${m.tacks.to_str()},\"scouts_left\":${m.scouts.to_str()},\"hints_left\":${m.hints.to_str()},\"undos_left\":${RocNum.sub_floor(cfg.undos, m.undos).to_str()},\"rival_score\":${rival.total.to_str()},\"rival_target\":${simulate_rival(m.seed, m.mode, cfg.voyages).total.to_str()},\"efficiency_x10\":${efficiency_x10(m).to_str()},\"app_result\":${result}}"
 }
 
 # ---- Parsing, playback & canonical F1/F2/F3 snapshots ----------------------

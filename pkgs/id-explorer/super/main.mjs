@@ -41,6 +41,12 @@ export const BACKROOM_MIN_X = -72
 export const BACKROOM_MAX_X = 840
 export const BACKROOM_WIDTH = BACKROOM_MAX_X - BACKROOM_MIN_X
 
+export function nextShowPad(current) {
+  if (current === 'on') return 'off'
+  if (current === 'off') return 'auto'
+  return 'on'
+}
+
 export function bindDialogClose({
   dialog,
   canvas,
@@ -1140,11 +1146,22 @@ if (HAS_DOM) {
   const mouse=matchMedia('(hover: hover), (pointer: fine)')
   mouse.addEventListener('change',applyChatButton)
   function applyChatButton(){
-    const talk=$('talk');if(!talk)return
+    const talk=$('talk')
     // hotel.css hides the touch footer when a mouse is present, unless the
     // stick is forced on. Chat moves to the top bar there to stay visible.
-    if(preferences.chatButton==='top'||mouse.matches&&preferences.showPad!=='on')$('hud').insertBefore(talk,$('settings'))
-    else $('controls').append(talk)
+    if(talk){
+      if(preferences.chatButton==='top'||mouse.matches&&preferences.showPad!=='on')$('hud').insertBefore(talk,$('settings'))
+      else $('controls').append(talk)
+    }
+    const padToggle=$('pad-toggle')
+    if(padToggle){
+      const mode=['on','off'].includes(preferences.showPad)?preferences.showPad:'auto'
+      const label=mode==='on'?'Movement pad: On':mode==='off'?'Movement pad: Off':'Movement pad: Auto'
+      padToggle.dataset.pad=mode
+      padToggle.setAttribute('aria-pressed',String(mode==='on'))
+      padToggle.setAttribute('aria-label',label)
+      padToggle.title=label
+    }
   }
   function showSettings(){
     settings(api,preferences,next=>{
@@ -1533,6 +1550,20 @@ if (HAS_DOM) {
     function dismiss(){clearError();compose.hidden=true;field.value='';canvas.focus();wake()}
     dismissCompose=dismiss
     $('settings').onclick=showSettings
+    const padToggleBtn=$('pad-toggle')
+    if(padToggleBtn){
+      padToggleBtn.onclick=()=>{
+        const showPad=nextShowPad(preferences.showPad)
+        const next=options({...preferences,showPad,...(showPad==='off'?{tapWalk:true}:{})})
+        Object.assign(preferences,next)
+        save('controls',preferences)
+        log('settings',{...preferences})
+        touch?.configure(preferences)
+        applyChatButton()
+        api.layout.apply()
+        walker.cancel();wake()
+      }
+    }
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
     const adminBtn=$('admin');if(adminBtn)adminBtn.onclick=()=>openAdminMenu(api)
     compose.onsubmit=e=>{

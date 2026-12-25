@@ -13,7 +13,7 @@
     "documents": "a documents reply is listed as one button per name, at most 200 a page, with More for the next page; a document reply opens as its name, size and text, cut at 64 KiB (#30953)",
     "provider_request": "client.notify only (#31492): offered with provider_offer only while the user has turned on Let this world nudge me for the session, off by default; a request is checked like the native shell's NotifyExecutor (optional unsigned head, content-bearing fields refused, 30 a minute) and answered with provider_reply; an accepted hint shows as an in-app notice while the app is open, never as a system notification, background wake or push",
     "form": "a form/1 surface renders as native controls and is answered with form_result; form_result_status closes it or presents it again under a fresh token (#29878)",
-    "screen": "the view frame's text projection (`data`) and, when the host supplies one, its versioned surface, rendered by the Android app",
+    "screen": "the view frame's text projection (`data`) and, when the host supplies one, its versioned surface, rendered by the Android app; the join offers screen_patches, so after the first full screen a change can arrive as a cell-run patch on the held revision, which the bridge applies with id-core's ScreenPatch and presents as the full screen and its text projection; a patch on any other base ends the stream as a drop, and the rejoin asks for a full screen (#31584, tests/live_patches.rs)",
     "surface_less_view": "the legacy `data` text fallback"
   },
   "presents": [

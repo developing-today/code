@@ -1,0 +1,59 @@
+# Glulx (v2/v3) platform declaration (Epic #31813, issue #31698).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT implementation of the 32-bit Glulx interactive fiction VM
+# with a safe, mediated, default-deny subset of Glk (text buffer windows,
+# character/string output, line input, gestalt, select, exit). File, sound,
+# and external Glk selectors are default-denied.
+
+format_version = 1
+kind = "platform"
+name = "glulx"
+display_name = "Glulx 32-bit interactive fiction VM"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[components.cpu]
+kind = "story-vm"
+word_bits = 32
+versions = [2, 3]
+max_memory_bytes = 4194304
+max_call_depth = 64
+
+[components.display]
+kind = "text-stream"
+preview_width = 320
+preview_height = 200
+columns = 40
+rows = 16
+
+[components.cartridge]
+kind = "program"
+format = "ulx-or-gblorb"
+extensions = ["ulx", "gblorb", "blb"]
+max_bytes = 2097152
+
+[components.input]
+kind = "keyboard-text"
+line_buffered = true
+
+[capabilities]
+required = [
+  "display.text-stream",
+  "input.keyboard-text",
+  "program.story",
+  "step.turn",
+]
+optional = [
+  "storage.snapshot",
+]
+
+[specializations]
+optional = ["storage.snapshot"]
+
+[performance]
+class = "ecs-turn-based"
+iteration = "bounded-instruction-budget-per-turn"

@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import lib.RocText
 import kit.Record
@@ -212,11 +213,8 @@ reach = |level| if level == 3 { 2 } else { 1 }
 damage : U64 -> U64
 damage = |level| if level == 3 { 2 } else { 1 }
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 near : U64, U64, U64 -> Bool
-near = |a, b, r| gap(a % columns, b % columns) <= r and gap(a / columns, b / columns) <= r
+near = |a, b, r| RocNum.abs_diff(a % columns, b % columns) <= r and RocNum.abs_diff(a / columns, b / columns) <= r
 
 tower_slot : Model, U64 -> U64
 tower_slot = |m, c| List.fold(RocList.indices(List.len(m.towers)), missing, |found, i| {
