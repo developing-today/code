@@ -9,8 +9,11 @@ import {
   GBA_WIDTH,
   GBA_HEIGHT,
   GBA_FB_BYTES,
+  GBA_MAX_CORE_WASM_BYTES,
+  GBA_MAX_FUEL_PER_FRAME,
   GBA_BUTTON,
   GBA_ROM_BASE,
+  isCanonicalBase64,
   validateGbaRom,
   validateGbaCoreWasm,
   createGbaAdapter,
@@ -994,3 +997,883 @@ test("Regression: gba_load_state rejects invalid line_cycles/vcount without muta
   // gba_run_frame(-1) (0xFFFFFFFF) must be capped cleanly and complete on self-loop ROM
   assert.equal(ex.gba_run_frame(-1), 1);
 });
+
+// ---------- 7. Round 2 Consolidated Audit Regression Tests (Findings #1-#11) ----------
+
+function makeMulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0);
+  };
+}
+
+function encodeLebU32(val) {
+  const out = [];
+  let v = val >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function makeWasmSection(id, body) {
+  return [id, ...encodeLebU32(body.length), ...body];
+}
+
+function makeWasmString(str) {
+  const bytes = Array.from(Buffer.from(str, "utf8"));
+  return [...encodeLebU32(bytes.length), ...bytes];
+}
+
+function recomputeHeaderChecksum(rom) {
+  let chk = 0;
+  for (let i = 0xa0; i <= 0xbc; i++) chk = (chk - rom[i]) & 0xff;
+  rom[0xbd] = (chk - 0x19) & 0xff;
+}
+
+test("Regression #1: IO region 0x04 does not mirror past 0x400 and SWI 0x0B/0x0C cannot amplify DMA", () => {
+  // Oracle:
+  // 1. Reads from 0x04000530 (mirrored KEYINPUT offset +0x400) return 0, not 0x03FF.
+  // 2. Writes to 0x04000400 do not alter DISPCNT at 0x04000000.
+  // 3. SWI 0x0C (CpuFastSet) & SWI 0x0B (CpuSet) filling 0x20000 words of 0x84000000 into 0x040000B0 / 0x040000DC
+  //    trigger zero DMA amplification, advance <= CYCLES_PER_FRAME cycles in 1 step, and finish well under 200ms.
+  const rom = buildTestRom(
+    [
+      // Test non-mirroring read/write above 0x040003FF
+      enc.movImm(0, 0x04000000),
+      enc.movImm(1, 0x0400),
+      enc.orrImm(1, 1, 0x0003), // Mode 3 + BG2 = 0x0403
+      enc.strhImm(1, 0, 0), // write DISPCNT = 0x0403
+      enc.movImm(2, 0x04000000),
+      enc.orrImm(2, 2, 0x400), // 0x04000400 (out of 1 KiB IO range)
+      enc.movImm(3, 0x0080),
+      enc.strhImm(3, 2, 0), // must be no-op, NOT clobber DISPCNT!
+      enc.ldrhImm(4, 0, 0), // r4 = DISPCNT (must remain 0x0403)
+      enc.orrImm(2, 2, 0x100), // 0x04000500
+      enc.ldrhImm(5, 2, 0x30), // r5 = [0x04000530] (must be 0, not mirrored KEYINPUT 0x03FF)
+      enc.orrImm(0, 0, 0x100), // 0x04000100
+      enc.ldrhImm(6, 0, 0x30), // r6 = [0x04000130] (must be valid KEYINPUT 0x03FF)
+      // Set up CpuFastSet amplification payload (0x84000000) in IWRAM 0x03000200
+      enc.movImm(7, 0x03000000),
+      enc.orrImm(7, 7, 0x200),
+      enc.ldrImm(8, 15, 0), // idx 15: patched to literalPool[0] = 0x84000000
+      enc.strImm(8, 7, 0),
+      // SWI 0x0C: r0=src, r1=0x040000B0, r2=(1<<24)|0x20000
+      enc.addImm(0, 7, 0),
+      enc.movImm(1, 0x04000000),
+      enc.orrImm(1, 1, 0xb0),
+      enc.ldrImm(2, 15, 0), // idx 20: patched to literalPool[1] = 0x01020000
+      enc.swi(0x0c), // idx 21
+      // SWI 0x0B: r0=src, r1=0x040000DC, r2=(1<<26)|(1<<24)|0x20000
+      enc.addImm(0, 7, 0),
+      enc.movImm(1, 0x04000000),
+      enc.orrImm(1, 1, 0xdc),
+      enc.ldrImm(2, 15, 0), // idx 25: patched to literalPool[2] = 0x05020000
+      enc.swi(0x0b), // idx 26
+      enc.b(0xc0 + 27 * 4, 0xc0 + 27 * 4), // idx 27
+    ],
+    { literalPool: [0x84000000, 0x01020000, 0x05020000] }
+  );
+  const view = new DataView(rom.buffer);
+  const poolOff = 0xc0 + 28 * 4;
+  view.setUint32(0xc0 + 15 * 4, enc.ldrImm(8, 15, poolOff - (0xc0 + 15 * 4 + 8)), true);
+  view.setUint32(0xc0 + 20 * 4, enc.ldrImm(2, 15, poolOff + 4 - (0xc0 + 20 * 4 + 8)), true);
+  view.setUint32(0xc0 + 25 * 4, enc.ldrImm(2, 15, poolOff + 8 - (0xc0 + 25 * 4 + 8)), true);
+
+  const { ex } = loadRawCoreForOracle(rom);
+  // Step entry B + first 21 instructions (idx 0..20, stopping right before SWI 0x0C at idx 21)
+  for (let i = 0; i < 22; i++) ex.gba_step_instruction();
+  assert.equal(ex.gba_get_reg(4) >>> 0, 0x0403, "write to 0x04000400 must not mirror into DISPCNT");
+  assert.equal(ex.gba_get_reg(5) >>> 0, 0, "read from 0x04000530 must return 0 (no IO mirror)");
+  assert.equal(ex.gba_get_reg(6) >>> 0, 0x03ff, "valid KEYINPUT read at 0x04000130 must still work");
+
+  const cycBefore0C = ex.gba_get_cycles() >>> 0;
+  const t0 = performance.now();
+  ex.gba_step_instruction(); // SWI 0x0C
+  const dt0C = performance.now() - t0;
+  const delta0C = ((ex.gba_get_cycles() >>> 0) - cycBefore0C) >>> 0;
+  assert.ok(delta0C <= 280_896, `SWI 0x0C must not amplify cycles (got ${delta0C})`);
+  assert.ok(dt0C < 200, `SWI 0x0C must finish rapidly without DoS stall (took ${dt0C.toFixed(1)}ms)`);
+
+  for (let i = 0; i < 4; i++) ex.gba_step_instruction();
+  const cycBefore0B = ex.gba_get_cycles() >>> 0;
+  const t1 = performance.now();
+  ex.gba_step_instruction(); // SWI 0x0B
+  const dt0B = performance.now() - t1;
+  const delta0B = ((ex.gba_get_cycles() >>> 0) - cycBefore0B) >>> 0;
+  assert.ok(delta0B <= 280_896, `SWI 0x0B must not amplify cycles (got ${delta0B})`);
+  assert.ok(dt0B < 200, `SWI 0x0B must finish rapidly without DoS stall (took ${dt0B.toFixed(1)}ms)`);
+});
+
+test("Regression #2: ARM LDM S=1 + R15 writeback ordering and User-bank LDM/STM S=1", () => {
+  // Oracle:
+  // 1. In MODE_IRQ (sp_irq=0x03007F9C, sp_usr=0x03007F00, spsr_irq=MODE_SYS),
+  //    STMIA r0, {sp, lr}^ stores sp_usr & lr_usr (NOT sp_irq/lr_irq).
+  // 2. LDMIA r1, {sp, lr}^ updates sp_usr & lr_usr without altering sp_irq/lr_irq.
+  // 3. LDMFD sp!, {pc}^ updates sp_irq -> 0x03007FA0 BEFORE restoring MODE_SYS (preserving sp_usr).
+  // 4. Empty-rlist LDMFD sp!, {}^ also updates sp_irq (+0x40) BEFORE restoring MODE_SYS.
+  const msrCpsrC = (imm8) => (0xe321f000 | (imm8 & 0xff)) >>> 0;
+  const msrSpsrC = (imm8) => (0xe361f000 | (imm8 & 0xff)) >>> 0;
+  const stmiaUser = (rn, rlist) => (0xe8c00000 | (rn << 16) | rlist) >>> 0;
+  const ldmiaUser = (rn, rlist) => (0xe8d00000 | (rn << 16) | rlist) >>> 0;
+  const ldmfdS = (rn, rlist, wb = 1) => (0xe8d00000 | (wb << 21) | (rn << 16) | rlist) >>> 0;
+
+  const afterRetAddr = 0x080000c0 + 21 * 4;
+  const afterEmptyAddr = 0x080000c0 + 30 * 4;
+
+  const rom = buildTestRom(
+    [
+      // In MODE_SYS: set lr_usr = 0x11000000, keep sp_usr = 0x03007F00
+      enc.movImm(14, 0x11000000),
+      // Prepare new usr {sp, lr} values at 0x03000120: [0x03007E80, 0x22000000]
+      enc.movImm(1, 0x03000000),
+      enc.orrImm(1, 1, 0x120),
+      enc.ldrImm(2, 15, 0), // literalPool[0] = 0x03007E80
+      enc.movImm(3, 0x22000000),
+      enc.strImm(2, 1, 0),
+      enc.strImm(3, 1, 4),
+      // Switch to MODE_IRQ (0x12), set SPSR_irq = MODE_SYS (0x1F)
+      msrCpsrC(0x12),
+      msrSpsrC(0x1f),
+      enc.movImm(14, 0x44000000), // lr_irq
+      // 1) STMIA r0, {sp, lr}^ into 0x03000100 -> must store sp_usr (0x03007F00) & lr_usr (0x11000000)
+      enc.movImm(0, 0x03000000),
+      enc.orrImm(0, 0, 0x100),
+      stmiaUser(0, (1 << 13) | (1 << 14)),
+      enc.ldrImm(4, 0, 0), // r4 = stored sp_usr (0x03007F00)
+      enc.ldrImm(5, 0, 4), // r5 = stored lr_usr (0x11000000)
+      // 2) LDMIA r1, {sp, lr}^ -> updates sp_usr=0x03007E80, lr_usr=0x22000000; sp_irq remains 0x03007FA0
+      ldmiaUser(1, (1 << 13) | (1 << 14)),
+      // 3) Push afterRetAddr onto sp_irq (0x03007F9C) and run LDMFD sp!, {pc}^
+      enc.subImm(13, 13, 4), // sp_irq = 0x03007F9C
+      enc.ldrImm(6, 15, 0), // literalPool[1] = afterRetAddr
+      enc.strImm(6, 13, 0),
+      ldmfdS(13, 1 << 15, 1), // returns to MODE_SYS at afterRetAddr, sp_irq -> 0x03007FA0
+      enc.movImm(0, 0), // skipped slot (index 20)
+      // Index 21 (afterRetAddr): back in MODE_SYS! Capture r7 = sp_usr, r8 = lr_usr
+      enc.addImm(7, 13, 0),
+      enc.addImm(8, 14, 0),
+      // Switch to MODE_IRQ to inspect sp_irq (must be 0x03007FA0!) and test empty-rlist LDMFD sp!, {}^
+      msrCpsrC(0x12),
+      msrSpsrC(0x1f),
+      enc.addImm(9, 13, 0), // r9 = sp_irq after normal LDMFD^ (0x03007FA0)
+      enc.ldrImm(6, 15, 0), // literalPool[2] = afterEmptyAddr
+      enc.strImm(6, 13, 0), // store at [0x03007FA0]
+      ldmfdS(13, 0, 1), // empty rlist LDMIA sp!, {}^ -> sp_irq += 0x40 (0x03007FE0), returns to MODE_SYS
+      enc.movImm(0, 0), // skipped slot (index 29)
+      // Index 30 (afterEmptyAddr): back in MODE_SYS! r10 = sp_usr (still 0x03007E80)
+      enc.addImm(10, 13, 0),
+      msrCpsrC(0x12),
+      enc.addImm(11, 13, 0), // r11 = sp_irq (0x03007FE0)
+      enc.b(0xc0 + 33 * 4, 0xc0 + 33 * 4),
+    ],
+    { literalPool: [0x03007e80, afterRetAddr, afterEmptyAddr] }
+  );
+  const view = new DataView(rom.buffer);
+  const poolOff = 0xc0 + 34 * 4;
+  view.setUint32(0xc0 + 3 * 4, enc.ldrImm(2, 15, poolOff - (0xc0 + 3 * 4 + 8)), true);
+  view.setUint32(0xc0 + 17 * 4, enc.ldrImm(6, 15, poolOff + 4 - (0xc0 + 17 * 4 + 8)), true);
+  view.setUint32(0xc0 + 26 * 4, enc.ldrImm(6, 15, poolOff + 8 - (0xc0 + 26 * 4 + 8)), true);
+
+  const { ex } = loadRawCoreForOracle(rom);
+  for (let i = 0; i < 40; i++) ex.gba_step_instruction();
+  assert.equal(ex.gba_get_reg(4) >>> 0, 0x03007f00, "STMIA {sp,lr}^ must store sp_usr");
+  assert.equal(ex.gba_get_reg(5) >>> 0, 0x11000000, "STMIA {sp,lr}^ must store lr_usr");
+  assert.equal(ex.gba_get_reg(7) >>> 0, 0x03007e80, "LDMFD sp!, {pc}^ must preserve sp_usr loaded by LDMIA^");
+  assert.equal(ex.gba_get_reg(8) >>> 0, 0x22000000, "LDMIA {sp,lr}^ must load lr_usr");
+  assert.equal(ex.gba_get_reg(9) >>> 0, 0x03007fa0, "LDMFD sp!, {pc}^ must writeback sp_irq before switching mode");
+  assert.equal(ex.gba_get_reg(10) >>> 0, 0x03007e80, "empty-rlist LDMFD sp!, {}^ must preserve sp_usr");
+  assert.equal(ex.gba_get_reg(11) >>> 0, 0x03007fe0, "empty-rlist LDMFD sp!, {}^ must writeback sp_irq by +0x40");
+});
+
+test("Regression #3: Architecturally undefined ARMv4T & Thumb opcodes set last_error=10 without corrupting memory", () => {
+  // Oracle:
+  // 1. ARM 0xE7C01012 & 0xE7F000F0 (UDF space) set last_error=10 and do NOT store to [0x03000300].
+  // 2. ARM undefined multiply/extra-load-store (0xE0400090, 0xE1200090, 0xE1400190, ARMv5E LDRD 0xE14000D0),
+  //    ARMv5 BKPT (0xE1200070), and TST S=0 (0xE1100000) all set last_error=10.
+  // 3. Valid ARMv4T SWPB (0xE1400090) still executes without setting last_error.
+  // 4. Thumb 0x4780 (ARMv5 BLX r0) sets last_error=10 and advances PC by 2 without branching.
+  const rom = buildTestRom([
+    enc.movImm(0, 0x03000000),
+    enc.orrImm(0, 0, 0x300), // r0 = 0x03000300
+    enc.movImm(1, 0x77),
+    enc.movImm(2, 0),
+    0xe7c01012, // undefined (would STRB r1,[r0,r2] if mis-decoded!)
+    enc.ldrbImm(3, 0, 0), // r3 must still be 0!
+    enc.b(0xc0 + 6 * 4, 0xc0 + 6 * 4),
+  ]);
+
+  const { ex } = loadRawCoreForOracle(rom);
+  for (let i = 0; i < 5; i++) ex.gba_step_instruction(); // entry B + 4 setup
+  assert.equal(ex.gba_get_last_error() >>> 0, 0);
+  ex.gba_step_instruction(); // 0xE7C01012
+  assert.equal(ex.gba_get_last_error() >>> 0, 10, "0xE7C01012 must set ERR_INVALID_INSTRUCTION");
+  ex.gba_step_instruction(); // LDRB r3, [0x03000300]
+  assert.equal(ex.gba_get_reg(3) >>> 0, 0, "0xE7C01012 must NOT corrupt IWRAM");
+
+  for (const [label, instrWord] of [
+    ["UDF #0", 0xe7f000f0],
+    ["undef mul-ext 0xE0400090", 0xe0400090],
+    ["undef swp-ext 0xE1200090", 0xe1200090],
+    ["undef swpb-bits11:8 0xE1400190", 0xe1400190],
+    ["ARMv5E LDRD 0xE14000D0", 0xe14000d0],
+    ["BKPT 0xE1200070", 0xe1200070],
+    ["TST S=0 0xE1000000", 0xe1000000],
+    ["CMP S=0 0xE1400000", 0xe1400000],
+    ["TST imm S=0 0xE3000000", 0xe3000000],
+  ]) {
+    const singleRom = buildTestRom([instrWord, enc.b(0xc4, 0xc4)]);
+    const r = loadRawCoreForOracle(singleRom);
+    r.ex.gba_step_instruction(); // entry B
+    r.ex.gba_step_instruction(); // undefined opcode
+    assert.equal(r.ex.gba_get_last_error() >>> 0, 10, `${label} must set ERR_INVALID_INSTRUCTION (10)`);
+    assert.equal(r.ex.gba_get_pc() >>> 0, 0x080000c4, `${label} must advance PC by 4`);
+  }
+
+  // Valid ARMv4T SWPB r0, r0, [r0] (0xE1400090) and TST r0, r0 (0xE1100000, S=1) execute cleanly with last_error=0
+  const validEdgeRom = buildTestRom([enc.movImm(0, 0x03000000), 0xe1400090, 0xe1100000, enc.b(0xcc, 0xcc)]);
+  const ve = loadRawCoreForOracle(validEdgeRom);
+  ve.ex.gba_step_instruction(); // entry B
+  ve.ex.gba_step_instruction(); // MOV r0
+  ve.ex.gba_step_instruction(); // SWPB
+  ve.ex.gba_step_instruction(); // TST r0, r0 (S=1)
+  assert.equal(ve.ex.gba_get_last_error() >>> 0, 0, "valid ARMv4T SWPB and TST (S=1) must not error");
+
+  // Thumb BLX r0 (0x4780)
+  const buf = new Uint8Array(0x100);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, enc.b(0, 0xc0), true);
+  buf[0xb2] = 0x96;
+  recomputeHeaderChecksum(buf);
+  view.setUint32(0xc0, enc.ldrImm(0, 15, 0x04), true); // [0xCC] = 0x080000E1
+  view.setUint32(0xc4, enc.bx(0), true);
+  view.setUint32(0xc8, 0, true);
+  view.setUint32(0xcc, 0x080000e1, true);
+  view.setUint16(0xe0, 0x4780, true); // BLX r0 (ARMv5, undefined in ARMv4T)
+  const th = loadRawCoreForOracle(buf);
+  th.ex.gba_step_instruction(); // entry B
+  th.ex.gba_step_instruction(); // LDR r0
+  th.ex.gba_step_instruction(); // BX r0 -> Thumb at 0x080000E0
+  th.ex.gba_step_instruction(); // 0x4780
+  assert.equal(th.ex.gba_get_last_error() >>> 0, 10, "Thumb BLX r0 (0x4780) must set ERR_INVALID_INSTRUCTION");
+  assert.equal(th.ex.gba_get_pc() >>> 0, 0x080000e2, "Thumb BLX r0 must advance PC by 2 without branching");
+});
+
+test("Regression #4: gba_load_state rejects invalid CPU/HLE header fields and wraps near-max counters safely", () => {
+  // Oracle:
+  // 1. gba_load_state before gba_load_rom returns -8.
+  // 2. Invalid rom_len=0, invalid CPSR modes, unaligned/unmapped PCs, HLE return addr with depth=0,
+  //    last_error>10, key_state>0x03FF, non-boolean bytes 148..153, and irq_hle_depth>16 all return -8
+  //    without mutating live state or last_error.
+  // 3. Valid EWRAM/IWRAM/HLE-trampoline PCs and u64::MAX/u32::MAX counters load and step/run cleanly.
+  const unloadedMod = new WebAssembly.Module(coreWasmBytes);
+  const unloadedInst = new WebAssembly.Instance(unloadedMod, {});
+  const unloadedEx = unloadedInst.exports;
+  assert.equal(unloadedEx.gba_load_state(unloadedEx.gba_get_state_len() >>> 0), -8);
+
+  const rom = buildTestRom([enc.b(0xc0, 0xc0)]);
+  const { ex, mem, view } = loadRawCoreForOracle(rom);
+  const stateLen = ex.gba_save_state() >>> 0;
+  const statePtr = ex.gba_get_state_ptr() >>> 0;
+  const validCopy = new Uint8Array(mem.subarray(statePtr, statePtr + stateLen));
+
+  const badMutations = [
+    ["rom_len=0", () => view.setUint32(statePtr + 8, 0, true)],
+    ["cpsr mode 0x00", () => view.setUint32(statePtr + 12, 0x00000000, true)],
+    ["cpsr mode 0x05", () => view.setUint32(statePtr + 12, 0x00000005, true)],
+    ["cpsr mode 0x15", () => view.setUint32(statePtr + 12, 0x00000015, true)],
+    ["ARM unaligned pc", () => view.setUint32(statePtr + 76, 0x08000001, true)],
+    ["ARM pc half-aligned", () => view.setUint32(statePtr + 76, 0x08000002, true)],
+    ["Thumb odd pc", () => { view.setUint32(statePtr + 12, 0x3f, true); view.setUint32(statePtr + 76, 0x08000001, true); }],
+    ["unmapped pc 0xDEADBEEF", () => view.setUint32(statePtr + 76, 0xdeadbef0, true)],
+    ["BIOS pc 0x00000000", () => view.setUint32(statePtr + 76, 0x00000000, true)],
+    ["ROM tail pc <4B fit", () => view.setUint32(statePtr + 76, 0x08000000 + rom.length, true)],
+    ["HLE IRQ return with depth=0", () => { view.setUint32(statePtr + 76, 0x00000138, true); view.setUint32(statePtr + 156, 0, true); }],
+    ["last_error=11", () => view.setUint32(statePtr + 140, 11, true)],
+    ["last_error=9999", () => view.setUint32(statePtr + 140, 9999, true)],
+    ["key_state=0x0400", () => view.setUint16(statePtr + 144, 0x0400, true)],
+    ["halted=0xFF", () => { mem[statePtr + 148] = 0xff; }],
+    ["waiting_irq=2", () => { mem[statePtr + 149] = 2; }],
+    ["resume_irq_wait=0x02", () => { mem[statePtr + 153] = 2; }],
+    ["irq_hle_depth=17", () => view.setUint32(statePtr + 156, 17, true)],
+    ["irq_hle_depth=0xFFFFFFFF", () => view.setUint32(statePtr + 156, 0xffffffff, true)],
+  ];
+  for (const [label, mutate] of badMutations) {
+    mem.set(validCopy, statePtr);
+    mutate();
+    assert.equal(ex.gba_load_state(stateLen), -8, `gba_load_state must reject: ${label}`);
+    assert.equal(ex.gba_get_last_error() >>> 0, 0, `rejected state (${label}) must preserve last_error`);
+    assert.equal(ex.gba_get_pc() >>> 0, GBA_ROM_BASE, `rejected state (${label}) must preserve live PC`);
+  }
+
+  // Valid EWRAM, IWRAM, and HLE IRQ return trampoline (with depth=1) PCs accepted.
+  for (const [label, apply] of [
+    ["EWRAM pc", () => view.setUint32(statePtr + 76, 0x02000000, true)],
+    ["IWRAM pc", () => view.setUint32(statePtr + 76, 0x03000000, true)],
+    ["HLE IRQ trampoline", () => { view.setUint32(statePtr + 76, 0x00000138, true); view.setUint32(statePtr + 156, 1, true); }],
+  ]) {
+    mem.set(validCopy, statePtr);
+    apply();
+    assert.equal(ex.gba_load_state(stateLen), 0, `gba_load_state must accept valid: ${label}`);
+  }
+
+  // Wrapping counter test: total_cycles = u64::MAX - 2, frame_count = u32::MAX, budget_misses = u32::MAX
+  mem.set(validCopy, statePtr);
+  view.setUint32(statePtr + 120, 0xffffffff, true); // frame_count
+  view.setUint32(statePtr + 124, 0xfffffffd, true); // total_cycles lo
+  view.setUint32(statePtr + 128, 0xffffffff, true); // total_cycles hi
+  view.setUint32(statePtr + 132, 0xffffffff, true); // fuel_used
+  view.setUint32(statePtr + 136, 0xffffffff, true); // budget_misses
+  assert.equal(ex.gba_load_state(stateLen), 0);
+  assert.equal(ex.gba_run_frame(400_000), 1, "frame must wrap total_cycles & frame_count cleanly");
+  assert.equal(ex.gba_get_frame_count() >>> 0, 0, "frame_count wrapped u32::MAX -> 0");
+});
+
+test("Regression #5: DMA0-2 14-bit count mask, immediate repeat clear, entry 4-byte fit, sticky last_error & SWI 0x00", () => {
+  // Oracle 1: DMA0CNT_L = 0x4001 (14-bit mask -> 1 word) with immediate+repeat (0x8600) copies 1 word only & clears enable bit.
+  const dma0Rom = buildTestRom([
+    enc.movImm(0, 0x03000000),
+    enc.orrImm(0, 0, 0x200),
+    enc.movImm(1, 0xaa),
+    enc.strImm(1, 0, 0),
+    enc.movImm(1, 0xbb),
+    enc.strImm(1, 0, 4),
+    enc.movImm(2, 0x04000000),
+    enc.addImm(2, 2, 0xb0), // DMA0SAD
+    enc.strImm(0, 2, 0),
+    enc.movImm(3, 0x02000000),
+    enc.orrImm(3, 3, 0x200),
+    enc.strImm(3, 2, 4), // DMA0DAD
+    enc.movImm(4, 0x4000),
+    enc.orrImm(4, 4, 1), // 0x4001 -> masked & 0x3FFF === 1!
+    enc.strhImm(4, 2, 8),
+    enc.movImm(4, 0x8600), // Enable + 32-bit + Repeat + Immediate timing (0)
+    enc.strhImm(4, 2, 10),
+    enc.ldrImm(5, 3, 0), // word 0 must be 0xAA
+    enc.ldrImm(6, 3, 4), // word 1 must remain 0x00 (NOT 0xBB!)
+    enc.ldrhImm(7, 2, 10), // DMA0CNT_H must have bit 15 cleared
+    enc.b(0xc0 + 20 * 4, 0xc0 + 20 * 4),
+  ]);
+  const d0 = loadRawCoreForOracle(dma0Rom);
+  for (let i = 0; i < 22; i++) d0.ex.gba_step_instruction();
+  assert.equal(d0.ex.gba_get_reg(5) >>> 0, 0xaa);
+  assert.equal(d0.ex.gba_get_reg(6) >>> 0, 0x00, "DMA0 14-bit mask must copy 1 word, not 16385");
+  assert.equal((d0.ex.gba_get_reg(7) & 0x8000) === 0, true, "immediate DMA must clear enable bit even when repeat=1");
+
+  // Oracle 2: 193-byte ROM targeting 0x080000C0 rejected in JS & WASM; 196-byte ROM accepted in both.
+  const rom193 = new Uint8Array(193);
+  new DataView(rom193.buffer).setUint32(0, enc.b(0, 0xc0), true);
+  rom193[0xb2] = 0x96;
+  recomputeHeaderChecksum(rom193);
+  assert.equal(validateGbaRom(rom193).code, "entry_out_of_bounds");
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  const inst = new WebAssembly.Instance(mod, {});
+  const ex = inst.exports;
+  new Uint8Array(ex.memory.buffer).set(rom193, ex.gba_get_rom_ptr() >>> 0);
+  assert.equal(ex.gba_load_rom(rom193.length), -6);
+
+  const rom196 = new Uint8Array(196);
+  new DataView(rom196.buffer).setUint32(0, enc.b(0, 0xc0), true);
+  new DataView(rom196.buffer).setUint32(0xc0, enc.b(0xc0, 0xc0), true);
+  rom196[0xb2] = 0x96;
+  recomputeHeaderChecksum(rom196);
+  assert.equal(validateGbaRom(rom196).ok, true);
+  new Uint8Array(ex.memory.buffer).set(rom196, ex.gba_get_rom_ptr() >>> 0);
+  assert.equal(ex.gba_load_rom(rom196.length), 0);
+
+  // Oracle 3: gba_run_frame clears sticky last_error when max_fuel > 0.
+  assert.equal(ex.gba_run_frame(0), 0);
+  assert.equal(ex.gba_get_last_error() >>> 0, 9);
+  assert.equal(ex.gba_run_frame(400_000), 1);
+  assert.equal(ex.gba_get_last_error() >>> 0, 0, "subsequent clean frame must clear sticky fuel_exhausted");
+
+  // Oracle 4: SWI 0x00 SoftReset clears irq_hle_depth & resume_irq_wait.
+  const softResetRom = buildTestRom([enc.swi(0x00), enc.b(0xc4, 0xc4)]);
+  const sr = loadRawCoreForOracle(softResetRom);
+  const sLen = sr.ex.gba_save_state() >>> 0;
+  const sPtr = sr.ex.gba_get_state_ptr() >>> 0;
+  // Load state with irq_hle_depth=1, resume_irq_wait=1, PC=0x080000C0 (SWI 0x00)
+  sr.view.setUint32(sPtr + 76, 0x080000c0, true);
+  sr.mem[sPtr + 153] = 1;
+  sr.view.setUint32(sPtr + 156, 1, true);
+  assert.equal(sr.ex.gba_load_state(sLen), 0);
+  sr.ex.gba_step_instruction(); // executes SWI 0x00
+  assert.equal(sr.ex.gba_get_pc() >>> 0, GBA_ROM_BASE);
+  assert.equal(sr.ex.gba_save_state() >>> 0, sLen);
+  assert.equal(sr.mem[sPtr + 153], 0, "SoftReset must clear resume_irq_wait");
+  assert.equal(sr.view.getUint32(sPtr + 156, true), 0, "SoftReset must clear irq_hle_depth");
+});
+
+test("Regression #6 & #10: Strict RFC 4648 base64, pre-decode size bound, TOCTOU, mandatory fields, sync & diagnostics atomicity", () => {
+  // Oracle:
+  // 1. Whitespace, missing padding, and non-zero trailing padding bits fail with invalid_payload.
+  // 2. Oversized or wrong-length canonical base64 fails with invalid_payload_size before atob.
+  // 3. Getter TOCTOU on envelope.stateVersion cannot bypass validation.
+  // 4. Omitting sramSha256 / uppercase sramSha256 / omitting inputMask / out-of-range inputMask fail with invalid_payload.
+  // 5. Failed restore() & failed load() (while loaded) NEVER mutate live getDiagnostics().lastErrorCode.
+  // 6. Restoring a fuel_exhausted snapshot syncs lastErrorCode === "fuel_exhausted".
+  const adapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(adapter.load(homebrewBytes, { cartId: "gba/homebrew-beacon" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const snap = adapter.snapshot().envelope;
+  const origB64 = snap.payload.stateBase64;
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null);
+
+  // Non-canonical base64 cases -> invalid_payload (and live lastErrorCode stays null!)
+  for (const [label, badB64] of [
+    ["leading space", " " + origB64],
+    ["trailing CRLF", origB64 + "\r\n"],
+    ["embedded newline+tab", origB64.slice(0, 16) + "\n\t" + origB64.slice(16)],
+    ["unpadded AA", "AA"],
+    ["truncated pad", origB64.slice(0, -1)],
+    ["non-zero 4-bit pad AB==", "AB=="],
+    ["non-zero 2-bit pad AAB=", "AAB="],
+  ]) {
+    const res = adapter.restore({ ...snap, payload: { ...snap.payload, stateBase64: badB64 } });
+    assert.equal(res.ok, false, `${label} must fail`);
+    assert.equal(res.code, "invalid_payload", `${label} must fail with invalid_payload`);
+    assert.equal(adapter.getDiagnostics().lastErrorCode, null, `failed restore (${label}) must not mutate live lastErrorCode`);
+  }
+
+  // Size-bound cases -> invalid_payload_size
+  const hugeRes = adapter.restore({ ...snap, payload: { ...snap.payload, stateBase64: "A".repeat(2_000_000) } });
+  assert.equal(hugeRes.code, "invalid_payload_size");
+  const shortRes = adapter.restore({ ...snap, payload: { ...snap.payload, stateBase64: "AAAA" } });
+  assert.equal(shortRes.code, "invalid_payload_size");
+  const shortByOneB64 = Buffer.alloc(462143).toString("base64");
+  const shortByOneRes = adapter.restore({ ...snap, payload: { ...snap.payload, stateBase64: shortByOneB64 } });
+  assert.equal(shortByOneRes.code, "invalid_payload_size");
+
+  // Mandatory / strict sramSha256 & inputMask checks
+  const noSramSha = { ...snap, payload: { stateBase64: origB64, paused: false, inputMask: 0 } };
+  assert.equal(adapter.restore(noSramSha).code, "invalid_payload");
+  const upperSramSha = { ...snap, payload: { ...snap.payload, sramSha256: snap.payload.sramSha256.toUpperCase() } };
+  assert.equal(adapter.restore(upperSramSha).code, "invalid_payload");
+  const noInputMask = { ...snap, payload: { stateBase64: origB64, paused: false, sramSha256: snap.payload.sramSha256 } };
+  assert.equal(adapter.restore(noInputMask).code, "invalid_payload");
+  assert.equal(adapter.restore({ ...snap, payload: { ...snap.payload, inputMask: -1 } }).code, "invalid_payload");
+  assert.equal(adapter.restore({ ...snap, payload: { ...snap.payload, inputMask: 0x0400 } }).code, "invalid_payload");
+
+  // TOCTOU getter flipping stateVersion after validateSaveEnvelope checks
+  let svReads = 0;
+  const toctouEnv = {
+    schema: snap.schema,
+    systemId: snap.systemId,
+    profileId: snap.profileId,
+    cartId: snap.cartId,
+    sha256: snap.sha256,
+    get stateVersion() {
+      svReads += 1;
+      return svReads <= 1 ? 1 : 99;
+    },
+    payload: { ...snap.payload },
+  };
+  assert.equal(adapter.restore(toctouEnv).code, "future_state_version");
+
+  // Failed load() on already-loaded adapter must NOT mutate live lastErrorCode
+  assert.equal(adapter.load(new Uint8Array([1, 2, 3])).code, "truncated_rom");
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null, "failed load while loaded must preserve lastErrorCode");
+
+  // Sync lastErrorCode from restored WASM state (fuel_exhausted -> reset -> restore -> fuel_exhausted -> clean frame -> null)
+  const lowFuelDesc = {
+    ...GBA_SYSTEM_DESCRIPTOR,
+    limits: { ...GBA_SYSTEM_DESCRIPTOR.limits, maxFuelPerFrame: 10 },
+  };
+  const loopRom = buildTestRom([enc.b(0xc0, 0xc0)]);
+  const lowAdapter = createGbaAdapter({ systemDescriptor: lowFuelDesc, coreWasmBytes });
+  assert.equal(lowAdapter.load(loopRom).ok, true);
+  assert.equal(lowAdapter.runFrame().code, "fuel_exhausted");
+  assert.equal(lowAdapter.getDiagnostics().lastErrorCode, "fuel_exhausted");
+  const fuelSnap = lowAdapter.snapshot().envelope;
+  assert.equal(lowAdapter.resetSameRom().ok, true);
+  assert.equal(lowAdapter.getDiagnostics().lastErrorCode, null);
+  assert.equal(lowAdapter.restore(fuelSnap).ok, true);
+  assert.equal(lowAdapter.getDiagnostics().lastErrorCode, "fuel_exhausted");
+});
+
+test("Regression #7, #8, #9 & #11: Atomic load(bytes,null), safe setInput, hostile WASM bounds, validator checks, prototype keys & fuel limits", () => {
+  // Oracle:
+  // 1. load(homebrewBytes, null) succeeds cleanly; load(badBytes, null) preserves live state.
+  // 2. setInput(null) & NaN/Infinity inputs do not throw or corrupt held inputMask.
+  // 3. keyDown/keyUp ignore Object.prototype keys ("toString", "constructor", "__proto__").
+  // 4. createGbaAdapter rejects non-integer / out-of-range maxFuelPerFrame (0.5, 0x100000000, >2_000_000).
+  // 5. validateGbaCoreWasm rejects >4 MiB, out-of-order sections, duplicate sections, and missing memory section.
+  // 6. Hostile import-free WASMs (OOB data segment, trapping plaza_abi_version, OOB rom ptr) return structured errors without throwing.
+  const adapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(adapter.load(homebrewBytes, null).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const frameBefore = adapter.getFrame().rgba;
+  assert.equal(adapter.load(new Uint8Array([0]), null).code, "truncated_rom");
+  assert.deepEqual(adapter.getFrame().rgba, frameBefore);
+  assert.equal(adapter.getDiagnostics().loaded, true);
+
+  // setInput null / NaN / Infinity safety + prototype key rejection
+  assert.equal(adapter.keyDown("ArrowRight"), true);
+  assert.doesNotThrow(() => adapter.setInput(null));
+  assert.doesNotThrow(() => adapter.setInput({ buttons: Number.NaN }));
+  assert.doesNotThrow(() => adapter.setInput({ activeLow: Number.NaN }));
+  assert.doesNotThrow(() => adapter.setInput({ buttons: Number.POSITIVE_INFINITY }));
+  assert.equal(adapter.keyDown("toString"), false);
+  assert.equal(adapter.keyDown("constructor"), false);
+  assert.equal(adapter.keyDown("__proto__"), false);
+  assert.equal(adapter.keyUp("toString"), false);
+  assert.equal(adapter.keyUp("constructor"), false);
+  // Confirm held ArrowRight is intact (snapshot reflects inputMask === GBA_BUTTON.RIGHT === 16)
+  assert.equal(adapter.snapshot().envelope.payload.inputMask, GBA_BUTTON.RIGHT);
+
+  // Fuel bound validation
+  for (const badFuel of [0, -1, 0.5, Number.NaN, 0x100000000, GBA_MAX_FUEL_PER_FRAME + 1]) {
+    assert.throws(
+      () =>
+        createGbaAdapter({
+          systemDescriptor: {
+            ...GBA_SYSTEM_DESCRIPTOR,
+            limits: { ...GBA_SYSTEM_DESCRIPTOR.limits, maxFuelPerFrame: badFuel },
+          },
+          coreWasmBytes,
+        }),
+      /Invalid GBA system descriptor/,
+      `maxFuelPerFrame=${String(badFuel)} must be rejected`
+    );
+  }
+
+  // Pre-compile WASM validator hardening
+  const wasmHdr = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  assert.equal(validateGbaCoreWasm(new Uint8Array(wasmHdr)).code, "missing_memory_section");
+  assert.equal(
+    validateGbaCoreWasm(new Uint8Array([...wasmHdr, 10, 1, 0, 1, 1, 0])).code,
+    "invalid_section_order"
+  );
+  assert.equal(
+    validateGbaCoreWasm(new Uint8Array([...wasmHdr, 1, 1, 0, 1, 1, 0])).code,
+    "duplicate_section"
+  );
+  assert.equal(
+    validateGbaCoreWasm(new Uint8Array([...wasmHdr, 5, 4, 1, 1, 1, 1, 5, 4, 1, 1, 1, 1])).code,
+    "duplicate_memory"
+  );
+  assert.equal(
+    validateGbaCoreWasm(new Uint8Array(GBA_MAX_CORE_WASM_BYTES + 1)).code,
+    "core_too_large"
+  );
+
+  // Hostile import-free WASM #1: OOB active data segment at offset 65536 (1-page memory) -> wasm_instantiate_error
+  const oobDataWasm = new Uint8Array([
+    ...wasmHdr,
+    ...makeWasmSection(5, [1, 1, 1, 1]), // memory min=1 max=1 (65536 bytes)
+    ...makeWasmSection(11, [1, 0, 0x41, ...encodeLebU32(65536), 0x0b, 1, 0xaa]), // active data @ 65536
+  ]);
+  assert.equal(validateGbaCoreWasm(oobDataWasm).ok, true);
+  const oobDataRes = adapter.load(homebrewBytes, { coreWasmBytes: oobDataWasm });
+  assert.equal(oobDataRes.ok, false);
+  assert.equal(oobDataRes.code, "wasm_instantiate_error");
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null);
+
+  // Hostile import-free WASM #2: trapping plaza_abi_version() -> abi_error
+  const trapAbiWasm = new Uint8Array([
+    ...wasmHdr,
+    ...makeWasmSection(1, [1, 0x60, 0, 1, 0x7f]), // type 0: () -> i32
+    ...makeWasmSection(3, [1, 0]), // func 0: type 0
+    ...makeWasmSection(5, [1, 1, 1, 1]), // memory 1..1
+    ...makeWasmSection(7, [
+      2,
+      ...makeWasmString("memory"), 0x02, 0,
+      ...makeWasmString("plaza_abi_version"), 0x00, 0,
+    ]),
+    ...makeWasmSection(10, [1, 3, 0, 0x00, 0x0b]), // unreachable; end
+  ]);
+  const trapAbiRes = adapter.load(homebrewBytes, { coreWasmBytes: trapAbiWasm });
+  assert.equal(trapAbiRes.ok, false);
+  assert.equal(trapAbiRes.code, "abi_error");
+
+  // Hostile import-free WASM #3: all 23 Plaza ABI exports present, gba_get_rom_ptr() returns 0x100000 (OOB) -> abi_bounds_error
+  const abiFuncs = [
+    ["plaza_abi_version", 1],
+    ["gba_reset", 0],
+    ["gba_load_rom", 0],
+    ["gba_step_instruction", 0],
+    ["gba_run_frame", 0],
+    ["gba_set_input", 0],
+    ["gba_get_fb_ptr", 0],
+    ["gba_get_fb_len", GBA_FB_BYTES],
+    ["gba_get_sram_ptr", 0],
+    ["gba_get_sram_len", 65536],
+    ["gba_get_rom_ptr", 0x100000], // OOB!
+    ["gba_get_rom_cap", 1024],
+    ["gba_get_state_ptr", 0],
+    ["gba_get_state_len", 65536],
+    ["gba_save_state", 0],
+    ["gba_load_state", 0],
+    ["gba_get_pc", 0],
+    ["gba_get_cpsr", 0],
+    ["gba_get_cycles", 0],
+    ["gba_get_frame_count", 0],
+    ["gba_get_halted", 0],
+    ["gba_get_last_error", 0],
+    ["gba_get_fuel_used", 0],
+  ];
+  const fnIndices = abiFuncs.map(() => 0);
+  const exportsBody = [
+    ...encodeLebU32(abiFuncs.length + 1),
+    ...makeWasmString("memory"), 0x02, 0,
+  ];
+  const codeBody = [...encodeLebU32(abiFuncs.length)];
+  abiFuncs.forEach(([name, retVal], idx) => {
+    exportsBody.push(...makeWasmString(name), 0x00, ...encodeLebU32(idx));
+    // Signed SLEB128 for positive i32.const
+    const sleb = [];
+    let v = retVal;
+    while (true) {
+      const b = v & 0x7f;
+      v >>= 7;
+      if ((v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0)) {
+        sleb.push(b);
+        break;
+      }
+      sleb.push(b | 0x80);
+    }
+    const body = [0, 0x41, ...sleb, 0x0b];
+    codeBody.push(...encodeLebU32(body.length), ...body);
+  });
+  const oobPtrWasm = new Uint8Array([
+    ...wasmHdr,
+    ...makeWasmSection(1, [1, 0x60, 0, 1, 0x7f]), // () -> i32
+    ...makeWasmSection(3, [...encodeLebU32(fnIndices.length), ...fnIndices]),
+    ...makeWasmSection(5, [1, 1, 8, 8]), // 8 pages = 512 KiB (fits fb+sram, but rom_ptr=1MiB is OOB!)
+    ...makeWasmSection(7, exportsBody),
+    ...makeWasmSection(10, codeBody),
+  ]);
+  const oobPtrRes = adapter.load(homebrewBytes, { coreWasmBytes: oobPtrWasm });
+  assert.equal(oobPtrRes.ok, false);
+  assert.equal(oobPtrRes.code, "abi_bounds_error");
+});
+
+// ---------- 8. Deterministic Seeded Property-Based Tests (PBT — Testing Doctrine) ----------
+
+test("PBT (seed=0x517cc1b7): validateGbaRom & validateGbaCoreWasm totality, determinism & parity invariants", () => {
+  // Oracle:
+  // 1. validateGbaRom never throws, is deterministic, and agrees 100% with WASM gba_load_rom on entry-fit & checksum.
+  // 2. validateGbaCoreWasm never throws, is deterministic, accepts all canonical single-memory modules,
+  //    and rejects every out-of-order or duplicate non-custom section.
+  const rand = makeMulberry32(0x517cc1b7);
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  const inst = new WebAssembly.Instance(mod, {});
+  const ex = inst.exports;
+  const mem = new Uint8Array(ex.memory.buffer);
+  const romPtr = ex.gba_get_rom_ptr() >>> 0;
+
+  // 120 seeded ROM property trials
+  for (let t = 0; t < 120; t++) {
+    const len = 192 + (rand() % 1024);
+    const rom = new Uint8Array(len);
+    for (let i = 0; i < len; i++) rom[i] = rand() & 0xff;
+    rom[0xb2] = 0x96;
+    const targetOff = (rand() % (len + 16)) & ~3;
+    new DataView(rom.buffer).setUint32(0, enc.b(0, targetOff), true);
+    recomputeHeaderChecksum(rom);
+
+    const expectedValid = targetOff + 4 <= len;
+    const r1 = validateGbaRom(rom);
+    const r2 = validateGbaRom(rom);
+    assert.deepEqual(r1, r2, `validateGbaRom must be deterministic (trial ${t})`);
+    assert.equal(r1.ok, expectedValid, `JS ROM entry-fit oracle mismatch (len=${len}, targetOff=${targetOff})`);
+    if (!expectedValid) assert.equal(r1.code, "entry_out_of_bounds");
+
+    mem.set(rom, romPtr);
+    const wasmRc = ex.gba_load_rom(rom.length);
+    assert.equal(wasmRc === 0, expectedValid, `WASM/JS ROM parity mismatch (trial ${t})`);
+
+    // Flip 1 random bit in checksummed header range 0xA0..0xBD (excluding 0xB2) -> bad_header_checksum / -4
+    if (expectedValid) {
+      let idx = 0xa0 + (rand() % 0x1e);
+      if (idx === 0xb2) idx = 0xb3;
+      const mutated = new Uint8Array(rom);
+      mutated[idx] ^= 1 << (rand() % 8);
+      assert.equal(validateGbaRom(mutated).code, "bad_header_checksum");
+      mem.set(mutated, romPtr);
+      assert.equal(ex.gba_load_rom(mutated.length), -4);
+    }
+  }
+
+  // 120 seeded WASM validator property trials
+  const wasmHdr = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  const orderedIds = [1, 3, 4, 5, 6, 7, 9, 12, 10, 11];
+  for (let t = 0; t < 120; t++) {
+    // Valid canonical WASM with random subset of non-custom sections (always including 5) + random custom sections
+    const minPages = 1 + (rand() % 32);
+    const maxPages = minPages + (rand() % (256 - minPages + 1));
+    const bytes = [...wasmHdr];
+    for (const id of orderedIds) {
+      if ((rand() & 3) === 0) {
+        bytes.push(...makeWasmSection(0, [1, 0x61])); // custom section allowed anywhere
+      }
+      if (id === 5) {
+        bytes.push(...makeWasmSection(5, [1, 1, ...encodeLebU32(minPages), ...encodeLebU32(maxPages)]));
+      } else if ((rand() & 1) === 0) {
+        bytes.push(...makeWasmSection(id, [0]));
+      }
+    }
+    const validRes = validateGbaCoreWasm(new Uint8Array(bytes));
+    assert.equal(validRes.ok, true, `canonical WASM trial ${t} failed: ${validRes.reason}`);
+    assert.equal(validRes.declaredPages, maxPages);
+
+    // Random out-of-order pair -> invalid_section_order
+    const hiIdx = 1 + (rand() % (orderedIds.length - 1));
+    const loIdx = rand() % hiIdx;
+    const ooo = new Uint8Array([
+      ...wasmHdr,
+      ...makeWasmSection(orderedIds[hiIdx], orderedIds[hiIdx] === 5 ? [1, 1, 1, 1] : [0]),
+      ...makeWasmSection(orderedIds[loIdx], orderedIds[loIdx] === 5 ? [1, 1, 1, 1] : [0]),
+    ]);
+    assert.equal(validateGbaCoreWasm(ooo).code, "invalid_section_order");
+
+    // Random duplicate non-custom section -> duplicate_section / duplicate_memory
+    const dupId = orderedIds[rand() % orderedIds.length];
+    const secBody = dupId === 5 ? [1, 1, 1, 1] : [0];
+    const dup = new Uint8Array([
+      ...wasmHdr,
+      ...makeWasmSection(dupId, secBody),
+      ...makeWasmSection(dupId, secBody),
+    ]);
+    assert.equal(
+      validateGbaCoreWasm(dup).code,
+      dupId === 5 ? "duplicate_memory" : "duplicate_section"
+    );
+
+    // Pure random noise bytes -> never throws
+    const noiseLen = rand() % 64;
+    const noise = new Uint8Array(noiseLen);
+    for (let i = 0; i < noiseLen; i++) noise[i] = rand() & 0xff;
+    const n1 = validateGbaCoreWasm(noise);
+    const n2 = validateGbaCoreWasm(noise);
+    assert.deepEqual(n1, n2);
+  }
+});
+
+test("PBT (seed=0x9e3779b9): SWI 0x06 (Div) & SWI 0x08 (Sqrt) mathematical invariants", () => {
+  // Oracle:
+  // 1. SWI 0x06(a, b) with b != 0 and (a,b) != (INT32_MIN, -1): q*b + r === a, |r| < |b|, sign(r) in {0, sign(a)}, r3 === |q|.
+  // 2. SWI 0x08(n) for any u32 n: s^2 <= n < (s+1)^2 (exact BigInt integer square root).
+  const rand = makeMulberry32(0x9e3779b9);
+
+  // Build tiny reusable ROMs that load operands from IWRAM 0x03000000 / 0x03000004 and execute SWI
+  const divRom = buildTestRom([
+    enc.movImm(4, 0x03000000),
+    enc.ldrImm(0, 4, 0),
+    enc.ldrImm(1, 4, 4),
+    enc.swi(0x06),
+    enc.b(0xc0, 0xc0),
+  ]);
+  const sqrtRom = buildTestRom([
+    enc.movImm(4, 0x03000000),
+    enc.ldrImm(0, 4, 0),
+    enc.swi(0x08),
+    enc.b(0xc0, 0xc0),
+  ]);
+
+  const divCore = loadRawCoreForOracle(divRom);
+  const divStateLen = divCore.ex.gba_save_state() >>> 0;
+  const divStatePtr = divCore.ex.gba_get_state_ptr() >>> 0;
+  const divBase = new Uint8Array(divCore.mem.subarray(divStatePtr, divStatePtr + divStateLen));
+  const iwramOffInState = 320 + 256 * 1024;
+
+  const edgeDivPairs = [
+    [0, 1], [0, -1], [0, 0], [42, 0], [-42, 0],
+    [-2147483648, -1], [-2147483648, 1], [-2147483648, 2], [2147483647, -1], [2147483647, 2147483647],
+  ];
+  for (let i = 0; i < 80; i++) {
+    const a = rand() | 0;
+    const b = (i % 5 === 0) ? ((rand() % 17) - 8) : (rand() | 0);
+    edgeDivPairs.push([a, b]);
+  }
+  for (const [a, b] of edgeDivPairs) {
+    divCore.mem.set(divBase, divStatePtr);
+    divCore.view.setInt32(divStatePtr + iwramOffInState, a, true);
+    divCore.view.setInt32(divStatePtr + iwramOffInState + 4, b, true);
+    assert.equal(divCore.ex.gba_load_state(divStateLen), 0);
+    for (let s = 0; s < 5; s++) divCore.ex.gba_step_instruction(); // B + MOV + LDR + LDR + SWI 0x06
+    const q = divCore.ex.gba_get_reg(0) | 0;
+    const r = divCore.ex.gba_get_reg(1) | 0;
+    const absQ = divCore.ex.gba_get_reg(3) >>> 0;
+    if (b === 0) {
+      assert.equal(divCore.ex.gba_get_reg(1) | 0, a);
+      assert.equal(absQ, 1);
+    } else if (a === -2147483648 && b === -1) {
+      assert.equal(divCore.ex.gba_get_reg(0) >>> 0, 0x80000000);
+      assert.equal(r, 0);
+      assert.equal(absQ, 0x80000000);
+    } else {
+      const A = BigInt(a), B = BigInt(b), Q = BigInt(q), R = BigInt(r);
+      assert.equal(Q * B + R, A, `Div identity failed for (${a}, ${b})`);
+      assert.ok((R < 0n ? -R : R) < (B < 0n ? -B : B), `Div remainder bound failed for (${a}, ${b})`);
+      if (R !== 0n) assert.equal(R < 0n, A < 0n, `Div remainder sign failed for (${a}, ${b})`);
+      assert.equal(BigInt(absQ), Q < 0n ? -Q : Q, `Div |q| failed for (${a}, ${b})`);
+    }
+  }
+
+  const sqrtCore = loadRawCoreForOracle(sqrtRom);
+  const sqrtStateLen = sqrtCore.ex.gba_save_state() >>> 0;
+  const sqrtStatePtr = sqrtCore.ex.gba_get_state_ptr() >>> 0;
+  const sqrtBase = new Uint8Array(sqrtCore.mem.subarray(sqrtStatePtr, sqrtStatePtr + sqrtStateLen));
+
+  const sqrtInputs = [0, 1, 2, 3, 4, 8, 9, 15, 16, 65535 * 65535 - 1, 65535 * 65535, 0xfffffffe, 0xffffffff];
+  for (let i = 0; i < 80; i++) sqrtInputs.push(rand() >>> 0);
+  for (const n of sqrtInputs) {
+    sqrtCore.mem.set(sqrtBase, sqrtStatePtr);
+    sqrtCore.view.setUint32(sqrtStatePtr + iwramOffInState, n >>> 0, true);
+    assert.equal(sqrtCore.ex.gba_load_state(sqrtStateLen), 0);
+    for (let s = 0; s < 4; s++) sqrtCore.ex.gba_step_instruction(); // B + MOV + LDR + SWI 0x08
+    const s = BigInt(sqrtCore.ex.gba_get_reg(0) >>> 0);
+    const N = BigInt(n >>> 0);
+    assert.ok(s * s <= N && N < (s + 1n) * (s + 1n), `Sqrt invariant failed for n=${n}, s=${s}`);
+  }
+});
+
+test("PBT (seed=0x243f6a88): Canonical RFC 4648 Base64 alphabet, whitespace & padding-bit invariants", () => {
+  // Oracle:
+  // 1. Every Buffer.from(bytes).toString("base64") for lengths 0..97 passes isCanonicalBase64 === true.
+  // 2. Any ASCII whitespace injection, stripped '=' padding, or non-zero unused trailing padding bits fails isCanonicalBase64 === false.
+  const rand = makeMulberry32(0x243f6a88);
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const wsChars = [" ", "\t", "\n", "\r", "\f"];
+
+  for (let t = 0; t < 300; t++) {
+    const len = t < 98 ? t : (rand() % 98);
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = rand() & 0xff;
+    const b64 = Buffer.from(bytes).toString("base64");
+    assert.equal(isCanonicalBase64(b64), true, `canonical b64 must pass (len=${len})`);
+
+    // Whitespace injection at random index
+    const ws = wsChars[rand() % wsChars.length];
+    const pos = rand() % (b64.length + 1);
+    assert.equal(isCanonicalBase64(b64.slice(0, pos) + ws + b64.slice(pos)), false);
+
+    // Stripped padding & non-zero padding bits when len % 3 !== 0
+    if (len % 3 === 1) {
+      assert.equal(b64.endsWith("=="), true);
+      assert.equal(isCanonicalBase64(b64.slice(0, -1)), false);
+      assert.equal(isCanonicalBase64(b64.slice(0, -2)), false);
+      const c1Idx = alphabet.indexOf(b64[b64.length - 3]);
+      const badLow4 = 1 + (rand() % 15); // non-zero low 4 bits
+      const badChar = alphabet[(c1Idx & ~0x0f) | badLow4];
+      const badB64 = b64.slice(0, -3) + badChar + "==";
+      assert.equal(isCanonicalBase64(badB64), false, `non-zero 4-bit padding '${badB64}' must fail`);
+    } else if (len % 3 === 2) {
+      assert.equal(b64.endsWith("=") && !b64.endsWith("=="), true);
+      assert.equal(isCanonicalBase64(b64.slice(0, -1)), false);
+      const c2Idx = alphabet.indexOf(b64[b64.length - 2]);
+      const badLow2 = 1 + (rand() % 3); // non-zero low 2 bits
+      const badChar = alphabet[(c2Idx & ~0x03) | badLow2];
+      const badB64 = b64.slice(0, -2) + badChar + "=";
+      assert.equal(isCanonicalBase64(badB64), false, `non-zero 2-bit padding '${badB64}' must fail`);
+    }
+  }
+});
+

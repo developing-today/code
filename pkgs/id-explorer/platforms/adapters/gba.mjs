@@ -21,12 +21,15 @@ import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
 export const GBA_WIDTH = 240;
 export const GBA_HEIGHT = 160;
 export const GBA_FB_BYTES = GBA_WIDTH * GBA_HEIGHT * 4; // 153,600
+export const GBA_SRAM_BYTES = 65_536; // 64 KiB
 export const GBA_MIN_ROM_BYTES = 0xc0; // 192
 export const GBA_MAX_ROM_BYTES = 1_048_576; // 1 MiB
 export const GBA_MAX_MEMORY_BYTES = 16_777_216; // 16 MiB
+export const GBA_MAX_CORE_WASM_BYTES = 4 * 1024 * 1024; // 4 MiB
 export const GBA_PAGE_BYTES = 65_536;
 export const GBA_CYCLES_PER_FRAME = 280_896;
 export const GBA_DEFAULT_MAX_FUEL = 400_000;
+export const GBA_MAX_FUEL_PER_FRAME = 2_000_000;
 export const GBA_ROM_BASE = 0x08000000;
 export const GBA_CORE_WASM_URL = new URL("../fixtures/gba/core/gba_core.wasm", import.meta.url);
 
@@ -80,22 +83,24 @@ export const GBA_BUTTON = Object.freeze({
   L: 1 << 9,
 });
 
-const KEY_TO_BUTTON = Object.freeze({
-  z: GBA_BUTTON.A,
-  Z: GBA_BUTTON.A,
-  x: GBA_BUTTON.B,
-  X: GBA_BUTTON.B,
-  Shift: GBA_BUTTON.SELECT,
-  Enter: GBA_BUTTON.START,
-  ArrowRight: GBA_BUTTON.RIGHT,
-  ArrowLeft: GBA_BUTTON.LEFT,
-  ArrowUp: GBA_BUTTON.UP,
-  ArrowDown: GBA_BUTTON.DOWN,
-  s: GBA_BUTTON.R,
-  S: GBA_BUTTON.R,
-  a: GBA_BUTTON.L,
-  A: GBA_BUTTON.L,
-});
+const KEY_TO_BUTTON = Object.freeze(
+  Object.assign(Object.create(null), {
+    z: GBA_BUTTON.A,
+    Z: GBA_BUTTON.A,
+    x: GBA_BUTTON.B,
+    X: GBA_BUTTON.B,
+    Shift: GBA_BUTTON.SELECT,
+    Enter: GBA_BUTTON.START,
+    ArrowRight: GBA_BUTTON.RIGHT,
+    ArrowLeft: GBA_BUTTON.LEFT,
+    ArrowUp: GBA_BUTTON.UP,
+    ArrowDown: GBA_BUTTON.DOWN,
+    s: GBA_BUTTON.R,
+    S: GBA_BUTTON.R,
+    a: GBA_BUTTON.L,
+    A: GBA_BUTTON.L,
+  })
+);
 
 const CORE_ERROR_CODES = Object.freeze({
   0: null,
@@ -126,7 +131,53 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
+const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const B64_VAL = new Int8Array(128).fill(-1);
+for (let i = 0; i < B64_ALPHABET.length; i++) {
+  B64_VAL[B64_ALPHABET.charCodeAt(i)] = i;
+}
+
+/**
+ * Strict RFC 4648 canonical Base64 validator:
+ * - No whitespace, exact 4-character quantum (mandatory '=' padding),
+ * - Standard [A-Za-z0-9+/] alphabet only,
+ * - Unused trailing padding bits must be strictly zero.
+ */
+export function isCanonicalBase64(s) {
+  if (typeof s !== "string") return false;
+  const len = s.length;
+  if ((len & 3) !== 0) return false;
+  if (len === 0) return true;
+
+  const bodyEnd = len - 4;
+  for (let i = 0; i < bodyEnd; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 128 || B64_VAL[c] < 0) return false;
+  }
+
+  const c0 = s.charCodeAt(bodyEnd);
+  const c1 = s.charCodeAt(bodyEnd + 1);
+  const c2 = s.charCodeAt(bodyEnd + 2);
+  const c3 = s.charCodeAt(bodyEnd + 3);
+  if (c0 >= 128 || B64_VAL[c0] < 0) return false;
+  if (c1 >= 128 || B64_VAL[c1] < 0) return false;
+
+  if (c3 === 0x3d /* '=' */) {
+    if (c2 === 0x3d /* '=' */) {
+      return (B64_VAL[c1] & 0x0f) === 0;
+    }
+    if (c2 >= 128 || B64_VAL[c2] < 0) return false;
+    return (B64_VAL[c2] & 0x03) === 0;
+  }
+  if (c2 >= 128 || B64_VAL[c2] < 0) return false;
+  if (c3 >= 128 || B64_VAL[c3] < 0) return false;
+  return true;
+}
+
 function base64ToBytes(b64) {
+  if (!isCanonicalBase64(b64)) {
+    throw new Error("non-canonical base64");
+  }
   const binary = atob(b64);
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
@@ -151,19 +202,42 @@ function readLebU32(bytes, state, end) {
   return { ok: false, code: "overflow_leb128", reason: "u32 LEB128 too long" };
 }
 
+const WASM_SECTION_ORDER = Object.freeze({
+  1: 1,
+  2: 2,
+  3: 3,
+  4: 4,
+  5: 5,
+  6: 6,
+  7: 7,
+  8: 8,
+  9: 9,
+  12: 10,
+  10: 11,
+  11: 12,
+});
+
 /**
  * Pure-JS pre-compile validator for the GBA WASM core binary.
- * Requires strictly import-free WASM (no secId === 2 section), no start section
- * (secId === 8), no unknown section IDs (> 12), and at most one bounded memory
- * section with valid flags within maxMemoryBytes.
+ * Requires binary size <= maxCoreBytes, strictly import-free WASM (no secId === 2),
+ * no start section (secId === 8), no unknown section IDs (> 12), canonical W3C
+ * section ordering without duplicates, and exactly one bounded memory section
+ * with valid flags within maxMemoryBytes.
  */
 export function validateGbaCoreWasm(
   input,
-  { maxMemoryBytes = GBA_MAX_MEMORY_BYTES } = {}
+  { maxMemoryBytes = GBA_MAX_MEMORY_BYTES, maxCoreBytes = GBA_MAX_CORE_WASM_BYTES } = {}
 ) {
   const bytes = toBytes(input);
   if (!bytes) {
     return { ok: false, code: "invalid_input", reason: "core WASM must be Uint8Array or ArrayBuffer" };
+  }
+  if (bytes.length > maxCoreBytes) {
+    return {
+      ok: false,
+      code: "core_too_large",
+      reason: `WASM binary size ${bytes.length} exceeds limit ${maxCoreBytes}`,
+    };
   }
   if (bytes.length < 8) {
     return { ok: false, code: "truncated_header", reason: "WASM binary shorter than 8-byte header" };
@@ -185,6 +259,8 @@ export function validateGbaCoreWasm(
   const state = { pos: 8 };
   let definedMemory = false;
   let declaredPages = 0;
+  let lastSectionOrder = 0;
+  const seenSections = new Set();
 
   while (state.pos < bytes.length) {
     const secId = bytes[state.pos++];
@@ -216,7 +292,32 @@ export function validateGbaCoreWasm(
         code: "imports_forbidden",
         reason: "GBA core WASM must not contain an import section (section 2)",
       };
-    } else if (secId === 5) {
+    }
+
+    if (secId !== 0) {
+      const order = WASM_SECTION_ORDER[secId];
+      if (seenSections.has(secId)) {
+        return {
+          ok: false,
+          code: secId === 5 ? "duplicate_memory" : "duplicate_section",
+          reason:
+            secId === 5
+              ? "multiple WASM memory sections/entries forbidden"
+              : `duplicate WASM section id ${secId}`,
+        };
+      }
+      if (order < lastSectionOrder) {
+        return {
+          ok: false,
+          code: "invalid_section_order",
+          reason: `WASM section ${secId} appears out of canonical W3C order`,
+        };
+      }
+      seenSections.add(secId);
+      lastSectionOrder = order;
+    }
+
+    if (secId === 5) {
       const countRes = readLebU32(bytes, state, secEnd);
       if (!countRes.ok) return countRes;
       if (countRes.value === 0) {
@@ -276,6 +377,14 @@ export function validateGbaCoreWasm(
     }
 
     state.pos = secEnd;
+  }
+
+  if (!definedMemory) {
+    return {
+      ok: false,
+      code: "missing_memory_section",
+      reason: "GBA core WASM must declare a bounded linear memory section",
+    };
   }
 
   return {
@@ -348,11 +457,11 @@ export function validateGbaRom(
   }
   const signedOff = ((entryWord << 8) >> 6);
   const entryTarget = ((GBA_ROM_BASE + 8) + signedOff) >>> 0;
-  if (entryTarget < GBA_ROM_BASE || entryTarget - GBA_ROM_BASE >= bytes.length) {
+  if (entryTarget < GBA_ROM_BASE || entryTarget - GBA_ROM_BASE + 4 > bytes.length) {
     return {
       ok: false,
       code: "entry_out_of_bounds",
-      reason: `GBA entry branch target 0x${entryTarget.toString(16)} is outside loaded ROM (${bytes.length} bytes)`,
+      reason: `GBA entry branch target 0x${entryTarget.toString(16)} does not fit a 4-byte instruction inside loaded ROM (${bytes.length} bytes)`,
     };
   }
 
@@ -395,12 +504,34 @@ function instantiateGbaCore(coreBytes, maxMemoryBytes) {
       reason: `defense-in-depth check rejected ${imports.length} WASM import(s)`,
     };
   }
-  const instance = new WebAssembly.Instance(mod, {});
+  let instance;
+  try {
+    instance = new WebAssembly.Instance(mod, {});
+  } catch (err) {
+    return {
+      ok: false,
+      code: "wasm_instantiate_error",
+      reason: `failed to instantiate GBA core WASM: ${err?.message || String(err)}`,
+    };
+  }
   const ex = instance.exports;
   if (!ex || typeof ex.memory !== "object" || !(ex.memory instanceof WebAssembly.Memory)) {
     return { ok: false, code: "missing_memory_export", reason: "GBA core WASM must export memory" };
   }
-  if (typeof ex.plaza_abi_version !== "function" || ex.plaza_abi_version() !== 1) {
+  if (typeof ex.plaza_abi_version !== "function") {
+    return { ok: false, code: "abi_mismatch", reason: "GBA core WASM plaza_abi_version must return 1" };
+  }
+  let abiVersion;
+  try {
+    abiVersion = ex.plaza_abi_version();
+  } catch (err) {
+    return {
+      ok: false,
+      code: "abi_error",
+      reason: `GBA core WASM plaza_abi_version trapped: ${err?.message || String(err)}`,
+    };
+  }
+  if (abiVersion !== 1) {
     return { ok: false, code: "abi_mismatch", reason: "GBA core WASM plaza_abi_version must return 1" };
   }
   const requiredExports = [
@@ -436,6 +567,61 @@ function instantiateGbaCore(coreBytes, maxMemoryBytes) {
       };
     }
   }
+
+  const memLen = ex.memory.buffer.byteLength;
+  if (memLen > maxMemoryBytes) {
+    return {
+      ok: false,
+      code: "memory_too_large",
+      reason: `GBA core linear memory size ${memLen} exceeds limit ${maxMemoryBytes}`,
+    };
+  }
+  let fbPtr, fbLen, sramPtr, sramLen, romPtr, romCap, statePtr, stateLen;
+  try {
+    fbPtr = ex.gba_get_fb_ptr() >>> 0;
+    fbLen = ex.gba_get_fb_len() >>> 0;
+    sramPtr = ex.gba_get_sram_ptr() >>> 0;
+    sramLen = ex.gba_get_sram_len() >>> 0;
+    romPtr = ex.gba_get_rom_ptr() >>> 0;
+    romCap = ex.gba_get_rom_cap() >>> 0;
+    statePtr = ex.gba_get_state_ptr() >>> 0;
+    stateLen = ex.gba_get_state_len() >>> 0;
+  } catch (err) {
+    return {
+      ok: false,
+      code: "abi_error",
+      reason: `GBA core WASM ABI pointer query trapped: ${err?.message || String(err)}`,
+    };
+  }
+  if (fbLen !== GBA_FB_BYTES || fbPtr + fbLen > memLen) {
+    return {
+      ok: false,
+      code: "abi_bounds_error",
+      reason: `GBA core framebuffer bounds (${fbPtr}+${fbLen}) invalid for memory size ${memLen}`,
+    };
+  }
+  if (sramLen !== GBA_SRAM_BYTES || sramPtr + sramLen > memLen) {
+    return {
+      ok: false,
+      code: "abi_bounds_error",
+      reason: `GBA core SRAM bounds (${sramPtr}+${sramLen}) invalid for memory size ${memLen}`,
+    };
+  }
+  if (romCap < GBA_MIN_ROM_BYTES || romPtr + romCap > memLen) {
+    return {
+      ok: false,
+      code: "abi_bounds_error",
+      reason: `GBA core ROM buffer bounds (${romPtr}+${romCap}) invalid for memory size ${memLen}`,
+    };
+  }
+  if (stateLen === 0 || stateLen < sramLen || statePtr + stateLen > memLen) {
+    return {
+      ok: false,
+      code: "abi_bounds_error",
+      reason: `GBA core state buffer bounds (${statePtr}+${stateLen}) invalid for memory size ${memLen}`,
+    };
+  }
+
   return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
 }
 
@@ -479,6 +665,11 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
   }
   const descriptor = descRes.value;
   const maxFuel = descriptor.limits.maxFuelPerFrame;
+  if (!Number.isInteger(maxFuel) || maxFuel < 1 || maxFuel > GBA_MAX_FUEL_PER_FRAME) {
+    throw new Error(
+      `Invalid GBA system descriptor: limits.maxFuelPerFrame must be an integer in [1, ${GBA_MAX_FUEL_PER_FRAME}], got ${String(maxFuel)}`
+    );
+  }
   const rgbaOut = new Uint8Array(GBA_FB_BYTES);
 
   let defaultCoreBytes = null;
@@ -548,66 +739,88 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
 
   function initFromRom(bytes, meta = {}) {
     const t0 = performance.now();
+    const metaObj = meta && typeof meta === "object" ? meta : {};
+    const nextCartId =
+      typeof metaObj.cartId === "string" && metaObj.cartId.trim()
+        ? metaObj.cartId.trim()
+        : `${descriptor.systemId}/custom`;
+
     const romValidation = validateGbaRom(bytes, {
       maxRomBytes: descriptor.limits.maxRomBytes,
       profileId: descriptor.profileId,
     });
     if (!romValidation.ok) {
-      lastErrorCode = romValidation.code;
+      if (!loaded) lastErrorCode = romValidation.code;
       return romValidation;
     }
 
-    const coreRes = resolveCoreBytes(
-      meta && typeof meta === "object" ? meta.coreWasmBytes : undefined
-    );
+    const coreRes = resolveCoreBytes(metaObj.coreWasmBytes);
     if (!coreRes.ok) {
-      lastErrorCode = coreRes.code;
+      if (!loaded) lastErrorCode = coreRes.code;
       return coreRes;
     }
     const coreBytes = coreRes.bytes;
 
     const instRes = instantiateGbaCore(coreBytes, descriptor.limits.maxMemoryBytes);
     if (!instRes.ok) {
-      lastErrorCode = instRes.code;
+      if (!loaded) lastErrorCode = instRes.code;
       return instRes;
     }
 
-    const romCap = instRes.exports.gba_get_rom_cap() >>> 0;
     const clonedRom = new Uint8Array(toBytes(bytes));
-    if (clonedRom.length > romCap) {
-      lastErrorCode = "rom_too_large";
+    let loadRc;
+    try {
+      const romCap = instRes.exports.gba_get_rom_cap() >>> 0;
+      if (clonedRom.length > romCap) {
+        if (!loaded) lastErrorCode = "rom_too_large";
+        return {
+          ok: false,
+          code: "rom_too_large",
+          reason: `ROM size ${clonedRom.length} exceeds WASM core rom_cap ${romCap}`,
+        };
+      }
+
+      const romPtr = instRes.exports.gba_get_rom_ptr() >>> 0;
+      const memView = new Uint8Array(instRes.memory.buffer);
+      if (romPtr + romCap > memView.length) {
+        if (!loaded) lastErrorCode = "abi_bounds_error";
+        return {
+          ok: false,
+          code: "abi_bounds_error",
+          reason: `GBA core ROM buffer (${romPtr}+${romCap}) exceeds memory size ${memView.length}`,
+        };
+      }
+      memView.fill(0, romPtr, romPtr + romCap);
+      memView.set(clonedRom, romPtr);
+
+      loadRc = instRes.exports.gba_load_rom(clonedRom.length);
+      if (loadRc === 0) {
+        instRes.exports.gba_set_input(0);
+      }
+    } catch (err) {
+      if (!loaded) lastErrorCode = "abi_error";
       return {
         ok: false,
-        code: "rom_too_large",
-        reason: `ROM size ${clonedRom.length} exceeds WASM core rom_cap ${romCap}`,
+        code: "abi_error",
+        reason: `GBA core trapped during ROM load: ${err?.message || String(err)}`,
       };
     }
 
-    const romPtr = instRes.exports.gba_get_rom_ptr() >>> 0;
-    const memView = new Uint8Array(instRes.memory.buffer);
-    memView.fill(0, romPtr, romPtr + romCap);
-    memView.set(clonedRom, romPtr);
-
-    const loadRc = instRes.exports.gba_load_rom(clonedRom.length);
     if (loadRc !== 0) {
       const code = CORE_ERROR_CODES[-loadRc] || "rom_load_failed";
-      lastErrorCode = code;
+      if (!loaded) lastErrorCode = code;
       return { ok: false, code, reason: `GBA core rejected ROM (error ${-loadRc})` };
     }
 
-    // Atomic commit on success.
+    // Atomic commit on success (zero throwing operations below).
     core = instRes;
     pinnedRomBytes = clonedRom;
     pinnedCoreBytes = coreBytes;
     loadedSha256 = romValidation.digest;
-    loadedCartId =
-      typeof meta.cartId === "string" && meta.cartId.trim()
-        ? meta.cartId.trim()
-        : `${descriptor.systemId}/custom`;
+    loadedCartId = nextCartId;
     loaded = true;
     paused = false;
     inputMask = 0;
-    core.exports.gba_set_input(0);
     rgbaOut.fill(0);
     frameMs = 0;
     guestMs = 0;
@@ -750,30 +963,30 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
     },
 
     setInput(input = {}) {
-      if (!loaded || !core) return;
-      if (typeof input.buttons === "number") {
-        inputMask = input.buttons & 0x03ff;
+      if (!loaded || !core || !input || typeof input !== "object") return;
+      if (typeof input.buttons === "number" && Number.isFinite(input.buttons)) {
+        inputMask = (input.buttons | 0) & 0x03ff;
         core.exports.gba_set_input(inputMask);
-      } else if (typeof input.activeLow === "number") {
-        inputMask = (~input.activeLow) & 0x03ff;
+      } else if (typeof input.activeLow === "number" && Number.isFinite(input.activeLow)) {
+        inputMask = (~(input.activeLow | 0)) & 0x03ff;
         core.exports.gba_set_input(inputMask);
       }
     },
 
     keyDown(key) {
-      if (!loaded || !core) return false;
-      const bit = KEY_TO_BUTTON[key];
-      if (!bit) return false;
-      inputMask |= bit;
+      if (!loaded || !core || typeof key !== "string" || !Object.hasOwn(KEY_TO_BUTTON, key)) {
+        return false;
+      }
+      inputMask |= KEY_TO_BUTTON[key];
       core.exports.gba_set_input(inputMask);
       return true;
     },
 
     keyUp(key) {
-      if (!loaded || !core) return false;
-      const bit = KEY_TO_BUTTON[key];
-      if (!bit) return false;
-      inputMask &= ~bit;
+      if (!loaded || !core || typeof key !== "string" || !Object.hasOwn(KEY_TO_BUTTON, key)) {
+        return false;
+      }
+      inputMask &= ~KEY_TO_BUTTON[key];
       core.exports.gba_set_input(inputMask);
       return true;
     },
@@ -875,50 +1088,87 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         sha256: loadedSha256,
       });
       if (!check.ok) {
-        lastErrorCode = check.code;
         return check;
       }
-      if (envelope.stateVersion > 1) {
-        lastErrorCode = "future_state_version";
+      const env = check.value;
+      if (env.stateVersion > 1) {
         return {
           ok: false,
           code: "future_state_version",
-          reason: `save stateVersion ${envelope.stateVersion} is newer than supported 1; preserved unmodified`,
+          reason: `save stateVersion ${env.stateVersion} is newer than supported 1; preserved unmodified`,
         };
       }
-      if (envelope.stateVersion !== 1) {
-        lastErrorCode = "unsupported_state_version";
+      if (env.stateVersion !== 1) {
         return {
           ok: false,
           code: "unsupported_state_version",
-          reason: `unsupported GBA save stateVersion ${envelope.stateVersion}`,
+          reason: `unsupported GBA save stateVersion ${env.stateVersion}`,
         };
       }
-      const p = envelope.payload;
-      if (!p || typeof p.stateBase64 !== "string" || typeof p.paused !== "boolean") {
-        lastErrorCode = "invalid_payload";
+      const p = env.payload;
+      if (
+        !p ||
+        typeof p !== "object" ||
+        Array.isArray(p) ||
+        typeof p.stateBase64 !== "string" ||
+        typeof p.paused !== "boolean"
+      ) {
         return { ok: false, code: "invalid_payload", reason: "GBA save payload missing required fields" };
       }
-      if (p.inputMask !== undefined && !Number.isInteger(p.inputMask)) {
-        lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "GBA save payload inputMask must be an integer" };
+      if (!Number.isInteger(p.inputMask) || p.inputMask < 0 || p.inputMask > 0x03ff) {
+        return {
+          ok: false,
+          code: "invalid_payload",
+          reason: "GBA save payload inputMask must be an integer in 0..0x03ff",
+        };
       }
-      if (p.sramSha256 !== undefined && (typeof p.sramSha256 !== "string" || !/^[0-9a-f]{64}$/i.test(p.sramSha256))) {
-        lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "GBA save payload sramSha256 must be a 64-hex SHA-256 string" };
+      if (typeof p.sramSha256 !== "string" || !/^[0-9a-f]{64}$/.test(p.sramSha256)) {
+        return {
+          ok: false,
+          code: "invalid_payload",
+          reason: "GBA save payload sramSha256 must be a lowercase 64-hex SHA-256 string",
+        };
+      }
+
+      const expectedLen = core.exports.gba_get_state_len() >>> 0;
+      const expectedB64Len = Math.ceil(expectedLen / 3) * 4;
+      if (p.stateBase64.length > expectedB64Len + 4096) {
+        return {
+          ok: false,
+          code: "invalid_payload_size",
+          reason: `GBA save state base64 length ${p.stateBase64.length} exceeds expected ${expectedB64Len}`,
+        };
+      }
+      if (!isCanonicalBase64(p.stateBase64)) {
+        return {
+          ok: false,
+          code: "invalid_payload",
+          reason: "non-canonical or corrupt base64 in GBA save payload",
+        };
+      }
+      const padCount =
+        p.stateBase64.length >= 2 && p.stateBase64.endsWith("==")
+          ? 2
+          : p.stateBase64.endsWith("=")
+            ? 1
+            : 0;
+      const decodedLen = (p.stateBase64.length / 4) * 3 - padCount;
+      if (p.stateBase64.length !== expectedB64Len || decodedLen !== expectedLen) {
+        return {
+          ok: false,
+          code: "invalid_payload_size",
+          reason: `GBA save state length ${decodedLen} != expected ${expectedLen}`,
+        };
       }
 
       let rawState;
       try {
         rawState = base64ToBytes(p.stateBase64);
       } catch {
-        lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt base64 in GBA save payload" };
       }
 
-      const expectedLen = core.exports.gba_get_state_len() >>> 0;
       if (rawState.length !== expectedLen) {
-        lastErrorCode = "invalid_payload_size";
         return {
           ok: false,
           code: "invalid_payload_size",
@@ -926,25 +1176,21 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         };
       }
 
-      if (p.sramSha256 !== undefined) {
-        const sramLen = core.exports.gba_get_sram_len() >>> 0;
-        if (sramLen > rawState.length) {
-          lastErrorCode = "invalid_payload_size";
-          return {
-            ok: false,
-            code: "invalid_payload_size",
-            reason: "GBA save state shorter than SRAM region",
-          };
-        }
-        const actualSramSha = sha256Hex(rawState.subarray(rawState.length - sramLen));
-        if (actualSramSha !== p.sramSha256.toLowerCase()) {
-          lastErrorCode = "digest_mismatch";
-          return {
-            ok: false,
-            code: "digest_mismatch",
-            reason: "GBA save payload sramSha256 mismatch",
-          };
-        }
+      const sramLen = core.exports.gba_get_sram_len() >>> 0;
+      if (sramLen > rawState.length) {
+        return {
+          ok: false,
+          code: "invalid_payload_size",
+          reason: "GBA save state shorter than SRAM region",
+        };
+      }
+      const actualSramSha = sha256Hex(rawState.subarray(rawState.length - sramLen));
+      if (actualSramSha !== p.sramSha256) {
+        return {
+          ok: false,
+          code: "digest_mismatch",
+          reason: "GBA save payload sramSha256 mismatch",
+        };
       }
 
       const ptr = core.exports.gba_get_state_ptr() >>> 0;
@@ -960,13 +1206,12 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       }
 
       paused = p.paused;
-      if (p.inputMask !== undefined) {
-        inputMask = p.inputMask & 0x03ff;
-        core.exports.gba_set_input(inputMask);
-      }
+      inputMask = p.inputMask & 0x03ff;
+      core.exports.gba_set_input(inputMask);
       syncFramebufferFromCore();
       frameDirty = true;
-      lastErrorCode = null;
+      const restoredErr = core.exports.gba_get_last_error() >>> 0;
+      lastErrorCode = CORE_ERROR_CODES[restoredErr] ?? null;
       return { ok: true };
     },
 

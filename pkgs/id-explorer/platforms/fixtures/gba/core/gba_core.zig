@@ -290,6 +290,72 @@ fn restoreCpsrFromSpsr() void {
     cpsr = saved;
 }
 
+inline fn isValidArmMode(mode: u32) bool {
+    return switch (mode) {
+        MODE_USR, MODE_FIQ, MODE_IRQ, MODE_SVC, MODE_ABT, MODE_UND, MODE_SYS => true,
+        else => false,
+    };
+}
+
+fn readUserReg(r: u32) u32 {
+    const mode = currentMode();
+    if (r >= 8 and r <= 12) {
+        return if (mode == MODE_FIQ) usr_r8_12[r - 8] else regs[r];
+    }
+    if (r == 13) {
+        return if (mode == MODE_USR or mode == MODE_SYS) regs[13] else sp_usr;
+    }
+    if (r == 14) {
+        return if (mode == MODE_USR or mode == MODE_SYS) regs[14] else lr_usr;
+    }
+    return regs[r & 15];
+}
+
+fn writeUserReg(r: u32, val: u32) void {
+    const mode = currentMode();
+    if (r >= 8 and r <= 12) {
+        if (mode == MODE_FIQ) {
+            usr_r8_12[r - 8] = val;
+        } else {
+            regs[r] = val;
+        }
+        return;
+    }
+    if (r == 13) {
+        if (mode == MODE_USR or mode == MODE_SYS) {
+            regs[13] = val;
+        } else {
+            sp_usr = val;
+        }
+        return;
+    }
+    if (r == 14) {
+        if (mode == MODE_USR or mode == MODE_SYS) {
+            regs[14] = val;
+        } else {
+            lr_usr = val;
+        }
+        return;
+    }
+    regs[r & 15] = val;
+}
+
+fn isValidStatePc(pc: u32, is_thumb: bool, hle_depth: u32) bool {
+    if (is_thumb) {
+        if ((pc & 1) != 0) return false;
+    } else {
+        if ((pc & 3) != 0) return false;
+    }
+    const instr_size: u32 = if (is_thumb) 2 else 4;
+    if (pc >= ROM_BASE and pc < ROM_BASE + rom_len and (rom_len - (pc - ROM_BASE)) >= instr_size) {
+        return true;
+    }
+    if (pc >= 0x02000000 and pc < 0x02040000) return true;
+    if (pc >= 0x03000000 and pc < 0x03008000) return true;
+    if (pc == HLE_IRQ_RETURN_ADDR and hle_depth > 0) return true;
+    return false;
+}
+
 inline fn readReg(r: u32) u32 {
     if (r == 15) {
         return if (isThumb()) regs[15] +% 4 else regs[15] +% 8;
@@ -313,13 +379,14 @@ fn read8(addr: u32) u8 {
         0x02 => ewram[addr & (EWRAM_LEN - 1)],
         0x03 => iwram[addr & (IWRAM_LEN - 1)],
         0x04 => blk: {
-            const off: usize = @intCast(addr & 0x3FF);
+            const rel: u32 = addr & 0x00FFFFFF;
+            if (rel >= IO_LEN) break :blk 0;
+            const off: usize = @intCast(rel);
             if (off == IO_KEYINPUT) break :blk @truncate(key_state_active_low);
             if (off == IO_KEYINPUT + 1) break :blk @truncate(key_state_active_low >> 8);
             if (off == IO_VCOUNT) break :blk @truncate(vcount);
             if (off == IO_VCOUNT + 1) break :blk 0;
-            if (off < IO_LEN) break :blk io_regs[off];
-            break :blk 0;
+            break :blk io_regs[off];
         },
         0x05 => pal_ram[addr & (PAL_LEN - 1)],
         0x06 => blk: {
@@ -345,10 +412,12 @@ fn read16Raw(addr: u32) u16 {
         0x02 => le16(&ewram, a & (EWRAM_LEN - 1)),
         0x03 => le16(&iwram, a & (IWRAM_LEN - 1)),
         0x04 => blk: {
-            const off: usize = @intCast(a & 0x3FE);
+            const rel: u32 = a & 0x00FFFFFF;
+            if (rel >= IO_LEN) break :blk 0;
+            const off: usize = @intCast(rel);
             if (off == IO_KEYINPUT) break :blk key_state_active_low;
             if (off == IO_VCOUNT) break :blk @truncate(vcount);
-            if (off < IO_LEN - 1) break :blk le16(&io_regs, off);
+            if (off + 1 < IO_LEN) break :blk le16(&io_regs, off);
             break :blk 0;
         },
         0x05 => le16(&pal_ram, a & (PAL_LEN - 1)),
@@ -377,7 +446,11 @@ fn read32Raw(addr: u32) u32 {
     return switch (region) {
         0x02 => le32(&ewram, a & (EWRAM_LEN - 1)),
         0x03 => le32(&iwram, a & (IWRAM_LEN - 1)),
-        0x04 => @as(u32, read16Raw(a)) | (@as(u32, read16Raw(a + 2)) << 16),
+        0x04 => blk: {
+            const rel: u32 = a & 0x00FFFFFF;
+            if (rel >= IO_LEN) break :blk 0;
+            break :blk @as(u32, read16Raw(a)) | (@as(u32, read16Raw(a +% 2)) << 16);
+        },
         0x05 => le32(&pal_ram, a & (PAL_LEN - 1)),
         0x06 => blk: {
             var off: usize = @intCast(a & 0x1FFFC);
@@ -430,15 +503,14 @@ fn runDma(ch: usize) void {
     const dst_ctl = (ctrl >> 5) & 3;
     const src_ctl = (ctrl >> 7) & 3;
     const repeat = (ctrl & 0x0200) != 0;
+    const count_mask: u32 = if (ch == 3) 0xFFFF else 0x3FFF;
     const max_cnt: u32 = if (ch == 3) 0x10000 else 0x4000;
-    var count: u32 = dma_cnt_l[ch];
-    if (count == 0) count = max_cnt;
+    const raw_cnt: u32 = @as(u32, dma_cnt_l[ch]) & count_mask;
+    const count: u32 = if (raw_cnt == 0) max_cnt else raw_cnt;
 
     const step: u32 = if (word32) 4 else 2;
     var src = dma_sad[ch] & (if (word32) ~@as(u32, 3) else ~@as(u32, 1));
     var dst = dma_dad[ch] & (if (word32) ~@as(u32, 3) else ~@as(u32, 1));
-    // Clamp to avoid absurdly huge host stalls from malformed count
-    if (count > 0x10000) count = 0x10000;
 
     var i: u32 = 0;
     while (i < count) : (i += 1) {
@@ -460,10 +532,12 @@ fn runDma(ch: usize) void {
     }
     dma_sad[ch] = src;
     if (dst_ctl != 3) dma_dad[ch] = dst;
-    total_cycles += @as(u64, count) * 2;
-    line_cycles += @min(count * 2, CYCLES_PER_FRAME);
+    const dma_cyc: u64 = @as(u64, count) * 2;
+    total_cycles +%= dma_cyc;
+    const next_lc: u64 = @as(u64, line_cycles) + @min(dma_cyc, @as(u64, CYCLES_PER_FRAME));
+    line_cycles = @intCast(@min(next_lc, @as(u64, CYCLES_PER_FRAME) * 2));
 
-    if (!repeat) {
+    if (!repeat or timing == 0) {
         dma_cnt_h[ch] &= 0x7FFF;
         putLe16(&io_regs, IO_DMA0SAD + ch * 12 + 10, dma_cnt_h[ch]);
     }
@@ -518,13 +592,15 @@ fn write8(addr: u32, val: u8) void {
         0x02 => ewram[addr & (EWRAM_LEN - 1)] = val,
         0x03 => iwram[addr & (IWRAM_LEN - 1)] = val,
         0x04 => {
-            const off: usize = @intCast(addr & 0x3FE);
+            const rel: u32 = addr & 0x00FFFFFF;
+            if (rel >= IO_LEN) return;
+            const off: usize = @intCast(rel & ~@as(u32, 1));
             if (off == IO_IF) {
                 // Write-1-to-clear ONLY the written byte so the untouched byte is preserved.
                 const cur = le16(&io_regs, IO_IF);
                 const mask: u16 = if ((addr & 1) == 0) val else @as(u16, val) << 8;
                 putLe16(&io_regs, IO_IF, cur & ~mask);
-            } else {
+            } else if (off + 1 < IO_LEN) {
                 const cur = le16(&io_regs, off);
                 const next = if ((addr & 1) == 0) (cur & 0xFF00) | val else (cur & 0x00FF) | (@as(u16, val) << 8);
                 writeIo16(off, next);
@@ -558,7 +634,11 @@ fn write16(addr: u32, val: u16) void {
     switch (region) {
         0x02 => putLe16(&ewram, a & (EWRAM_LEN - 1), val),
         0x03 => putLe16(&iwram, a & (IWRAM_LEN - 1), val),
-        0x04 => writeIo16(@intCast(a & 0x3FE), val),
+        0x04 => {
+            const rel: u32 = a & 0x00FFFFFF;
+            if (rel >= IO_LEN) return;
+            writeIo16(@intCast(rel), val);
+        },
         0x05 => putLe16(&pal_ram, a & (PAL_LEN - 1), val),
         0x06 => {
             var off: usize = @intCast(a & 0x1FFFE);
@@ -578,9 +658,13 @@ fn write32(addr: u32, val: u32) void {
         0x02 => putLe32(&ewram, a & (EWRAM_LEN - 1), val),
         0x03 => putLe32(&iwram, a & (IWRAM_LEN - 1), val),
         0x04 => {
-            const off: usize = @intCast(a & 0x3FC);
+            const rel: u32 = a & 0x00FFFFFF;
+            if (rel >= IO_LEN) return;
+            const off: usize = @intCast(rel);
             writeIo16(off, @truncate(val));
-            writeIo16(off + 2, @truncate(val >> 16));
+            if (off + 2 < IO_LEN) {
+                writeIo16(off + 2, @truncate(val >> 16));
+            }
         },
         0x05 => putLe32(&pal_ram, a & (PAL_LEN - 1), val),
         0x06 => {
@@ -623,7 +707,7 @@ fn checkIrqWakeAndDispatch() void {
 
     if ((ime & 1) != 0 and (cpsr & FLAG_I) == 0) {
         const handler = read32Raw(BIOS_IRQ_HANDLER_ADDR);
-        if (handler != 0 and isValidExecAddr(handler)) {
+        if (handler != 0 and isValidExecAddr(handler) and irq_hle_depth < 16) {
             const old_cpsr = cpsr;
             const ret_addr = regs[15] +% 4;
             switchMode(MODE_IRQ);
@@ -941,8 +1025,9 @@ fn renderFrame() void {
 }
 
 fn advanceCycles(cyc: u32) void {
-    total_cycles += cyc;
-    line_cycles += cyc;
+    total_cycles +%= cyc;
+    const next_lc: u64 = @as(u64, line_cycles) + @as(u64, cyc);
+    line_cycles = @intCast(@min(next_lc, @as(u64, CYCLES_PER_FRAME) * 2));
 
     if (!hblank_irq_fired and line_cycles >= CYCLES_PER_HBLANK) {
         hblank_irq_fired = true;
@@ -952,6 +1037,7 @@ fn advanceCycles(cyc: u32) void {
         if ((stat & 0x0010) != 0) raiseIrq(0x0002);
     }
 
+    var rendered_in_call = false;
     while (line_cycles >= CYCLES_PER_LINE) {
         line_cycles -= CYCLES_PER_LINE;
         hblank_irq_fired = false;
@@ -967,7 +1053,10 @@ fn advanceCycles(cyc: u32) void {
         if (vcount == LINES_VISIBLE) {
             stat |= 0x0001;
             if ((stat & 0x0008) != 0) raiseIrq(0x0001);
-            renderFrame();
+            if (!rendered_in_call) {
+                renderFrame();
+                rendered_in_call = true;
+            }
             rendered_this_frame = true;
         } else if (vcount == 0) {
             stat &= ~@as(u16, 0x0001);
@@ -1171,6 +1260,10 @@ fn hleSwi(comment: u32) u32 {
             regs[14] = 0;
             regs[15] = if (flag != 0) 0x02000000 else ROM_BASE;
             waiting_irq = false;
+            resume_irq_wait = false;
+            irq_wait_halt_only = false;
+            irq_wait_mask = 0;
+            irq_hle_depth = 0;
             return 16;
         },
         0x01 => { // RegisterRamReset
@@ -1226,6 +1319,10 @@ fn hleSwi(comment: u32) u32 {
             return 24;
         },
         0x0B => { // CpuSet(src, dst, cnt)
+            const prev_dma = dma_in_progress;
+            dma_in_progress = true;
+            defer dma_in_progress = prev_dma;
+
             var src = regs[0];
             var dst = regs[1];
             const cnt = regs[2];
@@ -1250,6 +1347,10 @@ fn hleSwi(comment: u32) u32 {
             return @min(16 + count * 2, CYCLES_PER_FRAME);
         },
         0x0C => { // CpuFastSet(src, dst, cnt)
+            const prev_dma = dma_in_progress;
+            dma_in_progress = true;
+            defer dma_in_progress = prev_dma;
+
             var src = regs[0] & ~@as(u32, 3);
             var dst = regs[1] & ~@as(u32, 3);
             const cnt = regs[2];
@@ -1379,8 +1480,8 @@ fn execArm(instr: u32) u32 {
         return 4;
     }
 
-    // Halfword / Signed Data Transfer
-    if ((instr & 0x0E000090) == 0x00000090 and (instr & 0x00000060) != 0) {
+    // Halfword / Signed Data Transfer (ARMv4T: STRH/LDRH/LDRSB/LDRSH; exclude L=0 sh=2/3 and non-zero bits 11:8 when reg-offset)
+    if ((instr & 0x0E000090) == 0x00000090 and (instr & 0x00000060) != 0 and ((instr & 0x00100000) != 0 or ((instr >> 5) & 3) == 1) and ((instr & 0x00400000) != 0 or (instr & 0x00000F00) == 0)) {
         const pre = (instr & 0x01000000) != 0;
         const up = (instr & 0x00800000) != 0;
         const imm_off = (instr & 0x00400000) != 0;
@@ -1479,6 +1580,11 @@ fn execArm(instr: u32) u32 {
         const is_imm = (instr & 0x02000000) != 0;
         const opcode = (instr >> 21) & 0xF;
         const set_f = (instr & 0x00100000) != 0;
+        if ((!is_imm and (instr & 0x90) == 0x90) or (opcode >= 8 and opcode <= 11 and !set_f)) {
+            last_error = ERR_INVALID_INSTRUCTION;
+            regs[15] = next_pc;
+            return 1;
+        }
         const rn = (instr >> 16) & 0xF;
         const rd = (instr >> 12) & 0xF;
 
@@ -1601,8 +1707,8 @@ fn execArm(instr: u32) u32 {
         return 1;
     }
 
-    // Single Data Transfer (LDR / STR / LDRB / STRB)
-    if ((instr & 0x0C000000) == 0x04000000) {
+    // Single Data Transfer (LDR / STR / LDRB / STRB); exclude ARMv4T undefined space (bits 27:25=011, bit 4=1)
+    if ((instr & 0x0C000000) == 0x04000000 and (instr & 0x0E000010) != 0x06000010) {
         const reg_off = (instr & 0x02000000) != 0;
         const pre = (instr & 0x01000000) != 0;
         const up = (instr & 0x00800000) != 0;
@@ -1664,9 +1770,9 @@ fn execArm(instr: u32) u32 {
             const final_base: u32 = if (up) base +% 0x40 else base -% 0x40;
             if (is_load) {
                 const v = read32Raw(addr);
+                if (wb) regs[rn] = final_base;
                 if (s_bit) restoreCpsrFromSpsr();
                 writePcAligned(v);
-                if (wb) regs[rn] = final_base;
                 return 3;
             } else {
                 write32(addr, orig_pc +% 12);
@@ -1684,23 +1790,29 @@ fn execArm(instr: u32) u32 {
         const final_base = if (up) base +% count * 4 else base -% count * 4;
         const rn_bit: u32 = @as(u32, 1) << @intCast(rn);
         const rn_is_lowest = (rlist & (rn_bit - 1)) == 0;
+        const has_pc = (rlist & (1 << 15)) != 0;
+        const user_bank = s_bit and (!is_load or !has_pc);
 
         var wrote_pc = false;
+        var loaded_pc: u32 = 0;
         var r: u32 = 0;
         while (r < 16) : (r += 1) {
             if ((rlist & (@as(u32, 1) << @intCast(r))) == 0) continue;
             if (is_load) {
                 const v = read32Raw(addr);
                 if (r == 15) {
-                    if (s_bit) restoreCpsrFromSpsr();
-                    writePcAligned(v);
+                    loaded_pc = v;
                     wrote_pc = true;
+                } else if (user_bank) {
+                    writeUserReg(r, v);
                 } else {
                     regs[r] = v;
                 }
             } else {
                 const v = if (r == 15)
                     orig_pc +% 12
+                else if (user_bank)
+                    readUserReg(r)
                 else if (r == rn and wb and !rn_is_lowest)
                     final_base
                 else if (r == rn)
@@ -1711,10 +1823,16 @@ fn execArm(instr: u32) u32 {
             }
             addr +%= 4;
         }
+        // Apply base writeback BEFORE restoring CPSR from SPSR so pre-switch mode's Rn (e.g. sp_irq) is updated.
         if (wb and !(is_load and (rlist & rn_bit) != 0)) {
             regs[rn] = final_base;
         }
-        if (!wrote_pc) regs[15] = next_pc;
+        if (wrote_pc) {
+            if (s_bit) restoreCpsrFromSpsr();
+            writePcAligned(loaded_pc);
+        } else {
+            regs[15] = next_pc;
+        }
         return 2 + count;
     }
 
@@ -1868,7 +1986,12 @@ fn execThumb(instr: u16) u32 {
                 }
                 regs[rd] = rv;
             },
-            else => { // BX
+            else => { // BX (H1=1 is ARMv5 BLX Rm, undefined on ARMv4T)
+                if (h1 != 0) {
+                    last_error = ERR_INVALID_INSTRUCTION;
+                    regs[15] = next_pc;
+                    return 1;
+                }
                 if ((rv & 1) != 0) {
                     cpsr |= FLAG_T;
                     regs[15] = rv & ~@as(u32, 1);
@@ -2198,7 +2321,9 @@ fn validateRomHeader(len: u32) u32 {
     var off: i32 = @bitCast(entry << 8);
     off >>= 6;
     const target: u32 = (ROM_BASE +% 8) +% @as(u32, @bitCast(off));
-    if (target < ROM_BASE or (target - ROM_BASE) >= len) return ERR_ENTRY_OUT_OF_BOUNDS;
+    if (target < ROM_BASE) return ERR_ENTRY_OUT_OF_BOUNDS;
+    const rel = target - ROM_BASE;
+    if (rel >= len or (len - rel) < 4) return ERR_ENTRY_OUT_OF_BOUNDS;
     return ERR_OK;
 }
 
@@ -2304,7 +2429,7 @@ export fn gba_step_instruction() i32 {
         }
         irq_hle_depth -= 1;
         advanceCycles(4);
-        fuel_used += 1;
+        fuel_used +%= 1;
         if (resume_irq_wait and irq_hle_depth == 0) {
             resume_irq_wait = false;
             const chk = read16Raw(BIOS_INTR_CHECK_ADDR);
@@ -2324,7 +2449,7 @@ export fn gba_step_instruction() i32 {
         const to_hblank = if (line_cycles < CYCLES_PER_HBLANK) CYCLES_PER_HBLANK - line_cycles else CYCLES_PER_LINE - line_cycles;
         advanceCycles(@max(to_hblank, 1));
         checkIrqWakeAndDispatch();
-        fuel_used += 1;
+        fuel_used +%= 1;
         return 1;
     }
 
@@ -2334,7 +2459,7 @@ export fn gba_step_instruction() i32 {
         execArm(read32Raw(regs[15]));
 
     advanceCycles(cyc);
-    fuel_used += 1;
+    fuel_used +%= 1;
     return 1;
 }
 
@@ -2343,7 +2468,7 @@ export fn gba_run_frame(max_fuel_in: u32) i32 {
     const MAX_ALLOWED_FUEL: u32 = 2_000_000;
     if (max_fuel_in == 0) {
         fuel_used = 0;
-        budget_misses += 1;
+        budget_misses +%= 1;
         last_error = ERR_FUEL_EXHAUSTED;
         return 0;
     }
@@ -2352,10 +2477,11 @@ export fn gba_run_frame(max_fuel_in: u32) i32 {
     fuel_used = 0;
     frame_dirty = false;
     rendered_this_frame = false;
+    last_error = ERR_OK;
 
-    while ((total_cycles - start_cycles) < CYCLES_PER_FRAME) {
+    while ((total_cycles -% start_cycles) < CYCLES_PER_FRAME) {
         if (fuel_used >= max_fuel) {
-            budget_misses += 1;
+            budget_misses +%= 1;
             last_error = ERR_FUEL_EXHAUSTED;
             if (!rendered_this_frame) renderFrame();
             return 0;
@@ -2363,7 +2489,8 @@ export fn gba_run_frame(max_fuel_in: u32) i32 {
         if (waiting_irq) {
             checkIrqWakeAndDispatch();
             if (waiting_irq) {
-                const remaining_frame: u32 = @intCast(CYCLES_PER_FRAME - (total_cycles - start_cycles));
+                const elapsed_cycles: u64 = total_cycles -% start_cycles;
+                const remaining_frame: u32 = @intCast(CYCLES_PER_FRAME - elapsed_cycles);
                 const to_next_ev: u32 = if (line_cycles < CYCLES_PER_HBLANK)
                     CYCLES_PER_HBLANK - line_cycles
                 else
@@ -2371,7 +2498,7 @@ export fn gba_run_frame(max_fuel_in: u32) i32 {
                 const jump = @min(@max(to_next_ev, 1), remaining_frame);
                 advanceCycles(jump);
                 checkIrqWakeAndDispatch();
-                fuel_used += 1;
+                fuel_used +%= 1;
                 continue;
             }
         }
@@ -2379,7 +2506,7 @@ export fn gba_run_frame(max_fuel_in: u32) i32 {
     }
 
     if (!rendered_this_frame) renderFrame();
-    frame_count += 1;
+    frame_count +%= 1;
     return 1;
 }
 
@@ -2425,13 +2552,18 @@ export fn gba_save_state() u32 {
 }
 
 export fn gba_load_state(len: u32) i32 {
-    if (len != STATE_LEN) {
+    if (!rom_loaded or rom_len == 0 or len != STATE_LEN) {
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
     if (le32(&state_buf, 0) != STATE_MAGIC or le32(&state_buf, 4) != STATE_VERSION) {
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
-    if (le32(&state_buf, 8) != rom_len) {
+    const next_rom_len = le32(&state_buf, 8);
+    if (next_rom_len == 0 or next_rom_len != rom_len) {
+        return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
+    }
+    const next_cpsr = le32(&state_buf, 12);
+    if (!isValidArmMode(next_cpsr & MODE_MASK)) {
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
     const next_vcount = le32(&state_buf, 112);
@@ -2439,9 +2571,31 @@ export fn gba_load_state(len: u32) i32 {
     if (next_vcount >= LINES_TOTAL or next_line_cycles >= CYCLES_PER_LINE) {
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
+    const next_last_error = le32(&state_buf, 140);
+    if (next_last_error > ERR_INVALID_INSTRUCTION) {
+        return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
+    }
+    const next_key_state = le16(&state_buf, 144);
+    if (next_key_state > 0x03FF) {
+        return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
+    }
+    var fi: usize = 148;
+    while (fi <= 153) : (fi += 1) {
+        if (state_buf[fi] > 1) {
+            return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
+        }
+    }
+    const next_irq_hle_depth = le32(&state_buf, 156);
+    if (next_irq_hle_depth > 16) {
+        return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
+    }
+    const next_pc = le32(&state_buf, 16 + 15 * 4);
+    if (!isValidStatePc(next_pc, (next_cpsr & FLAG_T) != 0, next_irq_hle_depth)) {
+        return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
+    }
 
-    // Atomic restore after header validation succeeds.
-    cpsr = le32(&state_buf, 12);
+    // Atomic restore after all header invariants succeed.
+    cpsr = next_cpsr;
     var i: usize = 0;
     while (i < 16) : (i += 1) {
         regs[i] = le32(&state_buf, 16 + i * 4);
@@ -2460,8 +2614,8 @@ export fn gba_load_state(len: u32) i32 {
     total_cycles = @as(u64, le32(&state_buf, 124)) | (@as(u64, le32(&state_buf, 128)) << 32);
     fuel_used = le32(&state_buf, 132);
     budget_misses = le32(&state_buf, 136);
-    last_error = le32(&state_buf, 140);
-    key_state_active_low = le16(&state_buf, 144);
+    last_error = next_last_error;
+    key_state_active_low = next_key_state;
     irq_wait_mask = le16(&state_buf, 146);
     halted = state_buf[148] != 0;
     waiting_irq = state_buf[149] != 0;
@@ -2469,7 +2623,7 @@ export fn gba_load_state(len: u32) i32 {
     hblank_irq_fired = state_buf[151] != 0;
     rendered_this_frame = state_buf[152] != 0;
     resume_irq_wait = state_buf[153] != 0;
-    irq_hle_depth = le32(&state_buf, 156);
+    irq_hle_depth = next_irq_hle_depth;
     var ch: usize = 0;
     while (ch < 4) : (ch += 1) {
         dma_sad[ch] = le32(&state_buf, 160 + ch * 12);
