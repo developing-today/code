@@ -41,3 +41,14 @@ Implemented in [`main.roc`](main.roc):
 - Host commands: `save`, `restore <checkpoint>`, `undo`, `journal`, `chapters`, `next`, `restart`, `help` / `?`, and `quit` (`BYE brass-lantern`). Blank lines leave state unchanged; all other input forwards to the active episode.
 - Checkpoint dispatch: `restore` routes `BL3:<payload>` to `FloodgateCheckpoint.restore`, `BL2:<payload>` to `Harbor.restore`, and other tokens to `Checkpoint.restore` (`BL1`), replying `RESTORED <look>` or `ERROR invalid checkpoint`.
 - Host replies: `SAVE <token>` (or `ERROR invalid game state`), `UNDONE <look>` (or `No action to undo.` / `ERROR invalid undo history`), `CHAPTER <1|2|3>/3: ...`, and `JOURNAL <completed>/<total>: ...` (or `ERROR journal unavailable`).
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+- Distinct from the Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).

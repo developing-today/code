@@ -39,3 +39,17 @@ id world caps HOST_NODE --capability TOKEN      # grants, wants and usage
 To let the five-second `time.tick:5000` subscription fire and trigger
 `time.now` polls (rather than demonstrating a subscription refusal), also
 grant `time.tick` (via `--world-cap time.tick` or `id world caps --grant time.tick`).
+
+## Host ABI & Platform Contract
+
+- Targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1: `init`, `update`,
+  `view`, `layout`, `records`, `wants`, `snapshot`, `restore`;
+  `plaza_abi_version() -> 1` plus paired Roc profile getters) specified in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) via
+  [`../roc-world/platform.roc`](../roc-world/platform.roc).
+- Uses the capability protocol on participant `0` (`wants` `"v": 1` envelope
+  and `utf8-text-v1` `snapshot`/`restore` preserving `RocCap` pending requests).
+- Distinct from the Web Wasm contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
+  native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
