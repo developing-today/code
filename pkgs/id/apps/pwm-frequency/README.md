@@ -31,11 +31,17 @@ node test-web.mjs
 
 ## Challenge mode
 
-Type `play` for an 8-round challenge over this calculator's own maths:
-guess the exact whole-number answer (`guess <n>` or a bare number, or move
-the pick with `+`/`-` and commit with `guess`). Three tries a round, three
-lives a campaign; `hint` shaves the award, streaks raise it, `next`
-restarts after a win or loss, `quit` leaves. The calculator pauses while a
-round is live. Buttons for Play/Guess/Hint/Next are declared for the
-default-controls deck; text input and the Quake terminal drive the same
-commands.
+Type `play` for an 8-job arcade campaign over this calculator's own maths:
+high times, duty, period, average voltage, and timer TOP values, each with
+an exact whole-number answer. Answer with `answer <n>`, a bare number, or
+move the pick with `+`/`-` (or `up`/`down` for ten) and commit with
+`answer`. Each job awards 50 + 25 per job number + 25 per unused try + 10
+per streak, minus 15 per hint; a miss costs 10 points. Three tries a job,
+three lives a campaign, three staged hints a job (`hint`), one-move `undo`,
+`score` to check standing, `next` to restart after a win or loss, `quit`
+to leave. DANGER warnings flag the last try and last life. The calculator
+pauses while a job is live; using it after a win or loss clears the
+campaign. The button row `[Play] [Answer] [+] [-] [Hint] [Undo] [Next]
+[Quit] [Reset]` and Panel actions drive the same commands as the text box
+and terminal. Campaign state rides in a `game ...` snapshot suffix, so
+older calculator snapshots restore unchanged.
