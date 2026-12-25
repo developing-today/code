@@ -13,6 +13,12 @@
 //   - oversized-mem.wasm    (WASM declaring memory exceeding 16 MiB descriptor cap)
 //   - start-section.wasm    (WASM declaring a start section id 8)
 //   - manifest.json         (id.cartridge-manifest/v1 array)
+// Argument contract (#3352): takes NO arguments; any argument exits 2.
+
+if (process.argv.length > 2) {
+  console.error("usage: build_fixtures.mjs  (takes no arguments)");
+  process.exit(2);
+}
 
 import crypto from "node:crypto";
 import fs from "node:fs";

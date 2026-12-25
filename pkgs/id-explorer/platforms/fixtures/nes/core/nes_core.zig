@@ -38,7 +38,9 @@ pub const ERR_INVALID_ARG: u32 = 12;
 pub const STATE_MAGIC: [4]u8 = .{ 'N', 'E', 'S', 'S' };
 pub const STATE_VERSION: u32 = 1;
 pub const STATE_HEADER_LEN: usize = 128;
+pub const STATE_CHECKSUM_OFF: usize = 72;
 pub const STATE_LEN: usize = STATE_HEADER_LEN + WRAM_LEN + SRAM_LEN + VRAM_LEN + CHR_RAM_LEN + OAM_LEN + PAL_LEN + FB_LEN;
+pub const MAX_FUEL_PER_FRAME: u32 = 1_000_000;
 
 // Standard 2C02 NTSC 64-entry RGB palette (clean-room luminance/hue lookup).
 const NTSC_PALETTE: [64][3]u8 = .{
@@ -1021,6 +1023,17 @@ fn readU64Le(src: []const u8, off: usize) u64 {
     return @as(u64, readU32Le(src, off)) | (@as(u64, readU32Le(src, off + 4)) << 32);
 }
 
+fn computeStateChecksum(buf: []const u8) u32 {
+    var hash: u32 = 0x811c9dc5;
+    var i: usize = 0;
+    while (i < buf.len) : (i += 1) {
+        const b: u8 = if (i >= STATE_CHECKSUM_OFF and i < STATE_CHECKSUM_OFF + 4) 0 else buf[i];
+        hash ^= @as(u32, b);
+        hash *%= 0x01000193;
+    }
+    return hash;
+}
+
 fn parseAndApplyRom(len: u32) u32 {
     if (len > ROM_CAP) {
         last_error = ERR_ROM_TOO_LARGE;
@@ -1046,6 +1059,10 @@ fn parseAndApplyRom(len: u32) u32 {
     if ((flags6 & 0x04) != 0) {
         last_error = ERR_UNSUPPORTED_TRAINER;
         return ERR_UNSUPPORTED_TRAINER;
+    }
+    if ((flags6 & 0x08) != 0) {
+        last_error = ERR_UNSUPPORTED_FLAGS;
+        return ERR_UNSUPPORTED_FLAGS;
     }
     if ((flags7 & 0x03) != 0) {
         last_error = ERR_UNSUPPORTED_FLAGS;
@@ -1103,6 +1120,14 @@ fn parseAndApplyRom(len: u32) u32 {
     if (prg_bytes > ROM_CAP or chr_bytes > ROM_CAP) {
         last_error = ERR_ROM_TOO_LARGE;
         return ERR_ROM_TOO_LARGE;
+    }
+    if (prg_bytes < 16384 or (prg_bytes % 16384) != 0) {
+        last_error = ERR_NES2_UNSUPPORTED_SIZE;
+        return ERR_NES2_UNSUPPORTED_SIZE;
+    }
+    if (chr_bytes != 0 and (chr_bytes % 8192) != 0) {
+        last_error = ERR_NES2_UNSUPPORTED_SIZE;
+        return ERR_NES2_UNSUPPORTED_SIZE;
     }
     const required: u64 = 16 + prg_bytes + chr_bytes;
     if (required > @as(u64, len)) {
@@ -1180,16 +1205,22 @@ export fn nes_step_instruction() u32 {
         last_error = ERR_NOT_LOADED;
         return 0;
     }
-    if (halted) return 0;
+    if (halted) {
+        fuel_used = 0;
+        return 0;
+    }
     if (stall_cycles > 0) {
         stall_cycles -= 1;
         total_cycles += 1;
-        fuel_used += 1;
+        fuel_used = 1;
         _ = advancePpu(1);
         return 1;
     }
     const cyc = execOneInstruction();
-    if (cyc == 0) return 0;
+    if (cyc == 0) {
+        fuel_used = 0;
+        return 0;
+    }
     total_cycles += cyc;
     fuel_used = cyc;
     _ = advancePpu(cyc);
@@ -1203,7 +1234,12 @@ export fn nes_run_frame(max_fuel: u32) u32 {
     }
     if (halted) return 0;
 
-    const budget: u32 = if (max_fuel == 0) 60000 else max_fuel;
+    if (max_fuel == 0) {
+        fuel_used = 0;
+        last_error = ERR_FUEL_EXHAUSTED;
+        return 0;
+    }
+    const budget: u32 = if (max_fuel > MAX_FUEL_PER_FRAME) MAX_FUEL_PER_FRAME else max_fuel;
     var used: u32 = 0;
     frame_dirty = false;
     last_error = ERR_NONE;
@@ -1319,30 +1355,37 @@ export fn nes_save_state() u32 {
     @memcpy(state_buf[off .. off + PAL_LEN], &palette_ram);
     off += PAL_LEN;
     @memcpy(state_buf[off .. off + FB_LEN], &fb_buf);
+    writeU32Le(&state_buf, STATE_CHECKSUM_OFF, computeStateChecksum(&state_buf));
     return @intCast(STATE_LEN);
 }
 
 export fn nes_load_state(len: u32) u32 {
     if (!loaded) {
-        last_error = ERR_NOT_LOADED;
         return ERR_NOT_LOADED;
     }
     if (len != STATE_LEN) {
-        last_error = ERR_INVALID_STATE;
         return ERR_INVALID_STATE;
     }
     if (state_buf[0] != STATE_MAGIC[0] or state_buf[1] != STATE_MAGIC[1] or state_buf[2] != STATE_MAGIC[2] or state_buf[3] != STATE_MAGIC[3]) {
-        last_error = ERR_INVALID_STATE;
         return ERR_INVALID_STATE;
     }
     if (readU32Le(&state_buf, 4) != STATE_VERSION or readU32Le(&state_buf, 8) != STATE_LEN) {
-        last_error = ERR_INVALID_STATE;
+        return ERR_INVALID_STATE;
+    }
+    const expected_sum = readU32Le(&state_buf, STATE_CHECKSUM_OFF);
+    if (computeStateChecksum(&state_buf) != expected_sum) {
         return ERR_INVALID_STATE;
     }
     const next_scanline = readU32Le(&state_buf, 52);
     const next_dot = readU32Le(&state_buf, 56);
     if (next_scanline >= 262 or next_dot >= 341) {
-        last_error = ERR_INVALID_STATE;
+        return ERR_INVALID_STATE;
+    }
+    const next_ppu_addr: u16 = @as(u16, state_buf[27]) | (@as(u16, state_buf[28]) << 8);
+    if (next_ppu_addr > 0x3FFF) {
+        return ERR_INVALID_STATE;
+    }
+    if (state_buf[29] > 1 or state_buf[35] > 1 or state_buf[36] > 1 or state_buf[37] > 1 or state_buf[38] > 1 or state_buf[39] > 1) {
         return ERR_INVALID_STATE;
     }
 
@@ -1360,8 +1403,8 @@ export fn nes_load_state(len: u32) u32 {
     oam_addr = state_buf[24];
     ppu_scroll_x = state_buf[25];
     ppu_scroll_y = state_buf[26];
-    ppu_addr = @as(u16, state_buf[27]) | (@as(u16, state_buf[28]) << 8);
-    ppu_w = state_buf[29] & 1;
+    ppu_addr = next_ppu_addr;
+    ppu_w = state_buf[29];
     ppu_read_buf = state_buf[30];
     pad1_buttons = state_buf[31];
     pad2_buttons = state_buf[32];

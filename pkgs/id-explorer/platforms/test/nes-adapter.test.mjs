@@ -2,6 +2,7 @@
 // Every test names its explicit oracle.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -111,7 +112,7 @@ test("Contract #1/#2/#3: descriptor, manifest, and adapter contract", () => {
   assert.equal(NES_SYSTEM_DESCRIPTOR.capabilities.stepMode, "instruction");
   assert.equal(NES_SYSTEM_DESCRIPTOR.status, "experimental");
 
-  const adapter = createNesAdapter();
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
   const checked = assertAdapterContract(adapter);
   assert.equal(checked.systemId, "nes");
   assert.equal(checked.profileId, "ntsc-nrom-homebrew");
@@ -231,7 +232,7 @@ test("6502 CPU oracle: Ricoh 2A03 ignores decimal mode (D flag) and computes exa
     0x69, 0x01, // ADC #$01 -> A = $00, V=0, N=0, C=1, Z=1
   ]);
   const rom = makeTestRom({ prgBanks: [code] });
-  const adapter = createNesAdapter();
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
   assert.equal(adapter.load(rom).ok, true);
 
   stepN(adapter, 4); // SED, CLC, LDA #$09, ADC #$01
@@ -286,7 +287,7 @@ test("6502 CPU oracle: JMP (indirect) page-wrap bug, stack/JSR/RTS, BRK, and ill
   bank.set([0x68, 0xa8, 0x02], 0x0200);
 
   const rom = makeTestRom({ prgBanks: [bank], irqAddr: 0xc200 });
-  const adapter = createNesAdapter();
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
   assert.equal(adapter.load(rom).ok, true);
 
   stepN(adapter, 7); // executes through JMP ($02FF)
@@ -321,7 +322,7 @@ test("6502 CPU oracle: Mapper 2 (UxROM) PRG bank switching and Mapper 3 (CNROM) 
     0xa8,             // TAY
   ], 0);
   const uxrom = makeTestRom({ prgBanks: [bank0, bank1, bankLast], mapper: 2, resetAddr: 0xc000 });
-  const a2 = createNesAdapter();
+  const a2 = createNesAdapter({ wasmBytes: CORE_WASM });
   assert.equal(a2.load(uxrom).ok, true);
   stepN(a2, 6);
   const r2 = a2.getRegisters();
@@ -343,7 +344,7 @@ test("6502 CPU oracle: Mapper 2 (UxROM) PRG bank switching and Mapper 3 (CNROM) 
     0xa8,             // TAY (Y = 0x77)
   ]);
   const cnrom = makeTestRom({ prgBanks: [cnromCode], chrBanks: [chr0, chr1], mapper: 3 });
-  const a3 = createNesAdapter();
+  const a3 = createNesAdapter({ wasmBytes: CORE_WASM });
   assert.equal(a3.load(cnrom).ok, true);
   stepN(a3, 14);
   const r3 = a3.getRegisters();
@@ -354,7 +355,7 @@ test("6502 CPU oracle: Mapper 2 (UxROM) PRG bank switching and Mapper 3 (CNROM) 
 test("Homebrew ROM: instruction stepping, real PPU framebuffer, $4016 input, and battery SRAM", () => {
   // Oracle: homebrew.nes executes 6502 reset/NMI, renders arena + 16x16 beacon sprite,
   //         responds to Right/Down/A/Start on $4016, updates SRAM ($6000-$6004) and pixels.
-  const adapter = createNesAdapter();
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
   const loadRes = adapter.load(HOMEBREW_ROM, { cartId: "nes/homebrew" });
   assert.equal(loadRes.ok, true);
   assert.equal(loadRes.digest, sha256Hex(HOMEBREW_ROM));
@@ -418,7 +419,7 @@ test("Homebrew ROM: instruction stepping, real PPU framebuffer, $4016 input, and
 
 test("Save/Restore round-trip & Contract #4 non-destructive isolation", () => {
   // Oracle: id.vm-save/v1 identity isolation — rejected restores never mutate live state.
-  const adapter = createNesAdapter();
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
   assert.equal(adapter.load(HOMEBREW_ROM, { cartId: "nes/homebrew" }).ok, true);
   for (let i = 0; i < 6; i += 1) adapter.runFrame();
   adapter.setInput({ gamepad1: NES_BUTTON.RIGHT | NES_BUTTON.A });
@@ -475,7 +476,7 @@ test("Save/Restore round-trip & Contract #4 non-destructive isolation", () => {
 
 test("Lifecycle: pause, resume, resetSameRom, eject, sendText, and fuel budget exhaustion", () => {
   // Oracle: Contract #3 lifecycle guarantees & honest budget reporting.
-  const adapter = createNesAdapter();
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
   assert.equal(adapter.sendText("hi").ok, false);
   assert.equal(adapter.runFrame().code, "not_loaded");
   assert.equal(adapter.step().code, "not_loaded");
@@ -514,10 +515,380 @@ test("Lifecycle: pause, resume, resetSameRom, eject, sendText, and fuel budget e
   assert.equal(adapter.snapshot().code, "not_loaded");
 
   // Fuel exhaustion reported honestly with tight budget
-  const tight = createNesAdapter({ maxFuelPerFrame: 1000 });
+  const tight = createNesAdapter({ wasmBytes: CORE_WASM, maxFuelPerFrame: 1000 });
   assert.equal(tight.load(HOMEBREW_ROM).ok, true);
   const exhausted = tight.runFrame();
   assert.equal(exhausted.ok, false);
   assert.equal(exhausted.code, "fuel_exhausted");
   assert.ok(tight.getDiagnostics().budgetMisses >= 1);
+});
+
+function fnv1a32WithZeroChecksum(bytes) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = i >= 72 && i < 76 ? 0 : bytes[i];
+    hash ^= b;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+function writeU32Le(bytes, off, val) {
+  bytes[off] = val & 0xff;
+  bytes[off + 1] = (val >>> 8) & 0xff;
+  bytes[off + 2] = (val >>> 16) & 0xff;
+  bytes[off + 3] = (val >>> 24) & 0xff;
+}
+
+function encodeLebU32(n) {
+  const out = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function wasmSec(id, payload) {
+  return [id, ...encodeLebU32(payload.length), ...payload];
+}
+
+function makeStubCoreWasm(exportNames) {
+  const header = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  const typeSec = wasmSec(1, [1, 0x60, 0, 1, 0x7f]); // type 0: () -> i32
+  const funcSec = wasmSec(3, [1, 0]); // func 0 has type 0
+  const memSec = wasmSec(5, [1, 0x01, 1, 2]); // bounded memory: min=1, max=2 pages
+  const exportPayload = [...encodeLebU32(1 + exportNames.length)];
+  const memName = [...Buffer.from("memory", "utf8")];
+  exportPayload.push(...encodeLebU32(memName.length), ...memName, 0x02, 0x00);
+  for (const name of exportNames) {
+    const nb = [...Buffer.from(name, "utf8")];
+    exportPayload.push(...encodeLebU32(nb.length), ...nb, 0x00, 0x00);
+  }
+  const exportSec = wasmSec(7, exportPayload);
+  const codeBody = [0, 0x41, 0x00, 0x0b]; // i32.const 0; end
+  const codeSec = wasmSec(10, [1, codeBody.length, ...codeBody]);
+  return Uint8Array.from([...header, ...typeSec, ...funcSec, ...memSec, ...exportSec, ...codeSec]);
+}
+
+const REQUIRED_CORE_EXPORTS = [
+  "plaza_abi_version",
+  "nes_get_rom_ptr",
+  "nes_get_rom_cap",
+  "nes_get_fb_ptr",
+  "nes_get_fb_len",
+  "nes_get_sram_ptr",
+  "nes_get_sram_len",
+  "nes_get_state_ptr",
+  "nes_get_state_len",
+  "nes_load_rom",
+  "nes_reset",
+  "nes_step_instruction",
+  "nes_run_frame",
+  "nes_set_input",
+  "nes_save_state",
+  "nes_load_state",
+  "nes_get_pc",
+  "nes_get_a",
+  "nes_get_x",
+  "nes_get_y",
+  "nes_get_sp",
+  "nes_get_p",
+  "nes_get_cycles",
+  "nes_get_frame_count",
+  "nes_get_halted",
+  "nes_get_frame_dirty",
+  "nes_get_last_error",
+  "nes_get_fuel_used",
+  "nes_get_mapper",
+  "nes_get_has_battery",
+  "nes_get_is_nes2",
+  "nes_get_scanline",
+  "nes_eject",
+];
+
+test("Sandbox policy: nes.mjs contains zero ambient Node/network/entropy/clock globals", () => {
+  // Oracle: Gate 3 sandbox parity with pico8.mjs/tic80.mjs.
+  const src = fs.readFileSync(path.resolve(HERE, "../adapters/nes.mjs"), "utf8");
+  const banned = [
+    /node:/,
+    /require\(/,
+    /eval\(/,
+    /new Function\(/,
+    /child_process/,
+    /fetch\(/,
+    /Math\.random\(/,
+    /Date\.now\(/,
+    /\bprocess\./,
+  ];
+  for (const re of banned) {
+    assert.equal(re.test(src), false, `adapters/nes.mjs must not match ${re}`);
+  }
+});
+
+test("Explicit wasmBytes contract, cloning, and resetSameRom preservation", () => {
+  // Oracle: adapter requires explicit wasmBytes, clones caller buffer, preserves across resetSameRom.
+  const noWasm = createNesAdapter();
+  const miss = noWasm.load(HOMEBREW_ROM);
+  assert.equal(miss.ok, false);
+  assert.equal(miss.code, "missing_core_wasm");
+  assert.equal(noWasm.getDiagnostics().lastErrorCode, "missing_core_wasm");
+
+  // Passing wasmBytes at load() works and survives resetSameRom()
+  const mutableLoadWasm = new Uint8Array(CORE_WASM);
+  const loadRes = noWasm.load(HOMEBREW_ROM, { wasmBytes: mutableLoadWasm, cartId: "nes/homebrew" });
+  mutableLoadWasm.fill(0);
+  assert.equal(loadRes.ok, true);
+  assert.equal(noWasm.runFrame().ok, true);
+  assert.equal(noWasm.resetSameRom().ok, true);
+  assert.equal(noWasm.runFrame().ok, true);
+
+  // Passing wasmBytes at constructor clones buffer against external mutation
+  const mutableCtorWasm = new Uint8Array(CORE_WASM);
+  const fromCtor = createNesAdapter({ wasmBytes: mutableCtorWasm });
+  mutableCtorWasm.fill(0);
+  assert.equal(fromCtor.load(HOMEBREW_ROM).ok, true);
+  assert.equal(fromCtor.runFrame().ok, true);
+});
+
+test("Operator CLI contract (#3352): build.sh and build_fixtures.mjs reject unexpected arguments with exit 2", () => {
+  // Oracle: #3352 zero-arg contract.
+  const buildSh = spawnSync("bash", [path.join(FIXTURES, "build.sh"), "--bad"], { encoding: "utf8" });
+  assert.equal(buildSh.status, 2);
+  const buildMjs = spawnSync("node", [path.join(FIXTURES, "build_fixtures.mjs"), "--bad"], { encoding: "utf8" });
+  assert.equal(buildMjs.status, 2);
+});
+
+test("Detached ArrayBuffer and detached Uint8Array views fail closed with invalid_input", () => {
+  // Oracle: detached buffers must return { ok: false, code: 'invalid_input' }, never throw TypeError.
+  const ab1 = new ArrayBuffer(16);
+  const view1 = new Uint8Array(ab1);
+  structuredClone(ab1, { transfer: [ab1] });
+
+  assert.equal(validateNesRom(ab1).code, "invalid_input");
+  assert.equal(validateNesRom(view1).code, "invalid_input");
+  assert.equal(validateNesCoreWasm(ab1).code, "invalid_input");
+  assert.equal(validateNesCoreWasm(view1).code, "invalid_input");
+
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(adapter.load(ab1).code, "invalid_input");
+  assert.equal(adapter.load(view1).code, "invalid_input");
+
+  const detachedCtor = createNesAdapter({ wasmBytes: ab1 });
+  assert.equal(detachedCtor.load(HOMEBREW_ROM).code, "invalid_input");
+  assert.equal(detachedCtor.getDiagnostics().lastErrorCode, "invalid_input");
+
+  const loadWithDetachedWasm = createNesAdapter();
+  assert.equal(loadWithDetachedWasm.load(HOMEBREW_ROM, { wasmBytes: ab1 }).code, "invalid_input");
+  assert.equal(loadWithDetachedWasm.getDiagnostics().lastErrorCode, "invalid_input");
+});
+
+test("Strict iNES / NES 2.0 validation parity (JS + Zig): sub-bank sizes and 4-screen mirroring", () => {
+  // Oracle: PRG must be positive multiple of 16 KiB, CHR 0 or multiple of 8 KiB, flags6 & 0x08 rejected.
+  const mod = new WebAssembly.Module(CORE_WASM);
+  const inst = new WebAssembly.Instance(mod, {});
+  const ex = inst.exports;
+  const loadInZig = (rom) => {
+    const ptr = ex.nes_get_rom_ptr();
+    new Uint8Array(ex.memory.buffer).set(rom, ptr);
+    return ex.nes_load_rom(rom.length);
+  };
+
+  // Sub-16 KiB PRG (NES 2.0 exp=10, mult=1 -> 1024 bytes)
+  const subPrg = new Uint8Array(HOMEBREW_ROM);
+  subPrg[7] = 0x08;
+  subPrg[9] = 0x0f;
+  subPrg[4] = 10 << 2;
+  assert.equal(validateNesRom(subPrg).code, "nes2_unsupported_size");
+  assert.equal(loadInZig(subPrg), 7);
+
+  // Unaligned PRG (NES 2.0 exp=13, mult=3 -> 24576 bytes, not multiple of 16384)
+  const unalignedPrg = new Uint8Array(16 + 24576 + 8192);
+  unalignedPrg.set([0x4e, 0x45, 0x53, 0x1a, (13 << 2) | 1, 1, 0, 0x08, 0, 0x0f]);
+  assert.equal(validateNesRom(unalignedPrg).code, "nes2_unsupported_size");
+  assert.equal(loadInZig(unalignedPrg), 7);
+
+  // Sub-8 KiB CHR (NES 2.0 exp=12, mult=1 -> 4096 bytes)
+  const subChr = new Uint8Array(HOMEBREW_ROM);
+  subChr[7] = 0x08;
+  subChr[9] = 0xf0;
+  subChr[5] = 12 << 2;
+  assert.equal(validateNesRom(subChr).code, "nes2_unsupported_size");
+  assert.equal(loadInZig(subChr), 7);
+
+  // 4-screen mirroring flag (flags6 & 0x08)
+  const fourScreen = new Uint8Array(HOMEBREW_ROM);
+  fourScreen[6] |= 0x08;
+  assert.equal(validateNesRom(fourScreen).code, "unsupported_flags");
+  assert.equal(loadInZig(fourScreen), 5);
+});
+
+test("Restore integrity: FNV-1a checksum, bounds checks, cross-field sync, and halted error preservation", () => {
+  // Oracle: tampered snapshots never mutate live state; checksum & bounds enforced inside core.
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(adapter.load(HOMEBREW_ROM, { cartId: "nes/homebrew" }).ok, true);
+  for (let i = 0; i < 6; i += 1) adapter.runFrame();
+  adapter.setInput({ gamepad1: NES_BUTTON.RIGHT | NES_BUTTON.A });
+  for (let i = 0; i < 2; i += 1) adapter.runFrame();
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const env = snap.envelope;
+  adapter.setInput({ gamepad1: 0 });
+  for (let i = 0; i < 3; i += 1) adapter.runFrame();
+
+  const liveHash = sha256Hex(adapter.getFrame().rgba);
+  const livePc = adapter.getRegisters().pc;
+  const liveSram = adapter.getSram();
+
+  const decodeState = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const encodeState = (u8) => {
+    let bin = "";
+    for (let i = 0; i < u8.length; i += 0x8000) {
+      bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  };
+
+  // Tampered sramBase64
+  const badSram = decodeState(env.payload.sramBase64);
+  badSram[0] ^= 0xff;
+  assert.equal(
+    adapter.restore({ ...env, payload: { ...env.payload, sramBase64: encodeState(badSram) } }).code,
+    "invalid_state"
+  );
+
+  // Tampered stateBase64 (1-byte flip in WRAM -> FNV-1a checksum mismatch!)
+  const badState = decodeState(env.payload.stateBase64);
+  badState[128] ^= 0x01;
+  assert.equal(
+    adapter.restore({ ...env, payload: { ...env.payload, stateBase64: encodeState(badState) } }).code,
+    "invalid_state"
+  );
+
+  // Invalid pad1/pad2 range and mismatch with embedded state
+  assert.equal(
+    adapter.restore({ ...env, payload: { ...env.payload, pad1: 256 } }).code,
+    "invalid_payload"
+  );
+  assert.equal(
+    adapter.restore({ ...env, payload: { ...env.payload, pad2: -1 } }).code,
+    "invalid_payload"
+  );
+  assert.equal(
+    adapter.restore({ ...env, payload: { ...env.payload, pad1: "1" } }).code,
+    "invalid_payload"
+  );
+  assert.equal(
+    adapter.restore({ ...env, payload: { ...env.payload, pad1: env.payload.pad1 ^ 1 } }).code,
+    "invalid_state"
+  );
+
+  // Mismatched frameCount
+  assert.equal(
+    adapter.restore({ ...env, payload: { ...env.payload, frameCount: env.payload.frameCount + 1 } }).code,
+    "invalid_state"
+  );
+
+  // Live state completely untouched after all rejections
+  assert.equal(sha256Hex(adapter.getFrame().rgba), liveHash);
+  assert.equal(adapter.getRegisters().pc, livePc);
+  assert.deepEqual(adapter.getSram(), liveSram);
+
+  // Direct WASM core checks: checksum mismatch, ppu_addr > 0x3FFF, bool byte > 1
+  const mod = new WebAssembly.Module(CORE_WASM);
+  const inst = new WebAssembly.Instance(mod, {});
+  const ex = inst.exports;
+  new Uint8Array(ex.memory.buffer).set(HOMEBREW_ROM, ex.nes_get_rom_ptr());
+  assert.equal(ex.nes_load_rom(HOMEBREW_ROM.length), 0);
+  assert.equal(ex.nes_run_frame(60000), 1);
+  const statePtr = ex.nes_get_state_ptr();
+  const stateLen = ex.nes_save_state();
+  assert.ok(stateLen > 0);
+  const origState = new Uint8Array(ex.memory.buffer.slice(statePtr, statePtr + stateLen));
+  const origPc = ex.nes_get_pc();
+  const origErr = ex.nes_get_last_error();
+
+  // Checksum mismatch does not even alter last_error or PC
+  const flipped = new Uint8Array(origState);
+  flipped[200] ^= 0x55;
+  new Uint8Array(ex.memory.buffer).set(flipped, statePtr);
+  assert.equal(ex.nes_load_state(stateLen), 11);
+  assert.equal(ex.nes_get_pc(), origPc);
+  assert.equal(ex.nes_get_last_error(), origErr);
+
+  // Valid checksum but ppu_addr = 0x4000 (> 0x3FFF) rejected
+  const badPpuAddr = new Uint8Array(origState);
+  badPpuAddr[27] = 0x00;
+  badPpuAddr[28] = 0x40;
+  writeU32Le(badPpuAddr, 72, fnv1a32WithZeroChecksum(badPpuAddr));
+  new Uint8Array(ex.memory.buffer).set(badPpuAddr, statePtr);
+  assert.equal(ex.nes_load_state(stateLen), 11);
+
+  // Valid checksum but boolean byte (halted at offset 38) = 2 (> 1) rejected
+  const badBool = new Uint8Array(origState);
+  badBool[38] = 2;
+  writeU32Le(badBool, 72, fnv1a32WithZeroChecksum(badBool));
+  new Uint8Array(ex.memory.buffer).set(badBool, statePtr);
+  assert.equal(ex.nes_load_state(stateLen), 11);
+
+  // Halted snapshot preserves lastErrorCode === "illegal_opcode"
+  const haltRom = makeTestRom({ prgBanks: [Uint8Array.from([0x02])] }); // JAM/illegal opcode
+  const haltAdapter = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(haltAdapter.load(haltRom, { cartId: "nes/halt" }).ok, true);
+  const haltRun = haltAdapter.runFrame();
+  assert.equal(haltRun.ok, false);
+  assert.equal(haltRun.code, "illegal_opcode");
+  assert.equal(haltAdapter.getDiagnostics().budgetMisses, 0, "illegal_opcode must not increment budgetMisses");
+  const haltSnap = haltAdapter.snapshot();
+  assert.equal(haltSnap.ok, true);
+  assert.equal(haltAdapter.resetSameRom().ok, true);
+  assert.equal(haltAdapter.getDiagnostics().lastErrorCode, null);
+  assert.equal(haltAdapter.restore(haltSnap.envelope).ok, true);
+  assert.equal(haltAdapter.getDiagnostics().lastErrorCode, "illegal_opcode");
+});
+
+test("Fuel budget bounds, step fuel_used consistency, getFrame defensive copy, and required export checks", () => {
+  // Oracle: nes_run_frame(0) fails with ERR_FUEL_EXHAUSTED (9); -1 caps safely without hanging.
+  const mod = new WebAssembly.Module(CORE_WASM);
+  const inst = new WebAssembly.Instance(mod, {});
+  const ex = inst.exports;
+  new Uint8Array(ex.memory.buffer).set(HOMEBREW_ROM, ex.nes_get_rom_ptr());
+  assert.equal(ex.nes_load_rom(HOMEBREW_ROM.length), 0);
+
+  assert.equal(ex.nes_run_frame(0), 0);
+  assert.equal(ex.nes_get_last_error(), 9);
+  assert.equal(ex.nes_get_fuel_used(), 0);
+
+  // -1 (0xFFFFFFFF as u32) is capped cleanly to MAX_FUEL_PER_FRAME and runs normally
+  assert.equal(ex.nes_run_frame(-1), 1);
+  assert.ok(ex.nes_get_fuel_used() > 0 && ex.nes_get_fuel_used() <= 1_000_000);
+
+  // nes_step_instruction resets fuel_used to instruction cycles consistently
+  const c1 = ex.nes_step_instruction();
+  assert.ok(c1 > 0);
+  assert.equal(ex.nes_get_fuel_used(), c1);
+
+  // getFrame().rgba returns a defensive copy so external mutation cannot alias internal buffer
+  const adapter = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(adapter.load(HOMEBREW_ROM).ok, true);
+  for (let i = 0; i < 6; i += 1) adapter.runFrame();
+  const f1 = adapter.getFrame();
+  const origHash = sha256Hex(f1.rgba);
+  f1.rgba.fill(0xaa);
+  const f2 = adapter.getFrame();
+  assert.equal(sha256Hex(f2.rgba), origHash, "mutating returned frame rgba must not corrupt adapter state");
+
+  // ensureCore rejects missing nes_get_scanline / mapper / battery / nes2 exports and records coreInitError
+  for (const missingName of ["nes_get_scanline", "nes_get_mapper", "nes_get_has_battery", "nes_get_is_nes2"]) {
+    const stubWasm = makeStubCoreWasm(REQUIRED_CORE_EXPORTS.filter((n) => n !== missingName));
+    const stubAdapter = createNesAdapter({ wasmBytes: stubWasm });
+    const res = stubAdapter.load(HOMEBREW_ROM);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "missing_export");
+    assert.match(res.reason, new RegExp(missingName));
+    assert.equal(stubAdapter.getDiagnostics().lastErrorCode, "missing_export");
+  }
 });

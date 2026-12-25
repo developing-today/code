@@ -105,22 +105,31 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
   cabinetRoute: "/try/system/nes/",
 });
 
-// Lazy Node-only default loader so importing this module stays browser-safe.
-let DEFAULT_CORE_WASM_BYTES = null;
-if (typeof process !== "undefined" && Boolean(process.versions?.node)) {
+function toUint8Array(input) {
   try {
-    const fsMod = await import("node:fs");
-    const wasmUrl = new URL("../fixtures/nes/core/nes_core.wasm", import.meta.url);
-    DEFAULT_CORE_WASM_BYTES = new Uint8Array(fsMod.readFileSync(wasmUrl));
+    if (input instanceof Uint8Array) {
+      if (input.buffer && input.buffer.detached) return null;
+      void input.byteLength;
+      return input;
+    }
+    if (input instanceof ArrayBuffer) {
+      if (input.detached) return null;
+      return new Uint8Array(input);
+    }
   } catch {
-    DEFAULT_CORE_WASM_BYTES = null;
+    return null;
   }
+  return null;
 }
 
-function toUint8Array(input) {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
-  return null;
+function cloneBytes(input) {
+  const view = toUint8Array(input);
+  if (!view) return null;
+  try {
+    return new Uint8Array(view);
+  } catch {
+    return null;
+  }
 }
 
 function bytesToBase64(bytes) {
@@ -347,6 +356,13 @@ export function validateNesRom(
       reason: "512-byte iNES trainer section is not supported",
     };
   }
+  if ((flags6 & 0x08) !== 0) {
+    return {
+      ok: false,
+      code: "unsupported_flags",
+      reason: "4-screen mirroring flag (flags6 & 0x08) is not supported",
+    };
+  }
   if ((flags7 & 0x03) !== 0) {
     return {
       ok: false,
@@ -416,6 +432,20 @@ export function validateNesRom(
       reason: `declared PRG/CHR (${prgBytes}/${chrBytes}) exceeds limit ${maxRomBytes}`,
     };
   }
+  if (prgBytes < 16384 || (prgBytes % 16384) !== 0) {
+    return {
+      ok: false,
+      code: "nes2_unsupported_size",
+      reason: `PRG-ROM size (${prgBytes}) must be a positive multiple of 16384 bytes`,
+    };
+  }
+  if (chrBytes !== 0 && (chrBytes % 8192) !== 0) {
+    return {
+      ok: false,
+      code: "nes2_unsupported_size",
+      reason: `CHR-ROM size (${chrBytes}) must be 0 or a multiple of 8192 bytes`,
+    };
+  }
   if (16 + prgBytes + chrBytes > bytes.length) {
     return {
       ok: false,
@@ -469,7 +499,9 @@ function buildDescriptor(overrides = {}) {
  */
 export function createNesAdapter(options = {}) {
   const descriptor = buildDescriptor(options);
-  const coreBytesSource = options.wasmBytes ?? DEFAULT_CORE_WASM_BYTES;
+  const hasConstructorWasm = options.wasmBytes !== undefined && options.wasmBytes !== null;
+  const constructorWasmBytes = hasConstructorWasm ? cloneBytes(options.wasmBytes) : null;
+  let pinnedWasmBytes = constructorWasmBytes;
 
   let core = null;
   let coreInitError = null;
@@ -490,47 +522,59 @@ export function createNesAdapter(options = {}) {
   let lastErrorCode = null;
   const rgbaOut = new Uint8Array(NES_FB_BYTES);
 
-  function ensureCore() {
+  function ensureCore(overrideWasm = undefined, overrideInvalid = false) {
     if (core) return { ok: true, core };
-    if (!coreBytesSource) {
-      coreInitError = {
+    const fail = (err) => {
+      coreInitError = err;
+      return err;
+    };
+    const isInvalid =
+      overrideWasm !== undefined ? overrideInvalid : hasConstructorWasm && !pinnedWasmBytes;
+    const wasmSource = overrideWasm !== undefined ? overrideWasm : pinnedWasmBytes;
+    if (isInvalid) {
+      return fail({
+        ok: false,
+        code: "invalid_input",
+        reason: "WASM bytes must be Uint8Array or ArrayBuffer",
+      });
+    }
+    if (!wasmSource) {
+      return fail({
         ok: false,
         code: "missing_core_wasm",
-        reason: "NES core WASM bytes not provided (pass { wasmBytes } in browser environments)",
-      };
-      return coreInitError;
+        reason: "NES core WASM bytes not provided (pass { wasmBytes } to createNesAdapter or load)",
+      });
     }
-    const validation = validateNesCoreWasm(coreBytesSource, {
+    const validation = validateNesCoreWasm(wasmSource, {
       maxMemoryBytes: descriptor.limits.maxMemoryBytes,
     });
     if (!validation.ok) {
-      coreInitError = validation;
-      return validation;
+      return fail(validation);
     }
-    const bytes = toUint8Array(coreBytesSource);
+    const bytes = toUint8Array(wasmSource);
     let mod;
     let instance;
     try {
       mod = new WebAssembly.Module(bytes);
       const imports = WebAssembly.Module.imports(mod);
       if (imports.length > 0) {
-        return {
+        return fail({
           ok: false,
           code: "disallowed_import",
           reason: `NES WASM core declares ${imports.length} runtime import(s)`,
-        };
+        });
       }
       instance = new WebAssembly.Instance(mod, {});
     } catch (err) {
-      return {
+      return fail({
         ok: false,
         code: "wasm_instantiate_failed",
         reason: err instanceof Error ? err.message : String(err),
-      };
+      });
     }
     const ex = instance.exports;
     if (!(ex.memory instanceof WebAssembly.Memory)) {
-      return { ok: false, code: "missing_export", reason: "NES WASM core missing memory export" };
+      return fail({ ok: false, code: "missing_export", reason: "NES WASM core missing memory export" });
     }
     for (const fnName of [
       "plaza_abi_version",
@@ -561,32 +605,36 @@ export function createNesAdapter(options = {}) {
       "nes_get_frame_dirty",
       "nes_get_last_error",
       "nes_get_fuel_used",
+      "nes_get_mapper",
+      "nes_get_has_battery",
+      "nes_get_is_nes2",
+      "nes_get_scanline",
       "nes_eject",
     ]) {
       if (typeof ex[fnName] !== "function") {
-        return { ok: false, code: "missing_export", reason: `NES WASM core missing export '${fnName}'` };
+        return fail({ ok: false, code: "missing_export", reason: `NES WASM core missing export '${fnName}'` });
       }
     }
     if (ex.plaza_abi_version() !== 1) {
-      return {
+      return fail({
         ok: false,
         code: "abi_version_mismatch",
         reason: `expected plaza_abi_version 1, got ${ex.plaza_abi_version()}`,
-      };
+      });
     }
     if (ex.nes_get_fb_len() !== NES_FB_BYTES) {
-      return {
+      return fail({
         ok: false,
         code: "fb_size_mismatch",
         reason: `expected framebuffer ${NES_FB_BYTES} bytes, got ${ex.nes_get_fb_len()}`,
-      };
+      });
     }
     if (ex.memory.buffer.byteLength > descriptor.limits.maxMemoryBytes) {
-      return {
+      return fail({
         ok: false,
         code: "memory_too_large",
         reason: `linear memory ${ex.memory.buffer.byteLength} exceeds cap ${descriptor.limits.maxMemoryBytes}`,
-      };
+      });
     }
     core = { instance, exports: ex, memory: ex.memory };
     coreInitError = null;
@@ -701,8 +749,40 @@ export function createNesAdapter(options = {}) {
         lastErrorCode = validation.code;
         return validation;
       }
-      const cloned = new Uint8Array(toUint8Array(bytes));
-      const coreRes = ensureCore();
+      const cloned = cloneBytes(bytes);
+      if (!cloned) {
+        const err = { ok: false, code: "invalid_input", reason: "ROM bytes must be Uint8Array or ArrayBuffer" };
+        lastErrorCode = err.code;
+        return err;
+      }
+      const hasMetaWasm = meta != null && meta.wasmBytes !== undefined && meta.wasmBytes !== null;
+      let activeWasm = pinnedWasmBytes;
+      let activeWasmInvalid = !hasMetaWasm && hasConstructorWasm && !pinnedWasmBytes;
+      if (hasMetaWasm) {
+        const clonedMetaWasm = cloneBytes(meta.wasmBytes);
+        if (!clonedMetaWasm) {
+          const err = {
+            ok: false,
+            code: "invalid_input",
+            reason: "WASM bytes must be Uint8Array or ArrayBuffer",
+          };
+          lastErrorCode = err.code;
+          if (!core) coreInitError = err;
+          return err;
+        }
+        if (core) {
+          const wasmCheck = validateNesCoreWasm(clonedMetaWasm, {
+            maxMemoryBytes: descriptor.limits.maxMemoryBytes,
+          });
+          if (!wasmCheck.ok) {
+            lastErrorCode = wasmCheck.code;
+            return wasmCheck;
+          }
+        }
+        activeWasm = clonedMetaWasm;
+        activeWasmInvalid = false;
+      }
+      const coreRes = ensureCore(activeWasm, activeWasmInvalid);
       if (!coreRes.ok) {
         lastErrorCode = coreRes.code;
         return coreRes;
@@ -711,6 +791,9 @@ export function createNesAdapter(options = {}) {
       const loadRes = loadIntoCore(cloned, { preserveSram: false });
       if (!loadRes.ok) {
         return loadRes;
+      }
+      if (hasMetaWasm) {
+        pinnedWasmBytes = activeWasm;
       }
       pinnedRomBytes = cloned;
       loadedSha256 = validation.digest;
@@ -755,7 +838,6 @@ export function createNesAdapter(options = {}) {
       const errNum = ex.nes_get_last_error();
       const code = mapErrCode(errNum);
       if (okFlag === 0) {
-        budgetMisses += 1;
         lastErrorCode = code ?? "halted";
         syncFramebufferFromCore();
         frameDirty = ex.nes_get_frame_dirty() !== 0;
@@ -763,6 +845,9 @@ export function createNesAdapter(options = {}) {
         guestMs = tGuest1 - tGuest0;
         frameMs = tEnd - t0;
         abiMs = Math.max(0, frameMs - guestMs);
+        if (lastErrorCode === "fuel_exhausted" || frameMs > BUDGET_MS) {
+          budgetMisses += 1;
+        }
         return {
           ok: false,
           ran: false,
@@ -863,7 +948,7 @@ export function createNesAdapter(options = {}) {
       if (!loaded || !core) {
         return { width: NES_WIDTH, height: NES_HEIGHT, rgba: new Uint8Array(NES_FB_BYTES), dirty: false };
       }
-      return { width: NES_WIDTH, height: NES_HEIGHT, rgba: rgbaOut, dirty: frameDirty };
+      return { width: NES_WIDTH, height: NES_HEIGHT, rgba: new Uint8Array(rgbaOut), dirty: frameDirty };
     },
     pause() {
       paused = true;
@@ -884,6 +969,7 @@ export function createNesAdapter(options = {}) {
     eject() {
       if (core) core.exports.nes_eject();
       pinnedRomBytes = null;
+      pinnedWasmBytes = constructorWasmBytes;
       loadedCartId = null;
       loadedSha256 = null;
       romInfo = null;
@@ -954,9 +1040,17 @@ export function createNesAdapter(options = {}) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "save payload missing state/sram buffers" };
       }
-      if (!Number.isInteger(p.frameCount) || p.frameCount < 0) {
+      if (!Number.isInteger(p.frameCount) || p.frameCount < 0 || p.frameCount > 0xffffffff) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "save payload frameCount invalid" };
+      }
+      if (!Number.isInteger(p.pad1) || p.pad1 < 0 || p.pad1 > 255) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "save payload pad1 must be an integer in 0..255" };
+      }
+      if (!Number.isInteger(p.pad2) || p.pad2 < 0 || p.pad2 > 255) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "save payload pad2 must be an integer in 0..255" };
       }
       if (typeof p.paused !== "boolean") {
         lastErrorCode = "invalid_payload";
@@ -993,8 +1087,41 @@ export function createNesAdapter(options = {}) {
         lastErrorCode = "invalid_state";
         return { ok: false, code: "invalid_state", reason: "invalid NES state buffer magic" };
       }
+      // Cross-check decoded sramBase64 against the SRAM slice embedded inside stateBase64.
+      const sramOffset = 128 + 2048; // STATE_HEADER_LEN + WRAM_LEN
+      for (let i = 0; i < expectedSramLen; i += 1) {
+        if (nextSram[i] !== nextState[sramOffset + i]) {
+          lastErrorCode = "invalid_state";
+          return {
+            ok: false,
+            code: "invalid_state",
+            reason: "save payload sramBase64 disagrees with embedded state SRAM",
+          };
+        }
+      }
+      if (nextState[31] !== p.pad1 || nextState[32] !== p.pad2) {
+        lastErrorCode = "invalid_state";
+        return {
+          ok: false,
+          code: "invalid_state",
+          reason: "save payload pad1/pad2 disagree with embedded state",
+        };
+      }
+      const stateFrameCount =
+        (nextState[60] |
+          (nextState[61] << 8) |
+          (nextState[62] << 16) |
+          (nextState[63] << 24)) >>> 0;
+      if (stateFrameCount !== p.frameCount) {
+        lastErrorCode = "invalid_state";
+        return {
+          ok: false,
+          code: "invalid_state",
+          reason: "save payload frameCount disagrees with embedded state",
+        };
+      }
 
-      // Copy into scratch state_buf and let core validate header/bounds atomically.
+      // Copy into scratch state_buf and let core validate header/checksum/bounds atomically.
       const statePtr = ex.nes_get_state_ptr();
       new Uint8Array(core.memory.buffer).set(nextState, statePtr);
       const errNum = ex.nes_load_state(nextState.length);
@@ -1003,12 +1130,27 @@ export function createNesAdapter(options = {}) {
         lastErrorCode = code;
         return { ok: false, code, reason: `core rejected save state: ${code}` };
       }
-      pad1 = typeof p.pad1 === "number" ? p.pad1 & 0xff : 0;
-      pad2 = typeof p.pad2 === "number" ? p.pad2 & 0xff : 0;
+      if (ex.nes_get_frame_count() !== p.frameCount) {
+        lastErrorCode = "invalid_state";
+        return {
+          ok: false,
+          code: "invalid_state",
+          reason: "restored frameCount disagrees with save payload",
+        };
+      }
+      pad1 = p.pad1;
+      pad2 = p.pad2;
+      ex.nes_set_input(pad1, pad2);
       paused = p.paused;
       syncFramebufferFromCore();
       frameDirty = ex.nes_get_frame_dirty() !== 0;
-      lastErrorCode = null;
+      const restoredErrNum = ex.nes_get_last_error();
+      lastErrorCode =
+        restoredErrNum !== 0
+          ? mapErrCode(restoredErrNum)
+          : ex.nes_get_halted() !== 0
+            ? "halted"
+            : null;
       return { ok: true };
     },
     getDiagnostics() {
