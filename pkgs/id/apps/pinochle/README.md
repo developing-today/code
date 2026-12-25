@@ -2,6 +2,8 @@
 
 Four-seat partnership Pinochle on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), played to 150 with the 48-card pinochle deck. Seats bid for the right to name trump, every seat shows its meld, and twelve tricks decide the counters. Part of the card games in the hidden-information game suite.
 
+Solo is the default: you are `p1`, `p3` is your CPU partner and `p2`+`p4` are CPU opponents, acting inside `update` through the same move handlers as a human and judging only their own hand plus public facts (auction, trump, melds, the trick, scores) — never another seat's cards. `hotseat` switches to the four-human table (switch viewer with `as p1`..`p4`); `solo` switches back. The view shows the goal and leader, how far each side is from 150 (with a race warning inside 30), your hand strength and suggested bidding cap, and a contextual button row such as `[Bid 21] [Pass] [Hint]` or `[Play AS] ...` for the host controls deck, text box or terminal. When a side reaches 150 a win/lose banner shows and `next` starts a rematch; `restart` replays the same seed and mode.
+
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 
 ## How a hand goes
@@ -11,6 +13,8 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 3. The auction opens left of the dealer. `bid <points>` must be at least 20 and higher than the bid before it, and `pass` leaves the auction. It ends when one bid is left standing. When all four seats pass, the dealer is held to 20.
 4. The winner of the auction names trump with `trump <suit>`. Every seat's meld is shown and scored, and the winner leads the first trick.
 5. `play <card>` plays a card. Follow suit, and beat the best card of the suit led when you can. With none of that suit, play a trump, and beat the best trump when you can. Otherwise play anything. Of two equal cards the first one played wins.
+
+In solo the CPU bids up to a cap from its own best meld and trump length (never outbidding its partner, stretching a little when the race to 150 is close), names trump from its own hand, and plays to cash aces, win counters cheaply, feed counters to a winning partner and shed low cards otherwise. `hint` uses the same judgement on your hand.
 
 ## Meld and scoring
 
@@ -33,26 +37,32 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 
 ## Hidden information
 
-Every view is a projection for one viewer, picked with `as p1` to `as p4` or `as spectator`.
+Every view is a projection for one viewer, picked with `as p1` to `as p4` or `as spectator`. In solo, CPU hands cannot be viewed (`as p2` is refused); only `p1` and `spectator` are available.
 
-- A seat sees its own hand. Other hands appear only as card counts. A spectator sees no hand at all.
+- A seat sees its own hand. Other hands appear only as card counts. A spectator sees no hand at all. Play buttons name only the viewer's own legal cards, only on the viewer's turn.
 - The auction, trump, every seat's meld, the trick in play, the last trick and the scores are public.
-- Records name no card still held: only the cards of the trick in play and the last trick. The journal names no card.
-- A snapshot is the seed and the accepted moves. A restore replays them, so every hand is always the one the seed dealt, and a move list that does not replay is refused.
+- Records name no card still held: only the cards of the trick in play and the last trick. The journal names no card, CPU move summaries omit played cards, and a hint is recorded only as given, never its contents.
+- A snapshot is the seed, the accepted moves (CPU moves included) and the mode. A restore replays them, so every hand is always the one the seed dealt, and a move list that does not replay is refused. A legacy snapshot with no mode field restores as the hotseat game it was saved from.
 
 ## Commands
 
-| Command                        | Effect                                |
-| ------------------------------ | ------------------------------------- |
-| `as p1\|p2\|p3\|p4\|spectator` | Choose the viewer                     |
-| `bid <points>`                 | Bid in the auction                    |
-| `pass`                         | Leave the auction                     |
-| `trump <suit>`                 | Name trump after winning the auction  |
-| `play <card>`                  | Play a card to the trick              |
-| `new <seed>`                   | Start a new match                     |
-| `help`, `quit`                 | Show the commands, or end the session |
+| Command                        | Effect                                                        |
+| ------------------------------ | ------------------------------------------------------------- |
+| `solo` (`cpu`)                 | You are `p1`; CPU plays `p2`, `p3` (partner) and `p4`        |
+| `hotseat` (`multi`)            | Four human seats, switch viewer with `as`                     |
+| `bid [points]` (`raise`)       | Bid in the auction; no points bids the minimum                |
+| `pass` (`fold`)                | Leave the auction                                             |
+| `trump <suit>` (`choose`, or just `hearts`) | Name trump after winning the auction             |
+| `play <card>` (`throw`, or just the card)   | Play a card to the trick                         |
+| `hint` (`advice`)              | Advice from your own hand: cap, trump, or a card to play      |
+| `next` (`rematch`)             | After the match, start a rematch on the next seed, same mode  |
+| `restart` / `reset`            | Replay the same seed, keeping mode and viewer                 |
+| `as p1\|p2\|p3\|p4\|spectator` | Choose the viewer (solo: only `p1`/`spectator`)               |
+| `score`, `status`              | Scores, leader and distance to 150                            |
+| `new <seed>`                   | Start a new match, keeping mode and viewer                    |
+| `help`, `quit`                 | Show the commands, or end the session                         |
 
-Cards are written rank then suit, in either case: `AS`, `10H` or `TH`, `QS`, `9C`. Suits are `C`, `D`, `S`, `H` or their names.
+Aliases canonicalise to the recorded `bid`/`pass`/`trump`/`play` move forms, so snapshots and replays stay canonical. Cards are written rank then suit, in either case: `AS`, `10H` or `TH`, `QS`, `9C`. Suits are `C`, `D`, `S`, `H` or their names.
 
 ## Build and test
 
@@ -70,4 +80,4 @@ bash apps/pinochle/stdio/build.sh
 - **Manifest:** `pkgs/id/apps/pinochle/app.toml` (`id = "pinochle"`, `version = "0.1.0"`, `route = "/pinochle"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pinochle-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (24 `expect` checks via `roc test pkgs/id/apps/pinochle/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (30 `expect` checks via `roc test pkgs/id/apps/pinochle/core/main.roc`)

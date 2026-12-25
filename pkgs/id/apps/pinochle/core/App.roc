@@ -43,6 +43,14 @@ import kit.Panel
 ## - Every view is a projection for one viewer, picked with `as`. A seat
 ##   sees only its own hand; a spectator sees no hand. Bids, melds, tricks
 ##   and scores are public. Records name no card still held.
+## - Solo is the default: the human is `p1`, and `p3` (partner), `p2` and
+##   `p4` are deterministic CPU seats that act inside `update` through the
+##   same `act` handlers, judging only their own hand and public facts
+##   (auction, trump, melds, trick, scores). `hotseat` restores the old
+##   four-human table; `solo` switches back. CPU hands cannot be viewed.
+## - `hint` advises from the viewer's own hand, the view carries a goal /
+##   leader line and a contextual button row, `next` starts a rematch
+##   after the match ends, and `restart` replays the same seed and mode.
 
 Play : { seat : U64, card : U64 }
 
@@ -66,6 +74,7 @@ Model : {
     scores : List(I64),
     winner : U64,
     viewer : Str,
+    mode : Str,
     moves : List(Str),
     journal : List(Str),
     steps : U64,
@@ -125,10 +134,10 @@ none : U64
 none = 99
 
 init : U64 -> Model
-init = |seed| new_match(if seed == 0 { 1 } else { seed % 1000000007 }, "p1")
+init = |seed| with_cpu(new_match(if seed == 0 { 1 } else { seed % 1000000007 }, "p1", "solo"))
 
-new_match : U64, Str -> Model
-new_match = |seed, viewer| {
+new_match : U64, Str, Str -> Model
+new_match = |seed, viewer, mode| {
     blank = {
         seed: seed,
         hand_no: 0,
@@ -149,6 +158,7 @@ new_match = |seed, viewer| {
         scores: [0, 0],
         winner: none,
         viewer: viewer,
+        mode: mode,
         moves: [],
         journal: [],
         steps: 0,
@@ -321,20 +331,69 @@ deal = |model| {
 
 # --- Command dispatch --------------------------------------------------------
 
+## Plain-word aliases canonicalise to the existing verbs, so the move
+## list (and therefore snapshots and replays) only ever holds the
+## canonical `bid` / `pass` / `trump` / `play` forms. A bare suit names
+## trump and a bare card plays it, in the phase where that fits.
+canonical_verb : Model, Str -> Str
+canonical_verb = |model, command| {
+    if command == "raise" or command == "b" {
+        "bid"
+    } else if command == "fold" {
+        "pass"
+    } else if command == "choose" or command == "name" {
+        "trump"
+    } else if command == "throw" or command == "card" {
+        "play"
+    } else if command == "advice" or command == "suggest" {
+        "hint"
+    } else if command == "cpu" or command == "single" {
+        "solo"
+    } else if command == "multi" or command == "multiplayer" or command == "humans" {
+        "hotseat"
+    } else if command == "rematch" or command == "again" {
+        "next"
+    } else if command == "reset" {
+        "restart"
+    } else if List.any(["", "as", "bid", "pass", "trump", "play", "hint", "solo", "hotseat", "next", "score", "status", "new", "help", "usage", "quit", "restart"], |known| known == command) {
+        command
+    } else if model.phase == "trump" and parse_suit(command) != none {
+        "trump"
+    } else if model.phase == "play" and parse_card(command) < 24 {
+        "play"
+    } else {
+        command
+    }
+}
+
+## The lowest legal bid right now.
+floor_bid : Model -> U64
+floor_bid = |model| if model.high_bid == 0 { min_bid } else { model.high_bid + 1 }
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    if cmd.command == "reset" {
-        init(model.seed)
+    verb = canonical_verb(model, cmd.command)
+    first = arg(cmd.args, 0)
+    bid_arg = if first == "" { U64.to_str(floor_bid(model)) } else { first }
+    bare_arg = if first == "" { cmd.command } else { first }
+    if verb == "restart" {
+        handle_restart(model)
     } else {
-        next = match cmd.command {
+        next = match verb {
             "" => model
-            "as" => handle_as(model, arg(cmd.args, 0))
-            "bid" => act(model, acting_seat(model), "bid ${arg(cmd.args, 0)}")
-            "pass" => act(model, acting_seat(model), "pass")
-            "trump" => act(model, acting_seat(model), "trump ${arg(cmd.args, 0)}")
-            "play" => act(model, acting_seat(model), "play ${arg(cmd.args, 0)}")
-            "new" => handle_new(model, arg(cmd.args, 0))
+            "as" => handle_as(model, first)
+            "bid" => with_cpu(act(model, acting_seat(model), "bid ${bid_arg}"))
+            "pass" => with_cpu(act(model, acting_seat(model), "pass"))
+            "trump" => with_cpu(act(model, acting_seat(model), "trump ${bare_arg}"))
+            "play" => with_cpu(act(model, acting_seat(model), "play ${bare_arg}"))
+            "hint" => { ..model, last_msg: hint_text(model) }
+            "solo" => handle_mode(model, "solo")
+            "hotseat" => handle_mode(model, "hotseat")
+            "next" => handle_next(model)
+            "score" => { ..model, last_msg: "SCORE ${scores_text(model.scores)} ${goal_text(model)}" }
+            "status" => { ..model, last_msg: "STATUS ${status_line(model)} ${goal_text(model)}" }
+            "new" => handle_new(model, first)
             "help" => { ..model, last_msg: help_text }
             "usage" => { ..model, last_msg: help_text }
             "quit" => { ..model, last_msg: "BYE pinochle" }
@@ -345,16 +404,22 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|p2|p3|p4|spectator | bid <points> | pass | trump <suit> | play <card> | new <seed> | reset | help | usage | quit. Cards are rank then suit: AS, 10H or TH, 9C; suits C D S H"
+help_text = "COMMANDS: solo (you are p1, CPU plays p2 p3 p4) | hotseat | bid [points] (raise) | pass (fold) | trump <suit> (or just hearts) | play <card> (or just the card, throw) | hint | next (rematch after the match) | restart/reset (same seed and mode) | as p1|p2|p3|p4|spectator | score | new <seed> | help | usage | quit. First side to 150 wins. Cards are rank then suit: AS, 10H or TH, 9C; suits C D S H"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
-    if seat_index(who) < seats or who == "spectator" {
+    if model.mode == "solo" and seat_index(who) > 0 and seat_index(who) < seats {
+        { ..model, last_msg: "ERROR: cpu_hand_hidden (in solo you are p1; hotseat to view other seats)" }
+    } else if seat_index(who) < seats or who == "spectator" {
         { ..model, viewer: who, last_msg: "VIEWER ${who}" }
     } else {
         { ..model, last_msg: "ERROR: invalid_viewer" }
     }
 }
+
+## The viewer a fresh match keeps: solo always seats the human at p1.
+kept_viewer : Model -> Str
+kept_viewer = |model| if model.mode == "solo" and model.viewer != "spectator" { "p1" } else { model.viewer }
 
 handle_new : Model, Str -> Model
 handle_new = |model, text| {
@@ -362,9 +427,40 @@ handle_new = |model, text| {
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
-        fresh = new_match(seed % 1000000007, model.viewer)
+        fresh = with_cpu(new_match(seed % 1000000007, kept_viewer(model), model.mode))
         { ..fresh, last_msg: "NEW match ${fresh.last_msg}" }
     }
+}
+
+## Switch between solo (CPU seats) and hotseat (four humans). Switching
+## to solo seats the human at p1 and lets the CPU catch up to p1's turn.
+handle_mode : Model, Str -> Model
+handle_mode = |model, mode| {
+    if mode == "solo" {
+        seated = { ..model, mode: "solo", viewer: "p1", last_msg: "SOLO you are p1; p3 is your CPU partner, p2+p4 are CPU" }
+        with_cpu(seated)
+    } else {
+        { ..model, mode: "hotseat", last_msg: "HOTSEAT four human seats; use as p1..p4 to switch viewer" }
+    }
+}
+
+## After the match: a rematch on the next seed, same mode and viewer.
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.phase != "done" {
+        { ..model, last_msg: "ERROR: match_not_over (next is the rematch after a side reaches 150; restart replays this seed)" }
+    } else {
+        seed = if model.seed >= 1000000006 { 1 } else { model.seed + 1 }
+        fresh = with_cpu(new_match(seed, kept_viewer(model), model.mode))
+        { ..fresh, last_msg: "NEXT match ${fresh.last_msg}" }
+    }
+}
+
+## Replay the same seed in the same mode, keeping the viewer.
+handle_restart : Model -> Model
+handle_restart = |model| {
+    fresh = with_cpu(new_match(model.seed, kept_viewer(model), model.mode))
+    { ..fresh, last_msg: "RESTART ${fresh.last_msg}" }
 }
 
 acting_seat : Model -> U64
@@ -400,6 +496,189 @@ act = |model, seat, text| {
         } else {
             { ..moved, moves: List.append(model.moves, "${seat_name(seat)} ${Str.join_with(words, " ")}") }
         }
+    }
+}
+
+# --- CPU seats and hints ---------------------------------------------------------
+#
+# Fair by construction: a CPU decision reads only that seat's own hand
+# plus public facts (auction, trump, melds, the trick, scores). It never
+# looks at another seat's hand, and it moves through `act`, so its moves
+# are validated and recorded exactly like a human's.
+
+## A hand's best trump suit by its own cards: the meld that suit would
+## give, its length, and a suggested bidding cap (meld plus the counters
+## and partner meld a side can ordinarily expect).
+best_suit : List(U64) -> { suit : U64, meld : U64, cap : U64, len : U64 }
+best_suit = |hand| List.fold(RocList.indices(4), { suit: 0, meld: 0, cap: 0, len: 0 }, |best, st| {
+    meld = meld_of(hand, st).points
+    len = List.len(List.keep_if(hand, |c| suit(c) == st))
+    cap = meld + 9 + len + count_of(hand, card(st, 5))
+    if cap > best.cap or (cap == best.cap and meld > best.meld) {
+        { suit: st, meld: meld, cap: cap, len: len }
+    } else {
+        best
+    }
+})
+
+## How far a CPU seat will bid: its hand's cap, stretched a little when
+## the race to 150 is nearly lost or nearly won.
+cpu_cap : Model, U64 -> U64
+cpu_cap = |model, seat| {
+    base = best_suit(hand_of(model, seat)).cap
+    own = i_at(model.scores, seat % 2)
+    opp = i_at(model.scores, 1 - (seat % 2))
+    if opp >= 120 and opp > own { base + 3 } else if own >= 135 { base + 2 } else { base }
+}
+
+## Score one legal card for the seat on turn, from its hand and the
+## public trick: cash aces, win cheaply when counters are at stake,
+## feed counters to a winning partner, shed low cards otherwise, and
+## keep trump and counters when a trick cannot be won.
+card_score : Model, U64, U64 -> U64
+card_score = |model, seat, c| {
+    if List.is_empty(model.trick) {
+        if rank(c) == 5 and suit(c) != model.trump {
+            900
+        } else if rank(c) == 5 {
+            860
+        } else if !(is_counter(c)) and suit(c) != model.trump {
+            700 - rank(c) * 10
+        } else if !(is_counter(c)) {
+            620 - rank(c) * 10
+        } else {
+            500 - rank(c) * 10
+        }
+    } else {
+        winner = trick_winner(model.trick, model.trump)
+        partner_winning = winner.seat % 2 == seat % 2
+        would_win = trick_winner(List.append(model.trick, { seat: seat, card: c }), model.trump).seat == seat
+        stakes = List.len(List.keep_if(model.trick, |p| is_counter(p.card)))
+        last = List.len(model.trick) == 3
+        trump_penalty = if suit(c) == model.trump { 50 } else { 0 }
+        if partner_winning {
+            if would_win {
+                200 - rank(c) * 10
+            } else if is_counter(c) and (last or rank(winner.card) == 5) {
+                800 + rank(c) * 10
+            } else if is_counter(c) {
+                350
+            } else {
+                700 - rank(c) * 10 - trump_penalty
+            }
+        } else if would_win {
+            duck = if stakes == 0 and !(last) and rank(c) >= 4 { 250 } else { 0 }
+            800 + stakes * 30 - rank(c) * 20 - trump_penalty - duck
+        } else if is_counter(c) {
+            300
+        } else {
+            700 - rank(c) * 10 - trump_penalty
+        }
+    }
+}
+
+## The card the CPU (or a hint) picks for `seat`: its best legal card.
+recommend_card : Model, U64 -> U64
+recommend_card = |model, seat| {
+    legal = legal_cards(model, seat)
+    best = List.fold(legal, { card: List.first(legal) ?? 0, score: 0.U64 }, |acc, c| {
+        score = card_score(model, seat, c)
+        if score > acc.score { { card: c, score: score } } else { acc }
+    })
+    best.card
+}
+
+## One CPU move, in the canonical move text `act` records.
+cpu_move_text : Model, U64 -> Str
+cpu_move_text = |model, seat| {
+    if model.phase == "bid" {
+        partner_holds = model.bidder != none and model.bidder % 2 == seat % 2
+        if !(partner_holds) and floor_bid(model) <= cpu_cap(model, seat) {
+            "bid ${U64.to_str(floor_bid(model))}"
+        } else {
+            "pass"
+        }
+    } else if model.phase == "trump" {
+        "trump ${suit_word(best_suit(hand_of(model, seat)).suit)}"
+    } else if model.phase == "play" {
+        "play ${card_name(recommend_card(model, seat))}"
+    } else {
+        "pass"
+    }
+}
+
+## In solo, run CPU seats until it is the human's (p1) turn or the match
+## ends, and report what they did. A no-op in hotseat or after an error.
+with_cpu : Model -> Model
+with_cpu = |model| {
+    if model.mode != "solo" or Str.starts_with(model.last_msg, "ERROR") {
+        model
+    } else {
+        advanced = List.fold(RocList.indices(400), model, |m, _| {
+            if m.phase == "done" or m.turn == 0 or Str.starts_with(m.last_msg, "ERROR") {
+                m
+            } else {
+                act(m, m.turn, cpu_move_text(m, m.turn))
+            }
+        })
+        cpu_moves = List.drop_first(advanced.moves, List.len(model.moves))
+        # Play summaries omit the card: the trick lines show it, and a
+        # summary naming a card from a finished hand would put a card
+        # that may be held again into the public records.
+        summary = List.map(cpu_moves, |mv| {
+            words = Str.split_on(mv, " ")
+            if arg(words, 1) == "play" { "${arg(words, 0)} plays" } else { mv }
+        })
+        if List.is_empty(cpu_moves) {
+            advanced
+        } else {
+            { ..advanced, last_msg: "${model.last_msg} | CPU: ${Str.join_with(summary, "; ")}" }
+        }
+    }
+}
+
+## Advice for the viewer, from the viewer's own hand and public facts.
+## A spectator gets only the public picture.
+hint_text : Model -> Str
+hint_text = |model| {
+    idx = seat_index(model.viewer)
+    if model.phase == "done" {
+        "HINT match over: ${team_name(model.winner)} won ${scores_text(model.scores)}. next for a rematch, restart to replay this seed"
+    } else if idx >= seats {
+        "HINT spectator: ${goal_text(model)} Auction: ${auction_text(model)}. as p1 to see your hand and get advice"
+    } else if model.phase == "bid" {
+        strong = best_suit(hand_of(model, idx))
+        floor = floor_bid(model)
+        partner_holds = model.bidder != none and model.bidder % 2 == idx % 2 and model.bidder != idx
+        advice = if bool_at(model.passed, idx) {
+            "you passed; your partner carries the auction"
+        } else if model.bidder == idx {
+            "you hold the bid at ${U64.to_str(model.high_bid)}"
+        } else if partner_holds {
+            "partner ${seat_name(model.bidder)} holds ${U64.to_str(model.high_bid)}; pass and let them name trump"
+        } else if floor <= strong.cap {
+            "bid ${U64.to_str(floor)}; stretching past ${U64.to_str(strong.cap)} risks going set and losing the whole bid"
+        } else {
+            "pass; ${U64.to_str(floor)} is past your cap and going set loses the whole bid"
+        }
+        "HINT your best meld is ${U64.to_str(strong.meld)} with ${suit_word(strong.suit)} trump (${U64.to_str(strong.len)} of the suit), suggested cap ${U64.to_str(strong.cap)}: ${advice}. ${goal_text(model)}"
+    } else if model.phase == "trump" {
+        strong = best_suit(hand_of(model, idx))
+        if model.turn == idx {
+            "HINT name ${suit_word(strong.suit)}: meld ${U64.to_str(strong.meld)} and ${U64.to_str(strong.len)} of the suit in your hand. Your side must reach ${U64.to_str(model.high_bid)} from meld plus counters"
+        } else {
+            "HINT ${seat_name(model.bidder)} names trump at ${U64.to_str(model.high_bid)}; your own meld is best with ${suit_word(strong.suit)} (${U64.to_str(strong.meld)})"
+        }
+    } else {
+        stakes = List.len(List.keep_if(model.trick, |p| is_counter(p.card)))
+        standing = if List.is_empty(model.trick) {
+            "you lead"
+        } else {
+            winner = trick_winner(model.trick, model.trump)
+            if winner.seat % 2 == idx % 2 { "partner side is winning the trick" } else { "opponents are winning the trick" }
+        }
+        pick = if model.turn == idx { "play ${card_name(recommend_card(model, idx))} of ${hand_text(legal_cards(model, idx))}" } else { "waiting for ${seat_name(model.turn)}" }
+        "HINT trump is ${suit_word(model.trump)}, your meld is ${U64.to_str(at(model.melds, idx))}, ${U64.to_str(stakes)} counters in the trick, ${standing}: ${pick}. Bid ${U64.to_str(model.high_bid)} by ${seat_name(model.bidder)}"
     }
 }
 
@@ -604,7 +883,7 @@ end_hand = |model| {
     } else {
         winner = if holds(reached, bid_team) { bid_team } else { List.first(reached) ?? 0 }
         done = log({ ..scored, phase: "done", winner: winner }, "game over: ${team_name(winner)} wins")
-        { ..done, last_msg: "GAME ${team_name(winner)} wins ${scores_text(scores)}" }
+        { ..done, last_msg: "GAME ${team_name(winner)} wins ${scores_text(scores)} - next for a rematch, restart to replay this seed" }
     }
 }
 
@@ -623,6 +902,74 @@ auction_text = |model| {
     if model.high_bid == 0 { "no bid yet${passed}" } else { "high bid ${U64.to_str(model.high_bid)} by ${seat_name(model.bidder)}${passed}" }
 }
 
+## Leader, distance to 150, and a warning when the race is close.
+goal_text : Model -> Str
+goal_text = |model| {
+    s0 = i_at(model.scores, 0)
+    s1 = i_at(model.scores, 1)
+    leader = if s0 > s1 {
+        "p1+p3 lead by ${I64.to_str(s0 - s1)}"
+    } else if s1 > s0 {
+        "p2+p4 lead by ${I64.to_str(s1 - s0)}"
+    } else {
+        "tied"
+    }
+    need0 = if s0 >= game_target { 0 } else { game_target - s0 }
+    need1 = if s1 >= game_target { 0 } else { game_target - s1 }
+    race = if (s0 >= 120 or s1 >= 120) and model.phase != "done" { " RACE: a side is within 30 of 150." } else { "" }
+    "goal: first side to 150; ${leader}; p1+p3 needs ${I64.to_str(need0)}, p2+p4 needs ${I64.to_str(need1)}.${race}"
+}
+
+mode_text : Model -> Str
+mode_text = |model| if model.mode == "solo" {
+    "mode: solo - you are p1, p3 is your CPU partner, p2+p4 are CPU (hotseat for four humans)"
+} else {
+    "mode: hotseat - as p1..p4 switches the viewer (solo for CPU seats)"
+}
+
+## Guidance from the viewer's own hand and public facts only.
+guidance_text : Model, U64 -> Str
+guidance_text = |model, idx| {
+    if model.phase == "bid" {
+        strong = best_suit(hand_of(model, idx))
+        "your strength: best meld ${U64.to_str(strong.meld)} with ${suit_word(strong.suit)} trump, suggested cap ${U64.to_str(strong.cap)} (hint for advice)"
+    } else if model.phase == "trump" {
+        strong = best_suit(hand_of(model, idx))
+        "your strength: best meld ${U64.to_str(strong.meld)} with ${suit_word(strong.suit)} trump; the bidding side must reach ${U64.to_str(model.high_bid)}"
+    } else if model.phase == "play" {
+        team = idx % 2
+        meld = at(model.melds, team) + at(model.melds, team + 2)
+        stakes = List.len(List.keep_if(model.trick, |p| is_counter(p.card)))
+        "trump ${suit_word(model.trump)}; your side meld ${U64.to_str(meld)} + counters ${U64.to_str(at(model.counters, team))}; bid ${U64.to_str(model.high_bid)} by ${seat_name(model.bidder)}; ${U64.to_str(stakes)} counters in this trick"
+    } else {
+        ""
+    }
+}
+
+## A contextual button row for the host controls deck / text box /
+## terminal. Play buttons name only the viewer's own legal cards, and
+## only on the viewer's turn, so no hidden card is ever shown.
+buttons_text : Model -> Str
+buttons_text = |model| {
+    idx = seat_index(model.viewer)
+    mode_button = if model.mode == "solo" { "[Hotseat]" } else { "[Solo]" }
+    row = if model.phase == "done" {
+        "[Next] [Restart] ${mode_button} [Help]"
+    } else if idx == model.turn and model.phase == "bid" {
+        "[Bid ${U64.to_str(floor_bid(model))}] [Pass] [Hint] [Restart] ${mode_button}"
+    } else if idx == model.turn and model.phase == "trump" {
+        "[Trump clubs] [Trump diamonds] [Trump spades] [Trump hearts] [Hint] [Restart]"
+    } else if idx == model.turn and model.phase == "play" {
+        plays = Str.join_with(List.map(legal_cards(model, idx), |c| "[Play ${card_name(c)}]"), " ")
+        "${plays} [Hint] [Restart]"
+    } else if model.mode == "hotseat" {
+        "[As ${seat_name(model.turn)}] [Hint] [Solo] [Restart]"
+    } else {
+        "[As p1] [Hint] [Hotseat] [Restart]"
+    }
+    "buttons: ${row}"
+}
+
 ## The lines one viewer may see: only that seat's hand.
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
@@ -636,9 +983,23 @@ projection = |model, viewer| {
         []
     }
     taken = Str.join_with(List.map(RocList.indices(seats), |s| "${seat_name(s)}=${U64.to_str(at(model.tricks_won, s))}"), " ")
+    banner = if model.phase == "done" {
+        verdict = if model.mode == "solo" and model.winner == 0 {
+            "YOU WIN"
+        } else if model.mode == "solo" {
+            "YOU LOSE"
+        } else {
+            "MATCH OVER"
+        }
+        ["*** ${verdict}: ${team_name(model.winner)} wins ${scores_text(model.scores)} ***", "next for a rematch, restart to replay this seed"]
+    } else {
+        []
+    }
     public = List.concat(
-        [
+        List.concat(banner, [
             "scores: ${scores_text(model.scores)} (game ${I64.to_str(game_target)})",
+            goal_text(model),
+            mode_text(model),
             "hand ${U64.to_str(model.hand_no)}, dealer ${seat_name(dealer_of(model.hand_no))}",
             "auction: ${auction_text(model)}",
             "trump: ${suit_word(model.trump)}",
@@ -646,31 +1007,34 @@ projection = |model, viewer| {
             "last trick: ${plays_text(model.last_trick)}",
             "tricks taken: ${taken}",
             "counters: p1+p3=${U64.to_str(at(model.counters, 0))} p2+p4=${U64.to_str(at(model.counters, 1))}",
-        ],
+        ]),
         melds,
     )
     if idx >= seats {
-        public
+        List.append(public, buttons_text(model))
     } else {
         prompt = if model.phase == "done" {
             []
         } else if model.turn != idx {
             ["waiting for ${seat_name(model.turn)}"]
         } else if model.phase == "bid" {
-            ["your turn: bid <points> or pass"]
+            ["your turn: bid at least ${U64.to_str(floor_bid(model))} or pass"]
         } else if model.phase == "trump" {
             ["your turn: trump <suit>"]
         } else {
             ["your turn: play one of ${hand_text(legal_cards(model, idx))}"]
         }
-        List.concat(List.concat(["your hand: ${hand_text(hand_of(model, idx))}"], prompt), public)
+        guidance = guidance_text(model, idx)
+        mine = List.concat(["your hand: ${hand_text(hand_of(model, idx))}"], prompt)
+        with_guidance = if guidance == "" { mine } else { List.append(mine, guidance) }
+        List.append(List.concat(with_guidance, public), buttons_text(model))
     }
 }
 
 status_line : Model -> Str
 status_line = |model| {
     state = if model.phase == "done" { "winner=${team_name(model.winner)}" } else { "turn=${seat_name(model.turn)}" }
-    "PINOCHLE viewer=${model.viewer} hand=${U64.to_str(model.hand_no)} phase=${model.phase} ${state} ${scores_text(model.scores)}"
+    "PINOCHLE viewer=${model.viewer} mode=${model.mode} hand=${U64.to_str(model.hand_no)} phase=${model.phase} ${state} ${scores_text(model.scores)}"
 }
 
 view : Model -> Str
@@ -691,12 +1055,32 @@ layout = |model, width, height| {
             Ui.status_bar_text("pinochle", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
         ]),
     ])
-    Ui.render_json(Ui.doc("Pinochle", root, [
-        Ui.action("pass", "pass", "Pass"),
-        Ui.action("new", "new 1", "New match"),
+    idx = seat_index(model.viewer)
+    context = if model.phase == "done" {
+        [Ui.action("next", "next", "Next match")]
+    } else if idx == model.turn and model.phase == "bid" {
+        [Ui.action("bid", "bid ${U64.to_str(floor_bid(model))}", "Bid ${U64.to_str(floor_bid(model))}"), Ui.action("pass", "pass", "Pass")]
+    } else if idx == model.turn and model.phase == "trump" {
+        List.map(RocList.indices(4), |st| Ui.action("trump-${suit_word(st)}", "trump ${suit_word(st)}", "Trump ${suit_word(st)}"))
+    } else if idx == model.turn and model.phase == "play" {
+        List.map(legal_cards(model, idx), |c| Ui.action("play-${card_name(c)}", "play ${card_name(c)}", "Play ${card_name(c)}"))
+    } else if model.mode == "hotseat" {
+        [Ui.action("as-turn", "as ${seat_name(model.turn)}", "View as ${seat_name(model.turn)}")]
+    } else {
+        [Ui.action("as-p1", "as p1", "View as p1")]
+    }
+    mode_action = if model.mode == "solo" {
+        Ui.action("hotseat", "hotseat", "Hotseat")
+    } else {
+        Ui.action("solo", "solo", "Solo vs CPU")
+    }
+    Ui.render_json(Ui.doc("Pinochle", root, List.concat(context, [
+        Ui.action("hint", "hint", "Hint"),
+        mode_action,
+        Ui.action("restart", "restart", "Restart match"),
         Ui.action("reset", "reset", "Reset match"),
         Ui.action("help", "help", "Help"),
-    ]))
+    ])))
 }
 
 stdio_view : Model -> Str
@@ -711,6 +1095,10 @@ records : Model -> Str
 records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("pinochle") },
     { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "mode", value: RocJson.String(model.mode) },
+    { key: "target", value: RocJson.Number(I64.to_str(game_target)) },
+    { key: "leader", value: RocJson.String(if i_at(model.scores, 0) > i_at(model.scores, 1) { "p1+p3" } else if i_at(model.scores, 1) > i_at(model.scores, 0) { "p2+p4" } else { "tied" }) },
+    { key: "goal", value: RocJson.String(goal_text(model)) },
     { key: "hand", value: num(model.hand_no) },
     { key: "dealer", value: RocJson.String(seat_name(dealer_of(model.hand_no))) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -726,7 +1114,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "scores", value: RocJson.Array(List.map(model.scores, |s| RocJson.Number(I64.to_str(s)))) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
-    { key: "last_msg", value: RocJson.String(model.last_msg) },
+    { key: "last_msg", value: RocJson.String(if Str.starts_with(model.last_msg, "HINT") { "hint given to ${model.viewer}" } else { model.last_msg }) },
     {
         key: "app_result",
         value: RocJson.Object([
@@ -743,13 +1131,17 @@ num = |n| RocJson.Number(U64.to_str(n))
 
 ## A snapshot is the seed and the accepted moves; restore replays them, so
 ## every hand is always the one the seed dealt and no snapshot can move a
-## card. A move list that does not replay is refused.
+## card. A move list that does not replay is refused. The `mode` field is
+## additive: a legacy snapshot without it restores as the hotseat game it
+## was saved from, and CPU moves are already in the move list, so replay
+## never re-runs the CPU.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("PINOCHLE-1") },
     { key: "seed", value: num(model.seed) },
     { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "mode", value: RocJson.String(model.mode) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -773,16 +1165,18 @@ restore = |raw| match RocJson.decode(raw) {
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
+            mode = RocJson.get_string_or(obj, "mode", "hotseat")
             moves = RocJson.get_strings_or(obj, "moves", [])
             steps = RocJson.get_u64_or(obj, "steps", 0)
-            if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(seat_index(viewer) < seats or viewer == "spectator") {
+            if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(seat_index(viewer) < seats or viewer == "spectator") or !(mode == "solo" or mode == "hotseat") or (mode == "solo" and seat_index(viewer) > 0 and seat_index(viewer) < seats) {
                 init(0)
             } else {
-                played = List.fold(moves, new_match(seed, "p1"), replay)
+                played = List.fold(moves, new_match(seed, "p1", mode), replay)
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
+                    caught_up = with_cpu({ ..played, viewer: viewer })
+                    { ..caught_up, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -833,9 +1227,13 @@ points = |text, trump| meld_of(cards(text), trump).points
 ## A hand in play at a chosen moment: hands, trump, the trick so far.
 playing : List(Str), U64, List(Play) -> Model
 playing = |hand_texts, trump, trick| {
-    m = init(7)
+    m = new_match(7, "p1", "hotseat")
     { ..m, phase: "play", hands: List.map(hand_texts, |h| sort_cards(cards(h))), trump: trump, trick: trick, turn: List.len(trick) % seats, bidder: 0, high_bid: 50 }
 }
+
+## A fresh hotseat match, the pre-CPU table the older checks exercise.
+hot : U64 -> Model
+hot = |seed| new_match(seed, "p1", "hotseat")
 
 ## The bid a simple player would go to: its best meld plus 20.
 bot_cap : List(U64) -> U64
@@ -866,6 +1264,29 @@ bot_step = |m| {
 bot_steps : Model, U64 -> Model
 bot_steps = |model, count| List.fold(RocList.indices(count), model, |m, _| bot_step(m))
 
+## One human move in solo: p1 bids to its cap, names its best trump and
+## plays the recommended card; the CPU seats answer inside `update`.
+solo_step : Model -> Model
+solo_step = |m| {
+    if m.phase == "done" or m.turn != 0 {
+        m
+    } else if m.phase == "bid" {
+        partner_holds = m.bidder != none and m.bidder % 2 == 0 and m.bidder != 0
+        if !(partner_holds) and floor_bid(m) <= best_suit(hand_of(m, 0)).cap {
+            run(m, ["bid ${U64.to_str(floor_bid(m))}"])
+        } else {
+            run(m, ["pass"])
+        }
+    } else if m.phase == "trump" {
+        run(m, ["trump ${suit_word(best_suit(hand_of(m, 0)).suit)}"])
+    } else {
+        run(m, ["play ${card_name(recommend_card(m, 0))}"])
+    }
+}
+
+solo_steps : Model, U64 -> Model
+solo_steps = |model, count| List.fold(RocList.indices(count), model, |m, _| solo_step(m))
+
 ## The two-character card names that stand alone in a text.
 card_tokens : Str -> List(U64)
 card_tokens = |text| {
@@ -894,16 +1315,16 @@ expect meld_of(cards("AH TH KH QH JH 9H"), 3).parts == ["run", "dix"] and meld_o
 # A deal: twelve cards each, every card twice, the same seed deals the
 # same cards, and the seat left of the dealer opens the auction.
 expect {
-    m = init(42)
+    m = hot(42)
     every = List.fold(m.hands, [], |acc, h| List.concat(acc, h))
     List.all(m.hands, |h| List.len(h) == 12) and sort_cards(every) == sort_cards(deck)
-    and m.turn == 1 and m.phase == "bid" and init(42).hands == m.hands and init(43).hands != m.hands
+    and m.turn == 1 and m.phase == "bid" and hot(42).hands == m.hands and hot(43).hands != m.hands
 }
 
 # The auction: bids rise from 20, passing leaves it, the last bid standing
 # names trump.
 expect {
-    m = init(42)
+    m = hot(42)
     low = run(m, ["as p2", "bid 10"])
     first = run(m, ["as p2", "bid 20"])
     under = run(first, ["as p3", "bid 20"])
@@ -916,7 +1337,7 @@ expect {
 
 # A passed seat is skipped, and when all four pass the dealer is held to 20.
 expect {
-    m = init(42)
+    m = hot(42)
     skip = run(m, ["as p2", "bid 20", "as p3", "pass", "as p4", "bid 21", "as p1", "pass"])
     held = run(m, ["as p2", "pass", "as p3", "pass", "as p4", "pass", "as p1", "pass"])
     skip.turn == 1 and skip.phase == "bid"
@@ -925,7 +1346,7 @@ expect {
 
 # Naming trump shows every meld, and the winner leads.
 expect {
-    m = run(init(42), ["as p2", "bid 20", "as p3", "pass", "as p4", "pass", "as p1", "pass"])
+    m = run(hot(42), ["as p2", "bid 20", "as p3", "pass", "as p4", "pass", "as p1", "pass"])
     named = run(m, ["as p2", "trump hearts"])
     named.trump == 3 and named.phase == "play" and named.turn == 1
     and named.melds == List.map(RocList.indices(seats), |s| meld_of(hand_of(m, s), 3).points)
@@ -984,42 +1405,45 @@ expect {
 # A whole match between simple players reaches 150, the hands never show up
 # in the records, and snapshot and restore keep the game at every step.
 expect {
-    first = List.fold(RocList.indices(70), [init(42)], |acc, _| List.append(acc, bot_step(List.last(acc) ?? init(42))))
+    first = List.fold(RocList.indices(70), [hot(42)], |acc, _| List.append(acc, bot_step(List.last(acc) ?? hot(42))))
     List.all(first, |s| snapshot(restore(snapshot(s))) == snapshot(s))
 }
 
 expect {
-    first = List.fold(RocList.indices(70), [init(42)], |acc, _| List.append(acc, bot_step(List.last(acc) ?? init(42))))
+    first = List.fold(RocList.indices(70), [hot(42)], |acc, _| List.append(acc, bot_step(List.last(acc) ?? hot(42))))
     List.all(first, |s| records(restore(snapshot(s))) == records(s))
 }
 
 expect {
-    first = List.fold(RocList.indices(70), [init(42)], |acc, _| List.append(acc, bot_step(List.last(acc) ?? init(42))))
+    first = List.fold(RocList.indices(70), [hot(42)], |acc, _| List.append(acc, bot_step(List.last(acc) ?? hot(42))))
     List.all(first, hides_hands)
 }
 
 expect {
-    last = bot_steps(init(42), 3000)
+    last = bot_steps(hot(42), 3000)
     last.phase == "done" and (i_at(last.scores, 0) >= game_target or i_at(last.scores, 1) >= game_target)
 }
 
 expect {
-    last = bot_steps(init(42), 3000)
+    last = bot_steps(hot(42), 3000)
     snapshot(restore(snapshot(last))) == snapshot(last) and records(restore(snapshot(last))) == records(last)
 }
 
 # Restore refuses a move list that does not replay and anything else.
 expect {
-    m = bot_steps(init(42), 6)
+    m = bot_steps(hot(42), 6)
     forged = snapshot({ ..m, moves: RocList.replace_at(m.moves, 0, "p1 bid 50") })
     snapshot(restore(forged)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
     and snapshot(restore(snapshot(m))) == snapshot(m)
 }
 
-# Commands: help, viewers, new matches and unknown words.
+# Commands: help, viewers, new matches and unknown words. Reset now
+# preserves the chosen setup (seed, solo mode, spectator viewer) instead
+# of silently returning to a fresh p1 view.
 expect {
     m = init(42)
+    reset = update(run(m, ["as spectator", "pass"]), 1, "reset")
     Str.starts_with(run(m, ["help"]).last_msg, "COMMANDS:")
     and run(m, ["as p5"]).last_msg == "ERROR: invalid_viewer"
     and run(m, ["new 0"]).last_msg == "ERROR: invalid_seed"
@@ -1030,6 +1454,90 @@ expect {
     and Str.contains(view(m), "Pinochle")
     and run(m, ["usage"]).last_msg == run(m, ["help"]).last_msg
     and Str.contains(run(m, ["help"]).last_msg, "reset")
-    and update(run(m, ["as spectator", "pass"]), 1, "reset") == m
+    and reset.viewer == "spectator" and reset.mode == "solo" and reset.seed == 42
+    and reset.hands == m.hands and reset.turn == m.turn and reset.scores == [0, 0]
     and Str.contains(view(m), "\"reset\"")
+}
+
+# Solo is the default: the CPU seats open the auction and stop at the
+# human's turn, their hands cannot be viewed, and the view carries the
+# goal, guidance and a button row.
+expect {
+    m = init(42)
+    m.mode == "solo" and m.viewer == "p1" and m.turn == 0 and m.phase == "bid"
+    and List.all(m.moves, |mv| !(Str.starts_with(mv, "p1 ")))
+    and Str.starts_with(run(m, ["as p2"]).last_msg, "ERROR: cpu_hand_hidden")
+    and Str.contains(run(m, ["hint"]).last_msg, "suggested cap")
+    and Str.contains(stdio_view(m), "goal: first side to 150")
+    and Str.contains(stdio_view(m), "your strength:")
+    and Str.contains(stdio_view(m), "[Pass]") and Str.contains(stdio_view(m), "[Hint]")
+    and Str.contains(view(m), "\"hint\"")
+    and hides_hands(run(m, ["hint"])) and hides_hands(solo_steps(m, 25))
+    and Str.starts_with(run(m, ["next"]).last_msg, "ERROR: match_not_over")
+}
+
+# A whole solo match against the CPU reaches 150 with no CPU error, the
+# banner shows, next starts a rematch in the same mode, and restart
+# replays the same seed.
+expect {
+    last = solo_steps(init(42), 600)
+    rematch = run(last, ["next"])
+    restarted = run(solo_steps(init(42), 10), ["restart"])
+    last.phase == "done" and (i_at(last.scores, 0) >= game_target or i_at(last.scores, 1) >= game_target)
+    and !(Str.starts_with(last.last_msg, "ERROR"))
+    and (Str.contains(stdio_view(last), "YOU WIN") or Str.contains(stdio_view(last), "YOU LOSE"))
+    and Str.contains(stdio_view(last), "[Next]")
+    and rematch.mode == "solo" and rematch.seed == 43 and rematch.scores == [0, 0]
+    and rematch.hand_no == 1 and rematch.turn == 0 and rematch.phase == "bid"
+    and restarted.seed == 42 and restarted.mode == "solo" and restarted.hands == init(42).hands
+    and hides_hands(last)
+}
+
+# CPU fairness: a CPU decision depends only on its own hand and public
+# facts, so permuting the other seats' hands changes nothing.
+expect {
+    base = hot(42)
+    bidding = { ..base, mode: "solo", turn: 1, phase: "bid" }
+    bidding_swapped = { ..bidding, hands: [hand_of(base, 3), hand_of(base, 1), hand_of(base, 0), hand_of(base, 2)] }
+    playing_base = playing(["AH 9C", "KS QS 9D", "TH JH", "AC KC"], 2, [{ seat: 0, card: parse_card("AH") }])
+    playing_swapped = { ..playing_base, hands: [hand_of(playing_base, 3), hand_of(playing_base, 1), hand_of(playing_base, 0), hand_of(playing_base, 2)] }
+    cpu_move_text(bidding, 1) == cpu_move_text(bidding_swapped, 1)
+    and cpu_move_text(playing_base, 1) == cpu_move_text(playing_swapped, 1)
+}
+
+# Aliases canonicalise to the recorded move forms: raise, a bare suit,
+# a bare card, and a bare bid for the minimum.
+expect {
+    raised = run(hot(42), ["as p2", "raise 20"])
+    bare_bid = run(hot(42), ["as p2", "bid"])
+    trumped = run(hot(42), ["as p2", "bid 20", "as p3", "pass", "as p4", "pass", "as p1", "pass", "as p2", "hearts"])
+    played = run(playing(["AH", "9C", "9D", "9S"], 3, []), ["ah"])
+    raised.moves == ["p2 bid 20"] and bare_bid.moves == ["p2 bid 20"] and bare_bid.high_bid == 20
+    and (List.last(trumped.moves) ?? "") == "p2 trump hearts" and trumped.trump == 3
+    and played.moves == ["p1 play AH"] and played.turn == 1
+    and run(playing(["AH", "9C", "9D", "9S"], 3, []), ["as p2"]).viewer == "p2"
+    and run(hot(42), ["solo"]).mode == "solo" and run(init(42), ["hotseat"]).mode == "hotseat"
+}
+
+# Snapshots: solo state round-trips, and a legacy snapshot with no mode
+# field restores as the hotseat game it was saved from.
+expect {
+    mid = solo_steps(init(42), 25)
+    legacy = restore("{\"v\":\"PINOCHLE-1\",\"seed\":42,\"moves\":[],\"viewer\":\"p1\",\"steps\":0,\"last_msg\":\"\"}")
+    snapshot(restore(snapshot(mid))) == snapshot(mid)
+    and records(restore(snapshot(mid))) == records(mid)
+    and restore(snapshot(mid)).mode == "solo"
+    and legacy.mode == "hotseat" and legacy.turn == 1 and legacy.phase == "bid"
+    and legacy.hands == hot(42).hands
+}
+
+# The done banner and next in hotseat too: no dead end at match end.
+expect {
+    m = playing(["AH", "9C", "9D", "9S"], 3, [])
+    base = { ..m, melds: [30, 20, 10, 0], tricks_won: [5, 3, 3, 0], counters: [20, 3], scores: [100, 0] }
+    won = run(base, ["as p1", "play AH", "as p2", "play 9C", "as p3", "play 9D", "as p4", "play 9S"])
+    rematch = run(won, ["next"])
+    won.phase == "done" and Str.contains(stdio_view(won), "MATCH OVER")
+    and Str.contains(stdio_view(won), "[Next] [Restart]")
+    and rematch.mode == "hotseat" and rematch.scores == [0, 0] and rematch.hand_no == 1 and rematch.turn == 1
 }
