@@ -762,8 +762,13 @@ pub fn run_stress_mem_phase_worker(args: &[String]) -> Result<()> {
         matches!(phase, "open" | "restore" | "replace"),
         "unknown stress memory phase {phase}"
     );
-    let events: u64 = events.parse().context("parse compact fixture event count")?;
-    ensure!((1..=100_000).contains(&events), "event count is out of range");
+    let events: u64 = events
+        .parse()
+        .context("parse compact fixture event count")?;
+    ensure!(
+        (1..=100_000).contains(&events),
+        "event count is out of range"
+    );
     let scratch = tempfile::tempdir().context("create fresh worker's fixture directory")?;
     let path = scratch.path().join("source.jsonl");
     std::fs::copy(fixture, &path).context("copy the prebuilt journal into the worker directory")?;
@@ -773,7 +778,10 @@ pub fn run_stress_mem_phase_worker(args: &[String]) -> Result<()> {
     let (mut journal, recovered) =
         FileJournal::open(&path, STRESS_MEM_WORLD).context("open isolated compact fixture")?;
     let recovered_entries = recovered.len() as u64;
-    ensure!(recovered_entries == events + 2, "unexpected fixture entry count");
+    ensure!(
+        recovered_entries == events + 2,
+        "unexpected fixture entry count"
+    );
     if phase == "open" {
         black_box(&recovered);
     } else {
@@ -785,7 +793,9 @@ pub fn run_stress_mem_phase_worker(args: &[String]) -> Result<()> {
                     event: chat_event(seq, "checkpoint stand-in payload"),
                 })
                 .collect();
-            journal.compact(&replacement).context("replace worker journal")?;
+            journal
+                .compact(&replacement)
+                .context("replace worker journal")?;
         }
         black_box(&restored);
     }
