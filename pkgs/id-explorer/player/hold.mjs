@@ -41,8 +41,10 @@ export function setHoldMode(mode, storage = () => localStorage) {
   return next;
 }
 
-export function isHoldCapable(id) {
-  return movement.has(id) || toggleThrust.has(id) || arcade.has(id);
+export const DEFAULT_NAV_KEYS = Object.freeze(["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"]);
+
+export function isHoldCapable(id, options = {}) {
+  return Boolean(options?.defaultDeck) || movement.has(id) || toggleThrust.has(id) || arcade.has(id);
 }
 
 function resolveMode(option) {
@@ -50,19 +52,51 @@ function resolveMode(option) {
   return raw === "tap" ? "tap" : "hold";
 }
 
+function isDefaultDeckPad(pad, options) {
+  return Boolean(options?.defaultDeck || pad?.classList?.contains?.("default-deck"));
+}
+
 // Install once on the pad after its buttons have been created. The original
 // click stays available for keyboard, assistive tech, tap-per-tick mode and
 // pointerless browsers.
 export function installHold(pad, id, send, active, options = {}) {
-  const keys = movement.get(id);
+  const mappedKeys = movement.get(id);
   const thrustKeys = toggleThrust.get(id);
-  if (!keys && !thrustKeys) return () => {};
+  const customKeys = Array.isArray(options?.keys) ? options.keys : null;
+  const usingDefaultDeck = !mappedKeys && !thrustKeys && (Boolean(customKeys) || isDefaultDeckPad(pad, options));
+  const repeatSet = mappedKeys
+    ? new Set([...mappedKeys])
+    : usingDefaultDeck
+      ? new Set(customKeys ?? DEFAULT_NAV_KEYS)
+      : null;
+  if (!repeatSet && !thrustKeys) return () => {};
   const doc = pad.ownerDocument;
   const win = doc.defaultView;
   const held = new Map();
-  const modeOption = options?.mode ?? "hold";
-  const steering = keys ? !keys.includes("w") && !keys.includes("u") : false;
+  const modeOption = options?.mode ?? (() => getHoldMode());
+  const steering = mappedKeys ? !mappedKeys.includes("w") && !mappedKeys.includes("u") : false;
+  const initialDelay = Number.isFinite(options?.initialDelay) && options.initialDelay >= 0
+    ? options.initialDelay
+    : (steering ? 210 : 320);
+  const repeatDelay = Number.isFinite(options?.repeatDelay) && options.repeatDelay >= 0
+    ? options.repeatDelay
+    : (steering ? 160 : 110);
+  const directSend = Boolean(options?.directSend);
   const activeThrust = new Map();
+
+  function emit(key, button) {
+    if (typeof options?.emit === "function") {
+      options.emit(key, button);
+      return;
+    }
+    if (usingDefaultDeck && !directSend && typeof button.onclick === "function" && typeof button.click === "function") {
+      // Synthetic click has detail === 0, so it passes through the capture guard
+      // and invokes the button's own encoding handler (e.g. player.mjs encode()).
+      button.click();
+      return;
+    }
+    send(key);
+  }
 
   function stop(lane) {
     const entry = held.get(lane);
@@ -81,13 +115,14 @@ export function installHold(pad, id, send, active, options = {}) {
     }
   }
   function cancel() {
-    for (const lane of held.keys()) stop(lane);
+    for (const lane of [...held.keys()]) stop(lane);
     for (const key of [...activeThrust.keys()]) releaseThrust(key);
   }
 
   for (const button of pad.querySelectorAll("button[data-key]")) {
     const key = button.dataset.key;
-    if (key.length !== 1 || !button.setPointerCapture) continue;
+    if (!button.setPointerCapture) continue;
+    if (!usingDefaultDeck && key.length !== 1) continue;
 
     if (thrustKeys && thrustKeys.includes(key)) {
       button.dataset.hold = "thrust";
@@ -106,7 +141,7 @@ export function installHold(pad, id, send, active, options = {}) {
         button.dataset.held = "";
         send(key);
       });
-      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
         button.addEventListener(type, event => {
           const entry = activeThrust.get(key);
           if (entry?.button === button && entry.pointer === event.pointerId) releaseThrust(key);
@@ -121,8 +156,8 @@ export function installHold(pad, id, send, active, options = {}) {
       continue;
     }
 
-    if (!keys || !keys.includes(key)) continue;
-    const lane = "jl".includes(key) && id !== "sokoban" ? 2 : 1;
+    if (!repeatSet || !repeatSet.has(key)) continue;
+    const lane = mappedKeys && "jl".includes(key) && id !== "sokoban" ? 2 : 1;
     button.dataset.hold = "";
     let handled = false;
     button.addEventListener("pointerdown", event => {
@@ -144,12 +179,12 @@ export function installHold(pad, id, send, active, options = {}) {
         if (held.get(lane) !== entry) return;
         if (resolveMode(modeOption) !== "hold" || doc.hidden || !active() || !button.isConnected) return stop(lane);
         // Never catch up a backlog of orders after a slow frame.
-        entry.timer = win.setTimeout(() => press(steering ? 160 : 110), delay);
-        send(key);
+        entry.timer = win.setTimeout(() => press(repeatDelay), delay);
+        emit(key, button);
       }
-      press(steering ? 210 : 320);
+      press(initialDelay);
     });
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
       button.addEventListener(type, event => {
         const entry = held.get(lane);
         if (entry?.button === button && entry.pointer === event.pointerId) stop(lane);

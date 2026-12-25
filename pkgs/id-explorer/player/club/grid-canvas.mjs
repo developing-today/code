@@ -400,22 +400,88 @@ function drawSlipstreamSleds(ctx, state, zones) {
   });
 }
 
-function tilePalette(token, id) {
+export function computeGridLayout({
+  cols = 1,
+  rows = 1,
+  containerWidth = 480,
+  viewportWidth = 480,
+  viewportHeight = 768,
+  padding = 16,
+  headerHeight = 32,
+} = {}) {
+  const colCount = Math.max(1, Math.floor(Number.isFinite(cols) && cols > 0 ? cols : 1));
+  const rowCount = Math.max(1, Math.floor(Number.isFinite(rows) && rows > 0 ? rows : 1));
+  const vw = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 480;
+  const vh = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 768;
+  const cw = Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : vw;
+  // Reserve light horizontal margin on narrow screens so the frame never touches or clips off-screen.
+  const vwCap = vw < 480 ? Math.max(120, vw - 16) : vw;
+  const availW = Math.min(480, cw, vwCap);
+  // When mobile soft keyboard shrinks viewportHeight (e.g. 390x420), scale height down proportionally.
+  const vhCap = vh < 520 ? Math.max(120, Math.min(288, Math.floor(vh * 0.45))) : 288;
+  const frameW = Math.max(120, Math.min(480, Math.floor(availW)));
+  const frameH = Math.max(120, Math.min(288, Math.floor(vhCap)));
+  const pad = Math.min(padding, Math.max(6, Math.floor(frameW * 0.035)));
+  const hdr = Math.min(headerHeight, Math.max(22, Math.floor(frameH * 0.14)));
+  const maxW = Math.max(24, frameW - pad * 2);
+  const maxH = Math.max(24, frameH - hdr - Math.max(8, Math.floor(pad * 0.75)));
+  const fitCell = Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount));
+  // Never inflate cell size above maxW/maxH; only ensure at least 1px for extreme grids.
+  const cell = Math.max(1, fitCell);
+  const boardW = cell * colCount;
+  const boardH = cell * rowCount;
+  const left = Math.round((frameW - boardW) / 2);
+  const top = Math.round(hdr + (frameH - hdr - Math.max(8, Math.floor(pad * 0.75)) - boardH) / 2);
+  return { frameW, frameH, maxW, maxH, cell, boardW, boardH, left, top, padding: pad, headerHeight: hdr };
+}
+
+export function computeExteriorVoid(rows) {
+  const h = Array.isArray(rows) ? rows.length : 0;
+  const w = h > 0 && Array.isArray(rows[0]) ? rows[0].length : 0;
+  const voidSet = new Set();
+  if (!h || !w) return voidSet;
+  const isOpen = (r, c) => {
+    const ch = String(rows[r]?.[c] ?? "").trim();
+    return !ch;
+  };
+  const queue = [];
+  const push = (r, c) => {
+    if (r < 0 || c < 0 || r >= h || c >= w) return;
+    const key = r * w + c;
+    if (voidSet.has(key) || !isOpen(r, c)) return;
+    voidSet.add(key);
+    queue.push([r, c]);
+  };
+  for (let c = 0; c < w; c++) { push(0, c); push(h - 1, c); }
+  for (let r = 0; r < h; r++) { push(r, 0); push(r, w - 1); }
+  for (let i = 0; i < queue.length; i++) {
+    const [r, c] = queue[i];
+    push(r - 1, c);
+    push(r + 1, c);
+    push(r, c - 1);
+    push(r, c + 1);
+  }
+  return voidSet;
+}
+
+export function tilePalette(token, id) {
   const raw = String(token ?? "").trim();
   const fixed = /^\(.\)$/.test(raw);
   const selected = /^\[.\]$/.test(raw);
   const t = (fixed || selected) ? raw[1] : raw;
   if (id === "sokoban") {
-    if (!t) return { bg: "#132245", fg: MUTED, glyph: "" };
-    if (t === "#") return { bg: "#2b3f6c", fg: MUTED, glyph: "" };
-    if (t === ".") return { bg: "#1a2f52", fg: MINT, glyph: "·" };
-    if (t === "$") return { bg: GOLD, fg: INK, glyph: "$" };
-    if (t === "*") return { bg: MINT, fg: INK, glyph: "*" };
+    if (!t) return { bg: "transparent", fg: MUTED, glyph: "", empty: true };
+    if (t === "#") return { bg: "#2b3f6c", fg: MUTED, glyph: "", wall: true };
+    if (t === ".") return { bg: "#172b4d", fg: MINT, glyph: "·", goal: true };
+    if (t === "$") return { bg: GOLD, fg: INK, glyph: "$", crate: true };
+    if (t === "*") return { bg: MINT, fg: INK, glyph: "*", crate: true, goal: true };
     if (t === "@") return { bg: SKY, fg: INK, glyph: "@" };
-    if (t === "+") return { bg: SKY, fg: GOLD, glyph: "+" };
+    if (t === "+") return { bg: SKY, fg: INK, glyph: "@", goal: true };
+    return { bg: "transparent", fg: MUTED, glyph: "", empty: true };
   }
-  if (!t || t === "." || t === " ") return { bg: "#132245", fg: MUTED, glyph: "" };
-  if (t === "#" || t === "█" || t === "+") return { bg: "#263a66", fg: MUTED, glyph: "" };
+  if (!t || t === " ") return { bg: "transparent", fg: MUTED, glyph: "", empty: true };
+  if (t === ".") return { bg: "transparent", fg: "rgba(158,181,217,0.35)", glyph: "·", empty: true };
+  if (t === "#" || t === "█" || t === "+") return { bg: "#263a66", fg: MUTED, glyph: "", wall: true };
   if (t === "@" || t === "P" || t === "S") return { bg: SKY, fg: INK, glyph: t };
   if (t === "*" || t === "$" || t === "G" || t === "H" || t === "E") return { bg: GOLD, fg: INK, glyph: t };
   if (t === "!" || t === "M" || t === "F") return { bg: CORAL, fg: INK, glyph: t };
@@ -428,68 +494,92 @@ function tilePalette(token, id) {
         ? { bg: fixed ? "#284472" : "#1f3258", fg: IVORY, glyph: "0" }
         : { bg: fixed ? "#49c9ea" : SKY, fg: INK, glyph: t };
     }
-    const bg = val >= 64 ? GOLD : val >= 16 ? LILAC : val >= 4 ? MINT : val >= 1 ? "#24497a" : "#132245";
+    const bg = val >= 64 ? GOLD : val >= 16 ? LILAC : val >= 4 ? MINT : val >= 1 ? "#24497a" : "transparent";
     const fg = val >= 4 ? INK : IVORY;
-    return { bg, fg, glyph: t === "0" ? "" : t };
+    return { bg, fg, glyph: t === "0" ? "" : t, empty: val === 0 };
   }
   return { bg: "#1c3363", fg: IVORY, glyph: t.slice(0, 2) };
 }
 
-function drawExtractedGrid(ctx, id, grid, zones) {
-  ctx.fillStyle = INK;
-  ctx.fillRect(0, 0, 480, 288);
-
+function drawExtractedGrid(ctx, id, grid, zones, layout = null) {
   const rowCount = grid.rows.length;
   const colCount = grid.rows[0].length;
-  const maxW = 448;
-  const maxH = 236;
-  const cell = Math.max(8, Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount)));
-  const boardW = cell * colCount;
-  const boardH = cell * rowCount;
-  const left = Math.round((480 - boardW) / 2);
-  const top = Math.round((288 - boardH) / 2) + 8;
+  const metrics = layout ?? computeGridLayout({ cols: colCount, rows: rowCount });
+  const { frameW, frameH, cell, boardW, boardH, left, top } = metrics;
 
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 0, frameW, frameH);
+
+  const panelPadX = Math.min(8, Math.max(4, Math.floor(metrics.padding * 0.5)));
+  const panelTop = Math.max(2, top - Math.min(24, metrics.headerHeight - 4));
+  const panelH = Math.min(frameH - panelTop - 2, boardH + (top - panelTop) + panelPadX);
   ctx.fillStyle = SURFACE;
-  roundRect(ctx, left - 8, top - 24, boardW + 16, boardH + 32, 10);
+  roundRect(ctx, Math.max(2, left - panelPadX), panelTop, Math.min(frameW - 4, boardW + panelPadX * 2), panelH, Math.min(10, Math.max(4, cell * 0.4)));
   ctx.fill();
   ctx.strokeStyle = BORDER;
+  ctx.lineWidth = 1;
   ctx.stroke();
 
+  const labelFontSize = Math.max(10, Math.min(11, Math.round(metrics.headerHeight * 0.36)));
+  const dimText = `${colCount}×${rowCount}`;
   ctx.fillStyle = MUTED;
-  ctx.font = "600 11px ui-monospace, monospace";
-  ctx.textAlign = "left";
+  ctx.font = `600 ${labelFontSize}px ui-monospace, monospace`;
   ctx.textBaseline = "middle";
-  ctx.fillText(id.replaceAll("-", " ").toUpperCase(), left, top - 12);
+  const headerY = panelTop + Math.max(10, Math.round((top - panelTop) / 2));
   ctx.textAlign = "right";
-  ctx.fillText(`${colCount}×${rowCount}`, left + boardW, top - 12);
+  ctx.fillText(dimText, left + boardW, headerY);
+  ctx.textAlign = "left";
+  ctx.fillText(id.replaceAll("-", " ").toUpperCase(), left, headerY, Math.max(36, boardW - 44));
+
+  const voidSet = id === "sokoban" ? computeExteriorVoid(grid.rows) : null;
 
   for (let r = 0; r < rowCount; r++) {
     for (let c = 0; c < colCount; c++) {
       const token = grid.rows[r][c];
+      const trimmed = String(token ?? "").trim();
       const pal = tilePalette(token, id);
-      const isFixed = /^\(.\)$/.test(String(token ?? "").trim());
+      const isFixed = /^\(.\)$/.test(trimmed);
       const x = left + c * cell;
       const y = top + r * cell;
-      if (id==="abyss-ledger") {
-        drawAbyssTile(ctx,token,x,y,cell);
-        zones.push([x,y,cell,cell,()=>abyssStep(grid.rows,c,r)]);
+      if (id === "abyss-ledger") {
+        drawAbyssTile(ctx, token, x, y, cell);
+        zones.push([x, y, cell, cell, () => abyssStep(grid.rows, c, r)]);
+        continue;
+      }
+      const isVoid = Boolean(voidSet?.has(r * colCount + c));
+      if (isVoid) {
         continue;
       }
       const pad = id === "binairo" ? Math.max(1.5, Math.min(3, cell * 0.1)) : (cell >= 16 ? 1.5 : 0.75);
-      ctx.fillStyle = pal.bg;
-      roundRect(ctx, x + pad, y + pad, cell - pad * 2, cell - pad * 2, Math.min(4, cell * 0.2));
-      ctx.fill();
+      if (!pal.empty && pal.bg !== "transparent") {
+        ctx.fillStyle = pal.bg;
+        roundRect(ctx, x + pad, y + pad, Math.max(1, cell - pad * 2), Math.max(1, cell - pad * 2), Math.min(4, cell * 0.2));
+        ctx.fill();
+        if (pal.wall && cell >= 10) {
+          ctx.fillStyle = "rgba(158,181,217,0.18)";
+          ctx.fillRect(x + pad, y + pad, Math.max(1, cell - pad * 2), Math.max(1, Math.min(3, cell * 0.15)));
+        }
+      } else if (id === "sokoban") {
+        // Subtle flat interior floor so rooms remain readable without giant blank tile blocks.
+        ctx.fillStyle = "rgba(11,21,48,0.45)";
+        ctx.fillRect(x, y, cell, cell);
+      }
       if (isFixed) {
         ctx.strokeStyle = "rgba(255,244,204,0.35)";
         ctx.lineWidth = Math.max(1, Math.min(1.5, cell * 0.06));
-        ctx.strokeRect(x + pad + 1, y + pad + 1, cell - pad * 2 - 2, cell - pad * 2 - 2);
+        ctx.strokeRect(x + pad + 1, y + pad + 1, Math.max(1, cell - pad * 2 - 2), Math.max(1, cell - pad * 2 - 2));
       }
-      if (id === "sokoban" && (token === "." || token === "*")) {
-        ctx.strokeStyle = token === "*" ? GOLD : MINT;
+      if (id === "sokoban" && pal.goal && cell >= 8) {
+        ctx.strokeStyle = pal.crate ? GOLD : MINT;
         ctx.lineWidth = Math.max(1, Math.min(2, cell * 0.08));
-        ctx.strokeRect(x + pad + 2, y + pad + 2, cell - pad * 2 - 4, cell - pad * 2 - 4);
+        ctx.strokeRect(x + pad + 2, y + pad + 2, Math.max(1, cell - pad * 2 - 4), Math.max(1, cell - pad * 2 - 4));
       }
-      if (pal.glyph) {
+      if (id === "sokoban" && pal.crate && cell >= 12) {
+        ctx.strokeStyle = "rgba(11,21,48,0.28)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + pad + 2, y + pad + 2, Math.max(1, cell - pad * 2 - 4), Math.max(1, cell - pad * 2 - 4));
+      }
+      if (pal.glyph && (cell >= 9 || !pal.empty)) {
         ctx.fillStyle = pal.fg;
         ctx.font = `700 ${Math.max(8, Math.round(cell * 0.48))}px ui-monospace, monospace`;
         ctx.textAlign = "center";
@@ -499,7 +589,7 @@ function drawExtractedGrid(ctx, id, grid, zones) {
       if (grid.cursor && grid.cursor[0] === c && grid.cursor[1] === r) {
         ctx.strokeStyle = GOLD;
         ctx.lineWidth = 2;
-        ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+        ctx.strokeRect(x + 1, y + 1, Math.max(1, cell - 2), Math.max(1, cell - 2));
       }
       zones.push([
         x, y, cell, cell,
@@ -615,28 +705,47 @@ export function createGridCanvas(id, send) {
 
   const canvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
   let zones = [];
+  let frameW = 480;
+  let frameH = 288;
+  let lastArgs = null;
+  let resizeBound = false;
+  const getViewport = () => {
+    const win = typeof window !== "undefined" ? window : null;
+    const vv = win?.visualViewport;
+    const width = Number.isFinite(vv?.width) && vv.width > 0
+      ? vv.width
+      : (Number.isFinite(win?.innerWidth) && win.innerWidth > 0 ? win.innerWidth : 480);
+    const height = Number.isFinite(vv?.height) && vv.height > 0
+      ? vv.height
+      : (Number.isFinite(win?.innerHeight) && win.innerHeight > 0 ? win.innerHeight : 768);
+    return { width, height };
+  };
+  const applyCanvasStyle = (w, h) => {
+    if (!canvas?.style) return;
+    canvas.style.display = "block";
+    canvas.style.width = "100%";
+    canvas.style.maxWidth = `min(100%, ${w}px)`;
+    canvas.style.maxHeight = `${h}px`;
+    canvas.style.height = "auto";
+    canvas.style.aspectRatio = `${w} / ${h}`;
+    canvas.style.margin = "0.5rem auto";
+    canvas.style.objectFit = "contain";
+    canvas.style.boxSizing = "border-box";
+  };
   if (canvas) {
-    canvas.width = 480;
-    canvas.height = 288;
+    canvas.width = frameW;
+    canvas.height = frameH;
     canvas.className = "midway-scene grid-canvas-art selectable";
     canvas.setAttribute("aria-hidden", "true");
-    if (canvas.style) {
-      canvas.style.display = "block";
-      canvas.style.width = "100%";
-      canvas.style.maxWidth = "480px";
-      canvas.style.height = "auto";
-      canvas.style.margin = "0.5rem auto";
-      canvas.style.objectFit = "contain";
-      canvas.style.boxSizing = "border-box";
-    }
+    applyCanvasStyle(frameW, frameH);
     if (send) {
       if(id==="abyss-ledger")abyssGestures(canvas,send);
       canvas.addEventListener("click", event => {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
-        const scale = Math.min(rect.width / 480, rect.height / 288);
-        const x = (event.clientX - rect.left - rect.width / 2) / scale + 240;
-        const y = (event.clientY - rect.top - rect.height / 2) / scale + 144;
+        const scale = Math.min(rect.width / frameW, rect.height / frameH);
+        const x = (event.clientX - rect.left - rect.width / 2) / scale + frameW / 2;
+        const y = (event.clientY - rect.top - rect.height / 2) / scale + frameH / 2;
         for (let i = zones.length - 1; i >= 0; i--) {
           const [zx, zy, zw, zh, cmd] = zones[i];
           if (x < zx || y < zy || x >= zx + zw || y >= zy + zh) continue;
@@ -649,8 +758,26 @@ export function createGridCanvas(id, send) {
   }
 
   const puzzleState={};
-  return function draw(pre, text, records, enabled = true, snapshot) {
+  const onViewportResize = () => {
+    if (!canvas?.isConnected || !lastArgs?.pre?.isConnected) {
+      if (resizeBound && typeof window !== "undefined") {
+        window.removeEventListener?.("resize", onViewportResize);
+        window.visualViewport?.removeEventListener?.("resize", onViewportResize);
+        resizeBound = false;
+      }
+      return;
+    }
+    draw(lastArgs.pre, lastArgs.text, lastArgs.records, true, lastArgs.snapshot);
+  };
+  const ensureResizeListener = () => {
+    if (resizeBound || typeof window === "undefined" || !canvas?.isConnected) return;
+    resizeBound = true;
+    window.addEventListener?.("resize", onViewportResize);
+    window.visualViewport?.addEventListener?.("resize", onViewportResize);
+  };
+  function draw(pre, text, records, enabled = true, snapshot) {
     if (!pre || !canvas) return false;
+    lastArgs = { pre, text, records, snapshot };
     if(usesPuzzleDeck(id) && send){
       if(!enabled)return true;
       if(drawDeck(pre,id,records,send,puzzleState))return true;
@@ -665,12 +792,30 @@ export function createGridCanvas(id, send) {
     if (!isSlipstream && !grid) return false;
     if (!enabled) return true;
 
+    const vp = getViewport();
+    const containerW = pre.clientWidth > 0 ? pre.clientWidth : (pre.getBoundingClientRect?.().width || vp.width);
+    const useResponsive = !isSlipstream && !arcade && grid;
+    const layout = useResponsive
+      ? computeGridLayout({
+          cols: grid.rows[0].length,
+          rows: grid.rows.length,
+          containerWidth: containerW,
+          viewportWidth: vp.width,
+          viewportHeight: vp.height,
+        })
+      : null;
+    frameW = layout ? layout.frameW : 480;
+    frameH = layout ? layout.frameH : 288;
+    applyCanvasStyle(frameW, frameH);
+
     const density = pre.isConnected
       ? Math.max(1, Math.min(3, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1))
       : Number(pre.dataset?.scale || 1);
-    if (canvas.width !== Math.round(480 * density)) {
-      canvas.width = Math.round(480 * density);
-      canvas.height = Math.round(288 * density);
+    const targetW = Math.round(frameW * density);
+    const targetH = Math.round(frameH * density);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return false;
@@ -678,13 +823,13 @@ export function createGridCanvas(id, send) {
     zones = [];
     ctx.save();
     try {
-      ctx.setTransform(canvas.width / 480, 0, 0, canvas.height / 288, 0, 0);
+      ctx.setTransform(canvas.width / frameW, 0, 0, canvas.height / frameH, 0, 0);
       if (arcade) {
         drawArcade(ctx,id,arcade,zones,records);
       } else if (isSlipstream) {
         drawSlipstreamSleds(ctx, parseSlipstreamState(text, records), zones);
       } else {
-        drawExtractedGrid(ctx, id, grid, zones);
+        drawExtractedGrid(ctx, id, grid, zones, layout);
       }
     } catch {
       return false;
@@ -765,8 +910,10 @@ export function createGridCanvas(id, send) {
       }
       pre.replaceChildren(hud,hidden,canvas,footer);
     }else pre.replaceChildren(title, heading, hidden, canvas, footer);
+    ensureResizeListener();
     return true;
-  };
+  }
+  return draw;
 }
 
 // Each tap is exactly one Roc turn. Recompute after every step so the

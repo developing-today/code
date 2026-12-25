@@ -1,14 +1,42 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clampTerminalPosition, declaredActions, deckPosition, defaultDeck, parseTerminalPosition, textBoxWanted } from "../player/default-controls.mjs";
+import {
+  clampTerminalPosition,
+  createTerminal,
+  declaredActions,
+  deckPosition,
+  defaultDeck,
+  DEFAULT_NAV_KEYS,
+  DEFAULT_TERMINAL_SIZE,
+  HOLD_MODE_KEY,
+  installDefaultHold,
+  parseTerminalPosition,
+  setHoldMode,
+  TERMINAL_POSITION_KEY,
+  textBoxWanted,
+} from "../player/default-controls.mjs";
+import { installHold } from "../player/hold.mjs";
+
+function mulberry32(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 test("an unadapted keyboard game gets nav, confirm, action and back buttons", () => {
   const deck = defaultDeck({ kind: "text", text: "A dark cave." });
   const keys = deck.keys.map(({ key }) => key);
   assert.deepEqual(keys.slice(0, 7), ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight", "Enter", " ", "Escape"]);
   assert.ok(deck.keys.every(({ label, name }) => label && name));
+  assert.ok(deck.keys.slice(0, 4).every(k => k.repeat === true));
+  assert.ok(deck.keys.slice(4, 7).every(k => k.repeat === false));
   assert.equal(deck.textBox, true);
   assert.equal(deck.terminal, true);
+  assert.equal(deck.holdModeKey, HOLD_MODE_KEY);
 });
 
 test("adapted, semantic and utility apps keep their own controls", () => {
@@ -46,11 +74,374 @@ test("deck position defaults to bottom and only top opts out", () => {
   assert.equal(deckPosition("sideways"), "bottom");
 });
 
-test("terminal position is remembered and clamped on screen", () => {
+test("terminal position is remembered and clamped against actual panel dimensions", () => {
   assert.deepEqual(parseTerminalPosition('{"x":40,"y":24}'), { x: 40, y: 24 });
   assert.equal(parseTerminalPosition("junk"), null);
   assert.equal(parseTerminalPosition('{"x":"left"}'), null);
-  assert.deepEqual(clampTerminalPosition({ x: -50, y: 99999 }, { width: 800, height: 600 }), { x: 0, y: 552 });
+  // Default panel size is 360x240 -> maxY = 600 - 240 = 360.
+  assert.deepEqual(
+    clampTerminalPosition({ x: -50, y: 99999 }, { width: 800, height: 600 }),
+    { x: 0, y: 360 },
+  );
+  // Explicit compact panel size preserves caller-supplied bounds.
+  assert.deepEqual(
+    clampTerminalPosition({ x: 9999, y: 9999 }, { width: 800, height: 600 }, { width: 80, height: 48 }),
+    { x: 720, y: 552 },
+  );
+  // Mobile 390px viewport with 360px panel clamps right edge cleanly inside screen (no 280px clip).
+  assert.deepEqual(
+    clampTerminalPosition({ x: 350, y: 700 }, { width: 390, height: 844 }, DEFAULT_TERMINAL_SIZE),
+    { x: 30, y: 604 },
+  );
+  // Panel larger than viewport pins at (0, 0).
+  assert.deepEqual(
+    clampTerminalPosition({ x: 100, y: 100 }, { width: 300, height: 200 }, { width: 420, height: 320 }),
+    { x: 0, y: 0 },
+  );
   const home = clampTerminalPosition(null, { width: 800, height: 600 });
   assert.ok(home.x > 0 && home.y >= 0);
+});
+
+test("PBT oracle: clampTerminalPosition satisfies bounds, idempotence, and finiteness across 2000 random states", () => {
+  // Oracle: for every (pos, view, size), output is finite non-negative-zero integers
+  // with 0 <= x <= max(0, vw - min(sw, vw)), 0 <= y <= max(0, vh - min(sh, vh)),
+  // and clamp(clamp(pos, view, size), view, size) === clamp(pos, view, size).
+  const rng = mulberry32(0x20261225);
+  const weirdValues = [NaN, Infinity, -Infinity, -0, 0, -500, 99999, undefined, null, "42"];
+
+  for (let i = 0; i < 2000; i++) {
+    const pickWeird = i % 10 === 0;
+    const pos = i % 25 === 0
+      ? null
+      : {
+          x: pickWeird ? weirdValues[i % weirdValues.length] : (rng() * 4000 - 1500),
+          y: pickWeird ? weirdValues[(i * 3) % weirdValues.length] : (rng() * 4000 - 1500),
+        };
+    const vw = i % 40 === 0 ? 0 : Math.round((rng() * 2500 + 0.3) * 10) / 10;
+    const vh = i % 45 === 0 ? 0 : Math.round((rng() * 1800 + 0.7) * 10) / 10;
+    const sw = i % 35 === 0 ? 0 : Math.round((rng() * 900) * 10) / 10;
+    const sh = i % 38 === 0 ? 0 : Math.round((rng() * 700) * 10) / 10;
+    const view = { width: vw, height: vh };
+    const size = { width: sw, height: sh };
+
+    const out = clampTerminalPosition(pos, view, size);
+    const maxX = Math.max(0, vw - Math.min(sw, vw));
+    const maxY = Math.max(0, vh - Math.min(sh, vh));
+
+    assert.ok(Number.isFinite(out.x) && Number.isFinite(out.y), `non-finite at i=${i}`);
+    assert.ok(!Object.is(out.x, -0) && !Object.is(out.y, -0), `-0 at i=${i}`);
+    assert.ok(out.x >= 0 && out.x <= maxX, `x out of bounds: ${out.x} not in [0, ${maxX}]`);
+    assert.ok(out.y >= 0 && out.y <= maxY, `y out of bounds: ${out.y} not in [0, ${maxY}]`);
+    assert.deepEqual(clampTerminalPosition(out, view, size), out, `not idempotent at i=${i}`);
+  }
+});
+
+function mockDefaultPad({ keys = ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight", "Enter", " ", "Escape", "f"], mode = "hold", useClickHandlers = false } = {}) {
+  const pending = new Map();
+  let timerId = 0;
+  const win = Object.assign(new EventTarget(), {
+    setTimeout(fn, delay) {
+      const id = ++timerId;
+      pending.set(id, { fn, delay });
+      return id;
+    },
+    clearTimeout(id) { pending.delete(id); },
+  });
+  const doc = Object.assign(new EventTarget(), { defaultView: win, hidden: false });
+  const events = [];
+  const buttons = {};
+  for (const key of keys) {
+    const btn = Object.assign(new EventTarget(), {
+      dataset: { key },
+      isConnected: true,
+      classList: { contains: c => c === "default-deck-key" },
+      setPointerCapture() {},
+      click() {
+        btn.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { detail: 0 }));
+      },
+    });
+    if (useClickHandlers) {
+      btn.onclick = () => events.push(`click:${key}`);
+    }
+    buttons[key] = btn;
+  }
+  const attachClickListeners = () => {
+    for (const [key, btn] of Object.entries(buttons)) {
+      if (useClickHandlers) {
+        btn.addEventListener("click", ev => {
+          if (!ev.defaultPrevented && ev.detail === 0) btn.onclick(ev);
+        });
+      } else {
+        btn.addEventListener("click", () => events.push(key));
+      }
+    }
+  };
+  const padEl = {
+    ownerDocument: doc,
+    classList: { contains: c => c === "default-deck" },
+    querySelectorAll: () => Object.values(buttons),
+  };
+  let ready = true;
+  const fire = () => {
+    const tasks = [...pending.values()];
+    pending.clear();
+    for (const task of tasks) task.fn();
+  };
+  const pointer = (key, type, pointerId = 1, detail = 1) => {
+    buttons[key].dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { button: 0, pointerId, detail }));
+  };
+  return { padEl, buttons, events, pending, win, doc, fire, pointer, attachClickListeners, ready: () => ready, pause: () => { ready = false; }, mode };
+}
+
+test("oracle: default-deck directional buttons hold-to-repeat while core/declared stay tap-only", () => {
+  const m = mockDefaultPad();
+  installDefaultHold(m.padEl, key => m.events.push(key), m.ready, { mode: "hold" });
+  m.attachClickListeners();
+
+  // Nav keys repeat with 320ms initial delay and 110ms repeat delay.
+  m.pointer("ArrowLeft", "pointerdown");
+  assert.deepEqual(m.events, ["ArrowLeft"]);
+  assert.deepEqual([...m.pending.values()].map(t => t.delay), [320]);
+  m.fire();
+  assert.deepEqual(m.events, ["ArrowLeft", "ArrowLeft"]);
+  assert.deepEqual([...m.pending.values()].map(t => t.delay), [110]);
+  m.fire();
+  assert.deepEqual(m.events, ["ArrowLeft", "ArrowLeft", "ArrowLeft"]);
+  m.pointer("ArrowLeft", "pointerup");
+  m.pointer("ArrowLeft", "click");
+  m.fire();
+  assert.deepEqual(m.events, ["ArrowLeft", "ArrowLeft", "ArrowLeft"]);
+  assert.equal(m.pending.size, 0);
+  assert.equal(m.buttons.ArrowLeft.dataset.held, undefined);
+
+  // Non-directional buttons never schedule repeat timers.
+  for (const key of ["Enter", " ", "Escape", "f"]) {
+    assert.equal(m.buttons[key].dataset.hold, undefined);
+    m.pointer(key, "pointerdown");
+    assert.equal(m.pending.size, 0);
+    m.pointer(key, "pointerup");
+    m.pointer(key, "click");
+  }
+  assert.deepEqual(m.events.slice(-4), ["Enter", " ", "Escape", "f"]);
+});
+
+test("oracle: default-deck hold timers stop on pointerup, pointercancel, pointerleave, blur, visibilitychange, and disconnect", () => {
+  const stops = [
+    m => m.pointer("ArrowRight", "pointerup"),
+    m => m.pointer("ArrowRight", "pointercancel"),
+    m => m.pointer("ArrowRight", "pointerleave"),
+    m => m.pointer("ArrowRight", "lostpointercapture"),
+    m => m.win.dispatchEvent(new Event("blur")),
+    m => m.doc.dispatchEvent(new Event("visibilitychange")),
+    m => { m.buttons.ArrowRight.isConnected = false; },
+    m => m.pause(),
+  ];
+  for (const stop of stops) {
+    const m = mockDefaultPad();
+    installDefaultHold(m.padEl, key => m.events.push(key), m.ready, { mode: "hold" });
+    m.pointer("ArrowRight", "pointerdown");
+    stop(m);
+    for (let i = 0; i < 5; i++) m.fire();
+    assert.deepEqual(m.events, ["ArrowRight"]);
+    assert.equal(m.pending.size, 0);
+    assert.equal(m.buttons.ArrowRight.dataset.held, undefined);
+  }
+});
+
+test("oracle: HOLD_MODE_KEY tap mode sends exactly 1 press with zero repeat timers", () => {
+  const saved = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: k => saved.get(k) ?? null,
+    setItem: (k, v) => saved.set(k, v),
+  };
+  try {
+    setHoldMode("tap");
+    assert.equal(saved.get(HOLD_MODE_KEY), "tap");
+    const m = mockDefaultPad();
+    installDefaultHold(m.padEl, key => m.events.push(key), m.ready);
+    m.attachClickListeners();
+    m.pointer("ArrowDown", "pointerdown");
+    assert.equal(m.pending.size, 0);
+    m.pointer("ArrowDown", "pointerup");
+    m.pointer("ArrowDown", "click");
+    assert.deepEqual(m.events, ["ArrowDown"]);
+  } finally {
+    globalThis.localStorage = prevStorage;
+  }
+});
+
+test("oracle: installHold automatically enables default-deck nav keys via button.onclick so player.mjs encoding runs", () => {
+  const m = mockDefaultPad({ useClickHandlers: true });
+  installHold(m.padEl, "unmapped-text-game", key => m.events.push(`raw:${key}`), m.ready, { mode: "hold" });
+  m.attachClickListeners();
+  assert.ok(DEFAULT_NAV_KEYS.every(k => m.buttons[k].dataset.hold === ""));
+  m.pointer("ArrowUp", "pointerdown");
+  m.fire();
+  m.pointer("ArrowUp", "pointerup");
+  m.pointer("ArrowUp", "click");
+  assert.deepEqual(m.events, ["click:ArrowUp", "click:ArrowUp"]);
+});
+
+function createFakeDom(initialWidth = 1024, initialHeight = 768) {
+  const makeEl = tag => {
+    const el = Object.assign(new EventTarget(), {
+      tagName: tag.toUpperCase(),
+      children: [],
+      hidden: false,
+      style: {},
+      attributes: new Map(),
+      isConnected: true,
+      offsetWidth: 0,
+      offsetHeight: 0,
+      textContent: "",
+      value: "",
+      className: "",
+      setAttribute(k, v) { el.attributes.set(k, String(v)); },
+      getAttribute(k) { return el.attributes.get(k); },
+      append(...nodes) {
+        for (const n of nodes) {
+          n.parentNode = el;
+          n.isConnected = true;
+          el.children.push(n);
+        }
+      },
+      remove() {
+        el.isConnected = false;
+        if (el.parentNode) {
+          el.parentNode.children = el.parentNode.children.filter(c => c !== el);
+        }
+      },
+      contains(target) {
+        return target === el || el.children.some(c => c.contains?.(target));
+      },
+      focus() {
+        doc.activeElement = el;
+        el.focusCount = (el.focusCount || 0) + 1;
+      },
+      getBoundingClientRect() {
+        const w = el.hidden ? 0 : (el.mockWidth ?? 360);
+        const h = el.hidden ? 0 : (el.mockHeight ?? 240);
+        const left = Number.parseFloat(el.style.left) || 0;
+        const top = Number.parseFloat(el.style.top) || 0;
+        return { left, top, width: w, height: h, right: left + w, bottom: top + h };
+      },
+    });
+    return el;
+  };
+  const listenerCounts = { winResize: 0, vvResize: 0, docKey: 0 };
+  const visualViewport = Object.assign(new EventTarget(), {
+    width: initialWidth,
+    height: initialHeight,
+    addEventListener(type, fn, opts) {
+      if (type === "resize") listenerCounts.vvResize++;
+      EventTarget.prototype.addEventListener.call(visualViewport, type, fn, opts);
+    },
+    removeEventListener(type, fn, opts) {
+      if (type === "resize") listenerCounts.vvResize--;
+      EventTarget.prototype.removeEventListener.call(visualViewport, type, fn, opts);
+    },
+  });
+  const win = Object.assign(new EventTarget(), {
+    innerWidth: initialWidth,
+    innerHeight: initialHeight,
+    visualViewport,
+    addEventListener(type, fn, opts) {
+      if (type === "resize") listenerCounts.winResize++;
+      EventTarget.prototype.addEventListener.call(win, type, fn, opts);
+    },
+    removeEventListener(type, fn, opts) {
+      if (type === "resize") listenerCounts.winResize--;
+      EventTarget.prototype.removeEventListener.call(win, type, fn, opts);
+    },
+  });
+  const body = makeEl("body");
+  const doc = Object.assign(new EventTarget(), {
+    defaultView: win,
+    body,
+    activeElement: body,
+    createElement: makeEl,
+    addEventListener(type, fn, opts) {
+      if (type === "keydown") listenerCounts.docKey++;
+      EventTarget.prototype.addEventListener.call(doc, type, fn, opts);
+    },
+    removeEventListener(type, fn, opts) {
+      if (type === "keydown") listenerCounts.docKey--;
+      EventTarget.prototype.removeEventListener.call(doc, type, fn, opts);
+    },
+  });
+  return { doc, win, visualViewport, body, listenerCounts, makeEl };
+}
+
+test("oracle: createTerminal re-clamps on resize, closes on Escape, restores focus, and cleans up listeners", () => {
+  const prevDoc = globalThis.document;
+  const prevStorage = globalThis.localStorage;
+  const saved = new Map([[TERMINAL_POSITION_KEY, JSON.stringify({ x: 900, y: 600 })]]);
+  const dom = createFakeDom(1200, 800);
+  globalThis.document = dom.doc;
+  globalThis.localStorage = {
+    getItem: k => saved.get(k) ?? null,
+    setItem: (k, v) => saved.set(k, v),
+  };
+  try {
+    const opener = dom.makeEl("button");
+    dom.body.append(opener);
+    opener.focus();
+
+    const term = createTerminal({ send() {}, view: () => "ok", title: "Terminal" });
+    term.panel.mockWidth = 359;
+    term.panel.mockHeight = 260;
+
+    // Closed terminal holds zero active resize/Escape listeners.
+    assert.deepEqual(dom.listenerCounts, { winResize: 0, vvResize: 0, docKey: 0 });
+
+    // Opening captures opener, attaches listeners, clamps to viewport, focuses input.
+    term.toggle(true);
+    assert.equal(term.open, true);
+    assert.deepEqual(dom.listenerCounts, { winResize: 1, vvResize: 1, docKey: 1 });
+    assert.equal(term.panel.style.left, "841px");
+    assert.equal(term.panel.style.top, "540px");
+
+    // Shrinking to mobile 390x844 re-clamps immediately inside viewport.
+    dom.win.innerWidth = 390;
+    dom.win.innerHeight = 844;
+    dom.visualViewport.width = 390;
+    dom.visualViewport.height = 844;
+    dom.win.dispatchEvent(new Event("resize"));
+    assert.equal(term.panel.style.left, "31px");
+    assert.equal(term.panel.style.top, "540px");
+
+    // Soft-keyboard shrink via visualViewport 390x420 re-clamps vertically too.
+    dom.visualViewport.height = 420;
+    dom.visualViewport.dispatchEvent(new Event("resize"));
+    assert.equal(term.panel.style.top, "160px");
+
+    // Escape closes terminal, stops propagation, detaches listeners, and restores focus to opener.
+    const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    let stopped = false;
+    esc.stopPropagation = () => { stopped = true; };
+    dom.doc.dispatchEvent(esc);
+    assert.equal(term.open, false);
+    assert.equal(stopped, true);
+    assert.equal(esc.defaultPrevented, true);
+    assert.deepEqual(dom.listenerCounts, { winResize: 0, vvResize: 0, docKey: 0 });
+    assert.equal(dom.doc.activeElement, opener);
+
+    // Closing while already closed must not steal focus.
+    const other = dom.makeEl("input");
+    dom.body.append(other);
+    other.focus();
+    term.toggle(false);
+    assert.equal(dom.doc.activeElement, other);
+
+    // Reopen and destroy cleans up listeners and removes panel.
+    term.toggle(true);
+    assert.deepEqual(dom.listenerCounts, { winResize: 1, vvResize: 1, docKey: 1 });
+    term.destroy();
+    assert.deepEqual(dom.listenerCounts, { winResize: 0, vvResize: 0, docKey: 0 });
+    assert.equal(term.panel.isConnected, false);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.localStorage = prevStorage;
+  }
 });
