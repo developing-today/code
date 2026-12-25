@@ -3785,13 +3785,13 @@ issues = [22324]
 [[idea]]
 id = "IDEA-0267"
 title = "Presentation fallback resolver choosing between rungs"
-statement = "Fallback overrides (world glyphs, substitutes, tilesets) are validated and carried, but choosing between rungs is the fallback resolver's job, a later slice."
+statement = "Presentation policy validates and carries world glyph, substitute, and tileset overrides. The deterministic rich/static/tileset/glyph resolver landed in #15615, and tagged Screen v2 cell resolution uses it in #15668. This establishes the core and Screen v2 path, not policy-to-plan asset discovery or a verified fallback matrix across all shells."
 area = "worlds-and-runtime"
 kind = "todo"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/crates/id-core/src/presentation_policy.rs:35"]
+status = "partially-landed"
+sources = ["pkgs/id/crates/id-core/src/presentation_policy.rs", "pkgs/id/crates/id-core/src/presentation_fallback.rs", "pkgs/id/crates/id-core/src/world_presentation.rs"]
 depends_on = "#6013 presentation policy"
 unblocks = "graceful presentation degradation across shells, IDEA-0676, IDEA-0677, IDEA-0680"
 issues = [22326]

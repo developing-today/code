@@ -323,3 +323,78 @@ Both use `RequiredScope::Join` and `DefaultCeiling::Excluded`:
 
 When the Cargo feature `test-provider` is enabled, `EXTRA_CATALOG_ENTRIES`
 appends a single test-only manifest after `CLIENT_CATALOG_ENTRIES`.
+
+## 5. Admission locks
+
+An admission lock narrows an existing world capability for one verb in one
+domain (world, parcel, or room). The host checks the verb's scope before
+checking its lock. A lock cannot grant a scope the caller does not have.
+
+| Verb | Required world scope |
+| --- | --- |
+| `enter` | `JOIN` |
+| `use` | `INPUT` |
+| `speak` | `CHAT` |
+| `build` | `BUILDER` |
+| `delegate` | `DELEGATE` |
+
+### 5.1 Authoring and expression forms
+
+`parse_lock_doc` accepts TOML with one `[lock.<verb>]` table per declared verb.
+Each expression is a single-key object with a kebab-case key:
+
+```toml
+[lock.speak]
+all-of = [{ role = "member" }, { not = { tag = "muted" } }]
+```
+
+The equivalent JSON encoding of the expression is
+`{"all-of":[{"role":"member"},{"not":{"tag":"muted"}}]}`. This is the
+serialized expression shape, not a second input format for `parse_lock_doc`.
+
+| Key | Operand |
+| --- | --- |
+| `all-of`, `any-of` | Array of expressions; an empty `all-of` passes and an empty `any-of` fails. |
+| `not` | A single expression; no descendant may be a `scope` or `lock` atom. |
+| `key`, `member` | 64 hexadecimal characters for an agent key or writer-set ID, respectively; hex is case-insensitive. |
+| `role`, `tag` | A world-held role or tag name. |
+| `scope` | A presented scope: `join`, `chat`, `input`, `delegate`, `history`, `builder`, or `moderator`. |
+| `lock` | An object with `domain` and `verb` fields for another lock in the same world. |
+| `const` | Boolean literal. |
+
+| Limit | Maximum |
+| --- | ---: |
+| `MAX_LOCK_DEPTH` (atom depth is 1) | 12 |
+| `MAX_LOCK_NODES` (per expression) | 128 |
+| `MAX_INDIRECT_HOPS` (per reference path) | 4 |
+| `MAX_NAME_BYTES` (role, tag, or domain name) | 64 |
+| `MAX_LOCK_DOC_BYTES` (TOML input, before parsing) | 16384 |
+
+New names cannot be empty, have surrounding whitespace, or contain control
+characters. Previously persisted names still use length-only validation so
+a world with older journal entries can reopen.
+
+### 5.2 Save refusals and evaluation
+
+| Stable refusal code | Meaning |
+| --- | --- |
+| `lock.parse` | Invalid TOML or lock-document schema. |
+| `lock.too_large` | Authoring document exceeds the byte limit. |
+| `lock.unknown_verb` | Unknown verb in a `[lock.<verb>]` table. |
+| `lock.too_deep` | Expression exceeds the nesting limit. |
+| `lock.too_many_nodes` | Expression exceeds the node count limit. |
+| `lock.bad_name` | Invalid role, tag, or domain name. |
+| `lock.bad_key` | Agent key or writer-set ID is not 64 hex characters. |
+| `lock.unknown_scope` | Unrecognized scope name. |
+| `lock.negated_presented_fact` | A `not` subtree contains a `scope` or `lock` atom. |
+| `lock.cycle` | Saving the lock would introduce a reference cycle. |
+| `lock.too_many_hops` | Saving the lock would exceed the indirect-hop limit. |
+
+Parsing and expression validation are separate from save-time reference
+validation against other locks in the world. A missing reference is legal
+to save but evaluates false until the target exists. An indirect branch
+also evaluates false if following it would exceed the hop limit. An unknown
+role, tag, or writer-set fact evaluates false. These are branch results;
+another branch of an `any-of` can still pass. The ban on negating a
+`scope` or `lock` subtree prevents the requester's missing scope or a
+changing indirect target from becoming an admission rule.
