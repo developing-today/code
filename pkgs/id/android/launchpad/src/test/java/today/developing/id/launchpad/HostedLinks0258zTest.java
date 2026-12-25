@@ -50,12 +50,13 @@ public class HostedLinks0258zTest {
     @Test
     public void previewLinkStringFlagsNonGetCrossOriginRedirectsAndHandoffsSafely() {
         HostedLinks.LinkPreview compactFlagged = HostedLinks.previewLinkString(
-                "id:app/chess?method=POST&redirect=https%3A%2F%2Fevil.example%2Fsteal");
+                "id:app/chess?method=POST&redirect=https://evil.example/steal");
         assertEquals(HostedLinks.LinkKind.IN_LAUNCHPAD, compactFlagged.kind);
         assertTrue(compactFlagged.requiresExplicitConfirm);
         assertEquals("chess", compactFlagged.targetApp);
         assertTrue(compactFlagged.summary.contains("non-GET"));
         assertTrue(compactFlagged.summary.contains("redirect"));
+        assertFalse(compactFlagged.canonicalUrl.contains("evil.example"));
 
         HostedLinks.LinkPreview external = HostedLinks.previewLinkString(
                 "https://example.org/docs/guide?secret=1#frag");

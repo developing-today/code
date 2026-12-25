@@ -39,7 +39,7 @@ final class HostedLinks {
     private static final int MAX_ID = 4096;
     private static final Pattern COMPACT = Pattern.compile("id:[a-zA-Z0-9]");
     private static final Pattern UNSAFE = Pattern.compile(
-            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\\\@\\uFFFD]|//|"
+            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\\\@\\uFFFD]|"
             + "(?:^|[?&#;])(?:android|native-google|pair|cap|capability|secret|token|access_token|"
             + "password|auth|key|credential|session|invite)=", Pattern.CASE_INSENSITIVE);
     private HostedLinks() {}
@@ -50,8 +50,14 @@ final class HostedLinks {
                 || value.getBytes(StandardCharsets.UTF_8).length > MAX_ID) return null;
         try {
             URI id = URI.create(value);
-            if (!id.isOpaque() || UNSAFE.matcher(id.getSchemeSpecificPart()).find()
-                    || (id.getFragment() != null && UNSAFE.matcher(id.getFragment()).find())) return null;
+            String rawPath = id.getRawSchemeSpecificPart();
+            int queryStart = rawPath.indexOf('?');
+            if (queryStart >= 0) rawPath = rawPath.substring(0, queryStart);
+            // Reject authority-like path separators, but keep redirect URLs in query data inert in the Store fragment.
+            String decodedPath = URLDecoder.decode(rawPath, "UTF-8");
+            if (!id.isOpaque() || decodedPath.contains("//") || UNSAFE.matcher(id.getSchemeSpecificPart()).find()
+                    || (id.getFragment() != null && (id.getFragment().contains("//")
+                    || UNSAFE.matcher(id.getFragment()).find()))) return null;
             return OPEN + URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("*", "%2A");
         } catch (IOException | IllegalArgumentException malformed) {
             return null;
