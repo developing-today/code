@@ -543,7 +543,9 @@ claim_and_maybe_ai = |m, idx| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, pid, key| {
+update = |m, pid, raw| {
+    key = if raw == "<" { "a" } else if raw == ">" { "d" } else if raw == "^" { "w" }
+        else if raw == "v" { "s" } else if raw == "light" { "x" } else { raw }
     total = edge_count(m.dim)
     direct = parse_edge_cmd(key, total)
     if pid == 0 { m }
@@ -574,6 +576,11 @@ update = |m, pid, key| {
         { ..m, show_help: !m.show_help }
     } else if key == "undo" or key == "u" {
         apply_undo(m)
+    } else if key == "rematch" {
+        # Winning as A steps up to the next board size; otherwise the
+        # same board again, keeping mode and difficulty either way.
+        if m.outcome == "in_progress" { m }
+        else { fresh(if m.outcome == "A" and m.dim < 4 { m.dim + 1 } else { m.dim }, m.mode, m.diff) }
     } else if m.outcome != "in_progress" {
         m
     } else if key == "a" or key == "left" or key == "prev" {
@@ -711,7 +718,9 @@ view = |m| {
     rule = "--------------------------------------------------------------------------"
     hdr = "LANTERN BOXES [${size_label(m.dim)} ${mode_tag}]   ${status(m)}"
     sub = "A ${a.to_str()}  B ${b.to_str()}   Edges ${List.len(m.moves).to_str()}/${total_e.to_str()}   Box ! = 3-sided hot"
-    footer_base = "${m.note}\n[Left] [Right] [Up] [Down] [Place] [Hint] [Undo] [Reset]\na/d/w/s move  x light []  h hint  u undo  ai bot  reset"
+    hot = hot_count(m.edges, m.dim)
+    danger = if m.outcome == "in_progress" and hot > 0 { "\nDANGER: ${hot.to_str()} hot box(es) ready to claim!" } else { "" }
+    footer_base = "${m.note}${danger}\n[Left] [Right] [Up] [Down] [Place] [Hint] [Undo] [Rematch] [Reset]\na/d/w/s move  x light []  h hint  u undo  ai bot  reset"
     extra = if m.show_help {
         "\nPresets: 3x3 4x4 5x5 | Mode: pvp vsai | Diff: easy normal hard | e00..e${RocText.zero_pad(total_e - 1, 2)}"
     } else {
@@ -1127,3 +1136,15 @@ expect {
 }
 
 expect Str.contains(view(init(0)), "[Place]")
+
+# Lane SJ: button aliases, hot-box danger warning, rematch steps up.
+expect {
+    a_win = play_cmds(init(0), ["e0", "e1", "e2", "e4", "e5", "e6", "e7", "e9", "e10", "e11", "e8", "e3"])
+    almost = play("xxxdxxxxxxxx")
+    update(init(0), 1, "<") == play("a") and update(init(0), 1, "light") == play("x")
+        and update(init(0), 1, "rematch") == init(0)
+        and update(a_win, 1, "rematch").dim == 3 and List.len(update(a_win, 1, "rematch").moves) == 0
+        and update(finish, 1, "rematch").dim == 2
+        and Str.contains(view(almost), "DANGER") and Str.contains(view(init(0)), "[Rematch]")
+        and is_ascii_clean_and_narrow(view(almost))
+}
