@@ -10,7 +10,7 @@ Saves store the last valid measurement, and invalid input retains it. The web, t
 
 ## Challenge mode
 
-Type `challenge` (or press `[Challenge]`) for six deterministic, escalating rounds: guess whole PPI, scaled width, physical width in tenths of an inch, and finally scaled PPI ×10. Answer with `answer N` (for example `answer 92`); exact answers earn full points (100–250 by round), near misses within tolerance earn half, and each win adds a streak bonus of 10 per prior consecutive win. Wrong answers cost 10 points and one of three tries, with WARNING/DANGER feedback — running out of tries loses the round. `hint` reveals a worked clue for 15 points, and `next` advances after a round is decided (or starts the game). The view always shows the score/streak/wins/losses/tries line, the current goal, and the `[Challenge] [Next] [Hint] [Help] [Reset]` button row. Finishing all six rounds gives a grade (S at 1000+, then A/B/C/D); a perfect run scores 1150. The calculator and workspace commands keep working during a challenge, and challenge state is stored in snapshots under a `ch1` header wrapping the unchanged legacy/`ws1` snapshot, so older saves still restore exactly.
+Type `challenge` (or press `[Challenge]`; commands are case-insensitive and work from the buttons, text box, and Quake terminal) for six exact-answer rounds computed by the calculator's own density/dimension/scale maths: PPI ×10, scaled width, physical size in hundredths of an inch, and scaled PPI ×10. Answer with `answer N` (or a bare number); only the exact value counts. Each round allows 3 tries, scoring 100/60/30 by try plus a streak bonus of 10 per prior consecutive win; a wrong answer costs a try and the streak, with WARNING feedback and a DANGER line on the last try. `hint` reveals a worked clue for 15 points, and `next` advances after a round is decided (or starts the game). Reaching the 400-point goal after six rounds is a WIN (otherwise a LOSE), graded S/A/B/C/D against the goal; a perfect run scores 750. Pressing `next` after the finish banks the score into a harder set of six rounds (goal 1100, hints −30, streak carried over). The view always shows the score/goal/streak/wins/losses/tries line, the current goal, and the `[Challenge] [Hint] [Next] [Help] [Reset]` button row. The calculator and workspace commands keep working during a challenge, and challenge state is stored in snapshots under a `ch2` header wrapping the unchanged legacy/`ws1` snapshot, so older saves (including `ch1` challenge saves) still restore exactly; idle snapshots are byte-identical to before.
 
 ## Workspace commands
 
@@ -31,7 +31,7 @@ Declared in `app.toml` (`id = "screen-dpi-aspect"`, `version = "0.1.0"`, `primar
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Web interface**: `mode = "adapter"`, `route = "/screen-dpi-aspect"`, `wasm_bundle = "web/screen-dpi-aspect-web.wasm"`
 - **Surface**: `default_surface = "semantic"`, `line_mode = true`
-- **Capabilities & tests**: `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` and 31 inline `expect` checks in `core/App.roc`
+- **Capabilities & tests**: `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` and 34 inline `expect` checks in `core/App.roc`
 
 Build and test commands:
 
