@@ -910,7 +910,10 @@ make_sovereign_boss = |m| {
 # ---------------------------------------------------------------------------
 
 record_heir_outcome : Model, RunHistory.Outcome, Str -> Model
-record_heir_outcome = |m, outcome, cause| {
+record_heir_outcome = |m, outcome, cause| apart(m, |hero| record_heir_outcome_step(hero, outcome, cause))
+
+record_heir_outcome_step : Model, RunHistory.Outcome, Str -> Model
+record_heir_outcome_step = |m, outcome, cause| {
     loadout = [m.trait_id, m.relic_id, weapon_id(m), armor_id(m)]
     rec = RunHistory.record(m.ledger, {
         player_id: "p1",
@@ -1082,7 +1085,10 @@ strip_brackets = |s| {
 # ancestors, profile and tape. Ember Will / Sovereign Seal never carry:
 # they must be re-earned by clearing the spire in the new bloodline.
 fresh_with_crest : U64, Model -> Model
-fresh_with_crest = |seed, m| {
+fresh_with_crest = |seed, m| apart(m, |hero| fresh_with_crest_step(seed, hero))
+
+fresh_with_crest_step : U64, Model -> Model
+fresh_with_crest_step = |seed, m| {
     base = init(seed)
     is_crest =
         (m.trait_id == "iron_vow" and m.relic_id == "ward_pendant") or
@@ -1152,6 +1158,8 @@ stdio_update = |m, line| {
     }
 }
 
+## Split movement, combat resolution and lineage recording too: a single
+## attack can reach all the enemy, ghost and boss branches.
 ## Run a command as a function of its own (see RocApart). Copied into one
 ## dispatcher, the commands made 6.8 MB of code in one piece, and the browser
 ## needed over 2 GB of memory to compile it.
@@ -1159,7 +1167,10 @@ apart : Model, (Model -> Model) -> Model
 apart = |m, step| RocApart.run(m.floor == 1, m, step)
 
 dispatch : Model, Str, Str, Str -> Model
-dispatch = |m, _cmd, verb, arg1| {
+dispatch = |m, cmd, verb, arg1| apart(m, |hero| dispatch_step(hero, cmd, verb, arg1))
+
+dispatch_step : Model, Str, Str, Str -> Model
+dispatch_step = |m, _cmd, verb, arg1| {
     # Inspect toggles work anytime (including fallen/won)
     if verb == "help" or verb == "?" or verb == "commands" {
         { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
@@ -1323,7 +1334,10 @@ apply_heir_choice = |m, trait_id, relic_id, anc_att| {
 }
 
 cmd_move : Model, I64, I64 -> Model
-cmd_move = |m, dx, dy| {
+cmd_move = |m, dx, dy| apart(m, |hero| cmd_move_step(hero, dx, dy))
+
+cmd_move_step : Model, I64, I64 -> Model
+cmd_move_step = |m, dx, dy| {
     if m.mode != Explore {
         { ..m, notice: "Finish combat first! attack/a, guard/g, skill/k, or flee." }
     } else {
@@ -1708,7 +1722,10 @@ resolve_enemy_turn = |m, eid, scale_pct, label| {
 }
 
 resolve_enemy_turn_paid : Model, Str, U64, Str -> Model
-resolve_enemy_turn_paid = |m, eid, scale_pct, label| {
+resolve_enemy_turn_paid = |m, eid, scale_pct, label| apart(m, |hero| resolve_enemy_turn_paid_step(hero, eid, scale_pct, label))
+
+resolve_enemy_turn_paid_step : Model, Str, U64, Str -> Model
+resolve_enemy_turn_paid_step = |m, eid, scale_pct, label| {
     match find_enemy_by_id(m.enemies, eid) {
         Err(_) => { ..m, mode: Explore, notice: "Foe already vanished." }
         Ok(enemy) => {
@@ -1776,7 +1793,10 @@ resolve_ghost_duel_turn = |m, att, duel, kind| {
 }
 
 resolve_ghost_duel_paid : Model, U64, Combat.DuelState, U64 -> Model
-resolve_ghost_duel_paid = |m, att, duel, kind| {
+resolve_ghost_duel_paid = |m, att, duel, kind| apart(m, |hero| resolve_ghost_duel_paid_step(hero, att, duel, kind))
+
+resolve_ghost_duel_paid_step : Model, U64, Combat.DuelState, U64 -> Model
+resolve_ghost_duel_paid_step = |m, att, duel, kind| {
     # Guard (kind 1) deals no damage this round; skill (kind 2) strikes at
     # skill scale. Previously kind was ignored, so guard was a free attack.
     base_c = make_hero_combatant(m)
@@ -1855,7 +1875,10 @@ resolve_boss_turn = |m, scale_pct, label| {
 }
 
 resolve_boss_turn_paid : Model, U64, Str -> Model
-resolve_boss_turn_paid = |m, scale_pct, label| {
+resolve_boss_turn_paid = |m, scale_pct, label| apart(m, |hero| resolve_boss_turn_paid_step(hero, scale_pct, label))
+
+resolve_boss_turn_paid_step : Model, U64, Str -> Model
+resolve_boss_turn_paid_step = |m, scale_pct, label| {
     match m.mode {
         BossBattle(fight) => {
             synced = sync_hero_into_boss(m, fight)
@@ -1905,7 +1928,10 @@ resolve_boss_turn_paid = |m, scale_pct, label| {
 }
 
 resolve_boss_enemy_tick : Model, Combat.BossFight, Str -> Model
-resolve_boss_enemy_tick = |m, fight, prefix| {
+resolve_boss_enemy_tick = |m, fight, prefix| apart(m, |hero| resolve_boss_enemy_tick_step(hero, fight, prefix))
+
+resolve_boss_enemy_tick_step : Model, Combat.BossFight, Str -> Model
+resolve_boss_enemy_tick_step = |m, fight, prefix| {
     # Advance boss tick for enrage/telegraph/status, then resolve boss counterstrike
     ticked_res = match Combat.boss_tick(fight) {
         Ok(r) => r.fight
