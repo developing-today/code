@@ -15357,8 +15357,8 @@
   {
     "id": "sheets",
     "title": "Sheets",
-    "version": "0.1.0",
-    "description": "Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, and sandbox enforcement.",
+    "version": "0.2.0",
+    "description": "Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, sandbox enforcement, and a 7-round formula-puzzle challenge.",
     "service": false,
     "permissions": [
       "exec.python"
@@ -15514,7 +15514,7 @@
   {
     "id": "shoe-size-convert",
     "title": "Shoe & Clothing Size Converter",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Apparel size conversion tables (US/UK/EU/JP) for shoes and clothing.",
     "service": false,
     "permissions": [],
@@ -16740,7 +16740,7 @@
   {
     "id": "stix-slice",
     "title": "Stix Slice",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Deterministic Qix-style area-slicing arcade game across 5 escalating stages with fast/slow draw scoring, Sparx patrol hazards, and multi-attempt replay overlays.",
     "service": false,
     "permissions": [],
