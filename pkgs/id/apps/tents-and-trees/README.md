@@ -15,7 +15,7 @@ Every `x`/`f` press and every `hint` costs one press from a budget of six presse
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "tents-and-trees"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/tents-and-trees`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tents-and-trees-web.wasm"`, `purity = "pure"`, `permissions = []`, all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; 24 inline `expect` tests in `game/Game.roc`):
+Declared in `app.toml` (`id = "tents-and-trees"`, `name = "Tents and Trees"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/tents-and-trees`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tents-and-trees-web.wasm"`, `purity = "pure"`, `permissions = []`, all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; 24 inline `expect` tests in `game/Game.roc`):
 
 | Platform       | Entrypoint         | Build script            | Output                         |
 | -------------- | ------------------ | ----------------------- | ------------------------------ |
