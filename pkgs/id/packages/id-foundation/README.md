@@ -15,6 +15,11 @@ expect Ratio.compare(1230, 4, 990, 3) == Ok(Less)
 expect Duration.format(3661) == "1:01:01"
 ```
 
+- **Ascii**, **JsonString** and **Sat** are the primitives that sibling
+  packages import instead of copying: bounds-safe `Ascii.byte_at`, whitespace
+  `Ascii.trim`, `JsonString.quote` for a JSON string literal, and saturating
+  `Sat.add`, `Sat.sub`, `Sat.min` and `Sat.max` over U64 (#32030).
+
 - **Decimal** stores unsigned fixed-point amounts in a U64. Choose 0–19 places.
   Inputs are 1–64 UTF-8 bytes of ASCII digits with an optional point and digits
   on both sides. Extra places, including trailing zeros, fail with `Precision`.

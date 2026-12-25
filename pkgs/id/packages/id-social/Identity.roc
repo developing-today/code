@@ -1,3 +1,5 @@
+import foundation.Ascii
+import foundation.JsonString
 ## User and character creation: handles, archetypes, point-buy stats, cosmetics, titles, badges, and JSON encoding.
 Identity := {}.{
     Archetype : [Warrior, Ranger, Mage, Rogue, Cleric, Artificer]
@@ -144,7 +146,7 @@ Identity := {}.{
             Err(TooLong)
         } else if !all_handle_bytes_valid(bytes) {
             Err(InvalidCharacter)
-        } else if is_separator(byte_at(bytes, 0)) or is_separator(byte_at(bytes, n - 1)) {
+        } else if is_separator(Ascii.byte_at(bytes, 0)) or is_separator(Ascii.byte_at(bytes, n - 1)) {
             Err(LeadingOrTrailingSeparator)
         } else if has_consecutive_separators(bytes, 0, n) {
             Err(ConsecutiveSeparators)
@@ -366,69 +368,43 @@ Identity := {}.{
     encode_cosmetics_json : Cosmetics -> Str
     encode_cosmetics_json = |cosmetics|
         Str.join_with([
-            "{\"palette\":${quote_json(cosmetics.palette)}",
-            "\"frame\":${quote_json(cosmetics.frame)}",
-            "\"emblem\":${quote_json(cosmetics.emblem)}",
-            "\"voice\":${quote_json(cosmetics.voice)}}",
+            "{\"palette\":${JsonString.quote(cosmetics.palette)}",
+            "\"frame\":${JsonString.quote(cosmetics.frame)}",
+            "\"emblem\":${JsonString.quote(cosmetics.emblem)}",
+            "\"voice\":${JsonString.quote(cosmetics.voice)}}",
         ], ",")
 
     encode_profile_json : Profile -> Str
     encode_profile_json = |profile| {
-        titles_json = Str.join_with(List.map(profile.titles, quote_json), ",")
+        titles_json = Str.join_with(List.map(profile.titles, JsonString.quote), ",")
         badges_json = Str.join_with(
-            List.map(profile.badges, |b| "{\"id\":${quote_json(b.id)},\"label\":${quote_json(b.label)}}"),
+            List.map(profile.badges, |b| "{\"id\":${JsonString.quote(b.id)},\"label\":${JsonString.quote(b.label)}}"),
             ",",
         )
         Str.join_with([
-            "{\"user_id\":${quote_json(profile.user_id)}",
-            "\"handle\":${quote_json(profile.handle)}",
-            "\"display_name\":${quote_json(profile.display_name)}",
+            "{\"user_id\":${JsonString.quote(profile.user_id)}",
+            "\"handle\":${JsonString.quote(profile.handle)}",
+            "\"display_name\":${JsonString.quote(profile.display_name)}",
             "\"archetype\":\"${archetype_label(profile.archetype)}\"",
             "\"stats\":${encode_stats_json(profile.stats)}",
             "\"spent_points\":${U64.to_str(profile.spent_points)}",
             "\"budget\":${U64.to_str(profile.budget)}",
             "\"cosmetics\":${encode_cosmetics_json(profile.cosmetics)}",
-            "\"active_title\":${quote_json(profile.active_title)}",
+            "\"active_title\":${JsonString.quote(profile.active_title)}",
             "\"titles\":[${titles_json}]",
             "\"badges\":[${badges_json}]}",
         ], ",")
     }
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-is_ws : U8 -> Bool
-is_ws = |b| b == 32 or b == 9 or b == 10 or b == 13
-
 ascii_lower : U8 -> U8
 ascii_lower = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
-
-trim_left_idx : List(U8), U64, U64 -> U64
-trim_left_idx = |bytes, pos, n|
-    if pos >= n {
-        n
-    } else if is_ws(byte_at(bytes, pos)) {
-        trim_left_idx(bytes, pos + 1, n)
-    } else {
-        pos
-    }
-
-trim_right_idx : List(U8), U64 -> U64
-trim_right_idx = |bytes, end|
-    if end == 0 {
-        0
-    } else if is_ws(byte_at(bytes, end - 1)) {
-        trim_right_idx(bytes, end - 1)
-    } else {
-        end
-    }
 
 trim_ascii_bytes : List(U8) -> List(U8)
 trim_ascii_bytes = |bytes| {
     n = List.len(bytes)
-    start = trim_left_idx(bytes, 0, n)
-    end = trim_right_idx(bytes, n)
+    start = Ascii.skip_whitespace(bytes, 0, n)
+    end = Ascii.trim_end_index(bytes, n)
     if start >= end { [] } else { List.sublist(bytes, { start, len: end - start }) }
 }
 
@@ -453,7 +429,7 @@ has_consecutive_separators : List(U8), U64, U64 -> Bool
 has_consecutive_separators = |bytes, idx, n|
     if idx + 1 >= n {
         Bool.False
-    } else if is_separator(byte_at(bytes, idx)) and is_separator(byte_at(bytes, idx + 1)) {
+    } else if is_separator(Ascii.byte_at(bytes, idx)) and is_separator(Ascii.byte_at(bytes, idx + 1)) {
         Bool.True
     } else {
         has_consecutive_separators(bytes, idx + 1, n)
@@ -483,28 +459,3 @@ valid_label = |text, min_len, max_len| {
 
 list_contains_str : List(Str), Str -> Bool
 list_contains_str = |items, needle| List.any(items, |item| item == needle)
-
-quote_json : Str -> Str
-quote_json = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, hex_nibble(hi), hex_nibble(lo)])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
-hex_nibble : U8 -> U8
-hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
