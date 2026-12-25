@@ -8,6 +8,7 @@ A personal calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `r
 - RFC 5545 iCalendar import and export. Import reads `VEVENT` with `UID`, `DTSTART`, `DTEND` or `DURATION`, `SUMMARY`, `RRULE` and `EXDATE`, unfolds folded lines, and reads the first `VALARM` whose `TRIGGER` is a duration at or before the start as the event's alarm; other nested components are ignored. Export writes CRLF lines folded at 75 octets. Importing an export gives the same export.
 - Recurrence follows RFC 5545: `DTSTART` is the first instance, `COUNT` counts instances an `EXDATE` later removes, and a monthly event on the 31st or a yearly one on February 29 skips the months or years without that day.
 - A month grid (Monday first) and an agenda list.
+- An arcade challenge overlay (`challenge`): 5 escalating rounds derived from the calendar's own arithmetic (weekday of a date, days between dates, February's length, a monthly 31st skipping short months, the second Sunday of March), goal solve at least 3. Three tries per round, 100/60/30 points by tries left plus a +10 streak step, `hint` costs 25 once per round, `DANGER` flags the last try and the final round, and win/lose banners carry a grade (S/A/B/C/F). After a win or loss, `next` banks the score and deals a harder set (at any other time `next` still means next month); `reset` clears only the challenge. The view declares the button row `[Challenge] [Hint] [Next] [Help] [Reset]` (with matching host actions) so default controls, the text box and the Quake terminal can drive it; answers work as `answer <choice>` or a bare choice. Challenge state rides the snapshot as additive `ch_*` keys, so older snapshots restore with the challenge idle.
 - Alarms: `alarm <uid> <minutes>` reminds that many minutes (up to four weeks) before every instance, and `alarm <uid> off` drops it. At most 32 events carry one. The app asks the host for `time.now`, then keeps each alarmed event's next fire inside the 30 day horizon scheduled with `schedule.at`, cancels fires that no longer apply with `schedule.cancel`, and on a fire shows `ALARM <uid> <title> at <date time>` and schedules the next instance. A platform without these capabilities still stores, imports and exports alarms.
 - The calendar itself is deterministic; only alarms need the host (`purity = "impure"`, permissions `time.now`, `schedule.at` and `schedule.cancel`). Snapshot and restore carry the events as their own `.ics` export, plus the pending requests and scheduled fires.
 
@@ -30,7 +31,8 @@ Times are kept to the minute; a floating time is read as UTC. An event whose `DT
 - `alarm <uid> <minutes>`, `alarm <uid> off`
 - `zone <uid> <tzid>` (keeps the wall-clock time and reads it in that zone), `zone <uid> utc`
 - `remove <uid>`
-- `month <YYYY-MM>`, `next`, `prev`
+- `month <YYYY-MM>`, `next` (next month, or the harder challenge set after a win/lose), `prev`
+- `challenge`, `answer <choice>` (or a bare choice), `hint`, `reset` (challenge only)
 - `agenda <YYYY-MM-DD> [days]`
 - `import <ics text>` (the whole calendar in one event, line breaks kept)
 - `ics <content line>` (one line at a time; `ics END:VCALENDAR` imports what was collected)

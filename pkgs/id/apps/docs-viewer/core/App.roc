@@ -13,6 +13,11 @@ import lib.RocText
 ## - Dynamic Markdown loading (`load <markdown>`)
 ## - Byte-for-byte deterministic PDF 1.4 export via `id-pdf` (`export_pdf` / `pdf`)
 ## - Container validation: `parse_pdf <raw>` (`corrupt_pdf`) & `parse_epub <raw>` (`corrupt_epub`)
+## - Arcade challenge (`challenge`): 5 escalating rounds quizzing the built-in
+##   document (which section contains X, heading order, search-result picks);
+##   `answer <choice>` or a bare choice, 3 tries/round, 100/60/30 + streak
+##   bonus, one `hint` per round for -25, win at 3+/5 with a grade, and `next`
+##   after a finished set banks the score into a harder set
 ##
 ## Wasm32 safety: never reuses a `Str` after `Str.to_utf8`, never uses `Str.split_on`.
 
@@ -45,6 +50,23 @@ Model : {
     parse_error : Str,
     steps : U64,
     last_msg : Str,
+    ch_state : Str,
+    ch_level : U64,
+    ch_round : U64,
+    ch_tries : U64,
+    ch_score : U64,
+    ch_bank : U64,
+    ch_streak : U64,
+    ch_correct : U64,
+    ch_hint_used : Bool,
+}
+
+ChallengeQ : {
+    prompt : Str,
+    choices : List(Str),
+    answer_idx : U64,
+    accept : Str,
+    hint_text : Str,
 }
 
 App := {}.{
@@ -109,6 +131,15 @@ init = |_seed| {
     parse_error: "",
     steps: 0,
     last_msg: "READY docs-viewer page=1/4",
+    ch_state: "idle",
+    ch_level: 1,
+    ch_round: 0,
+    ch_tries: 3,
+    ch_score: 0,
+    ch_bank: 0,
+    ch_streak: 0,
+    ch_correct: 0,
+    ch_hint_used: Bool.False,
 }
 
 wants : Model -> Str
@@ -121,6 +152,20 @@ update = |model, _pid, raw_ev| {
     rest_bytes = parsed_ev.rest_bytes
     if cmd == "" {
         model
+    } else if cmd == "challenge" {
+        start_challenge(model, 1, 0)
+    } else if cmd == "answer" {
+        answer_challenge(model, RocText.text_of(trim_ascii_ws(rest_bytes)))
+    } else if cmd == "hint" {
+        use_hint(model)
+    } else if cmd == "help" {
+        challenge_model(model, model.ch_state, model.ch_level, model.ch_round, model.ch_tries, model.ch_score, model.ch_bank, model.ch_streak, model.ch_correct, model.ch_hint_used, help_text)
+    } else if cmd == "reset" {
+        challenge_model(model, "idle", 1, 0, 3, 0, 0, 0, 0, Bool.False, "RESET challenge cleared. Type challenge to play. [Challenge] [Hint] [Next] [Help] [Reset]")
+    } else if (cmd == "next" or cmd == "n") and (model.ch_state == "won" or model.ch_state == "lost") {
+        start_challenge(model, model.ch_level + 1, model.ch_bank + model.ch_score)
+    } else if model.ch_state == "playing" and is_bare_choice(model, cmd, rest_bytes) {
+        answer_challenge(model, bare_guess(cmd, rest_bytes))
     } else if cmd == "next" or cmd == "n" {
         doc = parse_markdown(model.markdown)
         total = section_count(doc)
@@ -134,6 +179,15 @@ update = |model, _pid, raw_ev| {
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: "PAGE ${U64.to_str(next_page)}/${U64.to_str(total)}",
         }
@@ -151,6 +205,15 @@ update = |model, _pid, raw_ev| {
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: "PAGE ${U64.to_str(clamped)}/${U64.to_str(total)}",
         }
@@ -169,6 +232,15 @@ update = |model, _pid, raw_ev| {
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: "PAGE ${U64.to_str(clamped)}/${U64.to_str(total)}",
         }
@@ -185,6 +257,15 @@ update = |model, _pid, raw_ev| {
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: if show { "TOC (${U64.to_str(List.len(doc.sections))}): ${Str.join_with(titles, " | ")}" } else { "TOC hidden" },
         }
@@ -201,6 +282,15 @@ update = |model, _pid, raw_ev| {
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: "SEARCH query=${query} hits=${U64.to_str(List.len(hits))}",
         }
@@ -214,6 +304,15 @@ update = |model, _pid, raw_ev| {
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: "SEARCH cleared",
         }
@@ -231,6 +330,15 @@ update = |model, _pid, raw_ev| {
             parse_status: "idle",
             parse_kind: "",
             parse_error: "",
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: "LOAD ok title=${doc.doc_title} pages=${U64.to_str(total)}",
         }
@@ -246,6 +354,15 @@ update = |model, _pid, raw_ev| {
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: "PDF_EXPORT ok bytes=${U64.to_str(pdf_len)} header=%PDF-1.4 eof=%%EOF",
         }
@@ -261,7 +378,16 @@ update = |model, _pid, raw_ev| {
                 parse_status: "ok",
                 parse_kind: "pdf",
                 parse_error: "",
-                steps: model.steps + 1,
+                ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
+            steps: model.steps + 1,
                 last_msg: "PARSE_PDF ok",
             }
         } else {
@@ -274,7 +400,16 @@ update = |model, _pid, raw_ev| {
                 parse_status: "error",
                 parse_kind: "pdf",
                 parse_error: "corrupt_pdf",
-                steps: model.steps + 1,
+                ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
+            steps: model.steps + 1,
                 last_msg: "ERROR corrupt_pdf",
             }
         }
@@ -290,7 +425,16 @@ update = |model, _pid, raw_ev| {
                 parse_status: "ok",
                 parse_kind: "epub",
                 parse_error: "",
-                steps: model.steps + 1,
+                ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
+            steps: model.steps + 1,
                 last_msg: "PARSE_EPUB ok",
             }
         } else {
@@ -303,7 +447,16 @@ update = |model, _pid, raw_ev| {
                 parse_status: "error",
                 parse_kind: "epub",
                 parse_error: "corrupt_epub",
-                steps: model.steps + 1,
+                ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
+            steps: model.steps + 1,
                 last_msg: "ERROR corrupt_epub",
             }
         }
@@ -317,6 +470,15 @@ update = |model, _pid, raw_ev| {
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: "BYE",
         }
@@ -332,8 +494,196 @@ update = |model, _pid, raw_ev| {
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
+            ch_state: model.ch_state,
+            ch_level: model.ch_level,
+            ch_round: model.ch_round,
+            ch_tries: model.ch_tries,
+            ch_score: model.ch_score,
+            ch_bank: model.ch_bank,
+            ch_streak: model.ch_streak,
+            ch_correct: model.ch_correct,
+            ch_hint_used: model.ch_hint_used,
             steps: model.steps + 1,
             last_msg: "STATUS page=${U64.to_str(clamp_page(model.page, total))}/${U64.to_str(total)} doc=${doc.doc_title}",
+        }
+    }
+}
+
+# =========================================================================
+# Arcade Challenge: 5 escalating rounds over the built-in document.
+# Goal: at least 3 of 5 correct. 3 tries/round; correct pays 100/60/30 by
+# try plus a streak bonus of 10 per prior consecutive correct round. One
+# hint per round costs 25 (score floors at 0). After a win or a loss, `next`
+# banks the set score and starts the harder set; idle/playing `next` keeps
+# its original page-navigation meaning.
+# =========================================================================
+
+help_text : Str
+help_text = "HELP next|prev|page <n>|toc [on|off]|search <query>|clear_search|load <markdown>|export_pdf|parse_pdf <raw>|parse_epub <raw>|status|quit -- CHALLENGE: challenge starts 5 rounds (goal 3+/5 correct, 3 tries/round, 100/60/30 + streak bonus); answer <1-4|a-d|choice text> or a bare choice; hint costs 25 once/round; next after a finished set banks score into a harder set; reset clears the challenge. [Challenge] [Hint] [Next] [Help] [Reset]"
+
+challenge_model : Model, Str, U64, U64, U64, U64, U64, U64, U64, Bool, Str -> Model
+challenge_model = |model, state, level, round, tries, score, bank, streak, correct, hint_used, msg| {
+    markdown: model.markdown,
+    page: model.page,
+    search_query: model.search_query,
+    show_toc: model.show_toc,
+    exported_pdf: model.exported_pdf,
+    parse_status: model.parse_status,
+    parse_kind: model.parse_kind,
+    parse_error: model.parse_error,
+    steps: model.steps + 1,
+    last_msg: msg,
+    ch_state: state,
+    ch_level: level,
+    ch_round: round,
+    ch_tries: tries,
+    ch_score: score,
+    ch_bank: bank,
+    ch_streak: streak,
+    ch_correct: correct,
+    ch_hint_used: hint_used,
+}
+
+start_challenge : Model, U64, U64 -> Model
+start_challenge = |model, level, bank| {
+    goal = "CHALLENGE level=${U64.to_str(level)} bank=${U64.to_str(bank)} goal: get at least 3 of 5 correct (3 tries/round, 100/60/30 + streak, hint -25 once/round). "
+    challenge_model(model, "playing", level, 1, 3, 0, bank, 0, 0, Bool.False, "${goal}${challenge_prompt(level, 1)}")
+}
+
+challenge_prompt : U64, U64 -> Str
+challenge_prompt = |level, round| {
+    q = challenge_question(level, round)
+    labelled = List.fold_with_index(q.choices, [], |acc, choice, idx| List.append(acc, "${U64.to_str(idx + 1)}) ${choice}"))
+    danger = if round >= 5 { "DANGER final round! " } else { "" }
+    "${danger}Round ${U64.to_str(round)}/5: ${q.prompt} Choices: ${Str.join_with(labelled, "  ")} -- answer <choice>"
+}
+
+use_hint : Model -> Model
+use_hint = |model| {
+    if model.ch_state != "playing" {
+        challenge_model(model, model.ch_state, model.ch_level, model.ch_round, model.ch_tries, model.ch_score, model.ch_bank, model.ch_streak, model.ch_correct, model.ch_hint_used, "HINT no challenge running. Type challenge to play.")
+    } else if model.ch_hint_used {
+        challenge_model(model, model.ch_state, model.ch_level, model.ch_round, model.ch_tries, model.ch_score, model.ch_bank, model.ch_streak, model.ch_correct, model.ch_hint_used, "HINT already used this round (no charge). ${challenge_prompt(model.ch_level, model.ch_round)}")
+    } else {
+        q = challenge_question(model.ch_level, model.ch_round)
+        score = if model.ch_score >= 25 { model.ch_score - 25 } else { 0 }
+        challenge_model(model, "playing", model.ch_level, model.ch_round, model.ch_tries, score, model.ch_bank, model.ch_streak, model.ch_correct, Bool.True, "HINT -25 score=${U64.to_str(score)}: ${q.hint_text} ${challenge_prompt(model.ch_level, model.ch_round)}")
+    }
+}
+
+bare_guess : Str, List(U8) -> Str
+bare_guess = |cmd, rest_bytes| {
+    rest = RocText.text_of(trim_ascii_ws(rest_bytes))
+    if rest == "" { cmd } else { "${cmd} ${rest}" }
+}
+
+is_bare_choice : Model, Str, List(U8) -> Bool
+is_bare_choice = |model, cmd, rest_bytes| {
+    if cmd == "1" or cmd == "2" or cmd == "3" or cmd == "4" or cmd == "a" or cmd == "b" or cmd == "c" or cmd == "d" {
+        Bool.True
+    } else {
+        # A bare exact choice text (right or wrong) also counts as an answer;
+        # anything else falls through to the normal command dispatch.
+        q = challenge_question(model.ch_level, model.ch_round)
+        guess = RocText.text_of(lowercase_bytes(trim_ascii_ws(Str.to_utf8(bare_guess(cmd, rest_bytes)))))
+        List.any(q.choices, |choice| guess == RocText.text_of(lowercase_bytes(Str.to_utf8(choice))))
+            or guess_is_correct(model, bare_guess(cmd, rest_bytes))
+    }
+}
+
+guess_is_correct : Model, Str -> Bool
+guess_is_correct = |model, raw_guess| {
+    q = challenge_question(model.ch_level, model.ch_round)
+    guess = RocText.text_of(lowercase_bytes(trim_ascii_ws(Str.to_utf8(raw_guess))))
+    picked = if guess == "1" or guess == "a" {
+        1
+    } else if guess == "2" or guess == "b" {
+        2
+    } else if guess == "3" or guess == "c" {
+        3
+    } else if guess == "4" or guess == "d" {
+        4
+    } else {
+        0
+    }
+    correct_text = List.get(q.choices, q.answer_idx - 1) ?? ""
+    if picked > 0 {
+        picked == q.answer_idx
+    } else if guess == RocText.text_of(lowercase_bytes(Str.to_utf8(correct_text))) {
+        Bool.True
+    } else {
+        contains_ci_bytes(guess, Str.to_utf8(q.accept))
+    }
+}
+
+answer_challenge : Model, Str -> Model
+answer_challenge = |model, raw_guess| {
+    if model.ch_state != "playing" {
+        challenge_model(model, model.ch_state, model.ch_level, model.ch_round, model.ch_tries, model.ch_score, model.ch_bank, model.ch_streak, model.ch_correct, model.ch_hint_used, "ANSWER no challenge running. Type challenge to play.")
+    } else if guess_is_correct(model, raw_guess) {
+        base = if model.ch_tries >= 3 { 100 } else if model.ch_tries == 2 { 60 } else { 30 }
+        gained = base + 10 * model.ch_streak
+        score = model.ch_score + gained
+        streak = model.ch_streak + 1
+        correct = model.ch_correct + 1
+        feedback = "CORRECT +${U64.to_str(gained)} streak=${U64.to_str(streak)} score=${U64.to_str(score)} correct=${U64.to_str(correct)}/5. "
+        advance_challenge(model, score, streak, correct, feedback)
+    } else if model.ch_tries > 1 {
+        tries = model.ch_tries - 1
+        danger = if tries == 1 { "DANGER last try! " } else { "" }
+        challenge_model(model, "playing", model.ch_level, model.ch_round, tries, model.ch_score, model.ch_bank, model.ch_streak, model.ch_correct, model.ch_hint_used, "${danger}WRONG tries_left=${U64.to_str(tries)} score=${U64.to_str(model.ch_score)}. ${challenge_prompt(model.ch_level, model.ch_round)}")
+    } else {
+        q = challenge_question(model.ch_level, model.ch_round)
+        correct_text = List.get(q.choices, q.answer_idx - 1) ?? ""
+        feedback = "OUT OF TRIES answer was ${U64.to_str(q.answer_idx)}) ${correct_text}. "
+        advance_challenge(model, model.ch_score, 0, model.ch_correct, feedback)
+    }
+}
+
+advance_challenge : Model, U64, U64, U64, Str -> Model
+advance_challenge = |model, score, streak, correct, feedback| {
+    if model.ch_round >= 5 {
+        total = model.ch_bank + score
+        if correct >= 3 {
+            grade = if score >= 520 { "S" } else if score >= 450 { "A" } else if score >= 350 { "B" } else { "C" }
+            challenge_model(model, "won", model.ch_level, 5, 0, score, model.ch_bank, streak, correct, Bool.False, "${feedback}WIN grade=${grade} correct=${U64.to_str(correct)}/5 score=${U64.to_str(score)} banked_total=${U64.to_str(total)}. Type next for the harder set (banks score) or challenge to replay level 1.")
+        } else {
+            challenge_model(model, "lost", model.ch_level, 5, 0, score, model.ch_bank, streak, correct, Bool.False, "${feedback}LOSE correct=${U64.to_str(correct)}/5 (goal was 3/5) score=${U64.to_str(score)} banked_total=${U64.to_str(total)}. Type next for the harder set (banks score) or challenge to retry level 1.")
+        }
+    } else {
+        round = model.ch_round + 1
+        challenge_model(model, "playing", model.ch_level, round, 3, score, model.ch_bank, streak, correct, Bool.False, "${feedback}${challenge_prompt(model.ch_level, round)}")
+    }
+}
+
+# Deterministic corpus drawn from default_markdown above. Level 1 is the
+# standard set; level 2+ is the harder set (finer details, NOT/sequence/
+# multi-section search picks).
+challenge_question : U64, U64 -> ChallengeQ
+challenge_question = |level, round| {
+    if level <= 1 {
+        if round <= 1 {
+            { prompt: "Which section mentions exact 20-byte xref tables?", choices: ["ID Multiplatform Architecture Guide", "Portable Document Export", "Container Validation", "Offline Verification"], answer_idx: 2, accept: "portable", hint_text: "It is about exporting a document format." }
+        } else if round == 2 {
+            { prompt: "Which section requires PK zip magic bytes for EPUB?", choices: ["Portable Document Export", "Offline Verification", "Container Validation", "ID Multiplatform Architecture Guide"], answer_idx: 3, accept: "container", hint_text: "Think checking archives before rendering." }
+        } else if round == 3 {
+            { prompt: "Which heading immediately follows Portable Document Export?", choices: ["Offline Verification", "ID Multiplatform Architecture Guide", "Portable Document Export", "Container Validation"], answer_idx: 4, accept: "container", hint_text: "Export comes before checking containers." }
+        } else if round == 4 {
+            { prompt: "Which phrase appears in Offline Verification?", choices: ["exact byte offsets for every PDF object", "PK zip magic bytes", "lossless snapshot and restore round-trips", "standard Type 1 fonts"], answer_idx: 3, accept: "lossless", hint_text: "It is about saving and resuming state." }
+        } else {
+            { prompt: "Searching the document for xref hits which sections?", choices: ["Portable Document Export only", "Container Validation only", "Offline Verification only", "Portable Document Export and Container Validation"], answer_idx: 4, accept: "portable and container", hint_text: "xref is written during export and checked during validation." }
+        }
+    } else {
+        if round <= 1 {
+            { prompt: "Which section says the app compiles once to roc-world, roc-web-wasm, and roc-stdio?", choices: ["Container Validation", "ID Multiplatform Architecture Guide", "Offline Verification", "Portable Document Export"], answer_idx: 2, accept: "multiplatform", hint_text: "It is the opening section." }
+        } else if round == 2 {
+            { prompt: "In Portable Document Export, what is step 2?", choices: ["Emit reproducible %PDF-1.4 output", "Parse headings into PDF blocks", "Compute exact byte offsets for every PDF object and startxref", "Validate PK zip magic"], answer_idx: 3, accept: "byte offsets", hint_text: "Parsing is step 1; emitting is step 3." }
+        } else if round == 3 {
+            { prompt: "Which item is NOT listed under Container Validation?", choices: ["%PDF-1. header", "PK zip magic bytes", "%%EOF trailer", "Semantic JSON v1 with Table of Contents"], answer_idx: 4, accept: "semantic", hint_text: "One of these belongs to the opening section." }
+        } else if round == 4 {
+            { prompt: "What is the correct heading order for the whole document?", choices: ["Portable Document Export > Container Validation > Offline Verification > ID Multiplatform Architecture Guide", "ID Multiplatform Architecture Guide > Portable Document Export > Container Validation > Offline Verification", "ID Multiplatform Architecture Guide > Container Validation > Portable Document Export > Offline Verification", "Offline Verification > Container Validation > Portable Document Export > ID Multiplatform Architecture Guide"], answer_idx: 2, accept: "guide > portable", hint_text: "Export, then validation, then offline checks." }
+        } else {
+            { prompt: "Searching the document for pure hits which sections?", choices: ["Portable Document Export only", "Container Validation and Offline Verification", "ID Multiplatform Architecture Guide + Offline Verification", "ID Multiplatform Architecture Guide only"], answer_idx: 3, accept: "guide + offline", hint_text: "The viewer is pure, and so is every state transition." }
         }
     }
 }
@@ -668,10 +1018,31 @@ render_semantic = |model, _w, _h| {
             Ui.button("next", "Next Page"),
             Ui.button(if model.show_toc { "toc off" } else { "toc on" }, if model.show_toc { "Hide Contents" } else { "Show Contents" }),
             Ui.button("export_pdf", "Export PDF 1.4"),
+            Ui.button("challenge", "Challenge"),
+            Ui.button("hint", "Hint"),
+            Ui.button("next", "Next"),
+            Ui.button("help", "Help"),
+            Ui.button("reset", "Reset"),
         ],
     )
 
-    main_col = Ui.panel("Document", List.concat([page_card], List.concat(search_nodes, List.concat(parse_nodes, pdf_nodes))))
+    challenge_lines = if model.ch_state == "playing" {
+        danger = if model.ch_tries == 1 { "DANGER last try! " } else { "" }
+        [
+            Ui.text("${danger}Level ${U64.to_str(model.ch_level)} round ${U64.to_str(model.ch_round)}/5 tries_left=${U64.to_str(model.ch_tries)} score=${U64.to_str(model.ch_score)} bank=${U64.to_str(model.ch_bank)} streak=${U64.to_str(model.ch_streak)} correct=${U64.to_str(model.ch_correct)}/5 goal=3/5"),
+            Ui.text(challenge_prompt(model.ch_level, model.ch_round)),
+        ]
+    } else if model.ch_state == "won" or model.ch_state == "lost" {
+        [Ui.text("Challenge ${model.ch_state}: correct=${U64.to_str(model.ch_correct)}/5 score=${U64.to_str(model.ch_score)} bank=${U64.to_str(model.ch_bank)}. Type next for the harder set (banks score).")]
+    } else {
+        [Ui.text("Arcade challenge: type challenge for 5 rounds over this document (goal 3+/5 correct).")]
+    }
+    challenge_card = Ui.card(
+        "Arcade Challenge",
+        List.concat(challenge_lines, [Ui.text("[Challenge] [Hint] [Next] [Help] [Reset]")]),
+    )
+
+    main_col = Ui.panel("Document", List.concat([page_card, challenge_card], List.concat(search_nodes, List.concat(parse_nodes, pdf_nodes))))
     body = if model.show_toc { Ui.split("h", [30.U16, 70.U16], [toc_nav, main_col]) } else { main_col }
 
     status = Ui.status_bar_text(
@@ -688,6 +1059,10 @@ render_semantic = |model, _w, _h| {
         Ui.action("next", "next", "Next Page"),
         Ui.action("toc", if model.show_toc { "toc off" } else { "toc on" }, if model.show_toc { "Hide Contents" } else { "Show Contents" }),
         Ui.action("export_pdf", "export_pdf", "Export Deterministic PDF 1.4"),
+        Ui.action("challenge", "challenge", "Start Arcade Challenge"),
+        Ui.action("hint", "hint", "Challenge Hint (-25)"),
+        Ui.action("help", "help", "Help"),
+        Ui.action("reset", "reset", "Reset Challenge"),
     ]
 
     Ui.render_json(Ui.doc("Docs Viewer - ${doc.doc_title}", root, actions))
@@ -704,7 +1079,18 @@ stdio_view = |model| {
     toc_lines = if model.show_toc { ["TOC: ${Str.join_with(toc_entries, " | ")}"] } else { [] }
     header = List.concat(List.concat(page_header, toc_lines), ["SECTION [${U64.to_str(sec.page)}]: ${sec.title}"])
     body = List.map(sec.lines, |ln| "  ${ln}")
-    footer = [model.last_msg]
+    challenge_lines = if model.ch_state == "playing" {
+        danger = if model.ch_tries == 1 { "DANGER last try! " } else { "" }
+        [
+            "CHALLENGE ${danger}level=${U64.to_str(model.ch_level)} round=${U64.to_str(model.ch_round)}/5 tries_left=${U64.to_str(model.ch_tries)} score=${U64.to_str(model.ch_score)} bank=${U64.to_str(model.ch_bank)} streak=${U64.to_str(model.ch_streak)} correct=${U64.to_str(model.ch_correct)}/5 goal=3/5",
+            challenge_prompt(model.ch_level, model.ch_round),
+        ]
+    } else if model.ch_state == "won" or model.ch_state == "lost" {
+        ["CHALLENGE ${model.ch_state} correct=${U64.to_str(model.ch_correct)}/5 score=${U64.to_str(model.ch_score)} bank=${U64.to_str(model.ch_bank)} -- next banks score into the harder set"]
+    } else {
+        []
+    }
+    footer = List.concat(challenge_lines, ["[Challenge] [Hint] [Next] [Help] [Reset]", model.last_msg])
     Line.format_lines(List.concat(header, List.concat(body, footer)))
 }
 
@@ -755,6 +1141,16 @@ records = |model| {
             { key: "parse_kind", value: RocJson.String(model.parse_kind) },
             { key: "parse_error", value: RocJson.String(model.parse_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+            { key: "challenge_state", value: RocJson.String(model.ch_state) },
+            { key: "challenge_level", value: RocJson.Number(U64.to_str(model.ch_level)) },
+            { key: "challenge_round", value: RocJson.Number(U64.to_str(model.ch_round)) },
+            { key: "challenge_tries_left", value: RocJson.Number(U64.to_str(model.ch_tries)) },
+            { key: "challenge_score", value: RocJson.Number(U64.to_str(model.ch_score)) },
+            { key: "challenge_bank", value: RocJson.Number(U64.to_str(model.ch_bank)) },
+            { key: "challenge_total", value: RocJson.Number(U64.to_str(model.ch_bank + model.ch_score)) },
+            { key: "challenge_streak", value: RocJson.Number(U64.to_str(model.ch_streak)) },
+            { key: "challenge_correct", value: RocJson.Number(U64.to_str(model.ch_correct)) },
+            { key: "challenge_hint_used", value: RocJson.Bool(model.ch_hint_used) },
         ]),
     "{}")
 }
@@ -774,6 +1170,15 @@ snapshot = |model| {
             { key: "parse_error", value: RocJson.String(model.parse_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
+            { key: "ch_state", value: RocJson.String(model.ch_state) },
+            { key: "ch_level", value: RocJson.Number(U64.to_str(model.ch_level)) },
+            { key: "ch_round", value: RocJson.Number(U64.to_str(model.ch_round)) },
+            { key: "ch_tries", value: RocJson.Number(U64.to_str(model.ch_tries)) },
+            { key: "ch_score", value: RocJson.Number(U64.to_str(model.ch_score)) },
+            { key: "ch_bank", value: RocJson.Number(U64.to_str(model.ch_bank)) },
+            { key: "ch_streak", value: RocJson.Number(U64.to_str(model.ch_streak)) },
+            { key: "ch_correct", value: RocJson.Number(U64.to_str(model.ch_correct)) },
+            { key: "ch_hint_used", value: RocJson.Bool(model.ch_hint_used) },
         ]),
     "{}")
 }
@@ -791,6 +1196,12 @@ restore = |raw| {
                 doc = parse_markdown(md)
                 total = section_count(doc)
                 p = clamp_page(RocJson.get_digits_u64_or(obj, "page", 19, 1), total)
+                raw_state = RocJson.get_string_or(obj, "ch_state", "idle")
+                ch_state = if raw_state == "playing" or raw_state == "won" or raw_state == "lost" { raw_state } else { "idle" }
+                raw_round = json_u64_or(obj, "ch_round", 0)
+                ch_round = if raw_round > 5 { 5 } else if ch_state == "playing" and raw_round < 1 { 1 } else { raw_round }
+                raw_tries = json_u64_or(obj, "ch_tries", 3)
+                ch_level = json_u64_or(obj, "ch_level", 1)
                 {
                     markdown: md,
                     page: p,
@@ -802,6 +1213,15 @@ restore = |raw| {
                     parse_error: RocJson.get_string_or(obj, "parse_error", ""),
                     steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
+                    ch_state: ch_state,
+                    ch_level: if ch_level < 1 { 1 } else { ch_level },
+                    ch_round: ch_round,
+                    ch_tries: if raw_tries > 3 { 3 } else { raw_tries },
+                    ch_score: json_u64_or(obj, "ch_score", 0),
+                    ch_bank: json_u64_or(obj, "ch_bank", 0),
+                    ch_streak: json_u64_or(obj, "ch_streak", 0),
+                    ch_correct: json_u64_or(obj, "ch_correct", 0),
+                    ch_hint_used: RocJson.get_bool_or(obj, "ch_hint_used", Bool.False),
                 }
             }
         }
@@ -981,6 +1401,9 @@ trim_end_ws = |bytes, end| {
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
+json_u64_or : RocJson, Str, U64 -> U64
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
+
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
 
@@ -1130,4 +1553,95 @@ expect {
     and opened.page == 3 and opened_section.title == "Notes"
     and opened.search_query == "needle" and !opened.show_toc
     and Str.contains(view(opened), "\"action\":\"page 2\"")
+}
+
+# Challenge win to completion: bare digit, answer <n>, answer <keyword>;
+# 100+110+120+130+140 = 600 with streak bonus, grade S, DANGER on final round
+expect {
+    c0 = update(init(0), 1, "challenge")
+    c1 = update(c0, 1, "2")
+    c2 = update(c1, 1, "answer 3")
+    c3 = update(c2, 1, "answer container")
+    c4 = update(c3, 1, "answer 3")
+    c5 = update(c4, 1, "answer 4")
+    c0.ch_state == "playing" and c0.ch_round == 1 and c0.ch_tries == 3
+    and Str.contains(c0.last_msg, "goal: get at least 3 of 5")
+    and Str.contains(view(c0), "[Challenge] [Hint] [Next] [Help] [Reset]")
+    and Str.contains(stdio_view(c0), "[Challenge] [Hint] [Next] [Help] [Reset]")
+    and c1.ch_score == 100 and c1.ch_streak == 1
+    and Str.contains(view(c4), "DANGER final round")
+    and c5.ch_state == "won" and c5.ch_correct == 5 and c5.ch_score == 600
+    and Str.contains(c5.last_msg, "WIN grade=S")
+    and Str.contains(records(c5), "\"challenge_state\":\"won\"")
+    and Str.contains(records(c5), "\"challenge_total\":600")
+}
+
+# Challenge hint: -25 once per round, second hint free, then correct still pays
+expect {
+    h0 = update(update(init(0), 1, "challenge"), 1, "b")
+    h1 = update(h0, 1, "hint")
+    h2 = update(h1, 1, "hint")
+    h3 = update(h2, 1, "answer 3")
+    h0.ch_score == 100
+    and h1.ch_score == 75 and h1.ch_hint_used and Str.contains(h1.last_msg, "HINT -25")
+    and h2.ch_score == 75 and Str.contains(h2.last_msg, "already used")
+    and h3.ch_round == 3 and !h3.ch_hint_used and h3.ch_score == 185
+}
+
+# Challenge lose to completion: 3 wrong tries per round reveals the answer,
+# DANGER on the last try, streak resets, final state lost at 0/5
+expect {
+    l0 = update(init(0), 1, "challenge")
+    l1 = update(update(l0, 1, "answer 1"), 1, "answer 1")
+    l2 = update(l1, 1, "answer 1")
+    l3 = update(update(update(l2, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l4 = update(update(update(l3, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l5 = update(update(update(l4, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l6 = update(update(update(l5, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l1.ch_tries == 1 and Str.contains(l1.last_msg, "DANGER last try")
+    and Str.contains(view(l1), "DANGER last try")
+    and l2.ch_round == 2 and l2.ch_tries == 3 and Str.contains(l2.last_msg, "OUT OF TRIES answer was 2)")
+    and l6.ch_state == "lost" and l6.ch_correct == 0 and l6.ch_score == 0 and l6.ch_streak == 0
+    and Str.contains(l6.last_msg, "LOSE")
+}
+
+# Next after a finished set banks the score into the harder set;
+# idle next still navigates pages
+expect {
+    w = update(update(update(update(update(update(init(0), 1, "challenge"), 1, "2"), 1, "answer 3"), 1, "answer 4"), 1, "answer 3"), 1, "answer 4")
+    n1 = update(w, 1, "next")
+    n2 = update(n1, 1, "answer 2")
+    idle_next = update(init(0), 1, "next")
+    w.ch_state == "won"
+    and n1.ch_state == "playing" and n1.ch_level == 2 and n1.ch_round == 1
+    and n1.ch_bank == 600 and n1.ch_score == 0
+    and Str.contains(n1.last_msg, "compiles once")
+    and n2.ch_score == 100 and n2.ch_round == 2
+    and idle_next.page == 2 and idle_next.ch_state == "idle"
+}
+
+# Challenge snapshot round-trip mid-game, and legacy snapshot (no ch_* keys)
+# restores with idle challenge defaults
+expect {
+    m1 = update(update(update(init(0), 1, "challenge"), 1, "2"), 1, "hint")
+    rt = restore(snapshot(m1))
+    legacy = restore("{\"v\":1,\"markdown\":\"# Legacy\\nBody text.\",\"page\":1,\"search_query\":\"\",\"show_toc\":true,\"exported_pdf\":false,\"parse_status\":\"idle\",\"parse_kind\":\"\",\"parse_error\":\"\",\"steps\":7,\"last_msg\":\"OLD\"}")
+    snapshot(rt) == snapshot(m1)
+    and view(rt) == view(m1)
+    and records(rt) == records(m1)
+    and rt.ch_state == "playing" and rt.ch_round == 2 and rt.ch_score == 75 and rt.ch_hint_used
+    and legacy.ch_state == "idle" and legacy.ch_level == 1 and legacy.ch_score == 0 and legacy.ch_bank == 0
+    and legacy.steps == 7 and legacy.last_msg == "OLD"
+    and update(legacy, 1, "challenge").ch_state == "playing"
+}
+
+# Help lists the challenge commands; reset clears challenge state
+expect {
+    helped = update(init(0), 1, "help")
+    playing = update(update(init(0), 1, "challenge"), 1, "2")
+    cleared = update(playing, 1, "reset")
+    Str.contains(helped.last_msg, "challenge starts 5 rounds")
+    and Str.contains(helped.last_msg, "[Challenge] [Hint] [Next] [Help] [Reset]")
+    and cleared.ch_state == "idle" and cleared.ch_score == 0 and cleared.ch_round == 0
+    and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
 }

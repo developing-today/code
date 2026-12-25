@@ -26,6 +26,8 @@ import lib.RocText
 ##   common years are skipped and not counted, as RFC 5545 section 3.3.10
 ##   says, and `DTSTART` is always the first instance.
 ## - Month grid and agenda views.
+## - An arcade challenge overlay (`challenge`): five rounds over the
+##   calendar arithmetic above; see `ch_question`.
 ##
 ## Times are kept to the minute. A floating time is read as UTC. An event
 ## whose `DTSTART` names a `TZID` keeps its wall-clock time in that zone and
@@ -82,6 +84,16 @@ Model : {
     scheduled : List(Alarm),
     fired : U64,
     refused : U64,
+    # Arcade challenge overlay; `ch_mode` is 0 idle, 1 playing, 2 won, 3 lost.
+    ch_mode : U64,
+    ch_level : U64,
+    ch_round : U64,
+    ch_tries : U64,
+    ch_score : U64,
+    ch_banked : U64,
+    ch_streak : U64,
+    ch_correct : U64,
+    ch_hinted : Bool,
 }
 
 Draft : {
@@ -173,6 +185,15 @@ init = |_seed| {
     scheduled: [],
     fired: 0,
     refused: 0,
+    ch_mode: 0,
+    ch_level: 1,
+    ch_round: 0,
+    ch_tries: 0,
+    ch_score: 0,
+    ch_banked: 0,
+    ch_streak: 0,
+    ch_correct: 0,
+    ch_hinted: Bool.False,
 }
 
 ## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
@@ -215,7 +236,11 @@ update = |model, _pid, raw_ev| {
             "alarm" => handle_alarm(model, cmd.args)
             "zone" => handle_zone(model, cmd.args)
             "month" => handle_month(model, cmd.args)
-            "next" => show_month(model, model.month + 1)
+            "next" => if model.ch_mode == 2 or model.ch_mode == 3 { ch_next_set(model) } else { show_month(model, model.month + 1) }
+            "challenge" => ch_start(model, 1, model.ch_banked)
+            "answer" => ch_answer(model, join_from(cmd.args, 0))
+            "hint" => ch_hint(model)
+            "reset" => ch_reset(model)
             "prev" => show_month(model, if model.month > 0 { model.month - 1 } else { 0 })
             "agenda" => handle_agenda(model, cmd.args)
             "export" => {
@@ -228,7 +253,7 @@ update = |model, _pid, raw_ev| {
             }
             "help" => { ..model, last_msg: help_text }
             "quit" => { ..model, last_msg: "BYE cal-personal" }
-            _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
+            _ => if model.ch_mode == 1 { ch_answer(model, Str.join_with(List.prepend(cmd.args, cmd.command), " ")) } else { { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" } }
         }
         if cmd.command == "" {
             next
@@ -243,11 +268,169 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit"
+help_text = "COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next (next month, or harder challenge set after win/lose) | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | challenge (5 rounds, goal solve 3) | answer <choice> or bare <choice> | hint (-25, once per round) | reset (challenge only) | quit"
 
 ## Count a step and drop the export listing from the next view.
 done : Model -> Model
 done = |model| { ..model, exported: Bool.False, steps: model.steps + 1 }
+
+# --- Arcade challenge -------------------------------------------------------
+# Five escalating rounds derived from this app's own calendar arithmetic
+# (`weekday`, `day_number`, `days_in_month`, monthly recurrence skipping
+# short months, and `nth_weekday`); nothing here touches the calendar.
+
+ch_buttons : Str
+ch_buttons = "[Challenge] [Hint] [Next] [Help] [Reset]"
+
+ch_weekday_name : U64 -> Str
+ch_weekday_name = |day| List.get(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], weekday(day)) ?? ""
+
+## February of the leap-rule round: a plain leap year first, then the
+## century rule (2100, 2200, ... are not leap years; 2400 is).
+ch_feb_year : U64 -> U64
+ch_feb_year = |level| if level <= 1 { 2028 } else if level == 2 { 2100 } else { 1900 + level * 100 }
+
+ch_question : U64, U64 -> { prompt : Str, answer : Str, hint : Str }
+ch_question = |level, round| {
+    year = 2025 + level
+    match round {
+        1 => {
+            day = day_number(year, 12, 24)
+            {
+                prompt: "What weekday is ${fmt_date(day)}? (answer e.g. Thursday)",
+                answer: upper_str(ch_weekday_name(day)),
+                hint: "${fmt_date(day_number(year, 12, 1))} is a ${ch_weekday_name(day_number(year, 12, 1))}; count 23 days on.",
+            }
+        }
+        2 => {
+            from = day_number(year, 12, 24)
+            to = day_number(year + 1, 3, 1)
+            {
+                prompt: "How many days from ${fmt_date(from)} to ${fmt_date(to)}? (answer a number)",
+                answer: U64.to_str(to - from),
+                hint: "December has 31 days, January has 31, and February ${U64.to_str(year + 1)} has ${U64.to_str(days_in_month(year + 1, 2))}.",
+            }
+        }
+        3 => {
+            feb = ch_feb_year(level)
+            {
+                prompt: "How many days are in February ${U64.to_str(feb)}? (answer a number)",
+                answer: U64.to_str(days_in_month(feb, 2)),
+                hint: "Leap years divide by 4, except century years, which must divide by 400.",
+            }
+        }
+        4 => {
+            start = day_number(year, 1, 31)
+            # A monthly event on the 31st skips months without one, so the
+            # next occurrence after January is in March.
+            next_day = day_number(year, 3, 31)
+            {
+                prompt: "A monthly event first occurs ${fmt_date(start)}; what is its next occurrence date? (answer YYYY-MM-DD)",
+                answer: fmt_date(next_day),
+                hint: "February ${U64.to_str(year)} has only ${U64.to_str(days_in_month(year, 2))} days, so that month is skipped, not clamped.",
+            }
+        }
+        _ => {
+            day = nth_weekday(year, 3, 2, 6)
+            {
+                prompt: "FINAL ROUND: US daylight saving starts on the second Sunday of March ${U64.to_str(year)}; what date is that? (answer YYYY-MM-DD)",
+                answer: fmt_date(day),
+                hint: "March 1 ${U64.to_str(year)} is a ${ch_weekday_name(day_number(year, 3, 1))}; find the first Sunday, then add 7 days.",
+            }
+        }
+    }
+}
+
+ch_danger : Model -> Str
+ch_danger = |model| {
+    why = if model.ch_tries <= 1 { "last try" } else { "final round" }
+    if model.ch_mode == 1 and (model.ch_tries <= 1 or model.ch_round >= 5) {
+        " DANGER: ${why}!"
+    } else {
+        ""
+    }
+}
+
+ch_status : Model -> Str
+ch_status = |model| match model.ch_mode {
+    1 => "CHALLENGE level=${U64.to_str(model.ch_level)} round=${U64.to_str(model.ch_round)}/5 tries=${U64.to_str(model.ch_tries)} score=${U64.to_str(model.ch_score)} banked=${U64.to_str(model.ch_banked)} streak=${U64.to_str(model.ch_streak)} solved=${U64.to_str(model.ch_correct)}/5 goal=3.${ch_danger(model)} ${ch_question(model.ch_level, model.ch_round).prompt} ${ch_buttons}"
+    2 => "CHALLENGE WON level=${U64.to_str(model.ch_level)} score=${U64.to_str(model.ch_score)} banked=${U64.to_str(model.ch_banked)} solved=${U64.to_str(model.ch_correct)}/5. Type next for a harder set (banks the score) or reset. ${ch_buttons}"
+    3 => "CHALLENGE LOST level=${U64.to_str(model.ch_level)} score=${U64.to_str(model.ch_score)} banked=${U64.to_str(model.ch_banked)} solved=${U64.to_str(model.ch_correct)}/5 goal=3. Type next for a harder set (banks the score) or reset. ${ch_buttons}"
+    _ => "CHALLENGE idle: type challenge for 5 rounds (goal solve 3, hint -25 once per round). banked=${U64.to_str(model.ch_banked)} ${ch_buttons}"
+}
+
+ch_start : Model, U64, U64 -> Model
+ch_start = |model, level, banked| {
+    started = { ..model, ch_mode: 1, ch_level: level, ch_round: 1, ch_tries: 3, ch_score: 0, ch_banked: banked, ch_streak: 0, ch_correct: 0, ch_hinted: Bool.False }
+    { ..started, last_msg: "CHALLENGE STARTED! GOAL: solve at least 3 of 5 rounds (100/60/30 by tries left, +10 per streak step). ${ch_status(started)}" }
+}
+
+## After a win or a loss, `next` banks the score and deals a harder set;
+## at any other time `next` still means next month, as it always has.
+ch_next_set : Model -> Model
+ch_next_set = |model| ch_start(model, model.ch_level + 1, model.ch_banked + model.ch_score)
+
+ch_reset : Model -> Model
+ch_reset = |model| { ..model, ch_mode: 0, ch_level: 1, ch_round: 0, ch_tries: 0, ch_score: 0, ch_banked: 0, ch_streak: 0, ch_correct: 0, ch_hinted: Bool.False, last_msg: "RESET challenge cleared (calendar unchanged). ${ch_buttons}" }
+
+ch_grade : Model -> Str
+ch_grade = |model|
+    if model.ch_correct < 3 { "F" } else if model.ch_score >= 550 { "S" } else if model.ch_score >= 450 { "A" } else if model.ch_score >= 350 { "B" } else { "C" }
+
+## Move on from a settled round, or finish with the win/lose banner.
+ch_advance : Model, Str -> Model
+ch_advance = |model, prefix|
+    if model.ch_round >= 5 {
+        won = model.ch_correct >= 3
+        finished = { ..model, ch_mode: if won { 2 } else { 3 }, ch_tries: 0 }
+        banner = if won {
+            "WINNER! GOAL REACHED grade=${ch_grade(finished)} score=${U64.to_str(finished.ch_score)} solved=${U64.to_str(finished.ch_correct)}/5 banked=${U64.to_str(finished.ch_banked)}."
+        } else {
+            "GAME OVER - YOU LOSE grade=${ch_grade(finished)} score=${U64.to_str(finished.ch_score)} solved=${U64.to_str(finished.ch_correct)}/5 goal=3 banked=${U64.to_str(finished.ch_banked)}."
+        }
+        { ..finished, last_msg: "${prefix} ${banner} Type next for a harder set (banks the score), challenge to restart, or reset. ${ch_buttons}" }
+    } else {
+        moved = { ..model, ch_round: model.ch_round + 1, ch_tries: 3, ch_hinted: Bool.False }
+        { ..moved, last_msg: "${prefix} ${ch_status(moved)}" }
+    }
+
+ch_answer : Model, Str -> Model
+ch_answer = |model, raw|
+    if model.ch_mode != 1 {
+        { ..model, last_msg: "ERROR: no_challenge (type challenge first) ${ch_buttons}" }
+    } else {
+        question = ch_question(model.ch_level, model.ch_round)
+        guess = upper_str(raw)
+        # A weekday may be shortened to at least three letters (Thu).
+        is_right = guess == question.answer or (model.ch_round == 1 and Str.count_utf8_bytes(guess) >= 3 and Str.starts_with(question.answer, guess))
+        if is_right {
+            base = match model.ch_tries {
+                3 => 100
+                2 => 60
+                _ => 30
+            }
+            points = base + model.ch_streak * 10
+            settled = { ..model, ch_score: model.ch_score + points, ch_streak: model.ch_streak + 1, ch_correct: model.ch_correct + 1 }
+            ch_advance(settled, "CORRECT! +${U64.to_str(points)} points (score=${U64.to_str(settled.ch_score)}).")
+        } else if model.ch_tries > 1 {
+            remaining = { ..model, ch_tries: model.ch_tries - 1, ch_streak: 0 }
+            { ..remaining, last_msg: "WRONG - tries left=${U64.to_str(remaining.ch_tries)}.${ch_danger(remaining)} ${ch_status(remaining)}" }
+        } else {
+            settled = { ..model, ch_streak: 0 }
+            ch_advance(settled, "OUT OF TRIES - the answer was ${question.answer}.")
+        }
+    }
+
+ch_hint : Model -> Model
+ch_hint = |model|
+    if model.ch_mode != 1 {
+        { ..model, last_msg: "ERROR: no_challenge (type challenge first) ${ch_buttons}" }
+    } else if model.ch_hinted {
+        { ..model, last_msg: "HINT already used this round (no charge). ${ch_status(model)}" }
+    } else {
+        charged = { ..model, ch_hinted: Bool.True, ch_score: if model.ch_score >= 25 { model.ch_score - 25 } else { 0 } }
+        { ..charged, last_msg: "HINT (-25) score=${U64.to_str(charged.ch_score)}: ${ch_question(model.ch_level, model.ch_round).hint} ${ch_status(charged)}" }
+    }
 
 handle_add : Model, List(Str) -> Model
 handle_add = |model, args| {
@@ -1969,6 +2152,9 @@ layout = |model, width, height| {
             Ui.panel("Agenda from ${fmt_date(model.agenda_from)} (${U64.to_str(model.agenda_days)} days)", [
                 Ui.list("unordered", agenda_items),
             ]),
+            Ui.panel("Challenge", [
+                Ui.list("unordered", [Ui.item_text(ch_status(model))]),
+            ]),
             Ui.status_bar_text(
                 "cal-personal",
                 "events=${U64.to_str(List.len(model.events))} month_occurrences=${U64.to_str(List.len(in_month))} alarms=${U64.to_str(List.len(model.scheduled))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
@@ -1977,8 +2163,12 @@ layout = |model, width, height| {
     ])
     Ui.render_json(Ui.doc("Calendar", root, [
         Ui.action("prev", "prev", "Previous month"),
-        Ui.action("next", "next", "Next month"),
+        Ui.action("next", "next", "Next"),
         Ui.action("export", "export", "Export .ics"),
+        Ui.action("challenge", "challenge", "Challenge"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("help", "help", "Help"),
+        Ui.action("reset", "reset", "Reset"),
     ]))
 }
 
@@ -2033,7 +2223,7 @@ stdio_view = |model| {
     occs = month_occurrences(model.events, model.month)
     header = "CAL month=${fmt_month(model.month)} events=${U64.to_str(List.len(model.events))} occurrences=${U64.to_str(List.len(occs))}"
     agenda = List.map(List.take_first(occs, 40), |o| "  ${agenda_line(o)}")
-    lines = Line.format_lines(List.concat(List.prepend(agenda, header), [model.last_msg]))
+    lines = Line.format_lines(List.concat(List.prepend(agenda, header), [ch_status(model), model.last_msg]))
     if model.exported {
         # Folded export lines keep their trailing spaces: a fold can split
         # right after one, and trimming it would change the unfolded value.
@@ -2084,6 +2274,15 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, alarm_json)) },
     { key: "fired", value: RocJson.Number(U64.to_str(model.fired)) },
     { key: "refused", value: RocJson.Number(U64.to_str(model.refused)) },
+    { key: "ch_mode", value: RocJson.Number(U64.to_str(model.ch_mode)) },
+    { key: "ch_level", value: RocJson.Number(U64.to_str(model.ch_level)) },
+    { key: "ch_round", value: RocJson.Number(U64.to_str(model.ch_round)) },
+    { key: "ch_tries", value: RocJson.Number(U64.to_str(model.ch_tries)) },
+    { key: "ch_score", value: RocJson.Number(U64.to_str(model.ch_score)) },
+    { key: "ch_banked", value: RocJson.Number(U64.to_str(model.ch_banked)) },
+    { key: "ch_streak", value: RocJson.Number(U64.to_str(model.ch_streak)) },
+    { key: "ch_correct", value: RocJson.Number(U64.to_str(model.ch_correct)) },
+    { key: "ch_hinted", value: RocJson.Bool(model.ch_hinted) },
 ]), "{}")
 
 alarm_json : Alarm -> RocJson
@@ -2144,6 +2343,12 @@ restore = |raw| match RocJson.decode(raw) {
                 }
                 Err(_) => []
             }
+            ch_mode = json_u64_or(obj, "ch_mode", 0)
+            ch_round = json_u64_or(obj, "ch_round", 0)
+            ch_tries = json_u64_or(obj, "ch_tries", 0)
+            ch_level = json_u64_or(obj, "ch_level", 1)
+            ch_round_safe = if ch_mode == 1 and ch_round == 0 { 1 } else if ch_round > 5 { 5 } else { ch_round }
+            ch_tries_safe = if ch_mode == 1 and ch_tries == 0 { 1 } else if ch_tries > 3 { 3 } else { ch_tries }
             {
                 events: imported.events,
                 next_id: max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
@@ -2161,6 +2366,15 @@ restore = |raw| match RocJson.decode(raw) {
                 scheduled: scheduled,
                 fired: json_u64_or(obj, "fired", 0),
                 refused: json_u64_or(obj, "refused", 0),
+                ch_mode: if ch_mode > 3 { 0 } else { ch_mode },
+                ch_level: if ch_level == 0 or ch_level > 1000 { 1 } else { ch_level },
+                ch_round: ch_round_safe,
+                ch_tries: ch_tries_safe,
+                ch_score: ch_cap(json_u64_or(obj, "ch_score", 0)),
+                ch_banked: ch_cap(json_u64_or(obj, "ch_banked", 0)),
+                ch_streak: if json_u64_or(obj, "ch_streak", 0) > 5 { 5 } else { json_u64_or(obj, "ch_streak", 0) },
+                ch_correct: if json_u64_or(obj, "ch_correct", 0) > 5 { 5 } else { json_u64_or(obj, "ch_correct", 0) },
+                ch_hinted: RocJson.get_bool_or(obj, "ch_hinted", Bool.False),
             }
         }
 }
@@ -2269,6 +2483,10 @@ insert_sorted_unique = |list, value| {
 
 max_u64 : U64, U64 -> U64
 max_u64 = |a, b| if a > b { a } else { b }
+
+## A restored challenge score, kept inside what play could have banked.
+ch_cap : U64 -> U64
+ch_cap = |n| if n > 1000000 { 1000000 } else { n }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -2924,4 +3142,71 @@ expect {
     m1 = update(update(update(init(0), 1, "add 2026-12-10 09:00 30 Call"), 1, "zone ev1 America/New_York"), 1, "alarm ev1 10")
     m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 0, 0, 0)))
     List.map(m2.scheduled, |a| a.at) == [unix_ms(day_number(2026, 12, 10), 13, 50, 0)]
+}
+
+# Arcade challenge: a perfect win (bare choice first, then `answer`), with
+# the final round flagged DANGER and the declared button row in the view.
+# Answers: 2026-12-24 is a Thursday; 2026-12-24 to 2027-03-01 is 67 days;
+# February 2028 has 29 days; a monthly 31st skips February to 2026-03-31;
+# the second Sunday of March 2026 is 2026-03-08.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "Thursday")
+    m3 = update(m2, 1, "answer 67")
+    m4 = update(m3, 1, "answer 29")
+    m5 = update(m4, 1, "answer 2026-03-31")
+    m6 = update(m5, 1, "answer 2026-03-08")
+    m1.ch_mode == 1 and Str.contains(m1.last_msg, "GOAL: solve at least 3 of 5")
+    and m2.ch_round == 2 and m2.ch_score == 100
+    and m5.ch_round == 5 and Str.contains(m5.last_msg, "DANGER: final round")
+    and m6.ch_mode == 2 and m6.ch_correct == 5 and m6.ch_score == 600
+    and Str.contains(m6.last_msg, "WINNER! GOAL REACHED grade=S score=600")
+    and Str.contains(view(m1), "[Challenge] [Hint] [Next] [Help] [Reset]")
+    and Str.contains(stdio_view(m1), "[Challenge] [Hint] [Next] [Help] [Reset]")
+}
+
+# Arcade challenge: losing every round (three wrong tries each) ends in
+# the lose banner, and the last try of a round is flagged DANGER.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    danger = update(update(m1, 1, "answer Monday"), 1, "answer Monday")
+    lost = List.fold(List.repeat(0, 13), danger, |m, _n| update(m, 1, "answer nope"))
+    Str.contains(danger.last_msg, "DANGER: last try")
+    and danger.ch_tries == 1
+    and lost.ch_mode == 3 and lost.ch_correct == 0 and lost.ch_score == 0
+    and Str.contains(lost.last_msg, "GAME OVER - YOU LOSE grade=F")
+}
+
+# Arcade challenge: a hint costs 25 once per round, then `next` after a
+# win banks the score and deals the harder level-2 set (2027-12-24 is a
+# Friday), while idle `next` still means next month and `reset` clears
+# only the challenge.
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "answer Thu")
+    m2 = update(m1, 1, "hint")
+    m3 = update(m2, 1, "hint")
+    won = update(update(update(update(m3, 1, "answer 67"), 1, "answer 29"), 1, "answer 2026-03-31"), 1, "answer 2026-03-08")
+    harder = update(won, 1, "next")
+    m2.ch_score == 75 and m3.ch_score == 75 and Str.contains(m3.last_msg, "already used")
+    and won.ch_mode == 2 and won.ch_score == 575
+    and harder.ch_mode == 1 and harder.ch_level == 2 and harder.ch_round == 1
+    and harder.ch_banked == 575 and harder.ch_score == 0
+    and update(harder, 1, "answer Friday").ch_round == 2
+    and update(init(0), 1, "next").month == default_month + 1
+    and update(harder, 1, "reset").ch_mode == 0
+    and update(harder, 1, "reset").ch_banked == 0
+}
+
+# Arcade challenge state round-trips through snapshot/restore mid-round,
+# and a legacy CAL1 snapshot without the challenge keys restores idle.
+expect {
+    m1 = update(update(update(init(0), 1, "challenge"), 1, "answer Thursday"), 1, "hint")
+    back = restore(snapshot(m1))
+    legacy = restore("{\"v\":\"CAL1\",\"ics\":\"\",\"month\":24323,\"steps\":2,\"last_msg\":\"READY cal-personal\"}")
+    back.ch_mode == 1 and back.ch_round == 2 and back.ch_score == 75 and back.ch_hinted
+    and Str.contains(back.last_msg, "HINT (-25)")
+    and update(back, 1, "answer 67").ch_round == 3
+    and legacy.ch_mode == 0 and legacy.ch_banked == 0
+    and legacy.month == default_month and legacy.steps == 2
+    and legacy.last_msg == "READY cal-personal"
 }

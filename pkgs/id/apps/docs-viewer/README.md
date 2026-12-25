@@ -21,6 +21,10 @@ with zero WASM host imports and zero `0x1B` escape bytes on stdio.
 - Container validation for PDF (`parse_pdf <raw>` -> `corrupt_pdf` on
   truncated/invalid input) and EPUB (`parse_epub <raw>` -> `corrupt_epub` on
   invalid zip/mimetype input).
+- Arcade challenge mode (`challenge`): 5 escalating rounds quizzing the
+  built-in document — which section contains a phrase, heading order, and
+  search-result picks — with a declared `[Challenge] [Hint] [Next] [Help]
+  [Reset]` button row in the semantic and stdio views.
 
 ## Commands
 
@@ -33,6 +37,28 @@ with zero WASM host imports and zero `0x1B` escape bytes on stdio.
 - `parse_pdf <raw>` — validate `%PDF-1.` + `xref` + `%%EOF`
 - `parse_epub <raw>` — validate `PK` zip magic + `application/epub+zip`
 - `status` / `quit` — inspect state or exit session
+- `help` — list commands, including the challenge rules
+- `challenge` — start (or restart at level 1) the 5-round arcade challenge
+- `answer <1-4|a-d|choice text>` — answer the current round; a bare choice
+  (`2`, `b`, or the exact choice text) also counts while playing
+- `hint` — one hint per round, costs 25 points (score floors at 0)
+- `next` — after a finished set, bank the set score and start the harder
+  set; while idle or playing it keeps navigating to the next page
+- `reset` — clear challenge state and score
+
+## Arcade challenge
+
+`challenge` starts 5 escalating rounds drawn deterministically from the
+built-in document. Goal: at least 3 of 5 correct to win, with a grade
+(S/A/B/C by score). Each round allows 3 tries; a correct answer pays
+100/60/30 by try plus a streak bonus of 10 per prior consecutive correct
+round, and running out of tries reveals the answer. The view warns
+`DANGER last try!` on the final try of a round and `DANGER final round!`
+on round 5. Level 2 (reached with `next` after a win or a loss, which
+banks the finished set's score) asks finer questions: step order, NOT
+questions, full heading order, and multi-section search picks. Challenge
+state is in `records` (`challenge_*` keys) and in snapshots as additive
+`ch_*` keys, so legacy snapshots without them restore as idle.
 
 ## Platforms and manifest
 
