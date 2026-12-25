@@ -228,7 +228,7 @@ build() { # build <run id> <artifact name or ""> <apk bytes> <name> <code>
   printf '%s' "$3" >"$gh_state/.files-$1/app-release-unsigned.apk"
   printf '%s\n%s\n' "$4" "$5" >"$gh_state/.files-$1/version"
 }
-go() { bash "$here/release-built.sh" >"$tmp/out" 2>&1; }
+go() { env -u BASH_ENV bash "$here/release-built.sh" >"$tmp/out" 2>&1; }
 refused() { # refused <why> : the run must fail and change nothing that was released, served or recorded
   local before_run before_apk before_fixed
   before_run="$(cat "$state/released-run" 2>/dev/null || true)"
