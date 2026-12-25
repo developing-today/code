@@ -10,7 +10,7 @@ import { notebookEditor, readNotebook } from "./notebook.mjs";
 import { renderCloud } from "./cloud.mjs";
 import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
-import { commandPad, commands, formatControlHint, gamepadEdges } from "./commands.mjs";
+import { commandPad, commands, formatChip8StateSummary, formatControlHint, gamepadEdges, validateChip8RomHex } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
 import { cabinetHistoryRow, mountScorebook } from "./club/scores.mjs";
@@ -1458,6 +1458,92 @@ function controls(kind) {
     $("keys").classList.add("abyss-controls");
     surface.classList.add("abyss-surface");
   }
+  if (id === "chip8" && pad?.layout === "chip8-debugger") {
+    const hoverTip = matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches;
+    const makeChip8Button = ([key, label], isHex = false) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.key = key;
+      b.textContent = label;
+      b.setAttribute("aria-label", isHex ? `Hex key ${label}` : label);
+      const shortcut = key === " " ? "Space" : key;
+      if (/^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts", shortcut);
+      if (hoverTip) b.title = isHex ? `Hex key ${label} (${shortcut})` : label;
+      b.onclick = () => {
+        input(key);
+        surface.focus({preventScroll:true});
+      };
+      return b;
+    };
+    const toolbar = document.createElement("div");
+    toolbar.className = "chip8-toolbar";
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.setAttribute("aria-label", "CHIP-8 debugger controls");
+    toolbar.replaceChildren(...pad.toolbarKeys.map(item => makeChip8Button(item, false)));
+
+    const keypad = document.createElement("div");
+    keypad.className = "chip8-hex-keypad";
+    keypad.setAttribute("role", "group");
+    keypad.setAttribute("aria-label", "CHIP-8 hex keypad");
+    keypad.replaceChildren(...pad.keypadRows.flat().map(item => makeChip8Button(item, true)));
+
+    const stateSummary = document.createElement("p");
+    stateSummary.id = "chip8-state-summary";
+    stateSummary.className = "chip8-state-summary";
+    stateSummary.setAttribute("role", "status");
+    stateSummary.setAttribute("aria-live", "polite");
+    stateSummary.textContent = formatChip8StateSummary((() => { try { return app?.records(); } catch { return {}; } })());
+
+    const romForm = document.createElement("form");
+    romForm.className = "chip8-rom-form";
+    romForm.setAttribute("novalidate", "");
+    romForm.setAttribute("aria-label", "Load CHIP-8 ROM hex");
+    const romLabel = document.createElement("label");
+    romLabel.className = "chip8-rom-label";
+    romLabel.setAttribute("for", "chip8-rom-hex");
+    romLabel.textContent = "ROM hex bytes";
+    const romInput = document.createElement("input");
+    romInput.id = "chip8-rom-hex";
+    romInput.type = "text";
+    romInput.maxLength = 16384;
+    romInput.autocomplete = "off";
+    romInput.spellcheck = false;
+    romInput.placeholder = "e.g. 00E06004610EA212D014";
+    romInput.setAttribute("aria-label", "CHIP-8 ROM hex bytes");
+    romInput.setAttribute("aria-describedby", "chip8-rom-help chip8-rom-error");
+    const romSubmit = document.createElement("button");
+    romSubmit.type = "submit";
+    romSubmit.className = "chip8-rom-load primary";
+    romSubmit.textContent = "Load ROM";
+    const romHelp = document.createElement("p");
+    romHelp.id = "chip8-rom-help";
+    romHelp.className = "chip8-rom-help";
+    romHelp.textContent = "Paste even-length hexadecimal bytes (spaces ignored, up to 3,584 bytes). Invalid input leaves the current VM state unchanged.";
+    const romError = document.createElement("p");
+    romError.id = "chip8-rom-error";
+    romError.className = "chip8-rom-error";
+    romError.setAttribute("role", "alert");
+    romError.setAttribute("aria-live", "polite");
+    romForm.onsubmit = event => {
+      event.preventDefault();
+      const check = validateChip8RomHex(romInput.value);
+      if (!check.ok) {
+        romError.textContent = check.error;
+        romInput.setAttribute("aria-invalid", "true");
+        romInput.focus({preventScroll:true});
+        return;
+      }
+      romError.textContent = "";
+      romInput.removeAttribute("aria-invalid");
+      input(check.command);
+      surface.focus({preventScroll:true});
+    };
+    romForm.replaceChildren(romLabel, romInput, romSubmit, romHelp, romError);
+
+    $("keys").classList.add("keypad", "chip8-debugger");
+    $("keys").replaceChildren(toolbar, keypad, stateSummary, romForm);
+  } else {
+  $("keys").classList.remove("chip8-debugger");
   $("keys").replaceChildren(...allKeys.map((key,i)=>{
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
@@ -1548,6 +1634,7 @@ function controls(kind) {
     };
     return b;
   }));
+  }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
@@ -2475,6 +2562,8 @@ function paint(preserve = false, steering = false) {
   }
   if (id === "chip8") {
     const state = app.records();
+    const summaryEl = document.getElementById("chip8-state-summary");
+    if (summaryEl) summaryEl.textContent = formatChip8StateSummary(state);
     $("hint").textContent = (state.error || "Cycle "+state.cycles+" · PC 0x"+state.pc.toString(16))+" · "+pad.hint;
   }
   if (kind === "screen" || kind === "text") {
@@ -3495,7 +3584,7 @@ async function start() {
   }
   if (id === "chip8") {
     for (const event of commands(id,"sample")) app.update(player,event);
-    $("keys").className = "keypad";
+    $("keys").className = "keypad chip8-debugger";
   }
   if (id === "launchpad") {
     for (const item of catalog) app.update(1,"add\t"+item.id+"\t"+item.title.replace(/[\t\n\r]/g," "));
