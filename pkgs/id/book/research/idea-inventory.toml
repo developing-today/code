@@ -1762,7 +1762,7 @@ issues = [22183]
 [[idea]]
 id = "IDEA-0123"
 title = "Directory session persistence in the journal"
-statement = "Persist directory sessions as SessionOpened/SessionClosed journal lines with fsync and replay, so a restart cannot reopen a session replay window."
+statement = "Propose durable SessionOpened/SessionClosed journal records with fsync and replay. The current directory keeps sessions and pending email codes in memory; after a restart users sign in again and request fresh codes when needed. Directory data replay does not restore sessions."
 area = "identity"
 kind = "proposal"
 size = "M"
