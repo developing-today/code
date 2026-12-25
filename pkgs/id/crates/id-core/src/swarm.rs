@@ -223,7 +223,7 @@ impl Scheduler {
     pub fn assignments(&mut self) -> Vec<Assignment> {
         // Endgame: every wanted group is already in flight — duplicate
         // the trailing ranges onto a second holder.
-        let any_wanted = self.state.iter().any(|s| *s == GroupState::Wanted);
+        let any_wanted = self.state.contains(&GroupState::Wanted);
         let any_in_flight = self
             .state
             .iter()
