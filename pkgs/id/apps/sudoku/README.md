@@ -66,3 +66,10 @@ node pkgs/id/apps/sudoku/test-web.mjs
 ```
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+Arcade pass: live score in the status line and records (filled cells pay,
+conflicts and hints cost, solving pays a bonus, grade S/A/B/C by hints),
+`hint` fills the first not-yet-correct cell for -150 pts (undoable),
+`next` deals a fresh puzzle after a win, and a `[Hint] [Undo] [Next]
+[Reset]` button row is declared for the default-controls deck / text box /
+Quake terminal.
