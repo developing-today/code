@@ -37,3 +37,8 @@ Unlike `macro_rules!` (which uses mixed-site hygiene by default), procedural mac
 - **Deterministic Expansion**: Procedural macros run inside the compiler process and should behave as pure functions of their input `TokenStream` (avoiding network calls, timestamps, or non-deterministic filesystem reads that break incremental compilation and reproducible builds).
 - **Absolute Core Paths**: Always qualify emitted trait and type paths (`::core::clone::Clone`, `::core::fmt::Debug`) so expansions work in both `no_std` crates and crates that shadow prelude names.
 - **Structured Compile Errors**: Prefer emitting `::core::compile_error!("...")` tokens anchored to the offending input span rather than panicking, so IDEs and callers receive precise diagnostics.
+| Kind | Defining Attribute | Function Signature | Expansion Behavior |
+| :--- | :--- | :--- | :--- |
+| **Function-like** | `#[proc_macro]` | `fn(TokenStream) -> TokenStream` | Invoked as `foo!(...)`; replaces the invocation with the returned token stream in item, statement, expression, type, or pattern positions |
+| **Derive** | `#[proc_macro_derive(Name, attributes(helper1, ...))]` | `fn(TokenStream) -> TokenStream` | Invoked via `#[derive(Name)]` on `struct`, `enum`, or `union`; **appends** generated items without modifying or removing the original item |
+| **Attribute** | `#[proc_macro_attribute]` | `fn(attr: TokenStream, item: TokenStream) -> TokenStream` | Invoked as `#[my_attr(args)]` on an item; **replaces** the annotated item with the returned token stream |

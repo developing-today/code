@@ -50,3 +50,9 @@ Because LLVM assumes UB never occurs along any valid execution path, violating `
 - [Module std::hint -- Rust Standard Library](https://doc.rust-lang.org/std/hint/index.html)
 - [Function std::hint::unreachable_unchecked -- Rust Standard Library](https://doc.rust-lang.org/std/hint/fn.unreachable_unchecked.html)
 - [Function std::hint::assert_unchecked -- Rust Standard Library](https://doc.rust-lang.org/std/hint/fn.assert_unchecked.html)
+Because LLVM assumes UB never occurs along any valid execution path, violating `unreachable_unchecked()` or `assert_unchecked(false)` does not merely misbehave *after* the call -- the optimizer can propagate the assumption **backward** across control flow and delete earlier bounds checks, null checks, or branches that would have led to the UB site. Prefer safe `unreachable!()` or `debug_assert!()` unless profiling proves a measurable bottleneck and the invariant is formally proven.
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Timing side channels in cryptographic code | Treating `std::hint::black_box` as a constant-time guarantee | Use dedicated constant-time primitives (e.g., `subtle`) rather than `black_box` for cryptographic code |
+| Microbenchmark measuring zero work | Compiler folds constants or eliminates unused results | Pass inputs through `black_box` and pass outputs to `black_box` (or return them to the harness) |
+| Branch misprediction stalls in tight loops | Unpredictable data-dependent `if`/`else` compiled as conditional jumps | Evaluate `select_unpredictable` with hardware counter benchmarks rather than hand-rolled bit hacks |

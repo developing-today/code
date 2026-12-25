@@ -27,6 +27,14 @@ final class PageExit {
 
     boolean isConfirming() { return confirming; }
 
+    boolean isIdle() { return pending == null && !confirming; }
+
+    int generation() { return generation; }
+
+    static boolean isCleanResult(String result) { return "1".equals(result); }
+
+    static boolean isPendingResult(String result) { return "0".equals(result); }
+
     void cancel() {
         generation++;
         pending = null;
@@ -53,9 +61,9 @@ final class PageExit {
 
     private void check(int id, String result) {
         if (generation != id || confirming) return;
-        if ("1".equals(result)) {
+        if (isCleanResult(result)) {
             finish(id, true);
-        } else if ("0".equals(result)) {
+        } else if (isPendingResult(result)) {
             host.later(POLL_INTERVAL_MS, () -> {
                 if (generation != id || confirming) return;
                 // A new keystroke since the save completed must not be discarded.

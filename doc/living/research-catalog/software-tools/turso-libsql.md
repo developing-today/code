@@ -28,6 +28,6 @@ Comparable to Cloudflare D1, LiteFS, rqlite, and Neon serverless Postgres. Stren
 
 ## Supplemental: Relevance to `developing-today/code`
 
-- Joint pattern doc: [`doc/living/turso-cloudflare-integration.md`](../turso-cloudflare-integration.md) ("ledger in Turso, edge on Cloudflare").
+- Joint pattern doc: [`doc/living/turso-cloudflare-integration.md`](../../turso-cloudflare-integration.md) ("ledger in Turso, edge on Cloudflare").
 - `fleet-queue` runs on Turso (`pkgs/fleet/crates/fleet-queue/src/turso_queue.rs`).
 - Current VM blocker: `turso` CLI and `TURSO_API_TOKEN`/`TURSO_AUTH_TOKEN`/`LIBSQL_AUTH_TOKEN` are unset, so live storage checks (`turso-atlas-v2-storage-meter-recheck`) and migrations are logged `BLOCKED` in the ledger.

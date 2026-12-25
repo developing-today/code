@@ -132,6 +132,7 @@ pub struct Classified {
 pub struct Pending {
     path: PathBuf,
     row: i64,
+    nonce: String,
 }
 
 /// A `pr review` submit flag is present: any of `--comment` /
@@ -196,18 +197,20 @@ pub fn classify(args: &[String]) -> Option<Classified> {
 /// with no endpoint — is not a create and yields None.
 pub(crate) fn api_post_endpoint(args: &[String]) -> Option<String> {
     // Flags whose next token is a value, never the endpoint.
+    // Note: `--paginate` is boolean in `gh api` and must NOT consume
+    // the next token (which may be the endpoint path).
     fn takes_value(a: &str) -> bool {
         matches!(
             a,
             "--method"
                 | "-X"
                 | "-f"
+                | "-F"
                 | "--field"
                 | "--raw-field"
                 | "--input"
                 | "-H"
                 | "--header"
-                | "--paginate"
                 | "--jq"
                 | "--template"
         )
@@ -225,6 +228,7 @@ pub(crate) fn api_post_endpoint(args: &[String]) -> Option<String> {
         if let Some(v) = a
             .strip_prefix("--method=")
             .or_else(|| a.strip_prefix("-X="))
+            .or_else(|| a.strip_prefix("-X").filter(|rest| !rest.is_empty()))
         {
             method = Some(v);
         } else if takes_value(a) {
@@ -249,7 +253,8 @@ pub(crate) fn api_post_endpoint(args: &[String]) -> Option<String> {
 /// (e.g. `user/repos`, `gists`) record no repo in the path and
 /// fall back to the call's `-R`/`--repo` flags.
 pub(crate) fn api_repo(endpoint: &str) -> Option<String> {
-    let mut segs = endpoint.trim_start_matches('/').split('/');
+    let path = endpoint.split(['?', '#']).next().unwrap_or(endpoint);
+    let mut segs = path.trim_start_matches('/').split('/');
     if segs.next()? != "repos" {
         return None;
     }
@@ -402,6 +407,7 @@ fn reserve(
 fn finalize(
     path: &Path,
     row: i64,
+    nonce: &str,
     outcome: &str,
     rref: Option<&str>,
     detail: Option<&str>,
@@ -414,8 +420,8 @@ fn finalize(
         let n = conn.execute(
             "UPDATE events SET outcome=?, ref=COALESCE(?, ref), \
              detail=COALESCE(?, detail) \
-             WHERE id=? AND outcome='reserved'",
-            rusqlite::params![outcome, rref, detail, row],
+             WHERE id=? AND outcome='reserved' AND nonce=?",
+            rusqlite::params![outcome, rref, detail, row, nonce],
         )?;
         if n != 1 {
             return Err(rusqlite::Error::InvalidQuery);
@@ -447,7 +453,7 @@ pub fn start_at(args: &[String], path: &Path) -> Result<Option<Pending>, String>
     };
     let actor = env_or(LEDGER_ACTOR_ENV, "dezren39");
     let job = env_or(LEDGER_JOB_ENV, "fleet-gh");
-    let (row, _) = reserve(
+    let (row, nonce) = reserve(
         path,
         &actor,
         &job,
@@ -457,6 +463,7 @@ pub fn start_at(args: &[String], path: &Path) -> Result<Option<Pending>, String>
     Ok(Some(Pending {
         path: path.to_path_buf(),
         row,
+        nonce,
     }))
 }
 
@@ -541,6 +548,7 @@ pub fn finish(
     finalize(
         &pending.path,
         pending.row,
+        &pending.nonce,
         d.outcome,
         d.rref.as_deref(),
         d.detail.as_deref(),
@@ -706,6 +714,7 @@ mod tests {
         finalize(
             &path,
             row,
+            &nonce,
             "created",
             Some("https://github.com/o/r/issues/1"),
             None,
@@ -714,7 +723,7 @@ mod tests {
         let (outcome, rref, _) = row_outcome(&path, row);
         assert_eq!(outcome, "created");
         assert_eq!(rref.as_deref(), Some("https://github.com/o/r/issues/1"));
-        let err = finalize(&path, row, "failed", None, None).unwrap_err();
+        let err = finalize(&path, row, &nonce, "failed", None, None).unwrap_err();
         assert!(
             err.contains("no reserved row"),
             "double finalise must error: {err}"
@@ -741,8 +750,8 @@ mod tests {
         // `api` calls and reserves.
         let (other_row, _) = reserve(&path, "a", "j", "o/r", "other").unwrap();
         assert_eq!(row_outcome(&path, other_row).0, "reserved");
-        let (row, _) = reserve(&path, "a", "j", "o/r", "pr").unwrap();
-        let err = finalize(&path, row, "maybe", None, None).unwrap_err();
+        let (row, nonce) = reserve(&path, "a", "j", "o/r", "pr").unwrap();
+        let err = finalize(&path, row, &nonce, "maybe", None, None).unwrap_err();
         assert!(err.contains("unknown ledger outcome"), "{err}");
         assert_eq!(row_outcome(&path, row).0, "reserved");
     }
@@ -783,17 +792,18 @@ mod tests {
         let path = temp_ledger("batch");
         let mut rows = Vec::new();
         for i in 0..50 {
-            let (row, _) = reserve(&path, "a", "j", "o/r", "issue").unwrap();
-            rows.push((row, i));
+            let (row, nonce) = reserve(&path, "a", "j", "o/r", "issue").unwrap();
+            rows.push((row, nonce, i));
         }
         assert_eq!(count_rows(&path), 50);
-        for (row, i) in rows {
+        for (row, nonce, i) in rows {
             if i % 5 == 4 {
                 // every fifth create fails visibly
                 let notice = finish(
                     &Pending {
                         path: path.clone(),
                         row,
+                        nonce,
                     },
                     1,
                     Some(b"error"),
@@ -805,6 +815,7 @@ mod tests {
                     &Pending {
                         path: path.clone(),
                         row,
+                        nonce,
                     },
                     0,
                     Some(b"https://github.com/o/r/issues/9\n"),
@@ -830,5 +841,55 @@ mod tests {
         assert_eq!(tally.get("created"), Some(&40));
         assert_eq!(tally.get("failed"), Some(&10));
         assert_eq!(tally.get("reserved"), None, "no row left reserved");
+    }
+
+    #[test]
+    fn api_post_with_paginate_and_attached_method_flag_is_classified() {
+        let with_paginate = args(&[
+            "api",
+            "--paginate",
+            "repos/o/r/issues",
+            "-XPOST",
+            "-F",
+            "title=hello",
+        ]);
+        let classified =
+            classify(&with_paginate).expect("POST with --paginate and -XPOST must be ledgered");
+        assert_eq!(classified.kind, CreateKind::Other);
+        assert_eq!(classified.repo, "o/r");
+    }
+
+    #[test]
+    fn api_repo_strips_query_and_fragment() {
+        assert_eq!(
+            api_repo("repos/owner/repo?per_page=100#frag").as_deref(),
+            Some("owner/repo")
+        );
+        assert_eq!(
+            api_repo("/repos/owner/repo/issues?state=open").as_deref(),
+            Some("owner/repo")
+        );
+    }
+
+    #[test]
+    fn finalize_refuses_mismatched_nonce_on_reserved_row() {
+        let path = temp_ledger("nonce-guard");
+        let (row, nonce) = reserve(&path, "actor", "job", "o/r", "issue").unwrap();
+        let err = finalize(&path, row, "wrong-nonce", "created", None, None).unwrap_err();
+        assert!(
+            err.contains("no reserved row"),
+            "mismatched nonce must fail: {err}"
+        );
+        assert_eq!(row_outcome(&path, row).0, "reserved");
+        finalize(
+            &path,
+            row,
+            &nonce,
+            "created",
+            Some("https://github.com/o/r/issues/5"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(row_outcome(&path, row).0, "created");
     }
 }

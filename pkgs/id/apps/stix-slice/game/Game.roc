@@ -1,0 +1,1695 @@
+import overlay.Overlay
+import rng.Rng
+import json.JsonText
+import lib.RocText
+import midway.CommandLog
+
+## Stix Slice — deterministic Qix-style area-slicing arcade game across 5
+## escalating stages. Integrates id-replay-overlay for simultaneous multi-attempt
+## ghost replays and failure markers, and id-rng for deterministic hazard seeding.
+
+DrawMode : [Fast, Slow]
+
+Qix : {
+    x : U64,
+    y : U64,
+    dx : I64,
+    dy : I64,
+}
+
+Sparx : {
+    x : U64,
+    y : U64,
+    prev_x : U64,
+    prev_y : U64,
+    dir : I64,
+}
+
+StageConfig : {
+    stage : U64,
+    title : Str,
+    qix_speed : U64,
+    sparx_count : U64,
+    target_pct : U64,
+}
+
+Model : {
+    seed : U64,
+    rng : U64,
+    stage : U64,
+    grid : List(U8),
+    px : U64,
+    py : U64,
+    drawing : Bool,
+    draw_mode : DrawMode,
+    trail_len : U64,
+    qix : Qix,
+    sparx : List(Sparx),
+    claimed_interior : U64,
+    claimed_pct : U64,
+    score : U64,
+    over_bonus : U64,
+    lives : U64,
+    deaths : U64,
+    tick : U64,
+    attempt_num : U64,
+    attempt_tick : U64,
+    current_frames : List(Overlay.Frame),
+    overlay : Overlay.Timeline,
+    replay_ctrl : Overlay.Control,
+    phase : Str,
+    notice : Str,
+    inspect : Str,
+    command_log : List(Str),
+}
+
+Game := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = { init: stdio_init, update: stdio_update, view: stdio_view }
+}
+
+# ---------------------------------------------------------------------------
+# Arena Constants & Stage Configuration
+# ---------------------------------------------------------------------------
+
+grid_w : U64
+grid_w = 24
+
+grid_h : U64
+grid_h = 14
+
+grid_len : U64
+grid_len = grid_w * grid_h
+
+total_interior : U64
+total_interior = (grid_w - 2) * (grid_h - 2)
+
+cell_unclaimed : U8
+cell_unclaimed = 0
+
+cell_claimed : U8
+cell_claimed = 1
+
+cell_trail : U8
+cell_trail = 2
+
+max_stages : U64
+max_stages = 5
+
+target_claim_pct : U64
+target_claim_pct = 75
+
+starting_lives : U64
+starting_lives = 3
+
+fast_pts_per_cell : U64
+fast_pts_per_cell = 10
+
+slow_pts_per_cell : U64
+slow_pts_per_cell = 20
+
+over_85_bonus : U64
+over_85_bonus = 500
+
+over_90_bonus : U64
+over_90_bonus = 1000
+
+max_command_log : U64
+max_command_log = 400
+
+max_attempt_frames : U64
+max_attempt_frames = 64
+
+max_overlay_attempts : U64
+max_overlay_attempts = 16
+
+max_step_repeat : U64
+max_step_repeat = 30
+
+spawn_x : U64
+spawn_x = grid_w / 2
+
+spawn_y : U64
+spawn_y = 0
+
+stage_config : U64 -> StageConfig
+stage_config = |stage| {
+    if stage <= 1 {
+        { stage: 1, title: "Grid Entry", qix_speed: 1, sparx_count: 1, target_pct: target_claim_pct }
+    } else if stage == 2 {
+        { stage: 2, title: "Twin Sparks", qix_speed: 1, sparx_count: 2, target_pct: target_claim_pct }
+    } else if stage == 3 {
+        { stage: 3, title: "Hyper Vector", qix_speed: 2, sparx_count: 2, target_pct: target_claim_pct }
+    } else if stage == 4 {
+        { stage: 4, title: "Arc Cage", qix_speed: 2, sparx_count: 3, target_pct: target_claim_pct }
+    } else {
+        { stage: max_stages, title: "Core Overload", qix_speed: 3, sparx_count: 4, target_pct: target_claim_pct }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Grid & Coordinate Helpers
+# ---------------------------------------------------------------------------
+
+idx_of : U64, U64 -> U64
+idx_of = |x, y| y * grid_w + x
+
+is_border_coord : U64, U64 -> Bool
+is_border_coord = |x, y| x == 0 or x == grid_w - 1 or y == 0 or y == grid_h - 1
+
+is_interior_coord : U64, U64 -> Bool
+is_interior_coord = |x, y| x > 0 and x < grid_w - 1 and y > 0 and y < grid_h - 1
+
+get_cell : List(U8), U64, U64 -> U8
+get_cell = |grid, x, y| {
+    if x >= grid_w or y >= grid_h {
+        cell_claimed
+    } else {
+        List.get(grid, idx_of(x, y)) ?? cell_claimed
+    }
+}
+
+set_cell : List(U8), U64, U64, U8 -> List(U8)
+set_cell = |grid, x, y, val| {
+    if x >= grid_w or y >= grid_h {
+        grid
+    } else {
+        List.set(grid, idx_of(x, y), val) ?? grid
+    }
+}
+
+fresh_grid : List(U8)
+fresh_grid = fresh_grid_loop(0, List.repeat(cell_unclaimed, grid_len))
+
+fresh_grid_loop : U64, List(U8) -> List(U8)
+fresh_grid_loop = |i, acc| {
+    if i >= grid_len {
+        acc
+    } else {
+        x = i % grid_w
+        y = i / grid_w
+        next = if is_border_coord(x, y) { List.set(acc, i, cell_claimed) ?? acc } else { acc }
+        fresh_grid_loop(i + 1, next)
+    }
+}
+
+step_coord : U64, U64, I64, I64 -> Try({ x : U64, y : U64 }, [OutOfBounds])
+step_coord = |x, y, dx, dy| {
+    nx = U64.to_i64_wrap(x) + dx
+    ny = U64.to_i64_wrap(y) + dy
+    if nx < 0 or ny < 0 or nx >= U64.to_i64_wrap(grid_w) or ny >= U64.to_i64_wrap(grid_h) {
+        Err(OutOfBounds)
+    } else {
+        Ok({ x: I64.to_u64_wrap(nx), y: I64.to_u64_wrap(ny) })
+    }
+}
+
+count_claimed_interior : List(U8) -> U64
+count_claimed_interior = |grid| count_claimed_loop(grid, 0, 0)
+
+count_claimed_loop : List(U8), U64, U64 -> U64
+count_claimed_loop = |grid, i, acc| {
+    if i >= grid_len {
+        acc
+    } else {
+        x = i % grid_w
+        y = i / grid_w
+        hit = if is_interior_coord(x, y) and (List.get(grid, i) ?? cell_unclaimed) == cell_claimed { 1 } else { 0 }
+        count_claimed_loop(grid, i + 1, acc + hit)
+    }
+}
+
+calc_claimed_pct : U64 -> U64
+calc_claimed_pct = |claimed| (claimed * 100) / total_interior
+
+over_capture_bonus_for : U64 -> U64
+over_capture_bonus_for = |pct| {
+    if pct >= 90 { over_90_bonus }
+    else if pct >= 85 { over_85_bonus }
+    else { 0 }
+}
+
+clear_trail_cells : List(U8) -> List(U8)
+clear_trail_cells = |grid| List.map(grid, |c| if c == cell_trail { cell_unclaimed } else { c })
+
+draw_mode_label : DrawMode -> Str
+draw_mode_label = |mode| match mode {
+    Fast => "fast"
+    Slow => "slow"
+}
+
+draw_mode_upper : DrawMode -> Str
+draw_mode_upper = |mode| match mode {
+    Fast => "FAST(1x)"
+    Slow => "SLOW(2x)"
+}
+
+points_per_cell : DrawMode -> U64
+points_per_cell = |mode| match mode {
+    Fast => fast_pts_per_cell
+    Slow => slow_pts_per_cell
+}
+
+# ---------------------------------------------------------------------------
+# Initialization & Stage Setup
+# ---------------------------------------------------------------------------
+
+spawn_qix : U64, U64 -> { qix : Qix, rng : U64 }
+spawn_qix = |rng0, stage| {
+    d1 = Rng.draw_index(rng0, 10) ?? { state: Rng.step(rng0), index: 5 }
+    d2 = Rng.draw_index(d1.state, 6) ?? { state: Rng.step(d1.state), index: 3 }
+    d3 = Rng.draw_index(d2.state, 2) ?? { state: Rng.step(d2.state), index: 0 }
+    d4 = Rng.draw_index(d3.state, 2) ?? { state: Rng.step(d3.state), index: 1 }
+    qx = 7 + ((d1.index + stage) % 10)
+    qy = 4 + ((d2.index + stage) % 6)
+    qdx = if d3.index == 0 { 1.I64 } else { -1.I64 }
+    qdy = if d4.index == 0 { 1.I64 } else { -1.I64 }
+    { qix: { x: qx, y: qy, dx: qdx, dy: qdy }, rng: d4.state }
+}
+
+spawn_sparx_for_stage : U64 -> List(Sparx)
+spawn_sparx_for_stage = |stage| {
+    cfg = stage_config(stage)
+    all = [
+        { x: 12, y: 13, prev_x: 11, prev_y: 13, dir: 1 },
+        { x: 0, y: 7, prev_x: 0, prev_y: 6, dir: -1 },
+        { x: 23, y: 7, prev_x: 23, prev_y: 8, dir: 1 },
+        { x: 4, y: 13, prev_x: 5, prev_y: 13, dir: -1 },
+    ]
+    List.sublist(all, { start: 0, len: cfg.sparx_count })
+}
+
+initial_frame : U64, U64, U64, DrawMode -> Overlay.Frame
+initial_frame = |tick, x, y, mode| {
+    tick,
+    x: U64.to_i64_wrap(x),
+    y: U64.to_i64_wrap(y),
+    state: draw_mode_label(mode),
+}
+
+init_stage_model : Model, U64, Str -> Model
+init_stage_model = |m, next_stage, notice| {
+    q = spawn_qix(m.rng, next_stage)
+    mode = m.draw_mode
+    {
+        ..m,
+        rng: q.rng,
+        stage: next_stage,
+        grid: fresh_grid,
+        px: spawn_x,
+        py: spawn_y,
+        drawing: Bool.False,
+        trail_len: 0,
+        qix: q.qix,
+        sparx: spawn_sparx_for_stage(next_stage),
+        claimed_interior: 0,
+        claimed_pct: 0,
+        attempt_tick: 0,
+        current_frames: [initial_frame(0, spawn_x, spawn_y, mode)],
+        notice,
+    }
+}
+
+init : U64 -> Model
+init = |raw_seed| {
+    clean_seed = raw_seed % 1000000
+    rng0 = Rng.initialize(clean_seed)
+    q = spawn_qix(rng0, 1)
+    {
+        seed: clean_seed,
+        rng: q.rng,
+        stage: 1,
+        grid: fresh_grid,
+        px: spawn_x,
+        py: spawn_y,
+        drawing: Bool.False,
+        draw_mode: Fast,
+        trail_len: 0,
+        qix: q.qix,
+        sparx: spawn_sparx_for_stage(1),
+        claimed_interior: 0,
+        claimed_pct: 0,
+        score: 0,
+        over_bonus: 0,
+        lives: starting_lives,
+        deaths: 0,
+        tick: 0,
+        attempt_num: 1,
+        attempt_tick: 0,
+        current_frames: [initial_frame(0, spawn_x, spawn_y, Fast)],
+        overlay: Overlay.empty_with_cap(max_overlay_attempts),
+        replay_ctrl: Overlay.control_init,
+        phase: "in_progress",
+        notice: "Stage 1: Grid Entry. Move with u/d/l/r [n], slice 75% to clear!",
+        inspect: "",
+        command_log: [],
+    }
+}
+
+stdio_init : U64 -> Model
+stdio_init = |seed| init(seed)
+
+# ---------------------------------------------------------------------------
+# Flood-Fill Territory Capture (Non-Qix Side)
+# ---------------------------------------------------------------------------
+
+## Mark all unclaimed (.) cells reachable from (qix.x, qix.y) via 4-neighbors,
+## treating claimed (#) and trail (+) cells as walls.
+flood_from_qix : List(U8), Qix -> List(U8)
+flood_from_qix = |grid, qix| {
+    start_idx = idx_of(qix.x, qix.y)
+    visited0 = List.repeat(0.U8, grid_len)
+    if get_cell(grid, qix.x, qix.y) != cell_unclaimed {
+        visited0
+    } else {
+        visited1 = List.set(visited0, start_idx, 1) ?? visited0
+        bfs_loop(grid, [start_idx], 0, visited1)
+    }
+}
+
+bfs_loop : List(U8), List(U64), U64, List(U8) -> List(U8)
+bfs_loop = |grid, queue, head, visited| {
+    if head >= List.len(queue) {
+        visited
+    } else {
+        curr = List.get(queue, head) ?? 0
+        cx = curr % grid_w
+        cy = curr / grid_w
+        n0 = bfs_try_neighbor(grid, cx, cy, 0, -1, queue, visited)
+        n1 = bfs_try_neighbor(grid, cx, cy, 0, 1, n0.queue, n0.visited)
+        n2 = bfs_try_neighbor(grid, cx, cy, -1, 0, n1.queue, n1.visited)
+        n3 = bfs_try_neighbor(grid, cx, cy, 1, 0, n2.queue, n2.visited)
+        bfs_loop(grid, n3.queue, head + 1, n3.visited)
+    }
+}
+
+bfs_try_neighbor : List(U8), U64, U64, I64, I64, List(U64), List(U8) -> { queue : List(U64), visited : List(U8) }
+bfs_try_neighbor = |grid, cx, cy, dx, dy, queue, visited| {
+    match step_coord(cx, cy, dx, dy) {
+        Err(_) => { queue, visited }
+        Ok(pos) => {
+            ni = idx_of(pos.x, pos.y)
+            already = (List.get(visited, ni) ?? 1) != 0
+            if already or get_cell(grid, pos.x, pos.y) != cell_unclaimed {
+                { queue, visited }
+            } else {
+                { queue: List.append(queue, ni), visited: List.set(visited, ni, 1) ?? visited }
+            }
+        }
+    }
+}
+
+capture_territory : List(U8), Qix -> { grid : List(U8), newly_claimed : U64, claimed_interior : U64, claimed_pct : U64 }
+capture_territory = |grid, qix| {
+    reachable = flood_from_qix(grid, qix)
+    res = capture_apply_loop(grid, reachable, 0, List.repeat(cell_claimed, grid_len), 0, 0)
+    {
+        grid: res.grid,
+        newly_claimed: res.newly_claimed,
+        claimed_interior: res.claimed_interior,
+        claimed_pct: calc_claimed_pct(res.claimed_interior),
+    }
+}
+
+capture_apply_loop : List(U8), List(U8), U64, List(U8), U64, U64 -> { grid : List(U8), newly_claimed : U64, claimed_interior : U64 }
+capture_apply_loop = |old_grid, reachable, i, out, newly, interior_claimed| {
+    if i >= grid_len {
+        { grid: out, newly_claimed: newly, claimed_interior: interior_claimed }
+    } else {
+        old_c = List.get(old_grid, i) ?? cell_claimed
+        reach = (List.get(reachable, i) ?? 0) != 0
+        x = i % grid_w
+        y = i / grid_w
+        new_c = if old_c == cell_claimed {
+            cell_claimed
+        } else if old_c == cell_trail {
+            cell_claimed
+        } else if reach {
+            cell_unclaimed
+        } else {
+            cell_claimed
+        }
+        delta_new = if old_c != cell_claimed and new_c == cell_claimed { 1 } else { 0 }
+        delta_int = if is_interior_coord(x, y) and new_c == cell_claimed { 1 } else { 0 }
+        capture_apply_loop(
+            old_grid,
+            reachable,
+            i + 1,
+            List.set(out, i, new_c) ?? out,
+            newly + delta_new,
+            interior_claimed + delta_int,
+        )
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Frontier & Sparx Patrol Logic
+# ---------------------------------------------------------------------------
+
+has_unclaimed_8neighbor : List(U8), U64, U64 -> Bool
+has_unclaimed_8neighbor = |grid, x, y| {
+    offsets = [
+        (-1.I64, -1.I64), (0, -1), (1, -1),
+        (-1, 0),                   (1, 0),
+        (-1, 1),          (0, 1),  (1, 1),
+    ]
+    List.any(offsets, |(dx, dy)| {
+        match step_coord(x, y, dx, dy) {
+            Ok(p) => get_cell(grid, p.x, p.y) != cell_claimed
+            Err(_) => Bool.False
+        }
+    })
+}
+
+is_frontier_cell : List(U8), U64, U64 -> Bool
+is_frontier_cell = |grid, x, y| {
+    get_cell(grid, x, y) == cell_claimed and has_unclaimed_8neighbor(grid, x, y)
+}
+
+abs_diff_u64 : U64, U64 -> U64
+abs_diff_u64 = |a, b| if a >= b { a - b } else { b - a }
+
+snap_sparx_to_frontier : List(U8), Sparx -> Sparx
+snap_sparx_to_frontier = |grid, sp| {
+    if is_frontier_cell(grid, sp.x, sp.y) {
+        sp
+    } else {
+        best = find_nearest_frontier(grid, sp.x, sp.y, 0, { found: Bool.False, x: sp.x, y: sp.y, dist: 999999 })
+        if best.found {
+            { ..sp, x: best.x, y: best.y, prev_x: best.x, prev_y: best.y }
+        } else {
+            sp
+        }
+    }
+}
+
+find_nearest_frontier : List(U8), U64, U64, U64, { found : Bool, x : U64, y : U64, dist : U64 } -> { found : Bool, x : U64, y : U64, dist : U64 }
+find_nearest_frontier = |grid, tx, ty, i, best| {
+    if i >= grid_len {
+        best
+    } else {
+        x = i % grid_w
+        y = i / grid_w
+        if is_frontier_cell(grid, x, y) {
+            d = abs_diff_u64(x, tx) + abs_diff_u64(y, ty)
+            next_best = if !best.found or d < best.dist {
+                { found: Bool.True, x, y, dist: d }
+            } else {
+                best
+            }
+            find_nearest_frontier(grid, tx, ty, i + 1, next_best)
+        } else {
+            find_nearest_frontier(grid, tx, ty, i + 1, best)
+        }
+    }
+}
+
+normalize_unit_dir : I64, I64 -> { dx : I64, dy : I64 }
+normalize_unit_dir = |dx, dy| {
+    if dx == 0 and dy == 0 {
+        { dx: 1, dy: 0 }
+    } else if dx != 0 and dy != 0 {
+        { dx: if dx > 0 { 1 } else { -1 }, dy: 0 }
+    } else if dx > 0 {
+        { dx: 1, dy: 0 }
+    } else if dx < 0 {
+        { dx: -1, dy: 0 }
+    } else if dy > 0 {
+        { dx: 0, dy: 1 }
+    } else {
+        { dx: 0, dy: -1 }
+    }
+}
+
+sparx_candidate_dirs : { dx : I64, dy : I64 }, I64 -> List({ dx : I64, dy : I64 })
+sparx_candidate_dirs = |hd, turn| {
+    right = { dx: 0 - hd.dy, dy: hd.dx }
+    left = { dx: hd.dy, dy: 0 - hd.dx }
+    back = { dx: 0 - hd.dx, dy: 0 - hd.dy }
+    if turn >= 0 {
+        [right, hd, left, back]
+    } else {
+        [left, hd, right, back]
+    }
+}
+
+step_one_sparx : List(U8), Sparx -> Sparx
+step_one_sparx = |grid, sp0| {
+    sp = snap_sparx_to_frontier(grid, sp0)
+    raw_dx = U64.to_i64_wrap(sp.x) - U64.to_i64_wrap(sp.prev_x)
+    raw_dy = U64.to_i64_wrap(sp.y) - U64.to_i64_wrap(sp.prev_y)
+    hd = normalize_unit_dir(raw_dx, raw_dy)
+    dirs = sparx_candidate_dirs(hd, sp.dir)
+    # Prefer a frontier neighbor that isn't immediately reversing.
+    non_rev = List.fold_until(dirs, Err(None), |_acc, d| {
+        match step_coord(sp.x, sp.y, d.dx, d.dy) {
+            Ok(p) =>
+                if is_frontier_cell(grid, p.x, p.y) and !(p.x == sp.prev_x and p.y == sp.prev_y) {
+                    Break(Ok(p))
+                } else {
+                    Continue(Err(None))
+                }
+            Err(_) => Continue(Err(None))
+        }
+    })
+    chosen = match non_rev {
+        Ok(p) => Ok(p)
+        Err(_) =>
+            List.fold_until(dirs, Err(None), |_acc, d| {
+                match step_coord(sp.x, sp.y, d.dx, d.dy) {
+                    Ok(p) => if is_frontier_cell(grid, p.x, p.y) { Break(Ok(p)) } else { Continue(Err(None)) }
+                    Err(_) => Continue(Err(None))
+                }
+            })
+    }
+    match chosen {
+        Ok(p) => { ..sp, x: p.x, y: p.y, prev_x: sp.x, prev_y: sp.y }
+        Err(_) => sp
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Qix Movement & Bounce
+# ---------------------------------------------------------------------------
+
+step_qix_once : List(U8), Qix, U64 -> { qix : Qix, rng : U64, hit_trail : Bool }
+step_qix_once = |grid, qix, rng0| {
+    # Deterministic minor heading nudge every ~16 draws for lively arcade feel.
+    rng1 = Rng.step(rng0)
+    base_dx = if rng1 % 17 == 0 { 0 - qix.dx } else { qix.dx }
+    base_dy = if rng1 % 23 == 0 { 0 - qix.dy } else { qix.dy }
+
+    can_diag = can_qix_enter(grid, qix.x, qix.y, base_dx, base_dy)
+    can_x = can_qix_enter(grid, qix.x, qix.y, base_dx, 0)
+    can_y = can_qix_enter(grid, qix.x, qix.y, 0, base_dy)
+
+    chosen = if can_diag.ok {
+        { dx: base_dx, dy: base_dy, next_dx: base_dx, next_dy: base_dy, hit_trail: can_diag.hit_trail }
+    } else if can_x.ok and !can_y.ok {
+        { dx: base_dx, dy: 0, next_dx: base_dx, next_dy: 0 - base_dy, hit_trail: can_x.hit_trail }
+    } else if can_y.ok and !can_x.ok {
+        { dx: 0, dy: base_dy, next_dx: 0 - base_dx, next_dy: base_dy, hit_trail: can_y.hit_trail }
+    } else if can_x.ok and can_y.ok {
+        if rng1 % 2 == 0 {
+            { dx: base_dx, dy: 0, next_dx: base_dx, next_dy: 0 - base_dy, hit_trail: can_x.hit_trail }
+        } else {
+            { dx: 0, dy: base_dy, next_dx: 0 - base_dx, next_dy: base_dy, hit_trail: can_y.hit_trail }
+        }
+    } else {
+        # Reflect both axes if cornered.
+        rev_dx = 0 - base_dx
+        rev_dy = 0 - base_dy
+        can_rev = can_qix_enter(grid, qix.x, qix.y, rev_dx, rev_dy)
+        if can_rev.ok {
+            { dx: rev_dx, dy: rev_dy, next_dx: rev_dx, next_dy: rev_dy, hit_trail: can_rev.hit_trail }
+        } else {
+            # Fallback: try any 4-neighbor unclaimed/trail cell so Qix never freezes in tight pockets.
+            any4 = [
+                (1.I64, 0.I64),
+                (-1, 0),
+                (0, 1),
+                (0, -1),
+            ]
+            List.fold_until(
+                any4,
+                { dx: 0, dy: 0, next_dx: rev_dx, next_dy: rev_dy, hit_trail: Bool.False },
+                |acc, (adx, ady)| {
+                    chk = can_qix_enter(grid, qix.x, qix.y, adx, ady)
+                    if chk.ok {
+                        Break({ dx: adx, dy: ady, next_dx: rev_dx, next_dy: rev_dy, hit_trail: chk.hit_trail })
+                    } else {
+                        Continue(acc)
+                    }
+                },
+            )
+        }
+    }
+
+    match step_coord(qix.x, qix.y, chosen.dx, chosen.dy) {
+        Ok(p) =>
+            {
+                qix: { x: p.x, y: p.y, dx: chosen.next_dx, dy: chosen.next_dy },
+                rng: rng1,
+                hit_trail: chosen.hit_trail,
+            }
+        Err(_) =>
+            {
+                qix: { ..qix, dx: chosen.next_dx, dy: chosen.next_dy },
+                rng: rng1,
+                hit_trail: Bool.False,
+            }
+    }
+}
+
+can_qix_enter : List(U8), U64, U64, I64, I64 -> { ok : Bool, hit_trail : Bool }
+can_qix_enter = |grid, x, y, dx, dy| {
+    if dx == 0 and dy == 0 {
+        { ok: Bool.False, hit_trail: Bool.False }
+    } else {
+        match step_coord(x, y, dx, dy) {
+            Err(_) => { ok: Bool.False, hit_trail: Bool.False }
+            Ok(p) => {
+                c = get_cell(grid, p.x, p.y)
+                if c == cell_unclaimed {
+                    { ok: Bool.True, hit_trail: Bool.False }
+                } else if c == cell_trail {
+                    { ok: Bool.True, hit_trail: Bool.True }
+                } else {
+                    { ok: Bool.False, hit_trail: Bool.False }
+                }
+            }
+        }
+    }
+}
+
+is_adjacent_to_trail : List(U8), U64, U64 -> Bool
+is_adjacent_to_trail = |grid, x, y| {
+    get_cell(grid, x, y) == cell_trail
+}
+
+# ---------------------------------------------------------------------------
+# Replay Overlay & Attempt Recording
+# ---------------------------------------------------------------------------
+
+append_frame : List(Overlay.Frame), U64, U64, U64, DrawMode -> List(Overlay.Frame)
+append_frame = |frames, tick, x, y, mode| {
+    fr = initial_frame(tick, x, y, mode)
+    next = List.append(frames, fr)
+    if List.len(next) > max_attempt_frames {
+        List.sublist(next, { start: List.len(next) - max_attempt_frames, len: max_attempt_frames })
+    } else {
+        next
+    }
+}
+
+record_attempt_outcome : Model, Overlay.Outcome -> Model
+record_attempt_outcome = |m, outcome| {
+    attempt : Overlay.Attempt
+    attempt = {
+        attempt_id: "a${m.attempt_num.to_str()}",
+        player_id: "p1",
+        label: "S${m.stage.to_str()} Run #${m.attempt_num.to_str()}",
+        seed: m.seed,
+        frames: m.current_frames,
+        outcome,
+    }
+    next_overlay = Overlay.add_attempt(m.overlay, attempt)
+    {
+        ..m,
+        overlay: next_overlay,
+        attempt_num: m.attempt_num + 1,
+        attempt_tick: 0,
+        current_frames: [],
+    }
+}
+
+safe_respawn_coord : List(Sparx) -> { x : U64, y : U64 }
+safe_respawn_coord = |sparx_list| {
+    candidates = [
+        { x: spawn_x, y: spawn_y },
+        { x: 1, y: 0 },
+        { x: grid_w - 2, y: 0 },
+        { x: 0, y: 1 },
+    ]
+    List.fold_until(candidates, { x: spawn_x, y: spawn_y }, |fallback, pos| {
+        near = List.any(sparx_list, |sp| abs_diff_u64(sp.x, pos.x) + abs_diff_u64(sp.y, pos.y) <= 1)
+        if !near { Break(pos) } else { Continue(fallback) }
+    })
+}
+
+trigger_death : Model, Str, U64, U64 -> Model
+trigger_death = |m, cause, fail_x, fail_y| {
+    fail_tick = m.attempt_tick
+    with_frame = { ..m, current_frames: append_frame(m.current_frames, fail_tick, fail_x, fail_y, m.draw_mode) }
+    fail_info : Overlay.FailureInfo
+    fail_info = {
+        tick: fail_tick,
+        x: U64.to_i64_wrap(fail_x),
+        y: U64.to_i64_wrap(fail_y),
+        cause,
+    }
+    recorded = record_attempt_outcome(with_frame, Failed(fail_info))
+    new_lives = if m.lives > 0 { m.lives - 1 } else { 0 }
+    cleaned_grid = clear_trail_cells(m.grid)
+    resp = safe_respawn_coord(m.sparx)
+    new_phase = if new_lives == 0 { "lost" } else { "in_progress" }
+    cause_text = match cause {
+        "qix" => "Qix struck your line"
+        "sparx" => "Sparx caught you on the border"
+        "trail" => "You crossed your own fuse trail"
+        _ => "Hazard collision"
+    }
+    msg = if new_lives == 0 {
+        "${cause_text}! Game over (score ${m.score.to_str()}). Type 'reset' or 'seed <n>'."
+    } else {
+        "${cause_text}! Lives left: ${new_lives.to_str()}. Ghost saved to replay."
+    }
+    {
+        ..recorded,
+        grid: cleaned_grid,
+        px: resp.x,
+        py: resp.y,
+        drawing: Bool.False,
+        trail_len: 0,
+        lives: new_lives,
+        deaths: m.deaths + 1,
+        phase: new_phase,
+        current_frames: [initial_frame(0, resp.x, resp.y, m.draw_mode)],
+        notice: msg,
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Hazard Step & Player Step
+# ---------------------------------------------------------------------------
+
+sparx_hit_player : List(Sparx), U64, U64 -> Bool
+sparx_hit_player = |sparx_list, px, py| List.any(sparx_list, |sp| sp.x == px and sp.y == py)
+
+# Slow draw pays double but is genuinely slower: while drawing, hazards
+# advance twice per player step (Fast: once). Without this, Slow strictly
+# dominated Fast and the choice was dead.
+advance_hazards : Model -> Model
+advance_hazards = |m| {
+    stepped = advance_hazards_once(m)
+    if m.drawing and m.draw_mode == Slow and stepped.phase == "in_progress" {
+        advance_hazards_once(stepped)
+    } else {
+        stepped
+    }
+}
+
+advance_hazards_once : Model -> Model
+advance_hazards_once = |m| {
+    if m.phase != "in_progress" {
+        m
+    } else {
+        cfg = stage_config(m.stage)
+        q_res = advance_qix_steps(m.grid, m.qix, m.rng, cfg.qix_speed, m.px, m.py, m.drawing)
+        if q_res.dead {
+            trigger_death({ ..m, qix: q_res.qix, rng: q_res.rng }, "qix", q_res.hit_x, q_res.hit_y)
+        } else {
+            next_sparx = List.map(m.sparx, |sp| step_one_sparx(m.grid, sp))
+            if sparx_hit_player(next_sparx, m.px, m.py) {
+                trigger_death({ ..m, qix: q_res.qix, rng: q_res.rng, sparx: next_sparx }, "sparx", m.px, m.py)
+            } else {
+                { ..m, qix: q_res.qix, rng: q_res.rng, sparx: next_sparx }
+            }
+        }
+    }
+}
+
+advance_qix_steps : List(U8), Qix, U64, U64, U64, U64, Bool -> { qix : Qix, rng : U64, dead : Bool, hit_x : U64, hit_y : U64 }
+advance_qix_steps = |grid, qix, rng, remaining, px, py, drawing| {
+    if remaining == 0 {
+        { qix, rng, dead: Bool.False, hit_x: qix.x, hit_y: qix.y }
+    } else {
+        st = step_qix_once(grid, qix, rng)
+        hit_p = drawing and st.qix.x == px and st.qix.y == py
+        hit_t = drawing and (st.hit_trail or is_adjacent_to_trail(grid, st.qix.x, st.qix.y))
+        if hit_p or hit_t {
+            { qix: st.qix, rng: st.rng, dead: Bool.True, hit_x: st.qix.x, hit_y: st.qix.y }
+        } else {
+            advance_qix_steps(grid, st.qix, st.rng, remaining - 1, px, py, drawing)
+        }
+    }
+}
+
+apply_capture_and_progress : Model, List(U8), U64, U64 -> Model
+apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
+    cap = capture_territory(grid_with_player, m.qix)
+    rate = points_per_cell(m.draw_mode)
+    pts = cap.newly_claimed * rate
+    new_score = m.score + pts
+    new_tick = m.attempt_tick + 1
+    frames1 = append_frame(m.current_frames, new_tick, new_px, new_py, m.draw_mode)
+    snapped_sparx = List.map(m.sparx, |sp| snap_sparx_to_frontier(cap.grid, sp))
+    cfg = stage_config(m.stage)
+
+    if cap.claimed_pct >= cfg.target_pct {
+        over = over_capture_bonus_for(cap.claimed_pct)
+        stage_bonus = m.stage * 500 + over
+        total_score = new_score + stage_bonus
+        recorded = record_attempt_outcome(
+            { ..m, current_frames: frames1, score: total_score, over_bonus: m.over_bonus + over },
+            Cleared,
+        )
+        over_msg = if over > 0 { " +${over.to_str()} over-capture!" } else { "" }
+        if m.stage < max_stages {
+            next_st = m.stage + 1
+            next_cfg = stage_config(next_st)
+            init_stage_model(
+                { ..recorded, tick: m.tick + 1 },
+                next_st,
+                "Stage ${m.stage.to_str()} cleared at ${cap.claimed_pct.to_str()}%! +${stage_bonus.to_str()}${over_msg} Next: ${next_cfg.title}.",
+            )
+        } else {
+            {
+                ..recorded,
+                grid: cap.grid,
+                px: new_px,
+                py: new_py,
+                drawing: Bool.False,
+                trail_len: 0,
+                sparx: snapped_sparx,
+                claimed_interior: cap.claimed_interior,
+                claimed_pct: cap.claimed_pct,
+                tick: m.tick + 1,
+                phase: "won",
+                notice: "VICTORY! All 5 stages cleared (${cap.claimed_pct.to_str()}%). +${stage_bonus.to_str()}${over_msg} Score ${total_score.to_str()}!",
+            }
+        }
+    } else {
+        mode_tag = if m.draw_mode == Slow { " (2x slow)" } else { "" }
+        {
+            ..m,
+            grid: cap.grid,
+            px: new_px,
+            py: new_py,
+            drawing: Bool.False,
+            trail_len: 0,
+            sparx: snapped_sparx,
+            claimed_interior: cap.claimed_interior,
+            claimed_pct: cap.claimed_pct,
+            score: new_score,
+            tick: m.tick + 1,
+            attempt_tick: new_tick,
+            current_frames: frames1,
+            notice: "Captured ${cap.newly_claimed.to_str()} cells (+${pts.to_str()}${mode_tag}). Area: ${cap.claimed_pct.to_str()}%/75%.",
+        }
+    }
+}
+
+step_player_once : Model, I64, I64 -> Model
+step_player_once = |m, dx, dy| {
+    if m.phase != "in_progress" {
+        m
+    } else {
+        match step_coord(m.px, m.py, dx, dy) {
+            Err(_) => { ..m, notice: "Arena edge wall." }
+            Ok(target) => {
+                tc = get_cell(m.grid, target.x, target.y)
+                next_tick = m.tick + 1
+                next_at = m.attempt_tick + 1
+                if tc == cell_trail {
+                    trigger_death({ ..m, tick: next_tick, attempt_tick: next_at }, "trail", target.x, target.y)
+                } else if target.x == m.qix.x and target.y == m.qix.y {
+                    trigger_death({ ..m, tick: next_tick, attempt_tick: next_at }, "qix", target.x, target.y)
+                } else if sparx_hit_player(m.sparx, target.x, target.y) {
+                    trigger_death({ ..m, tick: next_tick, attempt_tick: next_at }, "sparx", target.x, target.y)
+                } else if tc == cell_unclaimed {
+                    g1 = set_cell(m.grid, target.x, target.y, cell_trail)
+                    f1 = append_frame(m.current_frames, next_at, target.x, target.y, m.draw_mode)
+                    moved = {
+                        ..m,
+                        grid: g1,
+                        px: target.x,
+                        py: target.y,
+                        drawing: Bool.True,
+                        trail_len: m.trail_len + 1,
+                        tick: next_tick,
+                        attempt_tick: next_at,
+                        current_frames: f1,
+                        notice: "Drawing ${draw_mode_label(m.draw_mode)} line (len ${(m.trail_len + 1).to_str()}). Return to # to capture!",
+                    }
+                    advance_hazards(moved)
+                } else if m.drawing {
+                    apply_capture_and_progress(m, m.grid, target.x, target.y)
+                } else {
+                    f1 = append_frame(m.current_frames, next_at, target.x, target.y, m.draw_mode)
+                    moved = {
+                        ..m,
+                        px: target.x,
+                        py: target.y,
+                        tick: next_tick,
+                        attempt_tick: next_at,
+                        current_frames: f1,
+                        notice: "Riding safe edge (${target.x.to_str()},${target.y.to_str()}). Enter '.' to slice!",
+                    }
+                    advance_hazards(moved)
+                }
+            }
+        }
+    }
+}
+
+step_player_repeat : Model, I64, I64, U64 -> Model
+step_player_repeat = |m, dx, dy, count| {
+    if count == 0 or m.phase != "in_progress" {
+        m
+    } else {
+        start_stage = m.stage
+        start_deaths = m.deaths
+        next_m = step_player_once(m, dx, dy)
+        # Stop a multi-step command immediately on death or stage clear.
+        if next_m.stage != start_stage or next_m.deaths != start_deaths or next_m.phase != "in_progress" {
+            next_m
+        } else {
+            step_player_repeat(next_m, dx, dy, count - 1)
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Command Parsing & Update
+# ---------------------------------------------------------------------------
+
+sanitize_cmd : Str -> Str
+sanitize_cmd = |raw| {
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    match Str.from_utf8(bytes) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+}
+
+record_cmd : Model, Str -> Model
+record_cmd = |m, raw_cmd| {
+    clean = sanitize_cmd(raw_cmd)
+    if clean == "" or List.len(m.command_log) >= max_command_log {
+        m
+    } else {
+        { ..m, command_log: List.append(m.command_log, clean) }
+    }
+}
+
+parse_dir : Str -> Try({ dx : I64, dy : I64 }, [NotDir])
+parse_dir = |tok| match tok {
+    "u" | "up" | "w" | "n" | "north" => Ok({ dx: 0, dy: -1 })
+    "d" | "down" | "s" | "south" => Ok({ dx: 0, dy: 1 })
+    "l" | "left" | "a" | "west" => Ok({ dx: -1, dy: 0 })
+    "r" | "right" | "e" | "east" => Ok({ dx: 1, dy: 0 })
+    _ => Err(NotDir)
+}
+
+parse_step_count : Str -> Try(U64, [Invalid])
+parse_step_count = |tok| {
+    match U64.from_str(tok) {
+        Ok(n) => if n == 0 { Err(Invalid) } else if n > max_step_repeat { Ok(max_step_repeat) } else { Ok(n) }
+        Err(_) => Err(Invalid)
+    }
+}
+
+split_tokens : Str -> List(Str)
+split_tokens = |s| List.keep_if(Str.split_on(RocText.lowercase(Str.trim(s)), " "), |t| t != "")
+
+update : Model, U64, Str -> Model
+update = |m, _ts, raw_input| {
+    clean = sanitize_cmd(raw_input)
+    tokens = split_tokens(clean)
+    if List.len(tokens) == 0 {
+        m
+    } else {
+        head = List.first(tokens) ?? ""
+        arg1 = List.get(tokens, 1) ?? ""
+        arg2 = List.get(tokens, 2) ?? ""
+        if head == "seed" {
+            match U64.from_str(arg1) {
+                Ok(n) => init(n)
+                Err(_) => record_cmd({ ..m, notice: "Usage: seed <number>" }, clean)
+            }
+        } else if head == "reset" or head == "restart" or head == "new" {
+            init(m.seed)
+        } else if head == "records" {
+            next_i = if m.inspect == "records" { "" } else { "records" }
+            record_cmd({ ..m, inspect: next_i }, clean)
+        } else if head == "help" or head == "?" {
+            next_i = if m.inspect == "help" { "" } else { "help" }
+            record_cmd({ ..m, inspect: next_i }, clean)
+        } else if head == "legend" {
+            next_i = if m.inspect == "legend" { "" } else { "legend" }
+            record_cmd({ ..m, inspect: next_i }, clean)
+        } else if head == "replay" {
+            if arg1 == "" {
+                next_i = if m.inspect == "replay" { "" } else { "replay" }
+                dur = Overlay.duration_ticks(m.overlay)
+                ctrl = Overlay.seek_clamped(Overlay.control_init, dur, dur)
+                record_cmd({ ..m, inspect: next_i, replay_ctrl: ctrl }, clean)
+            } else {
+                match U64.from_str(arg1) {
+                    Ok(tk) => {
+                        dur = Overlay.duration_ticks(m.overlay)
+                        ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, tk)
+                        record_cmd({ ..m, inspect: "replay", replay_ctrl: ctrl }, clean)
+                    }
+                    Err(_) => record_cmd({ ..m, notice: "Usage: replay [tick]" }, clean)
+                }
+            }
+        } else if head == "fast" {
+            base = { ..m, inspect: "", draw_mode: Fast, notice: "Draw mode: FAST (10 pts/cell, hazards move 1x while drawing)." }
+            if arg1 == "" {
+                record_cmd(base, clean)
+            } else {
+                dispatch_move(record_cmd(base, clean), arg1, arg2)
+            }
+        } else if head == "slow" {
+            base = { ..m, inspect: "", draw_mode: Slow, notice: "Draw mode: SLOW (20 pts/cell, 2x bonus, hazards move 2x while drawing)." }
+            if arg1 == "" {
+                record_cmd(base, clean)
+            } else {
+                dispatch_move(record_cmd(base, clean), arg1, arg2)
+            }
+        } else if head == "draw" {
+            next_mode = if m.draw_mode == Fast { Slow } else { Fast }
+            record_cmd(
+                { ..m, inspect: "", draw_mode: next_mode, notice: "Draw mode: ${draw_mode_upper(next_mode)}." },
+                clean,
+            )
+        } else if head == "wait" or head == "tick" or head == "." {
+            if m.phase != "in_progress" {
+                record_cmd({ ..m, inspect: "", notice: "Run finished. Type 'reset' or 'seed <n>'." }, clean)
+            } else {
+                f1 = append_frame(m.current_frames, m.attempt_tick + 1, m.px, m.py, m.draw_mode)
+                ticked = { ..m, inspect: "", tick: m.tick + 1, attempt_tick: m.attempt_tick + 1, current_frames: f1, notice: "Tick advanced." }
+                record_cmd(advance_hazards(ticked), clean)
+            }
+        } else {
+            dispatch_move(record_cmd({ ..m, inspect: "" }, clean), head, arg1)
+        }
+    }
+}
+
+dispatch_move : Model, Str, Str -> Model
+dispatch_move = |m, dir_tok, count_tok| {
+    if m.phase != "in_progress" {
+        { ..m, notice: "Run ended (${m.phase}). Type 'reset' or 'seed <n>'." }
+    } else {
+        match parse_dir(dir_tok) {
+            Err(_) => { ..m, notice: "Unknown command. Move: u/d/l/r [n], fast/slow, wait, replay, help." }
+            Ok(d) => {
+                if count_tok == "" {
+                    step_player_once(m, d.dx, d.dy)
+                } else {
+                    match parse_step_count(count_tok) {
+                        Ok(n) => step_player_repeat(m, d.dx, d.dy, n)
+                        Err(_) => { ..m, notice: "Step count must be a positive integer." }
+                    }
+                }
+            }
+        }
+    }
+}
+
+stdio_update : Model, Str -> Model
+stdio_update = |m, cmd| update(m, m.tick + 1, cmd)
+
+# ---------------------------------------------------------------------------
+# Escape-Free ASCII Views (<= 78 cols, 0x1B-free)
+# ---------------------------------------------------------------------------
+
+view : Model -> Str
+view = |m| {
+    if m.inspect == "records" {
+        records(m)
+    } else if m.inspect == "help" {
+        view_help(m)
+    } else if m.inspect == "legend" {
+        view_legend(m)
+    } else if m.inspect == "replay" {
+        view_replay(m)
+    } else {
+        view_main(m)
+    }
+}
+
+stdio_view : Model -> Str
+stdio_view = |m| if m.inspect == "records" { records(m) } else { view(m) }
+
+layout : Model, U64, U64 -> Str
+layout = |m, _w, _h| view(m)
+
+wants : Model -> Str
+wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+
+status_header : Model -> Str
+status_header = |m| {
+    cfg = stage_config(m.stage)
+    l1 = "=== STIX SLICE ===  Stage ${m.stage.to_str()}/${max_stages.to_str()} (${cfg.title}) | Seed ${m.seed.to_str()}"
+    l2 = "Area ${m.claimed_pct.to_str()}%/75% | Score ${m.score.to_str()} | Lives ${m.lives.to_str()} | ${draw_mode_upper(m.draw_mode)}"
+    l3 = "QixSpd ${cfg.qix_speed.to_str()} | Sparx ${List.len(m.sparx).to_str()} | Ghosts ${List.len(m.overlay.attempts).to_str()} | State ${m.phase}"
+    "${l1}\n${l2}\n${l3}"
+}
+
+cell_glyph : Model, U64, U64, List(Overlay.FailureMarker), List(Overlay.GhostSample) -> Str
+cell_glyph = |m, x, y, markers, ghosts| {
+    is_player = x == m.px and y == m.py
+    is_qix = x == m.qix.x and y == m.qix.y
+    is_sparx = List.any(m.sparx, |sp| sp.x == x and sp.y == y)
+    is_ghost = List.any(ghosts, |g| g.status == Active and g.x == U64.to_i64_wrap(x) and g.y == U64.to_i64_wrap(y))
+    is_fail = List.any(markers, |mk| mk.x == U64.to_i64_wrap(x) and mk.y == U64.to_i64_wrap(y))
+    if is_player {
+        "@"
+    } else if is_qix {
+        "Q"
+    } else if is_sparx {
+        "*"
+    } else if is_ghost {
+        "g"
+    } else if get_cell(m.grid, x, y) == cell_trail {
+        "+"
+    } else if is_fail {
+        "x"
+    } else if get_cell(m.grid, x, y) == cell_claimed {
+        "#"
+    } else {
+        "."
+    }
+}
+
+render_grid_lines : Model, List(Overlay.FailureMarker), List(Overlay.GhostSample) -> List(Str)
+render_grid_lines = |m, markers, ghosts| {
+    border = "+-------------------------------------------------+"
+    rows = render_rows_loop(m, markers, ghosts, 0, [])
+    List.concat([border], List.append(rows, border))
+}
+
+render_rows_loop : Model, List(Overlay.FailureMarker), List(Overlay.GhostSample), U64, List(Str) -> List(Str)
+render_rows_loop = |m, markers, ghosts, y, acc| {
+    if y >= grid_h {
+        acc
+    } else {
+        cells = render_cols_loop(m, markers, ghosts, y, 0, [])
+        line = "| ${Str.join_with(cells, " ")} |"
+        render_rows_loop(m, markers, ghosts, y + 1, List.append(acc, line))
+    }
+}
+
+render_cols_loop : Model, List(Overlay.FailureMarker), List(Overlay.GhostSample), U64, U64, List(Str) -> List(Str)
+render_cols_loop = |m, markers, ghosts, y, x, acc| {
+    if x >= grid_w {
+        acc
+    } else {
+        g = cell_glyph(m, x, y, markers, ghosts)
+        render_cols_loop(m, markers, ghosts, y, x + 1, List.append(acc, g))
+    }
+}
+
+view_main : Model -> Str
+view_main = |m| {
+    dur = Overlay.duration_ticks(m.overlay)
+    markers = Overlay.failure_markers(m.overlay, dur)
+    grid_lines = render_grid_lines(m, markers, [])
+    hint = "Cmd: u/d/l/r [n] | fast | slow | wait | replay | seed <n> | help"
+    lines = List.concat(
+        [status_header(m)],
+        List.concat(grid_lines, ["> ${m.notice}", hint]),
+    )
+    Str.join_with(lines, "\n")
+}
+
+view_replay : Model -> Str
+view_replay = |m| {
+    dur = Overlay.duration_ticks(m.overlay)
+    playhead = Overlay.playhead_tick(m.replay_ctrl)
+    markers = Overlay.failure_markers(m.overlay, playhead)
+    ghosts = Overlay.sample_at(m.overlay, playhead)
+    grid_lines = render_grid_lines(m, markers, ghosts)
+    att_lines = if List.len(m.overlay.attempts) == 0 {
+        ["  (no recorded attempts yet)"]
+    } else {
+        List.map(ghosts, |g| {
+            st = Overlay.status_label(g.status)
+            cause_s = if g.cause == "" { "" } else { " [${g.cause}]" }
+            "  ${g.label}: ${st} @ (${I64.to_str(g.x)},${I64.to_str(g.y)})${cause_s}"
+        })
+    }
+    head = "--- REPLAY OVERLAY (tick ${playhead.to_str()}/${dur.to_str()}, markers ${List.len(markers).to_str()}) ---"
+    foot = "Type 'replay <tick>' to scrub, or 'replay' to close."
+    lines = List.concat(
+        [status_header(m), head],
+        List.concat(grid_lines, List.append(att_lines, foot)),
+    )
+    Str.join_with(lines, "\n")
+}
+
+view_help : Model -> Str
+view_help = |m| {
+    Str.join_with([
+        status_header(m),
+        "--- COMMANDS ---",
+        "  u|d|l|r [n]      Move 1..30 steps (also up/down/left/right/w/a/s/e)",
+        "  fast [dir] [n]   Fast draw mode (10 pts/cell), optionally move",
+        "  slow [dir] [n]   Slow draw mode (20 pts/cell, 2x), optionally move",
+        "  draw             Toggle fast/slow draw mode",
+        "  wait | tick | .  Advance Qix and Sparx one tick",
+        "  replay [tick]    Toggle multi-attempt replay overlay (or scrub tick)",
+        "  seed <n>         Restart with deterministic seed n",
+        "  reset            Restart current seed at Stage 1",
+        "  legend | records | help",
+        "Goal: capture >=75% per stage (85%+ = +500, 90%+ = +1000 bonus).",
+    ], "\n")
+}
+
+view_legend : Model -> Str
+view_legend = |m| {
+    Str.join_with([
+        status_header(m),
+        "--- SYMBOLS ---",
+        "  @  Player cursor",
+        "  #  Claimed safe territory / border",
+        "  .  Unclaimed arena space",
+        "  +  Active fuse line trail",
+        "  Q  Bouncing Qix hazard (cuts trail or kills on contact)",
+        "  *  Sparx border hazard (patrols frontier # edges)",
+        "  x  Prior failed attempt death marker (replay overlay)",
+        "  g  Ghost cursor during replay scrub",
+        "Type 'legend' to close.",
+    ], "\n")
+}
+
+# ---------------------------------------------------------------------------
+# JSON Records Export
+# ---------------------------------------------------------------------------
+
+records : Model -> Str
+records = |m| {
+    cfg = stage_config(m.stage)
+    overlay_json = Overlay.encode_json(m.overlay)
+    summary = "Stix Slice ${m.phase}, stage ${m.stage.to_str()}/${max_stages.to_str()}, area ${m.claimed_pct.to_str()}%, score ${m.score.to_str()}, lives ${m.lives.to_str()}"
+    app_result = Str.join_with([
+        "{\"app_id\":\"stix-slice\"",
+        "\"result_kind\":\"completion\"",
+        "\"players\":[\"p1\"]",
+        "\"score\":${m.score.to_str()}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
+    ], ",")
+    Str.join_with([
+        "{\"app_id\":\"stix-slice\"",
+        "\"seed\":${m.seed.to_str()}",
+        "\"stage\":${m.stage.to_str()}",
+        "\"claimed_pct\":${m.claimed_pct.to_str()}",
+        "\"claimed_interior\":${m.claimed_interior.to_str()}",
+        "\"total_interior\":${total_interior.to_str()}",
+        "\"score\":${m.score.to_str()}",
+        "\"over_bonus\":${m.over_bonus.to_str()}",
+        "\"lives\":${m.lives.to_str()}",
+        "\"deaths\":${m.deaths.to_str()}",
+        "\"tick\":${m.tick.to_str()}",
+        "\"draw_mode\":${JsonText.quote(draw_mode_label(m.draw_mode))}",
+        "\"qix_speed\":${cfg.qix_speed.to_str()}",
+        "\"sparx_count\":${List.len(m.sparx).to_str()}",
+        "\"phase\":${JsonText.quote(m.phase)}",
+        "\"replay_overlay\":${overlay_json}",
+        "\"app_result\":${app_result}}",
+    ], ",")
+}
+
+# ---------------------------------------------------------------------------
+# Canonical Versioned Snapshot / Restore (SS1:<seed>:<count>:<tape>)
+# ---------------------------------------------------------------------------
+
+snapshot : Model -> Str
+snapshot = |m| CommandLog.write("SS1", m.seed, m.command_log)
+
+restore : Str -> Model
+restore = |raw| CommandLog.restore(raw, "SS1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+
+play : Model, List(Str) -> Model
+play = |start, cmds| List.fold(cmds, start, |acc, c| update(acc, 1, c))
+
+same_model : Model, Model -> Bool
+same_model = |a, b| {
+    snapshot(a) == snapshot(b) and
+        records(a) == records(b) and
+        view(a) == view(b) and
+        a.rng == b.rng and
+        a.stage == b.stage and
+        a.px == b.px and
+        a.py == b.py and
+        a.drawing == b.drawing and
+        a.claimed_pct == b.claimed_pct and
+        a.score == b.score and
+        a.lives == b.lives and
+        a.deaths == b.deaths and
+        a.phase == b.phase
+}
+
+# ---------------------------------------------------------------------------
+# Expect Tests (35 tests)
+# ---------------------------------------------------------------------------
+
+# 1. Initial grid invariants: 24x14, border claimed, interior unclaimed, 3 lives, stage 1.
+expect {
+    s = init(0)
+    List.len(s.grid) == grid_len and
+        s.stage == 1 and
+        s.lives == 3 and
+        s.score == 0 and
+        s.claimed_interior == 0 and
+        s.claimed_pct == 0 and
+        !s.drawing and
+        get_cell(s.grid, 0, 0) == cell_claimed and
+        get_cell(s.grid, 23, 13) == cell_claimed and
+        get_cell(s.grid, 1, 1) == cell_unclaimed and
+        get_cell(s.grid, 12, 7) == cell_unclaimed and
+        is_interior_coord(s.qix.x, s.qix.y)
+}
+
+# 2. Seed normalization wraps mod 1_000_000 and stays deterministic.
+expect init(1000042).seed == 42 and same_model(init(77), init(77)) and init(1).rng != init(2).rng
+
+# 3. `seed <n>` command resets with new deterministic seed.
+expect {
+    s0 = play(init(0), ["r 3", "seed 123"])
+    s0.seed == 123 and s0.tick == 0 and List.len(s0.command_log) == 0 and same_model(s0, init(123))
+}
+
+# 4. Perimeter riding stays safe and does not launch a trail.
+expect {
+    s = play(init(0), ["l 2", "r 5"])
+    s.px == 15 and s.py == 0 and !s.drawing and s.trail_len == 0 and s.lives == 3
+}
+
+# 5. Edge bounds clamp safely without losing a life.
+expect {
+    s = update(init(0), 1, "u")
+    s.px == 12 and s.py == 0 and s.lives == 3 and Str.contains(s.notice, "wall")
+}
+
+# 6. Stepping into unclaimed interior launches a trail marked `+`.
+expect {
+    s = update(init(0), 1, "d")
+    s.px == 12 and s.py == 1 and s.drawing and s.trail_len == 1 and get_cell(s.grid, 12, 1) == cell_trail
+}
+
+# 7. Fast vs slow draw mode toggle and explicit commands.
+expect {
+    s0 = init(0)
+    s1 = update(s0, 1, "slow")
+    s2 = update(s1, 1, "fast")
+    s3 = update(s2, 1, "draw")
+    s0.draw_mode == Fast and s1.draw_mode == Slow and s2.draw_mode == Fast and s3.draw_mode == Slow
+}
+
+# 8. Fast draw awards 10 pts per newly captured cell.
+expect {
+    s0 = { ..init(0), qix: { x: 18, y: 7, dx: 1, dy: 1 }, sparx: [] }
+    g1 = set_cell(set_cell(set_cell(s0.grid, 2, 1, cell_trail), 2, 2, cell_trail), 1, 2, cell_trail)
+    s1 = apply_capture_and_progress({ ..s0, px: 1, py: 2, drawing: Bool.True, draw_mode: Fast }, g1, 0, 2)
+    s1.claimed_interior == 4 and s1.score == 40 and !s1.drawing
+}
+
+# 9. Slow draw awards 20 pts per newly captured cell (double fast bonus).
+expect {
+    s0 = { ..init(0), qix: { x: 18, y: 7, dx: 1, dy: 1 }, sparx: [] }
+    g1 = set_cell(set_cell(set_cell(s0.grid, 2, 1, cell_trail), 2, 2, cell_trail), 1, 2, cell_trail)
+    s1 = apply_capture_and_progress({ ..s0, px: 1, py: 2, drawing: Bool.True, draw_mode: Slow }, g1, 0, 2)
+    s1.claimed_interior == 4 and s1.score == 80 and !s1.drawing
+}
+
+# 10. Flood-fill capture chooses the side NOT containing the Qix (Qix on right).
+expect {
+    # Draw vertical wall at x=12 from y=1..12; Qix is on the right at (18, 7).
+    g = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], fresh_grid, |acc, y| set_cell(acc, 12, y, cell_trail))
+    cap = capture_territory(g, { x: 18, y: 7, dx: 1, dy: 1 })
+    get_cell(cap.grid, 5, 6) == cell_claimed and
+        get_cell(cap.grid, 12, 6) == cell_claimed and
+        get_cell(cap.grid, 18, 7) == cell_unclaimed and
+        cap.newly_claimed == 12 * 12 and
+        cap.claimed_pct == 54
+}
+
+# 11. Flood-fill capture chooses the side NOT containing the Qix (Qix on left).
+expect {
+    g = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], fresh_grid, |acc, y| set_cell(acc, 12, y, cell_trail))
+    cap = capture_territory(g, { x: 4, y: 6, dx: -1, dy: 1 })
+    get_cell(cap.grid, 4, 6) == cell_unclaimed and
+        get_cell(cap.grid, 12, 6) == cell_claimed and
+        get_cell(cap.grid, 19, 7) == cell_claimed and
+        cap.newly_claimed == 11 * 12
+}
+
+# 12. Flood-fill preserves Qix pocket while capturing multiple isolated pockets.
+expect {
+    g0 = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], fresh_grid, |acc, y| set_cell(acc, 5, y, cell_trail))
+    g1 = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], g0, |acc, y| set_cell(acc, 18, y, cell_trail))
+    cap = capture_territory(g1, { x: 11, y: 6, dx: 1, dy: 1 })
+    get_cell(cap.grid, 2, 6) == cell_claimed and
+        get_cell(cap.grid, 20, 6) == cell_claimed and
+        get_cell(cap.grid, 11, 6) == cell_unclaimed
+}
+
+# 13. Full live vertical cut with player commands triggers flood-fill and awards score.
+expect {
+    s0 = { ..init(5), qix: { x: 19, y: 6, dx: 1, dy: 1 }, sparx: [] }
+    s1 = play(s0, ["r 2", "d 13"])
+    s1.claimed_interior > 0 and s1.score > 0 and !s1.drawing
+}
+
+# 14. Crossing own trail costs a life, clears active trail, and saves failure to replay overlay.
+expect {
+    s0 = { ..init(0), qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }
+    s1 = play(s0, ["d", "d", "u"])
+    s1.lives == 2 and s1.deaths == 1 and !s1.drawing and
+        List.len(s1.overlay.attempts) == 1 and
+        get_cell(s1.grid, 12, 1) == cell_unclaimed
+}
+
+# 15. Qix bounces inside unclaimed arena walls deterministically.
+expect {
+    q0 = { x: 22, y: 1, dx: 1, dy: -1 }
+    st = step_qix_once(fresh_grid, q0, 42)
+    is_interior_coord(st.qix.x, st.qix.y) and (st.qix.dx != q0.dx or st.qix.dy != q0.dy)
+}
+
+# 16. Qix stays strictly inside unclaimed space across 40 consecutive ticks.
+expect {
+    q_final = List.fold(List.repeat(0.U8, 40), { qix: init(9).qix, rng: init(9).rng }, |acc, _| {
+        st = step_qix_once(fresh_grid, acc.qix, acc.rng)
+        { qix: st.qix, rng: st.rng }
+    })
+    get_cell(fresh_grid, q_final.qix.x, q_final.qix.y) == cell_unclaimed
+}
+
+# 17. Qix colliding with active fuse trail kills player and records "qix" failure cause.
+expect {
+    s0 = { ..init(0), px: 12, py: 3, drawing: Bool.True, grid: set_cell(set_cell(set_cell(fresh_grid, 12, 1, cell_trail), 12, 2, cell_trail), 12, 3, cell_trail), qix: { x: 11, y: 2, dx: 1, dy: 1 }, sparx: [] }
+    s1 = advance_hazards(s0)
+    markers = Overlay.failure_markers(s1.overlay, 999)
+    s1.lives == 2 and s1.deaths == 1 and
+        match List.first(markers) {
+            Ok(mk) => mk.cause == "qix"
+            Err(_) => Bool.False
+        }
+}
+
+# 18. Stepping directly onto the Qix causes death with cause "qix".
+expect {
+    s0 = { ..init(0), px: 12, py: 0, qix: { x: 12, y: 1, dx: 1, dy: 1 }, sparx: [] }
+    s1 = step_player_once(s0, 0, 1)
+    markers = Overlay.failure_markers(s1.overlay, 999)
+    s1.lives == 2 and match List.first(markers) {
+        Ok(mk) => mk.cause == "qix"
+        Err(_) => Bool.False
+    }
+}
+
+# 19. Sparx patrols strictly along frontier `#` cells without leaving the border.
+expect {
+    sp0 = { x: 12, y: 13, prev_x: 11, prev_y: 13, dir: 1 }
+    sp_final = List.fold(List.repeat(0.U8, 30), sp0, |acc, _| step_one_sparx(fresh_grid, acc))
+    is_frontier_cell(fresh_grid, sp_final.x, sp_final.y) and (sp_final.x != sp0.x or sp_final.y != sp0.y)
+}
+
+# 20. Sparx collision on border costs a life and records "sparx" failure cause.
+expect {
+    s0 = { ..init(0), px: 12, py: 0, sparx: [{ x: 13, y: 0, prev_x: 14, prev_y: 0, dir: 1 }], qix: { x: 18, y: 8, dx: 1, dy: 1 } }
+    s1 = step_player_once(s0, 1, 0)
+    markers = Overlay.failure_markers(s1.overlay, 999)
+    s1.lives == 2 and match List.first(markers) {
+        Ok(mk) => mk.cause == "sparx"
+        Err(_) => Bool.False
+    }
+}
+
+# 21. Sparx stepping into player during hazard tick causes death.
+expect {
+    s0 = { ..init(0), px: 10, py: 0, sparx: [{ x: 11, y: 0, prev_x: 12, prev_y: 0, dir: 1 }], qix: { x: 18, y: 8, dx: 1, dy: 1 } }
+    s1 = advance_hazards(s0)
+    s1.lives == 2 and s1.deaths == 1
+}
+
+# 22. Sparx trapped inside newly claimed area snaps to nearest frontier cell.
+expect {
+    g = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], fresh_grid, |acc, y| set_cell(acc, 12, y, cell_trail))
+    cap = capture_territory(g, { x: 18, y: 7, dx: 1, dy: 1 })
+    snapped = snap_sparx_to_frontier(cap.grid, { x: 4, y: 5, prev_x: 4, prev_y: 4, dir: 1 })
+    is_frontier_cell(cap.grid, snapped.x, snapped.y)
+}
+
+# 23. Losing all 3 lives transitions phase to "lost" and locks further moves.
+expect {
+    s0 = { ..init(0), qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }
+    d1 = play(s0, ["d", "d", "u"])
+    d2 = play(d1, ["d", "d", "u"])
+    d3 = play(d2, ["d", "d", "u"])
+    blocked = update(d3, 1, "r")
+    d3.lives == 0 and d3.deaths == 3 and d3.phase == "lost" and
+        List.len(d3.overlay.attempts) == 3 and
+        Str.contains(blocked.notice, "lost")
+}
+
+# 24. Over-capture bonuses trigger cleanly at >=85% (+500) and >=90% (+1000).
+expect over_capture_bonus_for(74) == 0 and over_capture_bonus_for(75) == 0 and
+    over_capture_bonus_for(84) == 0 and over_capture_bonus_for(85) == 500 and
+    over_capture_bonus_for(89) == 500 and over_capture_bonus_for(90) == 1000 and
+    over_capture_bonus_for(99) == 1000
+
+# 25. Clearing stage 1 at >=75% advances to stage 2 with escalated hazards.
+expect {
+    # Claim x=1..17 (17*12 = 204 interior cells = 77%) via wall at x=18.
+    s0 = { ..init(0), qix: { x: 20, y: 6, dx: 1, dy: 1 }, sparx: [] }
+    g1 = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], s0.grid, |acc, y| set_cell(acc, 18, y, cell_trail))
+    s1 = apply_capture_and_progress({ ..s0, px: 18, py: 12, drawing: Bool.True }, g1, 18, 13)
+    s1.stage == 2 and s1.phase == "in_progress" and List.len(s1.sparx) == 2 and
+        s1.score >= 2000 and List.len(s1.overlay.attempts) == 1
+}
+
+# 26. Over-capture >=90% awards +1000 over_bonus on stage clear.
+expect {
+    # Claim x=1..20 (20*12 = 240/264 = 90%) via wall at x=20.
+    s0 = { ..init(0), qix: { x: 21, y: 6, dx: 1, dy: 1 }, sparx: [] }
+    g1 = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], s0.grid, |acc, y| set_cell(acc, 20, y, cell_trail))
+    s1 = apply_capture_and_progress({ ..s0, px: 20, py: 12, drawing: Bool.True }, g1, 20, 13)
+    s1.stage == 2 and s1.over_bonus == 1000
+}
+
+# 27. Escalating stage config strictly grows Qix speed and Sparx count across stages 1..5.
+expect {
+    c1 = stage_config(1)
+    c2 = stage_config(2)
+    c3 = stage_config(3)
+    c4 = stage_config(4)
+    c5 = stage_config(5)
+    c1.qix_speed <= c2.qix_speed and c2.qix_speed <= c3.qix_speed and
+        c3.qix_speed <= c4.qix_speed and c4.qix_speed <= c5.qix_speed and
+        c5.qix_speed > c1.qix_speed and
+        c1.sparx_count <= c2.sparx_count and c2.sparx_count <= c3.sparx_count and
+        c3.sparx_count <= c4.sparx_count and c4.sparx_count <= c5.sparx_count and
+        c5.sparx_count == 4
+}
+
+# 28. Completing stage 5 at >=75% sets phase to "won" with victory notice.
+expect {
+    s0 = { ..init(0), stage: 5, qix: { x: 21, y: 6, dx: 1, dy: 1 }, sparx: [] }
+    g1 = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], s0.grid, |acc, y| set_cell(acc, 19, y, cell_trail))
+    s1 = apply_capture_and_progress({ ..s0, px: 19, py: 12, drawing: Bool.True }, g1, 19, 13)
+    s1.stage == 5 and s1.phase == "won" and s1.claimed_pct >= 75 and Str.contains(s1.notice, "VICTORY")
+}
+
+# 29. Multi-replay overlay preserves prior death paths across attempts and stages.
+expect {
+    s0 = { ..init(0), qix: { x: 21, y: 6, dx: 1, dy: 1 }, sparx: [] }
+    s1 = play(s0, ["d", "d", "u"])
+    g1 = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], s1.grid, |acc, y| set_cell(acc, 18, y, cell_trail))
+    s2 = apply_capture_and_progress({ ..s1, px: 18, py: 12, drawing: Bool.True }, g1, 18, 13)
+    s2.stage == 2 and List.len(s2.overlay.attempts) == 2 and
+        List.len(Overlay.failure_markers(s2.overlay, 999)) == 1
+}
+
+# 30. Replay view and scrub command render active ghosts mid-run and failure markers at death tick.
+expect {
+    s0 = { ..init(0), qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }
+    s_mid = play(s0, ["d", "d", "u", "replay 1"])
+    s_end = update(s_mid, 1, "replay 3")
+    rv_mid = view(s_mid)
+    rv_end = view(s_end)
+    within_78 = List.all(Str.split_on(rv_end, "\n"), |line| List.len(Str.to_utf8(line)) <= 78)
+    Str.contains(rv_mid, "REPLAY OVERLAY") and
+        Str.contains(rv_mid, "active") and
+        Str.contains(rv_end, "Run #1") and
+        Str.contains(rv_end, "failed") and
+        Str.contains(rv_end, "[trail]") and
+        within_78
+}
+
+# 31. `records` JSON contains app_result completion schema and all required game keys.
+expect {
+    s = play(init(42), ["d", "d", "u"])
+    rec = records(s)
+    Str.contains(rec, "\"app_id\":\"stix-slice\"") and
+        Str.contains(rec, "\"app_result\"") and
+        Str.contains(rec, "\"result_kind\":\"completion\"") and
+        Str.contains(rec, "\"stage\":1") and
+        Str.contains(rec, "\"claimed_pct\":0") and
+        Str.contains(rec, "\"score\":0") and
+        Str.contains(rec, "\"lives\":2") and
+        Str.contains(rec, "\"replay_overlay\":{\"schema\":\"id.replay-overlay/v1\"")
+}
+
+# 32. Canonical SS1: snapshot/restore round-trips initial and mid-game states exactly.
+expect {
+    s0 = init(0)
+    s1 = play(init(42), ["r 2", "slow", "d 2", "wait", "fast"])
+    Str.starts_with(snapshot(s0), "SS1:0:0:") and
+        Str.starts_with(snapshot(s1), "SS1:42:") and
+        same_model(restore(snapshot(s0)), s0) and
+        same_model(restore(snapshot(s1)), s1)
+}
+
+# 33. Malformed SS1 snapshots fall back cleanly to init(0).
+expect {
+    same_model(restore(""), init(0)) and
+        same_model(restore("garbage"), init(0)) and
+        same_model(restore("SS2:0:0:"), init(0)) and
+        same_model(restore("SS1:01:0:"), init(0)) and
+        same_model(restore("SS1:0:2:r"), init(0)) and
+        same_model(restore("SS1:0:0:extra"), init(0)) and
+        same_model(restore("SS1:1000000:0:"), init(0))
+}
+
+# 34. stdio_program toggles JSON records on "records" and restores view on next command.
+expect {
+    m0 = stdio_init(0)
+    m1 = stdio_update(m0, "records")
+    m2 = stdio_update(m1, "help")
+    Str.contains(stdio_view(m1), "\"app_result\"") and
+        Str.contains(stdio_view(m2), "COMMANDS")
+}
+
+# 35. All views are escape-free (0x1B-free), <= 78 cols per line, and layout matches view.
+expect {
+    s_main = init(0)
+    s_help = update(s_main, 1, "help")
+    s_leg = update(s_main, 1, "legend")
+    s_rep = update(s_main, 1, "replay")
+    all_views = [view(s_main), view(s_help), view(s_leg), view(s_rep)]
+    no_esc = List.all(all_views, |v| !List.any(Str.to_utf8(v), |b| b == 27))
+    within_78 = List.all(all_views, |v| List.all(Str.split_on(v, "\n"), |line| List.len(Str.to_utf8(line)) <= 78))
+    no_esc and within_78 and layout(s_main, 80, 24) == view(s_main) and Str.contains(wants(s_main), "\"v\":1")
+}
+
+# 36. Slow draw is a real tradeoff: while drawing, hazards advance twice per
+#     step in Slow mode and once in Fast mode (Sparx position proves it).
+expect {
+    s0 = init(0)
+    drawing_fast = { ..s0, drawing: Bool.True, draw_mode: Fast }
+    drawing_slow = { ..s0, drawing: Bool.True, draw_mode: Slow }
+    idle_slow = { ..s0, drawing: Bool.False, draw_mode: Slow }
+    fast1 = advance_hazards(drawing_fast)
+    slow1 = advance_hazards(drawing_slow)
+    slow2 = advance_hazards(advance_hazards(drawing_fast))
+    idle1 = advance_hazards(idle_slow)
+    # Slow-while-drawing equals two Fast hazard steps; idle Slow is one step.
+    slow1.sparx == slow2.sparx and slow1.qix == slow2.qix and
+        idle1.sparx == fast1.sparx
+}

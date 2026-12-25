@@ -52,3 +52,6 @@ Primary references:
    drill-down into slow traces.
 3. **Preserve Foreign `tracestate` Entries**: When updating ID-specific `tracestate`
    keys, prepend them cleanly without stripping upstream CDN or load-balancer entries.
+| Header | Purpose | Mandatory Compliance Rules |
+| --- | --- | --- |
+| **`tracestate`** | Optional vendor-specific key/value list extending `traceparent` | Invalid without an accompanying `traceparent` (MUST be discarded if `traceparent` is absent); added/modified keys MUST move to the left (beginning) of the list; do not delete foreign vendor keys |

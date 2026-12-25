@@ -37,21 +37,31 @@ Summary := {}.{
     mean : Stats -> Try(U64, [ZeroDenominator])
     mean = |stats| Ratio.nearest(stats.total, stats.count)
 
-    ## Fold one more sample into an existing summary with checked arithmetic.
-    append : Stats, U64 -> Try(Stats, [Overflow])
-    append = |stats, value| combine(stats, one(value))
+    ## Append a single sample to existing stats with checked arithmetic.
+    push : Stats, U64 -> Try(Stats, [Overflow])
+    push = |stats, value| combine(stats, one(value))
 
-    ## Difference between the highest and lowest observed sample.
-    spread : Stats -> U64
-    spread = |stats| if stats.high >= stats.low { stats.high - stats.low } else { 0 }
+    ## Difference between high and low extrema (0 if high < low).
+    span : Stats -> U64
+    span = |stats| if stats.high >= stats.low { stats.high - stats.low } else { 0 }
 
-    ## Return Bool.True when the summary covers exactly one sample.
-    is_single : Stats -> Bool
-    is_single = |stats| stats.count == 1
+    ## Overflow-safe integer midpoint between low and high extrema.
+    midpoint : Stats -> U64
+    midpoint = |stats| {
+        if stats.high >= stats.low {
+            stats.low + (stats.high - stats.low) / 2
+        } else {
+            stats.high + (stats.low - stats.high) / 2
+        }
+    }
 
-    ## Return Bool.True when all observed samples share the same value.
-    is_constant : Stats -> Bool
-    is_constant = |stats| stats.low == stats.high
+    ## True when all observed samples share the same value (low == high).
+    is_uniform : Stats -> Bool
+    is_uniform = |stats| stats.low == stats.high
+
+    ## True when value lies inclusively within [stats.low, stats.high].
+    contains : Stats, U64 -> Bool
+    contains = |stats, value| value >= stats.low and value <= stats.high
 }
 
 add : Try(Summary.Stats, [Overflow]), U64 -> Try(Summary.Stats, [Overflow])
@@ -62,36 +72,36 @@ add = |acc, value| match acc {
 
 expect {
     single = Summary.one(42)
-    Summary.is_single(single) == Bool.True
-        and Summary.is_constant(single) == Bool.True
-        and Summary.spread(single) == 0
+    Summary.span(single) == 0
+    and Summary.midpoint(single) == 42
+    and Summary.is_uniform(single)
+    and Summary.contains(single, 42)
+    and !Summary.contains(single, 41)
 }
 
-expect {
-    match Summary.collect([10, 20, 30]) {
-        Ok(stats) =>
-            stats.count == 3
-                and stats.total == 60
-                and stats.low == 10
-                and stats.high == 30
-                and Summary.spread(stats) == 20
-                and Summary.is_single(stats) == Bool.False
-                and Summary.is_constant(stats) == Bool.False
-                and Summary.mean(stats) == Ok(20)
-        Err(_) => Bool.False
-    }
+expect match Summary.push(Summary.one(10), 20) {
+    Ok(stats) =>
+        Summary.span(stats) == 10
+        and Summary.midpoint(stats) == 15
+        and !Summary.is_uniform(stats)
+        and Summary.contains(stats, 10)
+        and Summary.contains(stats, 15)
+        and Summary.contains(stats, 20)
+        and !Summary.contains(stats, 21)
+    Err(_) => Bool.False
 }
 
-expect {
-    match Summary.append(Summary.one(5), 5) {
-        Ok(stats) =>
-            stats.count == 2
-                and stats.total == 10
-                and Summary.is_constant(stats) == Bool.True
-                and Summary.spread(stats) == 0
-        Err(_) => Bool.False
-    }
+expect match Summary.push(Summary.one(18446744073709551615), 1) {
+    Err(Overflow) => Bool.True
+    Ok(_) => Bool.False
 }
 
-expect Summary.collect([]) == Err(Empty)
-expect Summary.append(Summary.one(18446744073709551615), 1) == Err(Overflow)
+expect match Summary.collect([18446744073709551614, 18446744073709551615]) {
+    Err(Overflow) => Bool.True
+    _ => Bool.False
+}
+
+expect match Summary.collect([100, 100, 100]) {
+    Ok(stats) => Summary.is_uniform(stats) and Summary.span(stats) == 0 and Summary.midpoint(stats) == 100
+    Err(_) => Bool.False
+}

@@ -18,3 +18,12 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Manifest metadata
+
+Declared in `app.toml` (`id = "laundry-symbols"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/laundry-symbols"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/laundry-symbols-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
+- **Tests:** 19 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)

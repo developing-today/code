@@ -229,7 +229,7 @@ fn a_presenter_joins_only_with_a_valid_device_manifest() {
     ));
     // The app's own manifest is welcomed with the world's grants.
     let granted = host.link.hello(&device_manifest(640, 480)).unwrap();
-    assert_eq!(granted, ["Screen", "Key", "speech.synthesize"]);
+    assert_eq!(granted, ["Screen", "Key", "AudioOut"]);
     match host.link.call(&read).unwrap() {
         Reply::Batches { batches } => assert_eq!(batches[0].position, 1),
         other => panic!("unexpected reply {other:?}"),

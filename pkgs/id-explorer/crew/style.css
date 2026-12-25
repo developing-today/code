@@ -2,15 +2,13 @@
   box-sizing: border-box;
 }
 :root {
-  --ink: #122940;
-  --teal: #106258;
+  --ink: var(--id-text, #122940);
+  --teal: var(--id-accent, #106258);
   --frost: #aaf2d3;
-  --rule: #cbdedc;
+  --rule: var(--id-border, #cbdedc);
   color: var(--ink);
-  background: #e7f1ed;
-  font:
-    100% / 1.5 system-ui,
-    sans-serif;
+  background: var(--id-bg, #e7f1ed);
+  font: 100% / 1.5 var(--id-font, system-ui, sans-serif);
 }
 body {
   margin: 0;
@@ -18,6 +16,9 @@ body {
     radial-gradient(ellipse at 72% -9rem, #366079 0, transparent 38rem) top / 100% 24rem no-repeat,
     linear-gradient(#102942 0 24rem, transparent 24rem);
   min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
 }
 header,
 main {

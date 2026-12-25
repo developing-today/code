@@ -1,4 +1,10 @@
+import lib.Pointer
 import lib.RocCap
+import kit.Tape
+import rng.Rng
+import kit.Record
+import lib.RocJson
+import lib.RocList
 
 # Gravity Gunner: an orbital shooter with no direct steering.
 #
@@ -21,6 +27,7 @@ Model : {
     seed : U64, difficulty : U64, ring : U64, sector : U64, fuel : U64, hull : U64,
     satellites : List(Spot), debris : List(Spot), shot : Spot, life : U64,
     beats : U64, kills : U64, wrecks : U64, phase : Str, notice : Str, path : Str,
+    streak : U64, bonus : U64,
 }
 
 Game := {}.{
@@ -71,15 +78,6 @@ none = { ring: 0, sector: 0 }
 missing : U64
 missing = 99
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 ## ---- orbits --------------------------------------------------------------------
 
 ## Sectors a ring moves per beat: the inner ring is the fastest.
@@ -107,7 +105,7 @@ crosses = |mover_before, mover_after, piece_before, piece_after|
     mover_after.ring == piece_after.ring and (mover_after.sector == piece_after.sector or (mover_before.sector == piece_after.sector and piece_before.sector == mover_after.sector))
 
 index_where : List(Spot), (Spot -> Bool) -> U64
-index_where = |spots, wanted| List.fold(indices(List.len(spots)), missing, |found, i| {
+index_where = |spots, wanted| List.fold(RocList.indices(List.len(spots)), missing, |found, i| {
     spot = List.get(spots, i) ?? none
     if found == missing and wanted(spot) { i } else { found }
 })
@@ -117,32 +115,20 @@ drop_at = |spots, i| List.concat(List.take_first(spots, i), List.drop_first(spot
 
 ## ---- seeded field --------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 Field : { satellites : List(Spot), debris : List(Spot) }
 
 ## Six satellites anywhere, then three pieces of debris on the far side of
 ## the sky from the ship's start; the level uses the first one, two or three.
 field_for : U64 -> Field
 field_for = |seed| {
-    placed = List.fold(indices(target_count), { rng: seed + 1, spots: [] }, |acc, _i| {
-        ring = sample(acc.rng, 3)
-        sector = sample(ring.rng, sectors)
+    placed = List.fold(RocList.indices(target_count), { rng: seed + 1, spots: [] }, |acc, _i| {
+        ring = Rng.park_miller_sample(acc.rng, 3)
+        sector = Rng.park_miller_sample(ring.rng, sectors)
         { rng: sector.rng, spots: List.append(acc.spots, { ring: ring.index + 1, sector: sector.index }) }
     })
-    scattered = List.fold(indices(3), { rng: placed.rng, spots: [] }, |acc, _i| {
-        ring = sample(acc.rng, 3)
-        sector = sample(ring.rng, 12)
+    scattered = List.fold(RocList.indices(3), { rng: placed.rng, spots: [] }, |acc, _i| {
+        ring = Rng.park_miller_sample(acc.rng, 3)
+        sector = Rng.park_miller_sample(ring.rng, 12)
         { rng: sector.rng, spots: List.append(acc.spots, { ring: ring.index + 1, sector: 6 + sector.index }) }
     })
     { satellites: placed.spots, debris: scattered.spots }
@@ -156,7 +142,7 @@ start = |seed, difficulty| {
         seed: s, difficulty, ring: 2, sector: 0, fuel: full_fuel, hull: full_hull,
         satellites: sky.satellites, debris: List.take_first(sky.debris, difficulty), shot: none, life: 0,
         beats: 0, kills: 0, wrecks: 0, phase: "in_progress",
-        notice: "Destroy the six satellites (o). The clock starts on your first input.", path: "",
+        notice: "Destroy the six satellites (o). Kills refuel. The clock starts on your first input.", path: "", streak: 0, bonus: 0,
     }
 }
 
@@ -166,7 +152,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 settle : Model -> Model
 settle = |m|
@@ -193,7 +179,7 @@ substep = |m, step| {
     meets = |d| crosses(ship_before, ship_after, earlier(d, step), d)
     bumps = List.count_if(remaining, meets)
     hull = if bumps >= m.hull { 0 } else { m.hull - bumps }
-    notice = if bumps > 0 { "Debris hit the hull." } else if struck != missing { "Satellite down." } else if wreck != missing { "Debris cleared." } else { m.notice }
+    notice = if bumps > 0 { "Debris hit the hull. Streak lost." } else if struck != missing { "Satellite down. +1 fuel, streak ${(m.streak + 1).to_str()}." } else if wreck != missing { "Debris cleared. +1 fuel." } else { m.notice }
     {
         ..m,
         sector: ship_after.sector,
@@ -203,13 +189,16 @@ substep = |m, step| {
         hull,
         kills: if struck == missing { m.kills } else { m.kills + 1 },
         wrecks: if wreck == missing { m.wrecks } else { m.wrecks + 1 },
+        fuel: if struck != missing or wreck != missing { if m.fuel < full_fuel { m.fuel + 1 } else { m.fuel } } else { m.fuel },
+        streak: if bumps > 0 { 0 } else if struck != missing { m.streak + 1 } else { m.streak },
+        bonus: if struck != missing { m.bonus + 10 * m.streak } else { m.bonus },
         notice,
     }
 }
 
 tick : Model -> Model
 tick = |m| {
-    stepped = List.fold(indices(4), { ..m, beats: m.beats + 1, path: "${m.path}." }, |acc, step| substep(acc, step))
+    stepped = List.fold(RocList.indices(4), { ..m, beats: m.beats + 1, path: "${m.path}." }, |acc, step| substep(acc, step))
     spent = stepped.shot.ring != 0 and stepped.life <= 1
     aged = if stepped.shot.ring == 0 { stepped } else if spent { { ..stepped, shot: none, life: 0 } } else { { ..stepped, life: stepped.life - 1 } }
     settle(aged)
@@ -229,7 +218,7 @@ burn = |m, key| {
         if hit == missing {
             settle(moved)
         } else {
-            settle({ ..moved, debris: drop_at(m.debris, hit), hull: m.hull - 1, notice: "Burned into debris." })
+            settle({ ..moved, debris: drop_at(m.debris, hit), hull: m.hull - 1, streak: 0, notice: "Burned into debris. Streak lost." })
         }
     }
 }
@@ -245,7 +234,7 @@ fire = |m|
         if hit == missing {
             settle({ ..fired, shot: here, life: shot_life, notice: "Shot away on ring ${m.ring.to_str()}." })
         } else {
-            settle({ ..fired, satellites: drop_at(m.satellites, hit), kills: m.kills + 1, notice: "Satellite down." })
+            settle({ ..fired, satellites: drop_at(m.satellites, hit), kills: m.kills + 1, fuel: if m.fuel < full_fuel { m.fuel + 1 } else { m.fuel }, streak: m.streak + 1, bonus: m.bonus + 10 * m.streak, notice: "Satellite down. +1 fuel." })
         }
     }
 
@@ -253,9 +242,34 @@ fire = |m|
 capped : Model -> Model
 capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "Out of time. Reset to retry." } } else { m }
 
+## On-screen buttons (last view line): [Burn out] [Burn in]
+## [Fire X] [Level V] [Reset] — nav and fire need no keyboard.
+button_key : U64 -> Str
+button_key = |x|
+    if x < 11 { "w" }
+    else if x < 21 { "s" }
+    else if x < 30 { "x" }
+    else if x < 40 { "v" }
+    else if x < 48 { "reset" }
+    else { "" }
+
+pointer : Model, Str -> Model
+pointer = |m, key| match RocJson.decode(key) {
+    Ok(doc) => {
+        tap = Pointer.read(doc)
+        if tap.release and tap.is_click and tap.button == "primary" and (tap.y == 6 or tap.y == 7) {
+            update(m, 0, button_key(tap.x))
+        } else {
+            m
+        }
+    }
+    Err(_) => m
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
+    else if Str.contains(key, "{") and !RocCap.is_beat(key) { pointer(m, key) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
@@ -266,7 +280,7 @@ update = |m, _pid, key|
 score : Model -> U64
 score = |m| {
     bonus = if m.phase == "won" { 200 + 2 * (beat_limit - m.beats) + 10 * m.fuel + 50 * m.hull } else { 0 }
-    100 * m.kills + 20 * m.wrecks + bonus
+    100 * m.kills + 20 * m.wrecks + m.bonus + bonus
 }
 
 wants : Model -> Str
@@ -284,55 +298,44 @@ mark = |m, spot|
 
 orbit_line : Model, U64 -> Str
 orbit_line = |m, ring| {
-    marks = Str.join_with(List.map(indices(sectors), |s| mark(m, { ring, sector: s })), "")
+    marks = Str.join_with(List.map(RocList.indices(sectors), |s| mark(m, { ring, sector: s })), "")
     "Ring ${ring.to_str()} (${pace(ring).to_str()}/beat) ${marks}"
 }
 
 view : Model -> Str
 view = |m| {
     rings = Str.join_with(List.map([3, 2, 1], |r| orbit_line(m, r)), "\n")
-    status = "Satellites ${List.len(m.satellites).to_str()}  Hull ${m.hull.to_str()}  Fuel ${m.fuel.to_str()}  Beat ${m.beats.to_str()} of ${beat_limit.to_str()}"
+    status = "Satellites ${List.len(m.satellites).to_str()}  Hull ${m.hull.to_str()}  Fuel ${m.fuel.to_str()}  Streak ${m.streak.to_str()}  Beat ${m.beats.to_str()} of ${beat_limit.to_str()}"
     hint = if m.path == "" { "W burn out  S burn in  X fire  V level before play" } else { "W burn out  S burn in  X fire" }
-    "GRAVITY GUNNER  ${level(m)}  ${score(m).to_str()} pts\n${rings}\n${status}\n${m.notice}\n${hint}"
+    "GRAVITY GUNNER  ${level(m)}  ${score(m).to_str()} pts\n${rings}\n${status}\n${m.notice}\n${hint}\n[Burn out] [Burn in] [Fire X] [Level V] [Reset]"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    points = score(m).to_str()
-    result = "{\"app_id\":\"orbit-arcade\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"Gravity Gunner ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"kills\":${m.kills.to_str()},\"wrecks\":${m.wrecks.to_str()},\"hull\":${m.hull.to_str()},\"fuel\":${m.fuel.to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "orbit-arcade", title: "Gravity Gunner", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
+    fields: [{ name: "kills", value: m.kills }, { name: "wrecks", value: m.wrecks }, { name: "hull", value: m.hull }, { name: "fuel", value: m.fuel }, { name: "beats", value: m.beats }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore recomputes the sky, the orbits and the score.
 snapshot : Model -> Str
-snapshot = |m| "OA1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("OA1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("OA1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "OA1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -342,18 +345,18 @@ route_zero = "w..sx.sx.w...sx.wwx...ssx...........wx...."
 
 expect {
     out = play(init(0), route_zero)
-    out.phase == "won" and out.beats == 26 and out.fuel == 2 and out.hull == 3 and out.kills == 6 and score(out) == 1118 and restore(snapshot(out)) == out
+    out.phase == "won" and out.beats == 26 and out.fuel == 8 and out.hull == 3 and out.kills == 6 and out.streak == 6 and score(out) == 1328 and restore(snapshot(out)) == out
 }
 expect {
     out = play(start(0, 3), "x..sx.wwx.x..s.x.sx..w....sx.ww....x.....sx")
-    out.phase == "won" and out.wrecks == 3 and score(out) == 1182
+    out.phase == "won" and out.wrecks == 3 and out.fuel == 10 and score(out) == 1412
 }
 expect {
     sky = field_for(0)
     List.first(sky.satellites) == Ok({ ring: 1, sector: 17 }) and List.len(sky.satellites) == 6 and sky.debris == [{ ring: 3, sector: 14 }, { ring: 3, sector: 8 }, { ring: 2, sector: 7 }]
 }
 expect List.len(init(0).debris) == 2 and List.len(start(0, 1).debris) == 1 and List.len(start(0, 3).debris) == 3
-expect List.all(indices(seed_count), |s| List.all(field_for(s).debris, |d| d.sector >= 6 and d.sector < 18 and d.ring >= 1 and d.ring <= 3))
+expect List.all(RocList.indices(seed_count), |s| List.all(field_for(s).debris, |d| d.sector >= 6 and d.sector < 18 and d.ring >= 1 and d.ring <= 3))
 expect play(init(0), "....").beats == 0 and play(init(0), "....").path == ""
 expect {
     early = play(init(0), "w...")
@@ -392,5 +395,6 @@ expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(
 expect init(95) == init(5) and restore(snapshot(play(init(5), "v"))) == play(init(5), "v")
 expect restore("${snapshot(play(init(0), "x."))}x") == init(0)
 expect restore("OA1104") == init(0) and restore("OA1002") == init(0) and restore("OA1") == init(0) and restore("bad") == init(0)
+expect update(init(0), 0, Pointer.click("primary", 25, 7)).path == "x" and update(init(0), 0, Pointer.click("primary", 5, 7)).ring == 3 and Str.contains(view(init(0)), "[Fire X]")
 expect Str.contains(view(init(0)), "Ring 2 (2/beat) A") and Str.contains(view(init(0)), "V level before play")
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"")

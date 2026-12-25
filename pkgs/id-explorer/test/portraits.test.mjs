@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  portraitTraits, portraitFor, portraitColors, encodePortrait, decodePortrait, validPortrait, portraitSVG,
+  portraitTraits, portraitV3, portraitFor, portraitColors, encodePortrait, decodePortrait, validPortrait, portraitSVG,
 } from "../community/portraits.mjs";
 
 const id="u-"+"a".repeat(64);
@@ -91,4 +91,24 @@ test("oracle: each slot changes the vector illustration and only local shapes ar
       }
     }
   }
+});
+
+test("oracle: every subset of v2 slots inherits verbatim and new slots come from v3",()=>{
+  const wizard=decodePortrait("p2:11000000");
+  const fields=Object.keys(wizard);
+  for(let mask=0;mask<256;mask++) {
+    const keep=fields.filter((_,i)=>mask & (1<<i));
+    const fresh=portraitV3(id,mask);
+    const inherited=portraitV3(id,mask,wizard,keep);
+    const recipe=encodePortrait(inherited);
+    assert.equal(recipe.slice(0,3),"p3:");
+    assert.deepEqual(decodePortrait(recipe),inherited);
+    for(const key of Object.keys(fresh))
+      assert.equal(inherited[key],keep.includes(key)?wizard[key]:fresh[key]);
+    assert.match(portraitSVG(id,inherited),/id-portrait-trim/);
+  }
+  assert.doesNotMatch(portraitSVG(id,wizard),/id-portrait-trim/);
+  assert.throws(()=>portraitV3(id,0,{hat:"retired"},["hat"]),RangeError);
+  for(const code of ["p3:1100000060","p3:1100000008","p3:11000000000","p3:110000000","p3:110000000A"])
+    assert.equal(decodePortrait(code),null);
 });

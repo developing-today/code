@@ -23,6 +23,7 @@ Invariants (exit 1 if any fails):
 Also reports sample-size warnings (p99.9 needs roughly 1000+ samples per cell)
 and a storage comparison between raw events and rollup states.
 """
+
 import json
 import math
 import random
@@ -43,7 +44,14 @@ PROVIDERS = {
 EFFORTS = ["low", "medium", "high"]
 EFFORT_SHIFT = {"low": 0.0, "medium": 0.15, "high": 0.35}
 POOLS = ["workhorse", "limited", "speed"]
-QUANTILES = {"q1": 0.25, "median": 0.5, "q3": 0.75, "p90": 0.90, "p99": 0.99, "p999": 0.999}
+QUANTILES = {
+    "q1": 0.25,
+    "median": 0.5,
+    "q3": 0.75,
+    "p90": 0.90,
+    "p99": 0.99,
+    "p999": 0.999,
+}
 P999_MIN_SAMPLES = 1000
 
 
@@ -57,10 +65,17 @@ def gen_events(rng):
         pool = rng.choice(POOLS)
         hour = rng.randrange(HOURS)
         ms = max(1, round(rng.lognormvariate(mu + EFFORT_SHIFT[effort], 0.6)))
-        events.append({
-            "hour": hour, "day": hour // 24, "provider": prov, "model": model,
-            "effort": effort, "pool": pool, "ms": ms,
-        })
+        events.append(
+            {
+                "hour": hour,
+                "day": hour // 24,
+                "provider": prov,
+                "model": model,
+                "effort": effort,
+                "pool": pool,
+                "ms": ms,
+            }
+        )
     return events
 
 
@@ -73,7 +88,7 @@ def bucket_index(x):
 
 
 def bucket_value(i):
-    return 2 * GAMMA ** i / (GAMMA + 1)
+    return 2 * GAMMA**i / (GAMMA + 1)
 
 
 def nearest_rank(sorted_vals, q):
@@ -90,7 +105,11 @@ def oracle_stats(vals):
     counts = Counter(s)
     top = max(counts.values())
     out = {
-        "count": n, "sum": total, "mean": mean, "min": s[0], "max": s[-1],
+        "count": n,
+        "sum": total,
+        "mean": mean,
+        "min": s[0],
+        "max": s[-1],
         "stddev": math.sqrt(var) if var is not None else None,
         "mode": min(v for v, c in counts.items() if c == top),
     }
@@ -151,7 +170,10 @@ def state_stats(st):
     counts = st.vals
     top = max(counts.values())
     out = {
-        "count": n, "sum": st.sum, "min": st.min, "max": st.max,
+        "count": n,
+        "sum": st.sum,
+        "min": st.min,
+        "max": st.max,
         "mean": st.sum / n,
         "stddev": math.sqrt(st.m2 / (n - 1)) if n > 1 else None,
         "mode": min(v for v, c in counts.items() if c == top),
@@ -169,12 +191,21 @@ def state_stats(st):
 
 
 def state_bytes(st):
-    return len(json.dumps({
-        "n": st.n, "sum": st.sum, "min": st.min, "max": st.max,
-        "mean": st.mean, "m2": st.m2,
-        "hist": {str(k): v for k, v in st.hist.items()},
-        "vals": {str(k): v for k, v in st.vals.items()},
-    }, separators=(",", ":")))
+    return len(
+        json.dumps(
+            {
+                "n": st.n,
+                "sum": st.sum,
+                "min": st.min,
+                "max": st.max,
+                "mean": st.mean,
+                "m2": st.m2,
+                "hist": {str(k): v for k, v in st.hist.items()},
+                "vals": {str(k): v for k, v in st.vals.items()},
+            },
+            separators=(",", ":"),
+        )
+    )
 
 
 def run_seed(seed, report):
@@ -270,19 +301,27 @@ def main():
 
     print(f"seeds={seeds} events_per_seed={N_EVENTS} hours={HOURS} alpha={ALPHA}")
     print(f"day-group cells checked={report['cells']}")
-    print("invariants: conservation, exact merge (count/sum/min/max/mode), "
-          "float merge (mean/stddev, rel 1e-9), quantile rel err <= alpha")
+    print(
+        "invariants: conservation, exact merge (count/sum/min/max/mode), "
+        "float merge (mean/stddev, rel 1e-9), quantile rel err <= alpha"
+    )
     print("max observed relative error per quantile:")
     for name in QUANTILES:
         print(f"  {name:>6}: {report['max_rel_err'][name]:.6f}  (bound {ALPHA})")
-    print(f"cells with n < {P999_MIN_SAMPLES} (p99.9 not resolvable): "
-          f"{report['p999_undetermined_cells']} of {report['cells']}")
+    print(
+        f"cells with n < {P999_MIN_SAMPLES} (p99.9 not resolvable): "
+        f"{report['p999_undetermined_cells']} of {report['cells']}"
+    )
     st = report["storage"]
-    print(f"storage (seed 0): events={st['events']} raw={st['raw_bytes']}B "
-          f"hour_cells={st['hour_cells']} hour_states={st['hour_state_bytes']}B "
-          f"day_cells={st['day_cells']} day_states={st['day_state_bytes']}B")
-    print(f"  raw bytes/event={st['raw_bytes'] / st['events']:.1f}; "
-          f"day-state/raw={st['day_state_bytes'] / st['raw_bytes']:.3f}")
+    print(
+        f"storage (seed 0): events={st['events']} raw={st['raw_bytes']}B "
+        f"hour_cells={st['hour_cells']} hour_states={st['hour_state_bytes']}B "
+        f"day_cells={st['day_cells']} day_states={st['day_state_bytes']}B"
+    )
+    print(
+        f"  raw bytes/event={st['raw_bytes'] / st['events']:.1f}; "
+        f"day-state/raw={st['day_state_bytes'] / st['raw_bytes']:.3f}"
+    )
     if all_failures:
         print(f"FAIL: {len(all_failures)} invariant violations, first 5:")
         for f in all_failures[:5]:

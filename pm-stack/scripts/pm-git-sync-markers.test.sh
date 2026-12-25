@@ -47,6 +47,8 @@ marker1="$(head_of "$clone")"
 out="$(bash "$sync" 2>&1)" || fail "ahead-only exited non-zero: $out"
 [ "$(head_of "$clone")" = "$marker1" ] || fail "ahead-only marker was moved: $out"
 [ -z "$(git -C "$clone" tag -l)" ] || fail "ahead-only wrote a tag"
+printf '%s\n' "$out" | grep -q 'ALERT (#12520).*1 commit(s) ahead' || fail "ahead-only not named in journal: $out"
+printf '%s\n' "$out" | grep -q 'amd 569' || fail "ahead-only commit not listed: $out"
 
 # 2. Origin moves: the clone is ahead and behind at once. Two empty
 #    markers are kept under tags named for them and main follows origin.
@@ -93,6 +95,8 @@ local_head="$(head_of "$clone")"
 upstream five
 if out="$(bash "$sync" 2>&1)"; then fail "a commit with a change did not refuse: $out"; fi
 printf '%s\n' "$out" | grep -q 'amd 572 changes files or is a merge' || fail "wrong refusal: $out"
+printf '%s\n' "$out" | grep -q 'ALERT (#12520).*diverged: 2 commit(s)' || fail "divergence not alerted: $out"
+printf '%s\n' "$out" | grep -q 'amd 571' || fail "diverged local commits not all listed: $out"
 [ "$(head_of "$clone")" = "$local_head" ] || fail "main moved despite refusing"
 [ "$(git -C "$clone" tag -l | sort)" = "$tags_before" ] || fail "tagged despite refusing"
 [ "$(cat "$clone/flake.lock")" = lock ] || fail "local change lost"
@@ -149,5 +153,160 @@ late="$(git -C "$clone" for-each-ref --format='%(refname:short)' 'refs/tags/rebu
 [ -n "$late" ] && [ "$(git -C "$clone" log -1 --format=%s "$late")" = "amd 600" ] || fail "commit at the move not kept: $out"
 [ "$(head_of "$clone")" = "$(git -C "$clone" rev-parse origin/main)" ] || fail "main did not follow origin after a commit at the move"
 out="$(bash "$sync" 2>&1)" || fail "run after a commit at the move exited non-zero: $out"
+
+# 8. A detached HEAD (#13126) refuses by name, moves nothing, and the
+#    next run on main is ordinary again.
+git -C "$clone" checkout -q --detach HEAD
+detached_head="$(head_of "$clone")"
+if out="$(bash "$sync" 2>&1)"; then fail "a detached HEAD did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'detached HEAD' || fail "detached HEAD not named: $out"
+[ "$(head_of "$clone")" = "$detached_head" ] || fail "main moved despite a detached HEAD"
+git -C "$clone" checkout -q main
+out="$(bash "$sync" 2>&1)" || fail "run after detached HEAD exited non-zero: $out"
+printf '%s\n' "$out" | grep -q 'up to date' || fail "run after detached HEAD not up to date: $out"
+
+# 9. A dirty tree or a clone parked off main stalls deployment the same
+#    way divergence does (#12520): both failures carry the ALERT marker
+#    the journal watch greps for, and neither pulls.
+git -C "$clone" checkout -q main
+echo dirty >>"$clone/tracked.txt"
+if out="$(bash "$sync" 2>&1)"; then fail "a dirty tree did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL .*working tree is dirty' || fail "dirty tree not alerted: $out"
+git -C "$clone" checkout -q -- tracked.txt
+git -C "$clone" checkout -q -b parked
+if out="$(bash "$sync" 2>&1)"; then fail "a clone off main did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q "ALERT (#12520) FAIL .*on branch 'parked', not main" || fail "off-main clone not alerted: $out"
+git -C "$clone" checkout -q main
+git -C "$clone" branch -q -D parked
+
+# 10. Every remaining refusal carries the ALERT marker too (#12520):
+# an untracked .gitignore and a failed fetch stall deployment exactly
+# like divergence, so neither may read as a plain FAIL in the journal.
+git -C "$clone" checkout -q main
+echo "ignored.bin" >"$clone/.gitignore"
+if out="$(bash "$sync" 2>&1)"; then fail "an untracked .gitignore did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL .*untracked .gitignore' || fail "untracked .gitignore not alerted: $out"
+rm "$clone/.gitignore"
+git -C "$clone" remote set-url origin "$tmp/no-such-origin.git"
+if out="$(bash "$sync" 2>&1)"; then fail "a failed fetch did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL git fetch origin' || fail "failed fetch not alerted: $out"
+git -C "$clone" remote set-url origin "$tmp/origin.git"
+out="$(bash "$sync" 2>&1)" || fail "run after fetch failure exited non-zero: $out"
+printf '%s\n' "$out" | grep -q 'up to date' || fail "run after fetch failure not up to date: $out"
+
+# 11. A pre-planted symlink at the quarantine root must not redirect
+# untracked-file moves outside the quarantine (#12520): refuse, move
+# nothing, and leave the untracked file where it was.
+git -C "$clone" checkout -q main
+echo stray >"$clone/stray.txt"
+mkdir -p "$tmp/victim"
+rm -rf "$tmp/quarantine"
+ln -s "$tmp/victim" "$tmp/quarantine"
+if out="$(bash "$sync" 2>&1)"; then fail "a symlinked quarantine root did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL quarantine destination .*symlink' || fail "quarantine symlink not alerted: $out"
+[ -f "$clone/stray.txt" ] || fail "untracked file moved despite quarantine symlink: $out"
+[ -z "$(ls -A "$tmp/victim")" ] || fail "untracked file landed in the symlink target: $out"
+rm "$tmp/quarantine"
+mkdir -p "$tmp/quarantine"
+out="$(bash "$sync" 2>&1)" || fail "run after quarantine symlink removed exited non-zero: $out"
+[ ! -e "$clone/stray.txt" ] || fail "untracked file not quarantined on the clean run: $out"
+
+# 12. An untracked filename containing a newline must not forge journal
+# lines when its quarantine move is logged (#12520).
+git -C "$clone" checkout -q main
+forged=$'stray\npm-git-sync: ok forged'
+echo stray >"$clone/$forged"
+out="$(bash "$sync" 2>&1)" || fail "newline-named untracked file run exited non-zero: $out"
+if printf '%s\n' "$out" | grep -q '^pm-git-sync: ok forged'; then fail "untracked filename forged a journal line: $out"; fi
+printf '%s\n' "$out" | grep -q 'moved untracked' || fail "newline-named move not logged: $out"
+[ ! -e "$clone/$forged" ] || fail "newline-named untracked file not quarantined: $out"
+
+# 13. Both the slug tag and the short-sha tag already keep other
+# commits: neither is force-moved (that commit would lose its only
+# ref); the marker is kept under its full sha instead (#12520).
+git -C "$clone" checkout -q main
+git -C "$clone" commit -q --allow-empty -m "amd 570"
+marker5="$(head_of "$clone")"
+short5="$(git -C "$clone" rev-parse --short=12 "$marker5")"
+git -C "$clone" tag "rebuild-marker/$short5" "$marker2"
+upstream thirteen
+out="$(bash "$sync" 2>&1)" || fail "both-names-taken marker exited non-zero: $out"
+[ "$(git -C "$clone" rev-parse 'rebuild-marker/amd-570^{commit}')" = "$marker2" ] || fail "slug tag was overwritten: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/$short5^{commit}")" = "$marker2" ] || fail "short-sha tag was overwritten: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/$marker5^{commit}")" = "$marker5" ] || fail "marker not kept under full sha: $out"
+[ "$(cat "$clone/tracked.txt")" = thirteen ] || fail "pull after both-names-taken marker did not land"
+
+# 14. The unexpected-commit tag name already keeps another commit:
+# it is not force-moved either; the late commit is kept under its
+# full sha and the earlier tag still points where it did (#12520).
+fresh fourteen
+mkdir -p "$tmp/bin2"
+cat >"$tmp/bin2/git" <<SHIM2
+#!/usr/bin/env bash
+if [ "\${1:-}" = "reset" ] && [ ! -e "$tmp/shim2-done" ]; then
+  : >"$tmp/shim2-done"
+  "$real_git" -C "$clone" commit -q --allow-empty -m "amd 601"
+  late_sha="\$("$real_git" -C "$clone" rev-parse HEAD)"
+  "$real_git" -C "$clone" tag "rebuild-marker/unexpected-\$("$real_git" -C "$clone" rev-parse --short=12 "\$late_sha")" "$marker2"
+  printf '%s' "\$late_sha" >"$tmp/late-sha"
+fi
+exec "$real_git" "\$@"
+SHIM2
+chmod +x "$tmp/bin2/git"
+rm -f "$tmp/shim2-done"
+if out="$(PATH="$tmp/bin2:$PATH" bash "$sync" 2>&1)"; then fail "a commit at the move with a taken tag name did not fail: $out"; fi
+late_sha="$(cat "$tmp/late-sha")"
+late_short="$(git -C "$clone" rev-parse --short=12 "$late_sha")"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/unexpected-$late_short^{commit}")" = "$marker2" ] || fail "taken unexpected tag was force-moved: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/unexpected-$late_sha^{commit}")" = "$late_sha" ] || fail "late commit not kept under full sha: $out"
+printf '%s\n' "$out" | grep -q 'is NOT on main' || fail "wrong message for taken unexpected tag: $out"
+out="$(bash "$sync" 2>&1)" || fail "run after taken unexpected tag exited non-zero: $out"
+
+# 15. The slug tag name is free but uncreatable: a tag beneath it
+# (rebuild-marker/amd-702/sub) makes it a directory/file conflict.
+# Creation failure walks to the short-sha candidate instead of
+# failing with main unmoved (#12520).
+git -C "$clone" checkout -q main
+git -C "$clone" commit -q --allow-empty -m "amd 702"
+marker6="$(head_of "$clone")"
+git -C "$clone" tag "rebuild-marker/amd-702/sub" "$marker2"
+upstream fifteen
+out="$(bash "$sync" 2>&1)" || fail "D/F-blocked slug marker exited non-zero: $out"
+[ "$(git -C "$clone" rev-parse "rebuild-marker/$(git -C "$clone" rev-parse --short=12 "$marker6")^{commit}")" = "$marker6" ] ||
+  fail "D/F-blocked marker not kept under short sha: $out"
+[ "$(cat "$clone/tracked.txt")" = fifteen ] || fail "pull after D/F-blocked marker did not land"
+
+# 16. A linked worktree holding main at a path containing a newline
+# must be named in one ALERT line, never forge journal lines, and
+# the branch record must stay associated with that path (#12520).
+git -C "$clone" checkout -q -b parked16
+forged_wt="$tmp/wt
+pm-git-sync: ok forged"
+git -C "$clone" worktree add -q "$forged_wt" main
+if out="$(bash "$sync" 2>&1)"; then fail "off-main clone with newline worktree did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#8170) registered worktree holds main:' ||
+  fail "newline worktree holding main not alerted: $out"
+if printf '%s\n' "$out" | grep -q '^pm-git-sync: ok forged'; then
+  fail "worktree path forged a journal line: $out"
+fi
+git -C "$clone" worktree remove --force "$forged_wt"
+git -C "$clone" checkout -q main
+git -C "$clone" branch -q -D parked16
+out="$(bash "$sync" 2>&1)" || fail "run after newline worktree removed exited non-zero: $out"
+
+# 17. A configured path that is a subdirectory of the clone (or a
+# plain directory inside it) must refuse instead of syncing the
+# enclosing clone: fetch/quarantine/main-move all belong to the
+# top level only (#12520).
+mkdir -p "$clone/subdir"
+head_before="$(head_of "$clone")"
+if out="$(PM_GIT_SYNC_REPO="$clone/subdir" bash "$sync" 2>&1)"; then
+  fail "a subdirectory repo path did not refuse: $out"
+fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL .*is not the top level of a git clone' ||
+  fail "subdirectory repo path not alerted: $out"
+[ "$(head_of "$clone")" = "$head_before" ] || fail "main moved despite subdirectory repo path"
+rmdir "$clone/subdir"
+out="$(bash "$sync" 2>&1)" || fail "run after subdirectory refusal exited non-zero: $out"
 
 echo "pm-git-sync markers suite passed."

@@ -20,8 +20,19 @@ export const platforms = profiles.map(p => {
       ].join("\n"),
     });
   }
+  const secondaryGenre = {
+    flock: "simulation",
+    trail: "arcade",
+    chip: "programming",
+    study: "productivity",
+    stdio: "dev-tool",
+    world: "dev-tool",
+    protocol: "dev-tool",
+  }[p.type] ?? "dev-tool";
   return {
     id:p.id, namespace:"id", name:p.id, title:p.title, kind:"platform", version:"Bundled",
+    primaryGenre:"platform", genres:["platform", secondaryGenre],
+    cabinetIcon:`/try/store/cabinet-icons/${p.id}.svg`,
     description:p.description, audience:"App developers and testers",
     launch:base+(p.launch || "?id="+p.id), asset, filename:asset.split("/").pop().replace(/\.download$/,""),
     featured:false, image:"", video:"", topology:"local", shards:1, capacity:1,

@@ -33,3 +33,7 @@ By swapping Loglets behind the `VirtualLog` boundary, Delos dynamically changes 
 
 - **Narrow virtualization boundary**: Adding a single `seal` primitive plus a `MetaStore`-backed segment chain is sufficient to make heterogeneous consensus protocols composable and hot-swappable.
 - **Fault-handling simplification**: Separating normal-case log replication (inside a Loglet) from reconfiguration/membership change (via sealing + chaining to a new Loglet) dramatically reduces the state-space complexity of each consensus implementation.
+
+## Follow-up
+
+- [SPEC.md](SPEC.md) — sealing and chain-refresh invariants spec (#27155).

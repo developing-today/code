@@ -98,6 +98,11 @@ class TestExportD1Gateway(unittest.TestCase):
         archives = sorted((self.capture / "archives").glob("*.db.gz"))
         self.assertEqual(len(archives), 1)
         for archive in archives:
+            self.assertEqual(
+                archive.read_bytes()[4:8],
+                b"\x00\x00\x00\x00",
+                f"{archive.name}: gzip header mtime must be zeroed (gzip -n)",
+            )
             with gzip.open(archive, "rb") as stream:
                 image = stream.read()
             restored = self.capture / f"{archive.stem}.db"

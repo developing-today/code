@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import util.Workspace
+import util.WorkspaceCommands
 
 App := {}.{
     State : Model
@@ -47,18 +48,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 4000) {
-    TooLong => { ..model, ok: Bool.False, extra_lines: [], message: "Use at most 4000 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, extra_lines: [], message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, extra_lines: [], message: "Count pasted text with count followed by the text. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => dispatch_submit(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 4000, "Count pasted text with count followed by the text. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 Model : {
     words : List(Str),
@@ -86,7 +77,7 @@ example : Model -> Model
 example = |model| apply(model, ["count", "The", "quick", "brown", "fox", "jumps", "over", "the", "lazy", "dog.", "The", "dog", "was", "not", "amused."])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "preset" => handle_preset(model, words)
     "presets" => handle_presets(model, words)
     "history" => handle_history(model, words)
@@ -100,7 +91,7 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    if arg(words, 0) != "count" {
+    if Commands.arg(words, 0) != "count" {
         { ..model, ok: Bool.False, extra_lines: [], message: "Try count followed by the text to analyse." }
     } else if List.len(words) < 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Enter some text after count." }
@@ -125,7 +116,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
         { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
     } else {
         words = Str.split_on(workspace.active.input, " ")
-        if arg(words, 0) == "count" and List.len(words) >= 2 {
+        if Commands.arg(words, 0) == "count" and List.len(words) >= 2 {
             { ..model, words: List.drop_first(words, 1), workspace, ok: Bool.True, extra_lines: [], message: msg }
         } else {
             { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
@@ -134,189 +125,28 @@ apply_workspace_snapshot = |model, workspace, msg| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| {
-    sub = arg(words, 1)
-    name = Str.join_with(List.drop_first(words, 2), " ")
-    if sub == "save" {
-        current = snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before saving a preset." }
-        } else {
-            match Workspace.save_preset(model.workspace, name, current, summary_text(model)) {
-                Err(EmptyPresetName) => { ..model, ok: Bool.False, extra_lines: [], message: "Enter a preset name after preset save." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Saved preset ${Str.trim(name)}." }
-            }
-        }
-    } else if sub == "load" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset load <name>" }
-        } else {
-            match Workspace.load_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => apply_workspace_snapshot(model, workspace, "Loaded preset ${Str.trim(name)}.")
-            }
-        }
-    } else if sub == "del" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset del <name>" }
-        } else {
-            match Workspace.delete_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Deleted preset ${Str.trim(name)}." }
-            }
-        }
-    } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." }
-    }
-}
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
-handle_presets = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use presets with no arguments." }
-    } else {
-        saved = Workspace.list_presets(model.workspace)
-        if List.is_empty(saved) {
-            { ..model, ok: Bool.True, extra_lines: ["No saved presets."], message: "Use preset save <name> to save the current calculation." }
-        } else {
-            rows = List.map(saved, |p| "${p.name}: ${p.input} -> ${p.summary}")
-            { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(saved))} saved preset(s)." }
-        }
-    }
-}
+handle_presets = |model, words| WorkspaceCommands.presets(model, words)
 
 handle_history : Model, List(Str) -> Model
-handle_history = |model, words| {
-    if List.len(words) == 1 {
-        recent = Workspace.recent_entries(model.workspace)
-        if List.is_empty(recent) {
-            { ..model, ok: Bool.True, extra_lines: ["No history entries."], message: "Run a calculation to record history." }
-        } else {
-            rows = List.map(recent, |e| "#${U64.to_str(e.seq)} ${e.input} -> ${e.summary}")
-            { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(recent))} history entry(ies), newest first." }
-        }
-    } else if List.len(words) == 2 and arg(words, 1) == "clear" {
-        workspace = Workspace.clear_history(model.workspace)
-        { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared history." }
-    } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use history or history clear." }
-    }
-}
-
-active_entry : Model, Str, Str -> Workspace.Entry
-active_entry = |model, current, summary| {
-    recent = Workspace.recent_entries(model.workspace)
-    match List.get(recent, 0) {
-        Ok(latest) if latest.input == current => latest
-        _ => { seq: 0, label: current, input: current, summary }
-    }
-}
+handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| {
-    slot = arg(words, 1)
-    if List.len(words) != 2 or (slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a or pin b." }
-    } else {
-        current = snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
-        } else {
-            entry = active_entry(model, current, summary_text(model))
-            if slot == "a" {
-                workspace = Workspace.pin_slot_a(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
-            } else {
-                workspace = Workspace.pin_slot_b(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
-            }
-        }
-    }
-}
-
-format_slot : Str, Workspace.Slot -> Str
-format_slot = |label, slot| match slot {
-    Empty => "Slot ${label}: (empty)"
-    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
-}
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
 
 handle_compare : Model, List(Str) -> Model
-handle_compare = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use compare with no arguments." }
-    } else {
-        ws = model.workspace
-        row_a = format_slot("A", ws.slot_a)
-        row_b = format_slot("B", ws.slot_b)
-        if Workspace.has_comparison(ws) {
-            diff_line = match (ws.slot_a, ws.slot_b) {
-                (Pinned(a), Pinned(b)) => if a.input == b.input { "Comparison: Same input" } else { "Comparison: Different inputs" }
-                _ => "Comparison: Incomplete"
-            }
-            { ..model, ok: Bool.True, extra_lines: [row_a, row_b, diff_line], message: "Comparing pinned slots A and B." }
-        } else {
-            { ..model, ok: Bool.True, extra_lines: [row_a, row_b], message: "Pin both slots with pin a and pin b to compare." }
-        }
-    }
-}
+handle_compare = |model, words| WorkspaceCommands.compare(model, words)
 
 handle_undo : Model, List(Str) -> Model
-handle_undo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use undo with no arguments." }
-    } else {
-        match Workspace.undo(model.workspace) {
-            Err(NothingToUndo) => { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to undo." }
-            Ok(workspace) => {
-                msg = if workspace.active.input == "" { "Undid to empty state." } else { "Undid to ${workspace.active.input}." }
-                apply_workspace_snapshot(model, workspace, msg)
-            }
-        }
-    }
-}
+handle_undo = |model, words| WorkspaceCommands.undo(model, words, apply_workspace_snapshot)
 
 handle_redo : Model, List(Str) -> Model
-handle_redo = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use redo with no arguments." }
-    } else {
-        match Workspace.redo(model.workspace) {
-            Err(NothingToRedo) => { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to redo." }
-            Ok(workspace) => {
-                msg = if workspace.active.input == "" { "Redid to empty state." } else { "Redid to ${workspace.active.input}." }
-                apply_workspace_snapshot(model, workspace, msg)
-            }
-        }
-    }
-}
+handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspace_snapshot)
 
 handle_export : Model, List(Str) -> Model
-handle_export = |model, words| {
-    if List.len(words) != 2 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use export csv, export md, export json, or export graph." }
-    } else {
-        match arg(words, 1) {
-            "csv" => {
-                out = Workspace.to_csv(model.workspace)
-                { ..model, ok: Bool.True, extra_lines: Str.split_on(out, "\n"), message: "Exported workspace as CSV." }
-            }
-            "md" => {
-                out = Workspace.to_markdown(model.workspace)
-                { ..model, ok: Bool.True, extra_lines: Str.split_on(out, "\n"), message: "Exported workspace as Markdown." }
-            }
-            "json" => {
-                out = Workspace.to_json(model.workspace)
-                { ..model, ok: Bool.True, extra_lines: Str.split_on(out, "\n"), message: "Exported workspace as JSON." }
-            }
-            "graph" => {
-                out = Workspace.to_graph_records(model.workspace, app_id)
-                rows = if out == "" { ["(no graph records)"] } else { Str.split_on(out, "\n") }
-                { ..model, ok: Bool.True, extra_lines: rows, message: "Exported workspace as ID-graph records." }
-            }
-            _ => { ..model, ok: Bool.False, extra_lines: [], message: "Use export csv, export md, export json, or export graph." }
-        }
-    }
-}
+handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
 calc_lines : Model -> List(Str)
 calc_lines = |model| {
@@ -439,8 +269,8 @@ expect {
     cmp = update(m4, 1, "compare")
     cleared = update(m4, 1, "history clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 count The quick brown fox")
-        and Str.contains(arg(lines(h), 1), "#1 count Hello world!")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 count The quick brown fox")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 count Hello world!")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Different inputs"))
         and cleared.ok and lines(update(cleared, 1, "history")) == ["No history entries."]

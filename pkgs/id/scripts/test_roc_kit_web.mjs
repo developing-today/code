@@ -1,25 +1,33 @@
-// Usage: node scripts/test_roc_kit_web.mjs field-notes.html bill-split.html recipe-scaler.html
+// Usage: node scripts/test_roc_kit_web.mjs field-notes.html bill-split.html recipe-scaler.html [stitch-row-counter.html]
 //        node scripts/test_roc_kit_web.mjs --seed-germination seed-germination-planner.html
 // Reject bad arguments before launching Chromium or writing images.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const paths = process.argv.slice(2);
 const seedOnly = paths[0] === "--seed-germination";
-if ((seedOnly ? paths.length !== 2 : paths.length !== 3) || paths.some((path, index) => !path || path.startsWith("-") && !(seedOnly && index === 0 && path === "--seed-germination"))) {
-  console.error("Usage: node scripts/test_roc_kit_web.mjs field-notes.html bill-split.html recipe-scaler.html");
+if ((seedOnly ? paths.length !== 2 : paths.length !== 3 && paths.length !== 4) || paths.some((path, index) => !path || path.startsWith("-") && !(seedOnly && index === 0 && path === "--seed-germination"))) {
+  console.error("Usage: node scripts/test_roc_kit_web.mjs field-notes.html bill-split.html recipe-scaler.html [stitch-row-counter.html]");
   console.error("   or: node scripts/test_roc_kit_web.mjs --seed-germination seed-germination-planner.html");
   process.exit(2);
 }
-const [notes, bill, recipe] = seedOnly ? [] : paths.map(path => pathToFileURL(path).href);
+const [notes, bill, recipe, stitchCounter] = seedOnly ? [] : paths.map(path => pathToFileURL(path).href);
 const seedPlanner = seedOnly ? pathToFileURL(paths[1]).href : null;
-const playwrightModule = process.env.PLAYWRIGHT_CORE
-  ? pathToFileURL(resolve(process.env.PLAYWRIGHT_CORE)).href
-  : "playwright";
-const { chromium } = await import(playwrightModule);
+let chromium;
+if (process.env.PLAYWRIGHT_CORE) {
+  ({ chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT_CORE)).href));
+} else {
+  const requireFromCwd = createRequire(join(process.cwd(), "package.json"));
+  try {
+    ({ chromium } = requireFromCwd("playwright"));
+  } catch {
+    ({ chromium } = await import("playwright"));
+  }
+}
 const screenshots = process.env.ROC_KIT_SCREENSHOTS;
 // Optional complete set built from the same Explorer definitions, from pkgs/id.
 const all = process.env.ROC_KIT_EVERYDAY;
@@ -192,6 +200,31 @@ async function exercise(browser, device, options) {
     await page.reload();
     await contains("4 cups flour");
     assert.equal(await stage.getByText("2 tsp salt").count(),0);
+
+    if (stitchCounter) {
+      // Oracle: 20 stitches and 10 rows across a 100 mm swatch scale to
+      // 100 stitches and 50 rows on a 500 mm panel. The button actions and
+      // line commands share state; three 8-row repeats end at row 24.
+      await open(stitchCounter,"Stitch & Row Counter");
+      await action("example");
+      await contains("100 stitches across");
+      await contains("50 rows high");
+      await contains("Repeat 3 complete at row 24");
+      await entry.fill("counter 8");
+      await submit.click();
+      await contains("Saved counter: row 0, stitches 0.");
+      for (let row = 0; row < 24; row++) await action("row");
+      await action("stitch");
+      await contains("Saved counter: row 24, stitches 1.");
+      await contains("Repeat 3 complete at row 24");
+      const knittingResult = await stage.innerText();
+      await capture("stitch-row-counter");
+      await page.reload();
+      await contains("Saved counter: row 24, stitches 1.");
+      await contains("100 stitches across");
+      assert.equal(await stage.innerText(),knittingResult,"Gauge and counter restore to the same visible session");
+    }
+
     for (const tool of tools) {
       if (tool.id === "recipe-scaler" || tool.id === "bill-split") continue;
       await open(pathToFileURL(join(all,tool.id + ".html")).href,tool.title);
@@ -218,7 +251,7 @@ async function exercise(browser, device, options) {
     await open(notes, "Field Notes");
     await contains(literal);
     assert.deepEqual(errors, [], "Offline page exceptions or network activity");
-    console.log(`${device}: offline editor, backup, validation, Bill Split and Recipe Scaler passed`);
+    console.log(`${device}: offline editor, backup, Bill Split, Recipe Scaler and Stitch & Row Counter passed`);
   } finally {
     await context.close();
   }

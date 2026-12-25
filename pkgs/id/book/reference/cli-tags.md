@@ -42,16 +42,20 @@ Worked example (toy data):
 ```
 $ id put field-notes.txt
 $ id tag set field-notes.txt priority high
+tag set: field-notes.txt [priority=high]
 $ id tag set field-notes.txt pinned
+tag set: field-notes.txt [pinned]
 $ printf '\x01\x02' > sig.bin
 $ id tag set field-notes.txt marker --value-file sig.bin
+tag set: field-notes.txt [marker=<binary 2 bytes>]
 $ id tag list field-notes.txt
-priority: high
-pinned
-marker: <binary 2 bytes>
+field-notes.txt	priority=high
+field-notes.txt	pinned
+field-notes.txt	marker=<binary 2 bytes>
+3 tag(s)
 ```
 
-Failure shapes: `--value-hex` together with a positional value or with `--value-file` is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Handler errors exit 1 under the process-wide rules in [The id command line](cli.md); whether `set` requires the file to already exist in the store is unverified against the source for this chapter.
+Failure shapes: `--value-hex` together with a positional value or with `--value-file` is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Handler errors exit 1 under the process-wide rules in [The id command line](cli.md): `set` writes directly to `TagStore` without requiring `FILE` to already exist in the blob store, but refuses reserved archive-reference tag keys (for example `archive.replace`).
 
 ## `tag del`
 
@@ -74,17 +78,23 @@ Worked example (toy data):
 
 ```
 $ id tag set field-notes.txt priority high
+tag set: field-notes.txt [priority=high]
 $ id tag set field-notes.txt priority low
+tag set: field-notes.txt [priority=low]
 $ id tag del field-notes.txt priority high
+tag deleted: field-notes.txt [priority] (1 removed)
 $ id tag list field-notes.txt
-priority: low
+field-notes.txt	priority=low
+1 tag(s)
 $ id tag del field-notes.txt priority
+tag deleted: field-notes.txt [priority] (1 removed)
 $ id tag list field-notes.txt
+(no tags for field-notes.txt)
 ```
 
 The first `del` removes only `priority=high` and leaves `priority=low`. The second, with no value, removes the key entirely.
 
-Failure shapes: `--value-hex` together with a positional value is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Handler errors exit 1 under the process-wide rules in [The id command line](cli.md).
+Failure shapes: `--value-hex` together with a positional value is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Handler errors exit 1 under the process-wide rules in [The id command line](cli.md), including deleting when no matching tag exists (`no matching tag: <file> [<key>]`) or attempting to delete a reserved archive-reference tag key.
 
 ## `tag list`
 
@@ -110,12 +120,16 @@ Worked example (toy data):
 
 ```
 $ id tag list
-field-notes.txt  priority: high
-field-notes.txt  pinned
+field-notes.txt	priority=high
+field-notes.txt	pinned
+2 tag(s)
 $ id tag ls field-notes.txt
-priority: high
-pinned
+field-notes.txt	priority=high
+field-notes.txt	pinned
+2 tag(s)
 ```
+
+Each tag prints as `<subject>\t<key>=<value>` (or `<subject>\t<key>` when key-only), followed by `<N> tag(s)`. An empty result prints `(no tags)` (or `(no tags for <file>)` when `FILE` is supplied) and exits 0.
 
 Failure shapes: handler errors exit 1 under the process-wide rules in [The id command line](cli.md). The display flags never change what is stored; they change only the rendering of non-UTF-8 and long values.
 
@@ -151,20 +165,25 @@ Worked example (toy data):
 
 ```
 $ id tag search priority:
-field-notes.txt  priority: high
+field-notes.txt	priority=high
+1 tag(s)
 $ id tag search :high
-field-notes.txt  priority: high
+field-notes.txt	priority=high
+1 tag(s)
 $ id tag search priority:high
-field-notes.txt  priority: high
+field-notes.txt	priority=high
+1 tag(s)
 $ id tag search "field-notes"
-field-notes.txt  priority: high
-field-notes.txt  pinned
+field-notes.txt	priority=high
+field-notes.txt	pinned
+2 tag(s)
 $ id tag search priority pinned
+(no matching tags)
 ```
 
 The last search returns nothing: `priority` and `pinned` are separate tags on the file, and ANDed terms must all be satisfied by one tag.
 
-Failure shapes: running `tag search` with no query term is a clap error (exit 2), because the parser requires at least one term. The exit behaviour of a search that matches nothing is unverified against the source for this chapter; the file search family, by contrast, fails on no matches (see [File commands: put, get, find and kin](cli-files.md)).
+Failure shapes: running `tag search` with no query term is a clap error (exit 2), because the parser requires at least one term. A search that matches nothing prints `(no matching tags)` and exits 0 (unlike the file search family, which fails on no matches; see [File commands: put, get, find and kin](cli-files.md)).
 
 ## Exit behaviour for this chapter
 

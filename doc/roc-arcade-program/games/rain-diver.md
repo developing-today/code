@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `rain-diver` |
-| **Title** | Rain Diver |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
+| Field                  | Value                                                                                   |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| **Slug**               | `rain-diver`                                                                            |
+| **Title**              | Rain Diver                                                                              |
+| **Status**             | `implemented-on-main`                                                                   |
+| **Type**               | `game`                                                                                  |
 | **Genre / Tags / Era** | Arcade precision diver / vertical action; updrafts, clock tower, hazards; modern-arcade |
-| **Catalog Issue(s)** | #28437, #28450 (Set 5), #28438 |
-| **Program Issue(s)** | #28315 |
-| **Code Location** | `pkgs/id/apps/rain-diver/` |
-| **Drive Provenance** | ROC Arcade Program census (`doc/roc-arcade-program/CENSUS.md`). |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| **Catalog Issue(s)**   | #28437, #28450 (Set 5), #28438                                                          |
+| **Program Issue(s)**   | #28315                                                                                  |
+| **Code Location**      | `pkgs/id/apps/rain-diver/`                                                              |
+| **Drive Provenance**   | ROC Arcade Program census (`doc/roc-arcade-program/CENSUS.md`).                         |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)            |
 
 ## Core Concept
 
@@ -47,11 +47,11 @@ Dive downward through a flooded clock tower, steering through narrow grates whil
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Purity / perms | `impure` (`time.tick`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Surface | Text / line mode + Web adapter `/rain-diver` |
+| Field          | Value / Target                               |
+| -------------- | -------------------------------------------- |
+| Purity / perms | `impure` (`time.tick`)                       |
+| Targets        | `roc-world`, `roc-web-wasm`, `roc-stdio`     |
+| Surface        | Text / line mode + Web adapter `/rain-diver` |
 
 ## UX & Accessibility Rules
 

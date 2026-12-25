@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `horde-vanguard` |
-| **Title** | Horde Vanguard |
-| **Status** | `branch-ci-gated` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Bullet-heaven / survivors-like arena; auto-attack, evolutions, waves, meta-progression; roguelike |
-| **Catalog Issue(s)** | #28437, #28445 (Set 1 bullet-heaven/roguelikes) |
-| **Program Issue(s)** | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`), #26111 |
-| **Code Location** | `Branch `55089d57d0`: `pkgs/id/apps/horde-vanguard/` (CI-gated awaiting Roc CI)` |
-| **Drive Provenance** | ROC Arcade Program Wave 4 (`4d1264a9`) & raw games essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`). |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `horde-vanguard`                                                                                           |
+| **Title**              | Horde Vanguard                                                                                             |
+| **Status**             | `branch-ci-gated`                                                                                          |
+| **Type**               | `game`                                                                                                     |
+| **Genre / Tags / Era** | Bullet-heaven / survivors-like arena; auto-attack, evolutions, waves, meta-progression; roguelike          |
+| **Catalog Issue(s)**   | #28437, #28445 (Set 1 bullet-heaven/roguelikes)                                                            |
+| **Program Issue(s)**   | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`), #26111                    |
+| **Code Location**      | `Branch `55089d57d0`: `pkgs/id/apps/horde-vanguard/` (CI-gated awaiting Roc CI)`                           |
+| **Drive Provenance**   | ROC Arcade Program Wave 4 (`4d1264a9`) & raw games essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`). |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                               |
 
 ## Core Concept
 
@@ -47,11 +47,11 @@ Bullet-heaven arena survivors-like where movement and build drafting dominate. W
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Purity / perms | `pure` (`graph`, `graph.read`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Route | `/horde-vanguard` |
+| Field          | Value / Target                           |
+| -------------- | ---------------------------------------- |
+| Purity / perms | `pure` (`graph`, `graph.read`)           |
+| Targets        | `roc-world`, `roc-web-wasm`, `roc-stdio` |
+| Route          | `/horde-vanguard`                        |
 
 ## UX & Accessibility Rules
 

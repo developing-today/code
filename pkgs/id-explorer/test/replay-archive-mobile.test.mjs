@@ -72,7 +72,7 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
     const player = join(stage, "player");
     mkdirSync(join(player, "club"), { recursive: true });
     mkdirSync(join(stage, "community"));
-    for (const file of ["runtime.mjs", "renderer.mjs", "live-session.mjs"]) {
+    for (const file of ["runtime.mjs", "renderer.mjs", "live-session.mjs", "run-replay.mjs"]) {
       const src = "../id/examples/roc-web-wasm/web/" + file;
       cpSync(src, join(player, file));
       files.set("/try/player/" + file, readFileSync(src));

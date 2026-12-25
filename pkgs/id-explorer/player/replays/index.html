@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <title>Public replays · ID</title>
     <link rel="stylesheet" href="../replay.css" />
     <link rel="stylesheet" href="./library.css" />
@@ -10,7 +13,10 @@
   </head>
   <body>
     <main>
-      <a href="/try/store/">Launchpad</a>
+      <header class="replay-nav">
+        <a href="/try/super/">← Super</a>
+        <a href="/try/store/">Launchpad</a>
+      </header>
       <h1>Public replays</h1>
       <p>
         Open a receipt to check a recorded score, or choose a run to replay the
@@ -57,6 +63,20 @@
         >
         <p><button id="open-peer">Open locally</button></p>
         <p id="peer-notice" role="status"></p>
+      </details>
+      <details id="routes">
+        <summary>Retrieve with the ID command line</summary>
+        <p>
+          Check the key in “How trust works” against a trusted copy first.
+          Choose one route. Each command reads a page into a local public store.
+          A replica may hold different objects. Discovery does not establish
+          trust.
+        </p>
+        <p>
+          <a href="/.well-known/id-graph">Service directory</a> ·
+          <a href="/try/replay-objects/v1/">Inventory</a>
+        </p>
+        <div id="commands" role="status"></div>
       </details>
       <p id="notice" role="status">Loading the public key…</p>
       <div id="check"></div>

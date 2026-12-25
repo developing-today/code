@@ -1,5 +1,7 @@
 # Pebble Sow. Pools 0..2 run right along the bottom, 4..6 left
 # along the top. Banks 3 and 7 belong to A and B respectively.
+import lib.RocText
+
 Landing : { pools : List(U64), last : U64 }
 Model : {
     pools : List(U64),
@@ -134,7 +136,7 @@ row : Model, Str -> Str
 row = |m, side|
     List.fold([0, 1, 2], "", |s, col| {
         i = if side == "A" { col } else { 6 - col }
-        n = pair(at(m.pools, i))
+        n = RocText.zero_pad(at(m.pools, i), 2)
         if m.side == side and m.cursor == col and m.outcome == "in_progress" {
             "${s}[${n}]"
         } else {
@@ -170,23 +172,14 @@ records = |m| {
 
 # Two decimal digits per code. Replaying a canonical transcript also
 # validates moves that depend on earlier turns and rejects trailing data.
-pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
-
 snapshot : Model -> Str
 snapshot = |m| {
-    start = "P1${pair(m.cursor)}"
-    List.fold(m.moves, start, |s, n| "${s}${pair(n)}")
-}
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
+    start = "P1${RocText.zero_pad(m.cursor, 2)}"
+    List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
 }
 
 number : List(U8), U64 -> U64
-number = |bytes, i| match U64.from_str(as_text(List.sublist(bytes, { start: i, len: 2 }))) {
+number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: i, len: 2 }))) {
     Ok(n) => n
     Err(_) => 99
 }
@@ -212,7 +205,7 @@ restore = |text| {
 }
 
 play : Str -> Model
-play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, as_text([byte])))
+play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, RocText.text_of([byte])))
 
 finish = play("xaxdxdxaxxdx")
 

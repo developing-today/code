@@ -49,6 +49,15 @@ For lightweight single-file deployments, `sqlite-vec` adds vector storage and k-
 2. **Adopt Tantivy when faceted filtering or high-volume log/corpus search is needed**: Pure-Rust `tantivy` fits naturally into ID's Rust workspace without introducing a JVM or external search daemon.
 3. **Keep vector embeddings strictly optional and derived**: Treat semantic embeddings as rebuildable secondary indexes fused with lexical BM25 via RRF so core search remains instant, deterministic, and offline-first.
 
+### Proposed local index selection and recovery contract
+
+- **Stay with FTS5 by default.** Benchmark a representative workspace on the slowest supported device, using the same corpus and query set: exact IDs, ordinary lexical search, and filtered queries during normal writes. Measure p95 query latency, index disk use, and write overhead. Select Tantivy only if a required facet is unavailable in the SQLite path, or FTS5 misses the project's measured budget and Tantivy meets it. There is no fixed document-count cutoff without that evidence.
+- **Keep one source of truth.** Update SQLite's searchable projection and its FTS5 rows in the same transaction. Persist a source generation with the projection. Build Tantivy separately from a consistent source snapshot, label it with the source generation and index schema, and make a completed generation visible only after applying subsequent changes (including deletes) or confirming the source did not advance.
+- **Recover without the derived index.** Missing, stale, or incompatible Tantivy generations fall back to SQLite lexical results while rebuilding; do not silently serve stale deletions. A workspace backup must be sufficient without the Tantivy directory or embeddings. Check restore by discarding derived data, verifying offline lexical results, and rebuilding against the restored source.
+- **Keep optional ranking separate.** Resolve exact IDs before ranking. Use stable result IDs to break lexical ties. If compatible embeddings are available, fuse rankings with Reciprocal Rank Fusion (RRF) as an explicit search mode; missing embeddings must not change default lexical results.
+
+These are design and acceptance criteria, not a claim that the current ID implementation ships both index paths or that a benchmark has established a cutover point.
+
 ## 5. References
 
 1. [quickwit-oss/tantivy Repository](https://github.com/quickwit-oss/tantivy)
@@ -56,3 +65,9 @@ For lightweight single-file deployments, `sqlite-vec` adds vector storage and k-
 3. [SQLite FTS5 Extension](https://www.sqlite.org/fts5.html)
 4. [asg017/sqlite-vec Repository](https://github.com/asg017/sqlite-vec)
 5. [Efficient and Robust Approximate Nearest Neighbor Search Using HNSW](https://arxiv.org/abs/1603.09320)
+- **Immutable segments and fast fields**: Documents are indexed into immutable inverted-index segments merged asynchronously in the background, paired with columnar *fast fields* for sub-millisecond range filtering, sorting, and faceting.
+| Engine | Packaging | Transactional Sync | Query Strengths | Main Trade-Off |
+| --- | --- | --- | --- | --- |
+| SQLite FTS5 | Built into SQLite DB | Exact (same ACID tx) | Exact tokens, trigram substrings, snippets | Limited faceting and custom scoring compared to Lucene |
+| Tantivy | Pure Rust library (separate dir) | Eventual (commit/merge) | Facets, fuzzy match, fast fields, high throughput | Separate index lifecycle to keep in sync with primary store |
+| HNSW / sqlite-vec | Embedded index / SQLite ext | App-managed or SQLite tx | Semantic similarity, synonym recall | Embedding compute/storage overhead; weaker on exact IDs |

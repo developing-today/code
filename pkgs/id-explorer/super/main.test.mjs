@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { applySkinState, bindDialogClose, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry } from './main.mjs'
+import { applySkinState, bindDialogClose, fetchBootStore, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry, painterOrderY } from './main.mjs'
 import { ROOM_REFUSAL_LABELS } from './places.mjs'
 import { floor } from './floor.mjs'
 import { near } from './play.mjs'
@@ -326,4 +326,136 @@ test('floor.mjs & play.mjs gate oracle • pitch gates use directional labels, t
   assert.ok(rects.length >= 5, 'open vertical breakroom shutter must render threshold mat and jamb trim')
   assert.ok(rects.some((r) => r.fill === '#ffd99966'), 'expected warm amber doorway threshold accent')
 })
+
+test('main.mjs painterOrderY oracle (#28294) • Backroom fridge sorts after South wall so lower closed handle stays unoccluded without shifting colliders', () => {
+  const hotel = floor({ read: (_k, f) => f })
+  const fridge = hotel.objects.find((o) => o.kind === 'fridge')
+  const southWall = hotel.objects.find((o) => o.kind === 'wall' && o.w > o.h && o.y === 1840 && o.x - o.w / 2 < fridge.x && o.x + o.w / 2 > fridge.x)
+  assert.ok(fridge && southWall)
+  // Collider / walkability geometry stays strictly unchanged.
+  assert.equal(fridge.x, 446)
+  assert.equal(fridge.y, 1788)
+  assert.equal(fridge.w, 76)
+  assert.equal(fridge.h, 78)
+  // Painter order places South wall before fridge, and Atrium actor south of the wall after both.
+  const backroomActor = { id: 'p-br', x: 446, y: 1738 }
+  const atriumActor = { id: 'p-at', x: 446, y: 1861 }
+  const sorted = [fridge, southWall, backroomActor, atriumActor].sort((a, b) => painterOrderY(a) - painterOrderY(b))
+  assert.deepEqual(sorted, [backroomActor, southWall, fridge, atriumActor])
+  // Closed fridge handle spans world y=1773..1806, which extends below the South wall rim (1774).
+  const rects = []
+  const ctx = {
+    fillStyle: '',
+    save() {},
+    restore() {},
+    translate() {},
+    fillRect(x, y, w, h) { rects.push({ x: fridge.x + x, y: fridge.y + y, w, h, fill: this.fillStyle }) },
+  }
+  hotel.paint(ctx, fridge)
+  const handle = rects.find((r) => r.fill === '#fff0c4' && r.w === 6 && r.h === 33)
+  assert.ok(handle, 'expected closed fridge handle')
+  assert.ok(handle.y < 1774 && handle.y + handle.h > 1774, 'handle crosses South wall rim line so painterOrderY fix is required')
+  assert.ok(painterOrderY(fridge) > painterOrderY(southWall), 'fridge must paint after South wall')
+})
+
+test('main.mjs fetchBootStore oracle • bypasses stale pre-auth /try/store/api preload after openDeviceSession or cross-tab sign-in while preserving preload win when signed in', async () => {
+  const realId = 'u-' + 'a'.repeat(64)
+  const guestActor = { id: 'u-' + '0'.repeat(64), guest: true, admin: false }
+  const realActor = { id: realId, guest: false, admin: false }
+  const listings = [{ id: 'bricks' }]
+
+  // Chrome serves a preloaded URL from the preload whatever the cache mode, so only
+  // a different URL reaches the server. Answer the plain URL with the stale body.
+  const fresh = '/try/store/api?session=fresh'
+
+  // 1. Fresh visit: openSession() mints cookie and returns true -> MUST bypass the preload.
+  const calls1 = []
+  const store1 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => true,
+    fetchFn: async (url, opts) => {
+      calls1.push({ url, cache: opts?.cache ?? 'default', credentials: opts?.credentials })
+      return Response.json(url === fresh ? { actor: realActor, listings } : { actor: guestActor, listings })
+    },
+  })
+  assert.deepEqual(store1.actor, realActor)
+  assert.deepEqual(calls1, [{ url: fresh, cache: 'no-store', credentials: 'same-origin' }])
+
+  // 2. Returning signed-in visit: openSession() returns false, preload already has realActor -> zero extra fetches.
+  const calls2 = []
+  const store2 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => false,
+    fetchFn: async (url, opts) => {
+      calls2.push({ url, cache: opts?.cache ?? 'default' })
+      return Response.json({ actor: realActor, listings })
+    },
+  })
+  assert.deepEqual(store2.actor, realActor)
+  assert.deepEqual(calls2, [{ url: '/try/store/api', cache: 'default' }])
+
+  // 3. Cross-tab race: openSession() returns false, preload was guest, /try/player/profile reports realId -> refetch no-store.
+  const calls3 = []
+  const store3 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => false,
+    fetchFn: async (url, opts) => {
+      calls3.push({ url, cache: opts?.cache ?? 'default' })
+      if (url === '/try/player/profile') return Response.json({ id: realId })
+      return Response.json(url === fresh ? { actor: realActor, listings } : { actor: guestActor, listings })
+    },
+  })
+  assert.deepEqual(store3.actor, realActor)
+  assert.deepEqual(calls3, [
+    { url: '/try/store/api', cache: 'default' },
+    { url: '/try/player/profile', cache: 'no-store' },
+    { url: fresh, cache: 'no-store' },
+  ])
+
+  // 4. Cross-tab race where no-store refetch fails: preserve preload listings and never drop back to guest.
+  const store4 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => false,
+    fetchFn: async (url, opts) => {
+      if (url === '/try/player/profile') return Response.json({ id: realId })
+      if (url === fresh) throw new Error('timeout')
+      return Response.json({ actor: guestActor, listings })
+    },
+  })
+  assert.deepEqual(store4.actor, { id: realId, guest: false })
+  assert.deepEqual(store4.listings, listings)
+
+  // 5. Explicitly signed-out guest: profile returns { id: null } -> stay guest without refetching /try/store/api.
+  const calls5 = []
+  const store5 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => false,
+    fetchFn: async (url, opts) => {
+      calls5.push({ url, cache: opts?.cache ?? 'default' })
+      if (url === '/try/player/profile') return Response.json({ id: null })
+      return Response.json({ actor: guestActor, listings })
+    },
+  })
+  assert.deepEqual(store5.actor, guestActor)
+  assert.deepEqual(calls5, [
+    { url: '/try/store/api', cache: 'default' },
+    { url: '/try/player/profile', cache: 'no-store' },
+  ])
+
+  // 6. canAutoSignIn=false (http / framed): single default fetch, no session/profile calls.
+  let opened6 = false
+  const calls6 = []
+  const store6 = await fetchBootStore({
+    canAutoSignIn: false,
+    openSession: async () => { opened6 = true; return true },
+    fetchFn: async (url, opts) => {
+      calls6.push({ url, cache: opts?.cache ?? 'default' })
+      return Response.json({ actor: guestActor, listings })
+    },
+  })
+  assert.equal(opened6, false)
+  assert.deepEqual(store6.actor, guestActor)
+  assert.deepEqual(calls6, [{ url: '/try/store/api', cache: 'default' }])
+})
+
 

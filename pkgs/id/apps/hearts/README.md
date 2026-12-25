@@ -1,6 +1,6 @@
 # Hearts (hearts)
 
-Four-seat Hearts for `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#21455).
+Four-seat Hearts for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, part of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform.
 
@@ -45,8 +45,15 @@ Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/hearts/program/main.roc
+roc test apps/hearts/core/main.roc
 bash apps/hearts/program/build.sh
 bash apps/hearts/web/build.sh
 bash apps/hearts/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/hearts/app.toml` (`id = "hearts"`, `name = "Hearts"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/hearts"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/hearts-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (15 `expect` checks via `roc test pkgs/id/apps/hearts/core/main.roc`)

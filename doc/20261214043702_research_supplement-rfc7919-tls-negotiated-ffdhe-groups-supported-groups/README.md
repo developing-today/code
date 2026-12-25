@@ -38,3 +38,8 @@ This supplement synthesizes TLS negotiated Finite Field Diffie-Hellman Ephemeral
 ## 5. Sources
 
 - [RFC 7919: Negotiated Finite Field Diffie-Hellman Ephemeral Parameters for TLS -- IETF Datatracker](https://datatracker.ietf.org/doc/html/rfc7919)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Downgrade to weak 1024-bit or custom DH parameters | Enabling legacy TLS 1.2 `TLS_DHE_*` cipher suites with custom or sub-2048-bit DH parameters | Prefer ECDHE (`x25519`, `secp256r1`, `secp384r1`) and, where FFDHE is required for compliance, restrict strictly to RFC 7919 `ffdhe2048`+ (ideally `ffdhe3072`+) |
+| Small-subgroup key-recovery attack | Skipping peer public-key range validation on received DH shares | Enforce `1 < Y < p - 1` on every FFDHE key exchange and never accept arbitrary unverified DH parameters |
+| Cross-connection secret leakage (Raccoon / static DH reuse) | Reusing ephemeral DH private exponents across TLS 1.2 handshakes | Generate fresh ephemeral exponents per handshake and migrate endpoints to TLS 1.3 |

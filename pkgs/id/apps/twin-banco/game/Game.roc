@@ -1,5 +1,9 @@
 # Twin Banco. The cards follow the standard third-card tableau.
 # A Bank win on six returns a Bank stake without profit.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, chips : U64, rounds : U64,
     player : List(U64), bank : List(U64), trail : Str,
@@ -22,21 +26,6 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-# Park-Miller has 2147483646 nonzero states. Subtract one and
-# reject the incomplete final group before reducing to a range.
-Draw : { rng : U64, index : U64 }
-
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else {
-        { rng: next, index: raw % width }
-    }
-}
-
 text_at : List(Str), U64 -> Str
 text_at = |items, i| match List.get(items, i) {
     Ok(s) => s
@@ -47,19 +36,13 @@ text_at = |items, i| match List.get(items, i) {
 # shrinking pool for each card and reserve the same count every hand.
 Shoe : { pool : List(U64), cards : List(U64), rng : U64 }
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 shoe : U64, U64 -> Shoe
 shoe = |rng, count| {
     pool = List.map_with_index(List.repeat("", 52), |_v, i| i)
     initial = { pool: pool, cards: [], rng: rng }
     List.fold(List.repeat("", count), initial, |s, _v| {
-        pick = sample(s.rng, List.len(s.pool))
-        card = at(s.pool, pick.index)
+        pick = Rng.park_miller_sample(s.rng, List.len(s.pool))
+        card = (List.get(s.pool, pick.index) ?? 0)
         {
             rng: pick.rng,
             cards: List.append(s.cards, card),
@@ -116,13 +99,13 @@ deal : Model -> Model
 deal = |m| {
     hand = shoe(m.rng, 6)
     c = hand.cards
-    p = [at(c, 0), at(c, 2)]
-    b = [at(c, 1), at(c, 3)]
+    p = [(List.get(c, 0) ?? 0), (List.get(c, 2) ?? 0)]
+    b = [(List.get(c, 1) ?? 0), (List.get(c, 3) ?? 0)]
     natural = points(p) >= 8 or points(b) >= 8
     draw_p = !natural and points(p) < 6
-    draw_b = !natural and bank_draw(points(b), draw_p, pips(at(c, 4)))
-    player = if draw_p { List.append(p, at(c, 4)) } else { p }
-    bank = if draw_b { List.append(b, at(c, if draw_p { 5 } else { 4 })) } else { b }
+    draw_b = !natural and bank_draw(points(b), draw_p, pips((List.get(c, 4) ?? 0)))
+    player = if draw_p { List.append(p, (List.get(c, 4) ?? 0)) } else { p }
+    bank = if draw_b { List.append(b, (List.get(c, if draw_p { 5 } else { 4 }) ?? 0)) } else { b }
     winner = if points(player) > points(bank) { 0 } else if points(bank) > points(player) { 1 } else { 2 }
     mark = text_at(["P", "B", "T"], winner)
     stake = m.pick + 1
@@ -190,17 +173,11 @@ records = |m| {
     "{\"chips\":${chips},\"rounds\":${rounds},\"app_result\":{\"app_id\":\"twin-banco\",\"result_kind\":\"completion\",\"players\":[\"guest\"],\"outcome\":\"${result}\",\"score\":${chips},\"summary\":\"${chips} fictional chips, ${result}\"}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 seed_value : List(U8) -> U64
-seed_value = |bytes| match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 11 }))) {
+seed_value = |bytes| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 11 }))) {
     Ok(n) => if n >= 10000000000 { n - 10000000000 } else { 0 }
     Err(_) => 0
 }
@@ -209,7 +186,7 @@ seed_value = |bytes| match U64.from_str(as_text(List.sublist(bytes, { start: 2, 
 # Free cursor motion never extends this log. Rebuild chips by replay.
 digit : U64 -> Str
 digit = |n| match List.get(Str.to_utf8("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_"), n) {
-    Ok(b) => as_text([b])
+    Ok(b) => RocText.text_of([b])
     Err(_) => "?"
 }
 

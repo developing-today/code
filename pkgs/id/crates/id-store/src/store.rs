@@ -23,15 +23,15 @@
 //!
 //! # Example
 //!
-//! ```rust,ignore
-//! use id::{open_store, load_or_create_keypair, KEY_FILE};
+//! ```rust,no_run
+//! use id_store::store::{load_or_create_keypair, open_store};
 //!
 //! # async fn example() -> anyhow::Result<()> {
 //! // Open persistent storage
 //! let store = open_store(false).await?;
 //!
 //! // Load or create node identity
-//! let keypair = load_or_create_keypair(KEY_FILE).await?;
+//! let keypair = load_or_create_keypair(".id-key").await?;
 //! println!("Node ID: {}", keypair.public());
 //!
 //! // Use the store...
@@ -45,6 +45,7 @@
 //! # }
 //! ```
 
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
 use anyhow::Result;
@@ -58,7 +59,11 @@ use iroh_blobs::{
         blobs::{AddPathOptions, BlobReader, BlobStatus, Blobs, EncodedItem, ImportMode},
     },
     protocol::{ChunkRanges, ChunkRangesExt as _},
-    store::{fs::FsStore, mem::MemStore},
+    store::{
+        GcConfig,
+        fs::{FsStore, options::Options as FsOptions},
+        mem::MemStore,
+    },
 };
 use tokio::fs as afs;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
@@ -93,8 +98,8 @@ pub const STORE_PATH: &str = ".iroh-store";
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use id::load_or_create_keypair;
+/// ```rust,no_run
+/// use id_store::store::load_or_create_keypair;
 ///
 /// # async fn example() -> anyhow::Result<()> {
 /// let key = load_or_create_keypair(".my-key").await?;
@@ -273,8 +278,8 @@ async fn restrict_key_permissions_with(
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use id::{open_store, StoreType};
+/// ```rust,no_run
+/// use id_store::store::{StoreType, open_store};
 ///
 /// # async fn example() -> anyhow::Result<()> {
 /// // Ephemeral for testing
@@ -310,8 +315,8 @@ impl StoreType {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// use id::open_store;
+    /// ```rust,no_run
+    /// use id_store::store::open_store;
     ///
     /// # async fn example() -> anyhow::Result<()> {
     /// let store_type = open_store(true).await?;
@@ -341,8 +346,8 @@ impl StoreType {
     ///
     /// # Example
     ///
-    /// ```rust,ignore
-    /// use id::open_store;
+    /// ```rust,no_run
+    /// use id_store::store::open_store;
     ///
     /// # async fn example() -> anyhow::Result<()> {
     /// let store = open_store(false).await?;
@@ -471,7 +476,11 @@ pub async fn add_reader_persistent<R>(blobs: &Blobs, reader: R) -> Result<Hash>
 where
     R: AsyncRead + Send + Sync + Unpin + 'static,
 {
-    Ok(blobs.add_stream(reader_byte_stream(reader)).await.await?.hash)
+    Ok(blobs
+        .add_stream(reader_byte_stream(reader))
+        .await
+        .await?
+        .hash)
 }
 
 /// Returns the byte length of `hash` when complete in `blobs`, or `None` when
@@ -588,8 +597,8 @@ pub fn export_bao_range_stream(
 ///
 /// # Example
 ///
-/// ```rust,ignore
-/// use id::open_store;
+/// ```rust,no_run
+/// use id_store::store::open_store;
 ///
 /// # async fn example() -> anyhow::Result<()> {
 /// // For production use
@@ -601,11 +610,23 @@ pub fn export_bao_range_stream(
 /// # }
 /// ```
 pub async fn open_store(ephemeral: bool) -> Result<StoreType> {
+    open_store_with_gc(ephemeral, None).await
+}
+
+/// Opens the blob store with optional Iroh file-store garbage collection.
+///
+/// A GC policy is ignored for an ephemeral store. Persistent callers that do
+/// not need automatic collection should keep using [`open_store`].
+pub async fn open_store_with_gc(ephemeral: bool, gc: Option<GcConfig>) -> Result<StoreType> {
     if ephemeral {
-        Ok(StoreType::Ephemeral(MemStore::new()))
-    } else {
-        open_store_at(STORE_PATH).await
+        return Ok(StoreType::Ephemeral(MemStore::new()));
     }
+    let root = Path::new(STORE_PATH);
+    let mut options = FsOptions::new(root);
+    options.gc = gc;
+    let db_path = PathBuf::from(STORE_PATH).join("blobs.db");
+    let store = FsStore::load_with_opts(db_path, options).await?;
+    Ok(StoreType::Persistent(store))
 }
 
 /// Opens a persistent redb-backed blob store at `path`.
@@ -643,6 +664,17 @@ mod tests {
     #[tokio::test]
     async fn test_ephemeral_store() {
         let store = open_store(true).await.unwrap();
+        assert!(matches!(store, StoreType::Ephemeral(_)));
+        store.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_ephemeral_store_ignores_persistent_gc_configuration() {
+        let gc = GcConfig {
+            interval: std::time::Duration::from_secs(1),
+            add_protected: None,
+        };
+        let store = open_store_with_gc(true, Some(gc)).await.unwrap();
         assert!(matches!(store, StoreType::Ephemeral(_)));
         store.shutdown().await.unwrap();
     }
@@ -959,7 +991,10 @@ mod tests {
         let expected_hash = Hash::new(&payload);
 
         // Stream via AsyncRead helper.
-        let tag = store.add_reader_temp(std::io::Cursor::new(payload.clone())).await.unwrap();
+        let tag = store
+            .add_reader_temp(std::io::Cursor::new(payload.clone()))
+            .await
+            .unwrap();
         assert_eq!(tag.hash(), expected_hash);
         assert_eq!(store.blob_size(expected_hash).await.unwrap(), Some(50_000));
 
@@ -985,7 +1020,10 @@ mod tests {
         // Add path temp helper.
         let src_path = dir.path().join("input.bin");
         std::fs::write(&src_path, &payload).unwrap();
-        let path_tag = store.add_path_temp(&src_path, ImportMode::Copy).await.unwrap();
+        let path_tag = store
+            .add_path_temp(&src_path, ImportMode::Copy)
+            .await
+            .unwrap();
         assert_eq!(path_tag.hash(), expected_hash);
 
         drop(tag);

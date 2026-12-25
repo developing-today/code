@@ -1,4 +1,6 @@
-// Run after building both web bundles. No network or live account required.
+// Run after building both web bundles (`../ABI.md` `web_*` ABI v1: `web_init`,
+// `web_update`, `web_view`, `web_records`, `web_snapshot`, `web_restore`,
+// aligned with `../../roc-world/ABI.md`). No network or live account required.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../web/runtime.mjs";

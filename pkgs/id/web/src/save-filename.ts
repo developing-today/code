@@ -59,3 +59,12 @@ export function sanitizeSaveFilename(name: string): string {
   }
   return out.length > 0 ? out : "untitled";
 }
+
+/** A delayed rename belongs to the original page and editor session.
+ * A replacement page can even have the same filename after back navigation.
+ */
+export function captureRenameTarget(page: HTMLElement, currentView: () => unknown): () => boolean {
+  const view = currentView();
+  const filename = page.dataset.filename;
+  return () => page.isConnected && page.dataset.filename === filename && currentView() === view;
+}

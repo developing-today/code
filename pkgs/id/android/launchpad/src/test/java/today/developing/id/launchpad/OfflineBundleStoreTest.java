@@ -79,25 +79,26 @@ public final class OfflineBundleStoreTest {
                 () -> store.install("../chess", new ByteArrayInputStream(wasm())));
     }
 
-    @Test public void installedBytesInventoryQueriesAndRemoveAllWorkDeterministically() throws Exception {
-        File files = Files.createTempDirectory("offline-bundles-clear").toFile();
+    @Test public void pruneTemporaryFilesReclaimsOrphanedPartFilesAndRefreshRejectsNullDigests() throws Exception {
+        File files = Files.createTempDirectory("offline-bundles-prune").toFile();
         OfflineBundleStore store = new OfflineBundleStore(files);
-        byte[] a = wasm(1, 2);
-        byte[] b = wasm(3, 4, 5, 6);
-        store.install("alpha", new ByteArrayInputStream(a));
-        store.install("beta", new ByteArrayInputStream(b));
+        byte[] chess = wasm(1, 2, 3, 4);
+        store.install("chess", new ByteArrayInputStream(chess));
 
-        assertEquals(a.length, store.installedBytes("alpha"));
-        assertEquals(0L, store.installedBytes("missing"));
-        OfflineBundleStore.Inventory inv = store.inventory();
-        assertEquals(2, inv.appCount());
-        assertEquals(b.length, inv.bytesFor("beta"));
-        assertEquals(0L, inv.bytesFor("missing"));
-        assertEquals(0L, inv.bytesFor(null));
+        File storeDir = new File(files, "offline-modules");
+        File orphanWasm = new File(storeDir, "chess--12345.wasm.part");
+        File orphanManifest = new File(storeDir, "digests--67890.tsv.part");
+        Files.write(orphanWasm.toPath(), new byte[]{0, 1, 2});
+        Files.write(orphanManifest.toPath(), new byte[]{3, 4, 5});
 
-        assertEquals(2, store.removeAll());
-        assertTrue(store.inventory().isEmpty());
-        assertEquals(0, store.removeAll());
-        assertThrows(NullPointerException.class, () -> new OfflineBundleStore(null));
+        assertEquals(2, store.pruneTemporaryFiles());
+        assertFalse(orphanWasm.exists());
+        assertFalse(orphanManifest.exists());
+        assertTrue(store.isInstalled("chess"));
+        assertArrayEquals(chess, store.open("chess").readAllBytes());
+        assertEquals(0, store.pruneTemporaryFiles());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> store.refresh(null, id -> new ByteArrayInputStream(wasm())));
     }
 }

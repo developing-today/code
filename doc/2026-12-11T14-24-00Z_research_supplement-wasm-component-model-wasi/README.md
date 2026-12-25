@@ -66,3 +66,9 @@ Running untrusted or user-authored components inside a shared host requires dete
 3. [WASI Overview](https://wasi.dev/)
 4. [WebAssembly/WASI Repository](https://github.com/WebAssembly/WASI)
 5. [Wasmtime Documentation](https://docs.wasmtime.dev/)
+| Mechanism | Primary Role | Overhead Profile | Determinism | Best Fit in ID |
+| --- | --- | --- | --- | --- |
+| WIT + Canonical ABI | Typed host/guest contract | Copy at boundary (zero-share) | High | Plugin APIs, app platform worlds |
+| WASI 0.2 Handles | Scoped I/O authority | Handle lookup per call | Host-controlled | Virtualized storage, clocks, HTTP |
+| Wasmtime Fuel | Instruction-count budgeting | Moderate (counter decrements) | Exact | Deterministic tests, metered batch jobs |
+| Wasmtime Epochs | Wall-clock preemption | Low (periodic atomic check) | Coarse (timer-based) | Interactive UI and server request timeouts |

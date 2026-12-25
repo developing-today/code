@@ -174,6 +174,36 @@ impl EventLog {
         self.finished
     }
 
+    /// Number of events currently retained in the log.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Whether the log currently retains zero events.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// Total accounted bytes of currently retained events.
+    #[must_use]
+    pub const fn retained_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Configured retention byte cap.
+    #[must_use]
+    pub const fn byte_cap(&self) -> usize {
+        self.cap
+    }
+
+    /// Number of oldest events dropped so far by byte-cap retention.
+    #[must_use]
+    pub fn dropped_count(&self) -> u64 {
+        self.floor().saturating_sub(1)
+    }
+
     /// Answer a replay query; a pure function of the log.
     #[must_use]
     pub fn replay(&self, query: ReplayQuery) -> Replay {
@@ -271,6 +301,12 @@ impl InputFrames {
     #[must_use]
     pub const fn closed(&self) -> bool {
         self.closed
+    }
+
+    /// Number of distinct input frames accepted so far.
+    #[must_use]
+    pub const fn accepted_count(&self) -> usize {
+        self.digests.len()
     }
 
     /// Take or refuse a frame.
@@ -486,6 +522,34 @@ impl SessionStore {
         let session = sessions.get(id).cloned()?;
         session.touch();
         Some(session)
+    }
+
+    /// Configured per-session event log byte cap.
+    #[must_use]
+    pub const fn byte_cap(&self) -> usize {
+        self.byte_cap
+    }
+
+    /// Effective idle TTL enforced by this store (clamped to [`MAX_SESSION_IDLE_TTL`]).
+    #[must_use]
+    pub const fn idle_ttl(&self) -> Duration {
+        self.idle_ttl
+    }
+
+    /// Number of non-expired sessions currently held, sweeping expired entries first.
+    #[must_use]
+    pub fn active_count(&self) -> usize {
+        let mut sessions = self.lock();
+        sweep(&mut sessions, self.idle_ttl);
+        sessions.len()
+    }
+
+    /// Drop every expired session and return how many were removed.
+    pub fn sweep_expired(&self) -> usize {
+        let mut sessions = self.lock();
+        let before = sessions.len();
+        sweep(&mut sessions, self.idle_ttl);
+        before.saturating_sub(sessions.len())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
@@ -1475,5 +1539,46 @@ mod tests {
                 StatusCode::FORBIDDEN
             );
         }
+    }
+
+    #[test]
+    fn event_log_input_frames_and_session_store_observability_helpers() {
+        let mut log = EventLog::new(100);
+        assert!(log.is_empty());
+        assert_eq!(log.len(), 0);
+        assert_eq!(log.retained_bytes(), 0);
+        assert_eq!(log.byte_cap(), 100);
+        assert_eq!(log.dropped_count(), 0);
+
+        let _ = log.push(RunEventData::Out(vec![b'a'; 40]));
+        assert!(!log.is_empty());
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.retained_bytes(), 40 + EVENT_OVERHEAD);
+        assert_eq!(log.dropped_count(), 0);
+
+        let _ = log.push(RunEventData::Out(vec![b'b'; 40]));
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.dropped_count(), 1);
+
+        let mut frames = InputFrames::default();
+        assert_eq!(frames.accepted_count(), 0);
+        assert_eq!(
+            frames.offer(&InputFrame {
+                seq: 1,
+                bytes: b"hi".to_vec(),
+                close: true,
+            }),
+            Ok(InputOutcome::Accepted)
+        );
+        assert_eq!(frames.accepted_count(), 1);
+
+        let store = SessionStore::new(4096, Duration::from_hours(48));
+        assert_eq!(store.byte_cap(), 4096);
+        assert_eq!(store.idle_ttl(), MAX_SESSION_IDLE_TTL);
+        assert_eq!(store.active_count(), 0);
+        let _s1 = store.create();
+        let _s2 = store.create();
+        assert_eq!(store.active_count(), 2);
+        assert_eq!(store.sweep_expired(), 0);
     }
 }

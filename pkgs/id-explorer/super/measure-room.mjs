@@ -36,9 +36,9 @@ const {outputFiles}=await build({
 
 const now=()=>performance.now()
 const round=n=>Math.round(n*1000)/1000
-const interval=150,sizes=[8,32,96],guests=[]
+const interval=150,quietMs=1700,sizes=[8,32,96],guests=[]
 const report={scope:'Isolated local workerd, one SQLite SuperWorld, Node WebSocket clients',
-  node:process.version,protocol:legacy?'legacy':grouped?'group-1':'batch-1',minimumIntervalMs:interval,levels:[]}
+  node:process.version,protocol:legacy?'legacy':grouped?'group-1':'batch-1',minimumIntervalMs:interval,quietMs,levels:[]}
 const storage=await mkdtemp(join(tmpdir(),'super-load-'))
 const options={
   cf:{},resourcePersistencePath:storage,isolatedResourcePersistencePath:storage,durableObjectsPersist:storage,
@@ -181,7 +181,8 @@ async function addGuest() {
 }
 async function sample(mode,rounds) {
   const count=guests.length
-  const writers=mode==='single'?1:count
+  const writers=mode==='all'?count:1
+  const senders=new Set()
   const stats={ack:[],delivery:[],slowestPeer:[],confirmed:[],burst:[],peerBytes:0,ackBytes:0,inputBytes:0,
     peerFrames:0,selfRecords:0,maxPeerFrameBytes:0}
   const start=now()
@@ -190,7 +191,8 @@ async function sample(mode,rounds) {
     const opened=now()
     active={moves:new Map(),left:writers,stats}
     for(let j=0;j<writers;j++) {
-      const g=guests[(i+j)%count]
+      const g=mode==='sustained'?guests.at(-1):guests[(i+j)%count]
+      senders.add(g.id)
       const point={x:++g.x,y:spawn.y,n:++g.n,ms:interval}
       const data=JSON.stringify({type:'pose',name:g.name,color:'#82b6f5',moving:true,face:1,points:[point]})
       stats.inputBytes+=Buffer.byteLength(data)
@@ -213,7 +215,10 @@ async function sample(mode,rounds) {
   if(legacy)assert.equal(peerFrames,peerDeliveries)
   assert.equal(stats.slowestPeer.length,moves)
   assert.equal(stats.confirmed.length,moves)
-  return {rounds,writersPerBurst:writers,moves,peerFrames,peerDeliveries,selfRecords,maxPeerFrameBytes,
+  // Detect a rotating writer accidentally passing for a sustained one.
+  const expected=mode==='sustained'?1:mode==='single'?Math.min(count,rounds):count
+  assert.equal(senders.size,expected)
+  return {rounds,writersPerBurst:writers,distinctWriters:senders.size,moves,peerFrames,peerDeliveries,selfRecords,maxPeerFrameBytes,
     deliveriesPerFrame:round(peerDeliveries/peerFrames),ackFrames:moves,windowMs:round(ms),
     peerDeliveriesPerSecond:round(peerDeliveries*1000/ms),
     movesPerSecond:round(moves*1000/ms),peerFramesPerSecond:round(peerFrames*1000/ms),
@@ -251,8 +256,17 @@ try {
     }
     await sample('all',1)
     const single=await sample('single',8)
+    // Preserve the original load series above. The rotating sample runs
+    // while the all-mover warmup still counts toward the 1500ms window.
+    // Wait beyond it, then exercise one fixed writer for the entire series.
+    const quietStart=now()
+    await sleep(quietMs)
+    const quietElapsedMs=round(now()-quietStart)
+    assert.ok(quietElapsedMs>1500)
+    const sustained=await sample('sustained',16)
+    await sample('all',1)
     const all=await sample('all',16)
-    report.levels.push({guests:count,incrementalAdmissionMs:summary(joins),single,all})
+    report.levels.push({guests:count,incrementalAdmissionMs:summary(joins),single,quietElapsedMs,sustained,all})
     console.error('Room guests',count,report.protocol,'all-mover deliveries/s',all.peerDeliveriesPerSecond,
       'peer frames/s',all.peerFramesPerSecond,'peer p95 ms',all.milliseconds.peerDelivery.p95,
       'ack p95 ms',all.milliseconds.authorityAck.p95,'slowest peer p95 ms',all.milliseconds.slowestPeerPerMove.p95)

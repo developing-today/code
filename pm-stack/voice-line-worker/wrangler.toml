@@ -18,8 +18,16 @@ new_sqlite_classes = ["VoiceSession"]
 # Turso session ledger (#9800). TURSO_TOKEN and STATUS_INGEST_TOKEN are
 # secrets (wrangler secret put), never vars in this file.
 [vars]
-TURSO_URL = "https://voice-line-ledger-dezren39.aws-us-east-1.turso.io"
+LEDGER_BACKEND = "d1-gateway"
+TURSO_URL = "https://d1-gateway.developing-today.workers.dev/db/voice-line-ledger"
 # Deployed commit named by /version (#15793); the release build stamps
 # the real commit through cloudflare.config.ts, this default keeps an
 # unstamped deploy honest.
 VERSION = "unknown"
+
+# Same-account RPC binding to d1-gateway's VoiceLineGateway entrypoint
+# (restricted strictly to voice-line-ledger; no bearer token over the wire).
+[[services]]
+binding = "D1GW"
+service = "d1-gateway"
+entrypoint = "VoiceLineGateway"

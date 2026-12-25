@@ -1,4 +1,12 @@
-//! A single, import-free roc-web-wasm v1 guest. No browser, shell or WASI services.
+//! A single, import-free `roc-web-wasm` v1 guest host. No browser, shell, or WASI services.
+//!
+//! Speaks the `web_*` guest ABI v1 defined in `../roc-web-wasm/ABI.md`:
+//! requires exported linear `memory`, verifies `web_abi_version() -> 1`,
+//! initializes via `web_init(0)`, delivers UTF-8 inputs via
+//! `web_alloc`/`web_update`/`web_free` (participant `1`, 256 KiB cap), and
+//! reads owned UTF-8/JSON copies from the shared `web_out_len` slot via
+//! `web_view` and `web_records` (1 MiB cap) under a 64 MiB linear memory
+//! limit and 500M fuel per call.
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use wasmi::{

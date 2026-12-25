@@ -1,5 +1,7 @@
 // The background is redrawn only when the viewport changes. A repeatable
 // shoreline keeps the terrain under a dragged point fixed across rotations.
+// Pure Canvas 2D backdrop for `engine.mjs`; invokes no Wasm guest ABI
+// exports (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 export function paintLandscape(ctx) {
   let seed = 1734;
   function random() {

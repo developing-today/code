@@ -188,7 +188,7 @@ impl InputFrontier {
 /// The product order on two counters: less-or-equal iff both
 /// components are, greater-or-equal iff both are, incomparable when
 /// they move in opposite directions.
-fn product_ordering(a: (u64, u64), b: (u64, u64)) -> Option<Ordering> {
+const fn product_ordering(a: (u64, u64), b: (u64, u64)) -> Option<Ordering> {
     let le = a.0 <= b.0 && a.1 <= b.1;
     let ge = a.0 >= b.0 && a.1 >= b.1;
     match (le, ge) {
@@ -271,8 +271,7 @@ impl Frontier {
             let other_mark = other.inputs.get(input)?;
             let component = mark.compare(other_mark)?;
             combined = match (combined, component) {
-                (Ordering::Equal, c) => c,
-                (c, Ordering::Equal) => c,
+                (Ordering::Equal, c) | (c, Ordering::Equal) => c,
                 (a, b) if a == b => a,
                 _ => return None,
             };
@@ -503,7 +502,7 @@ fn frontier_value(frontier: &Frontier) -> Value {
     )
 }
 
-fn decode_u64(value: &Value, field: &'static str) -> Result<u64, DecodeError> {
+const fn decode_u64(value: &Value, field: &'static str) -> Result<u64, DecodeError> {
     match value {
         Value::UInt(n) => Ok(*n),
         _ => Err(DecodeError::Malformed(field)),

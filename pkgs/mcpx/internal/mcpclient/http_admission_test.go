@@ -84,8 +84,8 @@ func TestLegacyAdmissionHoldsUntilRequestIsWritten(t *testing.T) {
 	close(writeRequest)
 	select {
 	case <-writerAcquired:
-	case <-writerDone:
-		t.Fatal("recovery returned without acquiring the gate")
+	case err := <-writerDone:
+		t.Fatalf("recovery returned without acquiring the gate (err=%v)", err)
 	}
 	close(finishRecovery)
 	if err := <-writerDone; err != nil {

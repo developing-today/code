@@ -13,6 +13,7 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23252237'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffb361' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23fff0c4'%3ES%3C/text%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="./hotel.css" />
+    <link rel="stylesheet" href="./fixtures.css" />
     <link
       rel="preload"
       href="/try/store/api"
@@ -47,11 +48,18 @@
     <link rel="modulepreload" href="./history.mjs" />
     <link rel="modulepreload" href="./wardrobe.mjs" />
     <link rel="modulepreload" href="./boards.mjs" />
+    <link rel="modulepreload" href="./forums.mjs" />
     <link rel="modulepreload" href="./lanterns.mjs" />
     <link rel="modulepreload" href="./rally.mjs" />
     <link rel="modulepreload" href="../player/club/identity.mjs" />
     <link rel="modulepreload" href="./sdk.mjs" />
     <link rel="modulepreload" href="./scores.mjs" />
+    <link rel="modulepreload" href="./arcade-games.mjs" />
+    <link rel="modulepreload" href="./cabinet-registry.mjs" />
+    <link rel="modulepreload" href="./cards.mjs" />
+    <link rel="modulepreload" href="./theme-dag.mjs" />
+    <link rel="modulepreload" href="./music-jukebox.mjs" />
+    <link rel="modulepreload" href="./graph-sync.mjs" />
     <script type="module" src="./main.mjs"></script>
   </head>
   <body>
@@ -69,6 +77,15 @@
         </div>
       </div>
       <button id="recover" hidden>Go back online</button>
+      <button
+        id="profile"
+        type="button"
+        aria-label="Profile and linked accounts"
+        hidden
+      >
+        <span class="profile-avatar" aria-hidden="true"></span>
+        <span class="profile-name"></span>
+      </button>
       <button id="talk" aria-label="Chat">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 4h16v12H10l-6 5zM8 8h8m-8 4h5" />

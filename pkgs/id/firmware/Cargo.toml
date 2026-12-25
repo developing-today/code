@@ -26,9 +26,13 @@ host-test = []
 anyhow = "1"
 id = { path = "..", default-features = false, features = ["world"] }
 id-caps = { path = "../crates/id-caps", default-features = false }
+id-wire = { path = "../crates/id-wire", default-features = false }
 serde_json = "1"
 
 [lints.clippy]
 # Correctness lints indicate likely bugs: they stay at deny even
-# though the broader groups warn (workspace audit, #25105).
-correctness = { level = "deny", priority = 0 }
+# though the broader groups warn (workspace audit, #25105). Group
+# priorities sit below the individual lint entries (default 0) and
+# correctness above the warn groups, so deny is not tied or overridden
+# (clippy::lint_groups_priority, #13843).
+correctness = { level = "deny", priority = -1 }

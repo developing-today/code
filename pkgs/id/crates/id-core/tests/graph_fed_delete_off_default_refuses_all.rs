@@ -57,5 +57,5 @@ fn off_is_default_and_refuses_author_and_admin_chains_without_mutation() {
     );
     assert_eq!(res, Err(FederatedDeleteRefusal::FederationOff));
     assert_eq!(local.state(), &DeletionState::Available);
-    assert!(local.evidence().is_empty());
+    assert_eq!(local.evidence(), []);
 }

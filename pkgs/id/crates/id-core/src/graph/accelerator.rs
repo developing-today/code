@@ -83,7 +83,11 @@ impl MaskedMatrix {
     /// `policy`: an assertion contributes its subject→object edge only
     /// when its graph is in scope and readable.
     #[must_use]
-    pub fn build(snapshot: &Snapshot, policy: &dyn GraphReadPolicy, scope: &VisibilityScope) -> Self {
+    pub fn build(
+        snapshot: &Snapshot,
+        policy: &dyn GraphReadPolicy,
+        scope: &VisibilityScope,
+    ) -> Self {
         let mut terms: BTreeMap<Vec<u8>, Term> = BTreeMap::new();
         let mut edges: BTreeSet<(Vec<u8>, Vec<u8>)> = BTreeSet::new();
         for assertion in snapshot.stored_assertions() {
@@ -149,7 +153,11 @@ impl MaskedMatrix {
         self.index.get(&bytes(term)).copied()
     }
 
-    fn check_fresh(&self, snapshot: &Snapshot, policy: &dyn GraphReadPolicy) -> Result<(), AccelError> {
+    fn check_fresh(
+        &self,
+        snapshot: &Snapshot,
+        policy: &dyn GraphReadPolicy,
+    ) -> Result<(), AccelError> {
         if policy.authority_generation() != self.policy_epoch
             || snapshot.visible_frontier(policy) != self.frontier
         {

@@ -1,5 +1,7 @@
 import kit.Commands
 import kit.Panel
+import lib.Ui
+import lib.RocJson
 
 App := {}.{
     State : Model
@@ -92,7 +94,41 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| {
+    chosen = match model.size {
+        NoSize => "12 AWG"
+        Picked(size) => size.label
+    }
+    # Put the active choice first for renderers which default to option zero.
+    sizes = List.concat(awg, metric)
+    others = List.keep_if(sizes, |s| s.label != chosen)
+    options = List.prepend(List.map(others, |s| { value: s.label, label: s.label }), { value: chosen, label: chosen })
+    metal = metal_name(model.metal)
+    other = if model.metal == Copper { "aluminium" } else { "copper" }
+    calculator = Ui.form("calculate", [
+        Ui.choice_field("Wire size", "wire", options, chosen),
+        Ui.choice_field("Metal", "metal", [{ value: metal, label: metal }, { value: other, label: other }], metal),
+        Ui.field("text", "One-way run (m or append ft)", "run", if model.run == 0 { "15" } else { thousandths(model.run) }),
+        Ui.field("text", "Current (A)", "current", if model.current == 0 { "10" } else { thousandths(model.current) }),
+        Ui.field("text", "Supply (V)", "volts", thousandths(model.volts)),
+        Ui.field("text", "Maximum drop (%)", "max", tenths_text(model.most)),
+        Ui.button("calculate", "Calculate"),
+    ])
+    results = List.map(lines(model), |line| Ui.text(line))
+    rows = if model.ok {
+        List.append(results, Ui.text(model.message))
+    } else if List.is_empty(results) {
+        [Ui.alert("error", model.message)]
+    } else {
+        List.concat([Ui.alert("error", model.message), Ui.heading(2, "Previous result")], results)
+    }
+    body = List.prepend(rows, calculator)
+    Ui.render_json(Ui.doc(title, Ui.document([Ui.page(title, body)]), [
+        Ui.action("example", "example", "Try an example"),
+        Ui.action("reset", "reset", "Start over"),
+        Ui.action("help", "help", "How to use"),
+    ]))
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -104,49 +140,89 @@ init : U64 -> Model
 init = |_seed| { size: NoSize, metal: Copper, run: 0, current: 0, volts: 12000, most: 30, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 512 bytes. Enter help for an example.")
-    Multiline => fail(model, "Enter one command at a time.")
+update = |model, _pid, raw| if Str.starts_with(raw, "{") and Str.count_utf8_bytes(raw) <= limit {
+    match RocJson.decode(raw) {
+        Ok(doc) => calculate(model, doc)
+        Err(_) => Commands.fail(model, "Invalid calculation request.")
+    }
+} else {
+    update_line(model, raw)
+}
+
+value_of : RocJson, Str -> Str
+value_of = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+    Err(_) => ""
+}
+
+calculate : Model, RocJson -> Model
+calculate = |model, doc| {
+    values = match RocJson.get(doc, "values") {
+        Ok(fields) => fields
+        Err(_) => RocJson.Null
+    }
+    label = value_of(values, "wire")
+    if value_of(doc, "form_id") != "calculate" or value_of(doc, "action_id") != "calculate" or value_of(doc, "kind") != "submit" {
+        Commands.fail(model, "Invalid calculation request.")
+    } else {
+        match List.find_first(List.concat(awg, metric), |s| s.label == label) {
+            Err(_) => Commands.fail(model, "Choose a wire size.")
+            Ok(size) => {
+                # Reuse the command validators. Commit only if all fields pass.
+                start = { ..model, size: Picked(size), ok: Bool.True }
+                candidate = List.fold(["metal", "run", "current", "volts", "max"], start, |state, key| {
+                    if state.ok { apply(state, [key, Str.trim(value_of(values, key))]) } else { state }
+                })
+                if candidate.ok { candidate } else { Commands.fail(model, candidate.message) }
+            }
+        }
+    }
+}
+
+update_line : Model, Str -> Model
+update_line = |model, raw| match Commands.read(raw, limit) {
+    TooLong => Commands.fail(model, "Use at most 512 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, "Enter one command at a time.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => List.fold([["wire", "12"], ["run", "15"], ["current", "10"], ["volts", "12"]], init(0), apply)
     Submit(words) => apply(model, words)
 }
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
-done : Model, Str -> Model
-done = |model, message| { ..model, ok: Bool.True, message }
-
 apply : Model, List(Str) -> Model
 apply = |model, words| match words {
     ["wire", text] => pick(model, text)
     ["wire", text, metal_text] => match metal_of(metal_text) {
-        Ok(metal) => pick({ ..model, metal }, text)
-        Err(e) => fail(model, e)
+        Ok(metal) => {
+            proposed = pick({ ..model, metal }, text)
+            if proposed.ok { proposed } else { Commands.fail(model, proposed.message) }
+        }
+        Err(e) => Commands.fail(model, e)
     }
     ["metal", metal_text] => match metal_of(metal_text) {
-        Ok(metal) => done({ ..model, metal }, "Using ${metal_name(metal)}.")
-        Err(e) => fail(model, e)
+        Ok(metal) => Commands.succeed({ ..model, metal }, "Using ${metal_name(metal)}.")
+        Err(e) => Commands.fail(model, e)
     }
     ["run", text] => match length_of(text) {
-        Ok(mm) => done({ ..model, run: mm }, "The run is ${thousandths(mm)} m one way.")
-        Err(e) => fail(model, e)
+        Ok(mm) => Commands.succeed({ ..model, run: mm }, "The run is ${thousandths(mm)} m one way.")
+        Err(e) => Commands.fail(model, e)
     }
-    ["current", text] => match scaled(without(text, [65, 97]), 3) {
-        Ok(ma) if ma >= 1 and ma <= 200000 => done({ ..model, current: ma }, "Current ${thousandths(ma)} A.")
-        _ => fail(model, "Give the current in amps from 0.001 to 200, like current 10.")
+    ["current", text] => match scaled(strip_unit(text, ["A", "a"]), 3) {
+        Ok(ma) if ma >= 1 and ma <= 200000 => Commands.succeed({ ..model, current: ma }, "Current ${thousandths(ma)} A.")
+        _ => Commands.fail(model, "Give the current in amps from 0.001 to 200, like current 10.")
     }
-    ["volts", text] => match scaled(without(text, [86, 118]), 3) {
-        Ok(mv) if mv >= 1000 and mv <= 1000000 => done({ ..model, volts: mv }, "Supply ${thousandths(mv)} V.")
-        _ => fail(model, "Give the supply in volts from 1 to 1000, like volts 12.")
+    ["volts", text] => match scaled(strip_unit(text, ["V", "v"]), 3) {
+        Ok(mv) if mv >= 1000 and mv <= 1000000 => Commands.succeed({ ..model, volts: mv }, "Supply ${thousandths(mv)} V.")
+        _ => Commands.fail(model, "Give the supply in volts from 1 to 1000, like volts 12.")
     }
-    ["max", text] => match scaled(without(text, [37]), 1) {
-        Ok(tenths) if tenths >= 1 and tenths <= 500 => done({ ..model, most: tenths }, "Sizing for a drop of at most ${tenths_text(tenths)}% out and back.")
-        _ => fail(model, "Give max a percentage from 0.1 to 50 with one decimal, like max 3.")
+    ["max", text] => match scaled(strip_unit(text, ["%"]), 1) {
+        Ok(tenths) if tenths >= 1 and tenths <= 500 => Commands.succeed({ ..model, most: tenths }, "Sizing for a drop of at most ${tenths_text(tenths)}% out and back.")
+        _ => Commands.fail(model, "Give max a percentage from 0.1 to 50 with one decimal, like max 3.")
     }
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 metal_of : Str -> Try([Copper, Aluminium], Str)
@@ -167,8 +243,8 @@ metal_name = |metal| match metal {
 
 pick : Model, Str -> Model
 pick = |model, text| match size_of(text) {
-    Ok(size) => done({ ..model, size: Picked(size) }, "${size.label} ${metal_name(model.metal)}.")
-    Err(_) => fail(model, "${quoted(text)} is not a size here. Use AWG 18 to 4/0, like 12 or 1/0, or mm² 0.75 to 120, like 2.5mm2.")
+    Ok(size) => Commands.succeed({ ..model, size: Picked(size) }, "${size.label} ${metal_name(model.metal)}.")
+    Err(_) => Commands.fail(model, "${quoted(text)} is not a size here. Use AWG 18 to 4/0, like 12 or 1/0, or mm² 0.75 to 120, like 2.5mm2.")
 }
 
 ## 12, 12awg, 4/0, 0000, 2.5mm2 or 2.5mm².
@@ -200,8 +276,11 @@ found = |result| match result {
 
 # --- Parsing ---
 
-without : Str, List(U8) -> Str
-without = |text, dropped| Str.from_utf8_lossy(List.keep_if(Str.to_utf8(text), |b| !List.contains(dropped, b)))
+strip_unit : Str, List(Str) -> Str
+strip_unit = |text, units| match List.find_first(units, |unit| Str.ends_with(text, unit)) {
+    Ok(unit) => Str.from_utf8_lossy(List.drop_last(Str.to_utf8(text), Str.count_utf8_bytes(unit)))
+    Err(_) => text
+}
 
 digits_of : List(U8) -> Try(U64, [Invalid])
 digits_of = |bytes| {
@@ -239,7 +318,7 @@ scaled = |text, places| match Str.split_on(text, ".") {
 length_of : Str -> Try(U64, Str)
 length_of = |text| {
     feet = Str.ends_with(text, "ft")
-    number = without(text, [102, 116, 109])
+    number = strip_unit(text, ["ft", "m"])
     problem = "Give the one-way run from 0.1 to 300 m with up to three decimals, like run 15 or run 50ft."
     match scaled(number, 3) {
         Ok(value) => {
@@ -475,9 +554,9 @@ expect lines(update(init(0), 1, "wire 14awg")) == [
 expect update(fixture, 1, "wire 13").message == "'13' is not a size here. Use AWG 18 to 4/0, like 12 or 1/0, or mm² 0.75 to 120, like 2.5mm2."
 expect update(fixture, 1, "run 301").message == "Give the one-way run from 0.1 to 300 m with up to three decimals, like run 15 or run 50ft."
 expect update(fixture, 1, "wire 12 gold").message == "Choose copper or aluminium."
-expect List.all(["wire 3mm2", "run 0", "run x", "current 0", "current 201", "volts 0.5", "volts 2000", "max 0", "max 60", "metal tin", "nonsense"], |command| {
+expect List.all(["wire 13 aluminium", "run 1m5", "current 1A0", "volts 1V2", "max 3%%", "wire 3mm2", "run 0", "run x", "current 0", "current 201", "volts 0.5", "volts 2000", "max 0", "max 60", "metal tin", "nonsense"], |command| {
     after_state = update(fixture, 1, command)
-    !after_state.ok and after_state.size == fixture.size and after_state.run == fixture.run and after_state.current == fixture.current and after_state.volts == fixture.volts
+    !after_state.ok and after_state.metal == fixture.metal and after_state.size == fixture.size and after_state.run == fixture.run and after_state.current == fixture.current and after_state.volts == fixture.volts
 })
 
 # Snapshots restore the same state and view.

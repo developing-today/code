@@ -171,11 +171,11 @@ view = |m| {
         })
         "${acc}\n${line}"
     })
-    hint = if m.beam.lit { "Four lamps lit!  reset to replay" }
+    hint = if m.beam.lit { "Four lamps lit! Rating ${rating(m)} (par 16 flips)  reset to replay" }
         else if m.stage == 4 { "Tide cable: flip a whole row" }
         else if m.stage == 3 { "Light beams can cross at +" }
         else { "Route the beam from > to O" }
-    "PRISM QUAY  ${m.stage.to_str()}/4   Flips ${m.flips.to_str()}\n ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~${grid}\n ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n${hint}\nwasd move []   x flip mirror"
+    "PRISM QUAY  ${m.stage.to_str()}/4   Flips ${m.flips.to_str()} (par ${par_through(lamps(m)).to_str()} through lamp ${lamps(m).to_str()})   Score ${score(m).to_str()}\n ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~${grid}\n ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n${hint}\nwasd move []   x flip mirror"
 }
 
 layout : Model, U64, U64 -> Str
@@ -184,11 +184,35 @@ layout = |m, _width, _height| view(m)
 wants : Model -> Str
 wants = |_m| "{}"
 
+lamps : Model -> U64
+lamps = |m| if m.beam.lit { 4 } else { m.stage - 1 }
+
+# Cumulative par flips through each lamp; the hand-traced oracle
+# route below finishes exactly on par (16).
+par_through : U64 -> U64
+par_through = |count|
+    if count == 1 { 2 } else if count == 2 { 5 } else if count == 3 { 11 } else if count >= 4 { 16 } else { 0 }
+
+rating : Model -> Str
+rating = |m|
+    if !m.beam.lit { "-" }
+    else if m.flips <= 12 { "S" }
+    else if m.flips <= 16 { "A" }
+    else if m.flips <= 22 { "B" }
+    else { "C" }
+
+score : Model -> U64
+score = |m| {
+    base = lamps(m) * 250
+    bonus = if m.beam.lit and m.flips < 20 { (20 - m.flips) * 25 } else { 0 }
+    base + bonus
+}
+
 records : Model -> Str
 records = |m| {
-    count = if m.beam.lit { 4 } else { m.stage - 1 }
+    count = lamps(m)
     outcome = if m.beam.lit { "won" } else { "in_progress" }
-    "{\"stage\":${m.stage.to_str()},\"flips\":${m.flips.to_str()},\"app_result\":{\"app_id\":\"prism-quay\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${count.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"${count.to_str()} of 4 lamps lit\"}}"
+    "{\"stage\":${m.stage.to_str()},\"flips\":${m.flips.to_str()},\"app_result\":{\"app_id\":\"prism-quay\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${score(m).to_str()},\"outcome\":\"${outcome}\",\"summary\":\"${count.to_str()} of 4 lamps lit, rating ${rating(m)}\"}}"
 }
 
 # Store only orientations. Rebuild geometry and beam from the level.
@@ -213,11 +237,11 @@ restore = |text|
         match RocJson.decode(text) {
             Err(_) => init(0)
             Ok(doc) => {
-                stage = u64_field(doc, "stage")
-                x = u64_field(doc, "x")
-                y = u64_field(doc, "y")
-                flips = u64_field(doc, "flips")
-                bits = Str.to_utf8(string_field(doc, "bits"))
+                stage = RocJson.get_number_u64_or(doc, "stage", 255)
+                x = RocJson.get_number_u64_or(doc, "x", 255)
+                y = RocJson.get_number_u64_or(doc, "y", 255)
+                flips = RocJson.get_number_u64_or(doc, "flips", 255)
+                bits = Str.to_utf8(RocJson.get_string_or(doc, "bits", ""))
                 if stage < 1 or stage > 4 or x < 1 or x > 9 or y < 1 or y > 5 or flips > 9999 {
                     init(0)
                 } else {
@@ -235,31 +259,7 @@ restore = |text|
         }
     }
 
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 
 play : Model, List(Str) -> Model
@@ -291,6 +291,8 @@ finished = play(fourth, last_route)
 expect second == enter(2, 2) and third == enter(3, 5) and fourth == enter(4, 11)
 expect finished.beam.lit and finished.flips == 16
 expect Str.contains(records(finished), "\"outcome\":\"won\"")
+expect score(finished) == 1100 and rating(finished) == "A" and par_through(4) == 16
+expect score(init(0)) == 0 and score(second) == 250 and Str.contains(view(finished), "Rating A")
 expect play(finished, ["x", "a", "tick"]) == finished
 expect play(finished, ["reset"]) == init(0)
 expect play(second, ["x", "x"]).mirrors == second.mirrors

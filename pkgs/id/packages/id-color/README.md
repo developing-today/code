@@ -1,6 +1,12 @@
 # ID color utilities
 
-`Contrast.evaluate(foreground, background)` returns a `Report` (`ratio_hundredths`, `aa_normal`, `aa_large`, `aaa_normal`, `aaa_large`) for two opaque 8-bit sRGB `Color` values (`{ r : U8, g : U8, b : U8 }`). `ratio_hundredths` is for display; use the AA/AAA flags rather than comparing the rounded number. The flags apply the normal and large-text thresholds from [WCAG 2.2](https://www.w3.org/TR/WCAG22/#distinguishable). For example, black on white gives `2100` (21:1), and `#777777` on white passes the AA large-text threshold only.
+`Contrast.evaluate(foreground, background)` returns contrast for two opaque
+8-bit sRGB colors. `ratio_hundredths` is for display; use the AA/AAA flags
+rather than comparing the rounded number. The flags apply the normal and
+large-text thresholds from
+[WCAG 2.2](https://www.w3.org/TR/WCAG22/#distinguishable).
+For example, black on white gives `2100` (21:1), and `#777777` on white
+passes the AA large-text threshold only.
 
 The integer luminance table comes from the existing
 [Color Contrast & Palette Checker](../../apps/color-contrast-palette/core/App.roc).
@@ -8,17 +14,41 @@ The library does not composite transparency, decide whether text is large,
 or establish accessibility of a full interface. Existing app callers are
 unchanged until they explicitly migrate.
 
-`Contrast.first_meeting(background, candidates, target)` chooses the first preferred opaque foreground that meets the existing `AaNormal`, `AaLarge`, `AaaNormal`, or `AaaLarge` contrast threshold. It uses the unrounded flags, preserves palette priority, and returns `NoMatch` rather than choosing a fallback outside the list. Supply at most 64 candidates (more returns `Err(TooManyCandidates)`). This checks the provided colors only, not the full UI.
+`Contrast.first_meeting(background, candidates, target)` chooses the
+first preferred opaque foreground that meets the existing `AaNormal`,
+`AaLarge`, `AaaNormal`, or `AaaLarge` contrast threshold. It uses the
+unrounded flags, preserves palette priority, and returns `NoMatch`
+rather than choosing a fallback outside the list. Supply at most 64
+candidates. This checks the provided colors only, not the full UI.
 
-## Additional `Contrast` helpers
+`Contrast.first_meeting_all(backgrounds, candidates, target)` picks the
+first preferred opaque text color that passes on every supplied
+background, such as default and hover surfaces. It accepts 1–16
+backgrounds and up to 64 candidates, refuses an empty background set,
+and returns `NoMatch` if no single candidate qualifies. It does not
+average contrast across surfaces or composite alpha.
 
-| Function | Signature | Role |
-| --- | --- | --- |
-| `luminance_scaled` | `Color -> U64` | Relative luminance scaled by $10^{14}$ using the rounded sRGB table. |
-| `is_light` | `Color -> Bool` | True when black text achieves higher contrast against the color than white text. |
-| `best_text_color` | `Color -> Color` | Pick black or white foreground text for maximum contrast on a background. |
-| `meets_aa` | `Color, Color, Bool -> Bool` | WCAG AA predicate (3:1 when `large` is true, 4.5:1 for normal text). |
-| `meets_aaa` | `Color, Color, Bool -> Bool` | WCAG AAA predicate (4.5:1 when `large` is true, 7:1 for normal text). |
-| `ratio_str` | `Report -> Str` | Format a report's rounded contrast ratio as `"R.CC:1"` (e.g. `"4.48:1"`). |
-| `to_hex` | `Color -> Str` | Format an opaque sRGB color as lowercase `"#rrggbb"`. |
-| `from_hex` | `Str -> Try(Color, [InvalidHex])` | Parse a 6-digit hex color (`"#rrggbb"` or `"rrggbb"`, case-insensitive). |
+### Choose text colors for a component with several states
+
+If text must stay the same color over a default surface and its hover
+or selected surface, put all those opaque backgrounds in
+`first_meeting_all`. Pass foreground candidates in preference order
+and use the same explicit threshold for each state.
+
+For black and white backgrounds, the candidate list
+`[#000000, #ffffff, #767676]` selects `#767676` for AA normal text.
+Neither black nor white passes on its matching background. The same
+list returns `NoMatch` for AAA normal text.
+
+On `NoMatch`, either revise the surfaces or use independent
+`first_meeting` choices if the foreground is allowed to change per
+state. If the rendered surface is translucent, composite it first and
+supply the resulting opaque color. Passing this calculation is not a
+substitute for checking focus, legibility, and other interface states.
+
+### Exported API and nominal types
+
+- **Types**: `Color` (`{ r : U8, g : U8, b : U8 }`), `Report` (`{ ratio_hundredths, aa_normal, aa_large, aaa_normal, aaa_large }`), `Target` (`AaNormal`, `AaLarge`, `AaaNormal`, `AaaLarge`), `Selection` (`NoMatch`, `Chosen(Color)`), `PaletteFailure` (`TooManyCandidates`), `SurfacePaletteFailure` (`EmptyBackgrounds`, `TooManyBackgrounds`, `TooManyCandidates`).
+- **Colors & formatting**: `black` (`#000000`), `white` (`#ffffff`), `rgb(r, g, b)`, `grayscale(level)` (opaque neutral gray with `r = g = b = level`), `invert(color)` (channel-wise sRGB complement `255 - channel`), `to_hex(color)` (`"#rrggbb"`), `to_hex_upper(color)` (`"#RRGGBB"`), `from_hex(text)` (`Try(Color, [InvalidHex])`, 6-digit `#rrggbb` or `rrggbb`), `is_valid_hex(text)` (true when `from_hex` succeeds), `ratio_str(report)` (`"R.CC:1"`).
+- **Luminance & WCAG checks**: `luminance_scaled(color)` (relative luminance × `10^14`), `is_light(color)`, `is_dark(color)`, `best_text_color(background)`, `evaluate(foreground, background)`, `contrast_score(foreground, background)`, `meets_aa(foreground, background, large_text)`, `meets_aaa(foreground, background, large_text)`, `meets_target(foreground, background, target)`, `meets_all(foreground, backgrounds, target)` (true when `foreground` satisfies `target` against every background), `highest_target(foreground, background)` (strongest satisfied tier in `[None, AaLarge, AaNormal, AaaNormal]`), `report_meets_target(report, target)`.
+- **Palette selection (up to 64 candidates)**: `first_meeting`, `first_meeting_all` (1–16 backgrounds), `all_meeting` (returns all passing candidates in caller preference order, or `Err(TooManyCandidates)` over 64), `count_meeting` (count of passing candidates as `Try(U64, PaletteFailure)`), `highest_contrast` (ranked by `contrast_score`), `best_contrast` (ranked by `ratio_hundredths`), and `best_meeting` (highest-contrast candidate passing `target`).

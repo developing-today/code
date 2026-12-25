@@ -1,6 +1,19 @@
 //! Sketch's immutable-stroke domain model for the `sketch/redo-as-new-stroke`
 //! first-app scenario (#13608). Draft geometry is transient UI state; only
 //! confirmed strokes and undo tombstones enter portable records/snapshots.
+//!
+//! ## Plaza guest ABI (v1)
+//!
+//! `plaza_sdk::plaza_guest!(SketchWorld)` exports linear `memory` and the 14
+//! core `plaza_*` symbols specified in `../roc-world/ABI.md`
+//! (`plaza_abi_version` returning `1`, `plaza_alloc`, `plaza_free`,
+//! `plaza_init`, `plaza_update`, `plaza_view`, `plaza_layout`,
+//! `plaza_records`, `plaza_wants`, `plaza_snapshot`, `plaza_restore`,
+//! `plaza_out_len`, `plaza_error_ptr`, `plaza_error_len`) with total UTF-8
+//! JSON `restore` falling back to `Sketch::default()`. Because this is a Rust
+//! guest rather than a Roc guest, it omits the optional paired Roc profile
+//! getters (`plaza_compiler_dialect_version`, `plaza_state_codec_version`) and
+//! is admitted under the legacy unprofiled rule in `id-worlds::sandbox`.
 
 use plaza_sdk::World;
 use plaza_sdk::json::{self, Value};

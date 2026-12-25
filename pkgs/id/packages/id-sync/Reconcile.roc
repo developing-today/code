@@ -1,6 +1,9 @@
 ## Reconcile offline text edits against a saved base and surface divergent drafts.
 Reconcile := {}.{
-    Conflict := { base : Str, local : Str, remote : Str }.{}
+    Conflict := { base : Str, local : Str, remote : Str }.{
+        is_eq : Conflict, Conflict -> Bool
+        is_eq = |a, b| a.base == b.base and a.local == b.local and a.remote == b.remote
+    }
 
     ## Merge one field at a time. An empty string is ordinary content.
     field : Str, Str, Str -> Try(Str, Conflict)
@@ -14,32 +17,54 @@ Reconcile := {}.{
     resolve : Conflict, Str, Str -> Try(Str, Conflict)
     resolve = |conflict, chosen, latest| field(conflict.remote, chosen, latest)
 
-    ## True when local and remote edits diverge from base and from each other.
+    ## Whether local and remote edits diverge relative to base.
     has_conflict : Str, Str, Str -> Bool
     has_conflict = |base, local, remote| match field(base, local, remote) {
         Ok(_) => Bool.False
         Err(_) => Bool.True
     }
 
-    ## Resolve a conflict by choosing the local draft against the latest remote text.
-    keep_local : Conflict, Str -> Try(Str, Conflict)
-    keep_local = |conflict, latest| resolve(conflict, conflict.local, latest)
+    ## Resolve a conflict by keeping the local draft, rechecking against `latest`.
+    resolve_local : Conflict, Str -> Try(Str, Conflict)
+    resolve_local = |conflict, latest| resolve(conflict, conflict.local, latest)
 
-    ## Resolve a conflict by accepting the conflict's remote draft against the latest remote text.
-    keep_remote : Conflict, Str -> Try(Str, Conflict)
-    keep_remote = |conflict, latest| resolve(conflict, conflict.remote, latest)
+    ## Resolve a conflict by accepting the remote draft, rechecking against `latest`.
+    resolve_remote : Conflict, Str -> Try(Str, Conflict)
+    resolve_remote = |conflict, latest| resolve(conflict, conflict.remote, latest)
+
+    ## Reconcile a batch of named fields in input order, partitioning clean
+    ## merges from divergent conflicts.
+    fields : List({ key : Str, base : Str, local : Str, remote : Str }) -> {
+        merged : List({ key : Str, value : Str }),
+        conflicts : List({ key : Str, conflict : Conflict }),
+    }
+    fields = |entries| List.fold(entries, { merged: [], conflicts: [] }, |acc, entry|
+        match field(entry.base, entry.local, entry.remote) {
+            Ok(value) => { ..acc, merged: List.append(acc.merged, { key: entry.key, value }) }
+            Err(conflict) => { ..acc, conflicts: List.append(acc.conflicts, { key: entry.key, conflict }) }
+        })
 }
 
-# Unit expectations for Reconcile field merges, conflict detection, and resolution helpers.
+expect !Reconcile.has_conflict("v1", "v2", "v1")
+expect !Reconcile.has_conflict("v1", "v1", "v2")
+expect !Reconcile.has_conflict("v1", "v2", "v2")
+expect Reconcile.has_conflict("v1", "local", "remote")
+
+expect match Reconcile.field("v1", "mine", "theirs") {
+    Ok(_) => Bool.False
+    Err(conflict) =>
+        (match Reconcile.resolve_local(conflict, "theirs") { Ok(got__) => got__ == "mine", _ => Bool.False })
+            and (match Reconcile.resolve_remote(conflict, "theirs") { Ok(got__) => got__ == "theirs", _ => Bool.False })
+            and (match Reconcile.resolve_local(conflict, "newer") { Err(got__) => got__.base == "theirs" and got__.local == "mine" and got__.remote == "newer", _ => Bool.False })
+}
+
 expect {
-    conflict = { base: "v0", local: "v1-local", remote: "v1-remote" }
-    Reconcile.field("v0", "v1", "v0") == Ok("v1") and
-        Reconcile.field("v0", "v0", "v2") == Ok("v2") and
-        Reconcile.field("v0", "same", "same") == Ok("same") and
-        Reconcile.field("v0", "v1-local", "v1-remote") == Err(conflict) and
-        Reconcile.has_conflict("v0", "v1-local", "v1-remote") == Bool.True and
-        Reconcile.has_conflict("v0", "v0", "v1-remote") == Bool.False and
-        Reconcile.keep_local(conflict, "v1-remote") == Ok("v1-local") and
-        Reconcile.keep_remote(conflict, "v1-remote") == Ok("v1-remote") and
-        Reconcile.keep_local(conflict, "v2-remote") == Err({ base: "v1-remote", local: "v1-local", remote: "v2-remote" })
+    batch = Reconcile.fields([
+        { key: "title", base: "Old", local: "New", remote: "Old" },
+        { key: "body", base: "A", local: "B", remote: "C" },
+        { key: "tag", base: "x", local: "x", remote: "y" },
+    ])
+    batch.merged == [{ key: "title", value: "New" }, { key: "tag", value: "y" }]
+        and List.map(batch.conflicts, |c| { key: c.key, base: c.conflict.base, local: c.conflict.local, remote: c.conflict.remote })
+        == [{ key: "body", base: "A", local: "B", remote: "C" }]
 }

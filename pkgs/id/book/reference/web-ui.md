@@ -2,7 +2,7 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/routes.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/security.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/assets.rs, https://github.com/developing-today/code/blob/main/pkgs/id/web/package.json
 
-The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crates/id-web`) with a Bun + TypeScript frontend in `pkgs/id/web`. The main router has **66 distinct paths and 70 method bindings**. A second, program-only router has **14 paths**. Both are constructed in `crates/id-web/src/lib.rs` and `routes.rs`. The main-router total counts the served configuration — a world socket declared and the runs surface merged (see "Runs, sessions and app presentation" below); without the runs surface the main router has 57 paths and 61 bindings:
+The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crates/id-web`) with a Bun + TypeScript frontend in `pkgs/id/web`. Across the core Explorer, world bridge, gallery, registry, and runs surfaces, the main router registers **85 distinct paths (95 method bindings)** — or **76 paths (86 bindings)** without the runs surface — before merging the Default `id` Layout View sub-router (`default_home_routes()`, 205 additional route registrations: 43 under `crates/id-web/src/default_home/` plus 162 under `crates/id-web/src/default_home_routes/`). A second, program-only router (`create_program_router`) has **21 paths (25 method bindings)**. Both are constructed in `crates/id-web/src/lib.rs` and `routes.rs`:
 
 | Constructor             | Surface                                                                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -13,7 +13,7 @@ The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crate
 
 Serving defaults, from the CLI: `--web` is off by default, `--port` defaults to `3000`, `--bind` defaults to `127.0.0.1`. The repeatable `--web-listen <IP:PORT>` flag replaces the `web_bindings` list from the embedded `defaults.json`; see [Configuration and environment](configuration.md). Multiple listeners can each be an Explorer listener, a program listener (`program:<world>`), or a document target.
 
-## Authentication and the security layer (WEB-15)
+## Authentication and the security layer
 
 Every router is wrapped by `security::protect` in `crates/id-web/src/security.rs`. Four controls apply to every route, in this order:
 
@@ -22,9 +22,9 @@ Every router is wrapped by `security::protect` in `crates/id-web/src/security.rs
 3. **Origin check.** Any request carrying an `Origin` header must be same-origin: scheme, host and port must match, with no default-port expansion. The scheme counts as `https` only when the operator declared a TLS-terminating proxy via `--web-cookie-secure`.
 4. **Token gate.** When a token is configured (`--web-token`, or the environment variable `ID_WEB_TOKEN`), it is accepted in three forms: the cookie `id_token`, an `Authorization: Bearer` header, or a `?token=` query parameter. The query form sets the cookie and then redirects to the clean path with the parameter removed. When no token is configured, this gate is open; `id serve` prints a warning at startup when a web listener is bound without `--web-token`.
 
-Older documentation presents the web UI as an unauthenticated local tool and never mentions this layer. That is disagreement WEB-15: the Host allow-list, the Origin check and the token gate apply to every route in the code, and this chapter documents the code.
+`WEB.md` now documents this security layer (`security.rs`: Host allow-list, Origin check, and token gate), resolving former disagreement WEB-15.
 
-Body limits: a router-wide default body limit applies. `/api/upload` overrides it with a route-scoped limit sized so that a file of exactly the maximum image size plus its multipart envelope fits, and `POST /api/blobs/upload` disables the router body limit (`DefaultBodyLimit::disable()`) so raw or `multipart/form-data` payloads stream into the store in bounded memory.
+Body limits: a router-wide default body limit applies. `/api/talk/discussions` caps request bodies at 16 KiB (`DefaultBodyLimit::max(16 * 1024)`), `/api/upload` overrides the default with a route-scoped limit sized so that a file of exactly the maximum image size plus its multipart envelope fits, and `POST /api/blobs/upload` disables the router body limit (`DefaultBodyLimit::disable()`) so raw or `multipart/form-data` payloads stream into the store in bounded memory.
 
 ## Pages
 
@@ -45,9 +45,9 @@ Full HTML pages in the main router:
 | GET       | `/edit/{*name}`                           | Editor/viewer for a file **by name** (wildcard).                                                                                                                                                                                                                                                                                                                   |
 | GET       | `/hash/{hash}`                            | Redirect from a content hash to its named file.                                                                                                                                                                                                                                                                                                                    |
 | GET       | `/view/{*name}`                           | Read-only view of a file by name.                                                                                                                                                                                                                                                                                                                                  |
-| GET, HEAD | `/blob/{hash}`                            | Streaming blob bytes with safe `Content-Type`, `ETag`, `If-None-Match` (`304`), `If-Range`, and single/multi-part RFC 9110 `Range: bytes=...` (`206 Partial Content`, `multipart/byteranges`, `416 Range Not Satisfiable`; `HEAD` omits the body). |
+| GET, HEAD | `/blob/{hash}`                            | Streaming blob bytes with safe `Content-Type`, `ETag`, `If-None-Match` (`304`), `If-Range`, and single/multi-part RFC 9110 `Range: bytes=...` (`206 Partial Content`, `multipart/byteranges`, `416 Range Not Satisfiable`; `HEAD` omits the body).                                                                                                                 |
 
-### Correct route spellings (WEB-1)
+### Route spellings
 
 The editor and view routes take a **name**, not a hash, and the name is a wildcard segment:
 
@@ -55,7 +55,7 @@ The editor and view routes take a **name**, not a hash, and the name is a wildca
 - View: `/view/{*name}`
 - Hash entry point: `/hash/{hash}`
 
-`WEB.md` documents `GET /edit/{hash}` and `GET /file/{name}`. Neither route exists in the code. That is disagreement WEB-1; the spellings above are the routes `routes.rs` registers.
+`WEB.md` now matches these `routes.rs` spellings (resolving former disagreement WEB-1, when `WEB.md` listed `GET /edit/{hash}` and `GET /file/{name}`).
 
 ## HTTP API and partials
 
@@ -69,6 +69,7 @@ The editor and view routes take a **name**, not a hash, and the name is a wildca
 | GET, POST         | `/api/talk/threads`        | A group's thread lines as `id talk threads` prints them; POST `{group, line}` signs the step the line names. 403 when this node is not a member (#7849).                                                                                                          |
 | POST              | `/api/talk/threads/accept` | Accept a proposal: `{group, proposal, media_type?, content}` revises its note on the proposal's base, citing it, as `id talk accept` does. 403 for a non-member, 404 for a proposal this node cannot see (#7849).                                                 |
 | GET               | `/api/talk/object`         | An object's talk-conversation lookup as JSON: `?object=<hex>` (the object as 64 hex characters) answers the same lookup as the `/talk/threads?object=` page form. 404 for an object this node cannot see, so the answer never confirms the object exists (#7849). |
+| GET, POST         | `/api/talk/discussions`    | Same-origin JSON API for signed group discussions (`routes/discussions.rs`, route-scoped 16 KiB body limit). Mounted only on the full protected node router, never on the single-world bridge.                                                                    |
 | POST              | `/api/save`                | Save editor content to the blob store.                                                                                                                                                                                                                            |
 | POST              | `/api/new`                 | Create a new named file.                                                                                                                                                                                                                                          |
 | POST              | `/api/rename`              | Rename, with optional archive of the original or replaced file.                                                                                                                                                                                                   |
@@ -101,13 +102,14 @@ The store layer owns sync: at editor open, a draft may be pushed through the nor
 
 ## World bridge HTTP routes
 
-The world HTTP routes below are registered in the main router. The WebSocket socket path comes from `[interfaces.web]` in the app's `app.toml` and defaults to `/ws/world`; the socket itself is merged only when the app declares one — an app that declares no live channel still serves the 10 HTTP paths. See [Configuration and environment](configuration.md).
+The world HTTP routes below (`world_http_routes()`, 17 distinct HTTP paths and 21 method bindings across `world_ws.rs`, `explore.rs`, and `world_locks.rs`) are registered in the main router. The WebSocket socket path comes from `[interfaces.web]` in the app's `app.toml` and defaults to `/ws/world`; the socket itself is merged only when the app declares one — an app that declares no live channel still serves all 17 HTTP paths. See [Configuration and environment](configuration.md).
 
 | Method      | Path                                             | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ----------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST        | `/api/world/grant-page`                          | Map a client-supplied `baseline_store` JSON payload to the fixed-text grant-page world listing (`Cache-Control: no-store`); never stores or modifies server state.                                                                                                                                                                                                                                                                                                                                |
 | POST        | `/api/world/invite`                              | Mint a world guest invite. Fields: `display_name`, optional `world`, `expires_in_secs`, `uses`.                                                                                                                                                                                                                                                                                                                                                                                                   |
-| GET         | `/api/world/current-release`                     | Read the active module hash and its release provenance before joining. Requires a bearer join capability, not the admin secret. |
-| GET         | `/api/world/current-release/module`              | Fetch the active Wasm for the required `module_hash` query value. Requires the same join capability; a changed hash returns `409`. |
+| GET         | `/api/world/current-release`                     | Read the active module hash and its release provenance before joining. Requires a bearer join capability, not the admin secret.                                                                                                                                                                                                                                                                                                                                                                   |
+| GET         | `/api/world/current-release/module`              | Fetch the active Wasm for the required `module_hash` query value. Requires the same join capability; a changed hash returns `409`.                                                                                                                                                                                                                                                                                                                                                                |
 | GET         | `/api/world/host-view`                           | Host view: snapshot, surface, and paged records. Paging uses an `after` cursor; the records revision is an FNV-1a 53-bit value.                                                                                                                                                                                                                                                                                                                                                                   |
 | GET         | `/api/world/metrics`                             | World host metrics.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | GET, POST   | `/api/world/directory`                           | Directory read / signed directory write action.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -134,25 +136,53 @@ The lock and tag routes (#21488) are the web equivalents of `id world lock` and 
 
 These 8 paths are merged into the main router always. Every one of them answers `404` unless a gallery was wired in with `--gallery-dir` or `ID_GALLERY_DIR`. The operator commands behind them are in [Gallery, match-audit and walk](cli-gallery-walk.md).
 
-| Method | Path                                         | Purpose                                                                                                         |
-| ------ | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/gallery/records`                       | Signed bundle records list. Filters: `?author=` and `?name=`.                                                   |
-| GET    | `/api/gallery/bundles/{content_hash}`        | Bundle bytes as `attachment` with `nosniff`, immutable cache, and a safe ASCII filename derived from the content hash. Answers `410 Gone`, with a transparency entry, when the bundle is unlisted here. |
-| GET    | `/api/gallery/search`                        | Search with `?q=`, `?category=`, `?limit=`. Result order: exact-name, then category, then most-recent-version.  |
-| GET    | `/api/gallery/authors/{author}`              | Author page by key.                                                                                             |
-| GET    | `/api/gallery/collections`                   | Operator-signed featured collections.                                                                           |
-| GET    | `/api/gallery/collections/{operator}/{name}` | One collection.                                                                                                 |
-| GET    | `/api/gallery/transparency`                  | Removals, refusals and reinstatements, plus the admission posture. Paging: `?after=` and `?limit=`.             |
-| Method | Path                                         | Purpose                                                                                                                                                                                                                                                                      |
-| ------ | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/gallery/records`                       | Signed bundle records list. Filters: `?author=` and `?name=`.                                                                                                                                                                                                                |
-| GET    | `/api/gallery/bundles/{content_hash}`        | Bundle bytes, immutable cache. Answers `410 Gone` with `Cache-Control: no-store` and `TombstonedAnswer { tombstone }` when a verified signed tombstone covers that author's bundle (scoped per author/identity), or `410 Gone` with a transparency entry when unlisted.       |
-| GET    | `/api/gallery/search`                        | Search with `?q=`, `?category=`, `?limit=`. Result order: exact-name, then category, then most-recent-version.                                                                                                                                                               |
-| GET    | `/api/gallery/authors/{author}`              | Author page by key.                                                                                                                                                                                                                                                          |
-| GET    | `/api/gallery/collections`                   | Operator-signed featured collections. Each entry annotates `tombstoned_hashes` without altering signed collection bytes.                                                                                                                                                     |
-| GET    | `/api/gallery/collections/{operator}/{name}` | One collection.                                                                                                                                                                                                                                                              |
-| GET    | `/api/gallery/transparency`                  | Removals, refusals and reinstatements, plus the admission posture. Paging: `?after=` and `?limit=`.                                                                                                                                                                          |
-| GET    | `/api/gallery/tombstones`                    | Verified signed program tombstones. Paging: `?offset=` and `?limit=` (default and max `MAX_TOMBSTONES_PAGE = 128`), served with `Cache-Control: no-store`.                                                                                                                   |
+| Method | Path                                         | Purpose                                                                                                                                                                                                                                                                                                                            |
+| ------ | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/gallery/records`                       | Signed bundle records list. Filters: `?author=` and `?name=`.                                                                                                                                                                                                                                                                      |
+| GET    | `/api/gallery/bundles/{content_hash}`        | Bundle bytes as `attachment` with `nosniff`, immutable cache, and a safe ASCII filename derived from the content hash. Answers `410 Gone` with `Cache-Control: no-store` and `TombstonedAnswer { tombstone }` when a verified signed tombstone covers that author's bundle, or `410 Gone` with a transparency entry when unlisted. |
+| GET    | `/api/gallery/search`                        | Search with `?q=`, `?category=`, `?limit=`. Result order: exact-name, then category, then most-recent-version.                                                                                                                                                                                                                     |
+| GET    | `/api/gallery/authors/{author}`              | Author page by key.                                                                                                                                                                                                                                                                                                                |
+| GET    | `/api/gallery/collections`                   | Operator-signed featured collections. Each entry annotates `tombstoned_hashes` without altering signed collection bytes.                                                                                                                                                                                                           |
+| GET    | `/api/gallery/collections/{operator}/{name}` | One collection.                                                                                                                                                                                                                                                                                                                    |
+| GET    | `/api/gallery/transparency`                  | Removals, refusals and reinstatements, plus the admission posture. Paging: `?after=` and `?limit=`.                                                                                                                                                                                                                                |
+| GET    | `/api/gallery/tombstones`                    | Verified signed program tombstones. Paging: `?offset=` and `?limit=` (default and max `MAX_TOMBSTONES_PAGE = 128`), served with `Cache-Control: no-store`.                                                                                                                                                                         |
+
+## Public registry and Default `id` Layout View sub-routers
+
+Two additional sub-routers are merged into `create_router_inner` (`routes.rs`):
+
+1. **Public registry read surface (`registry::registry_routes()`, #18467):** 4 routes merged unconditionally, answering `404` unless registry lists are wired in:
+   - `GET /api/registry/worlds`
+   - `GET /api/registry/worlds/{world}`
+   - `GET /api/registry/lists`
+   - `GET /api/registry/counters`
+2. **Default `id` Layout View and unified multi-platform APIs (`default_home::default_home_routes()`):** 205 route registrations in total — 43 under `crates/id-web/src/default_home/` (`stream_ui`, `graph`, `surface`, `compute`, `protocols`) plus 162 under `crates/id-web/src/default_home_routes/` (`apps_*`, `caps_preflight`, `hosting_console`, `hosting_pool`, `layout_caps`, `persistence_backup`, `viewers_*`) — covering `GET /default-home`, the global stream, persistent host `SessionPool`, compatibility gateways (`/native`, `/embed`, `/compat/{gopher,gemini}`), capability preflight, backup/restore, and multi-app viewer/protocol helper endpoints.
+
+### Instance persistence and `IDBUNDLE/2` backup routes
+
+The `persistence_backup` sub-router (`crates/id-web/src/default_home_routes/persistence_backup/`) exposes 16 route paths (17 method bindings) backed by ACID-persisted `NS_PERSISTENCE_BACKUP` state in `DefaultHomeStore` (in-memory only under `--ephemeral`):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/instances` | List registered game and utility instances; optional `?summary=1` adds autosave/replay counts and `latest_checkpoint_seq`. |
+| POST | `/api/instances` | Register an instance (`instance_id`, `app_id`, optional `world_id`, `policy`, `pin_reason`, `keep_latest_checkpoints`, `write_lease_epoch`). |
+| GET | `/api/instances/{id}` | Fetch one instance's metadata and active persistence policy. |
+| POST | `/api/instances/{id}/policy` | Transition an instance's persistence policy (`policy`, mandatory `reason`, optional `allow_demotion`, `keep_latest_checkpoints`). |
+| POST | `/api/instances/{id}/autosave` | Store an epoch-fenced auto-save checkpoint (`tick`, `write_lease_epoch`, `state`, optional `seq`, `schema_version`, `milestone`; body limit `MAX_AUTOSAVE_PAYLOAD_BYTES + 256 KiB`). |
+| GET | `/api/instances/{id}/autosave/latest` | Fetch the latest verified auto-save checkpoint. |
+| GET | `/api/instances/{id}/autosaves` | List retained auto-save checkpoints for the instance. |
+| POST | `/api/instances/{id}/replay/frame` | Append a deterministic replay frame (`tick`, `actor`, `action`, optional `seq`, `post_state_blake3`, `keyframe_state`, `initial_state`, `initial_state_blake3`, `seal_segment`, `initial_seed`, `keyframe_interval`; body limit `MAX_AUTOSAVE_PAYLOAD_BYTES + 256 KiB`). |
+| GET | `/api/instances/{id}/replay` | Fetch the instance's replay tape metadata and frames. |
+| GET | `/api/instances/{id}/replay/verify` | Verify the full replay tape (header, frames, keyframes, and segment roots). |
+| GET | `/api/instances/{id}/replay/seek` | Plan a deterministic seek using `?seq=N` or `?tick=T`. |
+| POST | `/api/backup/create` | Create an online `IDBUNDLE/2` backup archive (optional JSON body `backup_id`) and store it in the backup catalog. |
+| GET | `/api/backup/list` | List verified backups held in the online backup catalog. |
+| GET | `/api/backup/{backup_id}/download` | Download raw verified archive bytes with `Content-Type: application/vnd.id.bundle.v2` (`IDBUNDLE_V2_MEDIA_TYPE`). |
+| DELETE | `/api/backup/{backup_id}` | Remove a backup archive from the online backup catalog. |
+| POST | `/api/backup/verify` | Verify a raw `IDBUNDLE/2` archive upload (`MAX_BACKUP_HTTP_BYTES = 16 MiB`); optional `?store=1` persists the verified archive in the catalog. |
+| POST | `/api/backup/restore` | Verify and restore a raw `IDBUNDLE/2` archive upload (`MAX_BACKUP_HTTP_BYTES = 16 MiB`); optional `?no_auto_pin=1` converts imported `PinnedPermanent` instances to `AutoSaved`. |
+
+Limits enforced by `persistence_backup`: `MAX_AUTOSAVE_PAYLOAD_BYTES` (16 MiB), `MAX_BACKUP_HTTP_BYTES` (16 MiB), `MAX_STORED_BACKUPS` (32 archives), and `MAX_TOTAL_BACKUP_CATALOG_BYTES` (64 MiB total catalog footprint; returns `507 Insufficient Storage` when exceeded).
 
 ## Runs, sessions and app presentation
 
@@ -181,12 +211,12 @@ Both protocols are specified in full in [WebSocket protocols](websockets.md).
 
 ## The program-only router
 
-`create_program_router` serves one listener pinned to one world. It has 14 paths:
+`create_program_router` serves one listener pinned to one world. It has 21 paths (25 method bindings):
 
 - `GET /` — the program page.
 - `GET /sw.js` — the offline-shell service worker, root scope.
 - `GET /assets/{*path}` — embedded static assets.
-- The full world bridge surface above (10 HTTP paths plus the world socket), bound at that world's socket.
+- The full world bridge surface above (17 HTTP paths plus the world socket), bound at that world's socket.
 
 A publication mount serves exactly this router under a mounted prefix.
 
@@ -230,7 +260,7 @@ CSS is built with the Tailwind v4 CLI from `src/input.css` to `dist/styles.css`.
 
 Serving: `web/dist` is embedded into the binary at compile time with `rust-embed` (`#[folder = "../../web/dist"]`, struct `Assets`) and served at `/assets/{*path}`. The checkout's `web/dist` contains only a tracked `.gitkeep`; the assets are a build product, not source.
 
-### Asset naming and cache contract (WEB-4)
+### Asset naming and cache contract
 
 The cache contract is derived from the emitted file name:
 
@@ -240,7 +270,7 @@ The cache contract is derived from the emitted file name:
 | `styles.<8 lower-hex>.css`             | `public, max-age=31536000, immutable` |
 | Everything else                        | `no-cache`                            |
 
-`WEB.md` names the assets `main.css` and `main.js`. The build never emits either name. That is disagreement WEB-4; the hashed names above are what `assets.rs` recognises.
+`WEB.md` now matches these hashed `assets.rs` names (resolving former disagreement WEB-4, when `WEB.md` named `main.css` and `main.js`).
 
 ## Worked example
 

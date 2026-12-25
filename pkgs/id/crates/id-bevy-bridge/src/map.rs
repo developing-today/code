@@ -92,4 +92,67 @@ impl IdEntityMap {
             .iter()
             .map(|(id, (entity, position))| (id.as_str(), *entity, *position))
     }
+
+    /// Reverse lookup: find the ID entity string mapped to `entity`, if any.
+    #[must_use]
+    pub fn id_for_entity(&self, entity: Entity) -> Option<&str> {
+        self.entries
+            .iter()
+            .find_map(|(id, (mapped, _))| (*mapped == entity).then_some(id.as_str()))
+    }
+
+    /// Whether any ID entity is currently mapped to `entity`.
+    #[must_use]
+    pub fn contains_entity(&self, entity: Entity) -> bool {
+        self.id_for_entity(entity).is_some()
+    }
+
+    /// Highest journal position recorded across all active mappings, if any.
+    #[must_use]
+    pub fn max_position(&self) -> Option<u64> {
+        self.entries.values().map(|(_, position)| *position).max()
+    }
+
+    /// Remove all entries from the mapping table.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::IdEntityMap;
+    use bevy_ecs::prelude::World;
+
+    #[test]
+    fn reverse_lookup_max_position_and_clear_track_active_mappings() {
+        let mut world = World::new();
+        let e1 = world.spawn_empty().id();
+        let e2 = world.spawn_empty().id();
+        let unmapped = world.spawn_empty().id();
+
+        let mut map = IdEntityMap::new();
+        assert!(map.is_empty());
+        assert_eq!(map.max_position(), None);
+        assert!(!map.contains_entity(e1));
+
+        map.insert("ent-a", e1, 10);
+        map.insert("ent-b", e2, 25);
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.id_for_entity(e1), Some("ent-a"));
+        assert_eq!(map.id_for_entity(e2), Some("ent-b"));
+        assert_eq!(map.id_for_entity(unmapped), None);
+        assert!(map.contains_entity(e2));
+        assert!(!map.contains_entity(unmapped));
+        assert_eq!(map.max_position(), Some(25));
+
+        assert_eq!(map.remove("ent-b"), Some(e2));
+        assert!(!map.contains_entity(e2));
+        assert_eq!(map.max_position(), Some(10));
+
+        map.clear();
+        assert!(map.is_empty());
+        assert_eq!(map.max_position(), None);
+        assert_eq!(map.id_for_entity(e1), None);
+    }
 }

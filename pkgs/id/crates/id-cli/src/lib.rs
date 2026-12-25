@@ -2,13 +2,17 @@
 //! `commands` (subcommand implementations), `repl`, and
 //! `server_config`, plus the support modules they share (`local`,
 //! `protocol`, `meta_client`, `helpers`, `chat_presence`,
-//! `app_manifest`, `match_audit`, `aliases`, `publications`).
+//! `app_manifest`, `asset_performance`, `boundary_evidence`,
+//! `boundary_gate`, `match_audit`, `aliases`, `publications`,
+//! `publications_runtime`, `schema_roc`).
 //!
 //! Extracted from the facade in split step 7b (#4411). The facade
 //! re-exports these modules at their historical `id::` paths and
 //! keeps `main.rs`; this crate depends only downward on the member
-//! crates (id-core, id-caps, id-store, id-events, id-groups,
-//! id-sync, id-worlds, id-directory, and id-web under `web`).
+//! crates (`id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`,
+//! `id-sync`, `id-worlds`, `id-directory`, plus `id-platform-gemini`,
+//! `id-platform-gopher`, and `id-platform-html` under `world-state`,
+//! and `id-web` under `web`).
 
 use anyhow::Result;
 use std::path::PathBuf;
@@ -21,7 +25,9 @@ pub mod aliases;
 pub mod blob_gate {
     pub use id_groups::blob_gate::{
         BlobPolicy, Request, blob_events, blob_events_with_blocks,
-        blob_events_with_blocks_and_range_budgets, decide, decide_with_blocks, decide_with_local,
+        blob_events_with_blocks_and_range_budgets,
+        blob_events_with_blocks_and_range_budgets_and_activity, decide, decide_with_blocks,
+        decide_with_local,
     };
     pub use id_worlds::blob_gate::{
         FoldedWorlds, RefreshingWorlds, build_reference_index, fold_group_events, hashseq_children,
@@ -151,7 +157,7 @@ pub fn parse_stdin_items() -> Result<Vec<String>> {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use id_cli::read_input;
 ///
 /// # async fn example() -> anyhow::Result<()> {
@@ -226,7 +232,7 @@ where
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use id_cli::{open_store, export_blob};
 /// use iroh_blobs::Hash;
 ///

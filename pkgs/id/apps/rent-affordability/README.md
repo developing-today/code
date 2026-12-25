@@ -7,3 +7,18 @@ Enter yearly income in dollars (0.01-999999.99), a whole rent-rule percentage (1
 Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation. The same local Roc program runs in the browser, world and line hosts.
 
 Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`, `history`, `history clear`, `pin a`, `pin b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
+
+## Platforms & build
+
+Declared in `app.toml` (`id = "rent-affordability"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/rent-affordability"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rent-affordability-web.wasm"`).
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+- **Build & test:** From `pkgs/id/apps/rent-affordability/` inside `nix develop ./pkgs/id`:
+
+```sh
+roc test core/main.roc  # 25 inline expect checks in core/App.roc
+bash program/build.sh   # outputs program/rent-affordability.wasm
+bash web/build.sh       # outputs web/rent-affordability-web.wasm
+bash stdio/build.sh     # outputs stdio/rent-affordability-stdio
+```

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {actionLabel,stickVector,touchControls} from './touch.mjs'
+import {controlBox,actionLabel,stickVector,touchControls} from './touch.mjs'
 
 function pad(settings={}){
   const joy={x:0,y:0},events=[],listeners={},items={}
@@ -20,10 +20,17 @@ function pad(settings={}){
       },
     }
   }
-  const doc={defaultView:{addEventListener:(key,fn)=>{listeners[key]=fn}},getElementById:id=>items[id]}
+  const removed=[]
+  const doc={
+    defaultView:{
+      addEventListener:(key,fn)=>{listeners[key]=fn},
+      removeEventListener:(key,fn)=>{if(listeners[key]===fn){delete listeners[key];removed.push(key)}},
+    },
+    getElementById:id=>items[id],
+  }
   const inputs=touchControls({doc,joy,settings,log:(_,entry)=>events.push(entry),
     enabled:()=>allowed,jump:()=>events.push({action:'jump',fast:inputs.running()}),act:()=>events.push({action:'use'})})
-  return {...items,...inputs,joy,events,listeners,disable:()=>{allowed=false}}
+  return {...items,...inputs,joy,events,listeners,removed,disable:()=>{allowed=false}}
 }
 
 test('thumbstick has a dead zone, gradual response and a bounded diagonal',()=>{
@@ -55,13 +62,13 @@ test('second thumb slides from Run into Jump without stopping the first thumb',(
 })
 test('edge mode uses hysteresis and honors independent hold on sprint',()=>{
   const p=pad({runMode:'edge'})
-  p.stick.send('pointerdown',1,40)
+  p.stick.send('pointerdown',1,20)
   assert.equal(p.running(),false)
   p.stick.send('pointermove',1,45)
   assert.ok(p.running())
   p.stick.send('pointermove',1,40)
   assert.ok(p.running())
-  p.stick.send('pointermove',1,30)
+  p.stick.send('pointermove',1,20)
   assert.ok(!p.running())
   p.run.send('pointerdown',2)
   p.stick.send('pointermove',1,49)
@@ -152,3 +159,59 @@ test('oracle: runMode edge hides the redundant #run button in touch.mjs and hote
   assert.equal(css.indexOf('max-width: min(calc(100vw - 24px), 420px);',touchLand),-1,'wide #hint max-width must not appear after touch-landscape cap')
 })
 
+
+test('oracle: identical walk, run and sprint bands in all directions, release clears sprint',()=>{
+  for(const [x,y] of [[0,1],[0,-1],[-1,0],[1,0]]){
+    const p=pad({runMode:'edge'})
+    p.stick.send('pointerdown',1,x*16,y*16)
+    assert.ok(!p.running())
+    for(const [distance,sprint] of [[34,false],[45,true],[33,false]]){
+      p.stick.send('pointermove',1,x*distance,y*distance)
+      assert.equal(p.running(),true)
+      assert.equal(p.sprinting(),sprint)
+    }
+    p.stick.send('pointerup',1)
+    assert.ok(!p.running()&&!p.sprinting())
+  }
+})
+test('oracle: resized controls remain reachable with clearance at screen edges',()=>{
+  for(const [w,h] of [[320,568],[740,320],[390,780]])
+    for(const id of ['stick','act','jump','run'])
+      for(const n of [-1,0,.5,1,2]){
+        const b=controlBox(id,{x:n,y:n,size:500},w,h)
+        assert.ok(b.left>=12&&b.left+b.size<=w-12&&b.top>=84)
+        assert.ok(b.top+b.size<=h-(id==='stick'?32:16))
+      }
+})
+test('An action touch opens its panel once without forwarding a tap into it',()=>{
+  const p=pad()
+  let prevented=0
+  const tap={cancelable:true,preventDefault(){prevented++}}
+  p.act.ontouchstart(tap)
+  assert.equal(prevented,0)
+  p.act.send('pointerdown',3)
+  p.act.ontouchstart({...tap,cancelable:false})
+  assert.equal(prevented,0)
+  p.act.ontouchstart(tap)
+  assert.equal(prevented,1)
+  p.act.send('pointerup',3)
+  assert.deepEqual(p.events,[{action:'use'}])
+  p.act.onclick({detail:0})
+  assert.deepEqual(p.events,[{action:'use'},{action:'use'}])
+})
+test('window blur releases active controls, destroy unregisters listeners, and controlBox guards invalid inputs',()=>{
+  const p=pad({runMode:'hold'})
+  p.stick.send('pointerdown',1,40,0)
+  p.run.send('pointerdown',2)
+  assert.equal(p.joy.x,1)
+  assert.ok(p.running())
+  p.listeners.blur()
+  assert.deepEqual(p.joy,{x:0,y:0})
+  assert.ok(!p.running())
+  p.stick.send('pointerdown',3,-40,0)
+  p.destroy()
+  assert.deepEqual(p.joy,{x:0,y:0})
+  assert.deepEqual(p.removed.sort(),['blur','pagehide','resize'])
+  const fallback=controlBox('stick',null,Number.NaN,0)
+  assert.ok(Number.isFinite(fallback.left)&&Number.isFinite(fallback.top)&&fallback.size>=1)
+})

@@ -81,7 +81,8 @@ public class PlayerHistoryTest {
     }
 
     @Test public void peekPreviousMembershipAndClearWorkWithoutBreakingHistory() {
-        PlayerHistory history = new PlayerHistory(Set.of("chess", "notebook", "vault"), "chess", null);
+        PlayerHistory history = new PlayerHistory(
+                new java.util.HashSet<>(Arrays.asList("chess", "notebook", "vault")), "chess", null);
         assertFalse(history.isEmpty());
         assertTrue(history.isInstalled("chess"));
         assertTrue(history.isInstalled("vault"));

@@ -1,7 +1,8 @@
 # ID Launchpad
 
-A pure Roc catalog selector for ID Explorer at `/try/store/`. The World, HTML,
-browser WebAssembly and terminal adapters all run the same selection logic.
+A pure Roc catalog selector for ID Explorer at `/try/store` (served at `/try/store/`).
+All eight manifest-declared hosts (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`,
+`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) run the same selection logic.
 The HTML and World adapters expose a semantic document with Previous, Next
 and Launch actions. The terminal adapter prints plain text.
 
@@ -11,14 +12,14 @@ Supply the visible catalog in display order. Send one event per line or per
 `WebWasmApp.update(1, event)`. Use literal tabs between fields. Replace tabs
 and newlines in display titles with spaces. An event can be up to 4096 bytes.
 
-| Event | Effect |
-| --- | --- |
-| `clear` | Forget the catalog and any pending selection. |
-| `add<TAB>id<TAB>title` | Append a unique listing. The first row starts selected. |
-| `select<TAB>id` | Move to a visible listing by its opaque identifier. |
-| `prev` or `k`, `next` or `j` | Wrap around the visible list. |
-| `home` or `g`, `end` or `G` | Jump to the first or last visible listing. |
-| `launch` | Request the selected listing on this event. |
+| Event                        | Effect                                                  |
+| ---------------------------- | ------------------------------------------------------- |
+| `clear`                      | Forget the catalog and any pending selection.           |
+| `add<TAB>id<TAB>title`       | Append a unique listing. The first row starts selected. |
+| `select<TAB>id`              | Move to a visible listing by its opaque identifier.     |
+| `prev` or `k`, `next` or `j` | Wrap around the visible list.                           |
+| `home` or `g`, `end` or `G`  | Jump to the first or last visible listing.              |
+| `launch`                     | Request the selected listing on this event.             |
 
 Read `snapshot()` for the selected ID or an empty string when no rows exist.
 Restoring the ID before replaying the catalog reselects it when it arrives.
@@ -26,6 +27,20 @@ Read `records().launch` once after a launch event. The next event clears it.
 Hosts must resolve the ID against their current authorized catalog and check
 platform compatibility before opening it. The Roc app has no network, file or
 process permissions. Standalone stdio prints the request for a host to handle.
+
+### Workspace commands and host outputs
+
+Alongside catalog navigation, `core/App.roc` (23 inline `expect` tests) supports `help`, `catalog` / `back` (return to the catalog view), and the shared `Workspace` commands:
+
+| Command                                                         | Effect                                                                                                                                                   |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `preset save\|load\|del <name>` / `preset defaults` / `presets` | Save, load, delete, or list selection presets; `preset defaults` loads `sketch` (`id/sketch`), `docs` (`id/docs-viewer`), and `notes` (`id/atlas-notes`) |
+| `history` / `history clear`                                     | View or clear recorded catalog selections                                                                                                                |
+| `pin a\|b [seq]` / `pin clear` / `compare`                      | Pin selections to slot A/B and compare them                                                                                                              |
+| `undo` / `redo`                                                 | Step backward or forward through workspace state                                                                                                         |
+| `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                                                                         |
+
+`wants` returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
 
 ## Verification
 
@@ -65,3 +80,16 @@ JS
   cat
 } | stdio/launchpad-stdio
 ```
+
+## Manifest Contract (`app.toml`)
+
+| Field                                        | Declared Value                                                                                            |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `app.id` / `app.name` / `app.version`        | `launchpad` / `ID Launchpad` / `0.1.0`                                                                    |
+| `app.primary_genre` / `app.genres`           | `productivity` / `["productivity", "dev-tool"]`                                                           |
+| `program.kind` / `program.source`            | `roc-world` / `program/`                                                                                  |
+| `interfaces.web.mode` / `route`              | `adapter` / `/try/store`                                                                                  |
+| `platforms.supported`                        | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` |
+| `platforms.default_surface` / `line_mode`    | `semantic` / `true`                                                                                       |
+| `platforms.wasm_bundle`                      | `web/launchpad-web.wasm`                                                                                  |
+| `platforms.purity` / `platforms.permissions` | `pure` / `[]`                                                                                             |

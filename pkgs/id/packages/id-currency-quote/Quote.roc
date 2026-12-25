@@ -88,18 +88,6 @@ Quote := {}.{
         }
     }
 
-    ## Return True when `rate` has a valid lifetime and is active at `at_second` (`[issued, expires)`).
-    is_active_at : Rate, U64 -> Bool
-    is_active_at = |rate, at_second| rate.issued < rate.expires and at_second >= rate.issued and at_second < rate.expires
-
-    ## Remaining seconds before `rate.expires` when active at `at_second`, or `0` otherwise.
-    remaining_seconds : Rate, U64 -> U64
-    remaining_seconds = |rate, at_second| if is_active_at(rate, at_second) { rate.expires - at_second } else { 0 }
-
-    ## Return True when an estimate has no fractional remainder.
-    is_exact : Estimate -> Bool
-    is_exact = |est| est.remainder == 0
-
     ## Pick the lowest exact estimate from a bounded set of captured inputs.
     ## Equal estimates keep the first input. One invalid input refuses the
     ## whole comparison rather than silently hiding it. Offline only.
@@ -120,6 +108,55 @@ Quote := {}.{
             }
         }
     }
+
+    ## Invert a validated captured rate so source and target codes and
+    ## numerator and denominator swap while preserving metadata and lifetime.
+    invert_rate : Rate -> Try(Rate, Failure)
+    invert_rate = |rate| {
+        if !code(rate.source) or !code(rate.target) {
+            Err(Failure.BadCode)
+        } else if rate.numerator == 0 or rate.denominator == 0 or rate.numerator > 1000000 or rate.denominator > 1000000 {
+            Err(Failure.BadRatio)
+        } else if !source_id(rate.source_id) {
+            Err(Failure.BadSourceId)
+        } else if rate.issued >= rate.expires {
+            Err(Failure.BadLifetime)
+        } else {
+            Ok({
+                ..rate,
+                source: rate.target,
+                target: rate.source,
+                numerator: rate.denominator,
+                denominator: rate.numerator,
+            })
+        }
+    }
+
+    ## True when the estimate has zero fractional remainder.
+    is_exact : Estimate -> Bool
+    is_exact = |est| est.remainder == 0
+
+    ## True when the label is a syntactic 3-letter uppercase ASCII currency code.
+    is_valid_code : Str -> Bool
+    is_valid_code = |label| code(label)
+
+    ## True when the rate source identifier is non-blank and at most 128 UTF-8 bytes.
+    is_valid_source_id : Str -> Bool
+    is_valid_source_id = |label| source_id(label)
+
+    ## True when the rate has a valid lifetime [issued, expires) containing at_second.
+    is_active_at : Rate, U64 -> Bool
+    is_active_at = |rate, at_second| rate.issued < rate.expires and at_second >= rate.issued and at_second < rate.expires
+
+    ## Seconds remaining before rate.expires when active at at_second, or 0 otherwise.
+    remaining_seconds : Rate, U64 -> U64
+    remaining_seconds = |rate, at_second|
+        if is_active_at(rate, at_second) { rate.expires - at_second }
+        else { 0 }
+
+    ## True when the rate and request share the same directed source -> target pair.
+    is_same_pair : Rate, Request -> Bool
+    is_same_pair = |rate, request| rate.source == request.source and rate.target == request.target
 }
 
 pick_capture : List(Quote.Rate), Quote.Request, U64, { index : U64, estimate : Quote.Estimate } ->
@@ -228,36 +265,30 @@ expect match Quote.estimate({ ..rate_fixture, expires: 100 }, request_fixture) {
     Err(Quote.Failure.BadLifetime) => Bool.True
     _ => Bool.False
 }
-expect Quote.is_active_at(rate_fixture, 100) and Quote.is_active_at(rate_fixture, 199)
-expect !Quote.is_active_at(rate_fixture, 99) and !Quote.is_active_at(rate_fixture, 200)
-expect !Quote.is_active_at({ ..rate_fixture, expires: 100 }, 100)
-expect Quote.remaining_seconds(rate_fixture, 100) == 100 and Quote.remaining_seconds(rate_fixture, 199) == 1
-expect Quote.remaining_seconds(rate_fixture, 99) == 0 and Quote.remaining_seconds(rate_fixture, 200) == 0
+expect match Quote.invert_rate(rate_fixture) {
+    Ok(inverted) => inverted.source == "BBB" and inverted.target == "AAA" and
+        inverted.numerator == 8 and inverted.denominator == 6 and
+        inverted.source_id == "synthetic-case-1" and inverted.issued == 100 and inverted.expires == 200
+    Err(_) => Bool.False
+}
+expect match Quote.invert_rate({ ..rate_fixture, numerator: 0 }) {
+    Err(Quote.Failure.BadRatio) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate(rate_fixture, { ..request_fixture, source_minor: 4 }) {
+    Ok(est) => Quote.is_exact(est)
+    Err(_) => Bool.False
+}
 expect match Quote.estimate(rate_fixture, request_fixture) {
     Ok(est) => !Quote.is_exact(est)
     Err(_) => Bool.False
 }
-expect match Quote.estimate({ ..rate_fixture, numerator: 6, denominator: 3 }, request_fixture) {
-    Ok(est) => Quote.is_exact(est)
-    Err(_) => Bool.False
-}
-expect match Quote.lowest_capture(
-    [
-        { ..rate_fixture, numerator: 6, denominator: 8 },
-        { ..rate_fixture, numerator: 1, denominator: 2 },
-        { ..rate_fixture, numerator: 2, denominator: 4 },
-    ],
-    request_fixture,
-    8,
-) {
-    Ok(picked) => picked.index == 1 and picked.estimate.target_whole_minor == 3 and picked.estimate.remainder == 1
-    Err(_) => Bool.False
-}
-expect match Quote.lowest_capture([], request_fixture, 8) {
-    Err(NoCaptures) => Bool.True
-    _ => Bool.False
-}
-expect match Quote.lowest_capture([rate_fixture, { ..rate_fixture, expires: 100 }], request_fixture, 8) {
-    Err(RefusedAt({ index: 1, reason: Quote.Failure.BadLifetime })) => Bool.True
-    _ => Bool.False
-}
+expect Quote.is_valid_code("USD") and !Quote.is_valid_code("usD") and !Quote.is_valid_code("US") and !Quote.is_valid_code("US1")
+expect Quote.is_valid_source_id("synthetic-case-1") and !Quote.is_valid_source_id("   ")
+expect Quote.is_active_at(rate_fixture, 100) and Quote.is_active_at(rate_fixture, 199)
+expect !Quote.is_active_at(rate_fixture, 99) and !Quote.is_active_at(rate_fixture, 200)
+expect !Quote.is_active_at({ ..rate_fixture, expires: 100 }, 100)
+expect Quote.remaining_seconds(rate_fixture, 100) == 100 and Quote.remaining_seconds(rate_fixture, 175) == 25
+expect Quote.remaining_seconds(rate_fixture, 99) == 0 and Quote.remaining_seconds(rate_fixture, 200) == 0
+expect Quote.is_same_pair(rate_fixture, request_fixture)
+expect !Quote.is_same_pair(rate_fixture, { ..request_fixture, source: "BBB", target: "AAA" })

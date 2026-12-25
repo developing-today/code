@@ -157,7 +157,7 @@ impl BitWriter {
         }
     }
 
-    fn len(&self) -> usize {
+    const fn len(&self) -> usize {
         self.len
     }
 

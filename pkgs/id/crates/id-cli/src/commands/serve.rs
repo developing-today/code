@@ -55,7 +55,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use anyhow::ensure;
@@ -89,7 +89,7 @@ use id_core::waiting::AuthorKey;
 use id_events::groups::{Key as GroupKey, Projection};
 use id_groups::groups::log::GroupLog;
 use id_groups::groups::warnings::{Evaluator, Observation, Warning};
-use id_store::store::{load_or_create_keypair, open_store};
+use id_store::store::{load_or_create_keypair, open_store_with_gc};
 use id_store::tags::TagStore;
 #[cfg(feature = "web")]
 use id_sync::forwarding_sink::ForwardingSink;
@@ -100,6 +100,7 @@ use id_sync::relay_gate::RelayGate;
 #[cfg(feature = "web")]
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
+mod blob_retention;
 pub(super) mod discovery_wiring;
 mod gossip;
 mod protocols;
@@ -131,12 +132,12 @@ pub use worlds::{
 // `worlds` gates its world-hosting items behind `feature = "world-state"`; these
 // imports split the same way so the no-world build compiles (#13843).
 #[cfg(feature = "world-state")]
+pub use worlds::WORLDS_DIR;
+#[cfg(feature = "world-state")]
 use worlds::{
     OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, mail_sink, partition_create_refused,
     resolve_compiler,
 };
-#[cfg(feature = "world-state")]
-pub use worlds::{WORLDS_DIR, world_dir};
 use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
 
 /// Print a status line to stdout **without panicking** if stdout is gone.
@@ -146,6 +147,7 @@ use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_
 /// that closes the pipe after the first line, or a test harness): the status
 /// lines are informational. The lock file, not stdout, is how clients find
 /// the server.
+#[collapse_debuginfo(yes)]
 macro_rules! status {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -155,6 +157,7 @@ macro_rules! status {
 
 /// Like [`status!`], for stderr.
 #[cfg(any(feature = "web", feature = "world-state"))]
+#[collapse_debuginfo(yes)]
 macro_rules! status_err {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -255,7 +258,7 @@ impl ServeInfo {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// if let Some(info) = get_serve_info().await {
 ///     println!("Serve running: {}", info.node_id);
 ///     // Connect to info.addrs...
@@ -957,8 +960,49 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // local CLI/REPL work with no setup), `--allow-node`, and `.iroh-allowed`.
     let access = build_access_policy(node_id, &allow_node, open_writes).await?;
 
-    let store = open_store(ephemeral).await?;
+    #[cfg(feature = "world-state")]
+    let blob_cache_max_bytes = started_server_config
+        .as_ref()
+        .and_then(|started| started.config.storage().fetched_blob_cache_bytes);
+    #[cfg(not(feature = "world-state"))]
+    let blob_cache_max_bytes: Option<u64> = None;
+    #[cfg(feature = "web")]
+    let blob_lru = match (ephemeral, blob_cache_max_bytes) {
+        (false, Some(_)) => {
+            match blob_retention::BlobLru::open(Path::new(STORE_PATH).join("fetched-blob-lru.json"))
+            {
+                Ok(lru) => Some(lru),
+                Err(error) => {
+                    warn!(%error, "blob LRU: disabled; could not load its state");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    #[cfg(not(feature = "web"))]
+    let blob_lru: Option<blob_retention::BlobLru> = None;
+    #[cfg(feature = "web")]
+    let gc_store = Arc::new(OnceLock::new());
+    #[cfg(feature = "web")]
+    let gc_worlds = Arc::new(OnceLock::<Arc<crate::blob_gate::RefreshingWorlds>>::new());
+    #[cfg(feature = "web")]
+    let blob_gc = match (ephemeral, blob_cache_max_bytes, blob_lru.as_ref()) {
+        (false, Some(max_bytes), Some(lru)) => Some(blob_retention::gc_config(
+            max_bytes,
+            lru.clone(),
+            Arc::clone(&gc_store),
+            Arc::clone(&gc_worlds),
+        )),
+        _ => None,
+    };
+    #[cfg(not(feature = "web"))]
+    let blob_gc = None;
+
+    let store = open_store_with_gc(ephemeral, blob_gc).await?;
     let store_handle = store.as_store();
+    #[cfg(feature = "web")]
+    let _ = gc_store.set(store_handle.clone());
 
     let resolved_defaults = resolve_config(
         &bootstrap,
@@ -996,7 +1040,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     }
     let endpoint = builder.bind().await?;
     let mdns_handle = if discovery_mode.mdns_enabled {
-        Some(discovery_wiring::attach_mdns_lookup(&endpoint).await?)
+        Some(discovery_wiring::attach_mdns_lookup_with_pump(&endpoint, gossip_enabled).await?)
     } else {
         None
     };
@@ -1095,13 +1139,18 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // Without the store there is no document source to index, so blob reads stay
     // ungated this run — push-only, as before — and serve says so at startup.
     #[cfg(feature = "web")]
+    let mut blob_gate_reference_ready = false;
+    #[cfg(feature = "web")]
     let blob_gate: Option<Arc<crate::blob_gate::RefreshingWorlds>> = match &event_events {
         Some(events) => {
             // A failed first build has no previous fold to keep: the gate
             // starts empty — fail-closed, as before — and the refresh task
             // below retries on its cadence (#13821).
             let folded = match build_blob_gate(events, &store_handle, &groups_log).await {
-                Ok(folded) => folded,
+                Ok(folded) => {
+                    blob_gate_reference_ready = true;
+                    folded
+                }
                 Err(error) => {
                     tracing::error!(
                         "blob gate: initial build failed: {error:#}; \
@@ -1123,6 +1172,36 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         warn!(
             "blob gate (#173): inactive — the event store is only opened with the web UI, \
              so blob reads are not membership-checked this run"
+        );
+    }
+    #[cfg(feature = "web")]
+    if let Some(max_bytes) = blob_cache_max_bytes {
+        match (
+            blob_lru.as_ref(),
+            blob_gate.as_ref(),
+            blob_gate_reference_ready,
+            ephemeral,
+        ) {
+            (Some(_), Some(gate), true, false) => {
+                if gc_worlds.set(Arc::clone(gate)).is_err() {
+                    warn!("blob LRU: could not publish the initial blob-reference snapshot");
+                } else {
+                    status!(
+                        "blob cache LRU: enabled (untagged fetched-blob cap {max_bytes} bytes); Iroh tags are outside the cap, and world-referenced untagged blobs may be retained over it"
+                    );
+                }
+            }
+            (_, _, _, true) => status!("blob cache LRU: disabled for ephemeral storage"),
+            (None, _, _, _) => {
+                status!("blob cache LRU: disabled; its use-state file could not be loaded")
+            }
+            _ => warn!("blob cache LRU: disabled; a valid blob-reference index is unavailable"),
+        }
+    }
+    #[cfg(not(feature = "web"))]
+    if blob_cache_max_bytes.is_some() {
+        warn!(
+            "blob cache LRU: configured but disabled because this build has no blob-gate reference index"
         );
     }
 
@@ -1158,14 +1237,17 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     let blobs = match &blob_gate {
         Some(gate) => BlobsProtocol::new(
             &store_handle,
-            Some(crate::blob_gate::blob_events_with_blocks_and_range_budgets(
-                Arc::clone(gate),
-                crate::blob_gate::BlobPolicy::default(),
-                access.clone(),
-                None,
-                local_readers,
-                blob_range_budgets,
-            )),
+            Some(
+                crate::blob_gate::blob_events_with_blocks_and_range_budgets_and_activity(
+                    Arc::clone(gate),
+                    crate::blob_gate::BlobPolicy::default(),
+                    access.clone(),
+                    None,
+                    local_readers,
+                    blob_range_budgets,
+                    blob_lru.as_ref().map(blob_retention::BlobLru::observer),
+                ),
+            ),
         ),
         None => BlobsProtocol::new(
             &store_handle,
@@ -1710,9 +1792,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             &relay_dht_guard.gossip_dht_policy,
         )
         .await?;
-        let bridge = mdns_handle.map(|mdns| {
-            discovery_wiring::spawn_mdns_gossip_bridge(mdns, node_id, sender.clone())
-        });
+        let bridge = mdns_handle
+            .map(|mdns| discovery_wiring::spawn_mdns_gossip_bridge(mdns, node_id, sender.clone()));
 
         // Spawn background gossip task
         let gossip_peer_discovery = peer_discovery.clone();
@@ -2010,7 +2091,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             )
             .await?;
             surface.default_home().set_native_app_executor(Arc::new(
-                protocols::ServeNativeAppExecutor::from_discovered(&app_discovery.apps),
+                protocols::ServeNativeAppExecutor::load(&apps_root),
             ));
             if let Some((gemini_addr, gemini_fp)) = protocol_listeners.gemini_tofu_pin() {
                 surface.default_home().seed_tofu_pin_if_absent(

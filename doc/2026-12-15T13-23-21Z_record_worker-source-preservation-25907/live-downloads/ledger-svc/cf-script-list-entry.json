@@ -14,9 +14,7 @@
   "named_handlers": [
     {
       "name": "LedgerService",
-      "handlers": [
-        "appendDelivery"
-      ]
+      "handlers": ["appendDelivery"]
     }
   ],
   "last_deployed_from": "wrangler",

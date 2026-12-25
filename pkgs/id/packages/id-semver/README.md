@@ -45,7 +45,7 @@ are not supported; each set retains the 1027-byte single-range limit.
 ## Alternatives
 
 Use `VersionRange.satisfies_any` or `highest_any` for one to eight single
-expressions separated by the literal ` || `, up to 4096 UTF-8 bytes in
+expressions separated by the literal `||`, up to 4096 UTF-8 bytes in
 total. For example, `highest_any("^1.2.3 || ~3.1.0", ["1.9.9", "3.1.7", "3.2.0"])`
 selects 3.1.7. Every branch must validate even when the first would match.
 Each branch, including a comparator set, admits prereleases independently.
@@ -75,3 +75,99 @@ synthesize versions that are absent from the list.
 ```sh
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```
+
+`VersionRange.explain_any(range, candidate)` reports `Matched`,
+`OutsideRange`, or `PrereleaseExcluded` for existing range expressions.
+It distinguishes a prerelease that meets some branch's bounds but is
+not admitted by that branch's prerelease policy. A match in any other
+branch wins. Invalid range and version inputs remain separate errors.
+
+`VersionRange.explain_bounded(range, candidates, maximum)` reports the same
+reasons for a batch, preserving original order, metadata and repeated
+inputs. It validates the whole range first and rejects an oversized list
+before parsing candidates. A malformed candidate rejects the batch without
+partial results.
+
+`Semver.bump_core(text, CorePart.Major|Minor|Patch)` previews an explicit
+numeric increment and resets lower core components to zero. It drops
+prerelease and build metadata; for example, a patch bump from `1.2.3-rc.1`
+is `1.2.4`, not promotion to `1.2.3`. Decimal carry is exact even beyond
+machine-sized integers, and the result must still fit the 512-byte
+version limit. This does not choose a bump, create a tag, or publish.
+
+`Semver.release_core(text)` returns the strictly validated numeric core
+with prerelease and build metadata removed, without incrementing a field.
+For example, `1.2.3-rc.1+ci.7` previews as `1.2.3`, whereas a patch
+`bump_core` previews `1.2.4`. Neither API tags or publishes anything.
+
+`VersionRange.compare_bounded(before, after, candidates, maximum)` reports
+whether each supplied version matches the old and new expressions. Rows
+preserve input order, metadata and repeated candidates. It validates both
+expressions before checking the candidate budget and rejects the whole
+comparison on malformed versions. This is not a claim that two ranges are
+equivalent for versions outside the supplied list.
+
+`VersionRange.compare_counts_bounded` summarizes those same bounded
+candidates as added, removed, retained, or excluded by both ranges.
+Repeated candidates count separately. The same validation order and
+errors apply, and this does not establish compatibility for versions
+outside the candidate set.
+
+## Additional exported helpers and nominal types
+
+- `Semver.compare_parsed(left, right)`: compares two already-parsed `Version`
+  values without string reparsing and returns `Precedence` (`Older`, `Same`,
+  `Newer`).
+- `Semver` nominal types: `CorePart` (`Major`, `Minor`, `Patch`),
+  `BumpFailure` (`InvalidVersion`, `ResultTooLong`), and `ChangeKind`
+  (`Major`, `Minor`, `Patch`, `Prerelease`, `Equivalent`).
+- `VersionRange.highest_bounded(range, candidates, maximum)` and
+  `VersionRange.lowest_bounded(range, candidates, maximum)`: validate every
+  range alternative first, then enforce the caller's candidate budget before
+  selecting the highest or lowest matching candidate (returning
+  `Try(Selection, CandidateBudgetFailure)`).
+- Additional bounded `VersionRange` filter, count, and comparison helpers:
+  `matching_bounded(range, candidates, maximum)` (`Try(List(Str), CandidateBudgetFailure)`),
+  `excluding_bounded(range, candidates, maximum)` (`Try(List(Str), CandidateBudgetFailure)`),
+  `count_matching_bounded(range, candidates, maximum)` (`Try(U64, CandidateBudgetFailure)`),
+  `ranges_agree_bounded(before, after, candidates, maximum)` (`Try(Bool, CompareFailure)`,
+  true when `added == 0` and `removed == 0`), `is_narrowing_bounded(before, after, candidates, maximum)`
+  (`Try(Bool, CompareFailure)`, true when `added == 0`), and
+  `is_widening_bounded(before, after, candidates, maximum)` (`Try(Bool, CompareFailure)`,
+  true when `removed == 0`).
+- `VersionRange` nominal types: `Explanation` (`Matched`, `OutsideRange`,
+  `PrereleaseExcluded`), `ExplainedCandidate` (`{ candidate, explanation }`),
+  `ComparedCandidate` (`{ candidate, before_matches, after_matches }`),
+  `CompareFailure` (`InvalidBefore`, `InvalidAfter`, `InvalidCandidate`,
+  `CandidateLimit`), and `ComparisonCounts` (`{ added, removed, retained,
+excluded }`).
+- Additional `Semver` comparison, classification, and transformation helpers:
+  `is_valid(text)`, `is_equal(left, right)`, `is_newer(left, right)`,
+  `is_older(left, right)`, `max(left, right)`, `min(left, right)`,
+  `is_compatible_major(left, right)` (false for `0.x.y`),
+  `is_compatible_minor(left, right)` (matches same major and minor including
+  `0.x.y`), `build_metadata(text)` (returns validated dot-separated build
+  metadata identifiers or `[]` when absent), `strip_prerelease(version)`, and
+  `prerelease_tag(text)` (returns the leading prerelease identifier or
+  `Err(NoPrerelease)`), `in_range(version, min_ver, max_ver)`
+  (`Try(Bool, [InvalidVersion, InvalidMin, InvalidMax])`, returns
+  `Ok(Bool.False)` when `min_ver > max_ver`), `clamp(version, min_ver, max_ver)`
+  (`Try(Str, [InvalidVersion, InvalidMin, InvalidMax, InvertedBounds])`,
+  preserving the winning operand's spelling), `has_build_metadata(text)`
+  (`Try(Bool, [InvalidVersion])`), `strip_build_metadata(text)`
+  (`Try(Str, [InvalidVersion])`), `is_development(version)` (`Bool`, true
+  for `0.y.z` releases where `major == "0"`), `compare_core(left, right)`
+  (`Try(Precedence, [InvalidLeft, InvalidRight])`, comparing only
+  `MAJOR.MINOR.PATCH` cores), `same_core(left, right)`
+  (`Try(Bool, [InvalidLeft, InvalidRight])`), and
+  `prerelease_identifiers(text)` (`Try(List(Str), [InvalidVersion])`,
+  returning validated dot-separated prerelease identifiers or `[]` for
+  stable versions).
+- Additional `VersionRange` single-range and query helpers:
+  `satisfies(range, candidate)`, `lowest(range, candidates)`,
+  `is_valid_range(range)` (validates single expressions and `" || "`
+  alternatives), `alternative_count(range)` (returns 1..8 branches or
+  `Err(InvalidRange)`), `count_matching(range, candidates)`,
+  `has_match(range, candidates)`, `all_match(range, candidates)`, and
+  `excluding_any(range, candidates)` (returns excluded candidates in
+  input order).

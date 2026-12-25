@@ -67,6 +67,161 @@ pub struct MigrationOut {
     pub file: PathBuf,
 }
 
+/// Reserved nested host-root directory for verified, not-yet-adopted
+/// migration candidates. Host-file rebuild only adopts immediate journal dirs.
+const MIGRATION_STAGING_DIR: &str = ".migration-staging";
+
+/// Versioned receipt for a verified new-ID import candidate. Memberships
+/// remain pending; this record is not authority to serve the candidate.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MigrationCandidateRecord {
+    /// Stable candidate-record format.
+    pub format: String,
+    /// World identity that signed the source export.
+    pub source_world_id: String,
+    /// Fresh identity written to the staged target journal.
+    pub target_world_id: String,
+    /// Lowercase hex source key pinned by the importer.
+    pub source_public_key: String,
+    /// Digest of the exact signed source-export file used for idempotent retry.
+    pub source_export_digest: String,
+    /// Journal digest claimed by the source manifest.
+    pub source_journal_digest: String,
+    /// Journal entries claimed by the source manifest.
+    pub source_entries: u64,
+    /// Digest of the staged target journal after its new-ID fork record.
+    pub target_journal_digest: String,
+    /// The target must remain unregistered until policy memberships are reissued.
+    pub membership_reissue_required: bool,
+}
+
+/// A source-verified target candidate. `world_dir` is nested under the
+/// host's migration-staging directory and is not registered or served.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparedMigrationCandidate {
+    /// The durable source/target identity and content receipt.
+    pub record: MigrationCandidateRecord,
+    /// Staged target world directory, not an immediate host-root world.
+    pub world_dir: PathBuf,
+}
+
+impl HostLifecycle {
+    /// Verify a signed source export and prepare a distinct, unregistered
+    /// target ID. The source remains authoritative; membership reissue and
+    /// adoption are deliberately separate later steps.
+    pub async fn prepare_migration_candidate(
+        &self,
+        export_path: &Path,
+        pinned_source: [u8; 32],
+        target_world_id: &str,
+    ) -> anyhow::Result<PreparedMigrationCandidate> {
+        // The target ID becomes a directory name under the staging root
+        // and, on adoption, under the host root itself, so it must pass
+        // the same plain-name containment check as every other world
+        // name (#25201): absolute, `..`, separator-bearing, over-long
+        // and reserved (host file / snapshot dir) names are refused
+        // before any join. The staging dir name is reserved too.
+        if validate_name(target_world_id).is_err()
+            || target_world_id == MIGRATION_STAGING_DIR
+            || target_world_id.contains('\0')
+            || target_world_id.trim() != target_world_id
+        {
+            bail!("invalid target world ID {target_world_id:?}");
+        }
+        if self.snapshot().worlds.contains_key(target_world_id)
+            || self.root.join(target_world_id).exists()
+        {
+            bail!("target world ID {target_world_id:?} already exists on this host");
+        }
+        let export_bytes = std::fs::read(export_path)
+            .with_context(|| format!("read export {}", export_path.display()))?;
+        let source_export_digest = blake3::hash(&export_bytes).to_hex().to_string();
+        let source_public_key = {
+            let mut out = String::with_capacity(64);
+            for byte in pinned_source {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{byte:02x}");
+            }
+            out
+        };
+        let stage_root = self.root.join(MIGRATION_STAGING_DIR).join(target_world_id);
+        let world_dir = stage_root.join("world");
+        let receipt_path = stage_root.join("candidate.json");
+        if receipt_path.is_file() {
+            let existing: MigrationCandidateRecord = serde_json::from_slice(
+                &std::fs::read(&receipt_path)
+                    .with_context(|| format!("read {}", receipt_path.display()))?,
+            )
+            .with_context(|| format!("parse {}", receipt_path.display()))?;
+            let actual_journal = std::fs::read(world_dir.join(JOURNAL_FILE))
+                .with_context(|| format!("read staged journal in {}", world_dir.display()))?;
+            let actual_digest = blake3::hash(&actual_journal).to_hex().to_string();
+            anyhow::ensure!(
+                existing.target_world_id == target_world_id
+                    && existing.source_public_key == source_public_key
+                    && existing.source_export_digest == source_export_digest
+                    && existing.target_journal_digest == actual_digest,
+                "existing staged candidate {target_world_id:?} does not match this export"
+            );
+            return Ok(PreparedMigrationCandidate {
+                record: existing,
+                world_dir,
+            });
+        }
+        std::fs::create_dir_all(&stage_root)
+            .with_context(|| format!("create {}", stage_root.display()))?;
+        let tmp_import = stage_root.join("source-import");
+        if tmp_import.exists() {
+            std::fs::remove_dir_all(&tmp_import)
+                .with_context(|| format!("remove stale {}", tmp_import.display()))?;
+        }
+        let manifest =
+            crate::world_export::import_world_from_file(export_path, &tmp_import, pinned_source)
+                .await?;
+        if manifest.world == target_world_id {
+            let _ = std::fs::remove_dir_all(&tmp_import);
+            bail!(
+                "target world ID must differ from source world ID {:?}",
+                manifest.world
+            );
+        }
+        if world_dir.exists() {
+            let _ = std::fs::remove_dir_all(&world_dir);
+        }
+        let fork_res = crate::world_store::fork_world(
+            &tmp_import,
+            &world_dir,
+            &crate::world_store::ForkSpec {
+                from_world_id: manifest.world.clone(),
+                to_world_id: target_world_id.to_owned(),
+                template: false,
+            },
+        );
+        let _ = std::fs::remove_dir_all(&tmp_import);
+        fork_res?;
+        let target_journal = std::fs::read(world_dir.join(JOURNAL_FILE))
+            .with_context(|| format!("read staged journal in {}", world_dir.display()))?;
+        let target_journal_digest = blake3::hash(&target_journal).to_hex().to_string();
+        let record = MigrationCandidateRecord {
+            format: "id.migration-candidate.v1".to_owned(),
+            source_world_id: manifest.world,
+            target_world_id: target_world_id.to_owned(),
+            source_public_key,
+            source_export_digest,
+            source_journal_digest: manifest.journal_digest,
+            source_entries: manifest.entries,
+            target_journal_digest,
+            membership_reissue_required: true,
+        };
+        let receipt_tmp = stage_root.join("candidate.json.tmp");
+        let receipt_bytes = serde_json::to_vec_pretty(&record)?;
+        id_core::durable_write::write_durable(&receipt_path, &receipt_tmp, &receipt_bytes)
+            .with_context(|| format!("durably write {}", receipt_path.display()))?;
+        Ok(PreparedMigrationCandidate { record, world_dir })
+    }
+}
+
 /// Refuse moving a migrated-out world off its fence: a restore of a world
 /// another host may now serve would fork it.
 pub(super) fn check_fence(name: &str, record: &WorldRecord, to: LifecycleState) -> Result<()> {
@@ -201,7 +356,8 @@ impl Supervisor {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::world::WorldScopes;
+    use crate::world::{JournalEntry, WorldScopes};
+    use proptest::prelude::*;
     use tempfile::TempDir;
 
     const OPERATOR: &str = "test-operator";
@@ -352,5 +508,201 @@ mod tests {
         assert_eq!(sup.file().worlds["alpha"].migrated_out, None);
         assert!(sup.live.contains_key("alpha"));
         assert_eq!(std::fs::read(&taken).unwrap(), b"occupied");
+    }
+
+    // Oracle: a signed source export can be staged under a distinct target ID
+    // without changing the source or registering/serving the candidate. Repeating
+    // the same import is idempotent and returns the same verified candidate.
+    #[tokio::test]
+    async fn migration_candidate_is_verified_unregistered_and_idempotent() {
+        let (source_root, source) = source_host().await;
+        let source_journal =
+            std::fs::read(source_root.path().join("alpha").join(JOURNAL_FILE)).unwrap();
+        let export_root = TempDir::new().unwrap();
+        let export_path = export_root.path().join("alpha.idexport");
+        let source_manifest = source.export("alpha", &export_path).await.unwrap();
+        let target_root = TempDir::new().unwrap();
+        let target = HostLifecycle::open(target_root.path()).unwrap();
+        let host_file_before = std::fs::read(HostFile::path_for(target_root.path())).unwrap();
+
+        let candidate = target
+            .prepare_migration_candidate(&export_path, pinned(), "alpha-target")
+            .await
+            .unwrap();
+        assert_eq!(candidate.record.source_world_id, "alpha");
+        assert_eq!(candidate.record.target_world_id, "alpha-target");
+        assert_eq!(
+            candidate.record.source_journal_digest,
+            source_manifest.journal_digest
+        );
+        assert!(candidate.record.membership_reissue_required);
+        assert!(
+            candidate.world_dir.starts_with(
+                target_root
+                    .path()
+                    .join(MIGRATION_STAGING_DIR)
+                    .join("alpha-target")
+            )
+        );
+        assert!(!target_root.path().join("alpha-target").exists());
+        assert!(!target.snapshot().worlds.contains_key("alpha-target"));
+        assert_eq!(
+            std::fs::read(HostFile::path_for(target_root.path())).unwrap(),
+            host_file_before,
+            "preparing a candidate must not modify the target host registry"
+        );
+        assert_eq!(
+            std::fs::read(source_root.path().join("alpha").join(JOURNAL_FILE)).unwrap(),
+            source_journal,
+            "preparing a candidate must leave the source journal byte-identical"
+        );
+        assert_eq!(source.file().worlds["alpha"].state, LifecycleState::Live);
+        assert!(source.live.contains_key("alpha"));
+
+        let journal = std::fs::read(candidate.world_dir.join(JOURNAL_FILE)).unwrap();
+        let entries: Vec<JournalEntry> = journal
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_slice(line).unwrap())
+            .collect();
+        assert!(matches!(
+            entries.first(),
+            Some(JournalEntry::Created { world_id, .. }) if world_id == "alpha-target"
+        ));
+        assert!(matches!(
+            entries.last(),
+            Some(JournalEntry::Forked { from_world_id, .. }) if from_world_id == "alpha"
+        ));
+
+        let retry = target
+            .prepare_migration_candidate(&export_path, pinned(), "alpha-target")
+            .await
+            .unwrap();
+        assert_eq!(retry, candidate);
+        assert_eq!(
+            std::fs::read(retry.world_dir.join(JOURNAL_FILE)).unwrap(),
+            journal,
+            "an identical retry must not rewrite the staged target"
+        );
+    }
+
+    // Oracle (#25201): a target ID that is not a plain directory name
+    // is refused before the export is read or anything is staged, so
+    // no join can escape the staging root or collide with reserved
+    // host-root entries on adoption.
+    #[tokio::test]
+    async fn migration_candidate_rejects_non_plain_target_ids() {
+        let target_root = TempDir::new().unwrap();
+        let target = HostLifecycle::open(target_root.path()).unwrap();
+        let missing_export = target_root.path().join("missing.idexport");
+        let over_long = "a".repeat(129);
+        for bad in [
+            "/abs",
+            "../escape",
+            "..",
+            ".",
+            "a/b",
+            HOST_FILE_NAME,
+            SNAPSHOT_DIR_NAME,
+            MIGRATION_STAGING_DIR,
+            over_long.as_str(),
+        ] {
+            let err = target
+                .prepare_migration_candidate(&missing_export, pinned(), bad)
+                .await
+                .unwrap_err();
+            assert!(
+                format!("{err:#}").contains("invalid target world ID"),
+                "{bad:?}: {err:#}"
+            );
+        }
+        assert!(
+            !target_root.path().join(MIGRATION_STAGING_DIR).exists(),
+            "rejected target IDs must not create the staging directory"
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn prop_migration_out_json_round_trips(
+            at_secs in any::<u64>(),
+            journal_entries in any::<u64>(),
+            digest_bytes in any::<[u8; 32]>(),
+            source_bytes in any::<[u8; 32]>(),
+            filename in "[a-z0-9_.-]{1,24}",
+        ) {
+            let marker = MigrationOut {
+                at_secs,
+                journal_entries,
+                journal_digest: crate::world::hex_encode(&digest_bytes),
+                source: crate::world::hex_encode(&source_bytes),
+                file: PathBuf::from(filename),
+            };
+            let json = serde_json::to_string(&marker).unwrap();
+            let decoded: MigrationOut = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, marker);
+        }
+
+        #[test]
+        fn prop_migration_candidate_record_round_trips_and_denies_unknown_fields(
+            source_world_id in "[a-z0-9-]{1,16}",
+            target_world_id in "[a-z0-9-]{1,16}",
+            key_bytes in any::<[u8; 32]>(),
+            export_bytes in any::<[u8; 32]>(),
+            src_journal_bytes in any::<[u8; 32]>(),
+            tgt_journal_bytes in any::<[u8; 32]>(),
+            source_entries in any::<u64>(),
+            reissue in any::<bool>(),
+        ) {
+            let record = MigrationCandidateRecord {
+                format: "id.migration-candidate.v1".to_owned(),
+                source_world_id,
+                target_world_id,
+                source_public_key: crate::world::hex_encode(&key_bytes),
+                source_export_digest: crate::world::hex_encode(&export_bytes),
+                source_journal_digest: crate::world::hex_encode(&src_journal_bytes),
+                source_entries,
+                target_journal_digest: crate::world::hex_encode(&tgt_journal_bytes),
+                membership_reissue_required: reissue,
+            };
+            let mut value = serde_json::to_value(&record).unwrap();
+            let decoded: MigrationCandidateRecord = serde_json::from_value(value.clone()).unwrap();
+            prop_assert_eq!(decoded, record);
+
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("unexpected_extra".to_owned(), serde_json::json!(true));
+            }
+            prop_assert!(serde_json::from_value::<MigrationCandidateRecord>(value).is_err());
+        }
+
+        #[test]
+        fn prop_check_fence_blocks_all_non_archived_transitions_when_marker_present(
+            name in "[a-z0-9-]{1,16}",
+            at_secs in any::<u64>(),
+            journal_entries in any::<u64>(),
+            has_marker in any::<bool>(),
+            target_idx in 0_usize..3,
+        ) {
+            let target = LifecycleState::ALL[target_idx];
+            let mut record: WorldRecord = serde_json::from_str(r#"{"state":"archived"}"#).unwrap();
+            if has_marker {
+                record.migrated_out = Some(MigrationOut {
+                    at_secs,
+                    journal_entries,
+                    journal_digest: "aa".repeat(32),
+                    source: "bb".repeat(32),
+                    file: PathBuf::from("export.idexport"),
+                });
+            }
+
+            let res = check_fence(&name, &record, target);
+            if has_marker && target != LifecycleState::Archived {
+                let err = format!("{:#}", res.unwrap_err());
+                prop_assert!(err.contains("migrated out"));
+                prop_assert!(err.contains(&journal_entries.to_string()));
+            } else {
+                prop_assert!(res.is_ok());
+            }
+        }
     }
 }

@@ -1,0 +1,23 @@
+[app]
+id = "berzerk-rooms"
+name = "Berzerk Rooms"
+version = "0.1.0"
+description = "Shoot your way out of three seeded robot rooms. Walls are live, shots turn back once off a wall, and Otto walks in through the walls if you linger."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/berzerk-rooms"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/berzerk-rooms-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

@@ -47,8 +47,13 @@ fn load(path: &Path) -> Result<Input> {
         "fixture must be a named regular file"
     );
     let mut raw = Vec::new();
-    File::open(path)?.take(MAX_INPUT_BYTES + 1).read_to_end(&mut raw)?;
-    ensure!(raw.len() as u64 <= MAX_INPUT_BYTES, "fixture must fit in 256 KiB");
+    File::open(path)?
+        .take(MAX_INPUT_BYTES + 1)
+        .read_to_end(&mut raw)?;
+    ensure!(
+        raw.len() as u64 <= MAX_INPUT_BYTES,
+        "fixture must fit in 256 KiB"
+    );
     serde_json::from_slice(&raw).context("invalid capacity fixture")
 }
 
@@ -56,7 +61,10 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).take(2).collect();
     ensure!(args.len() == 1, "usage: capacity_preview FIXTURE.json");
     let fixture = load(Path::new(&args[0]))?;
-    ensure!((1..=3).contains(&fixture.curves.len()), "provide one to three curves");
+    ensure!(
+        (1..=3).contains(&fixture.curves.len()),
+        "provide one to three curves"
+    );
     let mut seen = BTreeSet::new();
     let mut curves = Vec::with_capacity(fixture.curves.len());
     for curve in fixture.curves {
@@ -66,21 +74,32 @@ fn main() -> Result<()> {
             "fan_out" => CapacityDimension::FanOut,
             _ => bail!("unknown capacity dimension {:?}", curve.dimension),
         };
-        ensure!(seen.insert(dimension), "duplicate capacity dimension {}", dimension.as_str());
+        ensure!(
+            seen.insert(dimension),
+            "duplicate capacity dimension {}",
+            dimension.as_str()
+        );
         curves.push(CapacityCurve {
             dimension,
             cap: curve.cap,
-            samples: curve.samples.into_iter().map(|sample| CapacitySample {
-                at_unix: sample.at_unix,
-                value: sample.value,
-            }).collect(),
+            samples: curve
+                .samples
+                .into_iter()
+                .map(|sample| CapacitySample {
+                    at_unix: sample.at_unix,
+                    value: sample.value,
+                })
+                .collect(),
         });
     }
     let report = capacity_report(&curves, fixture.now_secs, &HonestyThresholds::default());
-    println!("{}", json!({
-        "observations": "caller_supplied",
-        "most_urgent": report.most_urgent().map(|entry| entry.dimension),
-        "report": report,
-    }));
+    println!(
+        "{}",
+        json!({
+            "observations": "caller_supplied",
+            "most_urgent": report.most_urgent().map(|entry| entry.dimension),
+            "report": report,
+        })
+    );
     Ok(())
 }

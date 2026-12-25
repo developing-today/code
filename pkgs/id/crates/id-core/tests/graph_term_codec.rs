@@ -112,7 +112,7 @@ fn typed(tag: u64, bytes: &[u8]) -> Term {
     Term::typed(tag, bytes.to_vec())
 }
 
-fn envelope_ref(byte: u8) -> EnvelopeId {
+const fn envelope_ref(byte: u8) -> EnvelopeId {
     EnvelopeId::from_content_id(ContentId::new(RAW, [byte; 32]))
 }
 

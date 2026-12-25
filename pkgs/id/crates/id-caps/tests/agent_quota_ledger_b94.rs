@@ -65,7 +65,11 @@ fn store_enforces_single_checkout_and_rejects_stale_generation_close() {
         .open(key, "world-c", "worker", class(5, 5, 1, None), 300)
         .unwrap();
     assert!(store.is_checked_out(&key, "world-c"));
-    assert!(store.open(key, "world-c", "worker", class(5, 5, 1, None), 301).is_err());
+    assert!(
+        store
+            .open(key, "world-c", "worker", class(5, 5, 1, None), 301)
+            .is_err()
+    );
 
     let released = store.release(&key, "world-c");
     assert!(released.is_some());

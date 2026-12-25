@@ -1,5 +1,5 @@
-import { LinkedIDs } from "./linked-ids.mjs";
-import { GoogleSignInError, validClientId, verifyGoogle } from "./google.mjs";
+import { LinkedIDs, LINK_RELATIONS, inverseLinkRelation, normalizeLinkNote, validPersonID } from "./linked-ids.mjs";
+import { androidPresenters, GoogleSignInError, validClientId, verifyGoogle } from "./google.mjs";
 import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
@@ -17,6 +17,22 @@ const cookie = (value,age)=>name+"="+value+"; Path=/; Secure; HttpOnly; SameSite
 const headers = {"cache-control":"no-store","x-content-type-options":"nosniff"};
 const reply = (data,status=200,extra={})=>Response.json(data,{status,headers:{...headers,...extra}});
 const guest = {id:"u-"+"0".repeat(64),admin:false,guest:true};
+const LINK_RELATION_SET = new Set(LINK_RELATIONS);
+const SAME_MACHINE_TTL = 120000;
+const FRESH_SESSION_MS = 600_000;
+const UNSAFE_LABEL_RE = /[\p{Cc}\p{Cs}\p{Bidi_Control}\u200B\u2060\uFEFF\u2028\u2029]/u;
+const validPort = p => Number.isInteger(p) && p >= 1024 && p <= 65535;
+function normalizeSourceLabel(value) {
+  if (typeof value !== "string") return { ok: false, error: "Source label must be text." };
+  const clean = value.normalize("NFC").trim();
+  if (clean.length > 60) return { ok: false, error: "Keep the source label to 60 characters or fewer." };
+  if (UNSAFE_LABEL_RE.test(clean)) return { ok: false, error: "Remove control characters from the source label." };
+  return { ok: true, value: clean };
+}
+async function matchBadge(ticket) {
+  const h = await digest("id-link-match:" + ticket);
+  return String(parseInt(h.slice(0, 8), 16) % 100).padStart(2, "0");
+}
 
 async function verifyDevice(response,challenge) {
   if (typeof response.id !== "string" || !/^[a-f0-9]{64}$/.test(response.id) ||
@@ -39,10 +55,40 @@ export class PublisherAccounts {
     this.sql(`CREATE TABLE IF NOT EXISTS android_id_links (
       ticket TEXT PRIMARY KEY, code TEXT, expires INTEGER, app_hash TEXT, app_id TEXT,
       device TEXT, browser_hash TEXT, browser_id TEXT, challenge TEXT)`);
+    const linkCols = new Set(this.sql("PRAGMA table_info(android_id_links)").map(r => r.name));
+    const additiveCols = [
+      ["mode", "TEXT NOT NULL DEFAULT 'code'"],
+      ["source_label", "TEXT NOT NULL DEFAULT ''"],
+      ["callback_port", "INTEGER"],
+      ["state", "TEXT NOT NULL DEFAULT 'pending'"],
+      ["approved_at", "INTEGER"],
+      ["relation", "TEXT"],
+      ["note", "TEXT"],
+    ];
+    for (const [col, def] of additiveCols) {
+      if (!linkCols.has(col)) {
+        this.sql(`ALTER TABLE android_id_links ADD COLUMN ${col} ${def}`);
+      }
+    }
     this.sql("CREATE TABLE IF NOT EXISTS auth_buckets (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)");
     for (const table of ["login_nonce","web_sessions","android_grants","android_id_links","auth_buckets"]) {
       this.sql("CREATE INDEX IF NOT EXISTS "+table+"_expiry ON "+table+"(expires)");
     }
+  }
+  profileSummary(id) {
+    let alias = "", avatar = "";
+    if (this.sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='display_profiles'").length) {
+      alias = this.sql("SELECT alias FROM display_profiles WHERE id=?", id)[0]?.alias || "";
+    }
+    if (this.sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='profile_cards'").length) {
+      avatar = this.sql("SELECT avatar FROM profile_cards WHERE id=?", id)[0]?.avatar || "";
+    }
+    return { alias, avatar };
+  }
+  isSessionFresh(sessionHash, owner, now = Date.now()) {
+    const row = this.sql("SELECT expires FROM web_sessions WHERE hash=? AND publisher=? AND expires>?", sessionHash, owner, now)[0];
+    if (!row) return false;
+    return row.expires - lifetime * 1000 >= now - FRESH_SESSION_MS;
   }
   capSessions(publisher, max = 16) {
     const rows = this.sql("SELECT hash FROM web_sessions WHERE publisher=? ORDER BY expires DESC", publisher);
@@ -108,15 +154,18 @@ export class PublisherAccounts {
         return true;
       };
       const who = this.links.identity(session);
+      // Background device sign-in must never replace an active account.
+      if (body.automatic===true && who && (op==="key" || op==="finish"))
+        return reply({error:"An ID is already signed in."},409);
       const changed = ()=>reply({error:"Sign in again with your original ID to continue."},409);
       const original = ()=>who && who.root===who.id && who.root===owner;
       const take = (key,kind)=>typeof key==="string" && this.sql(
         "DELETE FROM login_nonce WHERE ticket=? AND expires>? AND flow=? RETURNING challenge",
         key,now,kind+":"+session
       )[0]?.challenge;
-      const issue = (kind,value)=>{
+      const issue = (kind,value,ttl=180000)=>{
         const key=random();
-        this.sql("INSERT INTO login_nonce VALUES(?,?,?,?)",key,value,kind+":"+session,Date.now()+180000);
+        this.sql("INSERT INTO login_nonce VALUES(?,?,?,?)",key,value,kind+":"+session,Date.now()+ttl);
         return key;
       };
       if (op==="methods") return reply({google:!!this.clientId});
@@ -191,11 +240,15 @@ export class PublisherAccounts {
       if (op==="android-purpose" || op==="android-link-review" || op==="android-link-approve") {
         if (!original() || typeof ticket!=="string" || !/^[0-9a-f]{64}$/.test(ticket)) return changed();
         const row=this.sql("SELECT * FROM android_id_links WHERE ticket=?",ticket)[0];
-        if (op==="android-purpose") return reply({link:!!row});
+        if (op==="android-purpose") return reply({link:!!row, mode:row?.mode ?? null});
         const expired=()=>reply({code:"pairing_code_expired",
           error:"This code expired. Return to the Launchpad app and request a new one."},401);
         if (!row) return expired();
         if (op==="android-link-review") {
+          if (row.mode && row.mode!=="code") {
+            return reply({code:"pairing_code_expired",
+              error:"This link request uses same-machine approval."},409);
+          }
           if (!row.code || typeof response?.code!=="string" || !/^[0-9]{6}$/.test(response.code)) return expired();
           if (row.code!==response.code) {
             this.sql("DELETE FROM android_id_links WHERE ticket=?",ticket);
@@ -210,11 +263,157 @@ export class PublisherAccounts {
             session,owner,ticket);
           return reply({device:row.device});
         }
+        if (row.mode && row.mode!=="code") {
+          return reply({error:"This link request uses same-machine approval."},409);
+        }
         if (row.browser_hash!==session || row.browser_id!==owner || row.challenge ||
             take(approval,"verified")!==owner) return changed();
         const challenge="Link this ID for mutual access with "+owner+"\n"+origin+"\n"+random();
         this.sql("UPDATE android_id_links SET challenge=? WHERE ticket=?",challenge,ticket);
         return reply({approved:true});
+      }
+      if (op==="link-request-same-machine") {
+        if (!original()) return changed();
+        const device = peer === undefined ? owner : peer;
+        if (!validPersonID(device)) return changed();
+        let sourceLabel = "";
+        if (body.sourceLabel !== undefined) {
+          const checked = normalizeSourceLabel(body.sourceLabel);
+          if (!checked.ok) return reply({ error: checked.error }, 400);
+          sourceLabel = checked.value;
+        }
+        let callbackPort = null;
+        if (body.callbackPort !== undefined && body.callbackPort !== null) {
+          if (!validPort(body.callbackPort)) {
+            return reply({ error: "Callback port must be an integer between 1024 and 65535." }, 400);
+          }
+          callbackPort = body.callbackPort;
+        }
+        if (!consumeBucket() || this.sql("SELECT count(*) AS n FROM android_id_links")[0].n>=128)
+          return reply({code:"pairing_rate_limited",retryAfterSeconds:180,
+            error:"Too many active Launchpad requests. Wait a few minutes before trying again."},429,
+            {"retry-after":"180"});
+        const verifier = random(), requestId = await digest(verifier);
+        const expiresAt = now + SAME_MACHINE_TTL;
+        this.sql(
+          `INSERT INTO android_id_links(ticket,code,expires,app_hash,app_id,device,mode,source_label,callback_port,state)
+           VALUES(?,NULL,?,?,?,?,'same_machine',?,?,'pending')`,
+          requestId, expiresAt, session, owner, device, sourceLabel, callbackPort,
+        );
+        return reply({ ok: true, ticket: requestId, verifier, expiresAt, mode: "same_machine" });
+      }
+      if (op==="link-pending-preview") {
+        if (!who || who.id !== who.root) return changed();
+        if (typeof ticket !== "string" || !/^[0-9a-f]{64}$/.test(ticket)) {
+          return reply({ error: "Invalid link request." }, 400);
+        }
+        const row = this.sql(
+          `SELECT * FROM android_id_links
+           WHERE ticket=? AND mode='same_machine' AND state='pending' AND expires>?`,
+          ticket, Date.now(),
+        )[0];
+        if (!row || who.id === row.device || (row.app_id !== row.device && row.app_id !== who.id)) {
+          return reply({ code: "link_request_unavailable", error: "This link request expired or cannot be approved by this account." }, 409);
+        }
+        const previewFlow = "same-approve:" + ticket + ":" + session;
+        this.sql("DELETE FROM login_nonce WHERE flow=?", previewFlow);
+        if (this.sql("SELECT count(*) AS n FROM login_nonce")[0].n >= 512) {
+          return reply({ error: "Approval service is busy. Try again shortly." }, 429);
+        }
+        const ttl = Math.max(1000, Math.min(row.expires, Date.now() + SAME_MACHINE_TTL) - Date.now());
+        const approvalNonce = issue("same-approve:" + ticket, who.id, ttl);
+        const [badge] = await Promise.all([matchBadge(ticket)]);
+        const src = this.profileSummary(row.device);
+        const tgt = this.profileSummary(who.id);
+        return reply({
+          ok: true,
+          sourceId: row.device,
+          sourceAlias: src.alias,
+          sourceAvatar: src.avatar,
+          targetId: who.id,
+          targetAlias: tgt.alias,
+          sourceLabel: row.source_label || "",
+          expiresAt: row.expires,
+          approvalNonce,
+          matchBadge: badge,
+        });
+      }
+      if (op==="link-approve-same-machine") {
+        if (request.headers.get("sec-fetch-site") !== "same-origin") {
+          return reply({ error: "Same-origin approval required." }, 403);
+        }
+        if (body.confirm !== true) {
+          return reply({ error: "Explicit confirmation is required." }, 400);
+        }
+        if (!original()) return changed();
+        if (typeof ticket !== "string" || !/^[0-9a-f]{64}$/.test(ticket) || typeof body.approvalNonce !== "string") {
+          return reply({ error: "Invalid approval request." }, 400);
+        }
+        // Validate relation & note before burning any nonces.
+        let relation = null;
+        if (body.relation !== undefined && body.relation !== null && body.relation !== "") {
+          if (typeof body.relation !== "string" || !LINK_RELATION_SET.has(body.relation)) {
+            return reply({ error: "Choose a valid link relationship." }, 400);
+          }
+          relation = body.relation;
+        }
+        let linkNote = null;
+        if (body.note !== undefined && body.note !== null) {
+          const checked = normalizeLinkNote(body.note);
+          if (!checked.ok) return reply({ error: checked.error }, 400);
+          linkNote = checked.value;
+        }
+        const checkNow = Date.now();
+        const existing = this.sql(
+          `SELECT * FROM android_id_links
+           WHERE ticket=? AND mode='same_machine' AND state='pending' AND expires>?
+             AND device<>? AND (app_id=device OR app_id=?)`,
+          ticket, checkNow, owner, owner,
+        )[0];
+        if (!existing) {
+          return reply({ code: "link_request_unavailable", error: "This link request expired or was already handled." }, 409);
+        }
+        const nonceFlow = "same-approve:" + ticket + ":" + session;
+        const nonceValid = this.sql(
+          "SELECT challenge FROM login_nonce WHERE ticket=? AND expires>? AND flow=?",
+          body.approvalNonce, checkNow, nonceFlow,
+        )[0]?.challenge === owner;
+        if (!nonceValid) {
+          return reply({ error: "Approval session expired. Reopen the prompt and try again." }, 409);
+        }
+        const fresh = this.isSessionFresh(session, owner, checkNow);
+        if (!fresh) {
+          const verified = typeof approval === "string" && take(approval, "verified") === owner;
+          if (!verified) {
+            return reply({ code: "step_up_required", error: "Verify your account before approving this link." }, 409);
+          }
+        }
+        if (take(body.approvalNonce, "same-approve:" + ticket) !== owner) {
+          return reply({ error: "Approval session expired. Reopen the prompt and try again." }, 409);
+        }
+        const challenge = "Link this ID for mutual access with " + owner + "\n" + origin + "\n" + random();
+        const updated = this.sql(
+          `UPDATE android_id_links
+           SET browser_hash=?, browser_id=?, challenge=?, state='approved', approved_at=?, relation=?, note=?
+           WHERE ticket=? AND mode='same_machine' AND state='pending' AND expires>?
+             AND device<>? AND (app_id=device OR app_id=?)
+           RETURNING *`,
+          session, owner, challenge, checkNow, relation, linkNote,
+          ticket, checkNow, owner, owner,
+        )[0];
+        if (!updated) {
+          return reply({ error: "This link request was already handled." }, 409);
+        }
+        let redirectUrl;
+        if (updated.callback_port !== null && updated.callback_port !== undefined && validPort(updated.callback_port)) {
+          redirectUrl = "http://127.0.0.1:" + updated.callback_port + "/callback?ticket=" + ticket + "&approved=1";
+        }
+        return reply({
+          ok: true,
+          approved: true,
+          ticket,
+          ...(redirectUrl ? { redirectUrl } : {}),
+        });
       }
       if (op==="android-link-poll" || op==="android-link-connect") {
         if (!original() || typeof response?.verifier!=="string" || !/^[0-9a-f]{64}$/.test(response.verifier))
@@ -229,20 +428,77 @@ export class PublisherAccounts {
           return active?.root===id && active.id===id;
         };
         if (!direct(session,owner) || !direct(row.browser_hash,row.browser_id)) return changed();
-        if (op==="android-link-poll") return reply({peer:row.browser_id,challenge:row.challenge});
-        if (peer!==row.browser_id || response.id!==row.device.slice(2)) return changed();
-        await verifyDevice(response,row.challenge);
+        if (op==="android-link-poll") {
+          return reply({
+            peer:row.browser_id,
+            challenge:row.challenge,
+            ...(row.mode==="same_machine"
+              ? { mode:"same_machine", state:row.state, ...(row.relation ? { relation:row.relation } : {}) }
+              : {}),
+          });
+        }
+        if (peer!==row.browser_id) return changed();
+        const hasSignature = typeof response.signature === "string" && response.signature.length > 0;
+        if (response?.signature !== undefined && !hasSignature) {
+          return reply({ error: "Invalid device signature." }, 400);
+        }
+        if (hasSignature) {
+          if (response.id!==row.device.slice(2)) return changed();
+          await verifyDevice(response,row.challenge);
+        } else {
+          // Session-key completion is allowed ONLY for same_machine self-device requests
+          // with a fresh session or step-up proof. Never mints a login cookie.
+          if (row.mode !== "same_machine" || row.app_id !== row.device) return changed();
+          const checkNow = Date.now();
+          if (!this.isSessionFresh(session, owner, checkNow) && take(approval, "verified") !== owner) {
+            return reply({ code: "step_up_required", error: "Verify your account before completing this link." }, 409);
+          }
+        }
         // Revalidate after WebCrypto and consume once, even for racing
         // confirmations. Both existing sessions retain their active IDs.
         if (!direct(session,owner) || !direct(row.browser_hash,row.browser_id) ||
             !this.sql("DELETE FROM android_id_links WHERE ticket=? AND expires>? RETURNING ticket",key,Date.now()).length)
           return changed();
         if (!this.links.join(row.device,peer)) return reply({error:"Each ID can link to eight other IDs."},409);
+        if (row.mode==="same_machine" && (row.relation || row.note)) {
+          const rel = row.relation && LINK_RELATION_SET.has(row.relation) ? row.relation : "same_person";
+          const noteText = typeof row.note === "string" ? row.note : "";
+          const doneAt = Date.now();
+          this.links.setLinkMeta(peer, row.device, { relation: rel, note: noteText }, doneAt);
+          this.links.setLinkMeta(row.device, peer, { relation: inverseLinkRelation(rel), note: noteText }, doneAt);
+        }
         return reply({id:owner});
       }
       if (op==="ids") {
         if (!who || who.id!==owner) return changed();
-        return reply({...who,peers:this.links.list(who.root)});
+        const peers = this.links.list(who.root);
+        return reply({
+          ...who,
+          ok: true,
+          active: who.id,
+          readOnly: who.id !== who.root,
+          peers,
+          ids: [who.root, ...peers],
+          links: this.links.describeLinks(who.root),
+        });
+      }
+      if (op==="link-meta") {
+        if (!original() || typeof peer!=="string") return changed();
+        const result = this.links.setLinkMeta(owner, peer, { relation: body.relation, note: body.note ?? "" }, now);
+        if (!result.ok) return reply({ error: result.error }, result.status);
+        return reply(result);
+      }
+      if (op==="link-supersede") {
+        if (!original()) return changed();
+        const result = this.links.setSupersedes(
+          owner,
+          body.olderId,
+          body.newerId,
+          { note: body.note ?? "", remove: body.remove === true },
+          now,
+        );
+        if (!result.ok) return reply({ error: result.error }, result.status);
+        return reply(result);
       }
       if (op==="switch") {
         if (!who || who.id!==owner || typeof peer!=="string" || !this.links.choose(session,who.root,peer))
@@ -295,7 +551,14 @@ export class PublisherAccounts {
           attestationType:"none",
         });
         if (op === "login") options = await generateAuthenticationOptions({rpID,userVerification:"required"});
-        if (op==="google") options = {clientId:this.clientId,nonce:random()};
+        if (op==="google") {
+          const androidReady = androidPresenters(this.androidClientId).length > 0;
+          // Legacy Android HttpURLConnection automatically offers returning
+          // accounts and ignores androidReady. Suppress that optional prompt.
+          if (!androidReady && /^Dalvik[/]/.test(request.headers.get("user-agent") || ""))
+            return reply({error:"Use browser pairing for Google sign-in."},403);
+          options = {clientId:this.clientId,nonce:random(),androidReady};
+        }
         if (op==="key") {
           const purpose = step==="second" ? "Link this ID for mutual access with "+owner :
             step==="verify" ? "Confirm ID linking for "+owner : "ID Launchpad sign-in";

@@ -1,3 +1,11 @@
+// Browser catalog and host shell for standalone roc-web-wasm apps.
+//
+// ABI contract (`../ABI.md`, `web_*` ABI v1; `../../roc-world/ABI.md`):
+// delegates wasm32 guest calls and view/wants parsing to `./runtime.mjs`
+// (`encodeKeyEvent`, `parseTickIntervals`, `parseView`, `wantsPlayers`),
+// session lifecycle to `./embed.mjs` (`WasmSessionPool`, `registerRocWasmApp`),
+// and UTF-8 text/Screen JSON rendering to `./renderer.mjs`.
+
 import { midway, gameKey } from "./midway.mjs";
 import {
   encodeKeyEvent,
@@ -7,6 +15,7 @@ import {
 } from "./runtime.mjs";
 import { renderPlainText, renderScreen, renderSurface } from "./renderer.mjs";
 import { WasmSessionPool, registerRocWasmApp } from "./embed.mjs";
+import { createHostingPersistenceClient } from "./hosting-persistence-client.mjs";
 
 registerRocWasmApp();
 
@@ -65,6 +74,7 @@ const APP_CATALOG = [
     subtitle:g.hint, controls:g.keys.map(([k,v])=>k.toUpperCase()+" "+v).join(" · "),
     seats:g.seats, caps:["layout.self",...g.caps],
   })),
+  { id: "copper-current", name: "Copper Current", category: "games", wasm: "./apps/copper-current-web.wasm", subtitle: "Manually stepped magnetic rail puzzle; switch polarity before the fork to reach the bonus route.", controls: "Tap Switch polarity and Step ahead, or use P/Space. U undoes; R resets.", caps: ["layout.self"] },
   { id: "asteroids", name: "Asteroids", category: "games", wasm: "./apps/asteroids-web.wasm", subtitle: "Vector space shooter with wrap-around physics.", controls: "Left/Right rotate, Up thrust, Space fire.", caps: ["layout.self", "time.tick"] },
   { id: "aurora-reach", exampleLine: "rescue 0", name: "Aurora Reach", category: "games", wasm: "./apps/aurora-reach-web.wasm", subtitle: "Rescue a crew or sail a shared ocean.", controls: "rescue 0 starts a mission. Lowercase wasd steers, uppercase jumps. Enter ocean for Free Sail.", caps: [] },
   { id: "burrow", name: "Burrow", category: "games", wasm: "./apps/burrow-web.wasm", subtitle: "Grid digging puzzle with falling boulders.", controls: "Arrow keys / WASD move and dig.", caps: ["layout.self"] },
@@ -78,10 +88,12 @@ const APP_CATALOG = [
   { id: "battleship", name: "Battleship", category: "games", wasm: "./apps/battleship-web.wasm", subtitle: "Two-player Battleship with per-viewer views and placements committed before play.", controls: "Switch viewer, place or auto-place ships, ready, fire, reveal.", caps: ["layout.self"] },
   { id: "hearts", name: "Hearts", category: "games", wasm: "./apps/hearts-web.wasm", subtitle: "Four-seat Hearts where each seat sees only its own hand, with a committed shuffle revealed after every hand.", controls: "Pick a seat, pass three cards, play a card on your turn.", caps: ["layout.self"] },
   { id: "spades", name: "Spades", category: "games", wasm: "./apps/spades-web.wasm", subtitle: "Partnership Spades where each seat sees only its own hand, with bids, nil, bags and a committed shuffle.", controls: "Pick a seat, bid 1 to 13 or nil, play a card on your turn.", caps: ["layout.self"] },
+  { id: "loom-loop", name: "Loom Loop", category: "games", wasm: "./apps/loom-loop-web.wasm", subtitle: "Accessible over-under weaving puzzle across three distinct strand pairs.", controls: "Tap a crossing or select it with Left/Right; Enter/Space weaves. U undoes and R resets.", caps: ["layout.self"] },
   { id: "cribbage", exampleLine: "as p1", name: "Cribbage", category: "games", wasm: "./apps/cribbage-web.wasm", subtitle: "Two-seat Cribbage to 121 with a hidden crib, pegging to 31 and the show.", controls: "Switch viewer, discard two to the crib, play a card to peg.", caps: ["layout.self"] },
   { id: "liars-dice", exampleLine: "as p1", name: "Liar's Dice", category: "games", wasm: "./apps/liars-dice-web.wasm", subtitle: "Liar's Dice for 2 to 6 seats with hidden dice committed before bidding.", controls: "Switch viewer, roll with a salt, bid, call liar.", caps: ["layout.self"] },
   { id: "hanabi", exampleLine: "as p1", name: "Hanabi", category: "games", wasm: "./apps/hanabi-web.wasm", subtitle: "Cooperative Hanabi for 2 to 5 seats where each seat sees every hand but its own.", controls: "Switch viewer, hint a seat, play or discard a slot.", caps: ["layout.self"] },
   { id: "oh-hell", exampleLine: "as p2", name: "Oh Hell", category: "games", wasm: "./apps/oh-hell-web.wasm", subtitle: "Oh Hell for 3 to 5 seats: exact bids over a 19-hand ladder, trump from the up-card.", controls: "Switch viewer, bid your exact tricks, play a card.", caps: ["layout.self"] },
+  { id: "koi-koi", exampleLine: "as p1", name: "Koi-Koi", category: "games", wasm: "./apps/koi-koi-web.wasm", subtitle: "Two-seat hanafuda: match cards by month, build yaku, stop or call koi-koi.", controls: "Switch viewer, play a card, then koikoi or stop.", caps: ["layout.self"] },
   { id: "skat", exampleLine: "as p3", name: "Skat", category: "games", wasm: "./apps/skat-web.wasm", subtitle: "Three-seat Skat: bid game values, take the skat, play suit, grand or null.", controls: "Switch viewer, bid, hold or pass, pick up and declare, play a card.", caps: ["layout.self"] },
   { id: "pinochle", exampleLine: "as p2", name: "Pinochle", category: "games", wasm: "./apps/pinochle-web.wasm", subtitle: "Four-seat partnership Pinochle with the pinochle deck: bid, name trump, meld and take counters to 150.", controls: "Pick a player, then bid <points> or pass, trump <suit>, play <card>.", caps: ["layout.self"] },
   { id: "mexican-train", exampleLine: "as p1", name: "Mexican Train", category: "games", wasm: "./apps/mexican-train-web.wasm", subtitle: "Mexican Train dominoes for 2 to 4 seats with a double-twelve set: personal trains, the open Mexican train, markers and doubles to cover.", controls: "Pick a player, then play <tile> [mine|mex|p1..p4], draw or pass.", caps: ["layout.self"] },
@@ -89,14 +101,26 @@ const APP_CATALOG = [
   { id: "kakuro", exampleLine: "hint", name: "Kakuro", category: "games", wasm: "./apps/kakuro-web.wasm", subtitle: "Kakuro cross sums: digits 1 to 9 in every run, adding up to the clue with no repeats.", controls: "set <row> <col> <digit>, clear, mark pencil digits, check or hint.", caps: ["layout.self"] },
   { id: "pentomino-tiling", exampleLine: "show F", name: "Pentomino Tiling", category: "games", wasm: "./apps/pentomino-tiling-web.wasm", subtitle: "Tile a sixty-cell rectangle with all twelve pentominoes, turned and flipped as you like.", controls: "show <piece>, place <piece> <orientation> <row> <col>, remove, undo or hint.", caps: ["layout.self"] },
   { id: "nonogram-picross", name: "Nonogram Picross", category: "games", wasm: "./apps/nonogram-picross-web.wasm", subtitle: "Fill the grid from row and column run clues to reveal a hidden picture; every deal has one solution.", controls: "Tap to fill, secondary click to mark empty, or type fill, mark and row commands.", caps: ["layout.self"] },
+  { id: "sudoku", name: "Sudoku", category: "games", wasm: "./apps/sudoku-web.wasm", subtitle: "Fill the 9x9 grid so no row, column or box repeats a digit; every deal has one solution.", controls: "Tap a cell to select it, type 1-9 to place, 0 to clear, n and a digit for a pencil mark.", caps: ["layout.self"] },
+  { id: "hitori", name: "Hitori", category: "games", wasm: "./apps/hitori-web.wasm", subtitle: "Shade cells so no digit repeats in a line, shaded cells never touch and the rest stay connected.", controls: "Tap to shade or unshade, secondary click to circle a kept cell, or type shade, circle and clear commands.", caps: ["layout.self"] },
+  { id: "lights-out", name: "Lights Out", category: "games", wasm: "./apps/lights-out-web.wasm", subtitle: "Press lights to toggle them and their neighbours until the whole 5x5 board is dark; every deal is solvable.", controls: "Tap a light to press it, or type press and par commands.", caps: ["layout.self"] },
+  { id: "mahjong-solitaire", name: "Mahjong Solitaire", category: "games", wasm: "./apps/mahjong-solitaire-web.wasm", subtitle: "Clear the 144-tile Turtle by removing free matching pairs; every deal can be cleared, with shuffle and undo.", controls: "Tap two free matching tiles, or type match, select, undo and shuffle commands.", caps: ["layout.self"] },
+  { id: "killer-sudoku", name: "Killer Sudoku", category: "games", wasm: "./apps/killer-sudoku-web.wasm", subtitle: "Sudoku with dashed cages whose digits must add up to their totals without repeating; seeded deals with one solution.", controls: "Tap a cell to select it, then type a digit, 0 to clear or n and a digit for a pencil mark.", caps: ["layout.self"] },
+  { id: "hex-minesweeper", name: "Hex Minesweeper", category: "games", wasm: "./apps/hex-minesweeper-web.wasm", subtitle: "Clear a hexagonal minefield where every cell counts its six neighbours; the first reveal is always safe.", controls: "Tap to reveal or chord, secondary click to flag, or type reveal, flag and chord commands.", caps: ["layout.self"] },
   { id: "slitherlink", name: "Slitherlink", category: "games", wasm: "./apps/slitherlink-web.wasm", subtitle: "Draw one closed loop so each number counts its loop sides; every deal has one solution.", controls: "Click an edge to draw, cross or clear it; right-click to cross. Or type line|cross|clear h <row> <col> / v <row> <col>, new <seed> [5|7|10].", caps: ["layout.self"] },
   { id: "sokoban", name: "Sokoban Episodes", category: "games", wasm: "./apps/sokoban-web.wasm", subtitle: "Push every crate onto a goal across seven warehouse episodes, with undo and best scores.", controls: "Click a cell next to the player to step, or type u, d, l, r, a run like uurd, undo, restart and episode <1-7>.", caps: ["layout.self"] },
   { id: "traffic-jam", name: "Traffic Jam", category: "games", wasm: "./apps/traffic-jam-web.wasm", subtitle: "Slide cars and trucks along their lanes to get the red car out of eight gridlocked lots graded by par.", controls: "Click a vehicle to select it, then click an empty cell in line to slide it, or type moves like Bl2, undo, restart and episode <1-8>.", caps: ["layout.self"] },
+  { id: "joust-flap", name: "Joust Flap", category: "games", wasm: "./apps/joust-flap-web.wasm", subtitle: "Flap a mount around a lava arena and unseat enemy riders from above across three waves.", controls: "Type f to flap, a and d to steer; grab eggs before they hatch.", caps: ["layout.self", "time.tick"] },
+  { id: "horde-survival", name: "Horde Survival", category: "games", wasm: "./apps/horde-survival-web.wasm", subtitle: "Last 480 beats as monsters pour in; weapons fire on their own and every level up offers three upgrades.", controls: "Type w, a, s or d to walk and x to stop; 1-3 pick an upgrade.", caps: ["layout.self", "time.tick"] },
+  { id: "gauntlet-crawl", name: "Gauntlet Crawl", category: "games", wasm: "./apps/gauntlet-crawl-web.wasm", subtitle: "Real-time co-op dungeon: shoot the generators, grab keys and food before your health drains, and find the exit on three floors.", controls: "W A S D walk, F fires, G drinks a potion, 1-4 picks a hero; player 2 joins with I J K L, U and O.", caps: ["layout.self", "time.tick"] },
+  { id: "missile-command", name: "Missile Command", category: "games", wasm: "./apps/missile-command-web.wasm", subtitle: "Real-time arcade defence: launch interceptors from three silos to stop warheads and splitting MIRVs before they reach six cities.", controls: "W A S D aim, J K L fire the left, middle or right silo, F fires the nearest.", caps: ["layout.self", "time.tick"] },
   { id: "fillomino", name: "Fillomino", category: "games", wasm: "./apps/fillomino-web.wasm", subtitle: "Fill the grid so every region of equal numbers has exactly that many cells; every deal has one solution.", controls: "Click to count a cell up, right-click to count down, or type set <row> <col> <1-9>, clear and row commands.", caps: ["layout.self"] },
   { id: "peg-solitaire", name: "Peg Solitaire", category: "games", wasm: "./apps/peg-solitaire-web.wasm", subtitle: "Jump pegs on the 33-hole English board until one is left, ideally in the centre.", controls: "Click a peg, then a highlighted hole; right-click undoes. Or type jump <row,col> <row,col>, undo, reset and new.", caps: ["layout.self"] },
   { id: "pair-paths", name: "Pair Paths", category: "games", wasm: "./apps/pair-paths-web.wasm", subtitle: "Join each pair of matching letters with non-crossing paths that fill the whole grid.", controls: "Tap an endpoint, then tap cells to extend its path; right-click clears. Or type draw <letter> <row,col> ..., clear, reset and new.", caps: ["layout.self"] },
   { id: "cube-drills", name: "Doubling Cube Drills", category: "games", wasm: "./apps/cube-drills-web.wasm", subtitle: "Ten short bear-off positions: no double, double/take or double/pass, scored against exact cube equities.", controls: "Type nd, dt or dp, or click the answer bar: x 0 no double, 1 double/take, 2 double/pass.", caps: ["layout.self"] },
   { id: "shogi", name: "Shogi", category: "games", wasm: "./apps/shogi-web.wasm", subtitle: "Japanese chess for two at one screen: drops, promotion, nifu and uchifuzume, check, checkmate and fourfold repetition.", controls: "Type USI moves like 7g7f, P*5e or 8h2b+, or click a piece then a square; click a hand row (y 9 sente, 10 gote) to drop. Right-click declines an optional promotion.", caps: ["layout.self"] },
+  { id: "hnefatafl", exampleLine: "f10 e10", name: "Hnefatafl", category: "games", wasm: "./apps/hnefatafl-web.wasm", subtitle: "Viking tafl siege for two at one screen: custodial captures, a king who escapes to a corner or is closed in on four sides.", controls: "Type a move as two squares, files a-k and ranks 1-11 from the bottom, like f10 e10. Enter reset to start again.", caps: [] },
+  { id: "quiet-march", exampleLine: "2 3 4", name: "Quiet March", category: "games", wasm: "./apps/quiet-march-web.wasm", subtitle: "Two caravans race for one bridge with sealed plans and bids from a shrinking purse.", controls: "Each caravan types two cells from 0 to 6 and a bid, like 2 3 4; caravan A seals first. Enter reset to start again.", caps: [] },
   { id: "holdem", exampleLine: "as p1", name: "Texas Hold'em", category: "games", wasm: "./apps/holdem-web.wasm", subtitle: "Texas Hold'em for 2 to 6 seats where each seat sees only its own hole cards, with side pots and a committed shuffle.", controls: "Pick a seat, then fold, check, call, bet, raise or go all in on your turn.", caps: ["layout.self"] },
   { id: "gin-rummy", exampleLine: "take", name: "Gin Rummy", category: "games", wasm: "./apps/gin-rummy-web.wasm", subtitle: "Two-player Gin Rummy where each player sees only their own hand, with knocks, gin, layoffs and undercuts.", controls: "Pick a player, take or pass the upcard, draw, then discard, knock or go gin.", caps: ["layout.self"] },
   { id: "falling-sand-lab", name: "Falling Sand Lab", category: "games", wasm: "./apps/falling-sand-lab-web.wasm", subtitle: "An element sandbox: sand, water, oil, fire, wood, acid and wall on a 40 by 20 grid.", controls: "Click to paint, or type pick <element>, paint <col> <row>, tick <n> and clear.", caps: ["layout.self", "time.tick"] },
@@ -151,6 +175,7 @@ const APP_CATALOG = [
   { id: "trip-cost", exampleLine: "trip 300 30 3.5 2", name: "Trip Cost", category: "viewers", wasm: "./apps/trip-cost-web.wasm", subtitle: "Share fuel costs for a drive.", controls: "Enter miles, miles per gallon, price per gallon and travelers.", caps: [] },
   { id: "paint-plan", exampleLine: "paint 420 2 350 10", name: "Paint Plan", category: "viewers", wasm: "./apps/paint-plan-web.wasm", subtitle: "Estimate the cans for a project.", controls: "Enter area, coats, coverage per can and extra percent.", caps: [] },
   { id: "wallpaper-rolls", exampleLine: "roll 14 2.4 0.53 10.05 0.53 1.5", name: "Wallpaper Rolls", category: "viewers", wasm: "./apps/wallpaper-rolls-web.wasm", subtitle: "Estimate rolls from wall size, pattern repeat and openings.", controls: "Enter wall length and height, roll width and length, pattern repeat and opening area in metres.", caps: [] },
+  { id: "moving-load-estimator", exampleLine: "add bedroom medium 6", name: "Moving Load Estimator", category: "viewers", wasm: "./apps/moving-load-estimator-web.wasm", subtitle: "Volume per room, the van size that carries it and a packing checklist.", controls: "Add boxes, furniture or sizes in cm by room; switch m³ or ft³.", caps: [] },
   { id: "pwm-frequency", exampleLine: "pwm 1kHz 25 5", name: "PWM Calculator", category: "viewers", wasm: "./apps/pwm-frequency-web.wasm", subtitle: "Turn frequency and duty into pulse times, and solve timer prescalers.", controls: "Enter pwm <frequency> <duty %> [volts], period <period> <high time>, or timer <clock> <frequency> [bits] [duty %].", caps: [] },
   { id: "serial-baud-timing", exampleLine: "uart 9600 8 n 1 16000000", name: "Serial Baud Timing", category: "viewers", wasm: "./apps/serial-baud-timing-web.wasm", subtitle: "Frame time, throughput and baud error for a UART setting.", controls: "Enter baud rate, data bits, parity n/e/o, stop bits and optionally a clock in hertz.", caps: [] },
   { id: "ohms-led-divider", exampleLine: "led supply=5 vf=2 i=20mA", name: "Ohm, LED and Divider", category: "viewers", wasm: "./apps/ohms-led-divider-web.wasm", subtitle: "Work out Ohm's law, LED series resistors and voltage dividers with exact decimals.", controls: "Try ohm v=5 r=150, led supply=5 vf=2 i=20mA or divider vin=9 r1=10k r2=10k.", caps: ["layout.self"] },
@@ -167,6 +192,7 @@ const APP_CATALOG = [
   { id: "poll", name: "Poll", category: "viewers", wasm: "./apps/poll-web.wasm", subtitle: "Plurality, approval, or ranked-choice voting with one ballot each.", controls: "Ask, add options, vote by number, close.", caps: ["layout.self"] },
   { id: "whiteboard", exampleLine: "note 0 0 yellow hello", name: "Whiteboard", category: "viewers", wasm: "./apps/whiteboard-web.wasm", subtitle: "A shared board of notes, frames and links with locks, dot voting and cursors, merged in any order.", controls: "Switch participants, place notes and frames, link, move, lock, vote, sync.", caps: ["layout.self"] },
   { id: "bookmarks", name: "Bookmarks", category: "viewers", wasm: "./apps/bookmarks-web.wasm", subtitle: "Save links, clip page text so it outlives the page, search it all.", controls: "Add a URL, tag, clip, find, import or export a bookmark file.", caps: ["layout.self"] },
+  { id: "diff-patch-view", exampleLine: "paste", name: "Diff & Patch Hunk Viewer", category: "viewers", wasm: "./apps/diff-patch-view-web.wasm", subtitle: "Paste a unified diff and read it per file and per hunk, side by side.", controls: "Enter paste, the diff lines, then end. Then stats, hunk <n>, side <n>, next or prev.", caps: [] },
   { id: "qotd", name: "QOTD", category: "viewers", wasm: "./apps/qotd-web.wasm", subtitle: "Deterministic daily quote with curated fallback.", controls: "Inspect daily quote and submit additions.", caps: ["layout.self"] },
   { id: "recommendations", name: "Recommendations", category: "viewers", wasm: "./apps/recommendations-web.wasm", subtitle: "Versioned provenance envelopes with read-authority filtering.", controls: "Browse merged Recent, Recommendations, and Activity.", caps: ["layout.self"] },
 
@@ -709,6 +735,82 @@ btnLoad.addEventListener("click", () => {
   screenHost.focus();
   setStatus(`Restored ${activeAppMeta.name} snapshot (${snap.length} bytes).`);
 });
+
+const nodePersistenceClient = createHostingPersistenceClient();
+if (btnSave?.parentElement && typeof document.createElement === "function") {
+  const btnSaveNode = document.createElement("button");
+  btnSaveNode.type = "button";
+  btnSaveNode.id = "btn-save-node";
+  btnSaveNode.className = "btn";
+  btnSaveNode.textContent = "Save to Node";
+  const btnLoadNode = document.createElement("button");
+  btnLoadNode.type = "button";
+  btnLoadNode.id = "btn-load-node";
+  btnLoadNode.className = "btn";
+  btnLoadNode.textContent = "Load from Node";
+  btnSave.parentElement.append(btnSaveNode, btnLoadNode);
+
+  btnSaveNode.addEventListener("click", async () => {
+    if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+    const snap = sessionPool.getSnapshot(activeSessionId);
+    const instanceId = `wasm-${activeAppMeta.id}`;
+    try {
+      let epoch = 1;
+      try {
+        const existing = await nodePersistenceClient.getInstance(instanceId);
+        epoch = existing.instance?.write_lease_epoch ?? 1;
+      } catch (err) {
+        if (err?.status === 404) {
+          await nodePersistenceClient.createInstance({
+            instanceId,
+            appId: activeAppMeta.id,
+            policy: "autosaved",
+            writeLeaseEpoch: 1,
+          });
+        } else {
+          throw err;
+        }
+      }
+      const saved = await nodePersistenceClient.putAutoSave(instanceId, {
+        tick: Date.now(),
+        writeLeaseEpoch: epoch,
+        state: snap,
+        milestone: true,
+      });
+      setStatus(`Saved ${activeAppMeta.name} to node (${instanceId} seq=${saved.seq}).`);
+    } catch (err) {
+      localStorage.setItem(`roc-web-wasm:snapshot:${activeAppMeta.id}`, snap);
+      setStatus(`Node save unavailable (${err.message}); saved locally instead.`);
+    }
+  });
+
+  btnLoadNode.addEventListener("click", async () => {
+    if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+    const instanceId = `wasm-${activeAppMeta.id}`;
+    try {
+      const latest = await nodePersistenceClient.getLatestAutoSave(instanceId);
+      const snap = latest.state_utf8;
+      if (!snap) {
+        setStatus(`Node snapshot for ${activeAppMeta.name} is empty.`);
+        return;
+      }
+      sessionPool.restoreSnapshot(activeSessionId, snap);
+      render();
+      screenHost.focus();
+      setStatus(`Loaded ${activeAppMeta.name} from node (seq=${latest.checkpoint?.seq}).`);
+    } catch (err) {
+      const fallback = localStorage.getItem(`roc-web-wasm:snapshot:${activeAppMeta.id}`);
+      if (fallback) {
+        sessionPool.restoreSnapshot(activeSessionId, fallback);
+        render();
+        screenHost.focus();
+        setStatus(`Node load unavailable (${err.message}); restored local snapshot.`);
+      } else {
+        setStatus(`No node or local snapshot for ${activeAppMeta.name}.`);
+      }
+    }
+  });
+}
 
 renderCategoryTabs();
 const initialHash = window.location.hash.replace(/^#/, "");

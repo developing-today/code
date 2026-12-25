@@ -1,4 +1,6 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
 
 # A two-player game of Farkle with six dice, first to 10,000 points.
 #
@@ -60,7 +62,7 @@ init = |seed| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if model.winner != "" {
@@ -88,7 +90,7 @@ roll = |model| {
         List.drop_last(six_slots, 6 - count),
         { rng: model.rng, dice: [] },
         |acc, _i| {
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             { rng: next, dice: List.append(acc.dice, 1 + next % 6) }
         },
     )
@@ -99,17 +101,20 @@ roll = |model| {
     }
 }
 
-## Set aside the dice at the given positions ("k" then digits 1-6). Every
-## chosen die has to score, or nothing happens.
+## Set aside the dice at the given positions ("k" then digits 1-6, with spaces
+## or commas between them if you like). Every chosen die has to score, or
+## nothing happens.
 keep : Model, Str -> Model
 keep = |model, action| {
     bytes = Str.to_utf8(action)
-    positions = List.map(List.drop_first(bytes, 1), |b| b.to_u64() - 48)
+    digits = List.keep_if(List.drop_first(bytes, 1), |b| b != 32 and b != 44)
+    in_range = List.all(digits, |b| b >= 49 and b <= 54)
+    # Only digits have a position: subtracting 48 from anything lower overflows.
+    positions = if in_range { List.map(digits, |b| b.to_u64() - 48) } else { [] }
     first_is_k = match List.first(bytes) {
         Ok(b) => b == 107
         Err(_) => Bool.False
     }
-    in_range = List.all(List.drop_first(bytes, 1), |b| b >= 49 and b <= 54)
     distinct = List.all(positions, |p| List.len(List.keep_if(positions, |q| q == p)) == 1)
     shown = List.len(model.dice)
     if !first_is_k or List.len(positions) == 0 or !in_range or !distinct or !List.all(positions, |p| p <= shown) {
@@ -218,9 +223,9 @@ snapshot = |model| {
         "r"
     }
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
-    padding = bytes_to_str(List.drop_last(twenty_zeros, 14 + List.len(model.dice)), "")
+    padding = RocText.text_of(List.drop_last(twenty_zeros, 14 + List.len(model.dice)))
     farkled = if model.farkled == "" "-" else model.farkled
-    "${model.turn}${phase}${model.left.to_str()}${dice}${padding}${pad(model.turn_points, 5)}${pad(model.x_score, 5)}${pad(model.o_score, 5)}${farkled}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${model.turn}${phase}${model.left.to_str()}${dice}${padding}${RocText.zero_pad(model.turn_points, 5)}${RocText.zero_pad(model.x_score, 5)}${RocText.zero_pad(model.o_score, 5)}${farkled}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: a known side and
@@ -283,71 +288,7 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "farkle attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, key|
-    match RocJson.as_number(field(value, key)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## One entry per die rolled; only the count matters.
 six_slots : List(U64)
@@ -363,7 +304,7 @@ other = |turn| if turn == "X" "O" else "X"
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
-        Ok(b) => bytes_to_str([b], "")
+        Ok(b) => RocText.text_of([b])
         Err(_) => ""
     }
 
@@ -453,10 +394,10 @@ action_of = |ev|
 ## Only the click-classified primary `release` counts.
 click_action : RocJson -> Str
 click_action = |doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-    x = u64_field(doc, "x")
-    y = u64_field(doc, "y")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+    x = RocJson.get_number_u64_or(doc, "x", 255)
+    y = RocJson.get_number_u64_or(doc, "y", 255)
     die = x / 4 + 1
     if !is_click {
         ""
@@ -495,13 +436,6 @@ number_at = |bytes, start, width| {
 }
 
 ## `n` in decimal, padded with zeros to `width` digits.
-pad : U64, U64 -> Str
-pad = |n, width| {
-    text = n.to_str()
-    short = width - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 
@@ -522,6 +456,10 @@ expect scores_anything([2, 2, 3, 3, 4, 4]) and scores_anything([4, 4, 4, 2])
 # A roll shows dice from the seed; keeping scoring dice moves to a choice.
 expect run(3, ["roll"]).dice  == [4, 1, 4, 2, 6, 3] and run(3, ["roll"]).phase == "keep"
 expect view(run(3, ["roll"])) == " 4   1   4   2   6   3  \n[roll] [bank]\nX 0 | O 0\nturn X 0 points 6 dice left\nnext=keep"
+
+# Text that is not a list of dice is ignored, whatever bytes it holds.
+expect List.all(["X 0", "k 0", "k/", "k!", "k", "k 7", "1 3"], |text| run(3, ["roll", text]) == run(3, ["roll"]))
+expect run(5, ["roll", "k 1, 2, 4 5 6"]) == run(5, ["roll", "k12456"]) and run(5, ["roll", "k12456"]).phase == "decide"
 expect {
     kept = run(3, ["roll", "k2"])
     kept.dice == [4, 4, 2, 6, 3] and kept.turn_points == 100 and kept.left == 5 and kept.phase == "decide"

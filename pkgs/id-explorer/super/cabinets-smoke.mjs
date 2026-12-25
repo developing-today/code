@@ -6,7 +6,11 @@ import {cabinetURL} from './cabinet.mjs'
 import {catalog} from './play.mjs'
 import {selectGames} from './curation.mjs'
 
-const immersive=process.argv.includes('--immersive')
+if(process.argv.length>3||(process.argv.length===3&&process.argv[2]!=='--immersive')){
+  console.error('Unexpected argument:',process.argv[2]==='--immersive'?process.argv[3]:process.argv[2])
+  process.exit(2)
+}
+const immersive=process.argv[2]==='--immersive'
 const origin='https://id-launchpad.developing-today.workers.dev'
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true})
 const failed=[]
@@ -42,6 +46,13 @@ try{
   await context.routeWebSocket('**/*',socket=>socket.close())
   const games=titles.filter(g=>g.launch)
   assert.equal(games.length,22)
+  // Rotation can remove Garden from the front bank. Keep all 22 selected
+  // surfaces and exercise the shared live plot even on those rotations.
+  if(!games.some(g=>g.id==='garden')){
+    const garden=available.find(g=>g.id==='garden')
+    assert.ok(garden?.launch,'Garden is missing from the public catalog')
+    games.push(garden)
+  }
   let passed=0,playerFrames=0,gardenLivePlot=0,hostedShells=0
   const hostedPaths=['/try/live/','/try/reach/','/try/haven/','/try/realms/','/try/tables/','/try/flight/','/try/crew/','/try/signal/']
   for(const game of games){
@@ -171,4 +182,5 @@ try{
   }
   console.log(`Cabinet checks ${passed}/${games.length}: player frames=${playerFrames}, garden live plot=${gardenLivePlot} (read-only), hosted shells=${hostedShells} (no live session). Play, scoring, peer activity, returning to the same cabinet, and the two native games are verified separately.`)
   assert.equal(failed.length,0,failed.join(', '))
+  assert.equal(gardenLivePlot,1,'Garden live plot must run exactly once')
 }finally{await browser.close()}

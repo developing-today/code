@@ -11,7 +11,11 @@ use std::fs;
 #[cfg(feature = "sandbox-exec")]
 use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr};
+#[cfg(feature = "web")]
+use std::path::Path;
 use std::path::PathBuf;
+#[cfg(feature = "web")]
+use std::sync::RwLock;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, ensure};
@@ -34,6 +38,8 @@ use tracing::error;
 use tracing::warn;
 
 use crate::app_manifest::DiscoveredApp;
+#[cfg(feature = "web")]
+use crate::app_manifest::{AppCatalog, AppCatalogDelta};
 
 #[cfg(feature = "sandbox-exec")]
 use id_worlds::sandbox::{Sandbox, SandboxLimits, WorldInstance};
@@ -1003,18 +1009,26 @@ struct NativeAppSlot {
     platforms: std::collections::BTreeSet<String>,
 }
 
+/// One coherent catalog snapshot used by the shared web host executor.
+#[cfg(feature = "web")]
+#[derive(Debug)]
+struct NativeAppSnapshot {
+    catalog: AppCatalog,
+    apps: BTreeMap<String, NativeAppSlot>,
+}
+
 /// Wasmtime-backed [`id_web::default_home::NativeAppExecutor`] wired into
 /// `id-web`'s `DefaultHomeState` by `id serve` for `/native/{app}`,
 /// `/embed/{app}`, and `/compat/{gopher,gemini}/{app}/*`.
 #[cfg(feature = "web")]
 #[derive(Debug)]
 pub(super) struct ServeNativeAppExecutor {
-    apps: BTreeMap<String, NativeAppSlot>,
+    snapshot: RwLock<NativeAppSnapshot>,
 }
 
 #[cfg(feature = "web")]
 impl ServeNativeAppExecutor {
-    pub(super) fn from_discovered(discovered_apps: &[DiscoveredApp]) -> Self {
+    fn slots_from_discovered(discovered_apps: &[DiscoveredApp]) -> BTreeMap<String, NativeAppSlot> {
         let mut apps = BTreeMap::new();
         for app in discovered_apps {
             let mut platforms = std::collections::BTreeSet::new();
@@ -1041,14 +1055,35 @@ impl ServeNativeAppExecutor {
                 },
             );
         }
-        Self { apps }
+        apps
+    }
+
+    pub(super) fn load(apps_root: impl AsRef<Path>) -> Self {
+        let catalog = AppCatalog::load(apps_root);
+        let apps = Self::slots_from_discovered(&catalog.snapshot().apps);
+        Self {
+            snapshot: RwLock::new(NativeAppSnapshot { catalog, apps }),
+        }
+    }
+
+    /// Explicitly refresh the app metadata used by the running web host.
+    pub(super) fn reload(&self) -> AppCatalogDelta {
+        let mut snapshot = self
+            .snapshot
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let delta = snapshot.catalog.reload_with_delta();
+        snapshot.apps = Self::slots_from_discovered(&snapshot.catalog.snapshot().apps);
+        delta
     }
 }
 
 #[cfg(feature = "web")]
 impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
     fn supports_app(&self, app_id: &str, platform_id: &str) -> bool {
-        self.apps
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        snapshot
+            .apps
             .get(app_id)
             .is_some_and(|slot| slot.platforms.contains(platform_id))
     }
@@ -1058,7 +1093,8 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
         app_id: &str,
         platform_id: &str,
     ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
-        let slot = self.apps.get(app_id)?;
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        let slot = snapshot.apps.get(app_id)?;
         if !slot.platforms.contains(platform_id) {
             return None;
         }
@@ -1109,7 +1145,8 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
         platform_id: &str,
         input: &str,
     ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
-        let slot = self.apps.get(app_id)?;
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        let slot = snapshot.apps.get(app_id)?;
         if !slot.platforms.contains(platform_id) {
             return None;
         }
@@ -1165,7 +1202,8 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
         platform_id: &str,
         input: &str,
     ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
-        let slot = self.apps.get(app_id)?;
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        let slot = snapshot.apps.get(app_id)?;
         if !slot.platforms.contains(platform_id) {
             return None;
         }
@@ -1275,6 +1313,46 @@ mod tests {
             manifest.push_str(block);
         }
         fs::write(dir.join("app.toml"), manifest).unwrap();
+    }
+
+    /// Oracle: after an explicit catalog reload, the same executor Arc
+    /// installed in a running host accepts exactly the freshly declared
+    /// platform set, and the delta is the deterministic ID-sorted diff.
+    #[cfg(all(feature = "web", feature = "sandbox-exec"))]
+    #[test]
+    fn serve_native_app_executor_reload_updates_shared_host_catalog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apps_dir = tmp.path().join("apps");
+        write_synthetic_app(
+            &apps_dir,
+            "stable",
+            Some("[platforms]\nsupported = [\"roc-html\"]\n"),
+        );
+        let executor = Arc::new(ServeNativeAppExecutor::load(&apps_dir));
+        let host_executor: Arc<dyn id_web::default_home::NativeAppExecutor> = executor.clone();
+        assert!(host_executor.supports_app("stable", PLATFORM_HTML));
+        assert!(!host_executor.supports_app("stable", PLATFORM_GOPHER));
+        assert!(!host_executor.supports_app("added", PLATFORM_HTML));
+
+        write_synthetic_app(
+            &apps_dir,
+            "stable",
+            Some("[platforms]\nsupported = [\"roc-gopher\"]\n"),
+        );
+        write_synthetic_app(
+            &apps_dir,
+            "added",
+            Some("[platforms]\nsupported = [\"roc-html\"]\n"),
+        );
+
+        let delta = executor.reload();
+        assert_eq!(delta.added, vec!["added".to_owned()]);
+        assert_eq!(delta.changed, vec!["stable".to_owned()]);
+        assert!(delta.removed.is_empty());
+        assert!(!host_executor.supports_app("stable", PLATFORM_HTML));
+        assert!(host_executor.supports_app("stable", PLATFORM_GOPHER));
+        assert!(host_executor.supports_app("added", PLATFORM_HTML));
+        assert_eq!(executor.reload(), AppCatalogDelta::default());
     }
 
     #[cfg(not(feature = "world-state"))]
@@ -1931,8 +2009,7 @@ mod tests {
             .join("..")
             .join("..")
             .join("apps");
-        let discovered = discover_apps(&apps_root);
-        let executor = ServeNativeAppExecutor::from_discovered(&discovered.apps);
+        let executor = ServeNativeAppExecutor::load(&apps_root);
 
         assert!(executor.supports_app("sheets", PLATFORM_HTML));
         assert!(executor.supports_app("docs-viewer", PLATFORM_GOPHER));

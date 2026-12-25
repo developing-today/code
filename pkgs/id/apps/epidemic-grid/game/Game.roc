@@ -16,6 +16,10 @@
 # under the grid stacks the three compartments over time.
 #
 # Small is 12 by 8 people, Medium 16 by 10 and Large 20 by 12.
+import rng.Rng
+import lib.RocList
+import kit.Tape
+
 Person : { status : U64, days : U64 }
 Count : { sick : U64, immune : U64 }
 Model : {
@@ -67,27 +71,6 @@ chart_rows = 6
 chart_columns : U64
 chart_columns = 32
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 width : U64 -> U64
 width = |size| if size == 1 { 12 } else if size == 2 { 16 } else { 20 }
 
@@ -131,10 +114,10 @@ Mixing : { people : List(Person), rng : U64 }
 
 mix : Model -> Mixing
 mix = |m|
-    List.fold(indices(List.len(m.people)), { people: m.people, rng: m.rng }, |acc, c| {
-        roll = sample(acc.rng, 10)
+    List.fold(RocList.indices(List.len(m.people)), { people: m.people, rng: m.rng }, |acc, c| {
+        roll = Rng.park_miller_sample(acc.rng, 10)
         if roll.index < m.mobility {
-            way = sample(roll.rng, 4)
+            way = Rng.park_miller_sample(roll.rng, 4)
             q = neighbour(m.size, c, way.index)
             if q == missing {
                 { ..acc, rng: way.rng }
@@ -151,17 +134,17 @@ Spreading : { next_people : List(Person), rng : U64 }
 
 spread : Model, Mixing -> Spreading
 spread = |m, mixed|
-    List.fold(indices(List.len(mixed.people)), { next_people: [], rng: mixed.rng }, |acc, c| {
+    List.fold(RocList.indices(List.len(mixed.people)), { next_people: [], rng: mixed.rng }, |acc, c| {
         p = person_at(mixed.people, c)
         if p.status == susceptible {
-            exposed = List.count_if(indices(4), |dir| {
+            exposed = List.count_if(RocList.indices(4), |dir| {
                 q = neighbour(m.size, c, dir)
                 q != missing and person_at(mixed.people, q).status == infected
             })
             if exposed == 0 {
                 { ..acc, next_people: List.append(acc.next_people, p) }
             } else {
-                roll = sample(acc.rng, 100)
+                roll = Rng.park_miller_sample(acc.rng, 100)
                 odds = exposed * m.transmission * 10
                 caught = roll.index < (if odds > 100 { 100 } else { odds })
                 { next_people: List.append(acc.next_people, if caught { { status: infected, days: 0 } } else { p }), rng: roll.rng }
@@ -263,7 +246,7 @@ glyph = |m, c| {
 board : Model -> Str
 board = |m| {
     w = width(m.size)
-    Str.join_with(List.map(indices(height(m.size)), |y| Str.join_with(List.map(indices(w), |x| glyph(m, y * w + x)), "")), "\n")
+    Str.join_with(List.map(RocList.indices(height(m.size)), |y| Str.join_with(List.map(RocList.indices(w), |x| glyph(m, y * w + x)), "")), "\n")
 }
 
 ## One chart column per tick, or per group of ticks once there are more than
@@ -273,7 +256,7 @@ column_counts = |m| {
     total = List.len(m.history)
     group = (total + chart_columns - 1) / chart_columns
     columns = (total + group - 1) / group
-    List.map(indices(columns), |j| {
+    List.map(RocList.indices(columns), |j| {
         last = if (j + 1) * group > total { total - 1 } else { (j + 1) * group - 1 }
         List.get(m.history, last) ?? { sick: 0, immune: 0 }
     })
@@ -295,7 +278,7 @@ chart : Model -> Str
 chart = |m| {
     people = List.len(m.people)
     columns = column_counts(m)
-    Str.join_with(List.map(indices(chart_rows), |row| "|${Str.join_with(List.map(columns, |count| cell(people, count, row)), "")}|"), "\n")
+    Str.join_with(List.map(RocList.indices(chart_rows), |row| "|${Str.join_with(List.map(columns, |count| cell(people, count, row)), "")}|"), "\n")
 }
 
 ## The message line is worked out from the state, so a replay shows the same.
@@ -333,29 +316,18 @@ records = |m| {
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, step_key)
+
+step_key : Model, Str -> Model
+step_key = |m, key| update(m, 1, key)
 
 # The header holds the seed and the size; the tape holds every accepted
 # input, so restore rebuilds the knobs, patient zero and the outbreak.
 snapshot : Model -> Str
-snapshot = |m| "EG1${(m.seed + 10).to_str()}${m.size.to_str()}${m.path}"
+snapshot = |m| Tape.write("EG1", m.seed, m.size, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("EG1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        size = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or size < 1 or size > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, size), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "EG1", { seeds: seed_count, levels: 3, budget: max_path }, start, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

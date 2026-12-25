@@ -47,6 +47,7 @@ git fetch origin
 git reset --hard HEAD~1            # drop old manifest-only commit
 git rebase origin/main             # automatically skips landed commits
 ```
+
 Then remove the landed PRs from `prs[]` in `PR_SERIES_MANIFEST.{json,md}` (optionally recording them in `merged_prs[]`), renumber the remaining PRs `PR-01..PR-MM` and patches `0001..MMMM`, commit the manifest, and run `sync-drive-patches.sh`. The script automatically moves the old `MMMM+1..NNNN` patches to Google Drive Trash!
 
 ---
@@ -56,6 +57,7 @@ Then remove the landed PRs from `prs[]` in `PR_SERIES_MANIFEST.{json,md}` (optio
 **Why plain `git rebase origin/main` fails:** A GitHub squash-merge collapses commits `1..m` into a single commit on `origin/main` whose `git patch-id` does **not** match any individual commit `1..m`. Replaying `1..m` on top of the squash commit causes spurious conflicts.
 
 **Correct procedure (zero false conflicts):**
+
 1. Look up `last_producer_commit_sha` — the last commit SHA of the highest contiguous squash-merged PR (either from `MERGE_LEDGER.json`, `git log`, or the previous `PR_SERIES_MANIFEST.json`).
 2. Drop the old manifest-only commit and transplant **only** the unmerged suffix onto `origin/main`:
    ```bash
@@ -72,6 +74,7 @@ Then remove the landed PRs from `prs[]` in `PR_SERIES_MANIFEST.{json,md}` (optio
 ## Case D: True 3-Way Merge Conflicts During Rebase or `git am`
 
 ### On the Producer side (`git rebase`):
+
 - Remember during `git rebase`, `--ours` is **upstream (`origin/main`)** and `--theirs` is **your commit being replayed**!
 - **Lockfiles (`Cargo.lock`, `bun.lock`, `package-lock.json`, `flake.lock`):** Never hand-resolve lockfiles:
   ```bash
@@ -84,6 +87,7 @@ Then remove the landed PRs from `prs[]` in `PR_SERIES_MANIFEST.{json,md}` (optio
 - **If an upstream API signature changed:** Either fix directly inside the conflicting commit during rebase OR create a `git commit --fixup <sha>` and squash via `git rebase -i --autosquash origin/main` before syncing Drive so every commit in the patch series compiles cleanly on its own.
 
 ### On the Integrator side (`git am --3way`):
+
 - Always `git fetch origin` first so `base_sha` is in your local object store (`git am --3way` falls back to exact 3-way merge using the `index <old>..<new>` blob hashes in the patch!).
 - If `git am --3way` stops on a conflict:
   1. Resolve the conflict, run `git add <resolved>`, and `git am --continue`.

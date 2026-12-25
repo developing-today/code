@@ -30,3 +30,4 @@ RFC 3339 defines a strict, unambiguous Internet Date/Time Format representing a 
 ## 4. Spec-Gen and Verification Implications
 
 - API and audit-log timestamp specifications should cite RFC 3339 explicitly, reject hour `24` and omitted offsets, distinguish `Z` (unknown local offset) from `+00:00` (explicit UTC reference) when local-offset semantics matter, and avoid emitting `-00:00` for ISO 8601:2000+ interoperability.
+  - G. Klyne, C. Newman, *Date and Time on the Internet: Timestamps*, IETF RFC 3339, Standards Track, July 2002 (`https://www.rfc-editor.org/info/rfc3339/`).

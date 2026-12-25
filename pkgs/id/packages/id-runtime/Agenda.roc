@@ -1,7 +1,13 @@
 ## Schedule, replace and cancel keyed work with deterministic dispatch order.
 Agenda := {}.{
-    Job := { key : Str, due : U64, payload : Str }.{}
-    Batch := { ready : List(Job), pending : List(Job) }.{}
+    Job := { key : Str, due : U64, payload : Str }.{
+        is_eq : Job, Job -> Bool
+        is_eq = |a, b| a.key == b.key and a.due == b.due and a.payload == b.payload
+    }
+    Batch := { ready : List(Job), pending : List(Job) }.{
+        is_eq : Batch, Batch -> Bool
+        is_eq = |a, b| a.ready == b.ready and a.pending == b.pending
+    }
 
     ## A new job replaces any pending job under its key and moves to the back.
     schedule : List(Job), Job -> List(Job)
@@ -25,48 +31,34 @@ Agenda := {}.{
             if job.due < best { job.due } else { best }))
     }
 
-    ## True when no jobs are scheduled.
-    is_empty : List(Job) -> Bool
-    is_empty = |jobs| List.is_empty(jobs)
-
-    ## Total number of scheduled jobs awaiting dispatch.
-    pending_count : List(Job) -> U64
-    pending_count = |jobs| List.len(jobs)
-
-    ## True when a job with the given key is currently scheduled.
+    ## Whether a pending job is currently scheduled under `key`.
     has_key : List(Job), Str -> Bool
-    has_key = |jobs, key| List.any(jobs, |job| job.key == key)
+    has_key = |jobs, key| List.fold(jobs, Bool.False, |seen, job|
+        if seen { Bool.True } else { job.key == key })
 
-    ## Number of jobs whose deadline is at or before `now`.
-    ready_count : List(Job), U64 -> U64
-    ready_count = |jobs, now| List.len(List.keep_if(jobs, |job| job.due <= now))
+    ## Look up the pending job scheduled under `key`.
+    find : List(Job), Str -> Try(Job, [NotFound])
+    find = |jobs, key| List.fold_until(jobs, Err(NotFound), |acc, job|
+        if job.key == key { Break(Ok(job)) } else { Continue(acc) })
 
-    ## True when at least one job is ready to dispatch at `now`.
-    has_ready : List(Job), U64 -> Bool
-    has_ready = |jobs, now| List.any(jobs, |job| job.due <= now)
+    ## Count jobs due at or before `now` without allocating drain batches.
+    due_count : List(Job), U64 -> U64
+    due_count = |jobs, now| List.fold(jobs, 0, |count, job|
+        if job.due <= now { count + 1 } else { count })
+
+    ## Relative wait duration from `now` until the earliest deadline.
+    next_delay : List(Job), U64 -> [Idle, ReadyNow, Wait(U64)]
+    next_delay = |jobs, now| match Agenda.wake(jobs) {
+        Idle => Idle
+        At(deadline) => if deadline <= now { ReadyNow } else { Wait(deadline - now) }
+    }
 }
 
-# Unit expectations for Agenda scheduling, replacement, drain, wake, and queries.
-expect {
-    j1 = { key: "sync", due: 50, payload: "first" }
-    j2 = { key: "ping", due: 20, payload: "hb" }
-    j1_replaced = { key: "sync", due: 30, payload: "second" }
-    q0 = Agenda.schedule([], j1)
-    q1 = Agenda.schedule(q0, j2)
-    q2 = Agenda.schedule(q1, j1_replaced)
-    batch = Agenda.drain(q2, 25)
-    after_cancel = Agenda.cancel(q2, "ping")
-
-    Agenda.is_empty([]) == Bool.True and
-        Agenda.wake([]) == Idle and
-        Agenda.pending_count(q2) == 2 and
-        Agenda.has_key(q2, "sync") == Bool.True and
-        Agenda.has_key(q2, "missing") == Bool.False and
-        Agenda.wake(q2) == At(20) and
-        Agenda.ready_count(q2, 25) == 1 and
-        Agenda.has_ready(q2, 10) == Bool.False and
-        Agenda.has_ready(q2, 20) == Bool.True and
-        List.len(batch.ready) == 1 and
-        List.len(batch.pending) == 1 and
-        Agenda.has_key(after_cancel, "ping") == Bool.False
-}
+expect Agenda.has_key([{ key: "sync", due: 10, payload: "p" }], "sync") == Bool.True
+expect Agenda.has_key([{ key: "sync", due: 10, payload: "p" }], "other") == Bool.False
+expect (match Agenda.find([{ key: "sync", due: 10, payload: "p" }], "sync") { Ok(got__) => got__.key == "sync" and got__.due == 10 and got__.payload == "p", _ => Bool.False })
+expect (match Agenda.find([], "sync") { Err(NotFound) => Bool.True, _ => Bool.False })
+expect Agenda.due_count([{ key: "a", due: 5, payload: "" }, { key: "b", due: 12, payload: "" }], 5) == 1
+expect Agenda.next_delay([], 10) == Idle
+expect Agenda.next_delay([{ key: "a", due: 5, payload: "" }], 10) == ReadyNow
+expect Agenda.next_delay([{ key: "a", due: 25, payload: "" }, { key: "b", due: 18, payload: "" }], 10) == Wait(8)

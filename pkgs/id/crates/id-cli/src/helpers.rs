@@ -191,7 +191,7 @@ fn format_match_cli(m: &TaggedMatch, format: &str) -> String {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// use id_cli::helpers::print_matches_cli;
 ///
 /// // Print results grouped by query

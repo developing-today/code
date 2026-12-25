@@ -24,7 +24,9 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function enabled(env: InitialBindingRouteEnv): env is InitialBindingRouteEnv & { TENANCY_REGISTRY_WRITE_TOKEN: string } {
+function enabled(
+  env: InitialBindingRouteEnv,
+): env is InitialBindingRouteEnv & { TENANCY_REGISTRY_WRITE_TOKEN: string } {
   return typeof env.TENANCY_REGISTRY_WRITE_TOKEN === "string" && /^\S{1,4096}$/.test(env.TENANCY_REGISTRY_WRITE_TOKEN);
 }
 
@@ -138,7 +140,8 @@ export async function handleInitialBindingRequest(req: Request, env: InitialBind
     if (!url.pathname.startsWith(PREFIX)) return json({ error: "not_found" }, 404);
     if (url.pathname === ACCOUNT_READ_PATH || url.pathname === BINDING_READ_PATH) {
       if (req.method !== "GET") throw new FailClosed(405, "method_not_allowed", "registry read route requires GET");
-      if (!enabled(env)) throw new FailClosed(503, "registry_read_unconfigured", "trusted registry read token is required");
+      if (!enabled(env))
+        throw new FailClosed(503, "registry_read_unconfigured", "trusted registry read token is required");
       const match = /^Bearer (\S{1,4096})$/.exec(req.headers.get("authorization") ?? "");
       if (!match || !(await sameToken(match[1]!, env.TENANCY_REGISTRY_WRITE_TOKEN))) {
         throw new FailClosed(401, "registry_read_auth_required", "valid registry authorization is required");

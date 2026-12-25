@@ -56,3 +56,9 @@ Multi-step workflows spanning independent services or federated nodes cannot use
 3. [Debezium Outbox Event Router Documentation](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html)
 4. [AWS Builders' Library: Making Retries Safe with Idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
 5. [PostgreSQL `SELECT` Documentation (`FOR UPDATE SKIP LOCKED`)](https://www.postgresql.org/docs/current/sql-select.html)
+| Integration Pattern | Recommended Default for ID | Guardrail |
+| :--- | :--- | :--- |
+| Local DB + webhook / index update | Write domain row + `outbox_events` row in one SQLite/Postgres transaction | Never fire external HTTP webhooks inside an open DB transaction |
+| Relay mechanism | Simple bounded-batch SQL polling relay + wake-up notification channel | Avoid requiring Kafka/Debezium for self-hosted single-node installs |
+| Delivery semantics | At-least-once with deterministic `event_id` (`UUIDv7` or ULID) header | Document consumer deduplication requirements on every webhook payload |
+| Failure isolation | Per-destination backoff + persistent DLQ table after `max_attempts` | Never let one offline webhook block other destinations' outbox drain |

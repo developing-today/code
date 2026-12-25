@@ -25,3 +25,4 @@
 ## 3. Spec-Gen and Verification Implications
 
 - Developer workflow and CLI harness specs invoking `cargo run` should explicitly separate Cargo flags from binary arguments with `--`, set `default-run` in multi-binary packages (or always pass `--bin`), and account for `cargo run` inheriting the caller's current working directory rather than the package root.
+  - The Cargo Book: *The Manifest Format* (`https://doc.rust-lang.org/cargo/reference/manifest.html`).

@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 fn base_declaration() -> IntranetDeclaration {
     let boundary = BoundaryDeclaration::new(BoundaryDeclarationBody {
         capability: CapabilityKind::Network,
-        scope: ScopeRef::Server("srv-b40".to_string()),
+        scope: ScopeRef::Server("srv-b40".to_owned()),
         subject_class: SubjectClass::Server,
         evidence_req: EvidenceRequirement {
             minimum_assurance: AssuranceLevel::SelfDeclared,
@@ -30,7 +30,7 @@ fn base_declaration() -> IntranetDeclaration {
         data_ref: None,
         enabled: true,
         version: 4,
-        declared_by: ActorId("admin".to_string()),
+        declared_by: ActorId("admin".to_owned()),
         declared_at: 100,
     })
     .expect("valid boundary declaration");
@@ -45,12 +45,12 @@ fn base_declaration() -> IntranetDeclaration {
         .collect(),
         required_points: BTreeSet::new(),
         required: BTreeSet::new(),
-        ip_ranges: vec!["10.0.0.0/8".to_string()],
-        overlay_peers: ["peer-alice".to_string()].into_iter().collect(),
-        mtls_identities: ["spiffe://corp.example/alice".to_string()]
+        ip_ranges: vec!["10.0.0.0/8".to_owned()],
+        overlay_peers: ["peer-alice".to_owned()].into_iter().collect(),
+        mtls_identities: ["spiffe://corp.example/alice".to_owned()]
             .into_iter()
             .collect(),
-        idp_issuers: ["idp.corp.example".to_string()].into_iter().collect(),
+        idp_issuers: ["idp.corp.example".to_owned()].into_iter().collect(),
         idp_min_assurance: AssuranceLevel::OrgAttested,
         failure: FailureBehaviour::Deny,
         step_up: StepUpPolicy {
@@ -63,7 +63,7 @@ fn base_declaration() -> IntranetDeclaration {
             privacy: Vec::new(),
         },
         break_glass: Some(BreakGlassPolicy {
-            role: "oncall-admin".to_string(),
+            role: "oncall-admin".to_owned(),
         }),
     }
 }
@@ -109,7 +109,7 @@ fn declaration_validation_catches_all_structural_errors() {
     );
 
     let mut empty_peer = base.clone();
-    empty_peer.overlay_peers.insert("".to_string());
+    empty_peer.overlay_peers.insert("".to_owned());
     assert!(matches!(
         empty_peer.validate(),
         Err(IntranetError::EmptyIdentity(_))
@@ -117,7 +117,7 @@ fn declaration_validation_catches_all_structural_errors() {
 
     let mut empty_bg = base;
     empty_bg.break_glass = Some(BreakGlassPolicy {
-        role: "".to_string(),
+        role: "".to_owned(),
     });
     assert!(matches!(
         empty_bg.validate(),

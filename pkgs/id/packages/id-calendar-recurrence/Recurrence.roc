@@ -1,13 +1,71 @@
 ## Civil, timezone-free recurrence for the personal-calendar witness.
 Recurrence := {}.{
-    Date := { year : U64, month : U64, day : U64 }.{}
-    MonthEnd := [SkipMonth, LastDay].{}
-    Weekday := [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday].{}
+    Date := { year : U64, month : U64, day : U64 }.{
+        is_eq : Date, Date -> Bool
+        is_eq = |a, b| a.year == b.year and a.month == b.month and a.day == b.day
+    }
+    MonthEnd := [SkipMonth, LastDay].{
+        is_eq : MonthEnd, MonthEnd -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : MonthEnd -> U64
+        rank = |value| match value {
+            SkipMonth => 0
+            LastDay => 1
+        }
+    }
+    Weekday := [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday].{
+        is_eq : Weekday, Weekday -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Weekday -> U64
+        rank = |value| match value {
+            Monday => 0
+            Tuesday => 1
+            Wednesday => 2
+            Thursday => 3
+            Friday => 4
+            Saturday => 5
+            Sunday => 6
+        }
+    }
     Rule := [Monthly({ anchor : U64, month_end : MonthEnd }), Weekly(List(Weekday))].{}
     Preview := { dates : List(Date), truncated : Bool }.{}
-    PreviewFailure := [InvalidDate, ReversedWindow, InvalidLimit, InvalidAnchor, NoWeekdays].{}
-    WeeklyFailure := [InvalidDate, NoWeekdays, NoLaterDate].{}
-    Failure := [InvalidDate, InvalidAnchor, NoLaterDate].{}
+    PreviewFailure := [InvalidDate, ReversedWindow, InvalidLimit, InvalidAnchor, NoWeekdays].{
+        is_eq : PreviewFailure, PreviewFailure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : PreviewFailure -> U64
+        rank = |value| match value {
+            InvalidDate => 0
+            ReversedWindow => 1
+            InvalidLimit => 2
+            InvalidAnchor => 3
+            NoWeekdays => 4
+        }
+    }
+    WeeklyFailure := [InvalidDate, NoWeekdays, NoLaterDate].{
+        is_eq : WeeklyFailure, WeeklyFailure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : WeeklyFailure -> U64
+        rank = |value| match value {
+            InvalidDate => 0
+            NoWeekdays => 1
+            NoLaterDate => 2
+        }
+    }
+    Failure := [InvalidDate, InvalidAnchor, NoLaterDate].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Failure -> U64
+        rank = |value| match value {
+            InvalidDate => 0
+            InvalidAnchor => 1
+            NoLaterDate => 2
+        }
+    }
 
     ## Validate a civil date without selecting a recurrence rule.
     is_valid_date : Date -> Bool

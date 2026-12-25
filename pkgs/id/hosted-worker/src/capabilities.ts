@@ -80,12 +80,7 @@ export interface ClassifiedCloudflareError {
   reason: string;
 }
 
-export type CapabilityStatus =
-  | "available"
-  | "unconfigured"
-  | "misconfigured"
-  | "unentitled"
-  | "transient_error";
+export type CapabilityStatus = "available" | "unconfigured" | "misconfigured" | "unentitled" | "transient_error";
 
 export interface CapabilityEntry {
   status: CapabilityStatus;
@@ -494,22 +489,25 @@ function checkWorldCallerContext(env: CapabilitiesEnv): CapabilityEntry {
   return unavailable("misconfigured", "world_caller_context_misconfigured");
 }
 
-function userBlobEntry(env: CapabilitiesEnv, jurisdiction: Jurisdiction, observedErrors?: CapabilitiesOptions["observedErrors"]): CapabilityEntry {
+function userBlobEntry(
+  env: CapabilitiesEnv,
+  jurisdiction: Jurisdiction,
+  observedErrors?: CapabilitiesOptions["observedErrors"],
+): CapabilityEntry {
   const key = `blobs_${jurisdiction}` as const;
-  const binding =
-    jurisdiction === "us" ? env.BLOBS_US : jurisdiction === "eu" ? env.BLOBS_EU : env.BLOBS_FEDRAMP;
+  const binding = jurisdiction === "us" ? env.BLOBS_US : jurisdiction === "eu" ? env.BLOBS_EU : env.BLOBS_FEDRAMP;
   const base = checkBinding(binding, hasR2BucketShape, "blobs_unavailable", KNOWN_ENTITLEMENT_CODES[key]);
   return applyObservedError(base, key, observedErrors);
 }
 
-function worldBlobEntry(env: CapabilitiesEnv, jurisdiction: Jurisdiction, observedErrors?: CapabilitiesOptions["observedErrors"]): CapabilityEntry {
+function worldBlobEntry(
+  env: CapabilitiesEnv,
+  jurisdiction: Jurisdiction,
+  observedErrors?: CapabilitiesOptions["observedErrors"],
+): CapabilityEntry {
   const key = `world_blobs_${jurisdiction}` as const;
   const binding =
-    jurisdiction === "us"
-      ? env.WORLD_BLOBS_US
-      : jurisdiction === "eu"
-        ? env.WORLD_BLOBS_EU
-        : env.WORLD_BLOBS_FEDRAMP;
+    jurisdiction === "us" ? env.WORLD_BLOBS_US : jurisdiction === "eu" ? env.WORLD_BLOBS_EU : env.WORLD_BLOBS_FEDRAMP;
   const base = checkBinding(binding, hasWorldR2BucketShape, "world_blobs_unavailable", KNOWN_ENTITLEMENT_CODES[key]);
   return applyObservedError(base, key, observedErrors);
 }
@@ -519,10 +517,7 @@ function worldBlobEntry(env: CapabilitiesEnv, jurisdiction: Jurisdiction, observ
  * bindings, jurisdictions, auth gates, and optional tiers are available
  * versus failing closed.
  */
-export function buildCapabilitiesReport(
-  env: CapabilitiesEnv,
-  options: CapabilitiesOptions,
-): CapabilitiesReport {
+export function buildCapabilitiesReport(env: CapabilitiesEnv, options: CapabilitiesOptions): CapabilitiesReport {
   const observed = options.observedErrors;
   const jurisdictions = {} as Record<Jurisdiction, JurisdictionCapabilities>;
   const availableJurisdictions: Jurisdiction[] = [];
@@ -542,9 +537,7 @@ export function buildCapabilitiesReport(
   }
 
   const bindings = {
-    user_do: options.hasPrimaryUserNamespace
-      ? available()
-      : unavailable("unconfigured", "jurisdiction_unavailable"),
+    user_do: options.hasPrimaryUserNamespace ? available() : unavailable("unconfigured", "jurisdiction_unavailable"),
     tenant_ops: checkBinding(
       env.TENANT_OPS,
       (v) => isRecord(v) && typeof v.get === "function",
@@ -581,11 +574,7 @@ export function buildCapabilitiesReport(
       "world_session_unavailable",
     ),
     queues: applyObservedError(
-      checkBinding(
-        env.QUEUES,
-        (v) => isRecord(v) && typeof v.send === "function",
-        "queues_unavailable",
-      ),
+      checkBinding(env.QUEUES, (v) => isRecord(v) && typeof v.send === "function", "queues_unavailable"),
       "queues",
       observed,
     ),
@@ -610,11 +599,7 @@ export function buildCapabilitiesReport(
   };
 
   const secretsAndUrls = {
-    asset_cdn_base_url: checkHttpsBaseUrl(
-      env.ASSET_CDN_BASE_URL,
-      "asset_cdn_unconfigured",
-      "asset_cdn_misconfigured",
-    ),
+    asset_cdn_base_url: checkHttpsBaseUrl(env.ASSET_CDN_BASE_URL, "asset_cdn_unconfigured", "asset_cdn_misconfigured"),
     r2_signed_url_secret: checkSecretToken(
       env.R2_SIGNED_URL_SECRET,
       "r2_signed_url_secret_unconfigured",
@@ -649,11 +634,7 @@ export function buildCapabilitiesReport(
   ];
   const allAvailable = allEntries.every((entry) => entry.status === "available");
 
-  const overall: CapabilitiesReport["overall"] = !coreReady
-    ? "fail_closed"
-    : allAvailable
-      ? "ready"
-      : "degraded";
+  const overall: CapabilitiesReport["overall"] = !coreReady ? "fail_closed" : allAvailable ? "ready" : "degraded";
 
   return {
     schema: CAPABILITIES_SCHEMA,
@@ -669,11 +650,7 @@ export function buildCapabilitiesReport(
 }
 
 /** HTTP handler for `GET|HEAD /v1/capabilities`. Never leaks env secrets. */
-export function handleCapabilitiesRequest(
-  req: Request,
-  env: CapabilitiesEnv,
-  options: CapabilitiesOptions,
-): Response {
+export function handleCapabilitiesRequest(req: Request, env: CapabilitiesEnv, options: CapabilitiesOptions): Response {
   const headers = {
     "content-type": "application/json",
     "cache-control": "no-store",

@@ -5,6 +5,11 @@ app [program] {
 
 import lib.Ui
 
+# ABI reference: targets `./platform.roc` and `../roc-world/package.roc`,
+# implementing the 8-callback Plaza ABI v1 in `../roc-world/ABI.md`
+# (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`,
+# `restore`) with semantic `Ui` JSON output and total `restore` fallback.
+
 Model : { count : U64 }
 
 program = { init, update, view, layout, records, wants, snapshot, restore }

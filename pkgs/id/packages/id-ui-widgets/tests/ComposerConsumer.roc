@@ -50,3 +50,30 @@ expect match Composer.project(" hello\n", 7, Composer.Access.Writable) {
     }
     _ => Bool.False
 }
+
+expect match (
+    Composer.replacement_budget("AéZ", 1, 3, "猫", 4),
+    Composer.replacement_budget("AéZ", 1, 3, "", 4),
+    Composer.replacement_budget("AéZ", 4, 4, "🙂", 8),
+    Composer.replacement_budget("", 0, 0, "", 4),
+) {
+    (Ok(overflow_edit), Ok(delete_edit), Ok(append_edit), Ok(empty_edit)) =>
+        overflow_edit.bytes == 5 and overflow_edit.remaining == 0 and overflow_edit.overflow == 1
+        and delete_edit.bytes == 2 and delete_edit.remaining == 2 and delete_edit.overflow == 0
+        and append_edit.bytes == 8 and append_edit.remaining == 0 and append_edit.overflow == 0
+        and empty_edit.bytes == 0 and empty_edit.remaining == 4
+    _ => Bool.False
+}
+
+expect match (
+    Composer.replacement_budget("AéZ", 2, 3, "x", 4),
+    Composer.replacement_budget("AéZ", 1, 2, "x", 4),
+    Composer.replacement_budget("AéZ", 3, 1, "", 4),
+    Composer.replacement_budget("AéZ", 0, 18446744073709551615, "", 4),
+    Composer.replacement_budget("AéZ", 0, 0, "", 0),
+) {
+    (Err(Composer.ReplacementFailure.SplitCodepoint), Err(Composer.ReplacementFailure.SplitCodepoint),
+     Err(Composer.ReplacementFailure.InvalidRange), Err(Composer.ReplacementFailure.InvalidRange),
+     Err(Composer.ReplacementFailure.BadLimit)) => Bool.True
+    _ => Bool.False
+}

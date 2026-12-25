@@ -13,3 +13,22 @@ Four or more in an unbroken row, column or diagonal after the tide wins. Lines d
 - Send `reset` to start over. In paired mode only a seat can reset and only before the first move or after the result. A participant who disconnects during a paired game must return with the same ID to continue.
 
 The world stores both seat IDs, the cursor and at most 25 placement codes. Restoring a checkpoint replays the legal placements. Each host sends one lower-case command per event. The hotseat sequence `xsxwddxsxwxsxwddx` wins for X across the top row.
+
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "tide-lines"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/tide-lines`):
+
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `wasm_bundle = "web/tide-lines-web.wasm"`), `roc-stdio` (`stdio/main.roc`)
+- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["players"]`
+- **Host capability subscription (`wants`) & tests:** `game/Game.roc` unconditionally emits `{"v":1,"subscribe":["players"],"requests":[]}` and defines 12 inline `expect` checks.
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/tide-lines/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/tide-lines/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tide-lines/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tide-lines/stdio/build.sh
+```

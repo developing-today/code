@@ -2,7 +2,7 @@
 
 Oracle: checked-in route constants, worker bindings and consumer wiring.
 The report must preserve the configured D1 route and distinguish the
-claimant's D1 reader from the still-direct-Turso helper.
+claimant's D1 reader from the queue-aware SQL helper.
 """
 
 from pathlib import Path
@@ -40,6 +40,14 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         self.assertIn(route, REPORT)
         self.assertIn("QUEUE_BROKER_TURSO_URL", REPORT)
 
+        # Both deploy paths must select D1 even for a broker artifact
+        # built before the compiled-in URL changed.
+        registry = (ROOT / "pkgs/deploy/services.nix").read_text()
+        broker = registry.split("  queue-broker = {", 1)[1].split("\n  };", 1)[0]
+        self.assertIn(f'QUEUE_BROKER_TURSO_URL = "{route}";', broker)
+        home = (ROOT / "nixos/home/fleet-runtime.nix").read_text()
+        self.assertIn(f"Environment=QUEUE_BROKER_TURSO_URL={route}", home)
+
     def test_hosted_queue_binding_matches_the_configured_d1_database(self):
         config = (ROOT / "pkgs/fleet/hosted-worker/wrangler.toml").read_text()
         self.assertIn('binding = "QUEUE_D1"', config)
@@ -55,7 +63,8 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         self.assertIn('LEDGER_TOKEN_NAME = "turso.fleet-queue-rw-token"', caller)
         self.assertIn("/v2/pipeline", caller)
         self.assertNotIn("TURSO_EXEC", caller)
-        self.assertIn(".aws-us-east-1.turso.io/v2/pipeline", helper)
+        self.assertIn(f'FLEET_QUEUE_D1_URL = "{route}"', helper)
+        self.assertIn("helper routes fleet-queue to D1", REPORT)
         self.assertIn("claimant now targets", REPORT)
         self.assertIn("sentinel task ID `0`", REPORT)
         self.assertIn("not used by this reader", REPORT)

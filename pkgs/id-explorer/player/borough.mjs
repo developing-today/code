@@ -4,9 +4,10 @@ export const boroughPad = {
   keys: [
     ["stair-01","Queue 0–1"], ["stair-12","Queue 1–2"], ["step","Step"],
     ["left","←"], ["up","↑"], ["down","↓"], ["right","→"],
-    ["harvest","Mine"], ["light","Light"], ["descend","Next district"], ["retry","Retry"],
+    ["harvest","Mine"], ["light","Light"], ["undo","Undo"], ["retry","Retry"],
+    ["descend","Next district"],
   ],
-  hint: "Tap a room to walk there. Queue stairs with 1 or 2, then Step (Space) to build. Arrows or WASD move. H mines two blocks, L lights a beacon, N continues. Retry keeps earlier stars.",
+  hint: "Tap a room to walk there. Queue stairs with 1 or 2, then Step (Space) to build. Arrows or WASD move. H mines two blocks, L lights a beacon, N continues. Undo steps back; Retry keeps earlier stars.",
 };
 const actions = new Map([["h","Harvest"],["harvest","Harvest"],["l","Light"],["light","Light"],
   ["n","Descend"],["descend","Descend"],["retry","Retry"]]);
@@ -127,11 +128,12 @@ export function renderBorough(surface,r,input) {
   surface.replaceChildren(map);
 }
 
-export function boroughTools(keys,r) {
+export function boroughTools(keys,r,canUndo=false) {
   const {worker:w} = r;
   const available = {
     "stair-01":r.stair_01==="closed", "stair-12":r.stair_12==="closed",
     harvest:r.mines[w.depth]===w.slot, light:r.targets[w.depth]===w.slot && r.basalt_available>0,
+    undo:canUndo,
     descend:r.clear && r.stage<12,
   };
   for (const el of keys.querySelectorAll("button")) {

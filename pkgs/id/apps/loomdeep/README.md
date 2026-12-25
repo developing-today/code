@@ -16,18 +16,18 @@ Two halls share an underground machine. Feed your workers, excavate new floors, 
 
 ### Moving through the caves
 
-| Control | Action |
-| --- | --- |
-| Left or right, A or D | Run, or drill through a wall in your path |
-| Up or W | Jump, then hold to use the jet boots |
-| Down or S | Mine underfoot |
-| Space or Drill | Mine ahead without walking |
-| Tap or drag | Dig a specific nearby block |
-| 1 or Pulse | Clear a pocket of rock, including nearby hot vents |
-| 2 or Flare | Illuminate the cavern and stun creatures for eight seconds |
-| 3 or Tonic | Restore two health and 35 lamp energy |
-| Escape or P | Pause |
-| R or Return | Bank your haul and leave the mine |
+| Control               | Action                                                     |
+| --------------------- | ---------------------------------------------------------- |
+| Left or right, A or D | Run, or drill through a wall in your path                  |
+| Up or W               | Jump, then hold to use the jet boots                       |
+| Down or S             | Mine underfoot                                             |
+| Space or Drill        | Mine ahead without walking                                 |
+| Tap or drag           | Dig a specific nearby block                                |
+| 1 or Pulse            | Clear a pocket of rock, including nearby hot vents         |
+| 2 or Flare            | Illuminate the cavern and stun creatures for eight seconds |
+| 3 or Tonic            | Restore two health and 35 lamp energy                      |
+| Escape or P           | Pause                                                      |
+| R or Return           | Bank your haul and leave the mine                          |
 
 Bedrock cannot be mined. Look left or right for gaps in a shelf. Bounce on a creature to earn coins. Glowcaps restore lamp energy. Packed too much stone? Open **Pack** to turn a spare into coins. Excess ore is sold automatically. Inventory in town pays more for rarities. Hearts and coins don’t take up pack space.
 
@@ -64,10 +64,10 @@ Tap a building in the village to see the cost and outcome of a job. You can back
 
 From cave 2 you can pick one traveling companion per cave without spending a day. Keep your current companion as long as you like.
 
-| Companion | Bonus | When to pick |
-| --- | --- | --- |
-| Flick, the moth | +2 food per Mine | Mining during a lean winter |
-| Mica, the mole | +2 ore per Dig | Building quickly when ore is scarce |
+| Companion           | Bonus                  | When to pick                                |
+| ------------------- | ---------------------- | ------------------------------------------- |
+| Flick, the moth     | +2 food per Mine       | Mining during a lean winter                 |
+| Mica, the mole      | +2 ore per Dig         | Building quickly when ore is scarce         |
 | Pip, the salamander | 2 less damage per Dive | Taking the longer route on a tight deadline |
 
 At floor 36 each camp rank costs four spendable medals. Choose garden for more food from farming, forge for more ore from mining, or ward for more healing from repairs. Each rank adds one to that benefit. Split three ranks or specialize. Your journal keeps all medals ever earned.
@@ -148,23 +148,23 @@ Try **Build**, **Keep** and **Raid** to change strategy. Send a whole 12-charact
 
 Both halls fetch instructions from the same pre-day memory. Each worker acts for its own hall regardless of whose code it reads. On reaching slot 12 a worker executes rival slot zero. At 24 it wraps home. A, B and C spend a shared stock in that order. Later writes to the same slot win. The patch takes precedence over all incoming writes for that day. An unaffordable action still moves the worker.
 
-| Code | Effect |
-| --- | --- |
-| F | Farm 5 food in spring or summer, 3 in autumn, 1 in winter |
-| M | Mine 3 ore |
-| B | Build a floor for 6 ore each, rising to 9 after three floors |
-| G | Spend 3 ore to recover up to 4 HP when hurt |
-| S | Spend 2 ore to inflict 1 damage and erase rival slot (current address + 2) modulo 12 |
-| C | Spend 1 ore to copy the next live instruction into rival slot (current address + 3) modulo 12 |
-| P | Spend 2 ore to restore the planned code and block incoming writes this day |
-| J | Move back five cells instead of advancing |
-| H | Return to this worker's starting address |
-| ? | Skip the next instruction if at least 14 food remains |
-| V | Carve the next public works project when its depth and resource requirements are met |
-| O | Skip the next instruction if at least 9 ore remains |
-| D | Skip the next instruction at full health with intact memory |
-| N | Wait one day and advance normally |
-| . | A damaged slot costs 2 HP to execute. Only live memory can contain it |
+| Code | Effect                                                                                        |
+| ---- | --------------------------------------------------------------------------------------------- |
+| F    | Farm 5 food in spring or summer, 3 in autumn, 1 in winter                                     |
+| M    | Mine 3 ore                                                                                    |
+| B    | Build a floor for 6 ore each, rising to 9 after three floors                                  |
+| G    | Spend 3 ore to recover up to 4 HP when hurt                                                   |
+| S    | Spend 2 ore to inflict 1 damage and erase rival slot (current address + 2) modulo 12          |
+| C    | Spend 1 ore to copy the next live instruction into rival slot (current address + 3) modulo 12 |
+| P    | Spend 2 ore to restore the planned code and block incoming writes this day                    |
+| J    | Move back five cells instead of advancing                                                     |
+| H    | Return to this worker's starting address                                                      |
+| ?    | Skip the next instruction if at least 14 food remains                                         |
+| V    | Carve the next public works project when its depth and resource requirements are met          |
+| O    | Skip the next instruction if at least 9 ore remains                                           |
+| D    | Skip the next instruction at full health with intact memory                                   |
+| N    | Wait one day and advance normally                                                             |
+| .    | A damaged slot costs 2 HP to execute. Only live memory can contain it                         |
 
 **Works** uses `FMVMBJMGFMPJ`. One farm slot becomes a construction order for permanent projects. Each costs 10 food and 10 ore. At floor 6 a cellar doubles winter harvests. At floor 18 a mill raises ore per mine to 4. At floor 36 pillars absorb one point of every quake. A V that runs before the supplies or depth are available does nothing. Use a mining loop to stockpile ore if construction consumes it too quickly.
 
@@ -174,16 +174,16 @@ Food and ore cap at 48 each. The maximum health is 20. Every even day each worke
 
 ## Commands
 
-| Key | Action |
-| --- | --- |
-| x / z | Step one day / advance up to 12 days |
-| r / c | Run until spring / stop or retract a pending order |
-| t | Switch arena and expedition before the first day and before a second player joins |
-| p | Claim a seat before the first day |
-| a / d | Move the editor left / right |
-| w / s | Cycle the selected instruction forward / backward |
-| b / f / h / g | Install Build / Keep / Raid / Works |
-| reset | Start over in solo play or after a duel |
+| Key           | Action                                                                            |
+| ------------- | --------------------------------------------------------------------------------- |
+| x / z         | Step one day / advance up to 12 days                                              |
+| r / c         | Run until spring / stop or retract a pending order                                |
+| t             | Switch arena and expedition before the first day and before a second player joins |
+| p             | Claim a seat before the first day                                                 |
+| a / d         | Move the editor left / right                                                      |
+| w / s         | Cycle the selected instruction forward / backward                                 |
+| b / f / h / g | Install Build / Keep / Raid / Works                                               |
+| reset         | Start over in solo play or after a duel                                           |
 
 Hotseat play uses the browser's player selector. Choose the mode first. Select P1 and press **Join**, then select P2 and press **Join**. Each player edits their own plan and chooses Day, +12 or Run. The shorter request wins. The first order locks that player's editor until the other side commits or the first retracts. Either player can stop a running clock. Programs and pending orders are visible to both sides.
 
@@ -191,8 +191,15 @@ A complete new plan changes undamaged slots in place. Each damaged slot keeps it
 
 ## Hosts and persistence
 
-From `pkgs/id` with the toolchain in `../id-explorer/starter-tools.nix`, run `bash apps/loomdeep/web/build.sh`, `bash apps/loomdeep/program/build.sh` and `bash apps/loomdeep/stdio/build.sh` to produce the three targets. Use `roc test apps/loomdeep/program/main.roc` and `node examples/roc-web-wasm/test/loomdeep.mjs` for the rules and replay tests.
+From `pkgs/id` with the toolchain in `../id-explorer/starter-tools.nix`, run `bash apps/loomdeep/web/build.sh` (`roc-web-wasm`, `web/loomdeep-web.wasm`), `bash apps/loomdeep/program/build.sh` (`roc-world`), and `bash apps/loomdeep/stdio/build.sh` (`roc-stdio`) to produce the three platforms declared in `app.toml` (`default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["players", "time.tick"]`). Use `roc test apps/loomdeep/game/main.roc` and `node examples/roc-web-wasm/test/loomdeep.mjs` for the rules and replay tests.
 
 The line host accepts one command per line. Use x or z to advance manually and send tick for each clock pulse when running. Use uppercase for a 12-instruction program. The browser also accepts lowercase programs. Use `records` for the current structured result. The web and ID World hosts expose versioned snapshots. They store both plans, live memory, worker addresses, stock, clock, seats and pending orders. They are bounded local game state, not signed proof of a score.
 
 For network play, host `apps/loomdeep/program/loomdeep.wasm` as an [ID World](../../book/reference/cli-worlds.md) with the players and time.tick capabilities. Give each participant a separate player invitation. Use the same invitation to reconnect to a reserved seat. Send game input through the world input channel. In the join CLI, `/input 70` is p and `/input 78` is x. The public Launchpad player is local. A shared world supplies the ordering and participant IDs for remote play.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/loomdeep/app.toml` (`id = "loomdeep"`, `version = "0.1.0"`, `route = "/loomdeep"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/loomdeep-web.wasm"`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]` (`game/Game.roc` `wants` subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `game/Game.roc` (19 `expect` checks via `roc test pkgs/id/apps/loomdeep/game/main.roc`), plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9)

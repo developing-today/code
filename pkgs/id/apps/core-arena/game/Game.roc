@@ -65,6 +65,7 @@ ViewMode : [Arena, Replay, History]
 Model : {
     seed : U64,
     rival_tier : U64,
+    unlocked_tier : U64,
     ticks : U64,
     match_num : U64,
     phase : Str,
@@ -363,6 +364,7 @@ init = |seed| {
     {
         seed: clean_seed,
         rival_tier: 1,
+        unlocked_tier: 1,
         ticks: 0,
         match_num: 1,
         phase: "ready",
@@ -759,7 +761,18 @@ run_bot_actions = |st, idx| {
                     Base(b) => execute_base_op(st1, idx, advanced, b)
                     IfSeen(b) =>
                         if advanced.seen {
-                            execute_base_op(st1, idx, advanced, b)
+                            # Fire/Move aim where the enemy was actually seen,
+                            # and the sighting is consumed (no stale firing).
+                            aimed = match b {
+                                Fire(_) => Fire(advanced.seen_dir)
+                                Move(_) => Move(advanced.seen_dir)
+                                other => other
+                            }
+                            st_exec = execute_base_op(st1, idx, advanced, aimed)
+                            match List.get(st_exec.bots, idx) {
+                                Ok(nb) => { ..st_exec, bots: replace_bot(st_exec.bots, idx, { ..nb, seen: Bool.False }) }
+                                Err(_) => st_exec
+                            }
                         } else {
                             { ..st1, bots: replace_bot(st1.bots, idx, { ..advanced, last_action: "skip" }) }
                         }
@@ -1012,6 +1025,7 @@ commit_match = |m| {
         }
         {
             ..m,
+            unlocked_tier: if m.phase == "won" and m.rival_tier >= m.unlocked_tier and m.unlocked_tier < 5 { m.unlocked_tier + 1 } else { m.unlocked_tier },
             committed: Bool.True,
             overlay: next_overlay,
             playhead_tick: m.ticks,
@@ -1043,7 +1057,11 @@ step_once = |m| {
         framed = record_frames(decayed, next_tick)
         next_phase = evaluate_phase(next_tick, framed, next_p1, next_rv)
         summary = if next_phase == "won" {
-            "Victory vs ${rival_tier_name(m.rival_tier)} at tick ${U64.to_str(next_tick)}!"
+            if m.rival_tier >= 5 {
+                "CHAMPION! Victory vs ${rival_tier_name(m.rival_tier)} at tick ${U64.to_str(next_tick)} - ladder cleared! wipe to play again."
+            } else {
+                "Victory vs ${rival_tier_name(m.rival_tier)} at tick ${U64.to_str(next_tick)}! Tier ${U64.to_str(m.rival_tier + 1)} unlocked: rival ${U64.to_str(m.rival_tier + 1)}"
+            }
         } else if next_phase == "lost" {
             "Defeated by ${rival_tier_name(m.rival_tier)} at tick ${U64.to_str(next_tick)}."
         } else if next_phase == "draw" {
@@ -1125,7 +1143,9 @@ apply_command = |m, raw| {
             match List.get(tokens, 1) {
                 Ok(t_str) => match U64.from_str(t_str) {
                     Ok(t) =>
-                        if t >= 1 and t <= 5 {
+                        if t >= 1 and t <= 5 and t > m.unlocked_tier {
+                            { ..m, notice: "Tier ${U64.to_str(t)} locked. Beat Tier ${U64.to_str(m.unlocked_tier)} (${rival_tier_name(m.unlocked_tier)}) to unlock it.", show_records: Bool.False }
+                        } else if t >= 1 and t <= 5 {
                             reset_arena(m, t, "Loaded Tier ${U64.to_str(t)} rival: ${rival_tier_name(t)}.")
                         } else {
                             { ..m, notice: "Rival tier must be 1..5.", show_records: Bool.False }
@@ -1457,7 +1477,7 @@ render_history_panel = |m| {
 view : Model -> Str
 view = |m| {
     ovl = active_overlay(m)
-    title = "CORE ARENA  T${U64.to_str(m.rival_tier)} ${rival_tier_name(m.rival_tier)}  Tick ${U64.to_str(m.ticks)}/${U64.to_str(max_ticks)}  [${m.phase}]"
+    title = "CORE ARENA  T${U64.to_str(m.rival_tier)}/5 ${rival_tier_name(m.rival_tier)} (unlocked ${U64.to_str(m.unlocked_tier)}/5)  Tick ${U64.to_str(m.ticks)}/${U64.to_str(max_ticks)}  [${m.phase}]"
     stats_line = "P1 HP ${U64.to_str(player_hp(m.bots))}/${U64.to_str(player_max_hp)}  Ctrl ${U64.to_str(m.p1_control)}/${U64.to_str(control_goal)}  |  Rival HP ${U64.to_str(rival_total_hp(m.bots))}  Ctrl ${U64.to_str(m.rival_control)}/${U64.to_str(control_goal)}  |  Score ${U64.to_str(score(m))}"
     prog_line = "PROG (${U64.to_str(List.len(m.player_script))}/${U64.to_str(max_script_len)}): ${script_to_str(m.player_script)}"
     body = match m.view_mode {
@@ -1595,7 +1615,7 @@ expect {
         Overlay.duration_ticks(m1.overlay) == m1.ticks
 }
 expect {
-    m0 = update(init(9), 1, "rival 5")
+    m0 = update({ ..init(9), unlocked_tier: 5 }, 1, "rival 5")
     m1 = update(m0, 1, "run")
     List.len(m0.bots) == 4 and
         List.len(m1.overlay.attempts) == 4 and
@@ -1621,10 +1641,10 @@ expect {
 expect {
     m0 = init(12)
     m1 = update(m0, 1, "run")
-    m2 = update(m1, 1, "rival 5")
+    m2 = update(m1, 1, "rival 2")
     m3 = update(m2, 1, "run")
     st = RunHistory.compute_stats(m3.history)
-    st.total_runs == 2 and List.len(m3.overlay.attempts) == 6
+    m1.phase == "won" and m1.unlocked_tier == 2 and st.total_runs == 2 and List.len(m3.overlay.attempts) == 4
 }
 
 # Stdio program handles records command cleanly.
@@ -1642,7 +1662,8 @@ expect {
 expect {
     m0 = init(777)
     m1 = update(m0, 1, "prog preset hacker")
-    m2 = update(m1, 1, "rival 3")
+    m1w = update(m1, 1, "run")
+    m2 = update(m1w, 1, "rival 2")
     m3 = update(m2, 1, "step 5")
     m4 = update(m3, 1, "replay tick 3")
     m5 = update(m4, 1, "run")
@@ -1655,9 +1676,26 @@ expect {
 
 # Determinism: same seed + same commands yield identical state and view.
 expect {
-    a = update(update(init(55), 1, "rival 4"), 1, "run")
-    b = update(update(init(55), 1, "rival 4"), 1, "run")
+    a = update(update({ ..init(55), unlocked_tier: 4 }, 1, "rival 4"), 1, "run")
+    b = update(update({ ..init(55), unlocked_tier: 4 }, 1, "rival 4"), 1, "run")
     a == b and view(a) == view(b) and records(a) == records(b)
 }
 expect layout(init(1), 80, 24) == view(init(1)) and Str.contains(wants(init(1)), "subscribe")
 expect update(init(1), 1, "tick") == init(1)
+
+# Quarter fixes: campaign ladder gates tiers; IF_SEEN aims at the seen
+# direction and consumes the sighting.
+expect {
+    update(init(0), 1, "rival 5").rival_tier == 1 and
+        Str.contains(update(init(0), 1, "rival 5").notice, "locked") and
+        { m = update(init(0), 1, "run")
+          m.phase == "won" and m.unlocked_tier == 2 and update(m, 1, "rival 2").rival_tier == 2 }
+}
+expect {
+    p1 = make_bot("p1", "Player", "p1", "@", 2, 4, 10, [Base(Scan), IfSeen(Fire(E)), IfSeen(Fire(E))])
+    north = make_bot("r1", "North", "rival", "R", 2, 2, 6, [Base(Nop)])
+    m0 = { ..init(0), bots: [p1, north], player_script: p1.script }
+    m1 = step_n(m0, 2)
+    # Tick 1 SCAN sees north; tick 2 IF_SEEN FIRE E must fire north (dir N).
+    List.any(m1.projectiles, |pr| pr.dir == N) and !List.any(m1.projectiles, |pr| pr.dir == E)
+}

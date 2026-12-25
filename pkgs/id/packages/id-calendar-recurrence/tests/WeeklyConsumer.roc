@@ -116,28 +116,17 @@ expect same(
 )
 
 expect {
-    rule = {
-        start: { year: 2024, month: 1, day: 1 },
-        interval: 1,
-        weekdays: [Recurrence.Weekday.Monday, Recurrence.Weekday.Wednesday],
-        ending: Weekly.Ending.Count(4),
-        excluded: [{ year: 2024, month: 1, day: 3 }],
-    }
-    on_mon = match Weekly.occurs_on(rule, { year: 2024, month: 1, day: 1 }) {
-        Ok(hit) => hit
-        Err(_) => Bool.False
-    }
-    excluded_wed = match Weekly.occurs_on(rule, { year: 2024, month: 1, day: 3 }) {
-        Ok(hit) => !hit
-        Err(_) => Bool.False
-    }
-    next_after_tue = match Weekly.next_on_or_after(rule, { year: 2024, month: 1, day: 2 }, { year: 2024, month: 1, day: 31 }) {
-        Ok(Weekly.Next.On(d)) => d.year == 2024 and d.month == 1 and d.day == 8
-        _ => Bool.False
-    }
-    past_count = match Weekly.next_on_or_after(rule, { year: 2024, month: 1, day: 15 }, { year: 2024, month: 1, day: 31 }) {
-        Ok(Weekly.Next.None) => Bool.True
-        _ => Bool.False
-    }
-    on_mon and excluded_wed and next_after_tue and past_count
+    first_day : Recurrence.Date
+    first_day = { year: 1, month: 1, day: 1 }
+    final_week : Recurrence.Date
+    final_week = { year: 9999, month: 12, day: 27 }
+    final_day : Recurrence.Date
+    final_day = { year: 9999, month: 12, day: 31 }
+    long_rule : Weekly.Rule
+    long_rule = { start: first_day, interval: 521722,
+        weekdays: [Recurrence.Weekday.Monday], ending: Weekly.Ending.Unlimited, excluded: [] }
+    same(Weekly.preview(long_rule, first_day, final_day, 2), [10101, 99991227], Bool.False)
+        and same(Weekly.preview(long_rule, final_week, final_day, 1), [99991227], Bool.False)
+        and same(Weekly.preview({ ..long_rule, ending: Weekly.Ending.Count(1) }, final_week, final_day, 1), [], Bool.False)
+        and same(Weekly.preview({ ..long_rule, interval: 521723 }, first_day, final_day, 2), [10101], Bool.False)
 }

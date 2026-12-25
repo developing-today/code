@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv focus-blocks-web.wasm.opt focus-blocks-web.wasm
 $WASM_TOOLS strip focus-blocks-web.wasm -o focus-blocks-web.wasm.stripped
 mv focus-blocks-web.wasm.stripped focus-blocks-web.wasm
 $WASM_TOOLS validate focus-blocks-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget focus-blocks focus-blocks-web.wasm

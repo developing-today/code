@@ -1,3 +1,7 @@
+// ABI & capability-bridge reference: exercises `CapBridge.parseCapsAttribute`
+// and `CapBridge.isAllowed` in `../web/embed.mjs`, enforcing fail-closed
+// capability allowlists at the browser embed boundary for `../ABI.md`
+// (`web_*` ABI v1) and `../../roc-world/ABI.md` (`## Capability protocol`).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CapBridge } from "../web/embed.mjs";

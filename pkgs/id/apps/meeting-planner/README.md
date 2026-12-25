@@ -33,12 +33,12 @@ The browser accepts the same selection at `/meeting-planner/handoff?date=2026-03
 
 The terminal commands `review` and `draft` and the local server `serve` accept `--date-destinations`. The local host supplies this list. A file cannot register or run a handler.
 
-| Setting | Behavior |
-| --- | --- |
-| `none` | Download the portable JSON in the browser or use `python3 planner.py portable --selection-file date.json > copy.json`. |
-| `local` (default) | Start a 30-minute team meeting at 09:00. |
-| `utc` | Start a 30-minute meeting at 09:00 UTC, regardless of the selected zone. |
-| `both` | Pick a destination in the browser or pass `--recipient meeting-planner-utc` or `--recipient meeting-planner` to the terminal. |
+| Setting           | Behavior                                                                                                                      |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `none`            | Download the portable JSON in the browser or use `python3 planner.py portable --selection-file date.json > copy.json`.        |
+| `local` (default) | Start a 30-minute team meeting at 09:00.                                                                                      |
+| `utc`             | Start a 30-minute meeting at 09:00 UTC, regardless of the selected zone.                                                      |
+| `both`            | Pick a destination in the browser or pass `--recipient meeting-planner-utc` or `--recipient meeting-planner` to the terminal. |
 
 These are two local presets inside Meeting Planner. Neither opens an external calendar. The chosen date stays the same in the destination zone. Once a handler disappears, a link naming it fails without switching destinations.
 
@@ -73,3 +73,15 @@ This app follows ID's unpacked local-service convention. Its browser interface b
 The date-sensitive city comparison and calendar hand-off follow [timeanddate's Meeting Planner](https://www.timeanddate.com/worldclock/meeting-help.html). Zone transitions come from the [IANA Time Zone Database](https://www.iana.org/time-zones); the export uses [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545). Existing ID personal and shared calendar apps handle event storage and free/busy publication under [#21552](https://github.com/developing-today/code/issues/21552).
 
 Run `python3 -m unittest -v` from the application directory on Fleet for the parser, CLI, expiry and concurrent-save checks. From `pkgs/id/e2e`, after installing the locked Bun dependencies and Chromium, run `bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts` on Fleet. The verifier starts the real loopback service, uses Chromium controls, downloads its event, and compares it with output from the actual CLI. It checks the US/UK DST divergence, a skipped time, both repeated-hour choices and a previous-day rollover. The suite also checks that the browser and CLI show the same typed-date draft, that closing the browser draft leaves the source fixture unchanged, and that both entry points refuse expired selections (#22595). The cancel link does not revoke a portable selection. [Tracking issue #22574](https://github.com/developing-today/code/issues/22574)
+
+## Manifest Contract (`app.toml`)
+
+| Field                                 | Declared Value                                                              |
+| ------------------------------------- | --------------------------------------------------------------------------- |
+| `app.id` / `app.name` / `app.version` | `meeting-planner` / `Meeting Planner` / `0.1.0`                             |
+| `app.primary_genre` / `app.genres`    | `calculator` / `["calculator", "everyday-tool"]`                            |
+| `program.kind` / `program.source`     | `local-service` / `planner.py`                                              |
+| `interfaces.cli.commands`             | `plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve` |
+| `interfaces.web.mode` / `route`       | `direct` / `/meeting-planner`                                               |
+| `resources.files`                     | `meeting.py`, `selection.py`                                                |
+| `platforms.supported`                 | `[]` (local-service app; no Roc hosts)                                      |

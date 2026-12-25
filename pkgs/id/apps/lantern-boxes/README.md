@@ -1,20 +1,44 @@
 # Lantern Boxes
 
-Connect nine festival posts to light four lanterns. **A** goes first. Each player claims one open edge per turn. Whoever completes a square earns its lantern, even if the rival strung all three other sides.
+Connect festival posts to light lanterns. **A** goes first. Each player claims one open edge per turn. Whoever completes a square earns its lantern, even if the rival strung all three other sides. Completing one or two boxes grants a bonus turn.
 
-Use **A** and **D** to cycle backward and forward through the open edges. The cursor wraps in reading order and skips claimed edges. Press **X** to add the selected string. In text mode, plus signs mark the posts, brackets mark the cursor and letters inside the boxes show who owns the lanterns.
+## Board Presets
 
-Completing one or two boxes gives the same player another turn. After all twelve strings are up, the higher lantern count wins. Two apiece is a draw.
+- `3x3` (default): 3x3 posts, 2x2 lanterns, 12 edges
+- `4x4`: 4x4 posts, 3x3 lanterns, 24 edges
+- `5x5`: 5x5 posts, 4x4 lanterns, 40 edges
 
-Both players share the controls without seat reservations or a clock. Send `reset` to start again. All seeds have the same starting layout. Version 1 saves store the cursor and the order of up to twelve claimed edges.
+## Controls
 
-At seed 0 play `xxxdxxxxxxxxx` one letter at a time. Leave the upper middle vertical string for last. **B** takes the two lower lanterns, then closes both upper squares at once to win 4 to 0.
+- `a`/`d` (or `left`/`right`): cycle backward/forward through open edges
+- `w`/`s` (or `up`/`down`): jump up/down between bands
+- `x` (or `enter`/`place`): claim the selected `[.]` edge (or use `e00`..`e39` directly)
+- `hint` / `h`: highlight and explain the strongest move (chain-aware analysis)
+- `undo` / `u`: undo the last move (in vs-Bot mode, rewinds the bot's reply turn back to **A**)
+- `pvp` / `vsai` / `mode`: toggle 2-player shared controls vs Lantern Bot (**B**)
+- `easy` / `normal` / `hard` / `diff`: select AI difficulty (greedy, safe-move, or chain-aware with double-cross)
+- `ai` / `bot`: ask the bot to play the next move immediately
+- `help` / `?`: toggle extended command line
+- `reset` / `new`: restart with the current board preset, mode, and difficulty
 
-## Platforms & build
+In text mode, `+` marks posts, `[.]` marks the cursor, `(?)` marks a hint, `!` marks a hot 3-sided box, and `A`/`B` mark claimed strings and lanterns.
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]` with
-`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lantern-boxes-web.wasm"`,
-`purity = "pure"`, and `permissions = []`.
+## Saves & Verification
+
+- Default `3x3` PvP games emit compact Version 1 (`L1`) saves (cursor + edge order).
+- Extended presets, AI mode, difficulty, help flag, and active hints emit canonical Version 2 (`L2`) saves with strict replay validation and fallback to `init(0)` on malformed input.
+- At seed 0, playing `xxxdxxxxxxxxx` one letter at a time leaves the upper middle vertical string for last so **B** sweeps all four lanterns (`4-0`).
+
+## Platforms and build
+
+Declared in `app.toml` (`id = "lantern-boxes"`, `version = "0.1.0"`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Web route**: `/lantern-boxes` (WASM bundle `web/lantern-boxes-web.wasm`)
+- **Surface**: `text` (`line_mode = true`)
+- **Capabilities**: `purity = "pure"`, `permissions = []`
+
+Build and test commands:
 
 ```sh
 roc test game/main.roc
