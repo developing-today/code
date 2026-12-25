@@ -332,14 +332,17 @@ Its Worker (`src/worker.ts`) exposes a `WorldObject` Durable Object (binding `WO
 
 The SQLite `journal` table is the source of truth. The hosted loader (`src/manifest.ts`) refuses a manifest with `portability=native`, and refuses a manifest declaring more than 64 MB of memory, up front.
 
-The `d1-journal-poc/` subfolder is a second, local-only D1 fit probe. It uses a placeholder database ID and always runs `--local`. Binding `DB` (D1):
+The `d1-journal-poc/` subfolder is a second, local-only D1 fit probe. It uses three placeholder database IDs (`DB`, `TENANT_A_DB`, and `TENANT_B_DB`) and always runs `--local`. Bindings `DB`, `TENANT_A_DB`, and `TENANT_B_DB` (D1):
 
-| Method | Path        | Purpose                                                                                                                                   |
-| ------ | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/health`   | Health check.                                                                                                                             |
-| POST   | `/append`   | Append a journal entry.                                                                                                                   |
-| GET    | `/snapshot` | Read a snapshot.                                                                                                                          |
-| GET    | `/tail`     | Read the journal tail. Journal header version is `1`; entries include `created` and `caps_granted`. A D1 bookmark is not a stream cursor. |
+| Method | Path             | Purpose                                                                                                                                   |
+| ------ | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/health`        | Health check.                                                                                                                             |
+| POST   | `/append`        | Append a journal entry (`DB`).                                                                                                            |
+| GET    | `/snapshot`      | Read a snapshot (`DB`).                                                                                                                   |
+| GET    | `/tail`          | Read the journal tail (`DB`). Journal header version is `1`; entries include `created` and `caps_granted`. A D1 bookmark is not a stream cursor. |
+| POST   | `/tenant-append` | Append a per-tenant event (`?tenant=a\|b`, #15538 slice-3 binding-isolation seam over `TENANT_A_DB` / `TENANT_B_DB`).                     |
+| GET    | `/tenant-event`  | Read a per-tenant event (`?tenant=a\|b&author=<hex>&seq=<n>`; cross-tenant lookup returns `404`).                                         |
+| GET    | `/tenant-head`   | Read a per-tenant chain head (`?tenant=a\|b&author=<hex>`).                                                                               |
 
 The two proofs of concept have their own chapters, which carry their full surfaces and results: [id-worker-poc: the World Durable Object proof of concept](worker-poc.md) and [id-d1-journal-poc: the D1 journal proof of concept](d1-journal-poc.md). A third Worker belongs to ID but is not part of the hosted edition at all: the production mail Worker covered in [The mail Worker API](mail-worker.md).
 
