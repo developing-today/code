@@ -2913,6 +2913,42 @@ route = "/tic-tac-toe"
         assert_eq!(run.root.as_deref(), Some(Path::new("/apps/tic-tac-toe")));
     }
 
+    #[cfg(feature = "web")]
+    #[test]
+    fn discovered_run_manifest_reads_assets_from_the_app_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let source = format!("{MANIFEST}assets = [\"index.html\"]\npages = \"single\"\n");
+        write_discoverable_app(root.path(), "tic-tac-toe", &source);
+        let asset_path = root.path().join("tic-tac-toe/index.html");
+        fs::write(&asset_path, "<p>First</p>").unwrap();
+
+        let discovered = discover_apps(root.path());
+        assert!(discovered.errors.is_empty(), "{:?}", discovered.errors);
+        assert_eq!(discovered.apps.len(), 1);
+        let apps = run_apps(&discovered.apps);
+        let run = &apps["tic-tac-toe"];
+        let manifest = id_web::presentation::manifest_document(run).unwrap();
+        assert_eq!(manifest["app"], "tic-tac-toe");
+        assert_eq!(manifest["pages"], "single");
+        let assets = manifest["assets"].as_array().unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0]["path"], "index.html");
+        assert_eq!(assets[0]["content_type"], "text/html");
+        let hash = assets[0]["hash"].as_str().unwrap();
+        assert_eq!(
+            assets[0]["url"],
+            format!("/v1/apps/tic-tac-toe/assets/index.html?v={hash}")
+        );
+
+        fs::write(&asset_path, "<p>Second</p>").unwrap();
+        let updated = id_web::presentation::manifest_document(run).unwrap();
+        assert_ne!(updated["assets"][0]["hash"], assets[0]["hash"]);
+
+        fs::remove_file(&asset_path).unwrap();
+        let error = id_web::presentation::manifest_document(run).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    }
+
     const TRANSPORT: &str = "\n[platforms.transport]\nlatency_class = \"realtime\"\ntarget_tick_hz = 20\nmax_comfortable_rtt_ms = 150\npreferred_carriers = [\"quic\", \"ws\"]\ndegraded_carriers = [\"poll\"]\n";
 
     #[test]
