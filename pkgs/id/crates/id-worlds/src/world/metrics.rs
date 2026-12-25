@@ -483,6 +483,15 @@ impl HostCapacitySnapshot {
             ..Self::default()
         };
         for world in worlds {
+            host.memory_budget_limit_bytes = host
+                .memory_budget_limit_bytes
+                .saturating_add(world.memory_budget.limit_bytes);
+            host.memory_charged_bytes = host
+                .memory_charged_bytes
+                .saturating_add(world.memory_budget.charged_bytes);
+            host.memory_budget_refusals = host
+                .memory_budget_refusals
+                .saturating_add(world.memory_budget.refusals);
             host.durable_appends_total = host
                 .durable_appends_total
                 .saturating_add(world.journal_appends_total);

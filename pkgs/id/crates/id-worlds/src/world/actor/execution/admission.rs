@@ -320,7 +320,10 @@ mod tests {
             prop_assert!(actor.clear_world_lock(&Authority::Admin, verb).unwrap());
             prop_assert!(!actor.clear_world_lock(&Authority::Admin, verb).unwrap());
             prop_assert!(actor.world_locks(&Authority::Admin).unwrap().is_empty());
-            prop_assert_eq!(entries.lock().unwrap().len(), (repeats as usize) + 1);
+            // Main's append funnel (#13938 item 1) journals a stamp entry
+            // immediately ahead of every mutation entry, so each set/clear
+            // persist appends exactly two journal entries.
+            prop_assert_eq!(entries.lock().unwrap().len(), 2 * ((repeats as usize) + 1));
         }
 
         #[test]
