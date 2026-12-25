@@ -6,13 +6,13 @@ W burns outward and S burns inward, moving your ship (`A`) to the next ring at t
 
 Debris (`*`) orbits the wrong way, one sector a beat. A shot clears it; meeting it costs one of three hull points. V before play picks Easy, Normal or Hard with one, two or three pieces of debris.
 
-Each satellite earns 100 points and each piece of debris cleared earns 20; both salvage +1 fuel (tank caps at 12), so a dry tank is never a soft-lock. Consecutive satellite kills build a streak paying +10/+20/+30… until debris hits the hull. A win adds 200, 2 per unused beat, 10 per unit of fuel left and 50 per hull point.
+Each satellite earns 100 points and each piece of debris cleared earns 20; both salvage +1 fuel (tank caps at 12), so a dry tank is never a soft-lock. A win adds 200, 2 per unused beat, 10 per unit of fuel left and 50 per hull point.
 
-On-screen buttons under the rings — `[Burn out] [Burn in] [Fire X] [Level V] [Reset]` — burn, fire, change level and reset by tap/click, no keyboard needed. Your first input starts the clock. `p`/`pause`/`resume` toggles pause and `help`/`?` toggles controls help. Every beat runs four fixed sub-steps, so the same seed and inputs always replay the same way, and saves replay at most 400 inputs, beats included (`OA2` preserves paused state without altering the tape). In the terminal, enter `tick` for one beat.
+On-screen buttons under the rings — `[burn out]  [burn in]  [FIRE]  [level]  [reset]` — burn, fire, change level and reset by tap/click, no keyboard needed. Your first input starts the clock. `p`/`P` toggles pause (`pause`/`resume` set it explicitly) and `help`/`?` toggles controls help. Every beat runs four fixed sub-steps, so the same seed and inputs always replay the same way; `snapshot` / `restore` use `Tape.write` / `Tape.replay` over 90 seeds, 3 levels, and a 400-input budget (beats included) with `OA1` for unpaused runs and `OA2` for paused `in_progress` runs (malformed or non-`in_progress` `OA2` saves fall back to `init(0)`). In the terminal, enter `tick` for one beat.
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/orbit-arcade/app.toml` (`id = "orbit-arcade"`, `name = "Gravity Gunner"`, `version = "0.1.0"`, `route = "/orbit-arcade"`)
+- **Manifest:** `pkgs/id/apps/orbit-arcade/app.toml` (`id = "orbit-arcade"`, `name = "Gravity Gunner"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/orbit-arcade"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orbit-arcade-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 500)` for a 500 ms beat after the first input while `in_progress` and unpaused)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (24 `expect` checks via `roc test pkgs/id/apps/orbit-arcade/game/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (`Game.program` exports `init`, `update`, `view`, `layout`, `records` via `Record.completion` with `kills`/`wrecks`/`hull`/`fuel`/`beats`, `wants`, `snapshot`, and `restore`; 31 `expect` checks via `roc test pkgs/id/apps/orbit-arcade/game/main.roc`)
