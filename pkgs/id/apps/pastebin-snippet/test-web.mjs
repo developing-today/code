@@ -160,7 +160,19 @@ const EXAMPLE = ["line fn main() {", 'line     println!("hello");', "line }", "p
 function example() { return EXAMPLE.reduce(update, init()); }
 const snapshot = m => m.log.join("\n");
 const KNOWN = new Set(["line", "paste", "get", "raw", "diff", "list", "wait", "clear", "draft"]);
+// The app keeps its status line after the body, as Panel.with_status writes it.
 function restore(text) {
+  const [body, status, ...rest] = text.split("\n#status ");
+  const m = restoreBody(body);
+  if (status === undefined || rest.length > 0 || !/^[01] /.test(status)) return m;
+  const message = status
+    .slice(2)
+    .split("\\\\")
+    .map((piece) => piece.split("\\n").join("\n"))
+    .join("\\");
+  return snapshot(m) === body ? { ...m, message, ok: status[0] === "1" } : m;
+}
+function restoreBody(text) {
   if (text === "") return init();
   let m = init();
   for (const l of text.split("\n")) {
@@ -223,7 +235,7 @@ for (let round = 0; round < 6; round++) {
     send(cmd, `round ${round} step ${step}`);
     if (step % 25 === 24) {
       const saved = app.snapshot();
-      assert.equal(saved, snapshot(ref), `round ${round} step ${step} snapshot`);
+      assert.equal(saved.split("\n#status ")[0], snapshot(ref), `round ${round} step ${step} snapshot`);
       app.update(1, "reset");
       app.restore(saved);
       ref = restore(saved);
