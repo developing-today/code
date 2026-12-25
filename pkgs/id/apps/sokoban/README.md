@@ -35,7 +35,7 @@ never move again.
 
 ## State and replay overlay export
 
-`app.toml` (`id = "sokoban"`, `version = "0.1.0"`, route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_model| "{}"` and contains 37 `expect` checks).
+`app.toml` (`id = "sokoban"`, `version = "0.1.0"`, route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_model| "{}"` and contains 34 `expect` checks).
 `snapshot` holds the seed and the history of every step, undo, restart and
 episode change; `restore` replays it from the seed and restores a fresh
 seed-zero game if any command does not apply or the board disagrees.
@@ -63,4 +63,4 @@ node pkgs/id/apps/sokoban/test-web.mjs
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
-Arcade flow (lane RR): live score (250 per crate parked + clear bonus shrinking with moves) in the view and `records.score`, a `[^][<][v][>] [Undo] [Restart] [Next]` button row for the default-controls deck, and `next` after a clear deals the next episode (wrapping to episode 1 after the campaign). `next` before a clear is illegal and leaves the state unchanged.
+Buttons: [^] [<] [v] [>] [Undo] [Restart] [Next]. WASD/arrows/click work; text runs (uurd), episode/trace/graph/new stay available; ~ pops out the terminal.

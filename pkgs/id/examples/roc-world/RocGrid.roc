@@ -18,10 +18,10 @@ RocGrid := {
 }.{
 	## A `width` by `height` grid with every cell set to `fill`.
 	new : U64, U64, U8 -> RocGrid
-	new = |width, height, fill| {
+	new = |width, height, pad| {
 		width: width,
 		height: height,
-		cells: List.repeat(fill, width * height),
+		cells: List.repeat(pad, width * height),
 	}
 
 	## Whether either dimension is zero.
@@ -68,9 +68,6 @@ RocGrid := {
 	count : RocGrid, U8 -> U64
 	count = |grid, value| List.len(List.keep_if(grid.cells, |cell| cell == value))
 
-	## Whether the grid has zero cells (`width == 0` or `height == 0`).
-	is_empty : RocGrid -> Bool
-	is_empty = |grid| grid.width == 0 or grid.height == 0
 
 	## The four orthogonal neighbours of (`x`, `y`) that are inside the grid:
 	## up, down, left, right, in that order. A neighbour outside the grid is
@@ -84,19 +81,6 @@ RocGrid := {
 		right = if in_bounds(grid, x + 1, y) { [{ x: x + 1, y: y }] } else { [] }
 		List.concat(List.concat(List.concat(up, down), left), right)
 	}
-	## up, down, left, right, in that order. Returns `[]` when (`x`, `y`) is
-	## outside the grid; edge and corner cells yield fewer than four.
-	neighbors4 : RocGrid, U64, U64 -> List({ x : U64, y : U64 })
-	neighbors4 = |grid, x, y|
-		if !in_bounds(grid, x, y) {
-			[]
-		} else {
-			up = if y > 0 { [{ x: x, y: y - 1 }] } else { [] }
-			down = if y + 1 < grid.height { [{ x: x, y: y + 1 }] } else { [] }
-			left = if x > 0 { [{ x: x - 1, y: y }] } else { [] }
-			right = if x + 1 < grid.width { [{ x: x + 1, y: y }] } else { [] }
-			List.concat(List.concat(List.concat(up, down), left), right)
-		}
 
 	## The up to eight orthogonal and diagonal neighbours of (`x`, `y`) inside
 	## the grid, in row-major order (top row, middle row, bottom row). Returns
@@ -123,24 +107,6 @@ RocGrid := {
 				List.concat(List.concat(r, dl), List.concat(d, dr)),
 			)
 		}
-
-	## The up to eight Moore neighbours (orthogonal and diagonal) of (`x`, `y`)
-	## strictly inside the grid, in row-major order.
-	neighbors8 : RocGrid, U64, U64 -> List({ x : U64, y : U64 })
-	neighbors8 = |grid, x, y| {
-		ul = if x > 0 and y > 0 and in_bounds(grid, x - 1, y - 1) { [{ x: x - 1, y: y - 1 }] } else { [] }
-		u = if y > 0 and in_bounds(grid, x, y - 1) { [{ x: x, y: y - 1 }] } else { [] }
-		ur = if y > 0 and in_bounds(grid, x + 1, y - 1) { [{ x: x + 1, y: y - 1 }] } else { [] }
-		l = if x > 0 and in_bounds(grid, x - 1, y) { [{ x: x - 1, y: y }] } else { [] }
-		r = if in_bounds(grid, x + 1, y) { [{ x: x + 1, y: y }] } else { [] }
-		dl = if x > 0 and in_bounds(grid, x - 1, y + 1) { [{ x: x - 1, y: y + 1 }] } else { [] }
-		d = if in_bounds(grid, x, y + 1) { [{ x: x, y: y + 1 }] } else { [] }
-		dr = if in_bounds(grid, x + 1, y + 1) { [{ x: x + 1, y: y + 1 }] } else { [] }
-		List.concat(
-			List.concat(List.concat(ul, u), List.concat(ur, l)),
-			List.concat(List.concat(r, dl), List.concat(d, dr)),
-		)
-	}
 
 	## Cells of one row, left to right; an empty list for `y` outside the grid.
 	row : RocGrid, U64 -> List(U8)
@@ -179,28 +145,11 @@ RocGrid := {
 	## A grid of `width` by `height` from up to that many bytes of `cells`,
 	## padding short input with `fill` and ignoring extra input.
 	from_cells : U64, U64, List(U8), U8 -> RocGrid
-	from_cells = |width, height, cells, fill| {
+	from_cells = |width, height, cells, pad| {
 		taken = List.take_first(cells, width * height)
-		padded = List.concat(taken, List.repeat(fill, width * height - List.len(taken)))
+		padded = List.concat(taken, List.repeat(pad, width * height - List.len(taken)))
 		{ width: width, height: height, cells: padded }
 	}
-
-	## Cells of one column, top to bottom; an empty list for `x` outside the grid.
-	col : RocGrid, U64 -> List(U8)
-	col = |grid, x|
-		if x < grid.width {
-			col_loop(grid, x, 0, [])
-		} else {
-			[]
-		}
-
-	col_loop : RocGrid, U64, U64, List(U8) -> List(U8)
-	col_loop = |grid, x, y, acc|
-		if y >= grid.height {
-			acc
-		} else {
-			col_loop(grid, x, y + 1, List.append(acc, get(grid, x, y, 0)))
-		}
 
 	## Fill a `w` by `h` rectangle starting at (`x`, `y`) with `value`, clipping
 	## cleanly to grid bounds.
