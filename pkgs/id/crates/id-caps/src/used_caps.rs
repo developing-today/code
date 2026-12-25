@@ -2245,6 +2245,8 @@ Cap := { next : U64 }.{
         );
     }
 
+    // Oracle: a statically spelled subscription capability remains in the
+    // derived set when only its runtime interval is interpolated.
     #[test]
     fn interpolated_serialized_subscription_keeps_its_static_capability() {
         let used = scan(
