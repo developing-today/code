@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import sync.OrderedLog
@@ -397,7 +398,7 @@ sync_all = |model| {
         ..model,
         replicas: List.map(model.replicas, |r| {
             own = Dict.get(highest, r.name) ?? 0
-            { ..r, ops: everything, seq: max_u64(r.seq, own + 1) }
+            { ..r, ops: everything, seq: RocNum.max_u64(r.seq, own + 1) }
         }),
         last_msg: "SYNCED all replicas=${U64.to_str(List.len(model.replicas))} ops=${U64.to_str(List.len(everything))}",
     }
@@ -861,8 +862,8 @@ op_lt = |a, b| {
 ## snapshot. Advance the writer past those IDs before accepting new edits.
 with_log : Str, U64, List(Op) -> Replica
 with_log = |name, next, ops| {
-    own = List.fold(ops, 0, |acc, o| if o.writer == name { max_u64(acc, o.seq) } else { acc })
-    { name, ops, seq: max_u64(next, own + 1) }
+    own = List.fold(ops, 0, |acc, o| if o.writer == name { RocNum.max_u64(acc, o.seq) } else { acc })
+    { name, ops, seq: RocNum.max_u64(next, own + 1) }
 }
 
 has_replica : Model, Str -> Bool
@@ -975,7 +976,7 @@ insert_entry = |list, item| {
 ## What one viewer may see of the live events overlapping the window.
 visible : List(Op), Str, U64, U64 -> List(Seen)
 visible = |ops, viewer, from, to| {
-    live = List.keep_if(entries(ops), |e| !e.deleted and e.start < to and e.start + max_u64(e.duration, 1) > from)
+    live = List.keep_if(entries(ops), |e| !e.deleted and e.start < to and e.start + RocNum.max_u64(e.duration, 1) > from)
     seen = List.map(live, |e| { entry: e, level: grant_level(ops, e.owner, viewer) })
     List.keep_if(seen, |s| s.level >= 1)
 }
@@ -990,15 +991,15 @@ busy_spans = |model, viewer| {
     from = model.from * minutes_per_day
     to = (model.from + model.days) * minutes_per_day
     spans = List.map(window_view(model, viewer), |s| {
-        start = max_u64(s.entry.start, from)
-        end = min_u64(s.entry.start + s.entry.duration, to)
-        { start: start, end: max_u64(end, start) }
+        start = RocNum.max_u64(s.entry.start, from)
+        end = RocNum.min_u64(s.entry.start + s.entry.duration, to)
+        { start: start, end: RocNum.max_u64(end, start) }
     })
     List.fold(List.keep_if(spans, |s| s.end > s.start), [], |acc, s| {
         match List.last(acc) {
             Ok(prev) =>
                 if s.start <= prev.end {
-                    List.append(List.drop_last(acc, 1), { start: prev.start, end: max_u64(prev.end, s.end) })
+                    List.append(List.drop_last(acc, 1), { start: prev.start, end: RocNum.max_u64(prev.end, s.end) })
                 } else {
                     List.append(acc, s)
                 }
@@ -1394,7 +1395,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     replicas: replicas,
                     current: current,
                     viewer: if valid_name(viewer) { viewer } else { current },
-                    from: max_u64(RocJson.get_u64_or(obj, "from", base.from), 1),
+                    from: RocNum.max_u64(RocJson.get_u64_or(obj, "from", base.from), 1),
                     days: if days == 0 or days > 62 { 7 } else { days },
                     show_freebusy: RocJson.get_bool_or(obj, "show_freebusy", Bool.False),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
@@ -1514,12 +1515,6 @@ parse_hhmm = |text| {
         { ok: Bool.False, value: 0 }
     }
 }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""

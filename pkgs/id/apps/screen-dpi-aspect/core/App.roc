@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -486,9 +487,6 @@ grade = |m| {
 verdict : Model -> Str
 verdict = |m| if m.score >= goal_score(m) { "YOU WIN" } else { "YOU LOSE" }
 
-spend : U64, U64 -> U64
-spend = |score, cost| if score >= cost { score - cost } else { 0 }
-
 set_label : Model -> Str
 set_label = |m| if m.bank == 0 { "" } else { " (harder set ${m.bank.to_str()})" }
 
@@ -553,7 +551,7 @@ take_hint = |model| {
     } else if model.score < cost {
         malformed(model, "Hint needs ${cost.to_str()} pts and you have ${model.score.to_str()}; hints are never free. Answer to earn points first. No penalty.")
     } else {
-        hinted_model = { ..model, score: spend(model.score, cost), hints: model.hints + 1, hinted: 1, ok: Bool.True, message: "" }
+        hinted_model = { ..model, score: RocNum.sub_floor(model.score, cost), hints: model.hints + 1, hinted: 1, ok: Bool.True, message: "" }
         { ..hinted_model, message: "Hint (-${cost.to_str()}, score ${hinted_model.score.to_str()}): ${info_for(model).hint_text}" }
     }
 }

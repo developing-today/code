@@ -1,3 +1,4 @@
+import lib.RocNum
 # Glimmer Otter — a tactical river-foraging puzzle-action game.
 # Gather all 3 pearls (*) on each river stage to unlock the den (H).
 # Chain shells (s), berries (b), and pearls (*) for combo multipliers while
@@ -431,32 +432,23 @@ init = |seed|
         "",
     )
 
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a <= b { a } else { b }
-
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a >= b { a - b } else { 0 }
-
 # --- Core movement, hazards, combos, predators ---
 
 # Pick first open non-rock, non-log tile clockwise around a whirlpool.
 whirlpool_spin : StageDef, U64, U64 -> Pos
 whirlpool_spin = |sd, x, y| {
-    t_up = raw_tile(sd, x, sub_floor(y, 1))
+    t_up = raw_tile(sd, x, RocNum.sub_floor(y, 1))
     t_rt = raw_tile(sd, x + 1, y)
     t_dn = raw_tile(sd, x, y + 1)
-    t_lf = raw_tile(sd, sub_floor(x, 1), y)
+    t_lf = raw_tile(sd, RocNum.sub_floor(x, 1), y)
     if t_up != "#" and t_up != "=" {
-        { x: x, y: sub_floor(y, 1) }
+        { x: x, y: RocNum.sub_floor(y, 1) }
     } else if t_rt != "#" and t_rt != "=" {
         { x: x + 1, y: y }
     } else if t_dn != "#" and t_dn != "=" {
         { x: x, y: y + 1 }
     } else if t_lf != "#" and t_lf != "=" {
-        { x: sub_floor(x, 1), y: y }
+        { x: RocNum.sub_floor(x, 1), y: y }
     } else {
         { x: x, y: y }
     }
@@ -464,12 +456,12 @@ whirlpool_spin = |sd, x, y| {
 
 apply_pickup : Model, U64, U64, U64 -> Model
 apply_pickup = |m, kind, idx, base_pts| {
-    new_combo = if m.combo_timer > 0 { min_u64(m.combo + 1, max_combo) } else { 1 }
+    new_combo = if m.combo_timer > 0 { RocNum.min_u64(m.combo + 1, max_combo) } else { 1 }
     diversity = if new_combo >= 2 and m.last_kind != kind_none and m.last_kind != kind { 50 } else { 0 }
     gained = base_pts * new_combo + diversity
     new_score = m.score + gained
-    new_best = max_u64(m.best, new_score)
-    air_after = if kind == kind_berry { min_u64(m.air + 2, max_air) } else { m.air }
+    new_best = RocNum.max_u64(m.best, new_score)
+    air_after = if kind == kind_berry { RocNum.min_u64(m.air + 2, max_air) } else { m.air }
     p_bit = if kind == kind_pearl { set_bit(m.pearls_bit, idx) } else { m.pearls_bit }
     s_bit = if kind == kind_shell { set_bit(m.shells_bit, idx) } else { m.shells_bit }
     b_bit = if kind == kind_berry { set_bit(m.berries_bit, idx) } else { m.berries_bit }
@@ -517,7 +509,7 @@ collect_at = |m| {
 lose_life : Model, Str -> Model
 lose_life = |m, reason| {
     sd = stage_def(m.stage)
-    rem = sub_floor(m.lives, 1)
+    rem = RocNum.sub_floor(m.lives, 1)
     if rem == 0 {
         {
             ..m,
@@ -589,7 +581,7 @@ check_stage_clear = |m| {
         if next_idx >= stage_count {
             life_bonus = m.lives * 100
             final_score = m.score + stage_bonus + life_bonus
-            final_best = max_u64(m.best, final_score)
+            final_best = RocNum.max_u64(m.best, final_score)
             par_note = if par_bonus > 0 { " (PAR!)" } else { "" }
             {
                 ..m,
@@ -600,7 +592,7 @@ check_stage_clear = |m| {
             }
         } else {
             new_score = m.score + stage_bonus
-            new_best = max_u64(m.best, new_score)
+            new_best = RocNum.max_u64(m.best, new_score)
             next_sd = stage_def(next_idx)
             par_note = if par_bonus > 0 { " PAR+" } else { "" }
             {
@@ -627,8 +619,8 @@ check_stage_clear = |m| {
 swim : Model, Str -> Model
 swim = |m, key| {
     sd = stage_def(m.stage)
-    nx = if key == "a" { sub_floor(m.x, 1) } else if key == "d" { m.x + 1 } else { m.x }
-    ny = if key == "w" { sub_floor(m.y, 1) } else if key == "s" { m.y + 1 } else { m.y }
+    nx = if key == "a" { RocNum.sub_floor(m.x, 1) } else if key == "d" { m.x + 1 } else { m.x }
+    ny = if key == "w" { RocNum.sub_floor(m.y, 1) } else if key == "s" { m.y + 1 } else { m.y }
     entered = raw_tile(sd, nx, ny)
     blocked_rock = entered == "#"
     blocked_log = entered == "=" and !m.diving
@@ -636,8 +628,8 @@ swim = |m, key| {
         m
     } else {
         # Current pushes once per stroke unless braced or blocked by wall/surface log.
-        px = if entered == ">" { nx + 1 } else if entered == "<" { sub_floor(nx, 1) } else { nx }
-        py = if entered == "^" { sub_floor(ny, 1) } else if entered == "v" { ny + 1 } else { ny }
+        px = if entered == ">" { nx + 1 } else if entered == "<" { RocNum.sub_floor(nx, 1) } else { nx }
+        py = if entered == "^" { RocNum.sub_floor(ny, 1) } else if entered == "v" { ny + 1 } else { ny }
         push_tile = raw_tile(sd, px, py)
         push_ok = !m.braced and push_tile != "#" and (push_tile != "=" or m.diving)
         cx = if push_ok { px } else { nx }
@@ -659,9 +651,9 @@ swim = |m, key| {
         total_cost = base_cost + brace_cost + whirl_cost
 
         now_dry = dry(ground)
-        new_air = if now_dry { max_air } else { sub_floor(m.air, total_cost) }
+        new_air = if now_dry { max_air } else { RocNum.sub_floor(m.air, total_cost) }
         new_diving = if now_dry { Bool.False } else { m.diving }
-        new_timer = sub_floor(m.combo_timer, 1)
+        new_timer = RocNum.sub_floor(m.combo_timer, 1)
         new_combo = if new_timer == 0 { 0 } else { m.combo }
         new_last = if new_timer == 0 { kind_none } else { m.last_kind }
         new_steps = m.steps + 1
@@ -798,10 +790,10 @@ do_hint = |m| {
     target = if near.found { near.pos } else { sd.den }
     dist = manhattan(m.x, m.y, target.x, target.y)
     label = if near.found { "pearl *" } else { "den H" }
-    east = sub_floor(target.x, m.x)
-    west = sub_floor(m.x, target.x)
-    south = sub_floor(target.y, m.y)
-    north = sub_floor(m.y, target.y)
+    east = RocNum.sub_floor(target.x, m.x)
+    west = RocNum.sub_floor(m.x, target.x)
+    south = RocNum.sub_floor(target.y, m.y)
+    north = RocNum.sub_floor(m.y, target.y)
     horiz = if east > 0 { "right" } else if west > 0 { "left" } else { "" }
     vert = if south > 0 { "down" } else if north > 0 { "up" } else { "" }
     heading =
@@ -842,7 +834,7 @@ do_next = |m|
                 0,
                 max_lives,
                 0,
-                max_u64(m.best, m.score),
+                RocNum.max_u64(m.best, m.score),
                 m.start_best,
                 0,
                 "Retry: Stage 1: Mossy Creek — gather 3 pearls *",
@@ -905,7 +897,7 @@ update : Model, U64, Str -> Model
 update = |m, _pid, key| {
     token = canonical(key)
     if token == "reset" {
-        keep_best = max_u64(m.best, m.score)
+        keep_best = RocNum.max_u64(m.best, m.score)
         spawn_stage(
             m.base_seed,
             0,
@@ -1039,7 +1031,7 @@ view = |m| {
         else { "" }
     combo_txt =
         if m.combo > 0 { "x${m.combo.to_str()}(${m.combo_timer.to_str()}t)" } else { "x0" }
-    left = sub_floor(step_limit(m, sd), m.steps)
+    left = RocNum.sub_floor(step_limit(m, sd), m.steps)
     line1 = "GLIMMER OTTER  [${(m.stage + 1).to_str()}/${stage_count.to_str()}] ${sd.name}  Seed ${m.seed.to_str()}${mode_tag}"
     line2 = "♥${m.lives.to_str()}/${max_lives.to_str()}  Air ${m.air.to_str()}/${max_air.to_str()}  Pearls ${pearls_got(m).to_str()}/${pearl_total(m).to_str()}  Combo ${combo_txt}"
     line3 = "Score ${m.score.to_str()}  Best ${m.best.to_str()}  Par ${sd.par.to_str()}  Left ${left.to_str()}  Lap ${(m.lap + 1).to_str()}"

@@ -1,17 +1,17 @@
 ## Pure monotonic token-bucket rate limiter portable across CLI, desktop, web, Android, and cloud hosts.
 RateLimit := {}.{
-    Bucket := {
+    Bucket : {
         capacity : U64,
         tokens : U64,
         refill_per_sec : U64,
         last_ms : U64,
-    }.{}
+    }
 
-    Decision := {
+    Decision : {
         allowed : Bool,
         bucket : Bucket,
         wait_ms : U64,
-    }.{}
+    }
 
     u64_max : U64
     u64_max = 18446744073709551615
@@ -50,7 +50,7 @@ RateLimit := {}.{
                 bucket
             } else {
                 next_tokens =
-                    if bucket.tokens > bucket.capacity - added {
+                    if bucket.tokens >= bucket.capacity or added >= bucket.capacity - bucket.tokens {
                         bucket.capacity
                     } else {
                         bucket.tokens + added

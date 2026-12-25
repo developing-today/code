@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.RocText
 import kit.Tape
@@ -109,11 +110,8 @@ pollen = |blooms| {
     n * (n + 1) / 2
 }
 
-diff : U64, U64 -> U64
-diff = |a, b| if a >= b { a - b } else { b - a }
-
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |x1, y1, x2, y2| diff(x1, x2) + diff(y1, y2)
+manhattan = |x1, y1, x2, y2| RocNum.abs_diff(x1, x2) + RocNum.abs_diff(y1, y2)
 
 dest_x : Model, Str -> U64
 dest_x = |m, key|

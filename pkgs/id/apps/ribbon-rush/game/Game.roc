@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import lib.RocJson
 import lib.RocText
@@ -404,8 +405,8 @@ stalker_next_pos = |m|
             sy = m.stalker / board_w
             px = m.pos % board_w
             py = m.pos / board_w
-            dx = abs_diff(px, sx)
-            dy = abs_diff(py, sy)
+            dx = RocNum.abs_diff(px, sx)
+            dy = RocNum.abs_diff(py, sy)
             cand_x = if px > sx { m.stalker + 1 } else if px < sx { m.stalker - 1 } else { m.stalker }
             cand_y = if py > sy { m.stalker + board_w } else if py < sy { m.stalker - board_w } else { m.stalker }
             valid = |c| c < 99 and !rock_at(m.stage, c)
@@ -445,7 +446,7 @@ near_hazard = |m, p, turn| {
         } else {
             hx = h % board_w
             hy = h / board_w
-            abs_diff(px, hx) + abs_diff(py, hy) == 1
+            RocNum.abs_diff(px, hx) + RocNum.abs_diff(py, hy) == 1
         }
     List.any(beetle_positions(m, turn), adj)
     or adj(sentinel_pos(m, turn))
@@ -486,7 +487,7 @@ hint_dist = |m, dir|
         if blocked {
             999
         } else {
-            abs_diff(dest % board_w, goal(m) % board_w) + abs_diff(dest / board_w, goal(m) / board_w)
+            RocNum.abs_diff(dest % board_w, goal(m) % board_w) + RocNum.abs_diff(dest / board_w, goal(m) / board_w)
         }
     }
 
@@ -1196,9 +1197,6 @@ decode_cues = |doc|
 clamp : U64, U64, U64 -> U64
 clamp = |val, lo, hi| if val < lo { lo } else if val > hi { hi } else { val }
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
-
 parse_u64_safe : Str, U64 -> U64
 parse_u64_safe = |text, fallback| {
     bytes = Str.to_utf8(text)
@@ -1631,7 +1629,6 @@ expect {
     and !List.contains(help_closed.cues, "resume")
     and (wants(help_closed) == "{}")
 }
-
 
 # Oracle 14: Stage 2 played to completion by hand-traced route (fruit at turns
 # 7/9/18/23/25/28, combo adds 25+50+75+100+125, no grazes/dashes/star):

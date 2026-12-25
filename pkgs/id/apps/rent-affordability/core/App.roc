@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -723,14 +724,11 @@ ch_answer_text = |spec| match spec.kind {
     _ => "$${hundredths(ch_expected(spec))}"
 }
 
-ch_sub : U64, U64 -> U64
-ch_sub = |score, cost| if score >= cost { score - cost } else { 0 }
-
 ## Pay a penalty from points earned above the banked score; the
 ## shortfall becomes debt.
 ch_charge : Model, U64 -> { score : U64, debt : U64 }
 ch_charge = |model, cost| {
-    earned = ch_sub(model.ch_score, model.ch_banked)
+    earned = RocNum.sub_floor(model.ch_score, model.ch_banked)
     paid = if earned >= cost { cost } else { earned }
     { score: model.ch_score - paid, debt: model.ch_debt + (cost - paid) }
 }
@@ -741,7 +739,7 @@ ch_charge = |model, cost| {
 ## it cannot reach S.
 ch_grade : Model -> Str
 ch_grade = |model| {
-    earned = ch_sub(model.ch_score, model.ch_banked + model.ch_debt)
+    earned = RocNum.sub_floor(model.ch_score, model.ch_banked + model.ch_debt)
     if earned >= 1650 and model.ch_lives == 3 { "S" } else if earned >= 1300 { "A" } else if earned >= 1000 { "B" } else if earned >= 600 { "C" } else { "D" }
 }
 
