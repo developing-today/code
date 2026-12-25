@@ -1,0 +1,296 @@
+/**
+ * Local privacy-safe VM diagnostics panel (#31724).
+ *
+ * Pure ES module with zero external dependencies and zero DOM globals required
+ * at import time. Supports accessible line-mode text, HTML-escaped markup, and
+ * DOM construction via `createElement` + `textContent`.
+ *
+ * Privacy & honesty invariants:
+ * - Never emits ROM bytes, input transcripts, save payloads, usernames, tokens,
+ *   secrets, credentials, or unconsented replay data.
+ * - Unknown/missing/unmeasured optional and remote phase fields stay `null`
+ *   internally and render literally as `"unknown"` — never `""` and never `0`.
+ * - Prototype-pollution keys (`__proto__`, `constructor`, `prototype`) are
+ *   always stripped without mutating the caller's input object.
+ */
+
+export const MAX_TELEMETRY_STRING_LEN = 256;
+
+export const FORBIDDEN_TELEMETRY_KEYS = Object.freeze([
+  "romBytes",
+  "romContents",
+  "inputTranscript",
+  "savePayload",
+  "privateSave",
+  "apiKey",
+  "accessToken",
+  "token",
+  "secret",
+  "password",
+  "username",
+  "userId",
+  "email",
+  "replayData",
+  "privateKey",
+  "sessionToken",
+  "authHeader",
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+const FORBIDDEN_NORMALIZED = new Set(
+  FORBIDDEN_TELEMETRY_KEYS.map((k) => normalizeKey(k)),
+);
+
+const OPTIONAL_STRING_FIELDS = new Set([
+  "degradedReason",
+  "workerMs",
+  "doMs",
+  "d1Ms",
+  "queueMs",
+  "networkMs",
+]);
+
+function normalizeKey(key) {
+  return String(key).replaceAll(/[^a-zA-Z0-9]/g, "").toLowerCase();
+}
+
+function isForbiddenKey(key) {
+  if (key === "__proto__" || key === "constructor" || key === "prototype") {
+    return true;
+  }
+  return FORBIDDEN_NORMALIZED.has(normalizeKey(key));
+}
+
+function finiteOrNull(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  return value;
+}
+
+function nonEmptyStringOrNull(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  return trimmed;
+}
+
+function formatMetric(value, unit = "") {
+  if (value === null || value === undefined) return "unknown";
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "unknown";
+    const formatted = Number.isInteger(value) ? String(value) : value.toFixed(3);
+    return unit ? `${formatted} ${unit}` : formatted;
+  }
+  const text = String(value).trim();
+  return text.length === 0 ? "unknown" : text;
+}
+
+/**
+ * Recursively strips forbidden privacy and prototype-pollution keys from raw
+ * telemetry without mutating the input object.
+ */
+export function sanitizeTelemetry(raw) {
+  const strippedKeys = [];
+
+  function walk(node, keyHint = "") {
+    if (node === null || node === undefined) return null;
+    if (typeof node === "string") {
+      if (OPTIONAL_STRING_FIELDS.has(keyHint) && node.trim().length === 0) {
+        return null;
+      }
+      if (node.length > MAX_TELEMETRY_STRING_LEN) {
+        strippedKeys.push(keyHint || "<oversized-string>");
+        return null;
+      }
+      return node;
+    }
+    if (typeof node === "number") {
+      return Number.isFinite(node) ? node : null;
+    }
+    if (typeof node === "boolean") {
+      return node;
+    }
+    if (Array.isArray(node)) {
+      return node.map((item) => walk(item, keyHint));
+    }
+    if (typeof node !== "object") {
+      return null;
+    }
+
+    const out = {};
+    for (const key of Object.getOwnPropertyNames(node)) {
+      if (isForbiddenKey(key)) {
+        strippedKeys.push(key);
+        continue;
+      }
+      out[key] = walk(node[key], key);
+    }
+    return out;
+  }
+
+  const clean = walk(raw ?? {}, "");
+  return {
+    clean: clean && typeof clean === "object" && !Array.isArray(clean) ? clean : {},
+    strippedKeys,
+    strippedCount: strippedKeys.length,
+  };
+}
+
+/**
+ * Builds an immutable, low-cardinality, privacy-safe diagnostics snapshot.
+ */
+export function buildDiagnosticSnapshot(input) {
+  const { clean, strippedCount } = sanitizeTelemetry(input);
+  const rawRemote = clean.remotePhases && typeof clean.remotePhases === "object" ? clean.remotePhases : {};
+  const remoteState = rawRemote.state === "measured" ? "measured" : "unknown";
+  const remotePhases = Object.freeze({
+    state: remoteState,
+    workerMs: remoteState === "measured" ? finiteOrNull(rawRemote.workerMs) : null,
+    doMs: remoteState === "measured" ? finiteOrNull(rawRemote.doMs) : null,
+    d1Ms: remoteState === "measured" ? finiteOrNull(rawRemote.d1Ms) : null,
+    queueMs: remoteState === "measured" ? finiteOrNull(rawRemote.queueMs) : null,
+    networkMs: remoteState === "measured" ? finiteOrNull(rawRemote.networkMs) : null,
+  });
+
+  const supportMode = clean.supportMode === "degraded" ? "degraded" : "supported";
+  const budgetClass =
+    clean.budgetClass === "30hz" || clean.budgetClass === "turn" ? clean.budgetClass : "60hz";
+
+  return Object.freeze({
+    buildId: nonEmptyStringOrNull(clean.buildId),
+    runtimeId: nonEmptyStringOrNull(clean.runtimeId),
+    runtimeVersion: nonEmptyStringOrNull(clean.runtimeVersion),
+    systemId: nonEmptyStringOrNull(clean.systemId),
+    profileId: nonEmptyStringOrNull(clean.profileId),
+    guestHash: nonEmptyStringOrNull(clean.guestHash),
+    fps: finiteOrNull(clean.fps),
+    budgetClass,
+    targetFrameMs: finiteOrNull(clean.targetFrameMs),
+    frameMs: finiteOrNull(clean.frameMs),
+    frameBudgetMisses: finiteOrNull(clean.frameBudgetMisses),
+    guestMs: finiteOrNull(clean.guestMs),
+    abiMs: finiteOrNull(clean.abiMs),
+    renderMs: finiteOrNull(clean.renderMs),
+    memBytes: finiteOrNull(clean.memBytes),
+    memLimitBytes: finiteOrNull(clean.memLimitBytes),
+    fuelUsed: finiteOrNull(clean.fuelUsed),
+    fuelLimit: finiteOrNull(clean.fuelLimit),
+    fuelRefused: typeof clean.fuelRefused === "boolean" ? clean.fuelRefused : null,
+    audioUnderruns: finiteOrNull(clean.audioUnderruns),
+    inputLatencyMs: finiteOrNull(clean.inputLatencyMs),
+    schedulerBackpressure: finiteOrNull(clean.schedulerBackpressure),
+    coldLaunchMs: finiteOrNull(clean.coldLaunchMs),
+    saveMs: finiteOrNull(clean.saveMs),
+    syncMs: finiteOrNull(clean.syncMs),
+    supportMode,
+    degradedReason: nonEmptyStringOrNull(clean.degradedReason),
+    remotePhases,
+    privacy: Object.freeze({
+      sanitized: true,
+      strippedCount,
+    }),
+  });
+}
+
+function diagnosticRows(snapshot) {
+  const s = snapshot && snapshot.privacy ? snapshot : buildDiagnosticSnapshot(snapshot);
+  return [
+    ["Build ID", formatMetric(s.buildId)],
+    ["Runtime", `${formatMetric(s.runtimeId)} (${formatMetric(s.runtimeVersion)})`],
+    ["System / Profile", `${formatMetric(s.systemId)} / ${formatMetric(s.profileId)}`],
+    ["Guest Hash", formatMetric(s.guestHash)],
+    ["Support Mode", formatMetric(s.supportMode)],
+    ["Degraded Reason", formatMetric(s.degradedReason)],
+    ["Budget Class", formatMetric(s.budgetClass)],
+    ["Target Frame", formatMetric(s.targetFrameMs, "ms")],
+    ["FPS", formatMetric(s.fps)],
+    ["Frame Time", formatMetric(s.frameMs, "ms")],
+    ["Frame Budget Misses", formatMetric(s.frameBudgetMisses)],
+    ["Guest Time", formatMetric(s.guestMs, "ms")],
+    ["ABI Time", formatMetric(s.abiMs, "ms")],
+    ["Render Time", formatMetric(s.renderMs, "ms")],
+    ["Memory", `${formatMetric(s.memBytes, "B")} / ${formatMetric(s.memLimitBytes, "B")}`],
+    ["Fuel", `${formatMetric(s.fuelUsed)} / ${formatMetric(s.fuelLimit)}`],
+    ["Fuel Refused", formatMetric(s.fuelRefused)],
+    ["Audio Underruns", formatMetric(s.audioUnderruns)],
+    ["Input Latency", formatMetric(s.inputLatencyMs, "ms")],
+    ["Scheduler Backpressure", formatMetric(s.schedulerBackpressure)],
+    ["Cold Launch", formatMetric(s.coldLaunchMs, "ms")],
+    ["Save Time", formatMetric(s.saveMs, "ms")],
+    ["Sync Time", formatMetric(s.syncMs, "ms")],
+    ["Remote State", formatMetric(s.remotePhases.state)],
+    ["Remote Worker", formatMetric(s.remotePhases.workerMs, "ms")],
+    ["Remote DO", formatMetric(s.remotePhases.doMs, "ms")],
+    ["Remote D1", formatMetric(s.remotePhases.d1Ms, "ms")],
+    ["Remote Queue", formatMetric(s.remotePhases.queueMs, "ms")],
+    ["Remote Network", formatMetric(s.remotePhases.networkMs, "ms")],
+    ["Privacy Sanitized", s.privacy.sanitized ? `yes (stripped ${s.privacy.strippedCount})` : "no"],
+  ];
+}
+
+export function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+/**
+ * Accessible line-mode / plain-text representation for TUI, terminal, and screen readers.
+ */
+export function renderDiagnosticsText(snapshot) {
+  const rows = diagnosticRows(snapshot);
+  const lines = ["VM Performance Diagnostics"];
+  for (const [label, value] of rows) {
+    lines.push(`${label}: ${value}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Safe HTML-escaped `<section role="region" aria-label="VM Performance Diagnostics">` markup.
+ */
+export function renderDiagnosticsHtml(snapshot) {
+  const rows = diagnosticRows(snapshot);
+  const items = rows
+    .map(
+      ([label, value]) =>
+        `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`,
+    )
+    .join("");
+  return `<section role="region" aria-label="VM Performance Diagnostics"><h2>VM Performance Diagnostics</h2><dl>${items}</dl></section>`;
+}
+
+/**
+ * Safe DOM builder using `createElement` and `textContent` exclusively (no innerHTML).
+ */
+export function renderDiagnosticsDom(snapshot, doc) {
+  if (!doc || typeof doc.createElement !== "function") {
+    throw new TypeError("renderDiagnosticsDom requires a document with createElement");
+  }
+  const section = doc.createElement("section");
+  section.setAttribute("role", "region");
+  section.setAttribute("aria-label", "VM Performance Diagnostics");
+
+  const heading = doc.createElement("h2");
+  heading.textContent = "VM Performance Diagnostics";
+  section.appendChild(heading);
+
+  const list = doc.createElement("dl");
+  for (const [label, value] of diagnosticRows(snapshot)) {
+    const dt = doc.createElement("dt");
+    dt.textContent = label;
+    const dd = doc.createElement("dd");
+    dd.textContent = value;
+    list.appendChild(dt);
+    list.appendChild(dd);
+  }
+  section.appendChild(list);
+  return section;
+}
