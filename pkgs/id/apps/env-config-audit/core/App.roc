@@ -1857,7 +1857,7 @@ challenge_adjust : Model, U64, Bool -> Model
 challenge_adjust = |m, step, up| if m.game_status != 1 {
     { ..m, ok: Bool.False, message: "No round live. Type play to start the challenge." }
 } else {
-    pick = if up { m.game_pick + step } else if m.game_pick > step { m.game_pick - step } else { 1 }
+    pick = if up { if m.game_pick + step > 1000000 { 1000000 } else { m.game_pick + step } } else if m.game_pick > step { m.game_pick - step } else { 1 }
     challenge_finish({ ..m, game_pick: pick, ok: Bool.True, message: "Pick: ${pick.to_str()}. Type guess to commit it, or + / - to move it." })
 }
 
@@ -1882,7 +1882,7 @@ challenge_guess = |m, guess| {
         direction = if guess < answer { "too low" } else { "too high" }
         if m.game_tries > 1 {
             tries = m.game_tries - 1
-            challenge_finish({ ..m, game_tries: tries, game_pick: guess, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction}. ${tries.to_str()} tries left this round." })
+            challenge_finish({ ..m, game_tries: tries, game_pick: if guess >= 1 and guess <= 1000000 { guess } else { m.game_pick }, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction}. ${tries.to_str()} tries left this round." })
         } else if m.game_lives > 1 {
             lives = m.game_lives - 1
             challenge_finish({ ..m, game_lives: lives, game_tries: 3, game_streak: 0, game_pick: 1, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction} - round failed, the answer was ${answer.to_str()}. ${lives.to_str()} lives left; same round again: ${challenge_prompt(m.game_level)}" })
@@ -1980,4 +1980,9 @@ challenge_apply_state = |m, text| {
     } else {
         m
     }
+}
+
+expect {
+    played = challenge_play(init(0), ["play", "guess 0", "guess 999999999"])
+    snapshot(restore(snapshot(played))) == snapshot(played)
 }
