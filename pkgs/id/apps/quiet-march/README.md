@@ -9,24 +9,26 @@ Each round both caravans seal a plan of two destination cells and a bid from the
 - A caravan whose plan touches the bridge claims it. When both do, the higher bid wins it, and an equal bid leaves it empty — beat the rival bid, do not match it.
 - Every bid is spent, won or lost, so the purse shrinks through the game.
 - **Forage:** each distinct non-bridge cell in your plan that the rival did not also visit refunds 1 coin (never above your starting purse). So `3 3` is a pure bridge grab, while `2 3` hedges with forage, and `0 6 0` is a coin-saving bluff.
-- Arcade points are 100 per bridge + 10 per forage + 5 per coin left, and a finished march is graded S/A/B/C on margin and purse left.
+- Arcade points are 100 per bridge + 10 per forage + 5 per coin left, minus 25 per debt (see hints/retry below). A finished march is graded S–F: a win grades S–C on margin and purse left (debt caps it), a draw grades D, and a solo loss grades D or F.
 
 ## Controls
 
-The view declares the button row, and every label parses verbatim as a command — bracketed or not, in any case — through the same path as typed text:
+The view's state-aware button row lists exactly the commands accepted in the current state, each parsing verbatim — bracketed or not, in any case — through the same path as typed text. At a fresh march:
 
 ```
-Buttons: [Safe] [Bold] [Bluff] [All-in] [Cpu] [Hint] [Help] [Retry] [Next]
+Buttons: safe | bold | bluff | all-in | cpu | versus | hint | help | retry
 ```
 
-- `[Safe]` / `safe` — bridge + forage cell, bid 1. `[Bold]` / `bold` — bid 3. `[Bluff]` / `bluff` — `0 6 0`, saves coins. `[All-in]` / `all-in` / `all in` / `allin` — whole purse.
-- A typed plan is three numbers, two cells from `0` to `6` and a bid, such as `2 3 4` (commas and a leading `plan`/`seal` also parse). Plans with a cell off the road or a bid above the purse are refused with an explanation, never silently.
-- `[Cpu]` / `cpu` / `solo` before the first plan makes caravan B a deterministic CPU rival (escalating bids, match-point surges, save/bluff rounds while ahead); `versus` / `2p` switches back to two players. Mode locks once the march starts.
-- `[Hint]` / `hint` suggests a plan for the caravan to seal (it never reveals A's sealed plan). `[Help]` / `help` toggles the rules in the view.
-- `[Retry]` / `retry` / `reset` restarts the same level, keeping cpu/versus mode. `[Next]` / `next` after a finished march starts the next level: the CPU purse grows by 2 and its bids grow by 1 per level, and wins are tallied.
-- Match point, the final round, and a nearly empty purse are called out as danger notices in the view.
+Mid-march the mode commands drop out; after a caravan A win the row is `next | retry | help`, after a loss or draw just `retry | help`. The view also carries explicit `GOAL:` / `DANGER:` / `SCORE:` lines. Anything not accepted — junk text, an off-road cell, a bid above the purse, `next` before it is earned — is a loud `ERROR:` and changes nothing.
 
-Snapshots (`QM1:` versus, `QM2:` cpu) replay the sealed plans and control tokens, so a half-sealed round, help/hint state, and level progression all restore exactly; legacy snapshots still restore.
+- `safe` — bridge + forage cell, bid 1. `bold` — bid 3. `bluff` — `0 6 0`, saves coins. `all-in` (also `all in` / `allin`) — whole purse.
+- A typed plan is three numbers, two cells from `0` to `6` and a bid, such as `2 3 4` (commas and a leading `plan`/`seal` also parse).
+- `cpu` before the first plan makes caravan B a CPU rival (escalating bids with a seed jitter, so the exact bid is not computable from the view; match-point surges; save/bluff rounds while ahead); `versus` switches back to two players. Mode locks once the march starts.
+- `hint` suggests a plan for the caravan to seal (it never reveals A's sealed plan), capped at 3 per march; each hint adds 1 debt. `help` toggles the rules in the view.
+- `next` is earned only by caravan A winning the march: it starts the next level (max 9), where the CPU purse grows by 2 and its bids grow by 1 per level, and wins are tallied. `retry` after a loss or draw eases a level; retrying a march under way — or a won march, to farm a better grade — adds 1 debt instead. Debt cuts arcade points, caps the grade, and survives retry, `next`, and snapshot restore.
+- Match point, the final round, and a nearly empty purse are called out on the `DANGER:` line.
+
+Snapshots replay the sealed plans and control tokens (`QM1:`/`QM2:` record the mode the tape started in; `cpu`/`versus` switches ride the tape), so a half-sealed round, help/hint/debt state, and level progression all restore exactly; legacy snapshots still restore, and oversized forged tapes are rejected.
 
 The game runs on `roc-world`, in the browser (`roc-web-wasm`) and in the terminal (`roc-stdio`, where `records` prints the state). Run the rules oracles and the browser check with:
 
@@ -40,4 +42,4 @@ node pkgs/id/apps/quiet-march/test-web.mjs   # after bash pkgs/id/apps/quiet-mar
 - **Manifest:** `pkgs/id/apps/quiet-march/app.toml` (`id = "quiet-march"`, `version = "0.1.0"`, `route = "/quiet-march"`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "screen"`, `line_mode = true`, `wasm_bundle = "web/quiet-march-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants = |_m| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (17 `expect` checks via `roc test pkgs/id/apps/quiet-march/game/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (20 `expect` checks via `roc test pkgs/id/apps/quiet-march/game/main.roc`)

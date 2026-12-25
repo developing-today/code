@@ -21,11 +21,14 @@ import rng.Rng
 #
 # Goal: clear all five waves (then optionally continue into endless
 # generated waves) without spending all five lives. The view always
-# shows the goal, both stick directions, danger warnings, the last
-# event, and a Buttons row whose labels are themselves commands:
-# typing or tapping "Move Up", "[Fire Left]", "Hint", "Pause",
-# "Retry" or "Help" (any case) drives the same path as the single
-# keys. Word directions (up/down/left/right, north/south/east/west
+# shows GOAL, DANGER and SCORE lines, both stick directions, the last
+# event, and a state-aware Buttons row whose labels are themselves
+# commands, verbatim: typing or tapping "Move Up", "Fire Left",
+# "Hint", "Pause", "Retry" or "Help" (any case; brackets also parse)
+# drives the same path as the single keys. Hint is capped and costs
+# score debt that survives Retry and snapshot restore, so it cannot
+# be farmed as a free oracle; junk input is a loud ERROR that
+# changes nothing. Word directions (up/down/left/right, north/south/east/west
 # and the diagonals) work bare, after "move"/"go", and after
 # "fire"/"shoot"/"aim". Pause freezes the host clock; it is logged
 # in the snapshot like a steer, so a paused game restores paused.
@@ -65,6 +68,9 @@ Model : {
     outcome : Str,
     paused : Bool,
     notice : Str,
+    hints : U64,
+    hint_debt : U64,
+    hint_paid : U64,
 }
 
 Game := {}.{
@@ -112,6 +118,16 @@ spawn_cap = 20
 max_steps : U64
 max_steps = 1000
 
+## Hint is advice, not a free oracle: at most twelve per lineage
+## (Retry does not refill them), each costing 250 points. The cost
+## is paid from score on hand and then from future score gains, so
+## the unpaid remainder is a debt carried across Retry and restore.
+hint_cap : U64
+hint_cap = 12
+
+hint_cost : U64
+hint_cost = 250
+
 ## Chasers, spinners, spawners and hostages for each wave.
 waves : List({ chasers : U64, spinners : U64, spawners : U64, hostages : U64 })
 waves = [
@@ -133,10 +149,12 @@ plan_for_wave = |wave|
         Ok(plan) => plan
         Err(_) => {
             extra = wave - wave_count
+            # Capped growth: uncapped spawners would eventually fill
+            # every placeable cell and placement would never finish.
             {
-                chasers: 12 + 2 * extra,
-                spinners: 4 + extra,
-                spawners: 2 + extra / 2,
+                chasers: if 12 + 2 * extra > 30 { 30 } else { 12 + 2 * extra },
+                spinners: if 4 + extra > 12 { 12 } else { 4 + extra },
+                spawners: if 2 + extra / 2 > 4 { 4 } else { 2 + extra / 2 },
                 hostages: 3,
             }
         }
@@ -305,7 +323,19 @@ init = |seed| setup({
     outcome: "",
     paused: Bool.False,
     notice: "Wave 1: enemies enter through the + doors. Rescue H, shoot c/s/S, clear 5 waves.",
+    hints: 0,
+    hint_debt: 0,
+    hint_paid: 0,
 })
+
+## Every score gain pays outstanding hint debt first; `hint_paid`
+## records how much of this run's gross gains went to debt, which is
+## what lets a snapshot suffix replay the net score exactly.
+earn : Model, U64 -> Model
+earn = |model, amount| {
+    pay = if amount < model.hint_debt { amount } else { model.hint_debt }
+    { ..model, score: model.score + (amount - pay), hint_debt: model.hint_debt - pay, hint_paid: model.hint_paid + pay }
+}
 
 ## Bullet `i` hits the first live enemy on its cell, in spawn order.
 strike : Model, U64 -> Model
@@ -330,13 +360,13 @@ strike = |model, i| {
                 e = List.get(model.enemies, j) ?? { kind: 0, x: 0, y: 0, dx: 0, dy: 0, hp: 1 }
                 hp = e.hp - 1
                 killed = hp == 0
-                {
+                struck = {
                     ..model,
                     bullets: List.set(model.bullets, i, { ..bullet, on: Bool.False }) ?? model.bullets,
                     enemies: List.set(model.enemies, j, { ..e, hp }) ?? model.enemies,
-                    score: if killed { model.score + value_of(e.kind) * model.mult } else { model.score },
                     kills: if killed { model.kills + 1 } else { model.kills },
                 }
+                if killed { earn(struck, value_of(e.kind) * model.mult) } else { struck }
             }
         }
     }
@@ -463,7 +493,7 @@ tick = |start| {
         px = if inside(resumed.px + d.dx, resumed.py) { resumed.px + d.dx } else { resumed.px }
         py = if inside(px, resumed.py + d.dy) { resumed.py + d.dy } else { resumed.py }
         found = List.len(List.keep_if(resumed.hostages, |h| h.x == px and h.y == py))
-        rescued = List.fold(RocList.indices(found), { ..resumed, px, py, hostages: List.keep_if(resumed.hostages, |h| !(h.x == px and h.y == py)) }, |m, _i| { ..m, score: m.score + 500 * m.mult, mult: if m.mult >= 5 { 5 } else { m.mult + 1 }, rescued: m.rescued + 1 })
+        rescued = List.fold(RocList.indices(found), { ..resumed, px, py, hostages: List.keep_if(resumed.hostages, |h| !(h.x == px and h.y == py)) }, |m, _i| { ..earn(m, 500 * m.mult), mult: if m.mult >= 5 { 5 } else { m.mult + 1 }, rescued: m.rescued + 1 })
         shielded = { ..rescued, invuln: if rescued.invuln > 0 { rescued.invuln - 1 } else { 0 } }
         fired = fire_step(shielded)
         flown = List.fold(RocList.indices(pool_size), fired, |m, i| fly(fly(m, i), i))
@@ -476,11 +506,11 @@ tick = |start| {
         cleared = { ..after, enemies: List.keep_if(after.enemies, |e| e.hp > 0) }
         result =
             if cleared.phase == "playing" and List.is_empty(cleared.queue) and List.is_empty(cleared.enemies) {
-                bonus = cleared.score + 1000 * cleared.wave
+                bonus = earn(cleared, 1000 * cleared.wave)
                 if cleared.wave == wave_count {
-                    { ..cleared, score: bonus, phase: "won" }
+                    { ..bonus, phase: "won" }
                 } else {
-                    { ..cleared, score: bonus, phase: "intermission", pause: intermission_ticks }
+                    { ..bonus, phase: "intermission", pause: intermission_ticks }
                 }
             } else {
                 cleared
@@ -663,6 +693,24 @@ continue_run = |model| {
     })
 }
 
+## One capped, paid hint. Paid from score on hand first; the rest
+## becomes debt against future gains (see `earn`).
+use_hint : Model -> Model
+use_hint = |model|
+    if model.hints >= hint_cap {
+        { ..model, outcome: "hint_capped" }
+    } else {
+        pay = if model.score < hint_cost { model.score } else { hint_cost }
+        {
+            ..model,
+            hints: model.hints + 1,
+            score: model.score - pay,
+            hint_debt: model.hint_debt + (hint_cost - pay),
+            hint_paid: model.hint_paid + pay,
+            outcome: "hint",
+        }
+    }
+
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
     raw = RocText.trim(ev)
@@ -686,9 +734,11 @@ update = |model, _pid, ev| {
     } else if text == "help" or text == "?" or text == "commands" or text == "controls" or text == "how to play" {
         { ..model, outcome: "help" }
     } else if text == "hint" or text == "tip" or text == "advice" or text == "move" or text == "fire" or text == "shoot" or text == "aim" or text == "go" {
-        { ..model, outcome: "hint" }
+        use_hint(model)
     } else if text == "retry" or text == "restart" or text == "reset" or text == "again" or text == "play again" or text == "new game" {
-        { ..init(model.seed), outcome: "reset" }
+        # Retry restarts the seed but does not refill hints or
+        # forgive hint debt: reset farming cannot erase either.
+        { ..init(model.seed), hints: model.hints, hint_debt: model.hint_debt, outcome: "reset" }
     } else if text == "pause" {
         if finished(model) {
             { ..model, outcome: "finished" }
@@ -777,15 +827,15 @@ danger = |model| {
         if finished(model) {
             []
         } else if enemy_near(model, 1) and model.invuln == 0 {
-            ["DANGER: an enemy is beside you - move away and fire at it!"]
+            ["an enemy is beside you - move away and fire at it!"]
         } else if enemy_near(model, 1) {
             ["Shield holds for ${model.invuln.to_str()} more ticks, but an enemy is beside you."]
         } else if enemy_near(model, 2) {
-            ["Warning: an enemy is closing in."]
+            ["an enemy is closing in."]
         } else {
             []
         }
-    parts2 = if threatened and !finished(model) { List.append(parts1, "Warning: a hostage is threatened - reach H before the enemy does.") } else { parts1 }
+    parts2 = if threatened and !finished(model) { List.append(parts1, "a hostage is threatened - reach H before the enemy does.") } else { parts1 }
     parts3 = if model.lives == 1 and !finished(model) { List.append(parts2, "Last life!") } else { parts2 }
     parts4 = if spawner and !finished(model) { List.append(parts3, "A spawner S breeds a chaser every 30 ticks - kill it (3 hits).") } else { parts3 }
     Str.join_with(parts4, " ")
@@ -837,10 +887,10 @@ help_text : Str
 help_text = Str.join_with(
     [
         "Help: clear all ${wave_count.to_str()} waves to win; a touch costs one of five lives. After a win, Continue deals endless growing waves.",
-        "Move: [Move Up] [Move Down] [Move Left] [Move Right] and diagonals like [Move NE], bare words (up, north, left), move/go <dir>, or q w e / a s d / z x c. Note s and x stop - south is [Move Down].",
-        "Fire: [Fire Up] and friends, fire/shoot/aim <dir>, or 7 8 9 / 4 5 6 / 1 2 3 and i j k l. [Hold Fire] (5 or o) stops firing. Both sticks stay set until changed; you move one cell a tick and fire every third tick.",
+        "Move: the Buttons row (Move Up | Move Down | Move Left | Move Right, diagonals like Move NE), bare words (up, north, left), move/go <dir>, or q w e / a s d / z x c. Note s and x stop - south is Move Down.",
+        "Fire: Fire Up and friends, fire/shoot/aim <dir>, or 7 8 9 / 4 5 6 / 1 2 3 and i j k l. Hold Fire (5 or o) stops firing. Both sticks stay set until changed; you move one cell a tick and fire every third tick.",
         "Score: chaser c 50, spinner s 100 (2 hits), spawner S 250 (3 hits, breeds at most 12 chasers), rescue H 500, wave bonus 1000 x wave. Kills and rescues pay times the multiplier; a rescue raises it (max x5), a death resets it to x1. Grades: C 20000, B 28000, A 36000, S 45000.",
-        "Pause freezes the clock (Resume restarts it); Hint advises; Retry restarts this seed; Next skips the intermission; tick and step N (up to 1000) advance by hand. Commands ignore case and brackets.",
+        "Pause freezes the clock (Resume restarts it); Hint advises but is capped at 12 per lineage and costs 250 points of debt that Retry does not refill or forgive; Retry restarts this seed; Next skips the intermission; Tick and step N (up to 1000) advance by hand. Commands ignore case and brackets; unknown commands are an ERROR and change nothing.",
     ],
     "\n",
 )
@@ -849,33 +899,36 @@ help_text = Str.join_with(
 feedback : Model -> Str
 feedback = |model| match model.outcome {
     "help" => help_text
-    "hint" => hint_text(model)
-    "refused" => "Unknown command. Try Help, Hint, Move Up, Fire Left, Pause or Retry."
+    "hint" => "${hint_text(model)} Hint ${model.hints.to_str()}/${hint_cap.to_str()} used, cost ${hint_cost.to_str()} (debt ${model.hint_debt.to_str()} still owed)."
+    "hint_capped" => "ERROR: hint limit reached (${hint_cap.to_str()}) - no more hints, and Retry does not refill them. Nothing changed."
+    "refused" => "ERROR: unknown command - nothing changed. Try Help, Move Up, Fire Left, Pause or Retry."
     "finished" => if model.phase == "won" { "That run is won - Continue for endless waves or Retry for a better grade." } else { "That run is over - Retry restarts this seed." }
     "continue_unavailable" => "Continue unlocks only after clearing wave ${wave_count.to_str()} - clear this wave first."
     "next_unavailable" => "Next only skips the intermission between waves (or continues after a win)."
     "paused" => if model.paused { "Paused - clock frozen. Set Move/Fire, then Resume." } else { "" }
     "resumed" => "Resumed."
-    "reset" => "New run, same seed. Goal: clear ${wave_count.to_str()} waves."
+    "reset" => if model.hint_debt > 0 or model.hints > 0 { "New run, same seed. Hints used ${model.hints.to_str()}/${hint_cap.to_str()} and hint debt ${model.hint_debt.to_str()} carry over. Goal: clear ${wave_count.to_str()} waves." } else { "New run, same seed. Goal: clear ${wave_count.to_str()} waves." }
     _ => ""
 }
 
 ## Every label shown here parses verbatim as a command in the state
-## it is shown in (brackets and case included).
+## it is shown in; Hint disappears once its cap is spent and Tick
+## only shows while the clock can actually advance.
 buttons : Model -> List(Str)
 buttons = |model| {
-    move_row = "Buttons: [Move NW] [Move Up] [Move NE] [Move Left] [Stop] [Move Right] [Move SW] [Move Down] [Move SE]"
-    fire_row = "Buttons: [Fire NW] [Fire Up] [Fire NE] [Fire Left] [Hold Fire] [Fire Right] [Fire SW] [Fire Down] [Fire SE]"
+    move_row = "Buttons: Move NW | Move Up | Move NE | Move Left | Stop | Move Right | Move SW | Move Down | Move SE"
+    fire_row = "Buttons: Fire NW | Fire Up | Fire NE | Fire Left | Hold Fire | Fire Right | Fire SW | Fire Down | Fire SE"
+    hint_part = if model.hints >= hint_cap { "" } else { " | Hint" }
     if model.phase == "won" {
-        ["Buttons: [Continue] [Retry] [Hint] [Help]"]
+        ["Buttons: Continue | Retry${hint_part} | Help"]
     } else if model.phase == "over" {
-        ["Buttons: [Retry] [Hint] [Help]"]
+        ["Buttons: Retry${hint_part} | Help"]
     } else if model.paused {
-        [move_row, "${fire_row} [Hint] [Resume] [Retry] [Help]"]
+        [move_row, "${fire_row}${hint_part} | Resume | Retry | Help"]
     } else if model.phase == "intermission" {
-        [move_row, "${fire_row} [Next] [Hint] [Pause] [Retry] [Help]"]
+        [move_row, "${fire_row} | Next | Tick${hint_part} | Pause | Retry | Help"]
     } else {
-        [move_row, "${fire_row} [Hint] [Pause] [Retry] [Help]"]
+        [move_row, "${fire_row} | Tick${hint_part} | Pause | Retry | Help"]
     }
 }
 
@@ -897,17 +950,20 @@ view = |model| {
     header = "Twin-Stick Arena  ${wave_label}  score ${model.score.to_str()}  x${model.mult.to_str()}  lives ${model.lives.to_str()}${paused_label}"
     goal =
         if model.wave > wave_count {
-            "Goal: endless survival - clear wave ${model.wave.to_str()}, rescue H to keep the multiplier up, beat your grade."
+            "GOAL: endless survival - clear wave ${model.wave.to_str()}, rescue H to keep the multiplier up, beat your grade."
         } else {
-            "Goal: clear wave ${model.wave.to_str()} of ${wave_count.to_str()} (all ${wave_count.to_str()} wins); rescue H to raise the multiplier (max x5); do not let c/s/S touch you."
+            "GOAL: clear wave ${model.wave.to_str()} of ${wave_count.to_str()} (all ${wave_count.to_str()} wins); rescue H to raise the multiplier (max x5); do not let c/s/S touch you."
         }
     rows = List.map(RocList.indices(12), |y| Str.join_with(List.map(RocList.indices(20), |x| glyph(model, x.to_i64_wrap(), y.to_i64_wrap())), ""))
     legend = "@ you  o bullet  c chaser (50)  s spinner (100, 2 hits)  S spawner (250, 3 hits)  H hostage (500)  + door"
     fire_label = if model.fire == "stop" { "holding fire" } else { dir_word(model.fire) }
     sticks = "Move: ${dir_word(model.move)}  Fire: ${fire_label}  Shield: ${model.invuln.to_str()} ticks  Grade so far: ${grade(model)}"
     notice_line = if model.notice == "" { "" } else { "Notice: ${model.notice}" }
-    extra = List.keep_if([notice_line, danger(model), feedback(model)], |line| line != "")
-    Str.join_with(List.concat(List.concat(List.concat([header, goal], rows), List.concat([legend, sticks, status(model)], extra)), buttons(model)), "\n")
+    danger_text = danger(model)
+    danger_line = if danger_text == "" { "DANGER: none right now - watch the + doors." } else { "DANGER: ${danger_text}" }
+    score_line = "SCORE: ${model.score.to_str()}  grade ${grade(model)}  x${model.mult.to_str()}  lives ${model.lives.to_str()}  kills ${model.kills.to_str()}  rescued ${model.rescued.to_str()}  lost ${model.lost.to_str()}  hints ${model.hints.to_str()}/${hint_cap.to_str()}  hint debt ${model.hint_debt.to_str()}"
+    extra = List.keep_if([notice_line, feedback(model)], |line| line != "")
+    Str.join_with(List.concat(List.concat(List.concat([header, goal, danger_line, score_line], rows), List.concat([legend, sticks, status(model)], extra)), buttons(model)), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -943,6 +999,8 @@ records = |model| encode_or_crash(
         { key: "rescued", value: num(model.rescued) },
         { key: "lost", value: num(model.lost) },
         { key: "kills", value: num(model.kills) },
+        { key: "hints", value: num(model.hints) },
+        { key: "hint_debt", value: num(model.hint_debt) },
         { key: "bullets", value: num(List.len(List.keep_if(model.bullets, |b| b.on))) },
         { key: "player", value: RocJson.Object([{ key: "x", value: inum(model.px) }, { key: "y", value: inum(model.py) }]) },
         { key: "outcome", value: RocJson.String(model.outcome) },
@@ -973,8 +1031,13 @@ restore = |snap_text| {
     snap_body = List.first(snap_parts) ?? ""
     if List.len(snap_parts) == 2 {
         snap_restored = restore_body(snap_body)
-        if snapshot_body(snap_restored) == snap_body {
-            { ..snap_restored, outcome: List.last(snap_parts) ?? "" }
+        snap_outcome = List.last(snap_parts) ?? ""
+        # Only outcomes play can produce survive restore, and a
+        # forged "#outcome hint" cannot conjure a free hint: the
+        # hint outcome requires a paid hint in the snapshot suffix.
+        snap_known = List.any(["", "help", "hint", "hint_capped", "refused", "finished", "continue_unavailable", "next_unavailable", "paused", "resumed", "reset", "moving", "stopped", "firing", "holding", "ticked", "won", "game_over", "next_wave", "continued"], |known| known == snap_outcome)
+        if snapshot_body(snap_restored) == snap_body and snap_known and (snap_outcome != "hint" or snap_restored.hints > 0) {
+            { ..snap_restored, outcome: snap_outcome }
         } else {
             snap_restored
         }
@@ -988,11 +1051,19 @@ outcome_marker = "\n#outcome "
 
 ## The seed, the clock and every change of direction (and pause or
 ## continue) with its tick; the rest replays. The format is still v1:
-## legacy snapshots without pause entries restore exactly as before.
+## legacy snapshots without pause entries restore exactly as before,
+## and a game that never took a hint snapshots byte-identically to
+## before. Hint state is an additive suffix only: hints used, debt
+## still owed, and debt already paid out of this run's gross gains.
 snapshot_body : Model -> Str
 snapshot_body = |model| {
     log = if List.is_empty(model.log) { "-" } else { Str.join_with(model.log, ",") }
-    "twinstick-arena v1 ${model.seed.to_str()} ${model.ticks.to_str()} ${log}"
+    base = "twinstick-arena v1 ${model.seed.to_str()} ${model.ticks.to_str()} ${log}"
+    if model.hints == 0 {
+        base
+    } else {
+        "${base} ${model.hints.to_str()} ${model.hint_debt.to_str()} ${model.hint_paid.to_str()}"
+    }
 }
 
 ## Replays a snapshot. Anything play could not have written, such as a
@@ -1005,7 +1076,14 @@ restore_body = |text| {
     ticks = digits(Str.to_utf8(List.get(words, 3) ?? ""), 9)
     log_text = List.get(words, 4) ?? ""
     entries = if log_text == "-" { [] } else { Str.split_on(log_text, ",") }
-    shape = List.len(words) == 5 and List.get(words, 0) == Ok("twinstick-arena") and List.get(words, 1) == Ok("v1") and seed.ok and ticks.ok
+    snap_hints = digits(Str.to_utf8(List.get(words, 5) ?? ""), 2)
+    snap_debt = digits(Str.to_utf8(List.get(words, 6) ?? ""), 4)
+    snap_paid = digits(Str.to_utf8(List.get(words, 7) ?? ""), 4)
+    hint_suffix = List.len(words) == 8 and snap_hints.ok and snap_debt.ok and snap_paid.ok and snap_hints.value >= 1 and snap_hints.value <= hint_cap and snap_debt.value + snap_paid.value <= snap_hints.value * hint_cost
+    # Forged bounds: a snapshot claiming a near-billion ticks or an
+    # unbounded log would make restore replay forever; real play at
+    # 20 ticks a second stays far inside these caps.
+    shape = (List.len(words) == 5 or hint_suffix) and List.get(words, 0) == Ok("twinstick-arena") and List.get(words, 1) == Ok("v1") and seed.ok and ticks.ok and ticks.value <= 60000 and List.len(entries) <= 20000
     if !shape {
         init(0)
     } else {
@@ -1032,8 +1110,14 @@ restore_body = |text| {
             }
         })
         finished_model = advance(replayed.model, if replayed.ok and ticks.value >= replayed.model.ticks { ticks.value - replayed.model.ticks } else { 0 })
-        if replayed.ok and finished_model.ticks == ticks.value {
-            { ..finished_model, outcome: "" }
+        if replayed.ok and finished_model.ticks == ticks.value and (List.len(words) == 5 or snap_paid.value <= finished_model.score) {
+            if List.len(words) == 5 {
+                { ..finished_model, outcome: "" }
+            } else {
+                # Replay earned the gross score; subtract the hint
+                # debt this run already paid to land on the net.
+                { ..finished_model, outcome: "", hints: snap_hints.value, hint_debt: snap_debt.value, hint_paid: snap_paid.value, score: finished_model.score - snap_paid.value }
+            }
         } else {
             init(0)
         }
@@ -1224,22 +1308,22 @@ expect update(seed0, 1, "[Move Up]").move == "n"
 labels_ok : Model, List(Str) -> Bool
 labels_ok = |model, labels| List.fold(labels, Bool.True, |ok, label| ok and update(model, 1, label).outcome != "refused")
 
-expect Str.contains(view(seed0), "Buttons: [Move NW] [Move Up] [Move NE] [Move Left] [Stop] [Move Right] [Move SW] [Move Down] [Move SE]")
-    and Str.contains(view(seed0), "[Fire NW] [Fire Up] [Fire NE] [Fire Left] [Hold Fire] [Fire Right] [Fire SW] [Fire Down] [Fire SE] [Hint] [Pause] [Retry] [Help]")
-    and labels_ok(seed0, ["[Move NW]", "[Move Up]", "[Move NE]", "[Move Left]", "[Stop]", "[Move Right]", "[Move SW]", "[Move Down]", "[Move SE]", "[Fire NW]", "[Fire Up]", "[Fire NE]", "[Fire Left]", "[Hold Fire]", "[Fire Right]", "[Fire SW]", "[Fire Down]", "[Fire SE]", "[Hint]", "[Pause]", "[Retry]", "[Help]"])
+expect Str.contains(view(seed0), "Buttons: Move NW | Move Up | Move NE | Move Left | Stop | Move Right | Move SW | Move Down | Move SE")
+    and Str.contains(view(seed0), "Buttons: Fire NW | Fire Up | Fire NE | Fire Left | Hold Fire | Fire Right | Fire SW | Fire Down | Fire SE | Tick | Hint | Pause | Retry | Help")
+    and labels_ok(seed0, ["Move NW", "Move Up", "Move NE", "Move Left", "Stop", "Move Right", "Move SW", "Move Down", "Move SE", "Fire NW", "Fire Up", "Fire NE", "Fire Left", "Hold Fire", "Fire Right", "Fire SW", "Fire Down", "Fire SE", "Tick", "Hint", "Pause", "Retry", "Help"])
 expect {
     won = tick({ ..seed0, wave: 5, queue: [], enemies: [], hostages: [] })
-    Str.contains(view(won), "Buttons: [Continue] [Retry] [Hint] [Help]")
-    and labels_ok(won, ["[Continue]", "[Retry]", "[Hint]", "[Help]"])
-    and Str.contains(view(idle0), "Buttons: [Retry] [Hint] [Help]")
-    and labels_ok(idle0, ["[Retry]", "[Hint]", "[Help]"])
-    and labels_ok(update(seed0, 1, "Pause"), ["[Resume]", "[Hint]", "[Retry]", "[Help]", "[Move Up]", "[Fire Left]"])
+    Str.contains(view(won), "Buttons: Continue | Retry | Hint | Help")
+    and labels_ok(won, ["Continue", "Retry", "Hint", "Help"])
+    and Str.contains(view(idle0), "Buttons: Retry | Hint | Help")
+    and labels_ok(idle0, ["Retry", "Hint", "Help"])
+    and labels_ok(update(seed0, 1, "Pause"), ["Resume", "Hint", "Retry", "Help", "Move Up", "Fire Left"])
 }
 expect {
     rest = tick({ ..seed0, queue: [], enemies: [] })
     skipped = update(rest, 1, "[Next]")
-    Str.contains(view(rest), "[Next]")
-    and labels_ok(rest, ["[Next]", "[Hint]", "[Pause]", "[Retry]", "[Help]"])
+    Str.contains(view(rest), "| Next | Tick | Hint | Pause | Retry | Help")
+    and labels_ok(rest, ["Next", "Tick", "Hint", "Pause", "Retry", "Help"])
     and skipped.wave == 2 and skipped.phase == "playing" and skipped.outcome == "next_wave"
     and Str.contains(skipped.notice, "Wave 2")
 }
@@ -1248,11 +1332,11 @@ expect {
 expect Str.contains(view(update(seed0, 1, "Help")), "Help: clear all 5 waves")
     and Str.contains(view(update(seed0, 1, "HELP")), "Grades: C 20000, B 28000, A 36000, S 45000")
     and Str.contains(view(update(seed0, 1, "Hint")), "Hint: the nearest hostage H is")
-    and Str.contains(view(update(seed0, 1, "frobnicate")), "Unknown command. Try Help")
+    and Str.contains(view(update(seed0, 1, "frobnicate")), "ERROR: unknown command - nothing changed")
     and update(seed0, 1, "Continue").outcome == "continue_unavailable"
     and Str.contains(view(update(seed0, 1, "Continue")), "Continue unlocks only after clearing wave 5")
     and update(seed0, 1, "Next").outcome == "next_unavailable"
-    and Str.contains(view(seed0), "Goal: clear wave 1 of 5")
+    and Str.contains(view(seed0), "GOAL: clear wave 1 of 5")
     and Str.contains(view(seed0), "Move: stopped  Fire: holding fire")
     and Str.contains(view(seed0), "H hostage (500)  + door")
 
@@ -1306,8 +1390,8 @@ expect {
 ## A champion pilot: fire at the nearest enemy, and each tick pick
 ## the move cell that keeps distance, lines up a shot, and heads for
 ## hostages. It plays seed 0 through all five waves to a win.
-champion_step : Model -> Model
-champion_step = |model| {
+champion_choice : Model -> { move : Str, fire : Str }
+champion_choice = |model| {
     target = List.fold(model.enemies, { dist: 99, x: model.px, y: model.py }, |acc, e| {
         dist = if iabs(e.x - model.px) > iabs(e.y - model.py) { iabs(e.x - model.px) } else { iabs(e.y - model.py) }
         if e.hp > 0 and dist < acc.dist { { dist, x: e.x, y: e.y } } else { acc }
@@ -1332,7 +1416,13 @@ champion_step = |model| {
         score = away + aligned + (if List.is_empty(model.enemies) { 0 } else { 0 - target_dist }) + hostage_term - wall
         if score > acc.score { { score, dir: name } } else { acc }
     })
-    tick(steer(steer(model, "m", best.dir), "f", name_of(sign(target.x - model.px), sign(target.y - model.py))))
+    { move: best.dir, fire: name_of(sign(target.x - model.px), sign(target.y - model.py)) }
+}
+
+champion_step : Model -> Model
+champion_step = |model| {
+    choice = champion_choice(model)
+    tick(steer(steer(model, "m", choice.move), "f", choice.fire))
 }
 
 champion : Model
@@ -1355,4 +1445,89 @@ expect {
     and update(lost_game, 1, "[Retry]").ticks == 0
     and update(lost_game, 1, "Move Up").outcome == "finished"
     and restore_body(snapshot_body(lost_game)) == { ..lost_game, outcome: "" }
+}
+
+## Hint is capped and paid: debt survives Retry and restore, the
+## snapshot suffix is additive, and a forged hint outcome is dropped.
+expect {
+    hinted = update(seed0, 1, "Hint")
+    retried = update(hinted, 1, "Retry")
+    capped = List.fold(RocList.indices(20), seed0, |m, _i| update(m, 1, "Hint"))
+    hinted_flown = update(flown, 1, "Hint")
+    hinted.hints == 1 and hinted.hint_debt == 250 and hinted.score == 0
+    and snapshot_body(hinted) == "twinstick-arena v1 0 0 - 1 250 0"
+    and snapshot_body(seed0) == "twinstick-arena v1 0 0 -"
+    and restore(snapshot(hinted)).hints == 1 and restore(snapshot(hinted)).outcome == "hint"
+    and restore("twinstick-arena v1 0 0 -\n#outcome hint").outcome == ""
+    and retried.hints == 1 and retried.hint_debt == 250 and retried.ticks == 0
+    and capped.hints == 12 and capped.outcome == "hint_capped" and !Str.contains(view(capped), "| Hint")
+    and update(capped, 1, "Retry").hints == 12
+    and hinted_flown.score == flown.score - 250 and restore_body(snapshot_body(hinted_flown)) == { ..hinted_flown, outcome: "" }
+}
+
+## Junk input is a loud ERROR and changes nothing; the view carries
+## GOAL, DANGER and SCORE lines.
+expect {
+    junk = update(flown, 1, "frobnicate xyz")
+    junk.outcome == "refused" and junk.ticks == flown.ticks and junk.score == flown.score and junk.log == flown.log and junk.hints == flown.hints
+    and Str.contains(view(junk), "ERROR: unknown command - nothing changed")
+    and update(seed0, 1, "").outcome == "refused" and update(seed0, 1, "move up junk").outcome == "refused"
+    and Str.contains(view(seed0), "GOAL: clear wave 1 of 5")
+    and Str.contains(view(seed0), "DANGER: none right now")
+    and Str.contains(view(seed0), "SCORE: 0  grade F")
+}
+
+## Forged snapshot bounds and capped endless growth.
+expect restore_body("twinstick-arena v1 0 60001 -") == init(0)
+    and restore_body("twinstick-arena v1 0 0 - 13 0 0") == init(0)
+    and restore_body("twinstick-arena v1 0 0 - 1 251 0") == init(0)
+    and restore_body("twinstick-arena v1 0 0 - 1 0 250") == init(0)
+    and plan_for_wave(40).spawners == 4 and plan_for_wave(40).chasers == 30 and plan_for_wave(40).spinners == 12
+
+## Button-only play to a win: the champion's choices sent verbatim
+## as Buttons labels plus Tick, through update alone.
+move_label : Str -> Str
+move_label = |dir| match dir {
+    "n" => "Move Up"
+    "ne" => "Move NE"
+    "e" => "Move Right"
+    "se" => "Move SE"
+    "s" => "Move Down"
+    "sw" => "Move SW"
+    "w" => "Move Left"
+    "nw" => "Move NW"
+    _ => "Stop"
+}
+
+fire_label : Str -> Str
+fire_label = |dir| match dir {
+    "n" => "Fire Up"
+    "ne" => "Fire NE"
+    "e" => "Fire Right"
+    "se" => "Fire SE"
+    "s" => "Fire Down"
+    "sw" => "Fire SW"
+    "w" => "Fire Left"
+    "nw" => "Fire NW"
+    _ => "Hold Fire"
+}
+
+button_step : Model -> Model
+button_step = |model| {
+    choice = champion_choice(model)
+    update(update(update(model, 1, move_label(choice.move)), 1, fire_label(choice.fire)), 1, "Tick")
+}
+
+expect {
+    button_champion = List.fold(RocList.indices(2000), seed0, |m, _i| if finished(m) { m } else { button_step(m) })
+    button_champion.phase == "won" and button_champion.score == champion.score and button_champion.ticks == champion.ticks and button_champion.lives == champion.lives
+    and Str.contains(view(button_champion), "Buttons: Continue | Retry | Hint | Help")
+}
+
+## Button-only play to a loss: Tick alone, standing still.
+expect {
+    button_lost = List.fold(RocList.indices(200), seed0, |m, _i| update(m, 1, "Tick"))
+    button_lost.phase == "over" and button_lost.ticks == 98 and button_lost.lives == 0
+    and Str.contains(view(button_lost), "GAME OVER")
+    and Str.contains(view(button_lost), "Buttons: Retry | Hint | Help")
 }

@@ -23,6 +23,7 @@ Model : {
     seed : U64, difficulty : U64, phases : List(U64), dive : U64, fly : U64,
     beat : U64, x : U64, y : U64, best : U64, lives : U64, clock : U64,
     filled : List(U64), points : U64, phase : Str, notice : Str, path : Str,
+    hints : U64, floor : U64,
 }
 
 Game := {}.{
@@ -67,7 +68,8 @@ grade = |points|
     else if points >= 900 { "A" }
     else if points >= 600 { "B" }
     else if points >= 300 { "C" }
-    else { "D" }
+    else if points >= 150 { "D" }
+    else { "F" }
 
 ## Accepted inputs, beats included, before the run times out.
 max_path : U64
@@ -133,8 +135,29 @@ bay_at = |col| if col == 1 { 0 } else if col == 5 { 1 } else if col == 9 { 2 } e
 
 ## ---- seeded start --------------------------------------------------------------
 
-start : U64, U64 -> Model
-start = |seed, difficulty| {
+## Hint debt: each hint costs 25 net points, capped at three per seed.
+## Debt and the hint count survive Retry, easing and restore; only an
+## earned Next clears them. `floor` is the lowest level this seed may be
+## played at, so a win's escalation cannot be cycled away before hopping.
+max_hints : U64
+max_hints = 3
+
+debt : Model -> U64
+debt = |m| 25 * m.hints
+
+net_points : Model, U64 -> U64
+net_points = |m, total| if total >= debt(m) { total - debt(m) } else { 0 }
+
+net : Model -> U64
+net = |m| net_points(m, m.points)
+
+## Points scale with level (Easy half, Normal full, Hard half again), so
+## dropping a level cannot farm the same grade more safely.
+gain : Model, U64 -> U64
+gain = |m, amount| amount * m.difficulty / 2
+
+start2 : U64, U64, U64, U64 -> Model
+start2 = |seed, difficulty, floor, hints| {
     s = seed % seed_count
     lanes = List.fold(RocList.indices(6), { rng: s + 1, picks: [] }, |acc, _i| {
         pick = Rng.park_miller_sample(acc.rng, columns)
@@ -145,10 +168,13 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, phases: lanes.picks, dive: dive.index, fly: fly.index,
         beat: 0, x: start_x, y: start_y, best: start_y, lives: full_lives, clock: 0,
-        filled: [], points: 0, phase: "in_progress",
+        filled: [], points: 0, phase: "in_progress", hints, floor,
         notice: "Fill the three bays (_) on the far bank. The clock starts on your first hop. Press Help for controls.", path: "",
     }
 }
+
+start : U64, U64 -> Model
+start = |seed, difficulty| start2(seed, difficulty, 1, 0)
 
 init : U64 -> Model
 init = |seed| start(seed, 2)
@@ -168,14 +194,17 @@ award = |m, before| {
     } else { m }
 }
 
+## Death keeps `best`: row points are paid once per bay, so hopping up
+## and dying on purpose cannot farm points or extra lives. Only a home
+## bay resets it (in judge).
 respawn : Model -> Model
-respawn = |m| { ..m, x: start_x, y: start_y, best: start_y, clock: 0 }
+respawn = |m| { ..m, x: start_x, y: start_y, clock: 0 }
 
 lose : Model, Str -> Model
 lose = |m, why| {
     lives = m.lives - 1
     back = respawn({ ..m, lives })
-    if lives == 0 { { ..back, phase: "lost", notice: "${why} No lives left. Grade ${grade(m.points)}. Press Retry, or Help." } } else { { ..back, notice: "${why} ${lives.to_str()} left." } }
+    if lives == 0 { { ..back, phase: "lost", notice: "${why} No lives left. Grade ${grade(net(m))}. Press Retry, Level to ease, or Help." } } else { { ..back, notice: "${why} ${lives.to_str()} left." } }
 }
 
 ## Checks the square the frog is on after a hop or a beat.
@@ -188,12 +217,13 @@ judge = |m|
         } else {
             bonus = if fly_bay(m) == bay { 150 } else { 0 }
             filled = List.append(m.filled, bay)
-            points = m.points + 50 + 2 * (clock_limit(m) - m.clock) + bonus
+            points = m.points + gain(m, 50 + 2 * (clock_limit(m) - m.clock) + bonus)
             if List.len(filled) == 3 {
-                award({ ..m, filled, points: points + 100 * m.lives, phase: "won", notice: "WIN! All three bays are home. Grade ${grade(points + 100 * m.lives)}. Press Next for a harder seed, or Retry." }, m.points)
+                total = points + gain(m, 100 * m.lives)
+                award({ ..m, filled, points: total, phase: "won", notice: "WIN! All three bays are home. Grade ${grade(net_points(m, total))}. Press Next for a harder seed, or Retry." }, m.points)
             } else {
                 caught = if bonus > 0 { " Caught the fly." } else { "" }
-                award(respawn({ ..m, filled, points, notice: "Home!${caught} Next crossing: clock ${(life_beats - 5 * List.len(filled)).to_str()} beats." }), m.points)
+                award(respawn({ ..m, filled, points, best: start_y, notice: "Home!${caught} Next crossing: clock ${(life_beats - 5 * List.len(filled)).to_str()} beats." }), m.points)
             }
         }
     } else if is_river(m.y) and cell(m, m.y, m.x) == "~" {
@@ -223,20 +253,20 @@ hop : Model, Str -> Model
 hop = |m, key| {
     room = if key == "w" { m.y > 0 } else if key == "s" { m.y < start_y } else if key == "a" { m.x > 0 } else { m.x < columns - 1 }
     if !room {
-        m
+        { ..m, notice: "ERROR: edge of the board - no hop that way. The Buttons row lists the hops available." }
     } else {
         x = if key == "a" { m.x - 1 } else if key == "d" { m.x + 1 } else { m.x }
         y = if key == "w" { m.y - 1 } else if key == "s" { m.y + 1 } else { m.y }
         ahead = y < m.best
         best = if ahead { y } else { m.best }
-        points = if ahead { m.points + 10 } else { m.points }
+        points = if ahead { m.points + gain(m, 10) } else { m.points }
         award(judge({ ..m, x, y, best, points, path: "${m.path}${key}" }), m.points)
     }
 }
 
 ## A run that has used every input slot times out.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "Out of moves. Grade ${grade(m.points)}. Press Retry, or Help." } } else { m }
+capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "Out of moves. Grade ${grade(net(m))}. Press Retry, Level to ease, or Help." } } else { m }
 
 ## ---- commands ------------------------------------------------------------------
 
@@ -255,7 +285,7 @@ hop_key = |cmd|
     else { "" }
 
 help_text : Str
-help_text = "Help: [Up] [Down] [Left] [Right] hop (WASD, arrows words, north/south/east/west too). [Wait] lets lanes slide a beat. [Level] cycles Easy/Normal/Hard before play (or type easy/normal/hard). [Hint] suggests a move. [Retry] restarts this seed and level. [Next] after a win deals a new seed one level harder. Fill all 3 bays; cars, water, diving turtles, hedges, filled bays, the edge and the clock cost a life."
+help_text = "Help: the Buttons row lists exactly the commands accepted right now; type them verbatim or use WASD / north/south/east/west. [Wait] lets lanes slide a beat. [Level] cycles level before your first hop (never below this seed's floor) and eases one level after a loss. [Hint] suggests a move: at most 3 per seed, 25 pts debt each, surviving Retry. [Retry] restarts this seed. [Next] after a win deals a new seed one level harder and clears hint debt. Points scale Easy half / Normal full / Hard half again. Fill all 3 bays; cars, water, diving turtles, hedges, filled bays, the edge and the clock cost a life."
 
 ## Whether hopping onto (x, y) survives the lanes as they stand this beat.
 safe_at : Model, U64, U64 -> Bool
@@ -269,9 +299,7 @@ safe_at = |m, x, y|
 
 hint_text : Model -> Str
 hint_text = |m|
-    if m.phase == "won" { "Hint: press Next for a new seed one level harder, or Retry to replay this one for a better grade." }
-    else if m.phase == "lost" { "Hint: press Retry. Wait on a bank for a gap, and ride logs toward an empty bay." }
-    else if m.path == "" { "Hint: bays sit in columns 2, 6 and 10 counting from 1; the fly (!) bay pays +150. Your first hop starts the clock." }
+    if m.path == "" { "Hint: bays sit in columns 2, 6 and 10 counting from 1; the fly (!) bay pays +150. Your first hop starts the clock." }
     else if is_river(m.y) and diving(m) { "Hint: turtles are diving - stay on logs (=) until they surface." }
     else if clock_limit(m) - m.clock <= 5 { "Hint: clock low - hop for the nearest empty bay, do not Wait." }
     else if m.y > 0 and safe_at(m, m.x, m.y - 1) { "Hint: Up looks safe right now; lanes slide every few beats, so recheck after Wait." }
@@ -279,12 +307,16 @@ hint_text = |m|
     else if m.x < columns - 1 and safe_at(m, m.x + 1, m.y) { "Hint: Up is blocked; Right looks safe, or Wait for the lane to slide." }
     else { "Hint: no safe hop - Wait a beat for the lanes to slide; banks are safe." }
 
-## After a win: a fresh seed, one level harder (Hard stays Hard).
+## After a win: a fresh seed, one level harder (Hard stays Hard), with
+## that level as the new floor and hint debt cleared - the only reset.
 next_level : Model -> Model
 next_level = |m| {
     difficulty = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
-    start((m.seed + 1) % seed_count, difficulty)
+    start2((m.seed + 1) % seed_count, difficulty, difficulty, 0)
 }
+
+error : Model, Str -> Model
+error = |m, why| { ..m, notice: "ERROR: ${why}" }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -293,34 +325,56 @@ update = |m, _pid, key|
     } else {
         cmd = normalize(key)
         if cmd == "retry" or cmd == "reset" or cmd == "restart" or cmd == "r" {
-            start(m.seed, m.difficulty)
+            start2(m.seed, m.difficulty, m.floor, m.hints)
         } else if cmd == "help" or cmd == "?" or cmd == "commands" {
             { ..m, notice: help_text }
         } else if cmd == "hint" or cmd == "tip" {
-            { ..m, notice: hint_text(m) }
+            if m.phase != "in_progress" {
+                error(m, "no hints once the run is over. Press ${if m.phase == "won" { "Next or Retry" } else { "Retry or Level" }}, or Help.")
+            } else if m.hints >= max_hints {
+                error(m, "hints exhausted (${max_hints.to_str()} per seed, debt ${debt(m).to_str()} pts). Retry does not refill them.")
+            } else {
+                used = m.hints + 1
+                { ..m, hints: used, notice: "${hint_text(m)} (Hint ${used.to_str()} of ${max_hints.to_str()}, -25 pts debt; ${(max_hints - used).to_str()} left.)" }
+            }
         } else if cmd == "next" or cmd == "continue" {
-            if m.phase == "won" { next_level(m) } else { { ..m, notice: "Next unlocks when you fill all three bays. Retry restarts this seed." } }
+            if m.phase == "won" { next_level(m) } else { error(m, "Next unlocks when you fill all three bays. Retry restarts this seed.") }
+        } else if (cmd == "level" or cmd == "v" or cmd == "difficulty") and m.phase == "lost" {
+            if m.difficulty > 1 {
+                eased = start2(m.seed, m.difficulty - 1, m.difficulty - 1, m.hints)
+                { ..eased, notice: "Eased to ${level(eased)} for this seed. Hint debt kept. First hop starts the clock." }
+            } else {
+                error(m, "already Easy - no easier level. Press Retry.")
+            }
         } else if m.phase != "in_progress" {
             if m.phase == "won" {
-                { ..m, notice: "Run won, grade ${grade(m.points)}. Press Next for a harder seed, or Retry." }
+                error(m, "run won, grade ${grade(net(m))}. Press Next for a harder seed, or Retry.")
             } else {
-                { ..m, notice: "Run over, grade ${grade(m.points)}. Press Retry, or Help." }
+                error(m, "run over, grade ${grade(net(m))}. Press Retry, Level to ease, or Help.")
             }
         } else if cmd == "wait" or cmd == "." or cmd == "tick" or cmd == "time.tick" {
-            if m.path == "" { { ..m, notice: "Hop first: your first hop starts the clock, then Wait lets lanes slide." } } else { capped(tick(m)) }
+            if m.path == "" { error(m, "hop first: your first hop starts the clock, then Wait lets lanes slide.") } else { capped(tick(m)) }
         } else if cmd == "level" or cmd == "v" or cmd == "difficulty" {
-            if m.path == "" { start(m.seed, 1 + m.difficulty % 3) } else { { ..m, notice: "Level is locked once hopping starts. Retry, then Level before your first hop." } }
+            if m.path != "" {
+                error(m, "Level is locked once hopping starts. Retry, then Level before your first hop.")
+            } else if m.floor >= 3 {
+                error(m, "this seed's floor is Hard, earned by your win. Level cannot ease it; lose first, then Level eases.")
+            } else {
+                start2(m.seed, if m.difficulty < 3 { m.difficulty + 1 } else { m.floor }, m.floor, m.hints)
+            }
         } else if cmd == "easy" or cmd == "normal" or cmd == "hard" {
-            if m.path == "" {
-                picked = if cmd == "easy" { 1 } else if cmd == "normal" { 2 } else { 3 }
-                start(m.seed, picked)
-            } else { { ..m, notice: "Level is locked once hopping starts. Retry, then pick a level before your first hop." } }
+            picked = if cmd == "easy" { 1 } else if cmd == "normal" { 2 } else { 3 }
+            if m.path != "" {
+                error(m, "Level is locked once hopping starts. Retry, then pick a level before your first hop.")
+            } else if picked < m.floor {
+                error(m, "below this seed's floor (${Record.level_name(m.floor)}), earned by your win. Lose first, then Level eases.")
+            } else {
+                start2(m.seed, picked, m.floor, m.hints)
+            }
         } else if hop_key(cmd) != "" {
             capped(hop(m, hop_key(cmd)))
-        } else if cmd == "" {
-            m
         } else {
-            { ..m, notice: "Unknown command. Type Help for the controls." }
+            error(m, "unknown command. Type Help for the controls; the Buttons row lists what works now.")
         }
     }
 
@@ -353,20 +407,33 @@ view : Model -> Str
 view = |m| {
     limit = clock_limit(m)
     left = if m.clock >= limit { 0 } else { limit - m.clock }
-    status = "Lives ${m.lives.to_str()}  Home ${List.len(m.filled).to_str()} of 3  Clock ${left.to_str()} of ${limit.to_str()}  Grade ${grade(m.points)}"
-    goal = "Goal: fill all 3 far-bank bays (_) before lives or clock run out. Fly (!) bay +150; clock shrinks 40 to 35 to 30."
+    status = "SCORE: ${net(m).to_str()} pts net (${m.points.to_str()} - ${debt(m).to_str()} hint debt)  Grade ${grade(net(m))}  Lives ${m.lives.to_str()}  Home ${List.len(m.filled).to_str()} of 3  Clock ${left.to_str()} of ${limit.to_str()}  Hints ${(max_hints - m.hints).to_str()} left"
+    goal = "GOAL: fill all 3 far-bank bays (_) before lives or clock run out. Fly (!) bay pays bonus; clock shrinks 40 to 35 to 30."
     legend = "Y frog  = log  o turtle  C car  # hedge  @ home  ! fly  : bank  ~ water  . road"
     dive_phase = (m.beat + m.dive) % 12
     warn =
-        if m.phase == "won" { "Won, grade ${grade(m.points)}. Next deals a harder seed; Retry replays this one." }
-        else if m.phase == "lost" { "Lost, grade ${grade(m.points)}. Press Retry to try this seed again." }
-        else if m.path != "" and left <= 5 { "Danger: clock low, ${left.to_str()} beats left!" }
-        else if m.path != "" and dive_phase >= 9 { "Danger: turtles are diving now - logs (=) only!" }
-        else if m.path != "" and dive_phase >= 7 { "Danger: turtles dive in ${(9 - dive_phase).to_str()} beats!" }
-        else if m.path == "" { "First hop starts the clock. Level cycles Easy/Normal/Hard before play." }
-        else { "Ride logs and turtles toward an empty bay; Wait lets the lanes slide." }
-    buttons = "Buttons: [Up] [Down] [Left] [Right] [Wait] [Level] [Hint] [Retry] [Next] [Help]"
-    "RIVER CROSSING  ${level(m)}  seed ${m.seed.to_str()}  ${m.points.to_str()} pts\n${goal}\n${board(m)}\n${legend}\n${status}\n${m.notice}\n${warn}\n${buttons}"
+        if m.phase == "won" { "DANGER: none. Won, grade ${grade(net(m))}. Next deals a harder seed; Retry replays this one." }
+        else if m.phase == "lost" { "DANGER: none. Lost, grade ${grade(net(m))}. Press Retry, or Level to ease this seed." }
+        else if m.path != "" and left <= 5 { "DANGER: clock low, ${left.to_str()} beats left!" }
+        else if m.path != "" and dive_phase >= 9 { "DANGER: turtles are diving now - logs (=) only!" }
+        else if m.path != "" and dive_phase >= 7 { "DANGER: turtles dive in ${(9 - dive_phase).to_str()} beats!" }
+        else if m.path == "" { "DANGER: cars, water and diving turtles cost a life. First hop starts the clock." }
+        else { "DANGER: cars, water, diving turtles, hedges and the edge cost a life. Ride logs toward an empty bay." }
+    buttons =
+        if m.phase == "won" { "Buttons: [Next] [Retry] [Help]" }
+        else if m.phase == "lost" { "Buttons: [Retry]${if m.difficulty > 1 { " [Level]" } else { "" }} [Help]" }
+        else {
+            up = if m.y > 0 { " [Up]" } else { "" }
+            down = if m.y < start_y { " [Down]" } else { "" }
+            left_btn = if m.x > 0 { " [Left]" } else { "" }
+            right_btn = if m.x < columns - 1 { " [Right]" } else { "" }
+            wait_btn = if m.path != "" { " [Wait]" } else { "" }
+            level_btn = if m.path == "" and m.floor < 3 { " [Level]" } else { "" }
+            hint_btn = if m.hints < max_hints { " [Hint]" } else { "" }
+            retry_btn = if m.path != "" { " [Retry]" } else { "" }
+            "Buttons:${up}${down}${left_btn}${right_btn}${wait_btn}${level_btn}${hint_btn}${retry_btn} [Help]"
+        }
+    "RIVER CROSSING  ${level(m)}  seed ${m.seed.to_str()}  ${net(m).to_str()} pts\n${goal}\n${board(m)}\n${legend}\n${status}\n${m.notice}\n${warn}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -374,7 +441,7 @@ layout = |m, _width, _height| view(m)
 
 records : Model -> Str
 records = |m| Record.completion({
-    app_id: "river-crossing", title: "River Crossing", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.points,
+    app_id: "river-crossing", title: "River Crossing", phase: m.phase, level: level(m), difficulty: m.difficulty, score: net(m),
     fields: [{ name: "homes", value: List.len(m.filled) }, { name: "lives", value: m.lives }, { name: "beats", value: m.beat }],
 })
 
@@ -389,12 +456,48 @@ tape_key : Model, Str -> Model
 tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore recomputes the lanes, the frog and the score.
+# input, so restore recomputes the lanes, the frog and the score. Hint
+# count and level floor ride in an additive "|c<code>" suffix (code =
+# hints * 3 + floor - 1, so 1..11); at the default (no hints, floor Easy)
+# the snapshot is byte-identical to the legacy RC1 tape. A forged suffix,
+# a floor above the header level, or a tape that does not re-snapshot to
+# itself restores to a fresh game instead of granting anything.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("RC1", m.seed, m.difficulty, m.path)
+snapshot = |m| {
+    base = Tape.write("RC1", m.seed, m.difficulty, m.path)
+    code = m.hints * 3 + m.floor - 1
+    if code == 0 { base } else { "${base}|c${code.to_str()}" }
+}
+
+suffix_code : Str -> U64
+suffix_code = |suffix|
+    if suffix == "c1" { 1 }
+    else if suffix == "c2" { 2 }
+    else if suffix == "c3" { 3 }
+    else if suffix == "c4" { 4 }
+    else if suffix == "c5" { 5 }
+    else if suffix == "c6" { 6 }
+    else if suffix == "c7" { 7 }
+    else if suffix == "c8" { 8 }
+    else if suffix == "c9" { 9 }
+    else if suffix == "c10" { 10 }
+    else if suffix == "c11" { 11 }
+    else { 99 }
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "RC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+restore = |text| {
+    parts = Str.split_on(text, "|")
+    base = List.get(parts, 0) ?? ""
+    code = if List.len(parts) == 1 { 0 } else if List.len(parts) == 2 { suffix_code(List.get(parts, 1) ?? "") } else { 99 }
+    replayed = Tape.replay(base, "RC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+    hints = code / 3
+    floor = code % 3 + 1
+    if code > 11 or floor > replayed.difficulty or Tape.write("RC1", replayed.seed, replayed.difficulty, replayed.path) != base {
+        init(0)
+    } else {
+        { ..replayed, hints, floor }
+    }
+}
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -467,7 +570,7 @@ expect {
     next = update(won, 1, "[Next]")
     next.seed == 1 and next.difficulty == 3 and next.phase == "in_progress" and restore(snapshot(next)) == next and grade(won.points) == "S"
 }
-expect Str.contains(view(init(0)), "Goal: fill all 3") and Str.contains(view(init(0)), "Buttons: [Up] [Down] [Left] [Right] [Wait] [Level] [Hint] [Retry] [Next] [Help]")
+expect Str.contains(view(init(0)), "GOAL: fill all 3") and Str.contains(view(init(0)), "DANGER:") and Str.contains(view(init(0)), "SCORE: 0 pts net") and Str.contains(view(init(0)), "Buttons: [Up] [Left] [Right] [Level] [Hint] [Help]")
 expect Str.contains(view(play(init(0), route_zero)), "Grade S") and Str.contains(view(play(init(0), route_zero)), "Won, grade S")
 ## Losing to completion: three clocks run out, then Retry restarts.
 expect {
@@ -483,3 +586,59 @@ expect {
 expect restore("RC1102${route_zero}") == play(init(0), route_zero)
 expect Str.contains(view({ ..init(0), path: "w", beat: 5 }), "turtles are diving")
 expect update(update(init(0), 1, "ArrowUp"), 1, "Tick").beat == 1
+
+## Regression: state-aware Buttons list only commands accepted right now.
+expect !Str.contains(view(init(0)), "[Next]") and !Str.contains(view(init(0)), "[Wait]") and !Str.contains(view(init(0)), "[Down]") and !Str.contains(view(init(0)), "[Retry]")
+expect {
+    hopped = update(init(0), 1, "[Up]")
+    Str.contains(view(hopped), "[Wait]") and Str.contains(view(hopped), "[Retry]") and !Str.contains(view(hopped), "[Level]") and !Str.contains(view(hopped), "[Next]")
+}
+expect !Str.contains(view(play(init(0), "aaaaa")), "[Left]") and Str.contains(view(play(init(0), "aaaaa")), "[Right]")
+expect Str.contains(view(play(init(0), route_zero)), "Buttons: [Next] [Retry] [Help]")
+expect {
+    lost = play(init(0), "a${dots(120)}")
+    Str.contains(view(lost), "Buttons: [Retry] [Level] [Help]") and update(lost, 1, "[Level]").difficulty == 1 and update(lost, 1, "[Level]").floor == 1 and update(lost, 1, "[Level]").phase == "in_progress"
+}
+## Regression: junk, empty and wall hops are loud ERRORs with zero change.
+expect {
+    junk = update(init(0), 1, "frobnicate")
+    Str.starts_with(junk.notice, "ERROR:") and junk.path == "" and junk.points == 0 and junk.x == start_x and junk.y == start_y and Str.starts_with(update(init(0), 1, "").notice, "ERROR:")
+}
+expect {
+    wall = update(init(0), 1, "[Down]")
+    Str.starts_with(wall.notice, "ERROR:") and wall.y == start_y and wall.path == "" and Str.starts_with(update(init(0), 1, "[Wait]").notice, "ERROR:")
+}
+## Regression: hints cap at three, debt survives Retry and restore.
+expect {
+    h1 = update(init(0), 1, "[Hint]")
+    h3 = update(update(h1, 1, "hint"), 1, "hint")
+    h4 = update(h3, 1, "hint")
+    h3.hints == 3 and debt(h3) == 75 and h4.hints == 3 and Str.starts_with(h4.notice, "ERROR:") and !Str.contains(view(h3), "[Hint]")
+}
+expect {
+    hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
+    retried = update(hinted, 1, "[Retry]")
+    retried.hints == 1 and debt(retried) == 25 and restore(snapshot(hinted)) == hinted and Str.contains(snapshot(hinted), "|c3")
+}
+expect Str.starts_with(update(play(init(0), route_zero), 1, "[Hint]").notice, "ERROR:")
+## Regression: Next clears debt, sets a floor Level cannot cycle below.
+expect {
+    won = { ..play(init(0), route_zero), hints: 2 }
+    next = update(won, 1, "[Next]")
+    next.hints == 0 and next.floor == 3 and next.difficulty == 3 and Str.starts_with(update(next, 1, "[Level]").notice, "ERROR:") and update(next, 1, "easy").difficulty == 3 and restore(snapshot(next)) == next and !Str.contains(view(next), "[Level]")
+}
+## Regression: dying cannot refarm row points; grades reach F.
+expect {
+    splashed = play(init(0), "wwwww")
+    again = play(splashed, "wwww")
+    splashed.points == 50 and again.points == 50 and again.y == 4
+}
+expect grade(0) == "F" and grade(149) == "F" and grade(150) == "D" and grade(300) == "C"
+## Regression: points scale with level, so Easy cannot farm a Normal grade.
+expect play(update(init(0), 1, "easy"), "w").points == 5 and play(update(init(0), 1, "hard"), "w").points == 15
+## Regression: forged snapshot suffixes and floors restore to a fresh game.
+expect restore("RC1102w|c99") == init(0) and restore("RC1102w|c2") == init(0) and restore("RC1102w|junk") == init(0) and restore("RC1102w|c3|c3") == init(0)
+expect restore("RC1102w|c3").hints == 1 and restore("RC1102w|c3").floor == 1
+## Button-only win and lose, using exactly the declared Buttons labels.
+expect List.fold(["[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Left]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Right]", "[Wait]", "[Right]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]", "[Wait]", "[Left]", "[Wait]", "[Up]", "[Wait]", "[Up]"], init(0), |m, b| update(m, 1, b)).phase == "won"
+expect List.fold(List.repeat("[Wait]", 120), update(init(0), 1, "[Left]"), |m, b| update(m, 1, b)).phase == "lost"
