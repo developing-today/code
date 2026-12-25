@@ -228,7 +228,11 @@ main:has(.task-shell) header button {
 }
 .task-warning,
 .task-shell [data-op="delete"] {
-  color: #ffc09d;
+  color: var(--id-danger, var(--danger, #ffc09d));
+}
+html[data-id-scheme="light"] .task-warning,
+html[data-id-scheme="light"] .task-shell [data-op="delete"] {
+  color: var(--id-danger, var(--danger, #9c2029));
 }
 .task-shell .task-list {
   padding: 0;

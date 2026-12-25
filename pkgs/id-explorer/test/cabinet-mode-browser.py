@@ -165,6 +165,10 @@ TEST_HTML = r"""<!doctype html>
               <button type="button" data-op="edit">Edit</button>
             </li>
           </ul>
+          <div class="task-tools">
+            <p class="task-warning">Conflict · sample warning</p>
+            <button type="button" data-op="delete">Delete</button>
+          </div>
           <div class="task-transfer-body">
             <textarea aria-label="Import">Sample line</textarea>
           </div>
@@ -354,14 +358,19 @@ def main() -> int:
                         failures.append(f"[{label}/cave-copter] #hold-mode-toggle low contrast: {hm_contrast}")
                     print(f"ARCADE   {label} cave-copter (cabinet): holdBtn={hm['w']}x{hm['h']} areas={res['mainTemplateAreas']!r} c={hm_contrast[0]['ratio']:.2f}:1")
 
-                    # 3. Checklist contrast check across dark + paper themes
-                    page.evaluate("() => window.__setupChecklist()")
-                    checks += 1
-                    cl_contrast = page.evaluate("() => window.__checkContrast('.task-meter strong, .task-row .task-name span, .task-transfer-body textarea')")
-                    low_cl = [c for c in cl_contrast if c["ratio"] < 4.5]
-                    if low_cl:
-                        failures.append(f"[{label}/checklist] low contrast (<4.5:1): {low_cl}")
-                    print(f"CHECKLIST {label}: contrasts={cl_contrast}")
+                    # 3. Checklist contrast check across dark + all 4 light themes
+                    for cl_theme in ("dark", "paper", "meadow", "sky", "ink"):
+                        page.evaluate(f"window.__applyTheme({json.dumps(cl_theme)});")
+                        page.evaluate("() => window.__setupChecklist()")
+                        checks += 1
+                        cl_contrast = page.evaluate(
+                            "() => window.__checkContrast('.task-meter strong, .task-row .task-name span, .task-warning, .task-shell [data-op=\"delete\"], .task-transfer-body textarea')"
+                        )
+                        low_cl = [c for c in cl_contrast if c["ratio"] < 4.5]
+                        if low_cl:
+                            failures.append(f"[{width}x{height}-{cl_theme}/checklist] low contrast (<4.5:1): {low_cl}")
+                        print(f"CHECKLIST {width}x{height}-{cl_theme}: min={min(c['ratio'] for c in cl_contrast):.2f}:1")
+                    page.evaluate(f"window.__applyTheme({json.dumps(theme)});")
 
                     context.close()
             browser.close()

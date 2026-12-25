@@ -146,7 +146,81 @@ test("oracle: default playhouse draw() keeps a 60-col wide grid and wait gutter 
     if (call.op !== "roundRect") continue;
     assert.ok(call.x >= 0, `negative x=${call.x}`);
     assert.ok(call.y >= 0, `negative y=${call.y}`);
+    assert.ok(call.w > 0 && call.h > 0, `non-positive roundRect size w=${call.w} h=${call.h}`);
     assert.ok(call.x + call.w <= 480, `right edge ${call.x + call.w} > 480`);
     assert.ok(call.y + call.h <= 288, `bottom edge ${call.y + call.h} > 288`);
   }
+});
+
+test("oracle: small/60-64 col playhouse draw() emits 0 non-positive roundRects and 0 overhanging tile rim lines", () => {
+  function makeStrictRecorder() {
+    const roundRects = [];
+    const strokes = [];
+    let tx = 0;
+    let ty = 0;
+    let sx = 1;
+    let sy = 1;
+    const stack = [];
+    let path = [];
+    const noop = () => {};
+    const grad = { addColorStop: noop };
+    const c = {
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      font: "",
+      textAlign: "",
+      textBaseline: "",
+      save() { stack.push([tx, ty, sx, sy]); },
+      restore() { [tx, ty, sx, sy] = stack.pop() || [0, 0, 1, 1]; },
+      translate(dx, dy) { tx += dx * sx; ty += dy * sy; },
+      scale(fx, fy) { sx *= fx; sy *= fy; },
+      beginPath() { path = []; },
+      closePath: noop,
+      moveTo(x, y) { path.push({ op: "M", x: tx + x * sx, y: ty + y * sy }); },
+      lineTo(x, y) { path.push({ op: "L", x: tx + x * sx, y: ty + y * sy }); },
+      fill: noop,
+      stroke() { if (path.length) strokes.push([...path]); },
+      ellipse: noop,
+      fillText: noop,
+      fillRect: noop,
+      roundRect(x, y, w, h, r) {
+        roundRects.push({ x: tx + x * sx, y: ty + y * sy, w: w * sx, h: h * sy, r });
+      },
+      createLinearGradient: () => grad,
+    };
+    return { c, roundRects, strokes };
+  }
+
+  const makeGrid = (cols, rows, bodyChar, wait) => {
+    const top = "#".repeat(cols);
+    const mid = "#" + bodyChar.repeat(Math.max(1, cols - 2)) + "#" + (wait ? " 3 waiting" : "");
+    return ["TINY GRID", top, ...Array.from({ length: Math.max(1, rows - 2) }, () => mid), top];
+  };
+
+  const cases = [
+    ["generic-60", makeGrid(60, 12, ".", true), { tiles: "dusk" }],
+    ["terrain-64x60", makeGrid(64, 60, "~", false), { tiles: "mint", terrain: true }],
+    ["generic-64x60", makeGrid(64, 60, ".", false), { tiles: "ember" }],
+  ];
+  for (const [id, lines, opts] of cases) {
+    const { c, roundRects, strokes } = makeStrictRecorder();
+    draw(c, id, lines, { ...opts, viewportWidth: 390, viewportHeight: 844 });
+    const badRects = roundRects.filter((r) => !(r.w > 0 && r.h > 0) || !(r.r >= 0) || r.r > Math.min(r.w, r.h) / 2 + 1e-6);
+    assert.equal(badRects.length, 0, `${id} emitted invalid roundRect(s): ${JSON.stringify(badRects.slice(0, 3))}`);
+    // Horizontal rim lines emitted by tintTile always run left-to-right; reversed strokes indicate overhang on tiny cells.
+    const reversed = strokes.filter((pts) => pts.length === 2 && pts[0].op === "M" && pts[1].op === "L" && pts[1].x < pts[0].x && pts[0].y === pts[1].y);
+    assert.equal(reversed.length, 0, `${id} emitted overhanging reversed rim line(s): ${JSON.stringify(reversed.slice(0, 3))}`);
+  }
+});
+
+test("oracle: computePlayhouseBoardLayout handles vh=0 and small vh without exceeding viewport height", () => {
+  const zero = computePlayhouseBoardLayout({ cols: 8, rows: 8, viewportWidth: 390, viewportHeight: 0 });
+  assert.ok(Number.isFinite(zero.displayH) && zero.displayH === 288);
+
+  const tiny80 = computePlayhouseBoardLayout({ cols: 8, rows: 8, viewportWidth: 390, viewportHeight: 80 });
+  assert.ok(tiny80.displayH > 0 && tiny80.displayH <= 80, `displayH=${tiny80.displayH} exceeded vh=80`);
+
+  const small120 = computePlayhouseBoardLayout({ cols: 8, rows: 8, viewportWidth: 390, viewportHeight: 120 });
+  assert.ok(small120.displayH > 0 && small120.displayH <= 120, `displayH=${small120.displayH} exceeded vh=120`);
 });

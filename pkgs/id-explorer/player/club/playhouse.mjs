@@ -223,11 +223,18 @@ function boards(scene,id,lines) {
 }
 
 function tintTile({c,t},x,y,w,h) {
-  const top=y-h/2, left=x-w/2, corner=Math.min(t.corner,7);
+  if (!(w > 0 && h > 0)) return;
+  const top=y-h/2, left=x-w/2, corner=Math.max(0,Math.min(t.corner,7,w/2,h/2));
   box(c,left,top,w,h,corner,t.sky);
-  box(c,left+1,top+1,w-2,h-4,corner,t.haze);
-  box(c,left+2,top+2,w-4,h-7,corner,t.floor);
-  line(c,left+5,top+3,left+w-5,top+3,2,t.rim);
+  if (w-2 > 0 && h-4 > 0) {
+    box(c,left+1,top+1,w-2,h-4,Math.min(corner,(w-2)/2,(h-4)/2),t.haze);
+  }
+  if (w-4 > 0 && h-7 > 0) {
+    box(c,left+2,top+2,w-4,h-7,Math.min(corner,(w-4)/2,(h-7)/2),t.floor);
+  }
+  if (left+w-5 > left+5 && h >= 6) {
+    line(c,left+5,top+3,left+w-5,top+3,2,t.rim);
+  }
 }
 
 function chime(c,x,y) {
@@ -1085,14 +1092,15 @@ export function computePlayhouseBoardLayout({
   const logicalW = Number.isFinite(frameWidth) && frameWidth > 0 ? Math.floor(frameWidth) : 480;
   const logicalH = Number.isFinite(frameHeight) && frameHeight > 0 ? Math.floor(frameHeight) : 288;
   const vw = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : logicalW;
-  const vh = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 768;
+  const hasPositiveVh = Number.isFinite(viewportHeight) && viewportHeight > 0;
+  const vh = hasPositiveVh ? viewportHeight : 768;
   const cw = Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : vw;
 
   // Responsive display target matching grid-canvas.mjs (narrow phones + soft keyboard).
   const vwCap = vw < logicalW ? Math.max(120, vw - 16) : vw;
   const displayW = Math.max(120, Math.min(logicalW, Math.floor(Math.min(logicalW, cw, vwCap))));
-  const displayH = vh < 520
-    ? Math.max(120, Math.min(logicalH, Math.floor(vh * 0.45)))
+  const displayH = hasPositiveVh && vh < 520
+    ? Math.min(vh, Math.max(120, Math.min(logicalH, Math.floor(vh * 0.45))))
     : logicalH;
 
   // In the drawing coordinate box (frameW x frameH), keep the deck + right gutter strictly in-bounds.

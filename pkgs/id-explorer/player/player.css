@@ -2323,7 +2323,7 @@ body[data-cabinet="play"][data-midway="pacifism"] #keys > :not(.flight-deck),
 body[data-cabinet="play"] #keys button::before {
   display: none;
 }
-body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form) {
+body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form:not([hidden], :empty)) {
   grid-template-areas: "bar" "tool" "field" "pad";
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, auto) minmax(120px, 1fr) auto;
@@ -2415,7 +2415,7 @@ body[data-cabinet="play"] #controls #keys .direction-pad button {
     grid-template-rows: auto minmax(0, 1fr);
     gap: 4px 8px;
   }
-  body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form) {
+  body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form:not([hidden], :empty)) {
     grid-template-areas: "bar bar" "tool field" "tool pad";
     grid-template-columns: clamp(280px, 38vw, 460px) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
