@@ -45,11 +45,11 @@ public final class OfflineBundleRefresh2223zTest {
         String h1 = digest(wasm(1));
         String h2 = digest(wasm(2));
         String catalog = "["
-                + "{"id":"same-id","id":"same-id","wasmSha256":"" + h1 + "","wasmSha256":"" + h1 + ""},"
-                + "{"id":"diff-id-a","id":"diff-id-b","wasmSha256":"" + h1 + ""},"
-                + "{"id":"same-sha","sha256":"" + h2 + "","sha256":"" + h2 + ""},"
-                + "{"id":"diff-sha","sha256":"" + h1 + "","sha256":"" + h2 + ""},"
-                + "{"id":"conflict-wasm-no-fallback","wasmSha256":"" + h1 + "","wasmSha256":"" + h2 + "","sha256":"" + h1 + ""},"
+                + "{\"id\":\"same-id\",\"id\":\"same-id\",\"wasmSha256\":\"" + h1 + "\",\"wasmSha256\":\"" + h1 + "\"},"
+                + "{\"id\":\"diff-id-a\",\"id\":\"diff-id-b\",\"wasmSha256\":\"" + h1 + "\"},"
+                + "{\"id\":\"same-sha\",\"sha256\":\"" + h2 + "\",\"sha256\":\"" + h2 + "\"},"
+                + "{\"id\":\"diff-sha\",\"sha256\":\"" + h1 + "\",\"sha256\":\"" + h2 + "\"},"
+                + "{\"id\":\"conflict-wasm-no-fallback\",\"wasmSha256\":\"" + h1 + "\",\"wasmSha256\":\"" + h2 + "\",\"sha256\":\"" + h1 + "\"},"
                 + "{}"
                 + "]";
 
@@ -67,10 +67,10 @@ public final class OfflineBundleRefresh2223zTest {
         String h1 = digest(wasm(10));
         String h2 = digest(wasm(20));
         String catalog = "["
-                + "{"id":"flip-flop","wasmSha256":"" + h1 + ""},"
-                + "{"id":"flip-flop","wasmSha256":"" + h2 + ""},"
-                + "{"id":"flip-flop","wasmSha256":"" + h1 + ""},"
-                + "{"id":"clean-app","wasmSha256":"" + h2 + ""}"
+                + "{\"id\":\"flip-flop\",\"wasmSha256\":\"" + h1 + "\"},"
+                + "{\"id\":\"flip-flop\",\"wasmSha256\":\"" + h2 + "\"},"
+                + "{\"id\":\"flip-flop\",\"wasmSha256\":\"" + h1 + "\"},"
+                + "{\"id\":\"clean-app\",\"wasmSha256\":\"" + h2 + "\"}"
                 + "]";
 
         Map<String, String> parsed = OfflineBundleRefresh.parseCatalogDigests(catalog);
@@ -82,12 +82,12 @@ public final class OfflineBundleRefresh2223zTest {
         String nested64 = repeat("[", 64) + repeat("]", 64);
         String nested65 = repeat("[", 65) + repeat("]", 65);
 
-        String okJson = "[{"\u0069d":"num-\u0061pp","a":-0,"b":0e0,"c":1.0E+0,"d":1e-0,"
-                + ""deep":" + nested64 + ","wasmSha256":"" + h1 + ""}]";
+        String okJson = "[{\"\u0069d\":\"num-\u0061pp\",\"a\":-0,\"b\":0e0,\"c\":1.0E+0,\"d\":1e-0,"
+                + "\"deep\":" + nested64 + ",\"wasmSha256\":\"" + h1 + "\"}]";
         Map<String, String> parsed = OfflineBundleRefresh.parseCatalogDigests(okJson);
         assertEquals(Collections.singletonMap("num-app", h1), parsed);
 
-        String tooDeepJson = "[{"id":"num-app","deep":" + nested65 + ","wasmSha256":"" + h1 + ""}]";
+        String tooDeepJson = "[{\"id\":\"num-app\",\"deep\":" + nested65 + ",\"wasmSha256\":\"" + h1 + "\"}]";
         assertTrue(OfflineBundleRefresh.parseCatalogDigests(tooDeepJson).isEmpty());
     }
 
@@ -133,11 +133,11 @@ public final class OfflineBundleRefresh2223zTest {
 
         assertEquals(OfflineBundleDiff.ModuleState.STALE, byId.get("io-fail").state);
         assertEquals(digest(ioOld), byId.get("io-fail").retainedDigest);
-        assertEquals("network timeout", byId.get("io-fail").errorMessage);
+        assertEquals("network timeout", byId.get("io-fail").error);
 
         assertEquals(OfflineBundleDiff.ModuleState.STALE, byId.get("rt-fail").state);
         assertEquals(digest(rtOld), byId.get("rt-fail").retainedDigest);
-        assertEquals("unexpected stream reset", byId.get("rt-fail").errorMessage);
+        assertEquals("unexpected stream reset", byId.get("rt-fail").error);
 
         assertArrayEquals(ioOld, store.open("io-fail").readAllBytes());
         assertArrayEquals(rtOld, store.open("rt-fail").readAllBytes());
