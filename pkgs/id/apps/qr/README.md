@@ -10,7 +10,7 @@ From `app.toml`:
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `semantic`, `line_mode = true`
 - **WASM bundle:** `web/qr-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 8 inline `expect` checks)
+- **Purity / Permissions:** `pure`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 12 inline `expect` checks)
 
 ## Capabilities & Invariants
 
@@ -38,12 +38,13 @@ Command tokens are lowercased and a single leading `/` is stripped. Unknown comm
 - `format <svg|halfblock|ascii>` — Switch active display format (`ERR invalid_format=<val>` leaves format unchanged).
 - `resolve <uri> <auth> <lapsed>` — Resolve D1 URI (`<auth>` and `<lapsed>` treat `"true"`, `"1"`, or `"yes"` case-insensitively as true); returns `available` only when `valid && auth && !lapsed`, otherwise byte-identical `unavailable`.
 - `quit` — Set `last_msg = "BYE"`.
+- `challenge` — Start the additive 6-round QR/D1 quiz (state in the `game : Str` field, empty while idle; idle view/stdio advertise `[Challenge]`): rounds cover the default 101-char D1 obj URI as v5-M 37x37 Alphanumeric, EC level `M`, uppercase Alphanumeric carrier text, portable `id://any/graph/v2/obj/...` authority, `raw-blake3-256.` + 64 lowercase hex (79 bytes) digest ids, and flipping the last module yielding `ReedSolomonError` (run 1 answers 1, 2, 3, 2, 1, 4). While a game is active only, `answer <n>`/bare `1`–`4`, `hint` (−25 once per round), `next` (mid-game skip costs 1 of 3 lives; after game over banks the score into a harder run with lives 3→2→1 and rotated choices), `help`, and `quit`/`challenge off` (exit to viewer) are intercepted; idle replies are untouched. Correct gains `100 * run + 25 * streak`, win is ≥4/6 with an S/A/B/C grade, running out of lives is `CHALLENGE LOSE`, last life shows `DANGER`, and HUD + `[Answer 1]…[Hint] [Next] [Help]` button row appear in `last_msg`, the semantic view (`Ui.actions` answer/hint/next/help), and `stdio_view`.
 
 ## Records, Snapshot & Restore
 
-- `records` emits JSON with `app_id` (`"qr"`), `purity` (`"pure"`), `payload`, `is_d1`, `format`, `version`, `size`, `ec_level`, `mode`, `qr_text`, `d1_valid`, `d1_portable`, `d1_error`, `decoded`, `canonical_uri`, `last_error`, `resolve_status`, `resolve_uri`, `steps`, and `last_msg`.
-- `snapshot` emits JSON (`"v": 1`, `"app": "qr"`) containing metadata fields (`payload`, `is_d1`, `format`, D1/decode/resolve state, `steps`, `last_msg`) without pre-rendered SVG/halfblock/ASCII strings or `qr_modules`.
-- `restore` validates `"app" == "qr"` and non-empty `payload`, normalizes `format` (defaulting to `"halfblock"`), and re-encodes the matrix/renders via `apply_encode_payload`; malformed JSON, wrong `app`, empty `payload`, or failed re-encoding falls back to `init(0)`.
+- `records` emits JSON with `app_id` (`"qr"`), `purity` (`"pure"`), `payload`, `is_d1`, `format`, `version`, `size`, `ec_level`, `mode`, `qr_text`, `d1_valid`, `d1_portable`, `d1_error`, `decoded`, `canonical_uri`, `last_error`, `resolve_status`, `resolve_uri`, `steps`, `game`, and `last_msg`.
+- `snapshot` emits JSON (`"v": 1`, `"app": "qr"`) containing metadata fields (`payload`, `is_d1`, `format`, D1/decode/resolve state, `steps`, `game`, `last_msg`) without pre-rendered SVG/halfblock/ASCII strings or `qr_modules`.
+- `restore` validates `"app" == "qr"` and non-empty `payload`, normalizes `format` (defaulting to `"halfblock"`), defaults `game` to `""` for legacy snapshots without it, and re-encodes the matrix/renders via `apply_encode_payload`; malformed JSON, wrong `app`, empty `payload`, or failed re-encoding falls back to `init(0)`.
 
 ## Build & Test
 

@@ -9,12 +9,13 @@ Multi-platform Roc IRC / ID Chat app (`roc-world`, `roc-web-wasm`, `roc-stdio`, 
 - Topic management and per-channel unread tracking.
 - Composable `id-layout` sidebar + chat pane layout with responsive Semantic JSON v1 rendering.
 - Escape-free `roc-stdio` line protocol preserving multi-segment UTF-8.
+- Opt-in challenge mode (`challenge`, `answer <n>` or bare `1`–`4`, `hint` −25 once/round, `next`, `challenge off`/`quit`): 6 escalating IRC protocol rounds derived from the app's own logic (default port 6667, `/join` unread clearing, `/msg` vs `/say`, `/nick` + `/me` action, `supersede` refusal, reply-target checks), 3 lives, streak scoring, win at ≥4/6 with an S/A/B/C grade, DANGER on the last life, and `next` banking the score into a harder run (fewer lives, rotated choices, scaled points). HUD plus `[Challenge] [Answer 1]…[Answer 4] [Hint] [Next] [Help]` buttons/actions in the view; chat behaviour is untouched while the game is off, and legacy snapshots restore with the game off.
 
 ## Manifest & Adapters
 
 `app.toml` declares app ID `irc` (`name = "Chat"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/irc` (`mode = "adapter"`, `wasm_bundle = "web/irc-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["chat.say", "chat.history", "players", "layout.self"]`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
-`core/App.roc` emits the `wants` envelope `{"v":1,"subscribe":["players","chat.history"],"requests":[]}` and carries 6 inline `expect` checks. Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
+`core/App.roc` emits the `wants` envelope `{"v":1,"subscribe":["players","chat.history"],"requests":[]}` and carries 12 inline `expect` checks (including challenge win/lose played to completion, hint cost, snapshot round-trip, and legacy restore). Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
 
 ## Reference bridge core
 
