@@ -49,6 +49,11 @@ Model : {
     panel : Str,
     solo : Bool,
     paused : Bool,
+    seed : U64,
+    level : U64,
+    hints : U64,
+    debt : U64,
+    abandons : U64,
 }
 
 Game := {}.{
@@ -69,6 +74,15 @@ Game := {}.{
 
 max_charges : U64
 max_charges = 3
+
+max_hints : U64
+max_hints = 5
+
+max_undos : U64
+max_undos = 5
+
+max_level : U64
+max_level = 5
 
 board_width : U64
 board_width = 64
@@ -155,9 +169,27 @@ floor_spec = |mode, floor|
         }
     }
 
-init_mode : U64, U64, U64 -> Model
-init_mode = |mode, undos, retries| {
+# Seed 0 / level 0 is the legacy layout. Any other seed (or an
+# escalated level) rotates every ring and sprocket by a per-floor
+# shift, so the tower genuinely changes while staying winnable.
+seeded_spec : U64, U64, U64, U64 -> FloorSpec
+seeded_spec = |mode, floor, seed, level| {
+    base = floor_spec(mode, floor)
+    shift = if seed == 0 and level == 0 { 0 } else { (seed + level * 2 + floor * 3) % 5 }
+    {
+        name: base.name,
+        left: (base.left + shift) % 5,
+        right: (base.right + shift) % 5,
+        sprocket: (base.sprocket + shift) % 5,
+        drift: base.drift,
+        heavy: base.heavy,
+    }
+}
+
+init_run : U64, U64, U64, U64, U64, Bool, U64, U64 -> Model
+init_run = |mode, undos, retries, seed, level, solo, debt, abandons| {
     spec = mode_spec(mode)
+    start_charges = if level >= 2 and spec.start_charges > 1 { spec.start_charges - 1 } else { spec.start_charges }
     {
         mode: spec.id,
         floors: 0,
@@ -170,7 +202,7 @@ init_mode = |mode, undos, retries| {
         missed: Bool.False,
         miss_reason: "",
         tape: "",
-        charges: spec.start_charges,
+        charges: start_charges,
         combo: 0,
         best_combo: 0,
         misses: 0,
@@ -182,25 +214,51 @@ init_mode = |mode, undos, retries| {
         retries,
         notice: "",
         panel: "",
-        solo: Bool.False,
+        solo,
         paused: Bool.False,
+        seed,
+        level,
+        hints: 0,
+        debt,
+        abandons,
     }
 }
 
+init_mode : U64, U64, U64 -> Model
+init_mode = |mode, undos, retries| init_run(mode, undos, retries, 0, 0, Bool.False, 0, 0)
+
 init : U64 -> Model
-init = |_seed| init_mode(0, 0, 0)
+init = |seed| init_run(0, 0, 0, seed % 1000, 0, Bool.False, 0, 0)
 
 current_spec : Model -> ModeSpec
 current_spec = |m| mode_spec(m.mode)
 
 current_floor : Model -> FloorSpec
-current_floor = |m| floor_spec(m.mode, m.floors)
+current_floor = |m| seeded_spec(m.mode, m.floors, m.seed, m.level)
+
+# Escalated levels tighten the beat limit and par.
+max_beats_eff : Model -> U64
+max_beats_eff = |m| {
+    spec = current_spec(m)
+    cut = if m.level * 3 > 15 { 15 } else { m.level * 3 }
+    spec.max_beats - cut
+}
+
+par_beats_eff : Model -> U64
+par_beats_eff = |m| {
+    spec = current_spec(m)
+    cut = if m.level * 2 > 10 { 10 } else { m.level * 2 }
+    spec.par_beats - cut
+}
+
+live_run : Model -> Bool
+live_run = |m| m.beats > 0 and !over(m)
 
 won : Model -> Bool
 won = |m| m.floors >= current_spec(m).total_floors
 
 timed_out : Model -> Bool
-timed_out = |m| !won(m) and m.beats >= current_spec(m).max_beats
+timed_out = |m| !won(m) and m.beats >= max_beats_eff(m)
 
 over : Model -> Bool
 over = |m| won(m) or timed_out(m)
@@ -220,9 +278,9 @@ total_hooks = |m| current_spec(m).total_floors * 2
 
 par_bonus : Model -> U64
 par_bonus = |m| {
-    spec = current_spec(m)
-    if won(m) and m.beats <= spec.par_beats {
-        (spec.par_beats - m.beats) * 30 + 200
+    par = par_beats_eff(m)
+    if won(m) and m.beats <= par {
+        (par - m.beats) * 30 + 200
     } else {
         0
     }
@@ -236,20 +294,29 @@ bonus_score : Model -> U64
 bonus_score = |m|
     m.combo_bonus + m.syncs * 200 + m.sprockets * 150 + par_bonus(m) + clean_bonus(m)
 
+# Hint/undo/abandon debt is subtracted saturatingly; unpaid debt
+# carries into later runs, so it can never be farmed away.
 total_score : Model -> U64
-total_score = |m| hooks(m) * 100 + bonus_score(m)
+total_score = |m| {
+    gross = hooks(m) * 100 + bonus_score(m)
+    if gross > m.debt { gross - m.debt } else { 0 }
+}
 
 rank_label : Model -> Str
 rank_label = |m| {
-    spec = current_spec(m)
+    par = par_beats_eff(m)
     if won(m) {
-        if m.misses == 0 and m.beats <= spec.par_beats {
+        if m.misses == 0 and m.hints == 0 and m.beats <= par {
             "S"
-        } else if m.beats <= spec.par_beats + 4 {
+        } else if m.beats <= par + 4 {
             "A"
         } else {
             "B"
         }
+    } else if timed_out(m) {
+        if hooks(m) * 2 >= total_hooks(m) { "D" }
+        else if hooks(m) > 0 { "E" }
+        else { "F" }
     } else if hooks(m) > 0 {
         "C"
     } else {
@@ -413,6 +480,11 @@ resolve_beat = |m| {
         panel: "",
         solo: m.solo,
         paused: m.paused,
+        seed: m.seed,
+        level: m.level,
+        hints: m.hints,
+        debt: m.debt,
+        abandons: m.abandons,
     }
 }
 
@@ -435,6 +507,32 @@ clock = |key|
         }
     }
 
+# Canonicalise typed input: lowercase, trim, collapse inner spaces,
+# strip one pair of [brackets] (button labels typed verbatim work).
+canonical : Str -> Str
+canonical = |raw| {
+    lowered = List.map(Str.to_utf8(raw), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    spaced = List.fold(lowered, { out: [], space: Bool.True }, |acc, b|
+        if b == 32 or b == 9 {
+            if acc.space { acc } else { { out: List.append(acc.out, 32), space: Bool.True } }
+        } else {
+            { out: List.append(acc.out, b), space: Bool.False }
+        })
+    trimmed =
+        if List.last(spaced.out) == Ok(32) { List.drop_last(spaced.out, 1) } else { spaced.out }
+    n = List.len(trimmed)
+    unbracketed =
+        if n >= 2 and List.first(trimmed) == Ok(91) and List.last(trimmed) == Ok(93) {
+            List.drop_last(List.drop_first(trimmed, 1), 1)
+        } else {
+            trimmed
+        }
+    match Str.from_utf8(unbracketed) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
 normalize_single : Str -> Str
 normalize_single = |key|
     if key == "A" { "a" }
@@ -455,6 +553,11 @@ normalize_single = |key|
     else if key == "brake" or key == "v" { "s" }
     else if key == "hook" { "x" }
     else if key == "coil" or key == "^" { "w" }
+    else if key == "bleft" { "j" }
+    else if key == "bright" { "l" }
+    else if key == "bbrake" { "k" }
+    else if key == "bhook" { "m" }
+    else if key == "bcoil" { "i" }
     else { key }
 
 is_amber_cmd : Str -> Bool
@@ -465,18 +568,30 @@ is_blue_cmd : Str -> Bool
 is_blue_cmd = |key|
     key == "j" or key == "l" or key == "k" or key == "i" or key == "m"
 
-replay_tape : U64, Str, U64, U64 -> Model
-replay_tape = |mode, tape, undos, retries| {
-    start = init_mode(mode, undos, retries)
+replay_tape : Model, Str -> Model
+replay_tape = |m, tape| {
+    start = init_run(m.mode, 0, m.retries, m.seed, m.level, m.solo, m.debt, m.abandons)
     List.fold(Str.to_utf8(tape), start, |prior, b| send_raw(prior, b))
+}
+
+# Fresh run keeping setup (mode/seed/level/solo) and unpaid debt.
+# Abandoning a live run is recorded and costed, never free.
+fresh_run : Model, U64, U64 -> Model
+fresh_run = |m, mode, level| {
+    abandoned = live_run(m)
+    debt = m.debt + (if abandoned { 100 } else { 0 })
+    abandons = m.abandons + (if abandoned { 1 } else { 0 })
+    init_run(mode, 0, m.retries, m.seed, level, m.solo, debt, abandons)
 }
 
 undo_step : Model -> Model
 undo_step = |m|
-    if won(m) {
-        { ..m, notice: "Already won! Use retry or reset to play again", panel: "" }
+    if over(m) {
+        { ..m, notice: "Run over: undo cannot rewrite a finished tower", panel: "" }
     } else if m.a != "-" or m.b != "-" {
         { ..m, a: "-", b: "-", notice: "Cleared queued orders", panel: "" }
+    } else if m.undos >= max_undos {
+        { ..m, notice: "Undo spent: ${max_undos.to_str()} rewinds max per run", panel: "" }
     } else {
         bytes = Str.to_utf8(m.tape)
         n = List.len(bytes)
@@ -486,8 +601,9 @@ undo_step = |m|
             shorter_bytes = List.take_first(bytes, n - 3)
             match Str.from_utf8(shorter_bytes) {
                 Ok(shorter_tape) => {
-                    rewound = replay_tape(m.mode, shorter_tape, m.undos + 1, m.retries)
-                    { ..rewound, notice: "Undid last beat", panel: "" }
+                    rewound = replay_tape(m, shorter_tape)
+                    # Hints/misses/debt are never refunded by a rewind.
+                    { ..rewound, undos: m.undos + 1, hints: m.hints, debt: m.debt + 30, paused: m.paused, notice: "Undid last beat (-30 debt)", panel: "" }
                 }
                 Err(_) => m
             }
@@ -516,30 +632,55 @@ cpu_order = |m| {
     }
 }
 
+unknown_notice : Str -> Str
+unknown_notice = |key| {
+    bytes = Str.to_utf8(key)
+    printable = List.all(bytes, |b| b >= 32 and b <= 126)
+    if printable and List.len(bytes) <= 24 and List.len(bytes) > 0 {
+        "Unknown command '${key}': type help (no beat spent)"
+    } else {
+        "Unknown command: type help (no beat spent)"
+    }
+}
+
+hint_step : Model -> Model
+hint_step = |m|
+    if over(m) or m.panel == "hint" {
+        { ..m, panel: "hint" }
+    } else if m.hints >= max_hints {
+        { ..m, notice: "Hints spent: ${max_hints.to_str()} max per run", panel: "" }
+    } else {
+        { ..m, hints: m.hints + 1, debt: m.debt + 50, panel: "hint", notice: "" }
+    }
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key|
     if List.len(Str.to_utf8(raw_key)) > 512 {
-        m
+        { ..m, notice: "Unknown command: too long (no beat spent)", panel: "" }
+    } else if clock(raw_key) or canonical(raw_key) == "tick" or canonical(raw_key) == "beat" {
+        # Host clock: silent no-op while idle, paused, or finished.
+        if idle(m) or over(m) or m.paused { m } else { resolve_beat(m) }
     } else {
-        key = normalize_single(raw_key)
+        key = normalize_single(canonical(raw_key))
         if key == "reset" {
-            init(0)
+            # Restart keeps mode/seed/level/solo and unpaid debt.
+            { ..fresh_run(m, m.mode, m.level), retries: m.retries + 1 }
         } else if key == "solo" or key == "cpu" {
             next = { ..m, solo: !m.solo, notice: if m.solo { "Two players: Blue is human" } else { "Solo: CPU plays Blue" }, panel: "" }
-            if next.solo and next.a != "-" and !over(next) { { ..next, b: cpu_order(next) } } else { next }
+            if next.solo and next.a != "-" and !over(next) and !next.paused { { ..next, b: cpu_order(next) } } else { next }
         } else if key == "retry" or key == "r" {
-            { ..init_mode(m.mode, m.undos, m.retries + 1), solo: m.solo }
+            { ..fresh_run(m, m.mode, m.level), retries: m.retries + 1 }
         } else if key == "classic" or key == "mode classic" or key == "mode 0" {
-            { ..init_mode(0, 0, 0), solo: m.solo }
+            fresh_run(m, 0, 0)
         } else if key == "clockwork" or key == "mode clockwork" or key == "mode 1" {
-            { ..init_mode(1, 0, 0), solo: m.solo }
+            fresh_run(m, 1, 0)
         } else if key == "master" or key == "mode master" or key == "mode 2" {
-            { ..init_mode(2, 0, 0), solo: m.solo }
+            fresh_run(m, 2, 0)
         } else if key == "mode" {
             next_mode = if m.mode == 0 { 1 } else if m.mode == 1 { 2 } else { 0 }
-            { ..init_mode(next_mode, 0, 0), solo: m.solo }
+            fresh_run(m, next_mode, 0)
         } else if key == "hint" or key == "?" {
-            { ..m, panel: "hint" }
+            hint_step(m)
         } else if key == "help" or key == "h" {
             { ..m, panel: "help" }
         } else if key == "legend" {
@@ -549,28 +690,33 @@ update = |m, _pid, raw_key|
         } else if key == "undo" or key == "u" {
             undo_step(m)
         } else if key == "next" {
-            if won(m) { { ..init_mode(if m.mode == 0 { 1 } else if m.mode == 1 { 2 } else { 0 }, 0, 0), solo: m.solo } }
-            else if timed_out(m) { { ..init_mode(m.mode, m.undos, m.retries + 1), solo: m.solo } }
-            else { m }
+            if won(m) {
+                # Escalate: harder tower, then tighter Master levels.
+                if m.mode < 2 { fresh_run(m, m.mode + 1, 0) }
+                else { fresh_run(m, 2, if m.level < max_level { m.level + 1 } else { max_level }) }
+            } else if timed_out(m) {
+                # Ease one level and retry the same tower.
+                { ..fresh_run(m, m.mode, if m.level > 0 { m.level - 1 } else { 0 }), retries: m.retries + 1 }
+            } else {
+                { ..m, notice: "Next unlocks after a win or timeout", panel: "" }
+            }
         } else if over(m) {
-            m
+            { ..m, notice: "Run over: next, retry, or pick a mode", panel: "" }
         } else if key == "pause" {
             { ..m, paused: Bool.True, panel: "" }
         } else if key == "resume" {
             { ..m, paused: Bool.False, panel: "" }
-        } else if key == "p" or key == "P" {
+        } else if key == "p" {
             { ..m, paused: !m.paused, panel: "" }
         } else if m.paused {
-            m
+            { ..m, notice: "PAUSED: resume before queueing orders", panel: "" }
         } else if is_amber_cmd(key) {
             queued = { ..m, a: key, notice: "", panel: "" }
             if m.solo { { ..queued, b: cpu_order(queued) } } else { queued }
         } else if is_blue_cmd(key) {
             { ..m, b: key, notice: "", panel: "" }
-        } else if !idle(m) and clock(raw_key) {
-            resolve_beat(m)
         } else {
-            m
+            { ..m, notice: unknown_notice(key), panel: "" }
         }
     }
 
@@ -579,11 +725,10 @@ update = |m, _pid, raw_key|
 hint_line : Model -> Str
 hint_line = |m| {
     spec = current_floor(m)
-    mode = current_spec(m)
     if won(m) {
-        "All chimes ring! retry to replay or mode for harder tower"
+        "All chimes ring! next climbs to a harder tower"
     } else if timed_out(m) {
-        "Time ran out! undo rewinds last beat, retry restarts mode"
+        "Time ran out! next retries eased, retry restarts"
     } else if !m.amber and !m.blue and abs_diff(m.gear, spec.left) <= 1 and abs_diff(m.gear, spec.right) <= 1 and m.charges >= 2 and spec.left != m.gear and spec.right != m.gear {
         "SYNC! Queue W+I to grapple both rings (+200 & +1 coil)"
     } else if !m.amber and !m.blue and m.gear == spec.left and m.gear == spec.right {
@@ -609,7 +754,7 @@ hint_line = |m| {
                 else if spec.drift == 2 { "brake (S/K) or double-right (D+L)" }
                 else { "wind right (D/L)" }
             }
-        "Move to ${who} ring @${target.to_str()}: ${dir_hint} (${mode.label})"
+        "Move to ${who} ring @${target.to_str()}: ${dir_hint}"
     }
 }
 
@@ -685,7 +830,8 @@ panel_lines = |m|
             box_row("AMBER: A left | S brake | D right | X hook | W coil"),
             box_row("BLUE : J left | K brake | L right | M hook | I coil"),
             box_row("CLOCK: tick advances beat (or wait 1.2s live tick)"),
-            box_row("TOOLS: hint help legend status undo retry reset mode"),
+            box_row("TOOLS: hint(-50,max5) undo(-30,max5) retry reset mode"),
+            box_row("WORDS: left/brake/right/hook/coil, bleft..bcoil, tick"),
             box_row("MODES: classic (5f) | clockwork (6f) | master (7f)"),
         ]
     } else if m.panel == "legend" {
@@ -701,15 +847,17 @@ panel_lines = |m|
         spec = current_spec(m)
         [
             border_heavy,
-            box_row("SCORE ${total_score(m).to_str()}  RANK ${rank_label(m)}  MODE ${spec.label}  PAR ${spec.par_beats.to_str()}"),
+            box_row("SCORE ${total_score(m).to_str()}  RANK ${rank_label(m)}  MODE ${spec.label}  PAR ${par_beats_eff(m).to_str()}"),
             box_row("Rings: ${hooks(m).to_str()}/${total_hooks(m).to_str()}  Combo: x${m.combo.to_str()} (best x${m.best_combo.to_str()})  +${m.combo_bonus.to_str()}"),
             box_row("Syncs: ${m.syncs.to_str()} (+${(m.syncs * 200).to_str()})  Sprockets: ${m.sprockets.to_str()} (+${(m.sprockets * 150).to_str()})"),
             box_row("Par+: ${par_bonus(m).to_str()}  Clean+: ${clean_bonus(m).to_str()}  Miss: ${m.misses.to_str()}  Undo: ${m.undos.to_str()}  R: ${m.retries.to_str()}"),
+            box_row("Hints: ${m.hints.to_str()}/${max_hints.to_str()}  Debt: -${m.debt.to_str()}  Abandoned: ${m.abandons.to_str()}  Lv: ${m.level.to_str()}  Seed: ${m.seed.to_str()}"),
         ]
     } else if m.panel == "hint" {
         [
             border_heavy,
-            box_row("HINT: ${hint_line(m)}"),
+            box_row("HINT ${m.hints.to_str()}/${max_hints.to_str()} (-50 debt each; S grade needs none)"),
+            box_row(hint_line(m)),
         ]
     } else {
         []
@@ -717,16 +865,18 @@ panel_lines = |m|
 
 status_tip : Model -> Str
 status_tip = |m| {
-    if won(m) {
-        "VICTORY! Rank ${rank_label(m)} | Score ${total_score(m).to_str()} | retry/reset"
+    if str_contains(m.notice, "Unknown") or str_contains(m.notice, "Run over") or str_contains(m.notice, "PAUSED:") or str_contains(m.notice, "spent") or str_contains(m.notice, "Next unlocks") {
+        m.notice
+    } else if won(m) {
+        "VICTORY! Grade ${rank_label(m)} | Score ${total_score(m).to_str()} | next climbs"
     } else if timed_out(m) {
-        "TIME UP! undo last beat, retry mode, or reset"
+        "TIME UP! Grade ${rank_label(m)} | next retries eased, retry restarts"
     } else if m.paused {
         "PAUSED - P/pause resume, retry/reset restart"
     } else if m.notice != "" {
         m.notice
     } else if idle(m) {
-        "Wind under o then hook both rings  [hint|help|legend]"
+        "Wind under o then hook both rings before beats run out"
     } else if m.amber {
         "Amber caught! Blue needs hook   [W/I coil, hint]"
     } else if m.blue {
@@ -740,14 +890,29 @@ view : Model -> Str
 view = |m| {
     spec = current_spec(m)
     floor_idx = if m.floors >= spec.total_floors { spec.total_floors - 1 } else { m.floors }
-    fspec = floor_spec(m.mode, floor_idx)
-    left_beats = if spec.max_beats >= m.beats { spec.max_beats - m.beats } else { 0 }
+    fspec = seeded_spec(m.mode, floor_idx, m.seed, m.level)
+    max_beats = max_beats_eff(m)
+    left_beats = if max_beats >= m.beats { max_beats - m.beats } else { 0 }
     all_done = won(m)
 
     paused_tag = if m.paused { " PAUSED" } else { "" }
     title_line = "CRANK CASTLE [${spec.label}]${paused_tag} F${m.floors.to_str()}/${spec.total_floors.to_str()}: ${fspec.name}"
-    stats_line = "Beats ${m.beats.to_str()}/${spec.max_beats.to_str()} (${left_beats.to_str()} left)  Hooks ${hooks(m).to_str()}/${total_hooks(m).to_str()}  Coil ${m.charges.to_str()}/${max_charges.to_str()}  x${m.combo.to_str()}"
-    score_line = "Score ${total_score(m).to_str()}  Rank ${rank_label(m)}  Par ${spec.par_beats.to_str()}  A[${m.a}] B[${m.b}]"
+    stats_line = "Beats ${m.beats.to_str()}/${max_beats.to_str()} (${left_beats.to_str()} left)  Hooks ${hooks(m).to_str()}/${total_hooks(m).to_str()}  Coil ${m.charges.to_str()}/${max_charges.to_str()}  x${m.combo.to_str()}"
+    score_line = "Score ${total_score(m).to_str()}  Grade ${rank_label(m)}  Par ${par_beats_eff(m).to_str()}  Lv ${m.level.to_str()}  A[${m.a}] B[${m.b}]"
+    goal_line = "GOAL: catch both rings on all ${spec.total_floors.to_str()} floors in ${max_beats.to_str()} beats"
+    danger_rows = if !over(m) and !idle(m) and left_beats <= 5 { [box_row("DANGER: only ${left_beats.to_str()} beats left - hook now or lose")] } else { [] }
+    hint_btn = if m.hints < max_hints { "[hint]" } else { "" }
+    undo_btn = if m.undos < max_undos or m.a != "-" or m.b != "-" { "[undo]" } else { "" }
+    button_rows =
+        if over(m) {
+            [box_row("Buttons: [next][retry][reset][classic][clockwork][master]"), box_row("Buttons: [status][help][legend][solo]")]
+        } else if m.paused {
+            [box_row("Buttons: [resume]${undo_btn}[retry][reset][help][status]")]
+        } else if idle(m) {
+            [box_row("Buttons: [left][brake][right][hook][coil]${hint_btn}"), box_row("Buttons: [j][k][l][m][i][solo][classic][clockwork][master]")]
+        } else {
+            [box_row("Buttons: [left][brake][right][hook][coil][tick]${hint_btn}${undo_btn}"), box_row("Buttons: [j][k][l][m][i][pause][solo][help][status]")]
+        }
     mod_line = modifier_label(fspec)
 
     header_row = "| ${pad_line("AMBER: A/S/D X/W", 29)} | ${pad_line(if m.solo { "BLUE: CPU (solo)" } else { "BLUE: J/K/L M/I" }, 30)} |"
@@ -764,18 +929,17 @@ view = |m| {
         box_row(stats_line),
         box_row(score_line),
         box_row(mod_line),
+        box_row(goal_line),
         border_split,
         header_row,
         Str.join_with(board_rows, "\n"),
         idx_row,
         border_split,
         box_row(status_tip(m)),
-        box_row("Controls: A/S/D/X/W J/K/L/M/I P pause ? hint help"),
-        box_row(if m.paused { "[resume][help][hint][undo][retry][reset]" } else if !over(m) and left_beats <= 5 { "DANGER: only ${left_beats.to_str()} beats left!" } else { "[left][brake][right][hook][coil][solo][hint][undo][next]" }),
     ]
     extra = panel_lines(m)
     footer = [border_heavy]
-    Str.join_with(List.concat(List.concat(core, extra), footer), "\n")
+    Str.join_with(List.concat(List.concat(List.concat(core, danger_rows), button_rows), List.concat(extra, footer)), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -794,21 +958,25 @@ records = |m| {
     spec = current_spec(m)
     outcome = if won(m) { "won" } else if timed_out(m) { "lost" } else { "in_progress" }
     paused_json = if m.paused { "true" } else { "false" }
+    solo_json = if m.solo { "true" } else { "false" }
     caught = hooks(m).to_str()
     cap = total_hooks(m).to_str()
     sc = total_score(m).to_str()
     bon = bonus_score(m).to_str()
     rk = rank_label(m)
     summary = "${caught} of ${cap} rings caught (${spec.key}, score ${sc}, rank ${rk})"
-    "{\"floors\":${m.floors.to_str()},\"hooks\":${caught},\"beats\":${m.beats.to_str()},\"gear\":${m.gear.to_str()},\"mode\":\"${spec.key}\",\"paused\":${paused_json},\"score\":${sc},\"bonus\":${bon},\"combo\":${m.combo.to_str()},\"best_combo\":${m.best_combo.to_str()},\"syncs\":${m.syncs.to_str()},\"sprockets\":${m.sprockets.to_str()},\"misses\":${m.misses.to_str()},\"charges\":${m.charges.to_str()},\"par_beats\":${spec.par_beats.to_str()},\"rank\":\"${rk}\",\"undos\":${m.undos.to_str()},\"retries\":${m.retries.to_str()},\"app_result\":{\"app_id\":\"crank-castle\",\"result_kind\":\"completion\",\"players\":[\"Amber\",\"Blue\"],\"score\":${sc},\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}}"
+    "{\"floors\":${m.floors.to_str()},\"hooks\":${caught},\"beats\":${m.beats.to_str()},\"gear\":${m.gear.to_str()},\"mode\":\"${spec.key}\",\"paused\":${paused_json},\"score\":${sc},\"bonus\":${bon},\"combo\":${m.combo.to_str()},\"best_combo\":${m.best_combo.to_str()},\"syncs\":${m.syncs.to_str()},\"sprockets\":${m.sprockets.to_str()},\"misses\":${m.misses.to_str()},\"charges\":${m.charges.to_str()},\"par_beats\":${par_beats_eff(m).to_str()},\"rank\":\"${rk}\",\"undos\":${m.undos.to_str()},\"retries\":${m.retries.to_str()},\"hints\":${m.hints.to_str()},\"debt\":${m.debt.to_str()},\"abandons\":${m.abandons.to_str()},\"seed\":${m.seed.to_str()},\"level\":${m.level.to_str()},\"solo\":${solo_json},\"app_result\":{\"app_id\":\"crank-castle\",\"result_kind\":\"completion\",\"players\":[\"Amber\",\"Blue\"],\"score\":${sc},\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}}"
 }
 
 # --- Canonical snapshot & strict malformed-safe restore ---
 # CC2 format: "CC2<mode>:<undos>:<retries>:<tape><a><b>[P]"
 # Legacy CC1 format is also accepted strictly in Classic mode for compatibility.
+# New state is an additive suffix ";<hints>,<debt>,<abandons>,<seed>,<level>"
+# present only when any of those is nonzero, so legacy saves restore and
+# re-snapshot byte-identically.
 
-snapshot : Model -> Str
-snapshot = |m| {
+snapshot_base : Model -> Str
+snapshot_base = |m| {
     suffix = if m.paused { "P" } else { "" }
     if m.solo {
         "CC3${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:1:${m.tape}${m.a}${m.b}${suffix}"
@@ -816,6 +984,14 @@ snapshot = |m| {
         "CC2${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:${m.tape}${m.a}${m.b}${suffix}"
     }
 }
+
+snapshot : Model -> Str
+snapshot = |m|
+    if m.hints == 0 and m.debt == 0 and m.abandons == 0 and m.seed == 0 and m.level == 0 {
+        snapshot_base(m)
+    } else {
+        "${snapshot_base(m)};${m.hints.to_str()},${m.debt.to_str()},${m.abandons.to_str()},${m.seed.to_str()},${m.level.to_str()}"
+    }
 
 legacy_cc1 : Model -> Str
 legacy_cc1 = |m| "CC1${m.tape}${m.a}${m.b}"
@@ -879,18 +1055,21 @@ parse_u64_strict = |bytes| {
     }
 }
 
-split_once_colon : List(U8) -> Try({ head : List(U8), tail : List(U8) }, [Invalid])
-split_once_colon = |bytes| {
+split_once_byte : List(U8), U8 -> Try({ head : List(U8), tail : List(U8) }, [Invalid])
+split_once_byte = |bytes, byte| {
     state = List.fold(bytes, { found: Bool.False, head: [], tail: [] }, |acc, b|
         if acc.found {
             { ..acc, tail: List.append(acc.tail, b) }
-        } else if b == 58 {
+        } else if b == byte {
             { ..acc, found: Bool.True }
         } else {
             { ..acc, head: List.append(acc.head, b) }
         })
     if state.found { Ok({ head: state.head, tail: state.tail }) } else { Err(Invalid) }
 }
+
+split_once_colon : List(U8) -> Try({ head : List(U8), tail : List(U8) }, [Invalid])
+split_once_colon = |bytes| split_once_byte(bytes, 58)
 
 validate_script : List(U8) -> Bool
 validate_script = |bytes| {
@@ -922,8 +1101,8 @@ restore_cc1 = |text, bytes| {
     }
 }
 
-restore_cc2 : Str, List(U8) -> Model
-restore_cc2 = |text, bytes| {
+restore_cc2 : Str, List(U8), U64, U64, U64, U64, U64 -> Model
+restore_cc2 = |text, bytes, hints, debt, abandons, seed, level| {
     if List.len(bytes) < 10 or List.len(bytes) > 200 {
         init(0)
     } else {
@@ -953,8 +1132,9 @@ restore_cc2 = |text, bytes| {
                                                     if retries > 999 or List.len(p3.tail) > max_script or !validate_script(p3.tail) {
                                                         init(0)
                                                     } else {
-                                                        candidate = List.fold(p3.tail, init_mode(mode, undos, retries), |prior, b| send_raw(prior, b))
-                                                        if snapshot(candidate) == text { candidate } else { init(0) }
+                                                        replayed = List.fold(p3.tail, init_run(mode, undos, retries, seed, level, Bool.False, debt, abandons), |prior, b| send_raw(prior, b))
+                                                        candidate = { ..replayed, hints }
+                                                        if snapshot_base(candidate) == text { candidate } else { init(0) }
                                                     }
                                                 }
                                             }
@@ -968,8 +1148,8 @@ restore_cc2 = |text, bytes| {
     }
 }
 
-restore_cc3 : Str, List(U8) -> Model
-restore_cc3 = |text, bytes| {
+restore_cc3 : Str, List(U8), U64, U64, U64, U64, U64 -> Model
+restore_cc3 = |text, bytes, hints, debt, abandons, seed, level| {
     # CC3 = CC2 fields plus a solo flag field before the script.
     if List.len(bytes) < 12 or List.len(bytes) > 202 {
         init(0)
@@ -999,9 +1179,9 @@ restore_cc3 = |text, bytes| {
                                                 } else {
                                                     # Both orders are already in the tape. Solo may have
                                                     # been enabled after earlier two-player beats.
-                                                    replayed = List.fold(p4.tail, init_mode(mode, undos, retries), |prior, b| send_raw(prior, b))
-                                                    candidate = { ..replayed, solo: Bool.True }
-                                                    if snapshot(candidate) == text { candidate } else { init(0) }
+                                                    replayed = List.fold(p4.tail, init_run(mode, undos, retries, seed, level, Bool.True, debt, abandons), |prior, b| send_raw(prior, b))
+                                                    candidate = { ..replayed, hints }
+                                                    if snapshot_base(candidate) == text { candidate } else { init(0) }
                                                 }
                                         }
                                     }
@@ -1014,8 +1194,8 @@ restore_cc3 = |text, bytes| {
     }
 }
 
-restore_with_pause : Str, List(U8), (Str, List(U8) -> Model), U64 -> Model
-restore_with_pause = |text, bytes, decode, min_paused_len| {
+restore_with_pause : Str, List(U8), (Str, List(U8), U64, U64, U64, U64, U64 -> Model), U64, U64, U64, U64, U64, U64 -> Model
+restore_with_pause = |text, bytes, decode, min_paused_len, hints, debt, abandons, seed, level| {
     size = List.len(bytes)
     is_paused = size >= min_paused_len and (List.get(bytes, size - 1) ?? 0) == 80
     body_bytes = if is_paused { List.drop_last(bytes, 1) } else { bytes }
@@ -1027,23 +1207,96 @@ restore_with_pause = |text, bytes, decode, min_paused_len| {
     } else {
         text
     }
-    base = decode(body_text, body_bytes)
+    base = decode(body_text, body_bytes, hints, debt, abandons, seed, level)
     resumed = if is_paused and !over(base) { { ..base, paused: Bool.True } } else { base }
-    if snapshot(resumed) == text { resumed } else { init(0) }
+    if snapshot_base(resumed) == text { resumed } else { init(0) }
 }
+
+# Parse the additive ";hints,debt,abandons,seed,level" suffix.
+# Forged values are range-checked and debt must cover the recorded
+# hint/undo/abandon costs, so costs cannot be edited away.
+parse_extra : List(U8) -> Try({ hints : U64, debt : U64, abandons : U64, seed : U64, level : U64 }, [Invalid])
+parse_extra = |bytes|
+    match split_once_byte(bytes, 44) {
+        Err(_) => Err(Invalid)
+        Ok(p1) => match parse_u64_strict(p1.head) {
+            Err(_) => Err(Invalid)
+            Ok(hints) => match split_once_byte(p1.tail, 44) {
+                Err(_) => Err(Invalid)
+                Ok(p2) => match parse_u64_strict(p2.head) {
+                    Err(_) => Err(Invalid)
+                    Ok(debt) => match split_once_byte(p2.tail, 44) {
+                        Err(_) => Err(Invalid)
+                        Ok(p3) => match parse_u64_strict(p3.head) {
+                            Err(_) => Err(Invalid)
+                            Ok(abandons) => match split_once_byte(p3.tail, 44) {
+                                Err(_) => Err(Invalid)
+                                Ok(p4) => match (parse_u64_strict(p4.head), parse_u64_strict(p4.tail)) {
+                                    (Ok(seed), Ok(level)) =>
+                                        if hints > max_hints or debt > 9999 or abandons > 999 or seed > 999 or level > max_level {
+                                            Err(Invalid)
+                                        } else {
+                                            Ok({ hints, debt, abandons, seed, level })
+                                        }
+                                    _ => Err(Invalid)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
-    prefix = List.take_first(bytes, 3)
-    if prefix == Str.to_utf8("CC1") {
-        restore_cc1(text, bytes)
-    } else if prefix == Str.to_utf8("CC2") {
-        restore_with_pause(text, bytes, restore_cc2, 11)
-    } else if prefix == Str.to_utf8("CC3") {
-        restore_with_pause(text, bytes, restore_cc3, 13)
-    } else {
-        init(0)
+    split = split_once_byte(bytes, 59)
+    body_bytes = match split {
+        Ok(parts) => parts.head
+        Err(_) => bytes
+    }
+    body_text = match Str.from_utf8(body_bytes) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+    extra = match split {
+        Ok(parts) => parse_extra(parts.tail)
+        Err(_) => Ok({ hints: 0, debt: 0, abandons: 0, seed: 0, level: 0 })
+    }
+    prefix = List.take_first(body_bytes, 3)
+    match extra {
+        Err(_) => init(0)
+        Ok(x) => {
+            candidate =
+                if prefix == Str.to_utf8("CC1") {
+                    if x.hints == 0 and x.debt == 0 and x.abandons == 0 and x.seed == 0 and x.level == 0 {
+                        restore_cc1(body_text, body_bytes)
+                    } else {
+                        init(0)
+                    }
+                } else if prefix == Str.to_utf8("CC2") {
+                    restore_with_pause(body_text, body_bytes, restore_cc2, 11, x.hints, x.debt, x.abandons, x.seed, x.level)
+                } else if prefix == Str.to_utf8("CC3") {
+                    restore_with_pause(body_text, body_bytes, restore_cc3, 13, x.hints, x.debt, x.abandons, x.seed, x.level)
+                } else {
+                    init(0)
+                }
+            min_debt = x.hints * 50 + x.abandons * 100 + candidate.undos * 30
+            # Legacy saves (no suffix) are grandfathered: their undos
+            # predated undo debt. Suffixed saves must cover all costs.
+            debt_ok = match split {
+                Ok(_) => x.debt >= min_debt
+                Err(_) => Bool.True
+            }
+            if prefix == Str.to_utf8("CC1") {
+                candidate
+            } else if debt_ok and snapshot(candidate) == text {
+                candidate
+            } else {
+                init(0)
+            }
+        }
     }
 }
 
@@ -1152,7 +1405,7 @@ expect chimes.floors == 5 and hooks(chimes) == 10 and chimes.beats == 22 and won
 # 9. Timeout state stops wants and preserves floor 0
 expect over(timeout) and timed_out(timeout) and timeout.floors == 0 and wants(timeout) == "{}"
 # 10. Post-win input lock and hard reset back to init(0)
-expect play(chimes, "m.") == chimes and update(chimes, 1, "reset") == init(0)
+expect play(chimes, ".") == chimes and str_contains(update(chimes, 1, "m").notice, "Run over") and update(chimes, 1, "reset").retries == 1 and update(chimes, 1, "reset").mode == 0
 # 11. CC2 snapshot/restore round-trip on pending, win, and timeout
 expect restore(snapshot(pending)) == pending and play(restore(snapshot(pending)), ".m.") == first_floor
 expect restore(snapshot(chimes)) == chimes and restore(snapshot(timeout)) == timeout
@@ -1204,8 +1457,8 @@ expect update(pending, 1, "undo").beats == pending.beats
 undo_beat : Model
 undo_beat = update(first_floor, 1, "undo")
 expect undo_beat.floors == 0 and undo_beat.amber and !undo_beat.blue and undo_beat.undos == 1
-# 24. Undo from beat-limit timeout allows recovering; retry restarts current mode
-expect !timed_out(update(timeout, 1, "undo")) and update(timeout, 1, "undo").beats == 44
+# 24. Undo cannot rewrite a finished (timed-out) tower; retry restarts mode
+expect timed_out(update(timeout, 1, "undo")) and update(timeout, 1, "undo").beats == timeout.beats
 expect update(cw_floor0, 1, "retry").mode == 1 and update(cw_floor0, 1, "retry").beats == 0
 expect update(cw_floor0, 1, "retry").retries == 1
 # 25. CC2 snapshot/restore preserves Clockwork mode, undos, and retries
@@ -1265,9 +1518,9 @@ expect all_ascii_and_narrow(view(update(init(0), 1, "help")))
 expect all_ascii_and_narrow(view(update(init(0), 1, "legend")))
 expect all_ascii_and_narrow(view(update(chimes, 1, "status")))
 # 32. Over-long command inputs are safely ignored
-expect update(init(0), 1, Str.join_with(List.repeat("a", 513), "")) == init(0)
-# 33. Classic seed invariance and non-empty wants while active
-expect init(0) == init(42) and wants(pending) != "{}" and wants(chimes) == "{}"
+expect str_contains(update(init(0), 1, Str.join_with(List.repeat("a", 513), "")).notice, "Unknown")
+# 33. Seed varies the tower (seed 0 is legacy); wants while active
+expect init(0) != init(42) and current_floor(init(42)).left != current_floor(init(0)).left and wants(pending) != "{}" and wants(chimes) == "{}"
 
 # Lane RY oracles: solo CPU queues Blue, words canonicalise, CC3
 # round-trips and CC2 legacy still restores solo-off.
@@ -1289,9 +1542,9 @@ expect str_contains(view(init(0)), "[solo]")
 expect {
     danger = { ..init(0), beats: 41, a: "a" }
     update(chimes, 1, "next").mode == 1
-    and update(init(0), 1, "next") == init(0)
+    and str_contains(update(init(0), 1, "next").notice, "Next unlocks")
     and str_contains(view(danger), "DANGER")
-    and str_contains(view(init(0)), "[next]")
+    and !str_contains(view(init(0)), "[next]") and str_contains(view(chimes), "[next]")
 }
 
 # Oracle: pause freezes ticks and orders, drops time.tick subscription,
@@ -1310,14 +1563,14 @@ expect {
         and !untoggled.paused
         and update(paused, 0, "tick") == paused
         and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
-        and update(paused, 1, "a") == paused
+        and update(paused, 1, "a").a == paused.a and str_contains(update(paused, 1, "a").notice, "PAUSED")
         and wants(paused) == "{}"
         and wants(pending) != "{}"
         and str_contains(view(paused), "PAUSED")
         and str_contains(view(near_end_paused), "PAUSED")
         and str_contains(view(near_end_paused), "[resume]")
         and all_ascii_and_narrow(view(near_end_paused))
-        and str_contains(view(init(0)), "Controls: A/S/D/X/W J/K/L/M/I P pause ? hint help")
+        and str_contains(view(init(0)), "GOAL:") and str_contains(view(init(0)), "Buttons: [left]")
         and all_ascii_and_narrow(view(paused))
         and all_ascii_and_narrow(view(init(0)))
         and str_contains(records(paused), "\"paused\":true")
@@ -1325,8 +1578,109 @@ expect {
         and restore(snapshot(solo_paused)) == solo_paused
         and restore("${snapshot(paused)}P") == init(0)
         and restore("${snapshot(chimes)}P") == init(0)
-        and update(paused, 1, "reset") == init(0)
-        and update(chimes, 1, "pause") == chimes
+        and update(paused, 1, "reset").abandons == 1 and update(paused, 1, "reset").debt == 100
+        and str_contains(update(chimes, 1, "pause").notice, "Run over")
 }
 
 expect snapshot(restore("CC30:0:0:1:a-.--")) == "CC30:0:0:1:a-.--"
+
+# --- Second arcade pass oracles ---
+
+# Canonical input: case, brackets, padding, Blue word aliases; junk
+# and extra words are rejected with a notice and spend no beat.
+expect update(init(0), 1, "[LEFT]").a == "a" and update(init(0), 1, "  Right ").a == "d"
+expect update(init(0), 1, "BHOOK").b == "m" and update(init(0), 1, "mode  2").mode == 2
+expect {
+    junk = update(pending, 1, "left please")
+    junk.beats == pending.beats and junk.a == pending.a and str_contains(junk.notice, "Unknown")
+    and str_contains(update(pending, 1, "mode 9").notice, "Unknown")
+    and update(pending, 1, "xyz").beats == pending.beats
+}
+
+# GOAL always, DANGER beside (not instead of) live Buttons, and
+# finished towers offer only live controls.
+expect str_contains(view(init(0)), "GOAL:") and str_contains(view(chimes), "GOAL:")
+expect {
+    danger = { ..init(0), beats: 41, a: "a" }
+    str_contains(view(danger), "DANGER") and str_contains(view(danger), "Buttons: [left]")
+    and !str_contains(view(chimes), "[left]") and str_contains(view(timeout), "[next]")
+    and all_ascii_and_narrow(view(danger)) and all_ascii_and_narrow(view(chimes))
+}
+
+# Hint is capped and costed; debt survives retry, reset, and undo,
+# and score saturates at zero instead of underflowing.
+expect {
+    hinted = update(init(0), 1, "HINT")
+    again = update({ ..hinted, panel: "" }, 1, "hint")
+    capped = List.fold(List.repeat("hint", 8), init(0), |m, cmd| update({ ..m, panel: "" }, 1, cmd))
+    hinted.hints == 1 and hinted.debt == 50 and total_score(hinted) == 0
+    and again.hints == 2 and capped.hints == max_hints
+    and str_contains(update(capped, 1, "hint").notice, "Hints spent")
+    and update(hinted, 1, "retry").debt == 50
+    and update(hinted, 1, "reset").debt == 50
+    and snapshot(restore(snapshot(hinted))) == snapshot(hinted) and restore(snapshot(hinted)).hints == 1
+}
+
+# Undo is capped/costed, never refunds hints, and keeps solo setup.
+expect {
+    solo_played = play(update(init(0), 1, "solo"), "a.d.")
+    undone = update(solo_played, 1, "undo")
+    hinted_undone = update(update(first_floor, 1, "hint"), 1, "undo")
+    undone.solo and undone.undos == 1 and undone.debt == 30
+    and hinted_undone.hints == 1 and hinted_undone.debt == 80
+    and str_contains(update({ ..first_floor, undos: max_undos }, 1, "undo").notice, "Undo spent")
+    and snapshot(restore(snapshot(undone))) == snapshot(undone)
+}
+
+# Abandoning a live run via retry/reset/mode is recorded and costed;
+# reset preserves mode, solo, and seed instead of wiping setup.
+expect {
+    setup = play(update(init(7), 1, "clockwork"), "aj.")
+    solo_setup = { ..setup, solo: Bool.True }
+    reset = update(solo_setup, 1, "reset")
+    reset.mode == 1 and reset.solo and reset.seed == 7
+    and reset.abandons == 1 and reset.debt == 100
+    and update(setup, 1, "master").abandons == 1
+    and update(setup, 1, "retry").debt == 100
+    and update(cw_start, 1, "master").abandons == 0
+}
+
+# Next escalates past Master into tighter levels and eases after a
+# timeout instead of wrapping down to Classic.
+expect {
+    escalated = update(master_win, 1, "next")
+    eased = update({ ..timeout, level: 2 }, 1, "next")
+    escalated.mode == 2 and escalated.level == 1
+    and max_beats_eff(escalated) == 53 and par_beats_eff(escalated) == 34
+    and eased.level == 1 and eased.mode == 0
+    and update(chimes, 1, "next").mode == 1
+    and restore(snapshot(escalated)) == escalated
+}
+
+# Lose grades D/E/F by progress; seeded saves round-trip and forged
+# suffixes (over-cap hints, edited-away debt) are rejected.
+expect rank_label(timeout) == "F" and rank_label({ ..timeout, floors: 1 }) == "E" and rank_label({ ..timeout, floors: 3 }) == "D"
+expect {
+    seeded = play(init(42), "aj.")
+    restore(snapshot(seeded)) == seeded and seeded.seed == 42
+    and snapshot(restore("CC20:0:0:--")) == "CC20:0:0:--"
+    and restore("CC20:0:0:--;9,450,0,0,0") == init(0)
+    and restore("CC20:0:0:--;1,0,0,0,0") == init(0)
+    and restore("CC20:0:0:--;0,0,0,0,9") == init(0)
+}
+
+# Button-only solo win: every label below is a declared Buttons
+# label typed verbatim (Amber words + tick, CPU plays Blue).
+expect {
+    labels = ["solo", "right", "tick", "coil", "tick", "brake", "tick", "coil", "tick", "coil", "tick", "right", "tick", "right", "tick", "hook", "tick", "left", "tick", "left", "tick", "hook", "tick", "right", "tick", "right", "tick"]
+    finished = List.fold(labels, init(0), |m, cmd| update(m, 1, cmd))
+    won(finished) and finished.beats == 13 and hooks(finished) == 10
+}
+
+# Button-only lose: queue one order, then tick to the beat limit.
+expect {
+    labels = List.concat(["left"], List.repeat("tick", 45))
+    finished = List.fold(labels, init(0), |m, cmd| update(m, 1, cmd))
+    timed_out(finished) and rank_label(finished) == "F"
+    and str_contains(view(finished), "Grade F")
+}

@@ -7,7 +7,7 @@ Rescue the chimes across the clocktower. Two local players guide Amber and Blue 
 | Amber      | A         | S     | D          | X    | W            |
 | Blue       | J         | K     | L          | M    | I            |
 
-The first command starts the clock. Each beat lasts 1.2 seconds. On line hosts, send `tick` (or `time.tick`) to resolve one beat. Each player has one order slot; their latest command before the beat replaces their previous one. Single-letter orders accept uppercase or lowercase.
+The first command starts the clock. Each beat lasts 1.2 seconds. On line hosts, send `tick` (or `time.tick`) to resolve one beat. Each player has one order slot; their latest command before the beat replaces their previous one. Single-letter orders accept uppercase or lowercase. All typed commands are canonicalised (case, surrounding spaces, and `[brackets]` are ignored, so button labels work typed verbatim); unknown commands and extra words are rejected with a notice and spend no beat. Amber also accepts `left`/`brake`/`right`/`hook`/`coil`, Blue accepts `bleft`/`bbrake`/`bright`/`bhook`/`bcoil`. The view always shows a `GOAL:` line, a `DANGER:` line within 5 beats of the limit, and state-aware `Buttons:` rows offering only live controls.
 
 ## Modes
 
@@ -17,7 +17,7 @@ The first command starts the clock. Each beat lasts 1.2 seconds. On line hosts, 
 | Clockwork | `clockwork` / `mode 1` | 6      | 52         | 30  | 2              | Escapement Drift (`->` / `<-`) |
 | Master    | `master` / `mode 2`    | 7      | 56         | 36  | 1              | Drift + Heavy gears            |
 
-Use `mode` to cycle to the next tower.
+Use `mode` to cycle to the next tower. A non-zero seed rotates every ring and sprocket by a per-floor shift (seed 0 is the legacy layout above). After a win, `next` climbs Classic -> Clockwork -> Master, then escalates Master levels 1-5 (beat limit -3 and par -2 per level, one fewer starting coil from level 2); after a timeout, `next` retries the same tower one level easier.
 
 ## Mechanics & Scoring
 
@@ -33,21 +33,23 @@ Use `mode` to cycle to the next tower.
   - **Brass Sprocket (`*`):** `+150` once per floor when ending a beat on `*`
   - **Par Bonus:** `(par - beats) * 30 + 200` on victory within par
   - **Clean Bonus:** `+250` on victory with zero misses
-  - Ranks: `S` (no misses & within par), `A` (within par+4), `B` (won), `C` (in progress), `-` (idle/0 hooks)
+  - Grades: `S` (won, no misses, no hints, within par), `A` (within par+4), `B` (won), `C` (in progress), `D`/`E`/`F` (timed out with at least half / some / no rings), `-` (idle)
+  - **Debt:** hints cost 50, undo rewinds cost 30, and abandoning a live run (retry/reset/mode switch mid-run) costs 100 and is recorded. Debt is subtracted from score (saturating at 0) and carries across retry/reset/mode/`next`, so it cannot be farmed away
 
 ## Utility Commands
 
-- `hint` or `?` — Dynamic tactical advice for the current floor, modifier, and gear
+- `hint` or `?` — Dynamic tactical advice; max 5 per run, 50 debt each (S grade needs none)
 - `help` or `h` — Show command reference panel
 - `legend` — Show board symbol legend panel
-- `status` or `score` — Show detailed score, combo, bonus, and undo/retry breakdown
-- `undo` or `u` — Clears queued orders if present, otherwise rewinds the last completed beat (including from beat-limit timeout)
-- `retry` or `r` — Restart the current mode (increments retry counter)
-- `reset` — Hard reset to Classic `init(0)`
+- `status` or `score` — Show detailed score, combo, bonus, debt, and undo/retry breakdown
+- `undo` or `u` — Clears queued orders if present, otherwise rewinds the last completed beat; max 5 rewinds per run at 30 debt each, never refunds hints, and cannot rewrite a finished (won or timed-out) tower
+- `retry` or `r` — Restart the current mode (increments retry counter; abandoning a live run costs 100 debt)
+- `reset` — Restart keeping mode, seed, level, and solo setup (same abandon cost mid-run)
+- `next` — After a win, climb/escalate; after a timeout, retry one level easier; otherwise explains itself
 
 ## Saves & Compatibility
 
-Canonical saves use `CC2<mode>:<undos>:<retries>:<tape><a><b>[P]` for 2-player games and `CC3<mode>:<undos>:<retries>:1:<tape><a><b>[P]` for solo games (trailing `P` when paused; strictly validated, with malformed saves falling back to `init(0)`). Legacy `CC1` Classic saves are also accepted by `restore`.
+Canonical saves use `CC2<mode>:<undos>:<retries>:<tape><a><b>[P]` for 2-player games and `CC3<mode>:<undos>:<retries>:1:<tape><a><b>[P]` for solo games (trailing `P` when paused; strictly validated, with malformed saves falling back to `init(0)`). New state rides in an additive `;<hints>,<debt>,<abandons>,<seed>,<level>` suffix present only when nonzero, so legacy saves restore and re-snapshot byte-identically; forged suffixes are range-checked and debt must cover the recorded hint/undo/abandon costs. Legacy `CC1` Classic saves are also accepted by `restore`.
 
 ## Platforms, Manifest & Build
 
@@ -59,48 +61,13 @@ Declared in `app.toml` (`id = "crank-castle"`, `name = "Crank Castle"`, `version
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-# Run the 84 inline `expect` tests in game/Game.roc
+# Run the 98 inline `expect` tests in game/Game.roc
 roc test game/main.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
 
-## Verified Playthrough Routes
+## Solo Play
 
-Classic seed-zero route (5 floors, 10 hooks, 22 beats, Rank S):
-
-```
-a.x.dl.m.
-m.dl.x.
-aj.x.dl.dl.m.
-d.x.aj.j.m.
-dl.m.aj.j.x.
-```
-
-Clockwork route (6 floors, 12 hooks, 30 beats, Rank S):
-
-```
-aj.x.dl.dl.m.
-d.x.aj.aj.aj.am.
-x.dl.dl.dm.
-am.aj.aj.xj.
-dl.xl.aj.m.
-d.x.aj.aj.aj.aj.am.
-```
-
-Master route (7 floors, 14 hooks, 41 beats):
-
-```
-aj.x.dl.dl.m.
-d.x.aj.aj.aj.aj.am.
-x.dl.dl.dl.dm.
-aj.aj.x.dl.dl.dl.m.
-dl.dl.xl.aj.sm.
-dl.x.aj.aj.aj.m.
-aj.aj.xj.dl.d.m.
-```
-
-Solo play: `solo` (or `cpu`) toggles a cooperative CPU Blue who queues an order whenever Amber does — hook/coil when the floor lands under Blue's ring, otherwise wind toward the open ring. Amber also accepts `left`/`right`/`brake`/`hook`/`coil` and `<>v^`, and the view declares a button row. Solo saves use `CC3` (adds the solo flag); `CC2`/`CC1` saves still restore.
-
-Lane SF: `next` climbs to the harder tower after a win (retries after timeout, solo preserved), DANGER warning at 5 beats left.
+`solo` (or `cpu`) toggles a cooperative CPU Blue who queues an order whenever Amber does — hook/coil when the floor lands under Blue's ring, otherwise wind toward the open ring. Solo saves use `CC3` (adds the solo flag); `CC2`/`CC1` saves still restore. The inline tests play a full button-label-only solo win and a tick-to-timeout loss to completion.
