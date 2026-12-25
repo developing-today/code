@@ -55,3 +55,17 @@
 - **Acceptance sketch**:
   1. Add integration test fixtures covering all five failure/recovery transitions in `crates/id-directory/tests/`.
   2. Document and automate a repeatable lost-laptop recovery drill command/test.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0120` | 3 | **Clustered -> Packet I1-A** | CONIKS-style independently observed keyset head consistency on reconnect without global graph leakage. |
+| `IDEA-0126` | 3 | **Clustered -> Packet I1-C** | Fork recovery by freezing at fork point with stored proof, removing author, and re-enrolling under a new device key. |
+| `IDEA-0130` | 3 | **Clustered -> Packet I1-B** | ID recovery codes (custody variant c: commitment set + threshold use model). |
+| `IDEA-0132` | 3 | **Superseded / closed `#2380`, `#2381`, `#2382`** | Base keyset authorization log (`#2380`), encrypted backup (`#2381`), and guardian social recovery (`#2382`) are closed; remaining KERI/threshold-objection/drills are packetised below. |
+| `IDEA-0133` | 3 | **Deduped -> open `#13710` (and closed `#2060`)** | Hosted key recovery surviving Google SSO loss is tracked in `#13710` (`keyless-custody login`). |
+| `IDEA-0135` | 3 | **Superseded / closed `#2381`** | Local passphrase-wrapped identity key envelope landed via `#2381`. |
+| `IDEA-0137` | 3 | **Superseded / closed `#2380`** | Multi-device `device.add` / `device.revoke` delegations landed via `#2380` (`keyset_file.rs`). |
+| `IDEA-0147` | 3 | **Clustered -> Packet I1-C** | End-to-end recovery lifecycle fixtures (revoked device reconnect, stale restore confirm, recovery-code cutover/cancel/replay, guardian threshold). |
+| `IDEA-0150` | 3 | **Deduped -> open `#13710` (and closed `#2060`)** | Architectural invariant ("SSO loss must not lose the ID key") is the core requirement of `#13710`. |
+| `IDEA-0153` | 3 | **Clustered -> Packet I1-B** | Threshold-objection cancellation rule for key recovery (reserved in v1 verifiers). |
+| `IDEA-0632` | 3 | **Clustered -> Packet I1-C** | Repeatable lost-laptop key-loss recovery drills (note: guided onboarding overlaps `#13710` and selective mobile blob sync overlaps `#7938`). |
+| `IDEA-0638` | 2 | **Clustered -> Packet I1-A** | KERI-style BLAKE3 `next_key_digest` pre-rotation commitments in `id-directory` + threshold-encrypted historical backup recovery. |

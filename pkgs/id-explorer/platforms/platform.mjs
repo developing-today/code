@@ -7,6 +7,7 @@ const screen = $("#screen");
 const profile = profiles.find(p => p.id === new URL(location.href).searchParams.get("id"));
 function button(label, action) {
   const b = document.createElement("button");
+  b.type = "button";
   b.textContent = label;
   b.addEventListener("click", action);
   $("#actions").append(b);

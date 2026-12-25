@@ -1,6 +1,7 @@
 import {isPoolReference} from './avatars/sprites-25d.mjs'
 import {openRegistration} from './registration.mjs'
 import {openSafety} from './safety.mjs'
+import {openChatLog,normalizeCabinet} from './chat-log.mjs'
 import {openPostcards} from './postcards.mjs'
 import {openShop} from './shop-server.mjs'
 import {lineupKey,rotateArcade} from './curation.mjs'
@@ -19,7 +20,7 @@ import {
 import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
 } from './avatars/achievements.mjs'
-import {isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
+import {hasCapability,isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
 import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,stationPoint} from './tube.mjs'
 
 export {CHAT_CHANNELS,canHearMessage,parseChatChannel}
@@ -643,6 +644,7 @@ export class SuperWorld {
       onSent:(actor,cardId,now)=>this.issueAchievement(actor,'reception_greeter',{worldProof:cardId,now}),
     })
     this.safety=openSafety(this.sql)
+    this.chatLog=openChatLog(this.sql)
     this.registry=openRegistration(this.sql,{
       isActiveGuest:actor=>{
         if(typeof actor!=='string')return false
@@ -714,6 +716,11 @@ export class SuperWorld {
   // --- Server-only entitlement & achievement helpers (S5.12, S15.7, S15.16) ---
   getRole(actor,now=Date.now()){
     if(!address(actor)||isNpcId(actor)||isReservedServiceId(actor))return 'guest'
+    // Owner bootstrap (#31089): SUPER_MOD_ACTORS is a comma-separated
+    // deploy-time var of signed-in actor ids (u-…) granted curator
+    // (canModerate). No client packet can set it; unset = nobody.
+    const boot=this.env?.SUPER_MOD_ACTORS
+    if(typeof boot==='string'&&boot.split(',').map(x=>x.trim()).includes(actor))return 'curator'
     const [row]=this.sql.exec('SELECT role,expires FROM role_assignments WHERE actor=?',actor)
     if(!row||(row.expires!=null&&row.expires<=now))return 'guest'
     return isValidRole(row.role)?row.role:'guest'
@@ -1771,7 +1778,7 @@ export class SuperWorld {
     }
     if(a.commit!==1)this.commitPoses()
     const cost=m?.type==='chat'?10:
-      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'||m?.type==='freight-page'?5:
+      m?.type==='postcard'||m?.type==='safety'||m?.type==='chat-log'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'||m?.type==='freight-page'?5:
       m?.type==='edit'?4:1
     if(!m||!charge(a,now,cost)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
@@ -2052,6 +2059,37 @@ export class SuperWorld {
       } catch {result={error:'Room safety unavailable.'}}
       return send(ws,{type:'safety',request:m.request,...result})
     }
+    if(m.type==='chat-log'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      const mod=a.user===p.id&&hasCapability(this.getRole(p.id,now),'canModerate')
+      let result
+      try{
+        result=this.ctx.storage.transactionSync(()=>{
+          if(m.op==='page'){
+            const {entries,next}=this.chatLog.page({actor:p.id,mod,
+              channel:m.channel??null,cabinet:m.cabinet??null,
+              before:m.before??null,limit:m.limit})
+            return {entries,next,mod,actor:p.id}
+          }
+          if(!mod)return {error:'Only a mod can do that.'}
+          if(m.op==='block-message'){
+            const author=this.chatLog.blockMessage(m.seq,p.id)
+            if(!author)return {error:'Message not found in the archive.'}
+            return {blocked:m.seq,author}
+          }
+          if(m.op==='mute'){
+            if(!this.chatLog.mute(m.peer,p.id,now,m.minutes))
+              return {error:'Could not mute that visitor.'}
+            return {muted:m.peer}
+          }
+          if(m.op==='unmute')return {unmuted:m.peer,wasMuted:this.chatLog.unmute(m.peer)}
+          if(m.op==='mutes')return {mutes:this.chatLog.listMutes(now)}
+          return {error:'Unknown chat-log request.'}
+        })
+      }catch{result={error:'Chat log unavailable.'}}
+      if(result.blocked)this.publish({type:'chat-blocked',seq:result.blocked},null,undefined,{topic:'chat'})
+      return send(ws,{type:'chat-log',request:m.request,...result})
+    }
     if(m.type==='ping') return send(ws,{type:'pong'})
     if(m.type==='withdraw-score') {
       if(!a.user||a.user!==p.id||!this.scores.has(a.user)) return send(ws,{type:'score-removed'})
@@ -2089,10 +2127,14 @@ export class SuperWorld {
       if(!rawText) return
       const parsed=parseChatChannel(rawText,m.channel)
       if(!parsed.text) return
+      if(this.chatLog.isMuted(p.id,now))
+        return send(ws,{type:'safety',notice:'You are muted by a mod · chat is not sent or recorded'})
       if(this.safety.slow(p.id,parsed.text,now))
         return send(ws,{type:'safety',notice:'Chat paused · wait or change the message'})
       const proof=crypto.randomUUID()
       const seq=this.record(p.id,'chat',{text:rawText,proof,alias:p.name,...(parsed.explicit?{channel:parsed.channel}:{})})
+      this.chatLog.append({seq,at:now,actor:p.id,alias:p.name,channel:parsed.channel,
+        cabinet:normalizeCabinet(p.game?.id??p.game)??'super',room:roomName(p.x,p.y),text:parsed.text})
       if(a.user===p.id&&roomName(p.x,p.y)==='Reception')this.issueAchievement(p.id,'reception_greeter',{worldProof:`chat:${seq}`,now})
       if(this._syncBadge(a,now))ws.serializeAttachment(a)
       const excluded=new Set(this.safety.excluded(p.id,now))

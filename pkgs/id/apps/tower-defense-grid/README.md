@@ -16,9 +16,9 @@ The score is 10 per kill, plus 20 per life left and the gold left over on a win.
 
 ## Manifest, capabilities, and protocol
 
-Declared in `app.toml` and implemented in `game/Game.roc`:
+Declared in `app.toml` (`id = "tower-defense-grid"`, `name = "Tower Defense"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`) and implemented in `game/Game.roc` (`16` inline `expect` tests):
 
-- **Web route:** `/tower-defense-grid` (`mode = "adapter"`, `wasm_bundle = "web/tower-defense-grid-web.wasm"`).
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/tower-defense-grid"` (`wasm_bundle = "web/tower-defense-grid-web.wasm"`).
 - **Platforms:** `roc-world`, `roc-web-wasm`, and `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
 - **Purity & capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`. `wants` subscribes to `time.tick:500` via `RocCap.beat_subscription` only while a wave is running and `phase == "in_progress"`, clearing between waves and once the run ends.
 - **Additional commands:** `reset` restarts the current seed on Normal difficulty; in `stdio` mode (`stdio/main.roc`), entering `records` switches the view to the JSON records snapshot until the next input.

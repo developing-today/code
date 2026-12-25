@@ -32,3 +32,5 @@ A struct expression constructing a `struct` type may terminate with `..base`:
 
 - Prefer `#[non_exhaustive]` on public configuration structs when future additive fields must not break downstream struct-literal call sites.
 - When updating large structs with non-`Copy` fields via `..base`, audit partial moves so `base` is not reused after moved fields are consumed.
+  - The Rust Reference, *Struct expressions*: https://doc.rust-lang.org/reference/expressions/struct-expr.html
+  - The Rust Reference, *Type system attributes (`#[non_exhaustive]`)*: https://doc.rust-lang.org/reference/attributes/type_system.html

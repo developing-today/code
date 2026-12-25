@@ -18,3 +18,5 @@ An underscore expression (`_`, `[expr.placeholder]`) acts as a write-only placeh
 ## 3. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the Rust Reference URLs resolve.
+  - The Rust Reference, *Underscore expressions* (`[expr.placeholder]`): <https://doc.rust-lang.org/reference/expressions/underscore-expr.html>
+  - The Rust Reference, *Expressions* (`[expr]`): <https://doc.rust-lang.org/reference/expressions.html>

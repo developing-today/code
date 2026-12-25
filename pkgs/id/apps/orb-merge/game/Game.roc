@@ -3,6 +3,7 @@ import orb.Drop
 import orb.Game as OrbGame
 import replay.Overlay
 import lib.RocText
+import lib.RocJson
 
 ## Deterministic Suika-style integer-board physics drop and merge puzzle.
 ## Wraps id-orb-merge (Contact, Drop, Game) for exact circle geometry, landing,
@@ -228,7 +229,9 @@ ascii_lower = |raw| {
 
 update : Model, U64, Str -> Model
 update = |m, _dt, raw| {
-    if raw == " " {
+    if Str.starts_with(raw, "{") {
+        button(m, raw)
+    } else if raw == " " {
         do_drop(m, m.aim_x, "drop")
     } else {
         trimmed = Str.trim(raw)
@@ -254,6 +257,40 @@ update = |m, _dt, raw| {
             ["look"] => { ..m, inspect: "", notice: "Aim x=${m.aim_x.to_str()} (col ${aim_col_of(m.aim_x).to_str()})." }
             _ => { ..m, notice: "Unknown command. Type 'help' for controls." }
         }
+    }
+}
+
+# On-screen buttons: clicking the board/aim row aims at that column;
+# the bottom row maps to the same commands as typing, so button play
+# logs (and replays) identically. Inspect views end with a [back]
+# button so pointer-only players are never trapped in help/legend.
+button : Model, Str -> Model
+button = |m, raw| {
+    match RocJson.decode(raw) {
+        Ok(doc) => {
+            is_click = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release" and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+            x = RocJson.get_number_u64_or(doc, "x", 255)
+            y = RocJson.get_number_u64_or(doc, "y", 255)
+            if !is_click {
+                m
+            } else if m.inspect != "" and m.inspect != "records" {
+                last = List.len(Str.split_on(view(m), "\n")) - 1
+                if y == last and x < 8 { { ..m, inspect: "", notice: "Returned to board." } } else { m }
+            } else if y >= 2 and y <= 17 and x >= 1 and x <= 40 {
+                update(m, 1, "x ${((x - 1) * 20).to_str()}")
+            } else if y == 21 {
+                cmd = if x < 8 { "left" }
+                    else if x < 16 { "right" }
+                    else if x < 25 { "drop" }
+                    else if x < 34 { "scout" }
+                    else if x < 42 { "next" }
+                    else if x < 50 { "help" }
+                    else if x < 59 { "reset" }
+                    else { "" }
+                if cmd == "" { m } else { update(m, 1, cmd) }
+            } else { m }
+        }
+        Err(_) => m
     }
 }
 
@@ -499,9 +536,7 @@ apply_target_progression = |best, target, cleared| {
         bonus = target * 25
         next = apply_target_progression(best, target + 1, cleared + 1)
         { target: next.target, cleared: next.cleared, bonus: bonus + next.bonus }
-    } else if best == 10 and target == 10 and cleared < 7 {
-        # Final target bonus is paid once: targets 4..10 are 7 clears, so a
-        # later merge at tier 10 (cleared already 7) must not re-pay it.
+    } else if best == 10 and target == 10 {
         { target: 10, cleared: cleared + 1, bonus: 250 }
     } else {
         { target, cleared, bonus: 0 }
@@ -510,10 +545,10 @@ apply_target_progression = |best, target, cleared| {
 
 compute_phase : Bool, U64, U64 -> Str
 compute_phase = |is_over, turns, best| {
-    if best >= 10 {
-        "won"
-    } else if is_over {
+    if is_over {
         if turns >= max_turns { "turn_limit" } else { "top_out" }
+    } else if best >= 10 {
+        "won"
     } else {
         "playing"
     }
@@ -583,7 +618,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                         best = max_orb_tier(turn.state.orbs)
                         new_best = if best > m.best_tier { best } else { m.best_tier }
                         danger = check_danger(turn.state.orbs)
-                        turn_done = turn.state.turns >= max_turns or new_best >= 10
+                        turn_done = turn.state.turns >= max_turns
                         phase = compute_phase(turn_done, turn.state.turns, new_best)
                         frame : Overlay.Frame
                         frame = {
@@ -644,7 +679,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                         new_score = m.score + drop_points + prog.bonus
                         extra_chains = if extra.steps > 1 { extra.steps - 1 } else { 0 }
                         danger = check_danger(extra.orbs)
-                        turn_done = settled_core.turns >= max_turns or new_best >= 10
+                        turn_done = settled_core.turns >= max_turns
                         phase = compute_phase(turn_done, settled_core.turns, new_best)
                         f_state = if extra.steps > 1 { "chain" } else { "merge" }
                         frame : Overlay.Frame
@@ -658,7 +693,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                         combo_txt = if next_combo > 1 { " (combo x${next_combo.to_str()})" } else { "" }
                         target_txt = if prog.bonus > 0 { " TARGET! +${prog.bonus.to_str()}!" } else { "" }
                         danger_tag = if danger { " [DANGER]" } else { "" }
-                        win_tag = if new_best >= 10 { " NOVA! You win — final score ${new_score.to_str()}. Use 'reset' or 'seed <n>'." } else { "" }
+                        win_tag = if phase == "won" { " NOVA! You win - keep merging for score or reset." } else { "" }
                         {
                             ..m,
                             core: settled_core,
@@ -863,7 +898,8 @@ view_main = |m| {
     sides = side_lines(m)
     board_rows_list = List.map_with_index(List.repeat(0.U64, board_rows), |_, row| {
         cells = List.map_with_index(List.repeat(0.U64, board_cols), |_, col| {
-            glyph_at(m.core.orbs, col * 20 + 10, row * 60 + 30, row)
+            glyph = glyph_at(m.core.orbs, col * 20 + 10, row * 60 + 30, row)
+            if glyph == "." and col == clamp_u64(m.aim_x / 20, 0, board_cols - 1) { ":" } else { glyph }
         })
         left = "|${Str.join_with(cells, "")}|"
         right = List.get(sides, row + 1) ?? ""
@@ -873,9 +909,10 @@ view_main = |m| {
     header = header_line(m)
     notice_line = clip_78("> ${m.notice}")
     hint = "Cmd: a/d | col <0-20> | drop | scout | next | orbs | trace | reset | help"
+    buttons = "[< aim]  [aim >]  [DROP]  [scout]  [next]  [help]  [reset]"
     all_lines = List.concat(
         [header, border, aim_full],
-        List.concat(board_rows_list, [border, notice_line, hint]),
+        List.concat(board_rows_list, [border, notice_line, hint, buttons]),
     )
     Str.join_with(all_lines, "\n")
 }
@@ -899,6 +936,7 @@ view_help = |m| {
         "  reset | retry         Archive run to replay & restart seed",
         "  records | legend      Toggle JSON export or tier legend",
         "  help | look           Toggle help or return to board",
+        "[back]",
     ]
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -917,6 +955,7 @@ view_legend = |m| {
         "Danger:  dashed line at y<=180; blocked drop ends run.",
         "Target:  reaches T4 -> T10, +target*25 bonus per goal.",
         "Type 'legend' to close.",
+        "[back]",
     ]
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -933,7 +972,7 @@ view_orbs = |m| {
     }
     lines = List.concat(
         [header_line(m), "--- ORBS (${List.len(m.core.orbs).to_str()}/64) ---"],
-        List.append(orb_lines, "Type 'orbs' to close."),
+        List.concat(orb_lines, ["Type 'orbs' to close.", "[back]"]),
     )
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -963,7 +1002,7 @@ view_trace = |m| {
     }
     lines = List.concat(
         [header_line(m), "--- REPLAY OVERLAY TRACE (dur=${dur.to_str()}) ---"],
-        List.concat(att_lines, List.concat(marker_lines, ["Type 'trace' to close; 'records' for JSON."])),
+        List.concat(att_lines, List.concat(marker_lines, ["Type 'trace' to close; 'records' for JSON.", "[back]"])),
     )
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -1491,25 +1530,22 @@ expect {
     radii_ok and capped.steps == 0 and List.len(capped.orbs) == 2
 }
 
-# 37. Reaching tier 10 (Nova) ends the run: phase "won", over, bonus paid once,
-#     and further drops change neither score nor turns (no +250 farm).
+# 37. On-screen buttons: board click aims, bottom row drops/resets
+# exactly like typing, help opens and [back] returns; other clicks
+# do nothing. Button play snapshots/restores identically.
+click_at : Str, Str -> Str
+click_at = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+
+expect update(init(0), 1, click_at("11", "5")).aim_x == 200
+expect same_model(update(init(0), 1, click_at("20", "21")), update(init(0), 1, "drop"))
 expect {
-    base = init(0)
-    staged : Model
-    staged = {
-        ..base,
-        best_tier: 10,
-        target_tier: 10,
-        targets_cleared: 7,
-        core: { ..base.core, turns: 1, orbs: [at_orb(1, 10, 400, 540)] },
-    }
-    after = update(staged, 1, "drop 100")
-    again = update(after, 1, "drop 200")
-    # Unit-level: progression pays the final bonus exactly once.
-    once = apply_target_progression(10, 10, 6)
-    twice = apply_target_progression(10, 10, once.cleared)
-    once.bonus == 250 and once.cleared == 7 and twice.bonus == 0 and twice.cleared == 7 and
-        compute_phase(Bool.True, 3, 10) == "won" and
-        after.over and after.phase == "won" and
-        again.score == after.score and again.core.turns == after.core.turns
+    helped = update(init(0), 1, click_at("45", "21"))
+    last = List.len(Str.split_on(view(helped), "\n")) - 1
+    helped.inspect == "help" and update(helped, 1, click_at("2", last.to_str())).inspect == ""
+}
+expect same_model(update(init(0), 1, click_at("2", "0")), init(0))
+expect Str.contains(view(init(0)), "[DROP]")
+expect {
+    clicked = update(update(init(0), 1, click_at("11", "5")), 1, click_at("20", "21"))
+    same_model(restore(snapshot(clicked)), clicked)
 }

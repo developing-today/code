@@ -23,3 +23,6 @@ A `FieldExpression` (`container.ident`) is a **place expression** evaluating to 
 
 - When wrapping a struct in a smart pointer that implements `Deref`, remember that inherent methods on the smart pointer take precedence over methods on the target, whereas field access autoderefs transparently into the referent.
 - Avoid field names that collide with common trait/inherent method names on callable fields so callers do not confuse `s.cb()` (method lookup) with `(s.cb)()` (field invocation).
+  - The Rust Reference, *Field access expressions*: https://doc.rust-lang.org/reference/expressions/field-expr.html
+  - The Rust Reference, *Expressions (Place and Value Contexts)*: https://doc.rust-lang.org/reference/expressions.html
+  - The Rust Reference, *Call expressions*: https://doc.rust-lang.org/reference/expressions/call-expr.html

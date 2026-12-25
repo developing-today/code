@@ -39,3 +39,8 @@ This supplement synthesizes the foundational design of Apache Kafka -- byte-offs
 ## 5. Sources
 
 - [Kafka: a Distributed Messaging System for Log Processing -- Kreps, Narkhede, Rao (NetDB 2011)](https://notes.stephenholiday.com/Kafka.pdf)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Consumer-group idle instances despite high lag | Scaling consumer replicas beyond the topic's partition count (since a partition is the smallest unit of parallelism) | Size topic partition count to at least peak consumer concurrency, or decouple parallel processing from partition ownership |
+| Assuming sequential log offsets are always gapless integers | Treating message offsets as dense 1-by-1 sequence numbers across formats/compaction | Always advance consumer checkpoints using the broker-returned next offset rather than arithmetic assumptions |
+| Silent corruption or unrecoverable single-broker data loss | Operating without end-to-end CRC verification or with replication factor 1 | Keep CRC verification enabled end-to-end and enforce replication factor >= 3 in production clusters |

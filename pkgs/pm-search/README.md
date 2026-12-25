@@ -36,3 +36,10 @@ record in
 Tag `pm/vX.Y.Z` (fleet grammar) → `.github/workflows/pm-search-release.yml`
 builds, signs, verifies, and publishes the GitHub release with
 `PM-<version>.apk`, `SHA256SUMS`, and `latest.json`.
+
+## Schedule & CI registry alignment
+
+Cross-reference with [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 7, `#30686`):
+
+- **Worker cron trigger (`worker/wrangler.toml` `[triggers]`):** `*/10 * * * *` (every 10 minutes UTC) invokes `scheduled` in `worker/src/worker.js` to rebuild the Drive root-listings snapshot in KV (`DRIVE_LISTINGS_KV`) from `drive-door`.
+- **Release workflow (not scheduled):** `.github/workflows/pm-search-release.yml` runs on `pm/vX.Y.Z` tags.

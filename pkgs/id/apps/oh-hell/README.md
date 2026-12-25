@@ -44,6 +44,15 @@ Every view is a projection for one viewer, picked with `as p1` to `as p5` or `as
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`.
 
+## Manifest and capabilities
+
+Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.roc):
+
+- **Identity**: `id = "oh-hell"`, `name = "Oh Hell"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`.
+- **Program & web adapter**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/oh-hell"`).
+- **Platforms**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/oh-hell-web.wasm"`.
+- **Capabilities**: `purity = "pure"`, `permissions = []`; `core/App.roc` exports `wants = |_model| "{}"` (accepted as an empty wants payload by `id_caps::world_caps::parse_wants`) and defines 15 inline `expect` checks.
+
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:
@@ -54,3 +63,10 @@ bash apps/oh-hell/program/build.sh
 bash apps/oh-hell/web/build.sh
 bash apps/oh-hell/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/oh-hell/app.toml` (`id = "oh-hell"`, `version = "0.1.0"`, `route = "/oh-hell"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/oh-hell-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (15 `expect` checks via `roc test pkgs/id/apps/oh-hell/core/main.roc`)

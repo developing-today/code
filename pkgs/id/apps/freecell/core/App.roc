@@ -135,22 +135,27 @@ from_generator = |k| (k % 4) * 13 + k / 4
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    result = match cmd.command {
-        "" => model
-        "move" => handle_move(model, cmd.args)
-        "m" => handle_move(model, cmd.args)
-        "auto" => handle_auto(model)
-        "new" => handle_new(model, cmd.args)
-        "restart" => restarted(model)
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE freecell" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    if cmd.command == "reset" {
+        init(model.deal_no)
+    } else {
+        result = match cmd.command {
+            "" => model
+            "move" => handle_move(model, cmd.args)
+            "m" => handle_move(model, cmd.args)
+            "auto" => handle_auto(model)
+            "new" => handle_new(model, cmd.args)
+            "restart" => restarted(model)
+            "help" => { ..model, last_msg: help_text }
+            "usage" => { ..model, last_msg: help_text }
+            "quit" => { ..model, last_msg: "BYE freecell" }
+            _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+        }
+        if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
     }
-    if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: move <from> <to> [count] | move <from><to> | auto | new [deal 1-1000000] | restart | quit. Places: columns 1-8, free cells a-d, home h. Example: move 3 a, move 1h, move 2 5 3."
+help_text = "COMMANDS: move <from> <to> [count] | move <from><to> | auto | new [deal 1-1000000] | restart | reset | help | usage | quit. Places: columns 1-8, free cells a-d, home h. Example: move 3 a, move 1h, move 2 5 3."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -518,6 +523,7 @@ layout = |model, width, height| {
         Ui.action("auto", "auto", "Send safe cards home"),
         Ui.action("new", "new", "Next deal"),
         Ui.action("restart", "restart", "Restart deal"),
+        Ui.action("reset", "reset", "Reset deal"),
         Ui.action("help", "help", "Help"),
     ]))
 }
@@ -847,4 +853,20 @@ expect {
     and restore(snapshot(doubled)) == init(0)
     and restore(snapshot({ ..m, home: [1, 0, 0, 0] })) == init(0)
     and restore("junk") == init(0)
+}
+
+# Interactive help/usage enumerate real commands, reset returns init(deal_no), invalid command reports error.
+expect {
+    m0 = init(5)
+    m1 = run(m0, ["move 1 a", "move 2 b"])
+    helped = update(m1, 1, "help")
+    used = update(m1, 1, "usage")
+    bad = update(m1, 1, "bogus")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "reset")
+    and Str.contains(helped.last_msg, "usage")
+    and used.last_msg == helped.last_msg
+    and update(m1, 1, "reset") == m0
+    and Str.starts_with(bad.last_msg, "ERROR:")
+    and Str.contains(view(m0), "\"reset\"")
 }

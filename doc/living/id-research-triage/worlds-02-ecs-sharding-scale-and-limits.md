@@ -53,3 +53,15 @@
 - **Acceptance sketch**:
   1. Aggregate per-account invocation/resource budgets across all worlds hosted on a hub in `account_quota.rs`.
   2. Close quiescent `FileJournal` FDs with lazy reopen on write, set `LimitNOFILE=65536` in service units, and fail/warn cleanly on insufficient `RLIMIT_NOFILE` at `id serve` startup.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0034` | 2 | **Clustered -> Packet W2-A** | Hot-world sharding escalation ladder beyond one Durable Object (shed non-actor work, topic partition, regional sibling shards, native spill, hierarchical aggregation). |
+| `IDEA-0035` | 2 | **Clustered -> Packet W2-B** | Scale programme 10x/100x measured limits table (`#13088` 100x feasibility behind `#6281` -> `#6304–#6307`). |
+| `IDEA-0249` | 3 | **Clustered -> Packet W2-C** | Aggregate per-account quota across all of an account's worlds at the hub (`account_quota.rs:21`). |
+| `IDEA-0271` | 3 | **Clustered -> Packet W2-B** | Resolve 256-participant `WorldLimits` cap conflict against 10x (320) / 100x (3,200) tier targets (align with `#21542` `max_concurrent_sessions` vs `max_active_capabilities`). |
+| `IDEA-0457` | 3 | **Deduped -> open `#21542`** | ECS execution model for large simulations with interest management is tracked by `#21542`. |
+| `IDEA-0538` | 2 | **Deduped -> open `#21542`** | ECS as a rebuildable projection of the world graph with interest management is tracked by `#21542`. |
+| `IDEA-0549` | 2 | **Deduped -> open `#21542`** | Spatial/graph interest management, chunked zone/instance handoff, and relevance-tiered delta replication is verbatim `#21542`. |
+| `IDEA-0586` | 2 | **Deduped -> open `#21542`** | Two-plane ECS/Graph decoupling (hot `bevy_ecs` ticks + async group-committed boundary events) is verbatim `#21542`. |
+| `IDEA-0587` | 3 | **Deduped -> open `#21542`** | Multi-bot ECS & Kitty companion benchmark harness (100/500/1000/2500 clients + flash-crowd SLO suite) is verbatim `#21542`. |
+| `IDEA-0628` | 3 | **Clustered -> Packet W2-C** | File-descriptor hygiene, lazy `FileJournal` FD pooling, `LimitNOFILE=65536`, and `RLIMIT_NOFILE` startup guard in `id serve` (`world_hub.rs`). |

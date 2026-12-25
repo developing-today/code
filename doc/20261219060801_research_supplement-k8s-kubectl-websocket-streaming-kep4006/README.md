@@ -27,3 +27,6 @@ In Kubernetes v1.38, WebSocket streaming graduated to **Stable**:
 
 - Remove `KUBECTL_REMOTE_COMMAND_WEBSOCKETS` and `KUBECTL_PORT_FORWARD_WEBSOCKETS` from CI pipelines and operator scripts targeting Kubernetes v1.38+ since they have no effect.
 - Verify that ingress controllers, API gateways, and corporate proxies in front of `kube-apiserver` allow HTTP `Upgrade: websocket` / `Connection: Upgrade` handshakes on `/exec`, `/attach`, and `/portforward` subresources.
+  - Kubernetes Blog, *Kubernetes 1.31: Streaming Transitions from SPDY to WebSockets* (August 20, 2024): https://kubernetes.io/blog/2024/08/20/websockets-transition/
+  - Kubernetes Blog, *Kubernetes v1.38 Sneak Peek* (November 23, 2026): https://kubernetes.io/blog/2026/11/23/kubernetes-v1-38-sneak-peek/
+  - Kubernetes Blog, *Kubernetes v1.38: The Lotus of the Heart* (December 16, 2026): https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/

@@ -35,7 +35,7 @@ fn sign_blob(
 fn thumbnail_enforces_ceilings_and_non_relaxing_authority() {
     let key = SigningKey::from_bytes(&[13u8; 32]);
     let eu = BlobResidencyScope::Scoped {
-        jurisdictions: ["eu-west".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+        jurisdictions: std::iter::once("eu-west".to_owned()).collect::<BTreeSet<_>>(),
     };
     let eu_us = BlobResidencyScope::Scoped {
         jurisdictions: ["eu-west".to_owned(), "us-east".to_owned()]

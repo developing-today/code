@@ -8,6 +8,8 @@ Guide the tug (`@`) through four intersecting streams of rock. Pick up all four 
 | `x`             | Stop both axes on the next tick                     |
 | `tick`          | Advance one frame on hosts without a clock          |
 | `reset`         | Restart with the same rock orbits                   |
+| `^ < v >`       | Button thrust (same as `w a s d`); `stop` = `x`     |
+| `next`          | After docking, sail new rock orbits                 |
 
 The tug waits for your first input. Time then advances every 350 ms on clocked hosts. Only the last order before each tick counts. A burn or stop uses one of 24 fuel units. Let go to coast for free. Plan around the rocks (`O`) and their next positions (`+`). Deliver everything in 120 ticks before fuel runs dry.
 
@@ -17,12 +19,12 @@ All three hosts use the same integer simulation. A D1 snapshot stores the orbit 
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `drift-salvage` (web adapter route `/drift-salvage`):
+`app.toml` declares the runtime contract for `drift-salvage` (`version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/drift-salvage`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/drift-salvage-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:350"],"requests":[]}` while `m.phase == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise.
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:350"],"requests":[]}` while `m.phase == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise (17 inline `expect` checks).
 
-Build each target from `pkgs/id` using `bash apps/drift-salvage/program/build.sh`, `bash apps/drift-salvage/web/build.sh`, and `bash apps/drift-salvage/stdio/build.sh`.
+Test and build each target from `pkgs/id` using `roc test apps/drift-salvage/game/main.roc`, `bash apps/drift-salvage/program/build.sh`, `bash apps/drift-salvage/web/build.sh`, and `bash apps/drift-salvage/stdio/build.sh`.

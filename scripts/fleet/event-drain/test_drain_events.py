@@ -58,6 +58,7 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -287,8 +288,64 @@ class TestHighWater(unittest.TestCase):
         self.assertEqual(entry["read"], 2)
         self.assertEqual(entry["cursor_after"], 2)
         self.assertEqual(store.get_watermark("drain:issue_new"), "2")
+        self.assertFalse(entry["signal_cleared"])
+        self.assertEqual(due_kinds(store, ["issue_new"]), ["issue_new"])
         # The mid-drain row was NOT handled this drain.
         self.assertNotIn(f"repo-health:v1:triage:{REPO}:issue:103", enqueuer.calls)
+
+
+class TestConcurrentDrain(unittest.TestCase):
+    def test_gateway_pages_stay_inside_start_high_water(self):
+        # Oracle: each page resumes at the previous ID even when the
+        # gateway returns short pages and other kinds interleave.
+        store = TursoStore("https://gateway.example/db/fleet-queue", "fixture")
+        seen = []
+
+        def page(sql, args):
+            self.assertIn("LIMIT 100", sql)
+            cursor, high = (int(a["value"]) for a in args[1:])
+            seen.append((cursor, high))
+            return [
+                [{"value": i}, {"value": "issue_new"}, {"value": "{}"}, {"value": NOW}]
+                for i in [2, 4, 7, 9] if cursor < i <= high
+            ][:2]
+
+        with patch.object(store, "_rows", side_effect=page):
+            rows = list(store.events_between("issue_new", 0, 7))
+        self.assertEqual([r["id"] for r in rows], [2, 4, 7])
+        self.assertEqual(seen, [(0, 7), (4, 7)])
+        with patch.object(store, "_rows", return_value=[]), self.assertRaises(StoreError):
+            list(store.events_between("issue_new", 0, 7))
+
+    def test_sql_keeps_new_work_and_prevents_cursor_regression(self):
+        # Oracle: an old runner cannot move the cursor back or erase the
+        # signal for an event above the high water it processed.
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE agent_watermarks(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+            CREATE TABLE events(id INTEGER PRIMARY KEY, kind TEXT);
+            INSERT INTO events VALUES (11, 'issue_new'), (12, 'pr_review');
+            INSERT INTO agent_watermarks VALUES ('drain-due:issue_new','due','now');
+        """)
+
+        class SqlStore(TursoStore):
+            def _pipeline(self, stmts):
+                (stmt,) = stmts
+                args = [a["value"] for a in stmt["args"]]
+                rows = db.execute(stmt["sql"], args).fetchall()
+                cells = [[{"type": "text", "value": v} for v in r] for r in rows]
+                return [{"response": {"result": {"rows": cells}}}]
+
+        store = SqlStore("https://gateway.example/db/fleet-queue", "fixture")
+        for cursor in ("9", "10", "9"):
+            store.set_watermark("drain:issue_new", cursor, NOW)
+        self.assertEqual(store.get_watermark("drain:issue_new"), "10")
+        self.assertFalse(store.clear_if_caught_up("issue_new", 10))
+        self.assertEqual(store.get_watermark("drain-due:issue_new"), "due")
+        store.set_watermark("drain:issue_new", "11", NOW)
+        self.assertTrue(store.clear_if_caught_up("issue_new", 11))
+        self.assertIsNone(store.get_watermark("drain-due:issue_new"))
 
 
 class TestFailureMidDrain(unittest.TestCase):

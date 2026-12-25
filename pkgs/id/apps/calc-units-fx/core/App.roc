@@ -137,12 +137,18 @@ App := {}.{
 init : U64 -> Model
 init = |_seed| { table: pinned_rates, supplied: [], tape: [], steps: 0, last_msg: "READY calc-units-fx" }
 
+help_text : Str
+help_text = "COMMANDS: convert <expr> | <expr> | rates | pinned | units | rate <code> <per-eur> | clear | reset | help | usage"
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     line = Str.trim(Line.format_line(raw_ev))
     cmd = Line.parse_line(line)
     match cmd.command {
         "" => model
+        "reset" => init(0)
+        "help" => with_msg(model, help_text)
+        "usage" => with_msg(model, help_text)
         "clear" => { table: model.table, supplied: model.supplied, tape: [], steps: model.steps + 1, last_msg: "CLEARED" }
         "rates" => with_msg(model, "RATES ${banner(model)}; ${U64.to_str(List.len(model.table))} currencies plus EUR")
         "pinned" => { table: pinned_rates, supplied: [], tape: model.tape, steps: model.steps + 1, last_msg: "RATES ${banner(init(0))}" }
@@ -883,6 +889,8 @@ layout = |model, _w, _h| {
             Ui.action("rates", "rates", "Show where the rates come from"),
             Ui.action("units", "units", "List unit names"),
             Ui.action("clear", "clear", "Clear the tape"),
+            Ui.action("reset", "reset", "Reset calculator"),
+            Ui.action("help", "help", "Help"),
         ]),
     )
 }
@@ -1035,3 +1043,22 @@ expect Str.contains(view(init(0)), "pinned ECB 2026-12-09 (offline)")
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect !Line.has_escape(stdio_view(run(["1 m\u(001b)[31m to cm"])))
 expect Str.contains(records(run(["2 m to cm"])), "\"rates_mode\":\"pinned\"")
+
+# Interactive help/usage enumerate real commands, reset returns init(0), invalid input reports error.
+expect {
+    m = run(["rate GBP 0.9", "1 mi to km"])
+    helped = update(m, 1, "help")
+    used = update(m, 1, "usage")
+    bad = update(m, 1, "rate EUR 1.0")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "convert <expr>")
+    and Str.contains(helped.last_msg, "reset")
+    and Str.contains(helped.last_msg, "clear")
+    and used.last_msg == helped.last_msg
+    and helped.supplied == m.supplied
+    and helped.tape == m.tape
+    and update(m, 1, "reset") == init(0)
+    and Str.starts_with(bad.last_msg, "ERROR")
+    and Str.contains(view(init(0)), "\"help\"")
+    and Str.contains(view(init(0)), "\"reset\"")
+}

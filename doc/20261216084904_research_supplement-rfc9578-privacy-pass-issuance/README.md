@@ -44,3 +44,7 @@ The IANA Privacy Pass Token Types registry assigns `0x0001` and `0x0002` plus 17
 
 - RFC 9578: Privacy Pass Issuance Protocols: https://www.rfc-editor.org/info/rfc9578/
 - Privacy Pass Explained (RFCs 9576-9578): https://safeguard.sh/resources/blog/privacy-pass-explained-anonymous-tokens-rfc-9576-to-9578-and-where-they-replace-captchas
+| Token Type | Verification Model | Cryptographic Primitive | Typical Deployment Fit |
+| --- | --- | --- | --- |
+| `0x0001` | Privately verifiable | `VOPRF(P-384, SHA-384)` (`OPRF` ciphersuite `P384-SHA384`) | Joint Origin/Issuer or environments where the verifying party holds the Issuer private key (`skI`). |
+| `0x0002` | Publicly verifiable | Blind RSA (2048-bit, RFC 9474) | Distributed Origins verifying tokens solely with the Issuer public key (`pkI`), without per-request calls to the Issuer. |

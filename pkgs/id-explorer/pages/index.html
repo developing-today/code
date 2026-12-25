@@ -8,11 +8,17 @@
     />
     <meta name="referrer" content="no-referrer" />
     <title>Pages · ID</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d1b2a'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%2351ffab' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23d6ecff'%3EP%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./pages.css" />
     <link rel="stylesheet" href="./editor.css" />
     <script type="module" src="./app.mjs"></script>
   </head>
   <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     <svg
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
@@ -84,14 +90,14 @@
         </button>
       </nav>
     </header>
-    <main>
+    <main id="main-content" tabindex="-1">
       <noscript>Enable JavaScript to open Pages.</noscript>
       <div id="notice" role="status" aria-live="polite">Loading pages…</div>
-      <button class="pg-btn" id="retry" hidden>Try again</button>
+      <button type="button" class="pg-btn" id="retry" hidden>Try again</button>
       <section id="library" hidden aria-labelledby="library-title">
         <div class="pg-line">
           <h1 id="library-title">Page library</h1>
-          <button class="pg-btn pg-primary" id="new-page" disabled>
+          <button type="button" class="pg-btn pg-primary" id="new-page" disabled>
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <use href="#icon-plus" /></svg
             >New page
@@ -111,7 +117,7 @@
               autocomplete="off"
             />
           </label>
-          <button
+          <button type="button"
             class="pg-icon"
             id="refresh"
             aria-label="Refresh pages"
@@ -123,31 +129,31 @@
           </button>
         </div>
         <div class="pg-tabs" role="group" aria-label="Filter pages">
-          <button data-scope="" aria-pressed="true">All</button>
-          <button data-scope="personal" aria-pressed="false">Personal</button>
-          <button data-scope="group" aria-pressed="false">Groups</button>
-          <button data-scope="public" aria-pressed="false">Public</button>
+          <button type="button" data-scope="" aria-pressed="true">All</button>
+          <button type="button" data-scope="personal" aria-pressed="false">Personal</button>
+          <button type="button" data-scope="group" aria-pressed="false">Groups</button>
+          <button type="button" data-scope="public" aria-pressed="false">Public</button>
         </div>
         <div class="pg-caption" id="list-status" role="status"></div>
         <ul id="page-list" aria-label="Pages by most recent edit"></ul>
         <p id="empty" hidden></p>
-        <button class="pg-btn" id="more-pages" hidden>Load more</button>
+        <button type="button" class="pg-btn" id="more-pages" hidden>Load more</button>
       </section>
       <section id="workspace" hidden aria-labelledby="doc-title">
         <div class="pg-line" id="doc-head">
           <h1 id="doc-title" dir="auto"></h1>
           <div class="pg-actions">
-            <button class="pg-btn" id="edit-access">
+            <button type="button" class="pg-btn" id="edit-access">
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <use href="#icon-settings" /></svg
               >Page settings
             </button>
-            <button class="pg-btn" id="share-page">
+            <button type="button" class="pg-btn" id="share-page">
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <use href="#icon-link" /></svg
               >Copy link
             </button>
-            <button class="pg-btn" id="fork-page" title="Make a personal copy">
+            <button type="button" class="pg-btn" id="fork-page" title="Make a personal copy">
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <use href="#icon-fork" /></svg
               >Fork
@@ -277,8 +283,8 @@
       <p>Everyone will lose access. This can’t be undone.</p>
       <p id="delete-error" role="alert"></p>
       <div class="pg-actions pg-foot">
-        <button class="pg-btn" data-close autofocus>Cancel</button>
-        <button class="pg-btn pg-danger" id="confirm-delete">
+        <button type="button" class="pg-btn" data-close autofocus>Cancel</button>
+        <button type="button" class="pg-btn pg-danger" id="confirm-delete">
           Delete permanently
         </button>
       </div>
@@ -290,7 +296,7 @@
         or make a personal copy.
       </p>
       <div class="pg-actions pg-foot">
-        <button class="pg-btn" data-close>Cancel</button>
+        <button type="button" class="pg-btn" data-close>Cancel</button>
         <a class="pg-btn pg-primary primary" href="/try/store/?account=1"
           >Sign in or create an ID</a
         >

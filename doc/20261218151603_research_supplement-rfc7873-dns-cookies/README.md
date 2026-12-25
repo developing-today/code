@@ -35,3 +35,4 @@ RFC 7873 introduces **DNS Cookies**, a lightweight, stateless-on-server EDNS0 me
   2. Verify malformed Option 10 lengths (e.g., `OPTION-LENGTH = 4`, `12`, or `44`) return `FORMERR` (`RCODE = 1`).
   3. Verify a query over UDP with a stale/forged Server Cookie against a cookie-enforcing server returns `BADCOOKIE` (`RCODE = 23`) with a valid replacement Server Cookie, and immediate retry with that cookie succeeds (`NOERROR`).
   4. Verify a cookie-aware client silently discards a response whose echoed `Client Cookie` does not match its request.
+- **Primary Source**: D. Eastlake 3rd and M. Andrews, *Domain Name System (DNS) Cookies*, RFC 7873, May 2016 -- https://www.rfc-editor.org/rfc/rfc7873

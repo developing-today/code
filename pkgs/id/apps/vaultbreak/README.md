@@ -31,11 +31,11 @@ g replay ghost path        X prior bust marker (id-replay-overlay)
 
 | Command                               | Effect                                                                                                                                              |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `w/a/s/d` / `move <n\|s\|e\|w>`       | Move one cardinal cell (costs 1 trace; uncloaked active `S` costs 3 trace)                                                                          |
-| `pulse`                               | Expand `id-spatial` FOV scan to radius 6 for this turn (+5 score, costs 1 trace)                                                                    |
-| `hack`                                | Interact with adjacent/current target: `V` Core (extract & clear), `I` ICE (disable, +50), `S` Sensor (disable, +25), `R` Relay (+4 net trace, +35) |
-| `cloak`                               | Engage 2-turn stealth (ignores sensors & ICE detection; 2 charges per vault)                                                                        |
-| `wait` / `.`                          | Wait 1 turn while ICE patrols and trace counts down                                                                                                 |
+| arrows / `hjkl` / `w/a/s/d` / `move <n\|s\|e\|w>` ([^][<][v][>] buttons)       | Move one cardinal cell (costs 1 trace; uncloaked active `S` costs 3 trace)                                                                          |
+| `pulse` / `scan` | Expand `id-spatial` FOV scan to radius 6 for this turn (+5 score, costs 1 trace)                                                                    |
+| `hack` / `interact` / `f` | Interact with adjacent/current target: `V` Core (extract & clear), `I` ICE (disable, +50), `S` Sensor (disable, +25), `R` Relay (+4 net trace, +35) |
+| `cloak` / `stealth` | Engage 2-turn stealth (ignores sensors & ICE detection; 2 charges per vault)                                                                        |
+| `wait` / `rest` / `.` | Wait 1 turn while ICE patrols and trace counts down                                                                                                 |
 | `overlay [on\|off\|<tick>]`           | Toggle multi-replay ghost overlay (`g`) and bust markers (`X`), or seek playhead                                                                    |
 | `retry`                               | Record active/failed attempt to `id-replay-overlay` and restart vault with ghosts visible                                                           |
 | `next` / `vault <1\|2\|3\|4\|custom>` | Advance to next vault or load a specific preset/custom vault                                                                                        |
@@ -103,4 +103,4 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app vaultbreak
 - **Manifest:** `pkgs/id/apps/vaultbreak/app.toml` (`id = "vaultbreak"`, `version = "0.1.0"`, `route = "/vaultbreak"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/vaultbreak-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns the empty v1 envelope `{"v":1,"subscribe":[],"requests":[]}`; graph triples are emitted passively in `records` JSON)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (34 `expect` checks via `roc test pkgs/id/apps/vaultbreak/game/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (41 `expect` checks via `roc test pkgs/id/apps/vaultbreak/game/main.roc`)

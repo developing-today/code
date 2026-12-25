@@ -64,3 +64,10 @@ Every `Embed`, `Reuse`, `Remix`, or `Transpose` operation in ID should emit a li
 - **S4.** Reproducible Builds documentation (timestamps, locale, environment determinism): <https://reproducible-builds.org/docs/>
 - **S5.** SPDX Specifications (license expressions and SBOM provenance): <https://spdx.dev/use/specifications/>
 - **Repo primary:** `doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md` (§2, §4, §5).
+| Precedent mechanism | Track G counterpart | Verdict for ID |
+| --- | --- | --- |
+| Nix Fixed-Output Derivations (FODs) | §2 L5/L6 Gatherer -> L2 boundary | **Steal** hash-pinned fetch boundary separating gather from pure compute |
+| Starlark deterministic iteration & frozen globals | §2 L1/L2 pure execution | **Steal** explicit ban on nondeterministic map iteration & ambient clocks |
+| Dhall semantic integrity hashes | §5.1–5.2 memoization & `Transpose` | **Adapt** separate behavioral-contract hash from asset-skin hash |
+| Reproducible Builds `SOURCE_DATE_EPOCH` | §2 L2 reproducibility receipts | **Steal** canonicalized build/eval environment inputs |
+| SPDX expression & provenance graph edges | §5.2 `Embed`/`Reuse`/`Remix`/`Transpose` | **Steal** automated license + parent-CID provenance edge on every remix |

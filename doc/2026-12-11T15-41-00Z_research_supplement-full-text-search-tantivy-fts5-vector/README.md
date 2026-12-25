@@ -65,3 +65,9 @@ These are design and acceptance criteria, not a claim that the current ID implem
 3. [SQLite FTS5 Extension](https://www.sqlite.org/fts5.html)
 4. [asg017/sqlite-vec Repository](https://github.com/asg017/sqlite-vec)
 5. [Efficient and Robust Approximate Nearest Neighbor Search Using HNSW](https://arxiv.org/abs/1603.09320)
+- **Immutable segments and fast fields**: Documents are indexed into immutable inverted-index segments merged asynchronously in the background, paired with columnar *fast fields* for sub-millisecond range filtering, sorting, and faceting.
+| Engine | Packaging | Transactional Sync | Query Strengths | Main Trade-Off |
+| --- | --- | --- | --- | --- |
+| SQLite FTS5 | Built into SQLite DB | Exact (same ACID tx) | Exact tokens, trigram substrings, snippets | Limited faceting and custom scoring compared to Lucene |
+| Tantivy | Pure Rust library (separate dir) | Eventual (commit/merge) | Facets, fuzzy match, fast fields, high throughput | Separate index lifecycle to keep in sync with primary store |
+| HNSW / sqlite-vec | Embedded index / SQLite ext | App-managed or SQLite tx | Semantic similarity, synonym recall | Embedding compute/storage overhead; weaker on exact IDs |

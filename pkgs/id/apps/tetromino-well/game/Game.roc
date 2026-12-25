@@ -113,7 +113,7 @@ init = |seed| {
         current_frames: [],
         timeline: Overlay.empty,
         inspect: "",
-        notice: "Move (a/d, q/e/z), drop (x/drop/space), or place <rot> <col>. Type help.",
+        notice: "[<][>] a/d or h/l move, [ROT] w/up/q/e, [DROP] s/down/x/space. Type help.",
     }
 }
 
@@ -125,11 +125,11 @@ update = |m, _dt, raw| {
         tokens = tokenize_lower(raw)
         match tokens {
             [] => m
-            ["left"] | ["a"] | ["l"] => move_cursor(m, -1)
-            ["right"] | ["d"] | ["r"] => move_cursor(m, 1)
-            ["rot"] | ["cw"] | ["q"] | ["e"] => rotate_cursor(m, Bool.True)
+            ["left"] | ["a"] | ["h"] => move_cursor(m, -1)
+            ["right"] | ["d"] | ["l"] | ["r"] => move_cursor(m, 1)
+            ["rot"] | ["cw"] | ["q"] | ["e"] | ["w"] | ["up"] => rotate_cursor(m, Bool.True)
             ["ccw"] | ["z"] => rotate_cursor(m, Bool.False)
-            ["drop"] | ["space"] | ["x"] => drop_at(m, m.cursor_facing, m.cursor_col)
+            ["drop"] | ["space"] | ["x"] | ["s"] | ["down"] => drop_at(m, m.cursor_facing, m.cursor_col)
             ["place", rot_tok, col_tok] =>
                 match (parse_facing(rot_tok), parse_u64_strict(col_tok)) {
                     (Ok(facing), Ok(col)) => drop_at(m, facing, col)
@@ -236,8 +236,10 @@ drop_at = |m, facing, col| {
                 msg =
                     if played.state.topped_out {
                         "Topped out after dropping ${dropped_name} at col ${U64.to_str(col)}! Type retry or trace."
+                    } else if cleared_count == 4 {
+                        "TETRIS! Dropped ${dropped_name} -> row ${U64.to_str(played.landing_row)} (+${U64.to_str(drop_pts)}), cleared 4 lines (+${U64.to_str(clear_pts)}), streak ${U64.to_str(next_streak)}! Level ${U64.to_str(next_lines / 10 + 1)}."
                     } else if cleared_count > 0 {
-                        "Dropped ${dropped_name} -> row ${U64.to_str(played.landing_row)} (+${U64.to_str(drop_pts)}), cleared ${U64.to_str(cleared_count)} line(s) (+${U64.to_str(clear_pts)}), streak ${U64.to_str(next_streak)}!"
+                        "Dropped ${dropped_name} -> row ${U64.to_str(played.landing_row)} (+${U64.to_str(drop_pts)}), cleared ${U64.to_str(cleared_count)} line(s) (+${U64.to_str(clear_pts)}), streak ${U64.to_str(next_streak)}! Level ${U64.to_str(next_lines / 10 + 1)}."
                     } else {
                         "Dropped ${dropped_name} -> row ${U64.to_str(played.landing_row)} (+${U64.to_str(drop_pts)})."
                     }
@@ -488,7 +490,7 @@ board_view = |m| {
         if m.game.topped_out {
             "retry | retry <seed> | reset | trace | audit | graph"
         } else {
-            "a/d move  q/e/z rot  x/drop/space  place <r> <c>  help"
+            "[<][>] a/d,h/l  [ROT] w,up,q/e/z  [DROP] s,down,x,space  place <r> <c>  help"
         }
     parts = List.concat(
         [header, "  +----------+  NEXT: ${next_str}"],
@@ -507,6 +509,7 @@ sidebar_line = |m, y, _next_str, max_col| match y {
     6 => "  LINES: ${U64.to_str(m.lines)}"
     7 => "  TURNS: ${U64.to_str(List.len(m.moves))}/${U64.to_str(max_moves)}"
     8 => "  STRK : ${U64.to_str(m.streak)} (best ${U64.to_str(m.best_clear_streak)})"
+    9 => "  LVL  : ${U64.to_str(m.lines / 10 + 1)} (${U64.to_str(10 - m.lines % 10)} lines to next)"
     10 => "  ATMP : #${U64.to_str(m.attempt)}"
     11 => "  GHST : ${U64.to_str(List.len(m.timeline.attempts))} archived"
     13 => if m.last_piece == "" { "  LAST : (none)" } else { "  LAST : ${m.last_piece} r${U64.to_str(m.last_landed)} c${U64.to_str(m.last_drop_col)}" }
@@ -983,9 +986,9 @@ expect {
     s0 = init(0)
     s1 = update(s0, 1, "left")
     s2 = update(s1, 1, "a")
-    s3 = update(s2, 1, "l")
+    s3 = update(s2, 1, "h")
     s4 = update(s3, 1, "left")
-    s1.cursor_col == 2 and s2.cursor_col == 1 and s3.cursor_col == 0 and s4.cursor_col == 0
+    s1.cursor_col == 2 and s2.cursor_col == 1 and s3.cursor_col == 0 and s4.cursor_col == 0 and update(s4, 1, "l").cursor_col == 1
 }
 
 # 3. Cursor right moves and clamps at piece width max column
@@ -1341,4 +1344,16 @@ expect {
     }
     valid and Str.contains(rec, "\"app_result\"") and
         Str.contains((Game.stdio_program.view)(m3), "TETROMINO WELL")
+}
+
+# Lane QU: arcade mapping w/up rotate, s/down drop, h/l vim move.
+expect {
+    s0 = init(0)
+    facing_index(update(s0, 1, "w").cursor_facing) == 1
+        and facing_index(update(s0, 1, "up").cursor_facing) == 1
+        and List.len(update(s0, 1, "s").moves) == 1
+        and List.len(update(s0, 1, "down").moves) == 1
+        and update(s0, 1, "h").cursor_col == 2
+        and update(s0, 1, "l").cursor_col == 4
+        and Str.contains(view(s0), "LVL")
 }

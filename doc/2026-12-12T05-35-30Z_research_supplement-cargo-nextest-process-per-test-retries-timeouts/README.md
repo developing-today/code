@@ -57,3 +57,9 @@ using filtersets such as `test(test_e2e)`):
    processes after a bounded grace window.
 3. **Export JUnit XML on CI Profiles**: Emit JUnit artifacts in CI so flaky tests
    tagged with `<flakyFailure>` are tracked and burned down systematically.
+| Dimension | `cargo test` | `cargo-nextest` |
+| --- | --- | --- |
+| **Execution phases** | Builds and runs each binary sequentially | Phase 1: `cargo test --no-run` + list tests; Phase 2: schedule all tests across binaries in parallel |
+| **Isolation unit** | Threads inside one binary process | Separate OS process per test |
+| **Long-pole bottlenecks** | A 60s test stalls all subsequent binaries | Scheduler backfills idle workers with tests from other binaries |
+| **Result reporting** | Unstructured binary exit code | Per-test status, timing, leaky-handle detection, and JUnit XML |
