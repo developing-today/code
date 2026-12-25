@@ -1,7 +1,7 @@
 # Research Supplement: RFC 9669 - BPF Instruction Set Architecture (ISA)
 
 - **Batch / Track**: 21513-b669 / Track I (I883-I885)
-- **Primary Source**: IETF RFC 9669, *BPF Instruction Set Architecture (ISA)*, Proposed Standard, October 2024
+- **Primary Source**: IETF RFC 9669, _BPF Instruction Set Architecture (ISA)_, Proposed Standard, October 2024
 - **Editor / Area**: D. Thaler (Ed.), BPF Working Group / Internet Area
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9669/ (DOI: 10.17487/RFC9669)
 - **References**: Refs #21513, Refs #18437, Refs #20785
