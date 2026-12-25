@@ -58,7 +58,7 @@ Game := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = { init, update, view, layout, records, wants, snapshot: kept_snapshot, restore: kept_restore }
 }
 
 lead_in : U64
@@ -797,3 +797,32 @@ expect restore(snapshot(idle_run)) == { ..idle_run, outcome: "", last: "" }
 expect failed(restore(snapshot(idle_run)))
 expect restore("rhythm-lanes v1 0 36 0 0 0 30000000000000000000000000").ticks == 36
 expect count_marks(restore("rhythm-lanes v1 0 36 0 0 0 30000000000000000000000000"), 3) == 1
+
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry `outcome`, `last`, so the program's snapshot
+## keeps them on marker lines after the app's own snapshot, which is unchanged.
+outcome_marker : Str
+outcome_marker = "\n#outcome "
+
+last_marker : Str
+last_marker = "\n#last "
+
+kept_snapshot : Model -> Str
+kept_snapshot = |model| Str.concat(Str.concat(Str.concat(Str.concat(snapshot(model), outcome_marker), model.outcome), last_marker), model.last)
+
+kept_restore : Str -> Model
+kept_restore = |text| {
+    rest0 = text
+    split0 = Str.split_on(rest0, last_marker)
+    rest1 = List.first(split0) ?? ""
+    last_value = List.last(split0) ?? ""
+    split1 = Str.split_on(rest1, outcome_marker)
+    rest2 = List.first(split1) ?? ""
+    outcome_value = List.last(split1) ?? ""
+    restored = restore(rest2)
+    if List.len(split0) == 2 and List.len(split1) == 2 and snapshot(restored) == rest2 {
+        { ..restored, last: last_value, outcome: outcome_value }
+    } else {
+        restore(text)
+    }
+}

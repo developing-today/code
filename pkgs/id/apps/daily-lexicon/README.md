@@ -29,9 +29,9 @@ Pure, zero-I/O, escape-free line-mode design (`<= 78` columns, zero `0x1B` bytes
 - **Daily & Sprint selectors**: `day <n>` loads UTC daily puzzle `#n` verified by `Daily.replay`; `seed <n>` deterministically re-initializes the session; `sprint [n]` / `next` cycles through the 96-word curated pool.
 - **Trivia clues (`clue`)**: Each word carries a category, difficulty, hidden trivia clue, and post-round fact; solving without revealing the clue earns a `+100` bonus.
 - **Hard mode (`hard [on|off]`)**: Locks every revealed `G` position and enforces minimum revealed letter counts (`G` + `Y`) including duplicate requirements, earning a `+150` win bonus.
-- **Quarter goal & levels**: Win 5 rounds to clear a quarter (`QUARTER CLEARED`, then chase the next). Level rises every 2 wins (`+25`/level past 1, capped `+100`) and escalates `sprint`/`next`: Level 2 draws med/hard words only, Level 3+ hard only (explicit `sprint <n>` still picks any index). Every view header shows goal progress, level, live win-next potential points, undos left, and the button row `[Hint] [Undo] [Give Up] [Next] [Stats] [Help] [Reset]`.
+- **Quarter goal & levels**: Win 5 rounds to clear a quarter (`QUARTER CLEARED`, then chase the next). Level rises every 2 wins (`+25`/level past 1, capped `+100`) and escalates `sprint`/`next`: Level 2 draws med/hard words only, Level 3+ hard only (explicit `sprint <n>` still picks any index). Every view header shows `GOAL` progress, level, live win-next potential points, undos left, session grade, a state-aware `DANGER:` line (last guess / forfeit / streak at risk / practice), and a verbatim state-aware `Buttons: [...] [...]` row — e.g. `Buttons: [Hint] [Hard] [Give Up] [Next] [Stats] [Help] [Reset]` at round start, `[Undo]` replacing `[Hard]` once a guess is in, `Buttons: [Next] [Replay] [Stats] [Help] [Reset]` after a round, and replay controls in the replay view. Dead controls for the current state are omitted; every label is an exact command the parser accepts whether pressed, typed in the text box, or sent from a terminal.
 - **Undo & forfeit**: `undo` takes back the last guess once per round (`-50` win points, Daily state rebuilt via `Daily.replay`); `giveup` ends the round as a loss with the answer revealed. Abandoning a started round via `next`/`day`/`sprint` is likewise a forfeit (streak lost), not a free skip; switching before any guess is free. Losses/forfeits bank consolation points (best row `10`/G + `5`/Y, capped `+50`).
-- **Exploit guards**: Hard mode must be switched on before the first guess (no late `+150`), duplicate guesses are rejected without using a turn, and `clue` after the round ends is not charged. Guess feedback reports progress % and warns at 2/1 guesses left.
+- **Exploit guards**: Hard mode must be switched on before the first guess (no late `+150`), duplicate guesses are rejected without using a turn, and `clue` after the round ends is not charged. A word that already banked points (win/loss/giveup/forfeit revealed it) replays as **practice**: `0` pts, streak/quarter/distribution unchanged, `potential_score` `0` — explicit `day <n>`/`sprint <n>` selectors cannot farm a known word for score, streak, or consolation. Fixed-arity commands reject extra arguments with a usage notice (no silent `next please` forfeit), tape delimiters (`:`/`;`) are stripped during canonicalisation so live dispatch and the recorded tape cannot diverge, and at the 240-command tape cap gameplay freezes with a notice (only `reset`/`seed <n>`) instead of silently truncating the snapshot. Guess feedback reports progress % and warns at 2/1 guesses left; the notice line is shown in every inspect view.
 - **Streaks & distribution (`stats`)**: Tracks games played/won/lost, current & best streak, clues used, and a 1–6 guess histogram.
 - **Replay overlay (`replay`)**: Archives completed and abandoned rounds as `Overlay.Attempt` timelines (`x` = convergence `%`, `y` = exact `G` count, `state` = `<word>:<marks>`), supporting simultaneous sampling, failure markers, filters (`all`, `wins`, `fails`, `last<n>`), seek/step, speed (`25..1600`), and looping.
 
@@ -68,7 +68,8 @@ Plain aliases and `[Button]` labels canonicalise to tape tokens (`hint`→`clue`
 - **Level**: `+25` per level past 1 (capped at `+100`; level up every 2 wins)
 - **Undo**: `-50` if the round's undo was used
 - **Loss/forfeit consolation**: best row `10` per G + `5` per Y, capped at `+50`
-- **Live potential**: header/`records.potential_score` shows points banked if the next guess wins
+- **Live potential**: header/`records.potential_score` shows points banked if the next guess wins (`0` for practice words)
+- **Grade**: `S`/`A`/`B`/`C`/`D`/`F` by average banked points per scored game (`>=650/500/350/200/100`), `-` before any scored game; shown in the header and `records.grade`
 
 ## Export & Save Schemas
 
@@ -83,7 +84,7 @@ Single compact JSON object containing:
 - `status`: `"playing" | "won" | "lost"`
 - `answer`: `null` while playing, revealed string once won/lost
 - `streak`, `max_streak`, `games_played`, `games_won`, `games_lost`, `clues_used`
-- `round_score`, `score`, `level`, `goal_progress`, `quarters_cleared`, `potential_score`, `undos_used`, `daily_verified`, `guesses`, `distribution`, `overlay_attempts`
+- `round_score`, `score`, `level`, `goal_progress`, `quarters_cleared`, `potential_score`, `practice`, `grade`, `undos_used`, `daily_verified`, `guesses`, `distribution`, `overlay_attempts`
 - `replay_overlay`: canonical `id.replay-overlay/v1` JSON from `Overlay.encode_json`
 - `app_result`: standard completion block (`app_id`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome`, `summary`)
 

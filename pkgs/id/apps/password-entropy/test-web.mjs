@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/password-entropy-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const list = await readFile(new URL("../../../fleet/crates/fleet/src/generate/eff_large_wordlist.txt", import.meta.url), "utf8");
@@ -152,7 +154,20 @@ function snapshot(m) {
   if (m.mode === 3) out.push(`dice ${diceText(m.a)}`);
   return out.join("\n");
 }
+// The app keeps its status line after the body, as Panel.with_status writes it.
 function restore(text) {
+  const [body, status, ...rest] = text.split("\n#status ");
+  const m = restoreBody(body);
+  if (status === undefined || rest.length > 0) return m;
+  if (!/^[01] /.test(status)) return m;
+  const message = status
+    .slice(2)
+    .split("\\\\")
+    .map((piece) => piece.split("\\n").join("\n"))
+    .join("\\");
+  return snapshot(m) === body ? { ...m, message, ok: status[0] === "1" } : m;
+}
+function restoreBody(text) {
   const entries = text.split("\n");
   let m = init(0);
   for (const [i, e] of entries.entries()) {
@@ -189,7 +204,7 @@ send("dice 16655", "fixture");
 assert.equal(app.records().lines[0], "Dice 16655: contusion");
 // A checked password never reaches the snapshot or the records.
 send("check Tr0ub4dor&3", "fixture");
-assert.equal(app.snapshot(), "seed 0\nphrase 5\nestimate 11 lower upper digits symbols");
+assert.equal(snapshotBody(app.snapshot()), "seed 0\nphrase 5\nestimate 11 lower upper digits symbols");
 assert.ok(!JSON.stringify(app.records()).includes("Tr0ub4dor"));
 // Random sessions over every command and refusal.
 let seed = 2183;
@@ -222,7 +237,7 @@ for (let round = 0; round < 6; round++) {
     send(cmd, `round ${round} step ${step}`);
     if (step % 20 === 19) {
       const saved = app.snapshot();
-      assert.equal(saved, snapshot(ref), `round ${round} step ${step} snapshot`);
+      assert.equal(snapshotBody(saved), snapshot(ref), `round ${round} step ${step} snapshot`);
       app.update(1, "reset");
       app.restore(saved);
       ref = restore(saved);

@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(
@@ -91,23 +93,23 @@ for (const line of refusals) {
   const refused = update(line);
   assert.equal(refused.ok, false, line);
   assert.deepEqual(refused.lines, [], line);
-  assert.equal(app.snapshot(), before, `${line} kept the prior plan`);
+  assert.equal(snapshotBody(app.snapshot()), snapshotBody(before), `${line} kept the prior plan`);
 }
 
 // A snapshot round-trips the plan byte for byte.
 update("roll 14 2.4 0.53 10.05 0.53 1.5");
 assert.equal(app.records().ok, true);
 const saved = app.snapshot();
-assert.equal(saved, "roll 14.00 2.40 0.53 10.05 0.53 1.50");
+assert.equal(snapshotBody(saved), "roll 14.00 2.40 0.53 10.05 0.53 1.50");
 const resumed = await WebWasmApp.instantiate(bytes);
 resumed.restore(saved);
-assert.equal(resumed.snapshot(), saved);
+assert.equal(snapshotBody(resumed.snapshot()), snapshotBody(saved));
 assert.deepEqual(resumed.records(), app.records());
 assert.equal(resumed.view(), app.view());
 
 // Reset returns a fresh instance.
 app.update(1, "reset");
-assert.equal(app.snapshot(), "");
+assert.equal(snapshotBody(app.snapshot()), "");
 assert.deepEqual(app.records().lines, []);
 
 // Arcade: restore a canonical set-1 room (seed 0, answers 5, 6, 8, 11,

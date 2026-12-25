@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/grade-gpa-calc-web.wasm", import.meta.url));
@@ -63,7 +65,7 @@ const saved = app.snapshot();
 assert.ok(saved.startsWith("ws1\n"));
 const resumed = await WebWasmApp.instantiate(bytes);
 resumed.restore(saved);
-assert.equal(resumed.snapshot(), saved);
+assert.equal(snapshotBody(resumed.snapshot()), snapshotBody(saved));
 
 // Bad inputs rejected cleanly.
 app.update(1, "gpa E 3");
