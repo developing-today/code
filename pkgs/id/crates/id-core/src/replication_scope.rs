@@ -73,8 +73,8 @@ mod tests {
     use super::*;
     use crate::id_shape::{ContentId, HashProfile};
     use crate::partial_replication::{
-        Change, DeliveredRef, Grant, Lifetime, Operations, PlaceholderKey, Reference,
-        SourceObject, UpdateKind,
+        Change, DeliveredRef, Grant, Lifetime, Operations, PlaceholderKey, Reference, SourceObject,
+        UpdateKind,
     };
     use crate::reader_policy::GrantChange;
 
@@ -139,7 +139,9 @@ mod tests {
     fn the_slice_is_what_the_policy_lets_the_reader_read() {
         let (objects, collections) = world();
         let policy = policy(true);
-        let scope = PolicyScope::new(&policy, READER, |id: &ObjectId| collections.get(id).copied());
+        let scope = PolicyScope::new(&policy, READER, |id: &ObjectId| {
+            collections.get(id).copied()
+        });
         let covers = |id: &ObjectId| scope.covers(id);
         let lookup = |id: &ObjectId| objects.iter().find(|o| o.id == *id);
         let mut stream = stream();
@@ -150,7 +152,10 @@ mod tests {
             snapshot.objects[0].refs[0],
             DeliveredRef::Placeholder { .. }
         ));
-        assert!(!scope.covers(&[99; 32]), "an object in no collection is never covered");
+        assert!(
+            !scope.covers(&[99; 32]),
+            "an object in no collection is never covered"
+        );
     }
 
     #[test]
@@ -176,7 +181,10 @@ mod tests {
         let kinds: Vec<UpdateKind> = exits.into_iter().map(|u| u.kind).collect();
         assert_eq!(
             kinds,
-            vec![UpdateKind::ScopeExit([10; 32]), UpdateKind::ScopeExit([11; 32])]
+            vec![
+                UpdateKind::ScopeExit([10; 32]),
+                UpdateKind::ScopeExit([11; 32])
+            ]
         );
         assert_eq!(stream.held().count(), 0);
         let covers = |id: &ObjectId| scope.covers(id);
@@ -188,13 +196,17 @@ mod tests {
         let (objects, collections) = world();
         let mut offline = policy(true);
         offline.set_offline(true);
-        let scope = PolicyScope::new(&offline, READER, |id: &ObjectId| collections.get(id).copied());
+        let scope = PolicyScope::new(&offline, READER, |id: &ObjectId| {
+            collections.get(id).copied()
+        });
         let covers = |id: &ObjectId| scope.covers(id);
         let lookup = |id: &ObjectId| objects.iter().find(|o| o.id == *id);
         let snapshot = stream().snapshot(0, &objects, &covers, &lookup).unwrap();
         assert_eq!(snapshot.objects.len(), 0);
         let ungranted = policy(false);
-        let scope = PolicyScope::new(&ungranted, READER, |id: &ObjectId| collections.get(id).copied());
+        let scope = PolicyScope::new(&ungranted, READER, |id: &ObjectId| {
+            collections.get(id).copied()
+        });
         assert!(!scope.covers(&[10; 32]));
     }
 }
