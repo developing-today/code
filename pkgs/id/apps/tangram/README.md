@@ -17,12 +17,16 @@ The pieces are `L1` and `L2` (large triangles), `M` (medium triangle), `S1` and
   clockwise.
 - `P flip` flips a piece over.
 - `hint` puts the first piece that is out of place where the outline has it.
-- `new` deals the next puzzle; `reset` returns to the seed's first puzzle.
+- `undo` steps back one accepted command (no-op at the initial state).
+- `new` / `next` deals the next puzzle; `reset` returns to the seed's first puzzle.
 
 A move that would push any corner off the 20 by 11 board is refused. The puzzle
 is solved when every piece lies wholly inside the outline and no two pieces
 overlap, so any arrangement that fills the outline counts, not only the one the
-generator used. A solved puzzle takes only `new` and `reset`.
+generator used. A solved puzzle takes only `new` / `next` and `reset`. The view
+displays an arcade score (`100` per piece inside plus a `500` solve bonus, minus
+`25` per overlap and `30` per hint, floored at `0`) and the button row
+`[Hint] [Undo] [Next] [Reset]`.
 
 The board is drawn with one character per quarter unit across and half a unit
 down: each piece has its own letter and the uncovered outline shows as dots.
@@ -44,13 +48,14 @@ corner. The pieces start in a tray to the right of the outline.
 
 ## State and records
 
-`records()` reports the puzzle number, every piece's turn, flip and position,
-how many pieces are inside the outline, how many pairs overlap, the moves and
-hints used, whether it is solved, the board text and a hash.
+`records()` reports `app_id`, `seed`, the puzzle number, every piece's turn,
+flip and position, how many pieces are inside the outline, how many pairs
+overlap, the moves and hints used, whether it is solved, the status message,
+the board text, the hash, `history_length`, and `app_result` (`result_kind: "puzzle"`).
 
-A snapshot holds the seed, every accepted command and the hash. Restoring
-replays the commands and refuses the snapshot when the replay hash does not
-match.
+`snapshot` / `restore` use `HistorySave.write` / `HistorySave.restore` to store
+the seed, every accepted command, and the hash. Restoring replays the commands
+and falls back to `init(0)` when the replay hash does not match.
 
 ## Build and test
 
@@ -71,11 +76,11 @@ build with an independent JavaScript port after every command.
 
 ## Manifest & Platform Summary (`app.toml`)
 
-- **App ID / Name / Version:** `tangram` / Tangram / `0.1.0`
+- **App ID / Name / Version:** `tangram` / Tangram / `0.1.0` (`primary_genre = "indie"`, `genres = ["indie", "strategy"]`)
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/tangram"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/tangram-web.wasm`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
-- **Inline tests:** `game/Game.roc` contains 15 inline `expect` checks executed via `roc test pkgs/id/apps/tangram/game/main.roc`.
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `"{}"`)
+- **Inline tests:** `game/Game.roc` contains 16 inline `expect` checks executed via `roc test pkgs/id/apps/tangram/game/main.roc`.
