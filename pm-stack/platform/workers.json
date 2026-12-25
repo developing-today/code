@@ -247,7 +247,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "0acdb9762d565356755100e17f21356c250e7c89"
+      "lastDeployedCommit": "53782a76988e1e1dc8fec6552f809a2d39aec115"
     },
     {
       "name": "d1-gateway",
