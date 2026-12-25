@@ -260,9 +260,51 @@ export function createTouch(id, { send, active = () => true }) {
   root.className = "touch-puzzle touch-screen";
   root.dataset.puzzle = id;
   const state = {};
-  let screen = null, last = null, held = null, holdEpoch = 0, painted = "", looping = null, checking = null, refused = false;
+  let screen = null, last = null, held = null, holdEpoch = 0, stopEpoch = 0, painted = "", looping = null, checking = null, refused = false;
   let padStyle = getPadStyle();
   const sticks = new Map();
+  let holdAbort = null;
+  const holdBag = [];
+  const getDoc = () => root.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const getWin = view => getDoc()?.defaultView ?? view ?? (typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null));
+
+  function bindHoldListener(target, type, fn, opts) {
+    if (!target || typeof target.addEventListener !== "function") return;
+    target.addEventListener(type, fn, opts);
+    holdBag.push([target, type, fn, opts]);
+  }
+  function detachHoldGlobals() {
+    if (holdAbort) {
+      holdAbort.abort();
+      holdAbort = null;
+    }
+    while (holdBag.length) {
+      const [target, type, fn, opts] = holdBag.pop();
+      if (typeof target?.removeEventListener === "function") {
+        try { target.removeEventListener(type, fn, opts); } catch {}
+      }
+    }
+  }
+  function onHoldPointerEnd(event) {
+    if (!held) return;
+    if ((event.pointerId ?? 0) !== held.pointerId) return;
+    release();
+  }
+  function onHoldVisibilityChange() {
+    if (getDoc()?.hidden) release();
+  }
+  function attachHoldGlobals(view) {
+    detachHoldGlobals();
+    holdAbort = typeof AbortController === "function" ? new AbortController() : null;
+    const opts = holdAbort ? { signal: holdAbort.signal } : undefined;
+    const doc = getDoc();
+    const win = getWin(view);
+    bindHoldListener(win, "blur", release, opts);
+    bindHoldListener(win, "pagehide", release, opts);
+    bindHoldListener(win, "pointerup", onHoldPointerEnd, opts);
+    bindHoldListener(win, "pointercancel", onHoldPointerEnd, opts);
+    bindHoldListener(doc, "visibilitychange", onHoldVisibilityChange, opts);
+  }
 
   function isUnderRoot(node) {
     for (let cur = node; cur; cur = cur.parentNode) {
@@ -369,16 +411,31 @@ export function createTouch(id, { send, active = () => true }) {
     if (typeof item.do === "object" && !Array.isArray(item.do)) { Object.assign(state, item.do); redraw(); return; }
     if (item.then) Object.assign(state, item.then);
     const before = painted;
+    const epoch = stopEpoch;
     send(itemCommands(item));
     // Some games ignore a move they do not allow. Say so, or the button seems dead.
     clearTimeout(checking);
-    checking = setTimeout(() => { if (painted === before && root.isConnected) refuse(); }, 180);
+    checking = null;
+    if (epoch !== stopEpoch || root.isConnected === false) return;
+    checking = setTimeout(() => {
+      checking = null;
+      if (epoch !== stopEpoch) return;
+      if (painted === before && root.isConnected) refuse(epoch);
+    }, 180);
   }
-  function refuse() {
+  function refuse(epoch = stopEpoch) {
+    if (epoch !== stopEpoch) return;
     refused = true;
     redraw();
     clearTimeout(checking);
-    checking = setTimeout(() => { refused = false; redraw(); }, 2200);
+    checking = null;
+    if (epoch !== stopEpoch || root.isConnected === false) return;
+    checking = setTimeout(() => {
+      checking = null;
+      if (epoch !== stopEpoch) return;
+      refused = false;
+      redraw();
+    }, 2200);
   }
   function stopLoop() { clearInterval(looping?.timer); looping = null; }
   function toggleLoop(item) {
@@ -392,7 +449,13 @@ export function createTouch(id, { send, active = () => true }) {
     }
     redraw();
   }
-  function release() { holdEpoch++; clearTimeout(held?.timer); clearInterval(held?.timer); held = null; }
+  function release() {
+    holdEpoch++;
+    detachHoldGlobals();
+    clearTimeout(held?.timer);
+    clearInterval(held?.timer);
+    held = null;
+  }
   const itemOf = event => { const node = event.target.closest?.("button"); return node && root.contains(node) ? live.get(node) : null; };
 
   root.addEventListener("pointerdown", event => {
@@ -400,22 +463,24 @@ export function createTouch(id, { send, active = () => true }) {
     if (!item?.repeat || item.off || event.button > 0) return;
     release();
     const epoch = holdEpoch;
+    const pointerId = event.pointerId ?? 0;
     act(item);
     const node = event.target.closest("button");
     if (epoch !== holdEpoch || !node?.isConnected) return;
-    held = { swallow: true, timer: setTimeout(() => {
+    held = { swallow: true, pointerId, timer: setTimeout(() => {
       if (epoch !== holdEpoch || !held) return;
       held.timer = setInterval(() => {
         if (epoch !== holdEpoch || !held) return;
         const now = live.get(node);
         if (!node.isConnected || !now?.repeat || now.off) release();
-        else if (isActive() && (typeof document === "undefined" || !document.hidden)) act(now);
+        else if (isActive() && !getDoc()?.hidden) act(now);
       }, item.repeat);
     }, 260) };
+    attachHoldGlobals(event.view);
   });
   for (const name of ["pointerup", "pointercancel", "pointerleave"]) root.addEventListener(name, event => {
     if (name === "pointerleave" && event.target !== root) return;
-    release();
+    onHoldPointerEnd(event);
   });
   root.addEventListener("contextmenu", event => { if (itemOf(event)?.repeat) event.preventDefault(); });
   root.addEventListener("click", event => {
@@ -539,9 +604,11 @@ export function createTouch(id, { send, active = () => true }) {
       return true;
     },
     stop() {
+      stopEpoch++;
       release();
       stopLoop();
       clearTimeout(checking);
+      checking = null;
       refused = false;
       painted = "";
       for (const [slot, entry] of [...sticks.entries()]) destroyStick(slot, entry);

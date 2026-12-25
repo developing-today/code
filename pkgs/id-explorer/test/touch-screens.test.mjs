@@ -853,5 +853,444 @@ test("oracle: touch.stop() invalidates painted so re-painting identical state re
   }
 });
 
+test("oracle: D-pad hold repeat teardown (blur/pagehide/visibilitychange/off-root), pointerId isolation, and re-entrant stop() checking timer cleanup", async t => {
+  const { setPadStyle } = await import("../player/virtual-stick.mjs");
+
+  const makeTarget = ({ honorSignal = true } = {}) => {
+    const listeners = new Map();
+    return {
+      addEventListener(type, fn, opts) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        const set = listeners.get(type);
+        const entry = { fn };
+        set.add(entry);
+        if (honorSignal && opts?.signal) {
+          if (opts.signal.aborted) set.delete(entry);
+          else opts.signal.addEventListener("abort", () => set.delete(entry), { once: true });
+        }
+      },
+      removeEventListener(type, fn) {
+        const set = listeners.get(type);
+        if (!set) return;
+        for (const entry of [...set]) if (entry.fn === fn) set.delete(entry);
+      },
+      dispatchEvent(ev) {
+        const set = listeners.get(ev.type);
+        if (set) for (const entry of [...set]) entry.fn(ev);
+        return true;
+      },
+      listenerCount() {
+        let n = 0;
+        for (const set of listeners.values()) n += set.size;
+        return n;
+      },
+    };
+  };
+
+  let nextId = 1;
+  const timeouts = new Map();
+  const intervals = new Map();
+  const fakeSetTimeout = fn => { const id = nextId++; timeouts.set(id, fn); return id; };
+  const fakeClearTimeout = id => { timeouts.delete(id); };
+  const fakeSetInterval = fn => { const id = nextId++; intervals.set(id, fn); return id; };
+  const fakeClearInterval = id => { intervals.delete(id); };
+
+  const makeDom = ({ honorSignal = true } = {}) => {
+    const win = {
+      ...makeTarget({ honorSignal }),
+      setTimeout: fakeSetTimeout,
+      clearTimeout: fakeClearTimeout,
+      setInterval: fakeSetInterval,
+      clearInterval: fakeClearInterval,
+    };
+    const doc = {
+      ...makeTarget({ honorSignal }),
+      hidden: false,
+      defaultView: win,
+      createElement(tag) {
+        const target = makeTarget({ honorSignal });
+        const attrs = new Map();
+        const classes = new Set();
+        const ctx = new Proxy({}, { get: (o, k) => o[k] ?? (() => {}) });
+        const node = {
+          ...target,
+          tagName: tag.toUpperCase(),
+          nodeName: tag.toUpperCase(),
+          textContent: "",
+          dataset: {},
+          style: { setProperty() {}, removeProperty() {} },
+          childNodes: [],
+          parentNode: null,
+          ownerDocument: doc,
+          width: 360,
+          height: 200,
+          clientWidth: 360,
+          get isConnected() {
+            for (let cur = this; cur; cur = cur.parentNode) if (cur === body) return true;
+            return false;
+          },
+          get className() { return [...classes].join(" "); },
+          set className(val) {
+            classes.clear();
+            for (const part of String(val ?? "").split(/\s+/).filter(Boolean)) classes.add(part);
+          },
+          classList: {
+            toggle(c, force) {
+              const on = force === undefined ? !classes.has(c) : Boolean(force);
+              if (on) classes.add(c); else classes.delete(c);
+              return on;
+            },
+            contains: c => classes.has(c),
+          },
+          get lastChild() { return this.childNodes.at(-1) ?? null; },
+          setAttribute(k, v) { attrs.set(k, String(v)); },
+          getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+          removeAttribute(k) { attrs.delete(k); },
+          append(...kids) {
+            for (const k of kids) {
+              if (k.parentNode) k.remove();
+              k.parentNode = this;
+              this.childNodes.push(k);
+            }
+          },
+          replaceChildren(...kids) {
+            for (const c of [...this.childNodes]) c.parentNode = null;
+            this.childNodes.length = 0;
+            this.append(...kids);
+          },
+          replaceWith(fresh) {
+            const p = this.parentNode;
+            if (!p) return;
+            const idx = p.childNodes.indexOf(this);
+            if (idx >= 0) {
+              this.parentNode = null;
+              fresh.parentNode = p;
+              p.childNodes[idx] = fresh;
+            }
+          },
+          remove() {
+            if (!this.parentNode) return;
+            const idx = this.parentNode.childNodes.indexOf(this);
+            if (idx >= 0) this.parentNode.childNodes.splice(idx, 1);
+            this.parentNode = null;
+          },
+          contains(other) {
+            for (let cur = other; cur; cur = cur.parentNode) if (cur === this) return true;
+            return false;
+          },
+          closest(sel) {
+            const want = sel.toUpperCase();
+            for (let cur = this; cur; cur = cur.parentNode) if (cur.tagName === want) return cur;
+            return null;
+          },
+          querySelectorAll(sel) {
+            const wantClass = sel.startsWith(".") ? sel.slice(1) : null;
+            const wantTag = !wantClass ? sel.toUpperCase() : null;
+            const out = [];
+            const walk = n => {
+              for (const c of n.childNodes) {
+                if ((wantClass && c.classList.contains(wantClass)) || (wantTag && c.tagName === wantTag)) out.push(c);
+                walk(c);
+              }
+            };
+            walk(this);
+            return out;
+          },
+          setBoundingClientRect() {},
+          getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 100 }; },
+          setPointerCapture() {},
+          releasePointerCapture() {},
+          getContext() { return ctx; },
+        };
+        return node;
+      },
+    };
+    const body = doc.createElement("body");
+    doc.body = body;
+    return { win, doc, body };
+  };
+
+  const savedGlobals = [
+    ["document", Object.getOwnPropertyDescriptor(globalThis, "document")],
+    ["window", Object.getOwnPropertyDescriptor(globalThis, "window")],
+    ["localStorage", Object.getOwnPropertyDescriptor(globalThis, "localStorage")],
+    ["setTimeout", Object.getOwnPropertyDescriptor(globalThis, "setTimeout")],
+    ["clearTimeout", Object.getOwnPropertyDescriptor(globalThis, "clearTimeout")],
+    ["setInterval", Object.getOwnPropertyDescriptor(globalThis, "setInterval")],
+    ["clearInterval", Object.getOwnPropertyDescriptor(globalThis, "clearInterval")],
+  ];
+  const store = new Map();
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  const installDom = ({ win, doc }) => {
+    Object.defineProperty(globalThis, "document", { value: doc, configurable: true });
+    Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+    Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+    Object.defineProperty(globalThis, "setTimeout", { value: fakeSetTimeout, configurable: true });
+    Object.defineProperty(globalThis, "clearTimeout", { value: fakeClearTimeout, configurable: true });
+    Object.defineProperty(globalThis, "setInterval", { value: fakeSetInterval, configurable: true });
+    Object.defineProperty(globalThis, "clearInterval", { value: fakeClearInterval, configurable: true });
+  };
+  t.after(() => {
+    for (const [k, d] of savedGlobals) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
+  });
+
+  const ptr = (type, extra) => ({ type, button: 0, isPrimary: true, preventDefault() {}, ...extra });
+  const joustRecords = { phase: "in_progress", wave: 1, lives: 3, score: 0 };
+  const joustText = "Top\nP.\nRiders\nInfo";
+
+  const mountJoust = ({ send, honorSignal = true } = {}) => {
+    const dom = makeDom({ honorSignal });
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const touch = createTouch("joust-flap", { send, active: () => true });
+    touch.paint(surface, joustRecords, joustText);
+    const root = surface.childNodes[0];
+    const buttons = surface.querySelectorAll("button");
+    const leftBtn = buttons.find(b => b.getAttribute("aria-label") === "Left");
+    const flapBtn = buttons.find(b => b.textContent.includes("Flap") || b.childNodes.some(c => c.textContent.includes("Flap")));
+    const rightBtn = buttons.find(b => b.getAttribute("aria-label") === "Right");
+    assert.ok(leftBtn && flapBtn && rightBtn, "joust-flap Left, Flap, and Right buttons must exist");
+    return { ...dom, surface, touch, root, leftBtn, flapBtn, rightBtn };
+  };
+
+  // 1. D-pad hold stops immediately on window blur and pagehide (0 further repeats, 0 leaked listeners)
+  for (const eventName of ["blur", "pagehide"]) {
+    for (const honorSignal of [true, false]) {
+      const sent = [];
+      const { win, doc, surface, touch, root, rightBtn } = mountJoust({ send: c => sent.push(c), honorSignal });
+      timeouts.clear();
+      intervals.clear();
+      const baseWinListeners = win.listenerCount();
+      const baseDocListeners = doc.listenerCount();
+
+      root.dispatchEvent(ptr("pointerdown", { target: rightBtn, pointerId: 1 }));
+      assert.equal(sent.length, 1);
+      // Fire 260ms initial delay -> arms repeat interval (and clear checking timer)
+      for (const fn of [...timeouts.values()]) fn();
+      timeouts.clear();
+      assert.equal(intervals.size, 1, `${eventName} (signal=${honorSignal}): repeat interval armed`);
+      assert.ok(win.listenerCount() > baseWinListeners, "hold global window listeners attached");
+      assert.ok(doc.listenerCount() > baseDocListeners, "hold global document listener attached");
+
+      win.dispatchEvent({ type: eventName });
+      assert.equal(intervals.size, 0, `${eventName} (signal=${honorSignal}): must clear repeat interval immediately`);
+      assert.equal(win.listenerCount(), baseWinListeners, `${eventName} (signal=${honorSignal}): zero leaked window listeners`);
+      assert.equal(doc.listenerCount(), baseDocListeners, `${eventName} (signal=${honorSignal}): zero leaked document listeners`);
+
+      // Simulate ticks after teardown -> zero further commands
+      for (const fn of [...intervals.values()]) fn();
+      assert.equal(sent.length, 1, `${eventName} (signal=${honorSignal}): zero further repeats after ${eventName}`);
+      touch.stop();
+      surface.remove();
+    }
+  }
+
+  // 2. D-pad hold releases on document visibilitychange (hidden=true) and does NOT zombie-resume when visible again
+  {
+    const sent = [];
+    const { win, doc, surface, touch, root, rightBtn } = mountJoust({ send: c => sent.push(c) });
+    timeouts.clear();
+    intervals.clear();
+    const baseWinListeners = win.listenerCount();
+    const baseDocListeners = doc.listenerCount();
+
+    root.dispatchEvent(ptr("pointerdown", { target: rightBtn, pointerId: 1 }));
+    for (const fn of [...timeouts.values()]) fn();
+    timeouts.clear();
+    assert.equal(intervals.size, 1);
+    assert.equal(sent.length, 1);
+
+    doc.hidden = true;
+    doc.dispatchEvent({ type: "visibilitychange" });
+    assert.equal(intervals.size, 0, "visibilitychange(hidden=true) must release D-pad hold interval");
+    assert.equal(win.listenerCount(), baseWinListeners, "visibilitychange(hidden=true) detaches window listeners");
+    assert.equal(doc.listenerCount(), baseDocListeners, "visibilitychange(hidden=true) detaches document listeners");
+
+    doc.hidden = false;
+    doc.dispatchEvent({ type: "visibilitychange" });
+    for (const fn of [...intervals.values()]) fn();
+    assert.equal(intervals.size, 0, "tab returning visible must NOT re-arm D-pad repeat interval");
+    assert.equal(sent.length, 1, "tab returning visible must NOT zombie-resume D-pad repeats");
+    touch.stop();
+    surface.remove();
+  }
+
+  // 3. Off-root window pointerup / pointercancel stops D-pad hold repeat cleanly
+  for (const endType of ["pointerup", "pointercancel"]) {
+    const sent = [];
+    const { win, doc, surface, touch, root, leftBtn } = mountJoust({ send: c => sent.push(c) });
+    timeouts.clear();
+    intervals.clear();
+    const baseWinListeners = win.listenerCount();
+    const baseDocListeners = doc.listenerCount();
+
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn, pointerId: 7 }));
+    for (const fn of [...timeouts.values()]) fn();
+    timeouts.clear();
+    assert.equal(intervals.size, 1);
+
+    // Off-root release directly on window (not root)
+    win.dispatchEvent(ptr(endType, { pointerId: 7 }));
+    assert.equal(intervals.size, 0, `off-root window ${endType} must clear D-pad repeat interval`);
+    assert.equal(win.listenerCount(), baseWinListeners, `off-root window ${endType} detaches window listeners`);
+    assert.equal(doc.listenerCount(), baseDocListeners, `off-root window ${endType} detaches document listeners`);
+    assert.equal(sent.length, 1);
+    touch.stop();
+    surface.remove();
+  }
+
+  // 4. Secondary-finger pointerId isolation: tapping/lifting pointerId 2 on Flap does NOT cancel pointerId 1 D-pad hold
+  {
+    const sent = [];
+    const { win, doc, surface, touch, root, leftBtn, flapBtn, rightBtn } = mountJoust({ send: c => sent.push(c) });
+    timeouts.clear();
+    intervals.clear();
+    const baseWinListeners = win.listenerCount();
+    const baseDocListeners = doc.listenerCount();
+
+    // Finger 1 holds Left (repeat: 150)
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn, pointerId: 1 }));
+    for (const fn of [...timeouts.values()]) fn();
+    timeouts.clear();
+    assert.equal(intervals.size, 1);
+    assert.deepEqual(sent, [["a"]]);
+
+    // Finger 2 taps and lifts sibling action button Flap (non-repeat) -> bubbles to root & window
+    root.dispatchEvent(ptr("pointerdown", { target: flapBtn, pointerId: 2, isPrimary: false }));
+    root.dispatchEvent(ptr("pointerup", { target: flapBtn, pointerId: 2, isPrimary: false }));
+    win.dispatchEvent(ptr("pointerup", { target: flapBtn, pointerId: 2, isPrimary: false }));
+    root.dispatchEvent({ type: "click", detail: 1, target: flapBtn });
+    assert.equal(intervals.size, 1, "secondary-finger pointerup on sibling button must NOT cancel primary D-pad hold");
+
+    // Tick interval -> finger 1 Left hold still emits repeats!
+    for (const fn of [...intervals.values()]) fn();
+    assert.deepEqual(sent, [["a"], ["f"], ["a"]], "finger 1 D-pad hold keeps repeating after finger 2 lifts");
+
+    // Secondary-finger pointercancel on window also does NOT cancel finger 1 hold
+    win.dispatchEvent(ptr("pointercancel", { pointerId: 2, isPrimary: false }));
+    assert.equal(intervals.size, 1, "secondary-finger pointercancel must NOT cancel primary D-pad hold");
+
+    // Finger 2 pressing a different repeat button (Right) replaces finger 1 cleanly without leaking listeners
+    timeouts.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: rightBtn, pointerId: 2, isPrimary: false }));
+    for (const fn of [...timeouts.values()]) fn();
+    timeouts.clear();
+    assert.equal(intervals.size, 1, "switching repeat button replaces old interval cleanly");
+    assert.deepEqual(sent.at(-1), ["d"]);
+
+    // Lifting finger 1 does NOT cancel finger 2's Right hold
+    root.dispatchEvent(ptr("pointerup", { target: leftBtn, pointerId: 1 }));
+    win.dispatchEvent(ptr("pointerup", { target: leftBtn, pointerId: 1 }));
+    assert.equal(intervals.size, 1, "old pointerId 1 release must NOT cancel new pointerId 2 repeat hold");
+    for (const fn of [...intervals.values()]) fn();
+    assert.deepEqual(sent.at(-1), ["d"]);
+
+    // Lifting finger 2 DOES release cleanly with zero leaked listeners/timers
+    root.dispatchEvent(ptr("pointerup", { target: rightBtn, pointerId: 2, isPrimary: false }));
+    assert.equal(intervals.size, 0, "matching pointerId 2 pointerup must stop repeat interval");
+    assert.equal(win.listenerCount(), baseWinListeners, "zero leaked window listeners after matching pointerup");
+    assert.equal(doc.listenerCount(), baseDocListeners, "zero leaked document listeners after matching pointerup");
+    touch.stop();
+    surface.remove();
+  }
+
+  // 5. Re-entrant touch.stop() inside send() leaves ZERO pending checking timers (click, pointerdown, and repeat tick)
+  {
+    // 5a: Non-repeat button click whose send() calls touch.stop() synchronously
+    const sent = [];
+    let touchRef = null;
+    const { win, doc, surface, touch, root, flapBtn } = mountJoust({
+      send: c => {
+        sent.push(c);
+        touchRef.stop();
+      },
+    });
+    touchRef = touch;
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent({ type: "click", detail: 1, target: flapBtn });
+    assert.deepEqual(sent, [["f"]]);
+    assert.equal(timeouts.size, 0, "re-entrant stop() inside send() on click must leave zero pending checking timers");
+    assert.equal(intervals.size, 0);
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    assert.equal(surface.querySelectorAll(".touch-refused").length, 0);
+    surface.remove();
+  }
+  {
+    // 5b: Repeat button pointerdown whose send() calls touch.stop() synchronously
+    const sent = [];
+    let touchRef = null;
+    const { win, doc, surface, touch, root, rightBtn } = mountJoust({
+      send: c => {
+        sent.push(c);
+        touchRef.stop();
+      },
+    });
+    touchRef = touch;
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: rightBtn, pointerId: 1 }));
+    assert.deepEqual(sent, [["d"]]);
+    assert.equal(timeouts.size, 0, "re-entrant stop() inside send() on pointerdown must leave zero checking/delay timers");
+    assert.equal(intervals.size, 0);
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    surface.remove();
+  }
+  {
+    // 5c: Repeat interval tick whose send() calls touch.stop() synchronously
+    const sent = [];
+    let touchRef = null;
+    const { win, doc, surface, touch, root, rightBtn } = mountJoust({
+      send: c => {
+        sent.push(c);
+        if (sent.length >= 2) touchRef.stop();
+      },
+    });
+    touchRef = touch;
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: rightBtn, pointerId: 1 }));
+    for (const fn of [...timeouts.values()]) fn();
+    timeouts.clear();
+    assert.equal(intervals.size, 1);
+
+    // Second send fires inside interval tick and calls touch.stop() synchronously
+    for (const fn of [...intervals.values()]) fn();
+    assert.equal(sent.length, 2);
+    assert.equal(timeouts.size, 0, "re-entrant stop() inside repeat tick must leave zero pending checking timers");
+    assert.equal(intervals.size, 0, "re-entrant stop() inside repeat tick must clear repeat interval");
+    assert.equal(win.listenerCount(), 0, "re-entrant stop() inside repeat tick must detach window listeners");
+    assert.equal(doc.listenerCount(), 0, "re-entrant stop() inside repeat tick must detach document listeners");
+    surface.remove();
+  }
+  {
+    // 5d: Detaching root inside send() (root.isConnected === false) skips scheduling checking timer
+    const sent = [];
+    let rootRef = null;
+    const { surface, touch, root, flapBtn } = mountJoust({
+      send: c => {
+        sent.push(c);
+        rootRef.remove();
+      },
+    });
+    rootRef = root;
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent({ type: "click", detail: 1, target: flapBtn });
+    assert.deepEqual(sent, [["f"]]);
+    assert.equal(timeouts.size, 0, "detaching root inside send() must not schedule checking timer");
+    touch.stop();
+    surface.remove();
+  }
+});
+
+
 
 
