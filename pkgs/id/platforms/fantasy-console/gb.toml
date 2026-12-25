@@ -29,6 +29,7 @@ kind = "processor"
 architecture = "sm83"
 clock_hz = 4194304
 t_cycles_per_frame = 70224
+max_fuel_per_frame = 100000
 boot_mode = "firmware-free"
 
 [components.cartridge]

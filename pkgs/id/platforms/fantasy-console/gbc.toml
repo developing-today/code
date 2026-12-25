@@ -32,6 +32,7 @@ architecture = "sm83"
 clock_hz = 4194304
 double_speed_clock_hz = 8388608
 t_cycles_per_frame = 70224
+max_fuel_per_frame = 200000
 boot_mode = "firmware-free"
 
 [components.cartridge]

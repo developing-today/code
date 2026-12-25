@@ -25,6 +25,7 @@ export const GB_MAX_ROM_BYTES = 2 * 1024 * 1024; // 2 MiB
 export const GB_MAX_MEMORY_BYTES = 16 * 1024 * 1024; // 16 MiB (256 WASM pages)
 export const GB_T_CYCLES_PER_FRAME = 70224;
 export const GB_MAX_FUEL_PER_FRAME = 100000;
+export const GBC_MAX_FUEL_PER_FRAME = 200000;
 export const GB_TARGET_HZ = 60;
 export const GB_BUDGET_MS = 1000 / GB_TARGET_HZ;
 
@@ -51,6 +52,7 @@ const ERROR_CODE_NAMES = Object.freeze({
   13: "fuel_exhausted",
 });
 
+const STATE_OFF_JOYPAD = 16 + 15; // 31 (matches gb_core.zig STATE_OFF_SCALARS + 15)
 const STATE_OFF_SRAM = 16 + 64 + 16384 + 32768; // 49232 (matches gb_core.zig)
 
 const REQUIRED_CORE_EXPORTS = Object.freeze([
@@ -80,11 +82,20 @@ const REQUIRED_CORE_EXPORTS = Object.freeze([
   "gb_get_last_error",
 ]);
 
-// Strict RFC 4648 Section 3.5 canonical base64 pattern:
-// - 2 padding chars ("=="): preceding char must have low 4 bits = 0 ([AQgw]).
-// - 1 padding char ("="):  preceding char must have low 2 bits = 0 ([AEIMQUYcgkosw048]).
-// - Rejects non-zero trailing padding bits, whitespace, invalid chars, bad length mod 4, and misplaced "=".
-const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/;
+// Stack-free lookup table for strict RFC 4648 Section 3.5 canonical base64 decoding.
+const B64_DECODE_LUT = (() => {
+  const lut = new Int8Array(128).fill(-1);
+  for (let i = 0; i < 26; i++) {
+    lut[65 + i] = i; // A-Z
+    lut[97 + i] = 26 + i; // a-z
+  }
+  for (let i = 0; i < 10; i++) {
+    lut[48 + i] = 52 + i; // 0-9
+  }
+  lut[43] = 62; // +
+  lut[47] = 63; // /
+  return lut;
+})();
 
 const SHARED_LICENSE = Object.freeze({
   spdx: "MIT",
@@ -93,10 +104,19 @@ const SHARED_LICENSE = Object.freeze({
   noticesPath: "pkgs/id-explorer/platforms/notices/gb.json",
 });
 
-const SHARED_LIMITS = Object.freeze({
+const GB_LIMITS = Object.freeze({
   maxRomBytes: GB_MAX_ROM_BYTES,
   maxMemoryBytes: GB_MAX_MEMORY_BYTES,
   maxFuelPerFrame: GB_MAX_FUEL_PER_FRAME,
+  targetHz: GB_TARGET_HZ,
+  width: GB_WIDTH,
+  height: GB_HEIGHT,
+});
+
+const GBC_LIMITS = Object.freeze({
+  maxRomBytes: GB_MAX_ROM_BYTES,
+  maxMemoryBytes: GB_MAX_MEMORY_BYTES,
+  maxFuelPerFrame: GBC_MAX_FUEL_PER_FRAME,
   targetHz: GB_TARGET_HZ,
   width: GB_WIDTH,
   height: GB_HEIGHT,
@@ -121,7 +141,7 @@ export const GB_SYSTEM_DESCRIPTOR = deepFreeze({
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
   status: "experimental",
   extensions: [".gb"],
-  limits: SHARED_LIMITS,
+  limits: GB_LIMITS,
   capabilities: SHARED_CAPABILITIES,
   license: SHARED_LICENSE,
   cabinetRoute: "/try/system/gb/",
@@ -136,63 +156,67 @@ export const GBC_SYSTEM_DESCRIPTOR = deepFreeze({
   adapterModule: "pkgs/id-explorer/platforms/adapters/gb.mjs",
   status: "experimental",
   extensions: [".gbc", ".gb"],
-  limits: SHARED_LIMITS,
+  limits: GBC_LIMITS,
   capabilities: SHARED_CAPABILITIES,
   license: SHARED_LICENSE,
   cabinetRoute: "/try/system/gbc/",
 });
 
-// Active-high gamepad bitmask matching gb_core.zig:
+// Active-high gamepad bitmask matching gb_core.zig (prototype-free null-proto maps):
 // bit0=Right, bit1=Left, bit2=Up, bit3=Down, bit4=A, bit5=B, bit6=Select, bit7=Start
-const BUTTON_BITS = Object.freeze({
-  right: 0x01,
-  left: 0x02,
-  up: 0x04,
-  down: 0x08,
-  a: 0x10,
-  b: 0x20,
-  select: 0x40,
-  start: 0x80,
-});
+const BUTTON_BITS = Object.freeze(
+  Object.assign(Object.create(null), {
+    right: 0x01,
+    left: 0x02,
+    up: 0x04,
+    down: 0x08,
+    a: 0x10,
+    b: 0x20,
+    select: 0x40,
+    start: 0x80,
+  })
+);
 
-const KEY_TO_BIT = Object.freeze({
-  ArrowRight: BUTTON_BITS.right,
-  d: BUTTON_BITS.right,
-  D: BUTTON_BITS.right,
-  KeyD: BUTTON_BITS.right,
-  ArrowLeft: BUTTON_BITS.left,
-  a: BUTTON_BITS.left,
-  A: BUTTON_BITS.left,
-  KeyA: BUTTON_BITS.left,
-  ArrowUp: BUTTON_BITS.up,
-  w: BUTTON_BITS.up,
-  W: BUTTON_BITS.up,
-  KeyW: BUTTON_BITS.up,
-  ArrowDown: BUTTON_BITS.down,
-  s: BUTTON_BITS.down,
-  S: BUTTON_BITS.down,
-  KeyS: BUTTON_BITS.down,
-  z: BUTTON_BITS.a,
-  Z: BUTTON_BITS.a,
-  KeyZ: BUTTON_BITS.a,
-  j: BUTTON_BITS.a,
-  J: BUTTON_BITS.a,
-  KeyJ: BUTTON_BITS.a,
-  " ": BUTTON_BITS.a,
-  Space: BUTTON_BITS.a,
-  x: BUTTON_BITS.b,
-  X: BUTTON_BITS.b,
-  KeyX: BUTTON_BITS.b,
-  k: BUTTON_BITS.b,
-  K: BUTTON_BITS.b,
-  KeyK: BUTTON_BITS.b,
-  Shift: BUTTON_BITS.select,
-  ShiftLeft: BUTTON_BITS.select,
-  ShiftRight: BUTTON_BITS.select,
-  Backspace: BUTTON_BITS.select,
-  Enter: BUTTON_BITS.start,
-  Return: BUTTON_BITS.start,
-});
+const KEY_TO_BIT = Object.freeze(
+  Object.assign(Object.create(null), {
+    ArrowRight: BUTTON_BITS.right,
+    d: BUTTON_BITS.right,
+    D: BUTTON_BITS.right,
+    KeyD: BUTTON_BITS.right,
+    ArrowLeft: BUTTON_BITS.left,
+    a: BUTTON_BITS.left,
+    A: BUTTON_BITS.left,
+    KeyA: BUTTON_BITS.left,
+    ArrowUp: BUTTON_BITS.up,
+    w: BUTTON_BITS.up,
+    W: BUTTON_BITS.up,
+    KeyW: BUTTON_BITS.up,
+    ArrowDown: BUTTON_BITS.down,
+    s: BUTTON_BITS.down,
+    S: BUTTON_BITS.down,
+    KeyS: BUTTON_BITS.down,
+    z: BUTTON_BITS.a,
+    Z: BUTTON_BITS.a,
+    KeyZ: BUTTON_BITS.a,
+    j: BUTTON_BITS.a,
+    J: BUTTON_BITS.a,
+    KeyJ: BUTTON_BITS.a,
+    " ": BUTTON_BITS.a,
+    Space: BUTTON_BITS.a,
+    x: BUTTON_BITS.b,
+    X: BUTTON_BITS.b,
+    KeyX: BUTTON_BITS.b,
+    k: BUTTON_BITS.b,
+    K: BUTTON_BITS.b,
+    KeyK: BUTTON_BITS.b,
+    Shift: BUTTON_BITS.select,
+    ShiftLeft: BUTTON_BITS.select,
+    ShiftRight: BUTTON_BITS.select,
+    Backspace: BUTTON_BITS.select,
+    Enter: BUTTON_BITS.start,
+    Return: BUTTON_BITS.start,
+  })
+);
 
 // Cart type allowlist (0x0147)
 const MAPPER_INFO = Object.freeze({
@@ -285,7 +309,7 @@ function bytesToBase64(bytes) {
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
   }
   let bin = "";
-  const chunk = 0x8000;
+  const chunk = 0x4000;
   for (let i = 0; i < bytes.length; i += chunk) {
     bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
@@ -293,34 +317,85 @@ function bytesToBase64(bytes) {
 }
 
 /**
- * Strict RFC 4648 Section 3.5 canonical base64 decoder.
+ * Stack-free linear O(N) RFC 4648 Section 3.5 canonical base64 decoder.
  * Rejects non-strings, invalid length mod 4, whitespace, non-alphabet chars,
- * misplaced "=", and non-zero unused trailing padding bits.
- * When expectedBytes is supplied, fails fast in O(1) if the encoded length
- * does not match the canonical base64 length for expectedBytes.
+ * misplaced "=", and non-zero unused trailing padding bits without regex backtracking.
+ * When expectedBytes is supplied, fails fast in O(1) if the encoded or decoded length
+ * does not match expectedBytes.
  */
 export function decodeStrictBase64(b64, expectedBytes) {
-  if (typeof b64 !== "string" || b64.length % 4 !== 0) return null;
+  if (typeof b64 !== "string") return null;
+  const len = b64.length;
+  if ((len & 3) !== 0) return null;
   if (expectedBytes !== undefined) {
-    if (!Number.isInteger(expectedBytes) || expectedBytes < 0) return null;
-    const expectedB64Len = Math.ceil(expectedBytes / 3) * 4;
-    if (b64.length !== expectedB64Len) return null;
-  }
-  if (!BASE64_RE.test(b64)) return null;
-  try {
-    let out;
-    if (typeof Buffer !== "undefined") {
-      out = new Uint8Array(Buffer.from(b64, "base64"));
-    } else {
-      const bin = atob(b64);
-      out = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    if (typeof expectedBytes !== "number" || !Number.isInteger(expectedBytes) || expectedBytes < 0) {
+      return null;
     }
-    if (expectedBytes !== undefined && out.length !== expectedBytes) return null;
-    return out;
+    const expectedB64Len = Math.ceil(expectedBytes / 3) * 4;
+    if (len !== expectedB64Len) return null;
+  }
+  if (len === 0) return new Uint8Array(0);
+
+  const last1 = b64.charCodeAt(len - 1);
+  const last2 = b64.charCodeAt(len - 2);
+  let pad = 0;
+  if (last1 === 61) {
+    pad = last2 === 61 ? 2 : 1;
+  }
+  const outLen = (len / 4) * 3 - pad;
+  if (expectedBytes !== undefined && outLen !== expectedBytes) return null;
+
+  let out;
+  try {
+    out = new Uint8Array(outLen);
   } catch {
     return null;
   }
+
+  const fullEnd = pad === 0 ? len : len - 4;
+  let o = 0;
+  for (let i = 0; i < fullEnd; i += 4) {
+    const c0 = b64.charCodeAt(i);
+    const c1 = b64.charCodeAt(i + 1);
+    const c2 = b64.charCodeAt(i + 2);
+    const c3 = b64.charCodeAt(i + 3);
+    if ((c0 | c1 | c2 | c3) > 127) return null;
+    const v0 = B64_DECODE_LUT[c0];
+    const v1 = B64_DECODE_LUT[c1];
+    const v2 = B64_DECODE_LUT[c2];
+    const v3 = B64_DECODE_LUT[c3];
+    if ((v0 | v1 | v2 | v3) < 0) return null;
+    out[o++] = (v0 << 2) | (v1 >> 4);
+    out[o++] = ((v1 & 0x0f) << 4) | (v2 >> 2);
+    out[o++] = ((v2 & 0x03) << 6) | v3;
+  }
+
+  if (pad === 2) {
+    const c0 = b64.charCodeAt(fullEnd);
+    const c1 = b64.charCodeAt(fullEnd + 1);
+    if ((c0 | c1) > 127) return null;
+    const v0 = B64_DECODE_LUT[c0];
+    const v1 = B64_DECODE_LUT[c1];
+    if ((v0 | v1) < 0) return null;
+    // RFC 4648 Section 3.5: low 4 bits of preceding char before "==" must be 0 ([AQgw]).
+    if ((v1 & 0x0f) !== 0) return null;
+    out[o] = (v0 << 2) | (v1 >> 4);
+  } else if (pad === 1) {
+    const c0 = b64.charCodeAt(fullEnd);
+    const c1 = b64.charCodeAt(fullEnd + 1);
+    const c2 = b64.charCodeAt(fullEnd + 2);
+    if ((c0 | c1 | c2) > 127) return null;
+    const v0 = B64_DECODE_LUT[c0];
+    const v1 = B64_DECODE_LUT[c1];
+    const v2 = B64_DECODE_LUT[c2];
+    if ((v0 | v1 | v2) < 0) return null;
+    // RFC 4648 Section 3.5: low 2 bits of preceding char before "=" must be 0 ([AEIMQUYcgkosw048]).
+    if ((v2 & 0x03) !== 0) return null;
+    out[o++] = (v0 << 2) | (v1 >> 4);
+    out[o] = ((v1 & 0x0f) << 4) | (v2 >> 2);
+  }
+
+  return out;
 }
 
 /**
@@ -328,7 +403,21 @@ export function decodeStrictBase64(b64, expectedBytes) {
  * Rejects corrupt/truncated bytes, import sections (secId 2 with imports),
  * start sections (secId 8), duplicate memory sections, and memory exceeding cap.
  */
-export function validateGbCoreWasm(input, { maxMemoryBytes = GB_MAX_MEMORY_BYTES } = {}) {
+export function validateGbCoreWasm(input, rawOpts) {
+  const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : {};
+  const maxMemoryBytes =
+    opts.maxMemoryBytes !== undefined ? opts.maxMemoryBytes : GB_MAX_MEMORY_BYTES;
+  if (
+    typeof maxMemoryBytes !== "number" ||
+    !Number.isFinite(maxMemoryBytes) ||
+    maxMemoryBytes < WASM_PAGE_BYTES
+  ) {
+    return {
+      ok: false,
+      code: "invalid_limit",
+      reason: `maxMemoryBytes must be a finite number >= ${WASM_PAGE_BYTES}`,
+    };
+  }
   const bytes = toBytes(input);
   if (!bytes) {
     return { ok: false, code: "invalid_input", reason: "WASM input must be Uint8Array or ArrayBuffer" };
@@ -461,10 +550,25 @@ export function validateGbCoreWasm(input, { maxMemoryBytes = GB_MAX_MEMORY_BYTES
 /**
  * Strict .gb / .gbc cartridge header and complement checksum validator.
  */
-export function validateGbRom(
-  input,
-  { profileId = "dmg-homebrew", maxRomBytes = GB_MAX_ROM_BYTES } = {}
-) {
+export function validateGbRom(input, rawOpts) {
+  const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : {};
+  const profileId = opts.profileId !== undefined ? opts.profileId : "dmg-homebrew";
+  const maxRomBytes = opts.maxRomBytes !== undefined ? opts.maxRomBytes : GB_MAX_ROM_BYTES;
+  if (profileId !== "dmg-homebrew" && profileId !== "cgb-homebrew") {
+    const label = typeof profileId === "string" ? profileId : typeof profileId;
+    return {
+      ok: false,
+      code: "invalid_profile",
+      reason: `unknown GB/GBC profileId '${label}' (expected 'dmg-homebrew' or 'cgb-homebrew')`,
+    };
+  }
+  if (typeof maxRomBytes !== "number" || !Number.isFinite(maxRomBytes) || maxRomBytes < 32768) {
+    return {
+      ok: false,
+      code: "invalid_limit",
+      reason: "maxRomBytes must be a finite number >= 32768",
+    };
+  }
   const bytes = toBytes(input);
   if (!bytes) {
     return { ok: false, code: "invalid_input", reason: "ROM input must be Uint8Array or ArrayBuffer" };
@@ -619,7 +723,16 @@ function normalizeInputMask(input) {
   return 0;
 }
 
-function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
+function callCoreU32(fn, ...args) {
+  const value = fn(...args);
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError("WASM core export did not return a finite number");
+  }
+  return value >>> 0;
+}
+
+function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
+  const options = rawOptions && typeof rawOptions === "object" ? rawOptions : {};
   const hasPinnedCore = options.coreWasm !== undefined && options.coreWasm !== null;
   const pinnedCoreWasm = (() => {
     if (!hasPinnedCore) return null;
@@ -655,10 +768,11 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
     const hasOverride = overrideBytes !== undefined && overrideBytes !== null;
     let src;
     if (hasOverride) {
-      src = toBytes(overrideBytes);
-      if (!src) {
+      const raw = toBytes(overrideBytes);
+      if (!raw) {
         return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
       }
+      src = raw.slice();
     } else if (hasPinnedCore) {
       if (!pinnedCoreWasm) {
         return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
@@ -692,9 +806,12 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
       });
     },
 
-    load(bytes, opts = {}) {
+    load(bytes, rawOpts) {
+      const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : {};
       const t0 = nowMs();
-      const val = validateGbRom(bytes, {
+      const rawRom = toBytes(bytes);
+      const romBytes = rawRom ? rawRom.slice() : null;
+      const val = validateGbRom(romBytes, {
         profileId: descriptor.profileId,
         maxRomBytes: descriptor.limits.maxRomBytes,
       });
@@ -730,7 +847,7 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
       }
       let abiVersion;
       try {
-        abiVersion = ex.plaza_abi_version() >>> 0;
+        abiVersion = callCoreU32(ex.plaza_abi_version);
       } catch (err) {
         lastErrorCode = "invalid_abi_version";
         return { ok: false, code: "invalid_abi_version", reason: `plaza_abi_version trapped: ${String(err?.message || err)}` };
@@ -740,40 +857,51 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
         return { ok: false, code: "invalid_abi_version", reason: `expected Plaza ABI v1, got ${abiVersion}` };
       }
 
-      const romBytes = toBytes(bytes);
-      const romPtr = ex.gb_get_rom_ptr() >>> 0;
-      const romCap = ex.gb_get_rom_cap() >>> 0;
-      if (romBytes.length > romCap) {
-        lastErrorCode = "rom_too_large";
-        return { ok: false, code: "rom_too_large", reason: `ROM exceeds core capacity ${romCap}` };
-      }
-      if (!checkMemBounds(ex.memory, romPtr, romBytes.length)) {
-        lastErrorCode = "memory_out_of_bounds";
-        return { ok: false, code: "memory_out_of_bounds", reason: "ROM buffer out of WASM linear memory bounds" };
-      }
-      new Uint8Array(ex.memory.buffer).set(romBytes, romPtr);
-      const rc = ex.gb_load_rom(romBytes.length, hardwareMode) >>> 0;
-      if (rc !== 0) {
-        const code = ERROR_CODE_NAMES[rc] || "load_failed";
-        lastErrorCode = code;
-        return { ok: false, code, reason: `gb_load_rom failed with code ${rc} (${code})` };
+      let sramLen;
+      try {
+        const romPtr = callCoreU32(ex.gb_get_rom_ptr);
+        const romCap = callCoreU32(ex.gb_get_rom_cap);
+        if (romBytes.length > romCap) {
+          lastErrorCode = "rom_too_large";
+          return { ok: false, code: "rom_too_large", reason: `ROM exceeds core capacity ${romCap}` };
+        }
+        if (!checkMemBounds(ex.memory, romPtr, romBytes.length)) {
+          lastErrorCode = "memory_out_of_bounds";
+          return { ok: false, code: "memory_out_of_bounds", reason: "ROM buffer out of WASM linear memory bounds" };
+        }
+        new Uint8Array(ex.memory.buffer).set(romBytes, romPtr);
+        const rc = callCoreU32(ex.gb_load_rom, romBytes.length, hardwareMode);
+        if (rc !== 0) {
+          const code = ERROR_CODE_NAMES[rc] || "load_failed";
+          lastErrorCode = code;
+          return { ok: false, code, reason: `gb_load_rom failed with code ${rc} (${code})` };
+        }
+
+        const fbPtr = callCoreU32(ex.gb_get_fb_ptr);
+        const fbLen = callCoreU32(ex.gb_get_fb_len);
+        const sramPtr = callCoreU32(ex.gb_get_sram_ptr);
+        sramLen = callCoreU32(ex.gb_get_sram_len);
+        const statePtr = callCoreU32(ex.gb_get_state_ptr);
+        const stateLen = callCoreU32(ex.gb_get_state_len);
+        if (
+          fbLen !== GB_FB_BYTES ||
+          !checkMemBounds(ex.memory, fbPtr, fbLen) ||
+          !checkMemBounds(ex.memory, sramPtr, sramLen) ||
+          !checkMemBounds(ex.memory, statePtr, stateLen)
+        ) {
+          lastErrorCode = "memory_out_of_bounds";
+          return { ok: false, code: "memory_out_of_bounds", reason: "core exported buffers exceed WASM linear memory bounds" };
+        }
+      } catch (err) {
+        lastErrorCode = "wasm_runtime_error";
+        return { ok: false, code: "wasm_runtime_error", reason: String(err?.message || err) };
       }
 
-      const fbPtr = ex.gb_get_fb_ptr() >>> 0;
-      const fbLen = ex.gb_get_fb_len() >>> 0;
-      const sramPtr = ex.gb_get_sram_ptr() >>> 0;
-      const sramLen = ex.gb_get_sram_len() >>> 0;
-      const statePtr = ex.gb_get_state_ptr() >>> 0;
-      const stateLen = ex.gb_get_state_len() >>> 0;
-      if (
-        fbLen !== GB_FB_BYTES ||
-        !checkMemBounds(ex.memory, fbPtr, fbLen) ||
-        !checkMemBounds(ex.memory, sramPtr, sramLen) ||
-        !checkMemBounds(ex.memory, statePtr, stateLen)
-      ) {
-        lastErrorCode = "memory_out_of_bounds";
-        return { ok: false, code: "memory_out_of_bounds", reason: "core exported buffers exceed WASM linear memory bounds" };
-      }
+      const defaultCartId = `${descriptor.systemId}/cart-${val.digest.slice(0, 12)}`;
+      const nextCartId =
+        typeof opts.cartId === "string" && opts.cartId.trim().length > 0
+          ? opts.cartId.trim()
+          : defaultCartId;
 
       // All validation passed — commit live state atomically.
       instance = nextInstance;
@@ -781,9 +909,9 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
       loaded = true;
       paused = false;
       loadedSha256 = val.digest;
-      loadedCartId = opts.cartId || `${descriptor.systemId}/cart-${val.digest.slice(0, 12)}`;
+      loadedCartId = nextCartId;
       loadedTitle = val.title;
-      loadedSramLen = ex.gb_get_sram_len() >>> 0;
+      loadedSramLen = sramLen;
       loadedMapper = val.mapper;
       loadedCgbMode = val.cgbMode;
       inputMask = 0;
@@ -813,10 +941,10 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
     runFrame() {
       if (!loaded || !exports) {
         lastErrorCode = "not_loaded";
-        return { ok: false, code: "not_loaded", frameCount, frameDirty: false };
+        return { ok: false, code: "not_loaded", frameCount, frameDirty: false, cycles: 0 };
       }
       if (paused) {
-        return { ok: true, paused: true, frameCount, frameDirty: false, fuelUsed: 0 };
+        return { ok: true, paused: true, frameCount, frameDirty: false, fuelUsed: 0, cycles: 0 };
       }
       const t0 = nowMs();
       const completed = exports.gb_run_frame(descriptor.limits.maxFuelPerFrame) >>> 0;
@@ -834,11 +962,28 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
         budgetMisses += 1;
       }
 
+      if (completed === 0) {
+        const errCode = exports.gb_get_last_error() >>> 0;
+        lastErrorCode = ERROR_CODE_NAMES[errCode] || "fuel_exhausted";
+        return {
+          ok: true,
+          completed: false,
+          error: lastErrorCode,
+          frameCount,
+          fuelUsed,
+          cycles: fuelUsed,
+          frameDirty,
+          halted: (exports.gb_get_halted() >>> 0) !== 0,
+        };
+      }
+
+      lastErrorCode = null;
       return {
         ok: true,
-        completed: completed === 1,
+        completed: true,
         frameCount,
         fuelUsed,
+        cycles: fuelUsed,
         frameDirty,
         halted: (exports.gb_get_halted() >>> 0) !== 0,
       };
@@ -879,7 +1024,7 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
     },
 
     keyDown(code) {
-      const bit = KEY_TO_BIT[code];
+      const bit = typeof code === "string" ? KEY_TO_BIT[code] : undefined;
       if (bit) {
         inputMask |= bit;
         if (loaded && exports) exports.gb_set_input(inputMask);
@@ -889,7 +1034,7 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
     },
 
     keyUp(code) {
-      const bit = KEY_TO_BIT[code];
+      const bit = typeof code === "string" ? KEY_TO_BIT[code] : undefined;
       if (bit) {
         inputMask &= ~bit;
         if (loaded && exports) exports.gb_set_input(inputMask);
@@ -1044,25 +1189,34 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
         lastErrorCode = check.code;
         return check;
       }
-      if (envelope.stateVersion > 1) {
+      const env = check.value;
+      if (env.stateVersion > 1) {
         lastErrorCode = "future_state_version";
         return {
           ok: false,
           code: "future_state_version",
-          reason: `save stateVersion ${envelope.stateVersion} is newer than supported 1; preserved unmodified`,
+          reason: `save stateVersion ${env.stateVersion} is newer than supported 1; preserved unmodified`,
         };
       }
-      if (envelope.stateVersion !== 1) {
+      if (env.stateVersion !== 1) {
         lastErrorCode = "unsupported_state_version";
         return {
           ok: false,
           code: "unsupported_state_version",
-          reason: `unsupported GB/GBC save stateVersion ${envelope.stateVersion}`,
+          reason: `unsupported GB/GBC save stateVersion ${env.stateVersion}`,
         };
       }
 
-      const p = envelope.payload;
-      if (!p || typeof p !== "object" || p.mode !== hardwareMode) {
+      const p = env.payload;
+      if (!p || typeof p !== "object" || Array.isArray(p)) {
+        lastErrorCode = "bad_state";
+        return {
+          ok: false,
+          code: "bad_state",
+          reason: "snapshot payload must be a plain object",
+        };
+      }
+      if (p.mode !== hardwareMode) {
         lastErrorCode = "state_mode_mismatch";
         return {
           ok: false,
@@ -1076,6 +1230,27 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
       if (!decoded || decoded.length !== expectedLen) {
         lastErrorCode = "bad_state";
         return { ok: false, code: "bad_state", reason: "snapshot stateBase64 invalid or length mismatch" };
+      }
+      if (decoded.length <= STATE_OFF_JOYPAD) {
+        lastErrorCode = "bad_state";
+        return { ok: false, code: "bad_state", reason: "snapshot state buffer too short" };
+      }
+      const stateJoypad = decoded[STATE_OFF_JOYPAD] & 0xff;
+      if (p.inputMask !== undefined) {
+        if (
+          typeof p.inputMask !== "number" ||
+          !Number.isInteger(p.inputMask) ||
+          p.inputMask < 0 ||
+          p.inputMask > 0xff ||
+          p.inputMask !== stateJoypad
+        ) {
+          lastErrorCode = "bad_state";
+          return {
+            ok: false,
+            code: "bad_state",
+            reason: "snapshot inputMask invalid or mismatches embedded joypad state",
+          };
+        }
       }
 
       const coreSramLen = exports.gb_get_sram_len() >>> 0;
@@ -1118,10 +1293,10 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
         return { ok: false, code, reason: `gb_load_state failed with code ${rc} (${code})` };
       }
 
-      inputMask = typeof p.inputMask === "number" ? p.inputMask & 0xff : 0;
+      inputMask = stateJoypad;
       frameCount = exports.gb_get_frame_count() >>> 0;
       paused = Boolean(p.paused);
-      frameDirty = true;
+      frameDirty = (exports.gb_get_frame_dirty() >>> 0) !== 0;
       lastErrorCode = null;
       return { ok: true, frameCount, profileId: descriptor.profileId };
     },
@@ -1160,15 +1335,16 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
   });
 }
 
-export function createGbAdapter(options = {}) {
-  return makeProfiledAdapter(GB_SYSTEM_DESCRIPTOR, MODE_DMG, options);
+export function createGbAdapter(rawOptions) {
+  return makeProfiledAdapter(GB_SYSTEM_DESCRIPTOR, MODE_DMG, rawOptions);
 }
 
-export function createGbcAdapter(options = {}) {
-  return makeProfiledAdapter(GBC_SYSTEM_DESCRIPTOR, MODE_CGB, options);
+export function createGbcAdapter(rawOptions) {
+  return makeProfiledAdapter(GBC_SYSTEM_DESCRIPTOR, MODE_CGB, rawOptions);
 }
 
-export function createAdapter(options = {}) {
+export function createAdapter(rawOptions) {
+  const options = rawOptions && typeof rawOptions === "object" ? rawOptions : {};
   const sysId = options.systemId || options.descriptor?.systemId || "gb";
   if (sysId === "gbc") return createGbcAdapter(options);
   if (sysId === "gb") return createGbAdapter(options);

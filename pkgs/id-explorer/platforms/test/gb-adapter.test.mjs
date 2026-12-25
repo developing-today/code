@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import {
   GB_SYSTEM_DESCRIPTOR,
   GBC_SYSTEM_DESCRIPTOR,
+  GB_MAX_FUEL_PER_FRAME,
+  GBC_MAX_FUEL_PER_FRAME,
   validateGbRom,
   validateGbCoreWasm,
   decodeStrictBase64,
@@ -638,7 +640,7 @@ test("oracle: immutable profile_mode on gb_reset and strict gb_load_state valida
   const stateLen = dmg.gb_save_state();
   const statePtr = dmg.gb_get_state_ptr();
   const saved = new Uint8Array(dmg.memory.buffer).slice(statePtr, statePtr + stateLen);
-  assert.equal(stateLen, 82547);
+  assert.equal(stateLen, 174707);
 
   // expected_mode = 0x100 must NOT truncate to 0
   assert.equal(dmg.gb_load_state(stateLen, 0x100), 12, "expected_mode=0x100 must return ERR_INVALID_MODE");
@@ -975,7 +977,7 @@ test("oracle: restore() rejects non-zero base64 padding bits in stateBase64 and 
       );
     };
 
-    // Both stateBase64 (82547 % 3 === 2) and sramBase64 (8192/32768 % 3 === 2) end with single "="
+    // Both stateBase64 (174707 % 3 === 2) and sramBase64 (8192/32768 % 3 === 2) end with single "="
     for (const field of ["stateBase64", "sramBase64"]) {
       const origB64 = snap0.envelope.payload[field];
       assert.equal(origB64.endsWith("="), true, `${name} ${field} must end with '='`);
@@ -1031,4 +1033,583 @@ test("oracle: restore() rejects non-zero base64 padding bits in stateBase64 and 
     assert.equal(okRes.ok, true, `${name}: canonical snapshot must still restore cleanly`);
     assert.equal(adapter.getDiagnostics().frameCount, snap0.envelope.payload.frameCount);
   }
+});
+
+// =========================================================================
+// 7. Round 4 Regression Oracles (Determinism, CGB Double-Speed, CPU Lock,
+//    State Range/Mode Validation, Base64 Linear Scaling, Adapter Hardening)
+// =========================================================================
+
+test("oracle: snapshot/restore preserves exact framebuffer and cur_fb_hash immediately, at VBlank, mid-frame, and with LCD off", () => {
+  // 1. Immediate post-restore framebuffer fidelity (no stale mutated pixels)
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gb.load(homebrewGb).ok, true);
+  assert.equal(gb.getDiagnostics().memBytes, 4 * 1024 * 1024, "WASM memory must stay within 4 MiB initial allocation");
+  for (let i = 0; i < 5; i++) assert.equal(gb.runFrame().ok, true);
+  const frameAt5Hash = sha256Hex(gb.getFrame().rgba);
+  const snap5 = gb.snapshot();
+  assert.equal(snap5.ok, true);
+
+  gb.keyDown("ArrowRight");
+  gb.keyDown("ArrowDown");
+  gb.keyDown("z");
+  for (let i = 0; i < 20; i++) assert.equal(gb.runFrame().ok, true);
+  gb.keyUp("ArrowRight");
+  gb.keyUp("ArrowDown");
+  gb.keyUp("z");
+  const frameAt25Hash = sha256Hex(gb.getFrame().rgba);
+  assert.notEqual(frameAt25Hash, frameAt5Hash);
+
+  assert.equal(gb.restore(snap5.envelope).ok, true);
+  const restoredImmediate = gb.getFrame();
+  assert.equal(restoredImmediate.dirty, true);
+  assert.equal(
+    sha256Hex(restoredImmediate.rgba),
+    frameAt5Hash,
+    "getFrame() immediately after restore() must match restored snapshot pixels, not stale frame 25"
+  );
+  assert.equal(gb.getDiagnostics().memBytes, 4 * 1024 * 1024);
+
+  // 2. VBlank snapshot determinism even after mid-frame cur_fb_hash mutation
+  const refB = createGbAdapter({ coreWasm: coreWasmBytes });
+  const mutB = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(refB.load(homebrewGb).ok, true);
+  assert.equal(mutB.load(homebrewGb).ok, true);
+  for (let i = 0; i < 5; i++) {
+    refB.runFrame();
+    mutB.runFrame();
+  }
+  const snapB = refB.snapshot();
+  assert.equal(snapB.ok, true);
+
+  mutB.keyDown("ArrowRight");
+  for (let i = 0; i < 20; i++) mutB.runFrame();
+  mutB.keyUp("ArrowRight");
+  for (let i = 0; i < 4000; i++) mutB.step(); // dirty cur_fb_hash mid-frame
+  assert.equal(mutB.restore(snapB.envelope).ok, true);
+
+  const rRef = refB.runFrame();
+  const rMut = mutB.runFrame();
+  assert.equal(rMut.frameDirty, rRef.frameDirty, "frameDirty after restore must match clean reference");
+  assert.equal(sha256Hex(mutB.getFrame().rgba), sha256Hex(refB.getFrame().rgba));
+  assert.equal(
+    mutB.snapshot().envelope.payload.stateBase64,
+    refB.snapshot().envelope.payload.stateBase64,
+    "post-restore full state (including prev_fb_hash & cur_fb_hash) must match reference bit-for-bit"
+  );
+
+  // 3. Mid-frame snapshot (~LY 72) determinism — no torn top scanlines
+  const refC = createGbAdapter({ coreWasm: coreWasmBytes });
+  const mutC = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(refC.load(homebrewGb).ok, true);
+  assert.equal(mutC.load(homebrewGb).ok, true);
+  for (let i = 0; i < 5; i++) {
+    refC.runFrame();
+    mutC.runFrame();
+  }
+  for (let i = 0; i < 8500; i++) {
+    refC.step();
+    mutC.step();
+  }
+  const snapC = refC.snapshot();
+  assert.equal(snapC.ok, true);
+  const midRefHash = sha256Hex(refC.getFrame().rgba);
+
+  mutC.keyDown("ArrowRight");
+  mutC.keyDown("z");
+  for (let i = 0; i < 20; i++) mutC.runFrame();
+  mutC.keyUp("ArrowRight");
+  mutC.keyUp("z");
+  assert.equal(mutC.restore(snapC.envelope).ok, true);
+  assert.equal(sha256Hex(mutC.getFrame().rgba), midRefHash, "mid-frame restore must match immediate FB");
+
+  const finRef = refC.runFrame();
+  const finMut = mutC.runFrame();
+  assert.equal(finMut.frameDirty, finRef.frameDirty);
+  assert.equal(sha256Hex(mutC.getFrame().rgba), sha256Hex(refC.getFrame().rgba), "finished mid-frame FB must not tear");
+  assert.equal(
+    mutC.snapshot().envelope.payload.stateBase64,
+    refC.snapshot().envelope.payload.stateBase64,
+    "mid-frame snapshot->restore->finish must match reference bit-for-bit"
+  );
+
+  // 4. LCD-off snapshot restore preserves framebuffer indefinitely without needing a new scanline render
+  const lcdOffRom = makeTestRom([
+    0x3e, 0xff, 0xe0, 0x47, // BGP = 0xFF (all darkest shade)
+    0x00, 0x00, 0x18, 0xfe, // loop with LCD on
+  ]);
+  const lcdGb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(lcdGb.load(lcdOffRom).ok, true);
+  assert.equal(lcdGb.runFrame().ok, true);
+  const darkFrameHash = sha256Hex(lcdGb.getFrame().rgba);
+  const darkSnap = lcdGb.snapshot();
+  // Reset back to post-boot bright frame, then restore darkSnap
+  assert.equal(lcdGb.resetSameRom().ok, true);
+  assert.notEqual(sha256Hex(lcdGb.getFrame().rgba), darkFrameHash);
+  assert.equal(lcdGb.restore(darkSnap.envelope).ok, true);
+  assert.equal(sha256Hex(lcdGb.getFrame().rgba), darkFrameHash);
+});
+
+test("oracle: CGB double-speed mode (KEY1 + STOP) completes 100% of frames with budgetMisses === 0", () => {
+  assert.equal(GB_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, GB_MAX_FUEL_PER_FRAME);
+  assert.equal(GB_MAX_FUEL_PER_FRAME, 100000);
+  assert.equal(GBC_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, GBC_MAX_FUEL_PER_FRAME);
+  assert.equal(GBC_MAX_FUEL_PER_FRAME, 200000);
+
+  // CGB-only ROM: prepare KEY1=1, execute STOP to enter 2x speed, spin with LCD on
+  const dsRom = makeTestRom(
+    [
+      0x3e, 0x01, 0xe0, 0x4d, // LDH (KEY1), A (prepare speed switch)
+      0x10, 0x00,             // STOP -> toggles double_speed = true
+      0x18, 0xfe,             // JR -2
+    ],
+    { cgbFlag: 0xc0 }
+  );
+  const gbc = createGbcAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gbc.load(dsRom).ok, true);
+  for (let i = 1; i <= 6; i++) {
+    const r = gbc.runFrame();
+    assert.equal(r.ok, true);
+    assert.equal(r.completed, true, `frame ${i} must complete in CGB double-speed mode`);
+    assert.equal(r.frameCount, i);
+    assert.equal(r.cycles, r.fuelUsed);
+    // Frame 1 starts at LY=0 (144 lines -> ~131,316 T-cycles); full frames 2..6 cover 154 lines (~140,448 T-cycles)
+    const minExpected = i === 1 ? 130000 : 140000;
+    assert.ok(r.cycles >= minExpected, `frame ${i}: expected >= ${minExpected} CPU T-cycles in 2x speed, got ${r.cycles}`);
+  }
+  const diag = gbc.getDiagnostics();
+  assert.equal(diag.budgetMisses, 0);
+  assert.equal(diag.lastErrorCode, null);
+});
+
+test("oracle: all 11 illegal SM83 opcodes permanently lock CPU across VBlank/joypad/snapshot, and STOP isolates interrupts", () => {
+  const illegalOps = [0xd3, 0xdb, 0xdd, 0xe3, 0xe4, 0xeb, 0xec, 0xed, 0xf4, 0xfc, 0xfd];
+  for (const op of illegalOps) {
+    const rom = makeTestRom([
+      0x3e, 0x01, // LD A, 1
+      0xe0, 0xff, // LDH (IE), A (enable VBlank)
+      0xfb,       // EI
+      op,         // Illegal SM83 opcode -> permanent cpu_locked
+      0x3e, 0x99, // sentinel LD A, 0x99 (MUST NEVER execute!)
+      0x18, 0xfe,
+    ]);
+    // VBlank ISR at 0x0040: LD B, 0x77; RETI
+    rom.set([0x06, 0x77, 0xd9], 0x0040);
+    const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+    assert.equal(gb.load(rom).ok, true);
+
+    gb.step(); // LD A, 1
+    gb.step(); // LDH (IE), A
+    gb.step(); // EI
+    const lockStep = gb.step(); // illegal opcode
+    assert.equal(lockStep.halted, true, `illegal 0x${op.toString(16)} must set halted/locked`);
+    const lockedPc = lockStep.pc;
+
+    // VBlank IRQs + joypad press must NEVER wake cpu_locked
+    assert.equal(gb.runFrame().completed, true);
+    assert.equal(gb.runFrame().completed, true);
+    gb.keyDown("ArrowRight");
+    gb.keyDown("z");
+    const afterWakeAttempt = gb.step();
+    assert.equal(afterWakeAttempt.halted, true, `illegal 0x${op.toString(16)} must NOT wake on VBlank or joypad`);
+    assert.equal(afterWakeAttempt.pc, lockedPc, `PC must stay frozen after illegal 0x${op.toString(16)}`);
+
+    // Snapshot & restore must preserve cpu_locked; resetSameRom must unlock
+    if (op === 0xd3) {
+      gb.keyUp("ArrowRight");
+      gb.keyUp("z");
+      const lockedSnap = gb.snapshot();
+      assert.equal(lockedSnap.ok, true);
+      assert.equal(gb.resetSameRom().ok, true);
+      assert.equal(gb.getDiagnostics().halted, false, "resetSameRom() must clear cpu_locked");
+      assert.equal(gb.restore(lockedSnap.envelope).ok, true);
+      assert.equal(gb.getDiagnostics().halted, true, "restore() must preserve cpu_locked");
+      gb.runFrame();
+      gb.keyDown("ArrowRight");
+      const postRestoreStep = gb.step();
+      assert.equal(postRestoreStep.halted, true);
+      assert.equal(postRestoreStep.pc, lockedPc);
+    }
+  }
+
+  // STOP must NOT dispatch VBlank IRQs or mutate PC/SP while stopped; joypad wakes STOP
+  const stopRom = makeTestRom([
+    0xaf,       // XOR A
+    0xe0, 0x0f, // LDH (IF), A
+    0x3e, 0x01, // LD A, 1
+    0xe0, 0xff, // LDH (IE), A (enable VBlank)
+    0xfb,       // EI
+    0x00,       // NOP (IME now active)
+    0x10, 0x00, // STOP
+    0x3e, 0x55, // LD A, 0x55 (runs only after joypad wake)
+    0x18, 0xfe,
+  ]);
+  stopRom.set([0x3c, 0xd9], 0x0040); // VBlank ISR: INC A; RETI
+  const ex = instantiateRawCore(stopRom, 0);
+  for (let i = 0; i < 7; i++) ex.gb_step_instruction(); // through STOP
+  assert.equal(ex.gb_get_halted(), 1);
+  const pcStopped = ex.gb_get_pc();
+  const spStopped = ex.gb_get_sp();
+
+  // Run 2 full frames (VBlank fires twice) + extra steps — PC and SP must NOT change while stopped
+  assert.equal(ex.gb_run_frame(100000), 1);
+  assert.equal(ex.gb_run_frame(100000), 1);
+  ex.gb_step_instruction();
+  assert.equal(ex.gb_get_pc(), pcStopped, "STOP must not dispatch VBlank IRQ into 0x0040");
+  assert.equal(ex.gb_get_sp(), spStopped, "STOP must not push PC to stack on VBlank");
+  assert.equal(ex.gb_get_halted(), 1);
+
+  // Joypad press wakes STOP cleanly
+  ex.gb_set_input(0x01); // Right
+  ex.gb_step_instruction();
+  assert.equal(ex.gb_get_halted(), 0, "joypad press must wake STOP");
+});
+
+test("oracle: runFrame() sets lastErrorCode='fuel_exhausted', returns error & cycles on budget miss, clears on success", () => {
+  const lcdOffSpin = makeTestRom([
+    0x3e, 0x00, 0xe0, 0x40, // LCDC = 0
+    0x18, 0xfe,             // JR -2
+  ]);
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gb.load(lcdOffSpin).ok, true);
+
+  const failFrame = gb.runFrame();
+  assert.equal(failFrame.ok, true);
+  assert.equal(failFrame.completed, false);
+  assert.equal(failFrame.error, "fuel_exhausted");
+  assert.equal(failFrame.cycles, failFrame.fuelUsed);
+  assert.ok(failFrame.fuelUsed >= GB_MAX_FUEL_PER_FRAME);
+
+  const diagFail = gb.getDiagnostics();
+  assert.equal(diagFail.budgetMisses, 1);
+  assert.equal(diagFail.lastErrorCode, "fuel_exhausted");
+  assert.equal(validateDiagnostics(diagFail).ok, true);
+
+  // Completing a frame on an LCD-on ROM clears lastErrorCode and reports exact cycles
+  const lcdOnSpin = makeTestRom([0x18, 0xfe]);
+  assert.equal(gb.load(lcdOnSpin).ok, true);
+  // Force an error state via bad restore, then confirm completing a frame clears lastErrorCode
+  gb.restore(null);
+  assert.notEqual(gb.getDiagnostics().lastErrorCode, null);
+  const okFrame = gb.runFrame();
+  assert.equal(okFrame.ok, true);
+  assert.equal(okFrame.completed, true);
+  assert.equal(okFrame.error, undefined);
+  assert.equal(okFrame.cycles, okFrame.fuelUsed);
+  assert.ok(okFrame.cycles > 0);
+  assert.equal(gb.getDiagnostics().lastErrorCode, null);
+});
+
+test("oracle: resetSameRom() clears volatile non-battery SRAM (0x02/0x12/0x1A/0x1D) and preserves battery SRAM (0x03/0x13/0x1B/0x1E)", () => {
+  const sramIncCode = [
+    0x3e, 0x0a, 0xea, 0x00, 0x00, // enable RAM (0x0A -> 0x0000)
+    0xfa, 0x00, 0xa0,             // LD A, (0xA000)
+    0x3c,                         // INC A
+    0xea, 0x00, 0xa0,             // LD (0xA000), A
+    0x76,                         // HALT
+  ];
+  for (const cartType of [0x02, 0x12, 0x1a, 0x1d]) {
+    const rom = makeTestRom(sramIncCode, { cartType, ramSizeCode: 0x02 });
+    const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+    assert.equal(gb.load(rom).ok, true);
+    gb.runFrame();
+    const s1 = Buffer.from(gb.snapshot().envelope.payload.sramBase64, "base64");
+    assert.equal(s1[0], 1, `non-battery 0x${cartType.toString(16)} initial write`);
+    assert.equal(gb.resetSameRom().ok, true);
+    gb.runFrame();
+    const s2 = Buffer.from(gb.snapshot().envelope.payload.sramBase64, "base64");
+    assert.equal(s2[0], 1, `non-battery 0x${cartType.toString(16)} SRAM must clear on resetSameRom()`);
+  }
+
+  for (const cartType of [0x03, 0x13, 0x1b, 0x1e]) {
+    const rom = makeTestRom(sramIncCode, { cartType, ramSizeCode: 0x02 });
+    const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+    assert.equal(gb.load(rom).ok, true);
+    gb.runFrame();
+    const s1 = Buffer.from(gb.snapshot().envelope.payload.sramBase64, "base64");
+    assert.equal(s1[0], 1);
+    assert.equal(gb.resetSameRom().ok, true);
+    gb.runFrame();
+    const s2 = Buffer.from(gb.snapshot().envelope.payload.sramBase64, "base64");
+    assert.equal(s2[0], 2, `battery 0x${cartType.toString(16)} SRAM must persist across resetSameRom()`);
+  }
+});
+
+test("oracle: gb_load_state strictly rejects out-of-range scalars, reserved flags2 bits, and DMG/DMG-compat CGB-only flags/banks", () => {
+  const rom = makeTestRom([0x18, 0xfe], { cgbFlag: 0x00 });
+  const dmg = instantiateRawCore(rom, 0);
+  dmg.gb_run_frame(100000);
+  const len = dmg.gb_save_state();
+  const ptr = dmg.gb_get_state_ptr();
+  const baseDmg = new Uint8Array(dmg.memory.buffer).slice(ptr, ptr + len);
+
+  const tryLoad = (ex, mode, buf) => {
+    const copy = buf.slice();
+    resignState(copy);
+    new Uint8Array(ex.memory.buffer).set(copy, ex.gb_get_state_ptr());
+    return ex.gb_load_state(copy.length, mode);
+  };
+
+  // Scalar range violations -> ERR_BAD_STATE (9)
+  const badRangeCases = [
+    ["ppu_ly=154", (b) => { b[16 + 37] = 154; }],
+    ["ppu_mode=4", (b) => { b[16 + 38] = 4; }],
+    ["ppu_dot=456", (b) => { new DataView(b.buffer).setUint32(16 + 40, 456, true); }],
+    ["ppu_dot=0xFFFFFFFD", (b) => { new DataView(b.buffer).setUint32(16 + 40, 0xfffffffd, true); }],
+    ["vram_bank=2", (b) => { b[16 + 20] = 2; }],
+    ["wram_bank=0", (b) => { b[16 + 21] = 0; }],
+    ["wram_bank=8", (b) => { b[16 + 21] = 8; }],
+    ["mbc1_mode=2", (b) => { b[16 + 19] = 2; }],
+    ["hdma_remaining=2064", (b) => { new DataView(b.buffer).setUint16(16 + 28, 2064, true); }],
+    ["flags2 reserved bit 0x20", (b) => { b[16 + 30] |= 0x20; }],
+    ["flags2 reserved bit 0x80", (b) => { b[16 + 30] |= 0x80; }],
+  ];
+  for (const [label, mutate] of badRangeCases) {
+    const buf = baseDmg.slice();
+    mutate(buf);
+    assert.equal(tryLoad(dmg, 0, buf), 9, `${label} must return ERR_BAD_STATE (9)`);
+  }
+
+  // DMG & DMG-compat reject CGB-only flags and banks -> ERR_STATE_MODE_MISMATCH (10)
+  const dmgCompat = instantiateRawCore(rom, 1);
+  dmgCompat.gb_run_frame(100000);
+  const compatLen = dmgCompat.gb_save_state();
+  const baseCompat = new Uint8Array(dmgCompat.memory.buffer).slice(
+    dmgCompat.gb_get_state_ptr(),
+    dmgCompat.gb_get_state_ptr() + compatLen
+  );
+
+  const cgbOnlyMutations = [
+    ["double_speed", (b) => { b[16 + 12] |= 0x40; }],
+    ["key1_prep", (b) => { b[16 + 12] |= 0x80; }],
+    ["hdma_active", (b) => { b[16 + 30] |= 0x01; }],
+    ["vram_bank=1", (b) => { b[16 + 20] = 1; }],
+    ["wram_bank=2", (b) => { b[16 + 21] = 2; }],
+  ];
+  for (const [label, mutate] of cgbOnlyMutations) {
+    const bDmg = baseDmg.slice();
+    mutate(bDmg);
+    assert.equal(tryLoad(dmg, 0, bDmg), 10, `DMG ${label} must return ERR_STATE_MODE_MISMATCH (10)`);
+
+    const bCompat = baseCompat.slice();
+    mutate(bCompat);
+    assert.equal(tryLoad(dmgCompat, 1, bCompat), 10, `DMG-compat ${label} must return ERR_STATE_MODE_MISMATCH (10)`);
+  }
+});
+
+test("oracle: stack-free decodeStrictBase64 decodes 4.5M+ chars linearly without RangeError", () => {
+  const bigValid = "A".repeat(4_500_000);
+  const out = decodeStrictBase64(bigValid, 3_375_000);
+  assert.ok(out instanceof Uint8Array);
+  assert.equal(out.length, 3_375_000);
+  assert.equal(out[0], 0);
+  assert.equal(out[out.length - 1], 0);
+
+  // Non-zero padding bits at tail of 4.5M-char string still rejected cleanly without throwing
+  const bigBadTail = "A".repeat(4_499_996) + "AB==";
+  assert.equal(decodeStrictBase64(bigBadTail), null);
+});
+
+test("oracle: restore() uses frozen check.value exclusively, rejects Array payload, getter TOCTOU, and inputMask tampering", () => {
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gb.load(homebrewGb).ok, true);
+  gb.runFrame();
+  gb.runFrame();
+  const snap = gb.snapshot();
+  assert.equal(snap.ok, true);
+  const liveHash = sha256Hex(gb.getFrame().rgba);
+  const liveDiag = gb.getDiagnostics();
+
+  // 1. Array payload with own __proto__ and save properties must be rejected fail-closed
+  const arrPayload = [];
+  arrPayload.mode = 0;
+  arrPayload.stateBase64 = snap.envelope.payload.stateBase64;
+  arrPayload.sramBase64 = snap.envelope.payload.sramBase64;
+  arrPayload.sramLen = snap.envelope.payload.sramLen;
+  Object.defineProperty(arrPayload, "__proto__", { value: { evil: true }, enumerable: true });
+  const arrRes = gb.restore({ ...snap.envelope, payload: arrPayload });
+  assert.equal(arrRes.ok, false);
+  assert.equal(arrRes.code, "bad_state");
+  assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
+
+  // 2. Stateful getter TOCTOU on stateVersion (999 during validateSaveEnvelope's 4 reads, 1 afterwards)
+  let verReads = 0;
+  const toctouVerEnv = { ...snap.envelope };
+  Object.defineProperty(toctouVerEnv, "stateVersion", {
+    enumerable: true,
+    get() {
+      verReads += 1;
+      return verReads <= 4 ? 999 : 1;
+    },
+  });
+  const verRes = gb.restore(toctouVerEnv);
+  assert.equal(verRes.ok, false);
+  assert.equal(verRes.code, "future_state_version");
+  assert.equal(verReads, 4, "restore() must read stateVersion from frozen check.value, never re-read raw envelope");
+
+  // 3. Stateful getter TOCTOU on payload (clean during validateSaveEnvelope, own-__proto__ on read 3)
+  let payloadReads = 0;
+  const toctouPayloadEnv = { ...snap.envelope };
+  Object.defineProperty(toctouPayloadEnv, "payload", {
+    enumerable: true,
+    get() {
+      payloadReads += 1;
+      if (payloadReads <= 2) return { ...snap.envelope.payload };
+      const evil = { ...snap.envelope.payload };
+      Object.defineProperty(evil, "__proto__", { value: { evil: true }, enumerable: true });
+      return evil;
+    },
+  });
+  const payloadRes = gb.restore(toctouPayloadEnv);
+  assert.equal(payloadRes.ok, true);
+  assert.equal(payloadReads, 2, "restore() must read payload exclusively from frozen check.value");
+
+  // 4. Tampered/invalid payload.inputMask rejected without mutating live state
+  for (const badMask of [0x01, 0xff, -1, 1.5, 256, Number.NaN, "0", null]) {
+    const res = gb.restore({
+      ...snap.envelope,
+      payload: { ...snap.envelope.payload, inputMask: badMask },
+    });
+    assert.equal(res.ok, false, `bad inputMask ${String(badMask)} must be rejected`);
+    assert.equal(res.code, "bad_state");
+    assert.equal(gb.getDiagnostics().frameCount, liveDiag.frameCount);
+  }
+
+  // 5. Omitted payload.inputMask authoritatively syncs JS inputMask from WASM state joypad_state
+  gb.keyDown("ArrowRight"); // mask 0x01
+  const heldSnap = gb.snapshot();
+  assert.equal(heldSnap.envelope.payload.inputMask, 0x01);
+  gb.keyUp("ArrowRight"); // mask 0x00
+  const omittedPayload = { ...heldSnap.envelope.payload };
+  delete omittedPayload.inputMask;
+  assert.equal(gb.restore({ ...heldSnap.envelope, payload: omittedPayload }).ok, true);
+  const upRes = gb.keyUp("ArrowRight");
+  assert.equal(upRes.ok, true);
+  assert.equal(upRes.inputMask, 0x00, "restored JS inputMask must be synced to WASM joypad_state=0x01 so keyUp yields 0x00");
+});
+
+test("oracle: load(), validators, and inputs harden null options, validator limits/profiles, trapping/i64 WASM, ROM TOCTOU, cartId, and prototype keys", () => {
+  const oversizedMem = readFixture("oversized-mem.wasm");
+
+  // 1. Validator limit & profile hardening + null options
+  for (const badLimit of [Number.NaN, -1, 0, 65535, Number.POSITIVE_INFINITY, "16777216", null]) {
+    assert.equal(
+      validateGbCoreWasm(oversizedMem, { maxMemoryBytes: badLimit }).code,
+      "invalid_limit",
+      `maxMemoryBytes=${String(badLimit)} must return invalid_limit`
+    );
+  }
+  assert.equal(validateGbCoreWasm(coreWasmBytes, null).ok, true);
+
+  for (const badProfile of ["gb", "gbc", "", "dmg", 42, null, Object.create(null)]) {
+    assert.equal(
+      validateGbRom(homebrewGbc, { profileId: badProfile }).code,
+      "invalid_profile",
+      `profileId=${typeof badProfile === "string" ? badProfile : typeof badProfile} must return invalid_profile`
+    );
+  }
+  assert.equal(validateGbRom(homebrewGb, { maxRomBytes: Number.NaN }).code, "invalid_limit");
+  assert.equal(validateGbRom(homebrewGb, null).ok, true);
+
+  // 2. Null options to factories and load() never throw TypeError
+  const nullGb = createGbAdapter(null);
+  const nullGbc = createGbcAdapter(null);
+  const nullDefault = createAdapter(null);
+  assert.equal(nullGb.load(homebrewGb, null).code, "missing_core_wasm");
+  assert.equal(nullGbc.load(homebrewGbc, null).code, "missing_core_wasm");
+  assert.equal(nullDefault.load(homebrewGb, null).code, "missing_core_wasm");
+
+  // 3. Whitespace/non-string cartId falls back cleanly so snapshot() never throws
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  const wsLoad = gb.load(homebrewGb, { cartId: "   " });
+  assert.equal(wsLoad.ok, true);
+  assert.ok(wsLoad.cartId.startsWith("gb/cart-"));
+  assert.equal(gb.snapshot().ok, true);
+  gb.runFrame();
+  const priorHash = sha256Hex(gb.getFrame().rgba);
+
+  // 4. Trapping and i64-returning custom coreWasm exports fail closed with wasm_runtime_error without corrupting live state
+  const header = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  const exportNames = [
+    "plaza_abi_version", "gb_load_rom", "gb_get_rom_ptr", "gb_get_rom_cap",
+    "gb_get_fb_ptr", "gb_get_fb_len", "gb_get_sram_ptr", "gb_get_sram_len",
+    "gb_get_state_ptr", "gb_get_state_len", "gb_save_state", "gb_load_state",
+    "gb_reset", "gb_step_instruction", "gb_run_frame", "gb_set_input",
+    "gb_get_pc", "gb_get_cycles", "gb_get_frame_count", "gb_get_halted",
+    "gb_get_fuel_used", "gb_get_frame_dirty", "gb_get_mode", "gb_get_last_error",
+  ];
+  const makeHostileCore = (romPtrTypeIdx, romPtrBody) => {
+    const expSec = [exportNames.length + 1, ...encStr("memory"), 0x02, 0];
+    for (const n of exportNames) {
+      const fnIdx = n === "gb_get_rom_ptr" ? 1 : 0;
+      expSec.push(...encStr(n), 0x00, fnIdx);
+    }
+    return new Uint8Array([
+      ...header,
+      // type 0: () -> i32, type 1: () -> i64
+      ...encSec(1, [2, 0x60, 0, 1, 0x7f, 0x60, 0, 1, 0x7e]),
+      ...encSec(3, [2, 0, romPtrTypeIdx]),
+      ...encSec(5, [1, 0x01, 1, 1]),
+      ...encSec(7, expSec),
+      ...encSec(10, [2, 4, 0, 0x41, 1, 0x0b, romPtrBody.length + 1, 0, ...romPtrBody]),
+    ]);
+  };
+  const trappingWasm = makeHostileCore(0, [0x00, 0x0b]); // unreachable; end
+  const i64Wasm = makeHostileCore(1, [0x42, 0x00, 0x0b]); // i64.const 0; end
+
+  assert.equal(gb.load(homebrewGb, { coreWasm: trappingWasm }).code, "wasm_runtime_error");
+  assert.equal(gb.load(homebrewGb, { coreWasm: i64Wasm }).code, "wasm_runtime_error");
+  assert.equal(sha256Hex(gb.getFrame().rgba), priorHash, "hostile WASM load failure must preserve prior live state");
+
+  // 5. ROM TOCTOU mutation/detach during opts.coreWasm getter cannot poison loaded bytes
+  const refGb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(refGb.load(homebrewGb).ok, true);
+  for (let i = 0; i < 3; i++) refGb.runFrame();
+  const refToctouHash = sha256Hex(refGb.getFrame().rgba);
+
+  const mutRom = homebrewGb.slice();
+  const expectedDigest = sha256Hex(mutRom);
+  const toctouOpts = {
+    get coreWasm() {
+      mutRom[0x0150] ^= 0xff;
+      return coreWasmBytes;
+    },
+  };
+  const toctouLoad = gb.load(mutRom, toctouOpts);
+  assert.equal(toctouLoad.ok, true);
+  assert.equal(toctouLoad.digest, expectedDigest);
+  for (let i = 0; i < 3; i++) gb.runFrame();
+  assert.equal(
+    sha256Hex(gb.getFrame().rgba),
+    refToctouHash,
+    "post-snapshot ROM mutation must not alter executed cartridge bytes"
+  );
+
+  // Detach during opts.coreWasm getter also succeeds cleanly on snapshotted bytes
+  const detBuf = homebrewGb.slice().buffer;
+  const detView = new Uint8Array(detBuf);
+  const detachLoad = gb.load(detView, {
+    get coreWasm() {
+      structuredClone(detBuf, { transfer: [detBuf] });
+      return coreWasmBytes;
+    },
+  });
+  assert.equal(detachLoad.ok, true);
+  assert.equal(detachLoad.digest, expectedDigest);
+  for (let i = 0; i < 3; i++) gb.runFrame();
+  assert.equal(sha256Hex(gb.getFrame().rgba), refToctouHash);
+
+  // 6. Prototype-safe input maps reject Object.prototype keys and non-string keys
+  for (const protoKey of ["toString", "constructor", "__proto__", "valueOf", "hasOwnProperty", Object.create(null), 123]) {
+    const down = gb.keyDown(protoKey);
+    assert.equal(down.ok, false, `keyDown(${typeof protoKey}) must be unmapped_key`);
+    assert.equal(down.code, "unmapped_key");
+    assert.equal(down.inputMask, 0);
+
+    const up = gb.keyUp(protoKey);
+    assert.equal(up.ok, false, `keyUp(${typeof protoKey}) must be unmapped_key`);
+    assert.equal(up.code, "unmapped_key");
+    assert.equal(up.inputMask, 0);
+  }
+  assert.equal(gb.setInput(["toString", "constructor", "__proto__"]).inputMask, 0);
 });

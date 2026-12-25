@@ -45,7 +45,7 @@ const STATE_MAGIC_3: u8 = 'T';
 const STATE_VERSION: u8 = 1;
 // Fixed deterministic snapshot layout size:
 // 16 header + 64 scalar/regs/mapper/ppu/timer + 16384 vram + 32768 wram + 32768 sram
-// + 160 oam + 128 io + 127 hram + 64 bg_cram + 64 obj_cram + 4 fnv1a = 82547
+// + 160 oam + 128 io + 127 hram + 64 bg_cram + 64 obj_cram + 92160 fb + 4 fnv1a = 174707
 const STATE_HEADER_LEN: usize = 16;
 const STATE_SCALARS_LEN: usize = 64;
 const STATE_OFF_SCALARS: usize = STATE_HEADER_LEN;
@@ -57,7 +57,8 @@ const STATE_OFF_IO: usize = STATE_OFF_OAM + OAM_SIZE;
 const STATE_OFF_HRAM: usize = STATE_OFF_IO + IO_SIZE;
 const STATE_OFF_BG_CRAM: usize = STATE_OFF_HRAM + HRAM_SIZE;
 const STATE_OFF_OBJ_CRAM: usize = STATE_OFF_BG_CRAM + CRAM_SIZE;
-const STATE_OFF_CRC: usize = STATE_OFF_OBJ_CRAM + CRAM_SIZE;
+const STATE_OFF_FB: usize = STATE_OFF_OBJ_CRAM + CRAM_SIZE;
+const STATE_OFF_CRC: usize = STATE_OFF_FB + FB_LEN;
 const STATE_LEN: usize = STATE_OFF_CRC + 4;
 
 // Classic DMG 4-shade RGBA palette (crisp olive-emerald Game Boy shades)
@@ -101,6 +102,7 @@ var sram_len: u32 = 0;
 var ram_banks: u32 = 0;
 var mapper_type: u8 = 0; // 0=ROM, 1=MBC1, 3=MBC3, 5=MBC5
 var cart_has_ram: bool = false;
+var cart_has_battery: bool = false;
 var cart_cgb_flag: u8 = 0;
 var profile_mode: u8 = 0; // 0=DMG, 1=CGB (immutable for session)
 var cgb_mode_active: bool = false; // true iff profile_mode==1 && (cgb_flag==0x80 || cgb_flag==0xC0)
@@ -122,6 +124,7 @@ var ime: bool = false;
 var ime_pending: bool = false;
 var halted: bool = false;
 var stopped: bool = false;
+var cpu_locked: bool = false;
 var halt_bug: bool = false;
 var ie_reg: u8 = 0;
 var if_reg: u8 = 0xE1;
@@ -261,6 +264,13 @@ fn cartTypeHasRam(cart_type: u8) bool {
     };
 }
 
+fn cartTypeHasBattery(cart_type: u8) bool {
+    return switch (cart_type) {
+        0x03, 0x13, 0x1B, 0x1E => true,
+        else => false,
+    };
+}
+
 fn computeHeaderChecksum(data: [*]const u8) u8 {
     var x: u8 = 0;
     var i: usize = 0x0134;
@@ -358,6 +368,7 @@ fn initHardwareState(clear_sram: bool) void {
     ime_pending = false;
     halted = false;
     stopped = false;
+    cpu_locked = false;
     halt_bug = false;
     ie_reg = 0x00;
     if_reg = 0xE1;
@@ -1310,9 +1321,11 @@ fn checkInterrupts() u32 {
 }
 
 fn execInstruction() u32 {
+    if (cpu_locked) return 4;
+    if (stopped) return 4;
     const irq_cycles = checkInterrupts();
     if (irq_cycles > 0) return irq_cycles;
-    if (halted or stopped) return 4;
+    if (halted) return 4;
 
     const enable_ime_after = ime_pending;
     ime_pending = false;
@@ -1689,13 +1702,13 @@ fn execInstruction() u32 {
             ime_pending = true;
             break :blk 4;
         },
-        else => blk: { // Illegal SM83 opcode -> deterministic halt
-            halted = true;
+        else => blk: { // Illegal SM83 opcode -> permanent CPU lock until hardware reset
+            cpu_locked = true;
             break :blk 4;
         },
     };
 
-    if (enable_ime_after and op != 0xF3) {
+    if (enable_ime_after and op != 0xF3 and !cpu_locked) {
         ime = true;
     }
     return cycles;
@@ -1704,7 +1717,7 @@ fn execInstruction() u32 {
 fn stepInternal() u32 {
     const cpu_t = execInstruction();
     tickTimers(cpu_t);
-    const ppu_t: u32 = if (double_speed) cpu_t / 2 else cpu_t;
+    const ppu_t: u32 = if (cgb_mode_active and double_speed) cpu_t / 2 else cpu_t;
     tickPpu(if (ppu_t == 0) 1 else ppu_t);
     total_cycles +%= cpu_t;
     return cpu_t;
@@ -1787,6 +1800,7 @@ export fn gb_load_rom(len: u32, mode: u32) u32 {
     const ram_bytes = ramSizeFromCode(rom[0x0149]);
     mapper_type = @intCast(mapperFromCartType(rom[0x0147]));
     cart_has_ram = cartTypeHasRam(rom[0x0147]);
+    cart_has_battery = cartTypeHasBattery(rom[0x0147]);
     sram_len = if (cart_has_ram) @intCast(ram_bytes) else 0;
     ram_banks = sram_len / 0x2000;
     cart_cgb_flag = rom[0x0143];
@@ -1809,8 +1823,8 @@ export fn gb_reset(mode: u32) u32 {
         last_error = ERR_STATE_MODE_MISMATCH;
         return ERR_STATE_MODE_MISMATCH;
     }
-    // Preserve battery-backed SRAM across soft reset
-    initHardwareState(false);
+    // Preserve battery-backed SRAM across soft reset; clear volatile non-battery SRAM.
+    initHardwareState(!cart_has_battery);
     return ERR_OK;
 }
 
@@ -1862,8 +1876,9 @@ export fn gb_set_input(buttons: u32) void {
         const act_irq = ((sel & 0x20) == 0) and ((newly_pressed & 0xF0) != 0);
         if (dir_irq or act_irq) {
             if_reg |= 0x10;
-            halted = false;
-            stopped = false;
+            if (!cpu_locked) {
+                stopped = false;
+            }
         }
     }
 }
@@ -1922,7 +1937,8 @@ export fn gb_save_state() u32 {
     s[30] = (if (hdma_active) @as(u8, 1) else 0) |
         (if (prev_timer_bit) @as(u8, 2) else 0) |
         (if (stat_irq_line) @as(u8, 4) else 0) |
-        (if (window_triggered) @as(u8, 8) else 0);
+        (if (window_triggered) @as(u8, 8) else 0) |
+        (if (cpu_locked) @as(u8, 16) else 0);
     writeU16LE(s, 32, div_counter);
     s[34] = tima_reg;
     s[35] = tma_reg;
@@ -1934,6 +1950,7 @@ export fn gb_save_state() u32 {
     writeU32LE(s, 44, total_cycles);
     writeU32LE(s, 48, frame_count);
     writeU32LE(s, 52, prev_fb_hash);
+    writeU32LE(s, 56, cur_fb_hash);
 
     @memcpy(state_buf[STATE_OFF_VRAM .. STATE_OFF_VRAM + VRAM_SIZE], &vram);
     @memcpy(state_buf[STATE_OFF_WRAM .. STATE_OFF_WRAM + WRAM_SIZE], &wram);
@@ -1943,6 +1960,7 @@ export fn gb_save_state() u32 {
     @memcpy(state_buf[STATE_OFF_HRAM .. STATE_OFF_HRAM + HRAM_SIZE], &hram);
     @memcpy(state_buf[STATE_OFF_BG_CRAM .. STATE_OFF_BG_CRAM + CRAM_SIZE], &bg_cram);
     @memcpy(state_buf[STATE_OFF_OBJ_CRAM .. STATE_OFF_OBJ_CRAM + CRAM_SIZE], &obj_cram);
+    @memcpy(state_buf[STATE_OFF_FB .. STATE_OFF_FB + FB_LEN], &fb);
 
     const crc = fnv1a(state_buf[0..STATE_OFF_CRC]);
     writeU32LE(&state_buf, STATE_OFF_CRC, crc);
@@ -2000,9 +2018,37 @@ export fn gb_load_state(len: u32, expected_mode: u32) u32 {
         return ERR_BAD_STATE;
     }
 
+    const s = state_buf[STATE_OFF_SCALARS..];
+    const flags = s[12];
+    const flags2 = s[30];
+    const next_hdma_remaining = readU16LE(s, 28);
+    // Strict scalar range & reserved-bit validation before committing any state
+    if ((flags2 & 0xE0) != 0 or
+        s[19] > 1 or
+        s[20] > 1 or
+        s[21] == 0 or s[21] > 7 or
+        next_hdma_remaining > 2048 or
+        s[37] >= 154 or
+        s[38] > 3 or
+        readU32LE(s, 40) >= T_CYCLES_PER_LINE)
+    {
+        last_error = ERR_BAD_STATE;
+        return ERR_BAD_STATE;
+    }
+    // Reject CGB-only flags and bank registers in DMG or DMG-compat mode
+    if (expected_cgb_active == 0 and
+        ((flags & 0xC0) != 0 or (flags2 & 0x01) != 0 or s[20] != 0 or s[21] != 1))
+    {
+        last_error = ERR_STATE_MODE_MISMATCH;
+        return ERR_STATE_MODE_MISMATCH;
+    }
+    if ((flags2 & 0x01) != 0 and next_hdma_remaining == 0) {
+        last_error = ERR_BAD_STATE;
+        return ERR_BAD_STATE;
+    }
+
     // All checks passed — now commit state
     cgb_mode_active = expected_cgb_active != 0;
-    const s = state_buf[STATE_OFF_SCALARS..];
     reg_a = s[0];
     reg_f = s[1] & 0xF0;
     reg_b = s[2];
@@ -2013,7 +2059,6 @@ export fn gb_load_state(len: u32, expected_mode: u32) u32 {
     reg_l = s[7];
     reg_sp = readU16LE(s, 8);
     reg_pc = readU16LE(s, 10);
-    const flags = s[12];
     ime = (flags & 1) != 0;
     ime_pending = (flags & 2) != 0;
     halted = (flags & 4) != 0;
@@ -2028,18 +2073,18 @@ export fn gb_load_state(len: u32, expected_mode: u32) u32 {
     rom_bank_low = readU16LE(s, 16);
     bank_high = s[18];
     mbc1_mode = s[19];
-    vram_bank = s[20] & 1;
-    wram_bank = if ((s[21] & 7) == 0) 1 else (s[21] & 7);
+    vram_bank = s[20];
+    wram_bank = s[21];
     bcps_reg = s[22] & 0xBF;
     ocps_reg = s[23] & 0xBF;
     hdma_src = readU16LE(s, 24);
     hdma_dst = readU16LE(s, 26);
-    hdma_remaining = readU16LE(s, 28);
-    const flags2 = s[30];
+    hdma_remaining = next_hdma_remaining;
     hdma_active = (flags2 & 1) != 0;
     prev_timer_bit = (flags2 & 2) != 0;
     stat_irq_line = (flags2 & 4) != 0;
     window_triggered = (flags2 & 8) != 0;
+    cpu_locked = (flags2 & 16) != 0;
     div_counter = readU16LE(s, 32);
     tima_reg = s[34];
     tma_reg = s[35];
@@ -2051,6 +2096,7 @@ export fn gb_load_state(len: u32, expected_mode: u32) u32 {
     total_cycles = readU32LE(s, 44);
     frame_count = readU32LE(s, 48);
     prev_fb_hash = readU32LE(s, 52);
+    cur_fb_hash = readU32LE(s, 56);
 
     @memcpy(&vram, state_buf[STATE_OFF_VRAM .. STATE_OFF_VRAM + VRAM_SIZE]);
     @memcpy(&wram, state_buf[STATE_OFF_WRAM .. STATE_OFF_WRAM + WRAM_SIZE]);
@@ -2060,6 +2106,7 @@ export fn gb_load_state(len: u32, expected_mode: u32) u32 {
     @memcpy(&hram, state_buf[STATE_OFF_HRAM .. STATE_OFF_HRAM + HRAM_SIZE]);
     @memcpy(&bg_cram, state_buf[STATE_OFF_BG_CRAM .. STATE_OFF_BG_CRAM + CRAM_SIZE]);
     @memcpy(&obj_cram, state_buf[STATE_OFF_OBJ_CRAM .. STATE_OFF_OBJ_CRAM + CRAM_SIZE]);
+    @memcpy(&fb, state_buf[STATE_OFF_FB .. STATE_OFF_FB + FB_LEN]);
 
     frame_dirty = true;
     last_error = ERR_OK;
@@ -2091,7 +2138,7 @@ export fn gb_get_frame_count() u32 {
     return frame_count;
 }
 export fn gb_get_halted() u32 {
-    return if (halted or stopped) 1 else 0;
+    return if (halted or stopped or cpu_locked) 1 else 0;
 }
 export fn gb_get_last_error() u32 {
     return last_error;
