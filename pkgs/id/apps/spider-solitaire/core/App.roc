@@ -267,7 +267,7 @@ abandoning = |model| if model.over == 0 and model.moves > 0 { { ..model, losses:
 start_game : U64, U64, Model, Bool -> Model
 start_game = |seed, suits, from, keep_counters| {
     fresh = new_game(seed, suits)
-    paid = min_u64(from.debt, fresh.score)
+    paid = RocNum.min_u64(from.debt, fresh.score)
     {
         ..fresh,
         score: fresh.score - paid,
@@ -308,7 +308,7 @@ handle_next = |model|
 ## never free at score 0. Debt is settled from the next game's score.
 charge : Model, U64 -> Model
 charge = |model, amount| {
-    paid = min_u64(model.score, amount)
+    paid = RocNum.min_u64(model.score, amount)
     { ..model, score: model.score - paid, debt: model.debt + (amount - paid) }
 }
 
@@ -572,7 +572,7 @@ handle_undo = |model|
         if restored.seed != model.seed or restored.suits != model.suits or restored.prev != "" or restored.over != 0 {
             { ..model, last_msg: "ERROR: nothing_to_undo" }
         } else {
-            base = { ..restored, score: min_u64(restored.score, model.score), debt: if restored.debt > model.debt { restored.debt } else { model.debt } }
+            base = { ..restored, score: RocNum.min_u64(restored.score, model.score), debt: if restored.debt > model.debt { restored.debt } else { model.debt } }
             paid = charge(base, undo_cost)
             { ..paid, prev: "", hints: if restored.hints > model.hints { restored.hints } else { model.hints }, undos: model.undos + 1, wins: model.wins, losses: model.losses, steps: model.steps, last_msg: "UNDO (-${U64.to_str(undo_cost)} pts, ${U64.to_str(max_undos - model.undos - 1)} undos left)" }
         }
@@ -656,9 +656,9 @@ danger_line = |model|
     } else if List.is_empty(model.stock) {
         "DANGER: stock empty, no more deals; ${U64.to_str(down_total(model))} cards still face down"
     } else if model.debt > 0 {
-        "DANGER: debt ${U64.to_str(model.debt)} is settled from the next game's score; ${U64.to_str(max_hints - min_u64(model.hints, max_hints))} hints and ${U64.to_str(max_undos - min_u64(model.undos, max_undos))} undos left"
+        "DANGER: debt ${U64.to_str(model.debt)} is settled from the next game's score; ${U64.to_str(max_hints - RocNum.min_u64(model.hints, max_hints))} hints and ${U64.to_str(max_undos - RocNum.min_u64(model.undos, max_undos))} undos left"
     } else {
-        "DANGER: ${U64.to_str(down_total(model))} cards face down, ${U64.to_str(deals_left(model))} deals left; ${U64.to_str(max_hints - min_u64(model.hints, max_hints))} hints and ${U64.to_str(max_undos - min_u64(model.undos, max_undos))} undos left"
+        "DANGER: ${U64.to_str(down_total(model))} cards face down, ${U64.to_str(deals_left(model))} deals left; ${U64.to_str(max_hints - RocNum.min_u64(model.hints, max_hints))} hints and ${U64.to_str(max_undos - RocNum.min_u64(model.undos, max_undos))} undos left"
     }
 
 projection : Model -> List(Str)
