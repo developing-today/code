@@ -31,6 +31,6 @@ bash stdio/build.sh
 
 ## Manifest metadata
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/lunar-lander` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/lunar-lander-web.wasm"`.
+`app.toml` (`id = "lunar-lander"`, `name = "Lunar Lander"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "simulation"]`, `[program]` `kind = "roc-world"` with `source = "program/"`, `[interfaces.web]` `mode = "adapter"` at route `/lunar-lander`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/lunar-lander-web.wasm"`. `game/Game.roc` subscribes to `time.tick:100` while `model.outcome == "flying"` and includes 20 inline `expect` tests.
 
 Buttons: [< Tilt] [^ Thrust] [v Coast] [> Tilt] [Level] [Next] [Reset]. Text input stays available (tick/step/next/reset); ~ pops out the terminal.
