@@ -194,13 +194,16 @@ apply_line_cmd = |model, raw_line| {
                 stdio_reply: "GRAPH objects=${U64.to_str(List.len(model.objects))} collections=${U64.to_str(List.len(model.collections))} transclusions=${U64.to_str(List.len(model.transclusions))}",
             }
         }
-        "help" => {
-            ..model,
-            stdio_reply: "COMMANDS: object <id> <body> | parent <child> <parent> | collect <col> <obj> | transclude <live|snapshot> <target> | graph-plan | list | quit",
-        }
+        "reset" => init(0)
+        "clear" => init(0)
+        "help" => { ..model, stdio_reply: help_text }
+        "usage" => { ..model, stdio_reply: help_text }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
 }
+
+help_text : Str
+help_text = "COMMANDS: object <id> <body> | parent <child> <parent> | collect <col> <obj> | transclude <live|snapshot> <target> | graph-plan | list | reset | clear | help | usage | quit"
 
 # --- Domain operations -----------------------------------------------------
 
@@ -379,7 +382,12 @@ view = |model| {
                 ),
             ]),
         ]),
-        [Ui.action("new_obj", "object", "New Object"), Ui.action("transclude", "transclude", "Transclude")],
+        [
+            Ui.action("new_obj", "object", "New Object"),
+            Ui.action("transclude", "transclude", "Transclude"),
+            Ui.action("reset", "reset", "Reset"),
+            Ui.action("help", "help", "Help"),
+        ],
     )
     Ui.render_json(doc)
 }
@@ -574,4 +582,23 @@ expect {
     App.graph_plan(m2) == "{\"operations\":[]}" and
         proposed == "{\"operations\":[{\"op\":\"link\",\"from\":\"content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"relation\":\"parent\",\"to\":\"content/raw-blake3-256.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"note\":\"\",\"undirected\":false}]}" and
         proposed == App.graph_plan(restore(snapshot(m3)))
+}
+
+# Interactive help/usage enumerate real commands, reset/clear return init(0), invalid command reports error.
+expect {
+    m1 = stdio_update(stdio_update(init(0), "object n1 hello"), "collect c1 n1")
+    helped = stdio_update(m1, "help")
+    used = stdio_update(m1, "usage")
+    bad = stdio_update(m1, "bogus")
+    Str.starts_with(stdio_view(helped), "COMMANDS:")
+    and Str.contains(stdio_view(helped), "object <id> <body>")
+    and Str.contains(stdio_view(helped), "reset")
+    and Str.contains(stdio_view(helped), "clear")
+    and stdio_view(used) == stdio_view(helped)
+    and List.len(helped.objects) == 1
+    and stdio_update(m1, "reset") == init(0)
+    and stdio_update(m1, "clear") == init(0)
+    and Str.starts_with(stdio_view(bad), "ERR:")
+    and Str.contains(view(init(0)), "\"help\"")
+    and Str.contains(view(init(0)), "\"reset\"")
 }

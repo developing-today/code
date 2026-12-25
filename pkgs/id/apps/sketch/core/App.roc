@@ -286,13 +286,16 @@ stdio_update = |model, raw_line| {
             tomb = List.keep_if(model.strokes, |s| !s.alive)
             { ..model, stdio_reply: "SKETCH visible=${U64.to_str(List.len(vis))} tombstones=${U64.to_str(List.len(tomb))}" }
         }
-        "help" => {
-            ..model,
-            stdio_reply: "COMMANDS: rect|line|circle|text <id> <x> <y> [label] | undo <id> | copy <new> <old> | svg | list | quit",
-        }
+        "reset" => init(0)
+        "clear" => init(0)
+        "help" => { ..model, stdio_reply: help_text }
+        "usage" => { ..model, stdio_reply: help_text }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
 }
+
+help_text : Str
+help_text = "COMMANDS: rect|line|circle|text <id> <x> <y> [label] | undo <id> | copy <new> <old> | svg | list | reset | clear | help | usage | quit"
 
 stdio_view : Model -> Str
 stdio_view = |model| Line.format_line(model.stdio_reply)
@@ -588,4 +591,21 @@ expect {
     m0 = update(init(1), 1, "{\"kind\":\"BeginDraft\",\"x\":1,\"y\":2}")
     restored = restore(snapshot(m0))
     !restored.draft_active and restore("bad").outcome == "init"
+}
+
+# Interactive help/usage enumerate real commands, reset/clear return init(0), invalid command reports error.
+expect {
+    m1 = stdio_update(stdio_update(init(0), "rect r1 10 20"), "circle c1 50 60")
+    helped = stdio_update(m1, "help")
+    used = stdio_update(m1, "usage")
+    bad = stdio_update(m1, "bogus")
+    Str.starts_with(stdio_view(helped), "COMMANDS:")
+    and Str.contains(stdio_view(helped), "rect|line|circle|text")
+    and Str.contains(stdio_view(helped), "reset")
+    and Str.contains(stdio_view(helped), "clear")
+    and stdio_view(used) == stdio_view(helped)
+    and List.len(helped.strokes) == 2
+    and stdio_update(m1, "reset") == init(0)
+    and stdio_update(m1, "clear") == init(0)
+    and Str.starts_with(stdio_view(bad), "ERR:")
 }

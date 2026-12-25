@@ -116,11 +116,9 @@ update = |model, _pid, raw_ev| {
                 last_msg: "STATUS connected=${conn_str} host=${model.host} port=${U64.to_str(model.port)} NAWS=${U64.to_str(model.cols)}x${U64.to_str(model.rows)} TTYPE=${model.term_type}",
             }
         }
-        "help" => {
-            ..model,
-            steps: model.steps + 1,
-            last_msg: "COMMANDS: connect <host> [port] [overlay=true|false] | iac <will|wont|do|dont> <echo|sga|naws|ttype> | resize <cols> <rows> | ttype <name> | send <text> | disconnect | quit",
-        }
+        "reset" => init(0)
+        "help" => { ..model, steps: model.steps + 1, last_msg: help_text }
+        "usage" => { ..model, steps: model.steps + 1, last_msg: help_text }
         "quit" => {
             ..model,
             connected: Bool.False,
@@ -134,6 +132,9 @@ update = |model, _pid, raw_ev| {
         }
     }
 }
+
+help_text : Str
+help_text = "COMMANDS: connect <host> [port] [overlay=true|false] | iac <will|wont|do|dont> <echo|sga|naws|ttype> | resize <cols> <rows> | ttype <name> | send <text> | disconnect | status | reset | help | usage | quit"
 
 handle_connect : Model, Line.Command -> Model
 handle_connect = |model, cmd| {
@@ -440,6 +441,8 @@ layout = |model, width, height| {
         Ui.action("connect_local", "connect 127.0.0.1 23", "Connect Loopback"),
         Ui.action("resize_wide", "resize 120 40", "Resize 120x40"),
         Ui.action("disconnect", "disconnect", "Disconnect"),
+        Ui.action("reset", "reset", "Reset"),
+        Ui.action("help", "help", "Help"),
     ])
     Ui.render_json(doc)
 }
@@ -746,4 +749,23 @@ expect {
     and records(rt) == records(m4)
     and view(rt) == view(m4)
     and snapshot(bad) == snapshot(init(0))
+}
+
+# 8. Interactive help/usage enumerate real commands, reset returns init(0), invalid command reports error.
+expect {
+    m1 = update(update(init(0), 1, "connect 127.0.0.1 2323"), 1, "resize 120 40")
+    helped = update(m1, 1, "help")
+    used = update(m1, 1, "usage")
+    bad = update(m1, 1, "bogus")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "connect <host>")
+    and Str.contains(helped.last_msg, "status")
+    and Str.contains(helped.last_msg, "reset")
+    and used.last_msg == helped.last_msg
+    and helped.connected
+    and helped.cols == 120
+    and update(m1, 1, "reset") == init(0)
+    and Str.starts_with(bad.last_msg, "ERROR:")
+    and Str.contains(view(init(0)), "\"help\"")
+    and Str.contains(view(init(0)), "\"reset\"")
 }
