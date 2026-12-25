@@ -26,9 +26,12 @@ export const MAX_DPR = 4;
 const DEFAULT_BOARD_W = 48;
 const DEFAULT_BOARD_H = 24;
 const DEFAULT_LETTERBOX = "#090d1b";
+const MAX_CANVAS_DIM = 8192;
+const MAX_SCAN_FACTOR = 4;
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/g;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const NORMALIZED_SCENES = new WeakSet();
 const TEXT_ENCODER = typeof TextEncoder === "function" ? new TextEncoder() : null;
 
 // --- Canonical Grove 33-color palette & theme ramps (id-sprites/web/art.mjs) -
@@ -129,16 +132,27 @@ function clampInt(value, min, max, fallback = 0) {
   return n === 0 ? 0 : n;
 }
 
+function toBoolFlag(value) {
+  if (typeof value === "string") {
+    const bounded = value.length > 16 ? value.slice(0, 16) : value;
+    const lower = bounded.trim().toLowerCase();
+    return lower === "true" || lower === "1" || lower === "yes";
+  }
+  return Boolean(value);
+}
+
 function safeString(value, maxLen = 64, fallback = "") {
   if (typeof value !== "string") return fallback;
-  const clean = value.replace(CONTROL_CHAR_RE, "").trim();
+  const bounded = value.length > maxLen * 4 ? value.slice(0, maxLen * 4) : value;
+  const clean = bounded.replace(CONTROL_CHAR_RE, "").trim();
   if (!clean) return fallback;
   return clean.length > maxLen ? clean.slice(0, maxLen) : clean;
 }
 
 function safeSpriteName(value) {
   if (typeof value !== "string") return "";
-  const clean = value.replace(CONTROL_CHAR_RE, "").trim();
+  const bounded = value.length > 256 ? value.slice(0, 256) : value;
+  const clean = bounded.replace(CONTROL_CHAR_RE, "").trim();
   if (!clean || clean.length > 64 || FORBIDDEN_KEYS.has(clean)) return "";
   return clean;
 }
@@ -168,7 +182,7 @@ export function resolvePalette(input, themeHint = "grove") {
       ? PALETTE_THEMES[themeHint]
       : GROVE_PALETTE;
   if (typeof input === "string") {
-    const key = input.trim().toLowerCase();
+    const key = (input.length > 64 ? input.slice(0, 64) : input).trim().toLowerCase();
     return hasOwn(PALETTE_THEMES, key) ? [...PALETTE_THEMES[key]] : [...base];
   }
   if (!Array.isArray(input)) {
@@ -178,6 +192,7 @@ export function resolvePalette(input, themeHint = "grove") {
   out[0] = "";
   const limit = Math.min(input.length, 33);
   for (let i = 1; i < limit; i++) {
+    if (!hasOwn(input, i)) continue;
     const valid = validateColor(input[i], null);
     if (valid !== null) out[i] = valid;
   }
@@ -233,66 +248,76 @@ export function decodeAsciiPixels(str, expectedLen) {
  * validated hex strings ("" for transparent), or an ASCII string (`byte - 48`).
  */
 export function normalizeSpriteDef(def) {
-  if (!isPlainObject(def) || hasDangerousKeys(def)) return null;
-  const name = safeSpriteName(readOwn(def, "name"));
-  if (!name) return null;
+  try {
+    if (!isPlainObject(def) || hasDangerousKeys(def)) return null;
+    const name = safeSpriteName(readOwn(def, "name"));
+    if (!name) return null;
 
-  const rawW = readOwn(def, "width") ?? readOwn(def, "w");
-  const rawH = readOwn(def, "height") ?? readOwn(def, "h");
-  if (typeof rawW !== "number" || typeof rawH !== "number") return null;
-  if (!Number.isInteger(rawW) || !Number.isInteger(rawH)) return null;
-  if (rawW < 1 || rawW > MAX_SPRITE_DIM || rawH < 1 || rawH > MAX_SPRITE_DIM) return null;
+    const rawW = readOwn(def, "width") ?? readOwn(def, "w");
+    const rawH = readOwn(def, "height") ?? readOwn(def, "h");
+    if (typeof rawW !== "number" || typeof rawH !== "number") return null;
+    if (!Number.isInteger(rawW) || !Number.isInteger(rawH)) return null;
+    if (rawW < 1 || rawW > MAX_SPRITE_DIM || rawH < 1 || rawH > MAX_SPRITE_DIM) return null;
 
-  const expected = rawW * rawH;
-  const rawPixels = readOwn(def, "pixels") ?? readOwn(def, "data");
-  let pixels = null;
-  let colors = null;
+    const expected = rawW * rawH;
+    const rawPixels = readOwn(def, "pixels") ?? readOwn(def, "data");
+    let pixels = null;
+    let colors = null;
 
-  if (typeof rawPixels === "string") {
-    pixels = decodeAsciiPixels(rawPixels, expected);
-    if (!pixels) return null;
-  } else if (Array.isArray(rawPixels) || rawPixels instanceof Uint8Array) {
-    if (rawPixels.length !== expected) return null;
-    let isColorArray = false;
-    if (Array.isArray(rawPixels)) {
-      for (let i = 0; i < expected; i++) {
-        if (typeof rawPixels[i] === "string") {
-          isColorArray = true;
-          break;
+    if (typeof rawPixels === "string") {
+      pixels = decodeAsciiPixels(rawPixels, expected);
+      if (!pixels) return null;
+    } else if (Array.isArray(rawPixels) || rawPixels instanceof Uint8Array) {
+      if (rawPixels.length !== expected) return null;
+      let isColorArray = false;
+      if (Array.isArray(rawPixels)) {
+        for (let i = 0; i < expected; i++) {
+          if (!hasOwn(rawPixels, i)) continue;
+          if (typeof rawPixels[i] === "string") {
+            isColorArray = true;
+            break;
+          }
         }
       }
-    }
-    if (isColorArray) {
-      colors = new Array(expected);
-      for (let i = 0; i < expected; i++) {
-        const entry = rawPixels[i];
-        colors[i] = entry === "" || entry === null ? "" : validateColor(entry, "");
+      if (isColorArray) {
+        colors = new Array(expected);
+        for (let i = 0; i < expected; i++) {
+          if (!hasOwn(rawPixels, i)) {
+            colors[i] = "";
+            continue;
+          }
+          const entry = rawPixels[i];
+          colors[i] = entry === "" || entry === null ? "" : validateColor(entry, "");
+        }
+      } else {
+        pixels = new Uint8Array(expected);
+        for (let i = 0; i < expected; i++) {
+          if (!hasOwn(rawPixels, i)) continue;
+          const v = rawPixels[i];
+          pixels[i] =
+            typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 32 ? v : 0;
+        }
       }
     } else {
-      pixels = new Uint8Array(expected);
-      for (let i = 0; i < expected; i++) {
-        const v = rawPixels[i];
-        pixels[i] =
-          typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 32 ? v : 0;
-      }
+      return null;
     }
-  } else {
+
+    const rawFrameMs = readOwn(def, "frame_ms") ?? readOwn(def, "frameMs");
+    const frameMs = clampInt(rawFrameMs, 16, 10000, 160);
+    const slot = safeString(readOwn(def, "slot"), 24, "entity");
+
+    return {
+      name,
+      width: rawW,
+      height: rawH,
+      pixels,
+      colors,
+      frameMs,
+      slot,
+    };
+  } catch {
     return null;
   }
-
-  const rawFrameMs = readOwn(def, "frame_ms") ?? readOwn(def, "frameMs");
-  const frameMs = clampInt(rawFrameMs, 16, 10000, 160);
-  const slot = safeString(readOwn(def, "slot"), 24, "entity");
-
-  return {
-    name,
-    width: rawW,
-    height: rawH,
-    pixels,
-    colors,
-    frameMs,
-    slot,
-  };
 }
 
 function buildRowRuns(sprite, palette, flipX, flipY, tint) {
@@ -408,18 +433,31 @@ function defaultCanvasFactory(w, h) {
  * Safe against prototype pollution and memory exhaustion.
  */
 export function createSpriteAtlas(opts = {}) {
-  const maxSprites = clampInt(opts.maxSprites, 1, MAX_ATLAS_SPRITES, MAX_ATLAS_SPRITES);
-  const maxCache = clampInt(opts.maxCache, 1, MAX_BITMAP_CACHE, MAX_BITMAP_CACHE);
+  const safeOpts = isPlainObject(opts) ? opts : {};
+  const maxSprites = clampInt(safeOpts.maxSprites, 1, MAX_ATLAS_SPRITES, MAX_ATLAS_SPRITES);
+  const maxCache = clampInt(safeOpts.maxCache, 1, MAX_BITMAP_CACHE, MAX_BITMAP_CACHE);
   const canvasFactory =
-    opts.canvasFactory === null ? null : opts.canvasFactory || defaultCanvasFactory;
+    safeOpts.canvasFactory === null ? null : safeOpts.canvasFactory || defaultCanvasFactory;
 
   const sprites = new Map();
   const cache = new Map();
+
+  function releaseCacheEntry(entry) {
+    if (entry && entry.canvas) {
+      try {
+        entry.canvas.width = 0;
+        entry.canvas.height = 0;
+      } catch {
+        // Ignore read-only/detached canvas objects during cleanup.
+      }
+    }
+  }
 
   function evictCacheIfNeeded() {
     while (cache.size >= maxCache) {
       const oldest = cache.keys().next().value;
       if (oldest === undefined) break;
+      releaseCacheEntry(cache.get(oldest));
       cache.delete(oldest);
     }
   }
@@ -431,17 +469,23 @@ export function createSpriteAtlas(opts = {}) {
     sprites.set(norm.name, norm);
     // Invalidate stale cached variants for this sprite name.
     const prefix = norm.name + "\0";
-    for (const key of cache.keys()) {
-      if (key.startsWith(prefix)) cache.delete(key);
+    for (const [key, entry] of cache.entries()) {
+      if (key.startsWith(prefix)) {
+        releaseCacheEntry(entry);
+        cache.delete(key);
+      }
     }
     return true;
   }
 
   function registerManifest(manifest) {
+    const scanCap = maxSprites * MAX_SCAN_FACTOR;
     if (Array.isArray(manifest)) {
+      const limit = Math.min(manifest.length, scanCap);
       let count = 0;
-      for (const entry of manifest) {
-        if (register(entry)) count++;
+      for (let i = 0; i < limit; i++) {
+        if (!hasOwn(manifest, i)) continue;
+        if (register(manifest[i])) count++;
       }
       return count;
     }
@@ -450,9 +494,12 @@ export function createSpriteAtlas(opts = {}) {
     if (!Array.isArray(list)) return 0;
     const defaultW = readOwn(manifest, "w") ?? readOwn(manifest, "width");
     const defaultH = readOwn(manifest, "h") ?? readOwn(manifest, "height");
+    const limit = Math.min(list.length, scanCap);
     let count = 0;
-    for (const entry of list) {
-      if (!isPlainObject(entry)) continue;
+    for (let i = 0; i < limit; i++) {
+      if (!hasOwn(list, i)) continue;
+      const entry = list[i];
+      if (!isPlainObject(entry) || hasDangerousKeys(entry)) continue;
       const merged =
         readOwn(entry, "width") === undefined && readOwn(entry, "w") === undefined && defaultW
           ? { ...entry, w: defaultW, h: defaultH }
@@ -464,11 +511,12 @@ export function createSpriteAtlas(opts = {}) {
 
   function getBitmap(name, palette = GROVE_PALETTE, renderOpts = {}) {
     if (!sprites.has(name)) return null;
+    const safeRenderOpts = isPlainObject(renderOpts) ? renderOpts : {};
     const sprite = sprites.get(name);
     const pal = resolvePalette(palette);
-    const flipX = Boolean(renderOpts.flipX);
-    const flipY = Boolean(renderOpts.flipY);
-    const tint = renderOpts.tint ? validateColor(renderOpts.tint, null) : null;
+    const flipX = toBoolFlag(safeRenderOpts.flipX);
+    const flipY = toBoolFlag(safeRenderOpts.flipY);
+    const tint = safeRenderOpts.tint ? validateColor(safeRenderOpts.tint, null) : null;
     const palKey = pal.join(",");
     const cacheKey = `${name}\0${palKey}\0${tint || ""}\0${flipX ? 1 : 0}\0${flipY ? 1 : 0}`;
     if (cache.has(cacheKey)) return cache.get(cacheKey);
@@ -500,6 +548,9 @@ export function createSpriteAtlas(opts = {}) {
     },
     getBitmap,
     clear() {
+      for (const entry of cache.values()) {
+        releaseCacheEntry(entry);
+      }
       sprites.clear();
       cache.clear();
     },
@@ -510,7 +561,7 @@ export function createSpriteAtlas(opts = {}) {
 
 const STAR_SWARM_KINDS = ["drone", "wasp", "flagship", "queen"];
 const EMBER_ENEMY_KINDS = ["slime", "octo", "knight", "ghost", "warden"];
-const EMBER_PROJ_KINDS = ["bolt", "pebble", "boomerang", "bomb", "slash"];
+const EMBER_PROJ_KINDS = ["pebble", "ember", "boomerang", "bomb", "slash"];
 const ROLE_ORDER = Object.freeze({
   prop: 0,
   pickup: 1,
@@ -581,25 +632,25 @@ function normalizeEntity(raw, index, fallbackW, fallbackH, defaultSpritePrefix =
     dir = clampInt(rawDir, -4, 4, 0);
     if (dir < 0) facingFlipX = true;
   } else if (typeof rawDir === "string") {
-    const d = rawDir.toLowerCase();
-    if (d === "left" || d === "l" || d === "west" || d === "w") {
+    const d = (rawDir.length > 16 ? rawDir.slice(0, 16) : rawDir).trim().toLowerCase();
+    if (d === "left" || d === "l" || d === "west" || d === "w" || d === "<") {
       dir = -1;
       facingFlipX = true;
-    } else if (d === "right" || d === "r" || d === "east" || d === "e") {
+    } else if (d === "right" || d === "r" || d === "east" || d === "e" || d === ">") {
       dir = 1;
     }
   }
 
   const flipRaw = readOwn(raw, "flip");
   const flipX =
-    Boolean(readOwn(raw, "flipX") ?? readOwn(raw, "flip_x")) ||
+    toBoolFlag(readOwn(raw, "flipX") ?? readOwn(raw, "flip_x")) ||
     flipRaw === true ||
     flipRaw === "x" ||
     flipRaw === "h" ||
     flipRaw === "xy" ||
     facingFlipX;
   const flipY =
-    Boolean(readOwn(raw, "flipY") ?? readOwn(raw, "flip_y")) ||
+    toBoolFlag(readOwn(raw, "flipY") ?? readOwn(raw, "flip_y")) ||
     flipRaw === "y" ||
     flipRaw === "v" ||
     flipRaw === "xy";
@@ -799,9 +850,9 @@ function unwrapSceneInput(raw) {
       inner = parsedInner.value;
     }
     if (!isPlainObject(inner) || hasDangerousKeys(inner)) return null;
-    return inner;
+    return { scene: inner, envelope: obj };
   }
-  return obj;
+  return { scene: obj, envelope: null };
 }
 
 function looksLikeScene(obj) {
@@ -858,8 +909,10 @@ function detectFormat(obj) {
  */
 export function normalizeScene(raw) {
   try {
-    const obj = unwrapSceneInput(raw);
-    if (!obj || !looksLikeScene(obj)) return null;
+    const unwrapped = unwrapSceneInput(raw);
+    if (!unwrapped || !looksLikeScene(unwrapped.scene)) return null;
+    const obj = unwrapped.scene;
+    const envelope = unwrapped.envelope;
 
     const format = detectFormat(obj);
     const w = clampInt(readOwn(obj, "w") ?? readOwn(obj, "width"), 1, MAX_BOARD_DIM, DEFAULT_BOARD_W);
@@ -909,12 +962,13 @@ export function normalizeScene(raw) {
         : null;
 
     const camRaw = readOwn(obj, "camera") ?? readOwn(obj, "cam");
-    const camera = isPlainObject(camRaw)
-      ? {
-          x: clampNumber(readOwn(camRaw, "x"), -MAX_COORD, MAX_COORD, 0),
-          y: clampNumber(readOwn(camRaw, "y"), -MAX_COORD, MAX_COORD, 0),
-        }
-      : { x: 0, y: 0 };
+    const camera =
+      isPlainObject(camRaw) && !hasDangerousKeys(camRaw)
+        ? {
+            x: clampNumber(readOwn(camRaw, "x"), -MAX_COORD, MAX_COORD, 0),
+            y: clampNumber(readOwn(camRaw, "y"), -MAX_COORD, MAX_COORD, 0),
+          }
+        : { x: 0, y: 0 };
 
     const entities = [];
     const projectiles = [];
@@ -953,6 +1007,12 @@ export function normalizeScene(raw) {
       const px = clampNumber(readOwn(obj, "px"), 0, w - 1, Math.floor(w / 2));
       const dual = Boolean(readOwn(obj, "dual"));
       const shield = Boolean(readOwn(obj, "shield"));
+      const waveRaw = readOwn(obj, "wave") ?? readOwn(envelope, "wave");
+      const waveNum =
+        typeof waveRaw === "number" && Number.isFinite(waveRaw) && waveRaw > 0
+          ? clampInt(waveRaw, 1, 999, 0)
+          : 0;
+      const queenDefaultMaxHp = waveNum > 0 ? 10 + waveNum * 2 : 18;
       hud.dual = dual;
       hud.shield = shield;
       pushEntity({
@@ -980,11 +1040,11 @@ export function normalizeScene(raw) {
       });
 
       const rawEntities = readOwn(obj, "entities");
-      for (let i = 0; i < rawEntities.length; i++) {
-        if (entities.length >= MAX_ENTITIES) {
-          droppedCount += rawEntities.length - i;
-          break;
-        }
+      const limit = Math.min(rawEntities.length, MAX_ENTITIES * MAX_SCAN_FACTOR);
+      let i = 0;
+      for (; i < limit; i++) {
+        if (entities.length >= MAX_ENTITIES) break;
+        if (!hasOwn(rawEntities, i)) continue;
         const e = rawEntities[i];
         if (!isPlainObject(e) || hasDangerousKeys(e)) continue;
         const kindIdx = clampInt(readOwn(e, "t"), 0, STAR_SWARM_KINDS.length - 1, 0);
@@ -995,7 +1055,11 @@ export function normalizeScene(raw) {
         const st = clampInt(readOwn(e, "s"), 0, 16, 0);
         const cap = Boolean(readOwn(e, "cap"));
         const isQueen = kind === "queen";
-        const maxHp = isQueen ? Math.max(ehp, 12) : kind === "flagship" ? Math.max(ehp, 2) : Math.max(ehp, 1);
+        const maxHp = isQueen
+          ? Math.max(ehp, queenDefaultMaxHp)
+          : kind === "flagship"
+            ? Math.max(ehp, 2)
+            : Math.max(ehp, 1);
 
         pushEntity({
           id: `${kind}-${i}`,
@@ -1026,10 +1090,10 @@ export function normalizeScene(raw) {
           hud.bossMaxHp = maxHp;
           hud.bossLabel = "SWARM QUEEN";
         }
-        // Tractor beam state (st === 2 in star-swarm/game/Game.roc)
+        // Tractor beam state (st === 2 in star-swarm/game/Game.roc), centered on flagship (ex + 0.9)
         if (st === 2 && beams.length < MAX_BEAMS) {
           beams.push({
-            x: ex - 1.2,
+            x: ex - 0.8,
             y: ey + 1,
             w: 3.4,
             h: Math.max(1, h - ey - 2),
@@ -1039,9 +1103,10 @@ export function normalizeScene(raw) {
           });
         }
       }
+      if (i < rawEntities.length) droppedCount += rawEntities.length - i;
     } else if (format === "girder-climb") {
       const pRaw = readOwn(obj, "player");
-      if (isPlainObject(pRaw)) {
+      if (isPlainObject(pRaw) && !hasDangerousKeys(pRaw)) {
         const hammer = clampInt(readOwn(pRaw, "hammer"), 0, 999, 0);
         hud.hammer = hammer;
         pushEntity(
@@ -1063,7 +1128,7 @@ export function normalizeScene(raw) {
         );
       }
       const ape = readOwn(obj, "ape");
-      if (isPlainObject(ape)) {
+      if (isPlainObject(ape) && !hasDangerousKeys(ape)) {
         const pound = clampInt(readOwn(ape, "pound"), 0, 100, 0);
         pushEntity(
           normalizeEntity(
@@ -1085,7 +1150,7 @@ export function normalizeScene(raw) {
         );
       }
       const captive = readOwn(obj, "captive");
-      if (isPlainObject(captive)) {
+      if (isPlainObject(captive) && !hasDangerousKeys(captive)) {
         pushEntity(
           normalizeEntity(
             {
@@ -1104,15 +1169,17 @@ export function normalizeScene(raw) {
       }
       hud.rivets = clampInt(readOwn(obj, "rivets"), 0, 64, 0);
       const elevators = readOwn(obj, "elevators");
-      if (Array.isArray(elevators)) {
+      // Elevators exist only on Stage 3 in girder-climb/game/Game.roc (cols 7..8 and 18..19).
+      if (stage === "3" && Array.isArray(elevators)) {
         for (let i = 0; i < Math.min(elevators.length, 4); i++) {
+          if (!hasOwn(elevators, i)) continue;
           const ey = clampNumber(elevators[i], 0, h, NaN);
           if (Number.isFinite(ey) && ey > 0) {
             pushEntity(
               normalizeEntity(
-                { id: `elev-${i}`, kind: "elevator", x: i === 0 ? 7 : 20, y: ey, role: "prop", w: 2.2, h: 0.7 },
+                { id: `elev-${i}`, kind: "elevator", x: i === 0 ? 7 : 18, y: ey, role: "prop", w: 2, h: 0.7 },
                 i,
-                2.2,
+                2,
                 0.7
               )
             );
@@ -1120,30 +1187,33 @@ export function normalizeScene(raw) {
         }
       }
       const hazards = readOwn(obj, "hazards");
-      for (let i = 0; i < hazards.length; i++) {
-        if (entities.length >= MAX_ENTITIES) {
-          droppedCount += hazards.length - i;
-          break;
-        }
-        const hz = hazards[i];
+      const hzLimit = Math.min(hazards.length, MAX_ENTITIES * MAX_SCAN_FACTOR);
+      let hi = 0;
+      for (; hi < hzLimit; hi++) {
+        if (entities.length >= MAX_ENTITIES) break;
+        if (!hasOwn(hazards, hi)) continue;
+        const hz = hazards[hi];
         if (!isPlainObject(hz) || hasDangerousKeys(hz)) continue;
-        pushEntity(normalizeEntity({ ...hz, role: "hazard" }, i, 1.1, 1.1));
+        pushEntity(normalizeEntity({ ...hz, role: "hazard" }, hi, 1.1, 1.1));
       }
+      if (hi < hazards.length) droppedCount += hazards.length - hi;
+
       const hammers = readOwn(obj, "hammers");
       if (Array.isArray(hammers)) {
-        for (let i = 0; i < hammers.length; i++) {
-          if (entities.length >= MAX_ENTITIES) {
-            droppedCount += hammers.length - i;
-            break;
-          }
-          const hm = hammers[i];
+        const hmLimit = Math.min(hammers.length, MAX_ENTITIES * MAX_SCAN_FACTOR);
+        let mi = 0;
+        for (; mi < hmLimit; mi++) {
+          if (entities.length >= MAX_ENTITIES) break;
+          if (!hasOwn(hammers, mi)) continue;
+          const hm = hammers[mi];
           if (!isPlainObject(hm) || hasDangerousKeys(hm)) continue;
-          pushEntity(normalizeEntity({ ...hm, kind: "hammer", role: "pickup" }, i, 1.1, 1.1));
+          pushEntity(normalizeEntity({ ...hm, kind: "hammer", role: "pickup" }, mi, 1.1, 1.1));
         }
+        if (mi < hammers.length) droppedCount += hammers.length - mi;
       }
     } else if (format === "bubble-keep") {
       const pRaw = readOwn(obj, "player");
-      if (isPlainObject(pRaw)) {
+      if (isPlainObject(pRaw) && !hasDangerousKeys(pRaw)) {
         pushEntity(
           normalizeEntity(
             {
@@ -1162,11 +1232,21 @@ export function normalizeScene(raw) {
         );
       }
       const boss = readOwn(obj, "boss");
-      if (isPlainObject(boss)) {
+      if (isPlainObject(boss) && !hasDangerousKeys(boss)) {
         const bhp = clampNumber(readOwn(boss, "hp"), 0, MAX_HP, 0);
         if (bhp > 0) {
+          const bossMaxRaw =
+            readOwn(boss, "max_hp") ??
+            readOwn(boss, "maxHp") ??
+            readOwn(obj, "boss_max_hp") ??
+            readOwn(envelope, "boss_max_hp");
+          const bossDefaultMax = 6 + (loop - 1) * 2;
+          const bossMaxHp =
+            typeof bossMaxRaw === "number" && Number.isFinite(bossMaxRaw) && bossMaxRaw > 0
+              ? Math.max(bhp, clampNumber(bossMaxRaw, 1, MAX_HP, bossDefaultMax))
+              : Math.max(bhp, bossDefaultMax);
           hud.bossHp = bhp;
-          hud.bossMaxHp = Math.max(bhp, 12);
+          hud.bossMaxHp = bossMaxHp;
           hud.bossLabel = "KING SLIME";
           pushEntity(
             normalizeEntity(
@@ -1177,7 +1257,7 @@ export function normalizeScene(raw) {
                 x: readOwn(boss, "x"),
                 y: readOwn(boss, "y"),
                 hp: bhp,
-                maxHp: hud.bossMaxHp,
+                maxHp: bossMaxHp,
                 role: "boss",
               },
               0,
@@ -1188,7 +1268,7 @@ export function normalizeScene(raw) {
         }
       }
       const ghost = readOwn(obj, "ghost");
-      if (isPlainObject(ghost) && readOwn(ghost, "on")) {
+      if (isPlainObject(ghost) && !hasDangerousKeys(ghost) && readOwn(ghost, "on")) {
         pushEntity(
           normalizeEntity(
             {
@@ -1208,34 +1288,38 @@ export function normalizeScene(raw) {
       }
       const rawEnemies = readOwn(obj, "enemies");
       if (Array.isArray(rawEnemies)) {
-        for (let i = 0; i < rawEnemies.length; i++) {
-          if (entities.length >= MAX_ENTITIES) {
-            droppedCount += rawEnemies.length - i;
-            break;
-          }
-          const en = rawEnemies[i];
+        const enLimit = Math.min(rawEnemies.length, MAX_ENTITIES * MAX_SCAN_FACTOR);
+        let ei = 0;
+        for (; ei < enLimit; ei++) {
+          if (entities.length >= MAX_ENTITIES) break;
+          if (!hasOwn(rawEnemies, ei)) continue;
+          const en = rawEnemies[ei];
           if (!isPlainObject(en) || hasDangerousKeys(en)) continue;
-          pushEntity(normalizeEntity({ ...en, role: "enemy" }, i, 1.3, 1.3));
+          pushEntity(normalizeEntity({ ...en, role: "enemy" }, ei, 1.3, 1.3));
         }
+        if (ei < rawEnemies.length) droppedCount += rawEnemies.length - ei;
       }
       const rawBubbles = readOwn(obj, "bubbles");
       if (Array.isArray(rawBubbles)) {
-        for (let i = 0; i < rawBubbles.length; i++) {
-          if (projectiles.length >= MAX_PROJECTILES) {
-            droppedCount += rawBubbles.length - i;
-            break;
-          }
-          const b = rawBubbles[i];
+        const bLimit = Math.min(rawBubbles.length, MAX_PROJECTILES * MAX_SCAN_FACTOR);
+        let bi = 0;
+        for (; bi < bLimit; bi++) {
+          if (projectiles.length >= MAX_PROJECTILES) break;
+          if (!hasOwn(rawBubbles, bi)) continue;
+          const b = rawBubbles[bi];
           if (!isPlainObject(b) || hasDangerousKeys(b)) continue;
+          const spVal = safeString(readOwn(b, "sp") ?? readOwn(b, "special"), 24, "");
+          const isSpecial = spVal !== "" && spVal.toLowerCase() !== "normal";
           const p = normalizeProjectile({
             ...b,
             kind: "bubble",
             w: 1.2,
             h: 1.2,
-            color: readOwn(b, "a") ? "#ff7ca6" : readOwn(b, "sp") ? "#ffc94c" : "#5bbaf8",
+            color: readOwn(b, "a") ? "#ff7ca6" : isSpecial ? "#ffc94c" : "#5bbaf8",
           });
           if (p) projectiles.push(p);
         }
+        if (bi < rawBubbles.length) droppedCount += rawBubbles.length - bi;
       }
     } else if (format === "ember-quest") {
       const pTuple = readOwn(obj, "player");
@@ -1262,33 +1346,49 @@ export function normalizeScene(raw) {
         maxHp: 1,
         state: 0,
         tint: null,
-        flash: slash,
+        flash: false,
         captured: false,
         angry: false,
         telegraph: 0,
         shield,
         role: "player",
       });
+      const questRaw = readOwn(obj, "quest") ?? readOwn(envelope, "quest");
+      const questNum =
+        typeof questRaw === "number" && Number.isFinite(questRaw) && questRaw > 1
+          ? clampInt(questRaw, 1, 999, 1)
+          : 1;
+      const wardenMaxRaw =
+        readOwn(obj, "boss_max_hp") ??
+        readOwn(obj, "bossMaxHp") ??
+        readOwn(envelope, "boss_max_hp") ??
+        readOwn(envelope, "bossMaxHp");
+      const wardenDefaultMax = 12 + (questNum - 1) * 4;
+      const wardenMaxCap =
+        typeof wardenMaxRaw === "number" && Number.isFinite(wardenMaxRaw) && wardenMaxRaw > 0
+          ? clampNumber(wardenMaxRaw, 1, MAX_HP, wardenDefaultMax)
+          : wardenDefaultMax;
+
       const rawEnemies = readOwn(obj, "enemies");
-      for (let i = 0; i < rawEnemies.length; i++) {
-        if (entities.length >= MAX_ENTITIES) {
-          droppedCount += rawEnemies.length - i;
-          break;
-        }
-        const tuple = rawEnemies[i];
+      const enLimit = Math.min(rawEnemies.length, MAX_ENTITIES * MAX_SCAN_FACTOR);
+      let ei = 0;
+      for (; ei < enLimit; ei++) {
+        if (entities.length >= MAX_ENTITIES) break;
+        if (!hasOwn(rawEnemies, ei)) continue;
+        const tuple = rawEnemies[ei];
         if (!Array.isArray(tuple) || tuple.length < 3) continue;
         const kindIdx = clampInt(tuple[0], 0, EMBER_ENEMY_KINDS.length - 1, 0);
         const kind = EMBER_ENEMY_KINDS[kindIdx];
         const ehp = clampNumber(tuple[3], 0, MAX_HP, 1);
         const isWarden = kind === "warden";
-        const maxHp = isWarden ? Math.max(ehp, 10) : Math.max(ehp, 1);
+        const maxHp = isWarden ? Math.max(ehp, wardenMaxCap) : Math.max(ehp, 1);
         if (isWarden && ehp > 0) {
           hud.bossHp = ehp;
           hud.bossMaxHp = maxHp;
           hud.bossLabel = "EMBER WARDEN";
         }
         pushEntity({
-          id: `${kind}-${i}`,
+          id: `${kind}-${ei}`,
           kind,
           sprite: kind,
           x: clampNumber(tuple[1], 0, w, 0),
@@ -1311,14 +1411,16 @@ export function normalizeScene(raw) {
           role: isWarden ? "boss" : "enemy",
         });
       }
+      if (ei < rawEnemies.length) droppedCount += rawEnemies.length - ei;
+
       const rawProjs = readOwn(obj, "projs");
       if (Array.isArray(rawProjs)) {
-        for (let i = 0; i < rawProjs.length; i++) {
-          if (projectiles.length >= MAX_PROJECTILES) {
-            droppedCount += rawProjs.length - i;
-            break;
-          }
-          const tuple = rawProjs[i];
+        const pLimit = Math.min(rawProjs.length, MAX_PROJECTILES * MAX_SCAN_FACTOR);
+        let pi = 0;
+        for (; pi < pLimit; pi++) {
+          if (projectiles.length >= MAX_PROJECTILES) break;
+          if (!hasOwn(rawProjs, pi)) continue;
+          const tuple = rawProjs[pi];
           if (!Array.isArray(tuple) || tuple.length < 3) continue;
           const kIdx = clampInt(tuple[0], 0, EMBER_PROJ_KINDS.length - 1, 0);
           const p = normalizeProjectile({
@@ -1328,6 +1430,7 @@ export function normalizeScene(raw) {
           });
           if (p) projectiles.push(p);
         }
+        if (pi < rawProjs.length) droppedCount += rawProjs.length - pi;
       }
     } else {
       // Generic declarative scene format
@@ -1337,6 +1440,11 @@ export function normalizeScene(raw) {
         const cap = Math.min(rawLayers.length, MAX_LAYERS);
         droppedCount += Math.max(0, rawLayers.length - cap);
         for (let i = 0; i < cap; i++) {
+          if (!hasOwn(rawLayers, i)) continue;
+          if (cellBudget <= 0) {
+            droppedCount++;
+            continue;
+          }
           const layer = normalizeTileLayer(rawLayers[i], i, w, h, cellBudget);
           if (layer) {
             layers.push(layer);
@@ -1345,7 +1453,7 @@ export function normalizeScene(raw) {
         }
       } else {
         const singleMap = readOwn(obj, "tilemap") ?? readOwn(obj, "tiles");
-        if (isPlainObject(singleMap)) {
+        if (isPlainObject(singleMap) && !hasDangerousKeys(singleMap)) {
           const layer = normalizeTileLayer(singleMap, 0, w, h, cellBudget);
           if (layer) layers.push(layer);
         } else if (Array.isArray(singleMap)) {
@@ -1361,49 +1469,53 @@ export function normalizeScene(raw) {
 
       const rawEntities = readOwn(obj, "entities") ?? readOwn(obj, "sprites");
       if (Array.isArray(rawEntities)) {
-        for (let i = 0; i < rawEntities.length; i++) {
-          if (entities.length >= MAX_ENTITIES) {
-            droppedCount += rawEntities.length - i;
-            break;
-          }
-          pushEntity(normalizeEntity(rawEntities[i], i, 1, 1));
+        const enLimit = Math.min(rawEntities.length, MAX_ENTITIES * MAX_SCAN_FACTOR);
+        let ei = 0;
+        for (; ei < enLimit; ei++) {
+          if (entities.length >= MAX_ENTITIES) break;
+          if (!hasOwn(rawEntities, ei)) continue;
+          pushEntity(normalizeEntity(rawEntities[ei], ei, 1, 1));
         }
+        if (ei < rawEntities.length) droppedCount += rawEntities.length - ei;
       }
 
       const rawProjs = readOwn(obj, "projectiles") ?? readOwn(obj, "bullets") ?? readOwn(obj, "projs");
       if (Array.isArray(rawProjs)) {
-        for (let i = 0; i < rawProjs.length; i++) {
-          if (projectiles.length >= MAX_PROJECTILES) {
-            droppedCount += rawProjs.length - i;
-            break;
-          }
-          const p = normalizeProjectile(rawProjs[i]);
+        const pLimit = Math.min(rawProjs.length, MAX_PROJECTILES * MAX_SCAN_FACTOR);
+        let pi = 0;
+        for (; pi < pLimit; pi++) {
+          if (projectiles.length >= MAX_PROJECTILES) break;
+          if (!hasOwn(rawProjs, pi)) continue;
+          const p = normalizeProjectile(rawProjs[pi]);
           if (p) projectiles.push(p);
         }
+        if (pi < rawProjs.length) droppedCount += rawProjs.length - pi;
       }
 
       const rawBeams = readOwn(obj, "beams") ?? readOwn(obj, "rects");
       if (Array.isArray(rawBeams)) {
-        for (let i = 0; i < rawBeams.length; i++) {
-          if (beams.length >= MAX_BEAMS) {
-            droppedCount += rawBeams.length - i;
-            break;
-          }
-          const b = normalizeBeam(rawBeams[i]);
+        const bLimit = Math.min(rawBeams.length, MAX_BEAMS * MAX_SCAN_FACTOR);
+        let bi = 0;
+        for (; bi < bLimit; bi++) {
+          if (beams.length >= MAX_BEAMS) break;
+          if (!hasOwn(rawBeams, bi)) continue;
+          const b = normalizeBeam(rawBeams[bi]);
           if (b) beams.push(b);
         }
+        if (bi < rawBeams.length) droppedCount += rawBeams.length - bi;
       }
 
       const rawParticles = readOwn(obj, "particles");
       if (Array.isArray(rawParticles)) {
-        for (let i = 0; i < rawParticles.length; i++) {
-          if (particles.length >= MAX_PARTICLES) {
-            droppedCount += rawParticles.length - i;
-            break;
-          }
-          const pt = normalizeParticle(rawParticles[i]);
+        const ptLimit = Math.min(rawParticles.length, MAX_PARTICLES * MAX_SCAN_FACTOR);
+        let pti = 0;
+        for (; pti < ptLimit; pti++) {
+          if (particles.length >= MAX_PARTICLES) break;
+          if (!hasOwn(rawParticles, pti)) continue;
+          const pt = normalizeParticle(rawParticles[pti]);
           if (pt) particles.push(pt);
         }
+        if (pti < rawParticles.length) droppedCount += rawParticles.length - pti;
       }
 
       const rawHud = readOwn(obj, "hud");
@@ -1430,21 +1542,31 @@ export function normalizeScene(raw) {
     if (format !== "declarative") {
       const extraParticles = readOwn(obj, "particles");
       if (Array.isArray(extraParticles)) {
-        for (let i = 0; i < extraParticles.length && particles.length < MAX_PARTICLES; i++) {
-          const pt = normalizeParticle(extraParticles[i]);
+        const ptLimit = Math.min(extraParticles.length, MAX_PARTICLES * MAX_SCAN_FACTOR);
+        let pti = 0;
+        for (; pti < ptLimit; pti++) {
+          if (particles.length >= MAX_PARTICLES) break;
+          if (!hasOwn(extraParticles, pti)) continue;
+          const pt = normalizeParticle(extraParticles[pti]);
           if (pt) particles.push(pt);
         }
+        if (pti < extraParticles.length) droppedCount += extraParticles.length - pti;
       }
       const extraBeams = readOwn(obj, "beams") ?? readOwn(obj, "rects");
       if (Array.isArray(extraBeams)) {
-        for (let i = 0; i < extraBeams.length && beams.length < MAX_BEAMS; i++) {
-          const b = normalizeBeam(extraBeams[i]);
+        const bLimit = Math.min(extraBeams.length, MAX_BEAMS * MAX_SCAN_FACTOR);
+        let bi = 0;
+        for (; bi < bLimit; bi++) {
+          if (beams.length >= MAX_BEAMS) break;
+          if (!hasOwn(extraBeams, bi)) continue;
+          const b = normalizeBeam(extraBeams[bi]);
           if (b) beams.push(b);
         }
+        if (bi < extraBeams.length) droppedCount += extraBeams.length - bi;
       }
     }
 
-    return {
+    const normalized = {
       version: 1,
       valid: true,
       w,
@@ -1470,6 +1592,8 @@ export function normalizeScene(raw) {
         droppedCount,
       },
     };
+    NORMALIZED_SCENES.add(normalized);
+    return normalized;
   } catch {
     return null;
   }
@@ -1490,8 +1614,8 @@ export function canRenderScene(records) {
  */
 export function computeViewport(canvasW, canvasH, sceneW, sceneH, dpr = 1) {
   const safeDpr = clampNumber(dpr, 1, MAX_DPR, 1);
-  const w = Math.max(1, snapInt(clampNumber(canvasW, 1, 8192, 320)));
-  const h = Math.max(1, snapInt(clampNumber(canvasH, 1, 8192, 240)));
+  const w = Math.max(1, snapInt(clampNumber(canvasW, 1, MAX_CANVAS_DIM, 320)));
+  const h = Math.max(1, snapInt(clampNumber(canvasH, 1, MAX_CANVAS_DIM, 240)));
   const sw = Math.max(1, snapInt(clampNumber(sceneW, 1, MAX_BOARD_DIM, DEFAULT_BOARD_W)));
   const sh = Math.max(1, snapInt(clampNumber(sceneH, 1, MAX_BOARD_DIM, DEFAULT_BOARD_H)));
 
@@ -1771,7 +1895,8 @@ function drawTelegraphBox(ctx, x, y, w, h, tick) {
 
 function drawBossHud(ctx, vp, hud, palette) {
   if (!(hud.bossHp > 0 && hud.bossMaxHp > 0)) return;
-  const barW = Math.min(Math.max(40, snapInt(vp.drawW * 0.55)), vp.drawW - 16);
+  if (vp.drawW < 24 || vp.drawH < 24) return;
+  const barW = Math.max(1, Math.min(Math.max(1, snapInt(vp.drawW * 0.55)), vp.drawW - 16));
   const barH = Math.max(4, Math.min(8, snapInt(vp.drawH * 0.03)));
   const bx = vp.offsetX + snapInt((vp.drawW - barW) / 2);
   const by = vp.offsetY + 6;
@@ -1784,50 +1909,74 @@ function drawBossHud(ctx, vp, hud, palette) {
     fillBox(ctx, bx, by, Math.max(1, barW * ratio), barH, col);
   }
   if (typeof ctx.fillText === "function" && hud.bossLabel) {
-    ctx.fillStyle = palette[5] || "#fff9e4";
-    ctx.fillText(hud.bossLabel, bx, by + barH + 10);
+    try {
+      ctx.fillStyle = palette[5] || "#fff9e4";
+      ctx.fillText(hud.bossLabel, bx, by + barH + 10);
+    } catch {
+      // Degrade gracefully when text rendering fails on constrained/mock contexts.
+    }
   }
 }
 
 // --- Core frame renderer -----------------------------------------------------
+
+function emptyRenderResult(reason) {
+  return {
+    rendered: false,
+    reason,
+    entitiesDrawn: 0,
+    projectilesDrawn: 0,
+    particlesDrawn: 0,
+    beamsDrawn: 0,
+    tilesDrawn: 0,
+    spritesUsed: 0,
+    fallbacksUsed: 0,
+    viewport: null,
+    sourceFormat: null,
+  };
+}
 
 /**
  * Render one frame of a normalized (or raw) scene onto a Canvas2D context.
  * Never mutates the input scene object. Balances save()/restore() cleanly.
  */
 export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
+  const safeOpts = isPlainObject(opts) ? opts : {};
   const scene =
-    sceneOrRaw && typeof sceneOrRaw === "object" && sceneOrRaw.valid === true
+    sceneOrRaw && typeof sceneOrRaw === "object" && NORMALIZED_SCENES.has(sceneOrRaw)
       ? sceneOrRaw
       : normalizeScene(sceneOrRaw);
 
   if (!ctx || !scene) {
-    return {
-      rendered: false,
-      reason: !ctx ? "no_context" : "invalid_scene",
-      entitiesDrawn: 0,
-      projectilesDrawn: 0,
-      particlesDrawn: 0,
-      beamsDrawn: 0,
-      tilesDrawn: 0,
-      spritesUsed: 0,
-      fallbacksUsed: 0,
-      viewport: null,
-      sourceFormat: null,
-    };
+    return emptyRenderResult(!ctx ? "no_context" : "invalid_scene");
   }
 
-  const canvasW = opts.width ?? (ctx.canvas ? ctx.canvas.width : 320);
-  const canvasH = opts.height ?? (ctx.canvas ? ctx.canvas.height : 240);
-  const dpr = opts.dpr ?? 1;
-  const tick = clampInt(opts.tick, 0, 1000000, 0);
-  const atlas = opts.atlas || null;
-  const letterbox = validateColor(opts.letterboxColor, DEFAULT_LETTERBOX);
+  let canvasW = safeOpts.width;
+  let canvasH = safeOpts.height;
+  try {
+    if (canvasW === undefined) canvasW = ctx.canvas ? ctx.canvas.width : 320;
+    if (canvasH === undefined) canvasH = ctx.canvas ? ctx.canvas.height : 240;
+  } catch {
+    return emptyRenderResult("ctx_error");
+  }
+  const dpr = safeOpts.dpr ?? 1;
+  const tick = clampInt(safeOpts.tick, 0, 1000000, 0);
+  const atlas = safeOpts.atlas || null;
+  const letterbox = validateColor(safeOpts.letterboxColor, DEFAULT_LETTERBOX);
   const vp = computeViewport(canvasW, canvasH, scene.w, scene.h, dpr);
   const palette = scene.palette || GROVE_PALETTE;
   const cam = scene.camera || { x: 0, y: 0 };
 
-  if (typeof ctx.save === "function") ctx.save();
+  let saved = false;
+  try {
+    if (typeof ctx.save === "function") {
+      ctx.save();
+      saved = true;
+    }
+  } catch {
+    return emptyRenderResult("ctx_error");
+  }
+
   try {
     if ("imageSmoothingEnabled" in ctx) ctx.imageSmoothingEnabled = false;
 
@@ -1896,8 +2045,13 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
           tint: ent.flash ? "#fff9e4" : ent.tint,
         });
         if (bitmap && bitmap.canvas && typeof ctx.drawImage === "function") {
-          ctx.drawImage(bitmap.canvas, dx, dy, dw, dh);
-          spritesUsed++;
+          try {
+            ctx.drawImage(bitmap.canvas, dx, dy, dw, dh);
+            spritesUsed++;
+          } catch {
+            drawFallbackEntity(ctx, ent, dx, dy, dw, dh, palette);
+            fallbacksUsed++;
+          }
         } else if (bitmap && Array.isArray(bitmap.runs)) {
           const sx = dw / bitmap.width;
           const sy = dh / bitmap.height;
@@ -1922,7 +2076,7 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
       entitiesDrawn++;
     }
 
-    // 6. Projectiles (bolts, bubbles, bombs, boomerangs)
+    // 6. Projectiles (bolts, pebbles, embers, bubbles, bombs, boomerangs)
     let projectilesDrawn = 0;
     for (const p of scene.projectiles) {
       const px = vp.offsetX + snapInt((p.x - cam.x) * vp.scale);
@@ -1931,11 +2085,13 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
       const ph = Math.max(2, snapInt(p.h * vp.scale));
       const col =
         p.color ||
-        (p.kind === "bomb"
+        (p.kind === "bomb" || p.kind === "ember"
           ? palette[12] || "#ff8837"
           : p.kind === "boomerang"
             ? palette[13] || "#ffc94c"
-            : palette[14] || "#fff191");
+            : p.kind === "pebble"
+              ? palette[4] || "#9dacc2"
+              : palette[14] || "#fff191");
 
       if (p.kind === "bubble") {
         setAlphaSafe(ctx, 0.55);
@@ -1968,7 +2124,7 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
     setAlphaSafe(ctx, 1);
 
     // 8. Top Boss HUD bar
-    if (opts.showHud !== false && scene.hud && scene.hud.bossHp > 0 && scene.hud.bossMaxHp > 0) {
+    if (safeOpts.showHud !== false && scene.hud && scene.hud.bossHp > 0 && scene.hud.bossMaxHp > 0) {
       drawBossHud(ctx, vp, scene.hud, palette);
     }
 
@@ -1984,8 +2140,16 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
       viewport: vp,
       sourceFormat: scene.meta.sourceFormat,
     };
+  } catch {
+    return emptyRenderResult("ctx_error");
   } finally {
-    if (typeof ctx.restore === "function") ctx.restore();
+    if (saved && typeof ctx.restore === "function") {
+      try {
+        ctx.restore();
+      } catch {
+        // Ignore broken context restore() during teardown.
+      }
+    }
   }
 }
 
@@ -1996,24 +2160,32 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
  * (or mock canvas object providing `getContext("2d")`).
  */
 export function createSceneRenderer(canvas, opts = {}) {
+  const safeOpts = isPlainObject(opts) ? opts : {};
   let target = canvas || null;
   let ctx = target && typeof target.getContext === "function" ? target.getContext("2d") : null;
   let disposed = false;
-  let dpr = clampNumber(opts.dpr ?? (typeof globalThis.devicePixelRatio === "number" ? globalThis.devicePixelRatio : 1), 1, MAX_DPR, 1);
+  let dpr = clampNumber(
+    safeOpts.dpr ?? (typeof globalThis.devicePixelRatio === "number" ? globalThis.devicePixelRatio : 1),
+    1,
+    MAX_DPR,
+    1
+  );
   let lastStats = null;
 
-  const atlas = opts.atlas || createSpriteAtlas(opts.atlasOpts || {});
-  if (opts.sprites) {
-    atlas.registerManifest(opts.sprites);
+  const ownsAtlas = !safeOpts.atlas;
+  const atlas = safeOpts.atlas || createSpriteAtlas(isPlainObject(safeOpts.atlasOpts) ? safeOpts.atlasOpts : {});
+  if (safeOpts.sprites) {
+    atlas.registerManifest(safeOpts.sprites);
   }
 
   function resize(cssWidth, cssHeight, nextDpr = dpr) {
     if (disposed || !target) return null;
     dpr = clampNumber(nextDpr, 1, MAX_DPR, 1);
-    const w = Math.max(1, snapInt(clampNumber(cssWidth, 1, 4096, 320)));
-    const h = Math.max(1, snapInt(clampNumber(cssHeight, 1, 4096, 240)));
-    target.width = snapInt(w * dpr);
-    target.height = snapInt(h * dpr);
+    const rawW = Math.max(1, snapInt(clampNumber(cssWidth, 1, MAX_CANVAS_DIM, 320)) * dpr);
+    const rawH = Math.max(1, snapInt(clampNumber(cssHeight, 1, MAX_CANVAS_DIM, 240)) * dpr);
+    const clampScale = Math.min(1, MAX_CANVAS_DIM / rawW, MAX_CANVAS_DIM / rawH);
+    target.width = Math.max(1, Math.min(MAX_CANVAS_DIM, Math.floor(rawW * clampScale)));
+    target.height = Math.max(1, Math.min(MAX_CANVAS_DIM, Math.floor(rawH * clampScale)));
     return { width: target.width, height: target.height, dpr };
   }
 
@@ -2021,14 +2193,15 @@ export function createSceneRenderer(canvas, opts = {}) {
     if (disposed || !ctx) {
       return { rendered: false, disposed, reason: disposed ? "disposed" : "no_context" };
     }
+    const safeFrameOpts = isPlainObject(frameOpts) ? frameOpts : {};
     const stats = renderSceneFrame(ctx, sceneOrRaw, {
-      width: frameOpts.width ?? target.width,
-      height: frameOpts.height ?? target.height,
-      dpr: frameOpts.dpr ?? dpr,
-      tick: frameOpts.tick ?? 0,
+      width: safeFrameOpts.width ?? target.width,
+      height: safeFrameOpts.height ?? target.height,
+      dpr: safeFrameOpts.dpr ?? dpr,
+      tick: safeFrameOpts.tick ?? 0,
       atlas,
-      letterboxColor: frameOpts.letterboxColor ?? opts.letterboxColor,
-      showHud: frameOpts.showHud ?? opts.showHud,
+      letterboxColor: safeFrameOpts.letterboxColor ?? safeOpts.letterboxColor,
+      showHud: safeFrameOpts.showHud ?? safeOpts.showHud,
     });
     lastStats = stats;
     return stats;
@@ -2037,7 +2210,7 @@ export function createSceneRenderer(canvas, opts = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    atlas.clear();
+    if (ownsAtlas) atlas.clear();
     target = null;
     ctx = null;
     lastStats = null;

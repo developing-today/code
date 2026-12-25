@@ -277,7 +277,7 @@ test("Oracle: star-swarm records.scene envelope normalizes player, enemies, trac
   assert.equal(s.hud.dual, true);
   assert.equal(s.hud.shield, true);
   assert.equal(s.hud.bossHp, 6);
-  assert.equal(s.hud.bossMaxHp, 12);
+  assert.equal(s.hud.bossMaxHp, 18); // 10 + wave(4) * 2
   assert.equal(s.hud.bossLabel, "SWARM QUEEN");
 
   const player = s.entities.find((e) => e.role === "player");
@@ -291,13 +291,34 @@ test("Oracle: star-swarm records.scene envelope normalizes player, enemies, trac
   const queen = s.entities.find((e) => e.kind === "queen");
   assert.ok(queen);
   assert.equal(queen.role, "boss");
-  assert.equal(queen.angry, true); // 6 <= 12 * 0.5
+  assert.equal(queen.angry, true); // 6 <= 18 * 0.5
 
   const flagship = s.entities.find((e) => e.kind === "flagship");
   assert.ok(flagship);
   assert.equal(flagship.captured, true);
   assert.equal(flagship.telegraph, 1);
   assert.equal(s.beams.length, 1, "tractor beam state=2 must emit a beam");
+  assert.ok(Math.abs((s.beams[0].x + s.beams[0].w / 2) - (flagship.x + 0.9)) < 1e-6, "tractor beam must center on flagship");
+
+  // Full vs damaged Queen HP bars (wave omitted => fallback 18)
+  const queenFull = normalizeScene({
+    w: 48,
+    h: 22,
+    px: 24,
+    dual: false,
+    entities: [{ t: 3, x: 22, y: 3, hp: 18, s: 0, cap: false }],
+  });
+  assert.equal(queenFull.hud.bossHp, 18);
+  assert.equal(queenFull.hud.bossMaxHp, 18);
+  const queenDamaged = normalizeScene({
+    w: 48,
+    h: 22,
+    px: 24,
+    dual: false,
+    entities: [{ t: 3, x: 22, y: 3, hp: 15, s: 0, cap: false }],
+  });
+  assert.equal(queenDamaged.hud.bossHp, 15);
+  assert.equal(queenDamaged.hud.bossMaxHp, 18);
 
   // Render frame via mock context
   const mock = createMockContext(480, 220);
@@ -313,73 +334,167 @@ test("Oracle: star-swarm records.scene envelope normalizes player, enemies, trac
 });
 
 test("Oracle: girder-climb, bubble-keep, and ember-quest real records.scene formats normalize cleanly", () => {
-  const girder = normalizeScene({
+  // girder-climb Stage 1: facing '<' flips left, elevators [16, 10] MUST NOT spawn
+  const girderStage1 = normalizeScene({
     w: 28,
     h: 23,
-    stage: 4,
+    stage: 1,
     loop: 1,
-    player: { x: 10, y: 18, facing: "left", climbing: false, jumping: true, hammer: 5 },
+    player: { x: 10, y: 18, facing: "<", climbing: false, jumping: true, hammer: 5 },
     ape: { x: 14, y: 3, pound: 2 },
     captive: { x: 12, y: 2 },
     rivets: 6,
-    elevators: [8, 14],
+    elevators: [16, 10],
     hazards: [{ k: "barrel", x: 6, y: 12, d: 1 }, null, { k: "fireball", x: 19, y: 16, d: -1 }],
     hammers: [{ x: 4, y: 15 }, "bad"],
     sprites: "grove-8x8",
   });
-  assert.equal(girder.meta.sourceFormat, "girder-climb");
-  assert.equal(girder.hud.rivets, 6);
-  assert.equal(girder.hud.hammer, 5);
-  assert.equal(girder.entities.find((e) => e.role === "player").flipX, true);
-  assert.equal(girder.entities.find((e) => e.kind === "ape").telegraph, 1);
-  assert.equal(girder.entities.filter((e) => e.role === "hazard").length, 2);
-  assert.equal(girder.entities.filter((e) => e.role === "pickup").length, 1);
+  assert.equal(girderStage1.meta.sourceFormat, "girder-climb");
+  assert.equal(girderStage1.hud.rivets, 6);
+  assert.equal(girderStage1.hud.hammer, 5);
+  const climberLeft = girderStage1.entities.find((e) => e.role === "player");
+  assert.equal(climberLeft.dir, -1);
+  assert.equal(climberLeft.flipX, true);
+  assert.equal(girderStage1.entities.find((e) => e.kind === "ape").telegraph, 1);
+  assert.equal(girderStage1.entities.filter((e) => e.kind === "elevator").length, 0, "Stage 1 must have 0 elevators");
+  assert.equal(girderStage1.entities.filter((e) => e.role === "hazard").length, 2);
+  assert.equal(girderStage1.entities.filter((e) => e.role === "pickup").length, 1);
 
+  // girder-climb Stage 3: facing '>' faces right, elevators spawn at x=7 and x=18 (w=2)
+  const girderStage3 = normalizeScene({
+    w: 28,
+    h: 23,
+    stage: 3,
+    loop: 1,
+    player: { x: 5, y: 18, facing: ">", climbing: false, jumping: false, hammer: 0 },
+    ape: { x: 14, y: 3, pound: 0 },
+    captive: { x: 12, y: 2 },
+    rivets: 0,
+    elevators: [16, 10],
+    hazards: [],
+    hammers: [],
+    sprites: "grove-8x8",
+  });
+  const climberRight = girderStage3.entities.find((e) => e.role === "player");
+  assert.equal(climberRight.dir, 1);
+  assert.equal(climberRight.flipX, false);
+  const elevs = girderStage3.entities.filter((e) => e.kind === "elevator");
+  assert.equal(elevs.length, 2);
+  assert.equal(elevs[0].x, 7);
+  assert.equal(elevs[0].y, 16);
+  assert.equal(elevs[0].w, 2);
+  assert.equal(elevs[1].x, 18);
+  assert.equal(elevs[1].y, 10);
+  assert.equal(elevs[1].w, 2);
+
+  // bubble-keep: sp='normal' is ordinary blue #5bbaf8, Loop 1 boss HP is 6/6
   const bubble = normalizeScene({
     w: 28,
-    h: 20,
+    h: 18,
     stage: 5,
     loop: 1,
     player: { x: 5, y: 17, dir: -1, air: 0 },
-    boss: { hp: 8, x: 14, y: 6 },
+    boss: { hp: 6, x: 14, y: 6 },
     ghost: { on: 1, x: 22, y: 4 },
-    bubbles: [{ x: 9, y: 10, t: "hopper", a: 0, sp: "" }],
+    bubbles: [
+      { x: 9, y: 10, t: "", a: 0, sp: "normal" },
+      { x: 11, y: 10, t: "", a: 0, sp: "lightning" },
+      { x: 13, y: 10, t: "hopper", a: 1, sp: "normal" },
+    ],
     enemies: [{ k: "hopper", x: 18, y: 12, a: 1, tg: 2 }],
     sprites: "grove-8x8",
   });
   assert.equal(bubble.meta.sourceFormat, "bubble-keep");
   assert.equal(bubble.theme, "dusk");
-  assert.equal(bubble.hud.bossHp, 8);
+  assert.equal(bubble.hud.bossHp, 6);
+  assert.equal(bubble.hud.bossMaxHp, 6);
   assert.equal(bubble.hud.bossLabel, "KING SLIME");
-  assert.equal(bubble.projectiles.length, 1);
+  assert.equal(bubble.projectiles.length, 3);
   assert.equal(bubble.projectiles[0].kind, "bubble");
+  assert.equal(bubble.projectiles[0].color, "#5bbaf8", "sp:'normal' must render blue");
+  assert.equal(bubble.projectiles[1].color, "#ffc94c", "special bubble must render gold");
+  assert.equal(bubble.projectiles[2].color, "#ff7ca6", "angry bubble must render pink");
   assert.equal(bubble.entities.find((e) => e.kind === "ghost").telegraph, 1);
   assert.equal(bubble.entities.find((e) => e.kind === "hopper").angry, true);
 
+  const bubbleLoop2 = normalizeScene({
+    w: 28,
+    h: 18,
+    stage: 5,
+    loop: 2,
+    boss: { hp: 6, x: 14, y: 6 },
+    ghost: { on: 0, x: 0, y: 0 },
+    bubbles: [],
+  });
+  assert.equal(bubbleLoop2.hud.bossMaxHp, 8); // 6 + (2 - 1) * 2
+  const bubbleExplicitMax = normalizeScene({
+    w: 28,
+    h: 18,
+    stage: 5,
+    loop: 1,
+    boss: { hp: 6, max_hp: 10, x: 14, y: 6 },
+    ghost: { on: 0, x: 0, y: 0 },
+    bubbles: [],
+  });
+  assert.equal(bubbleExplicitMax.hud.bossMaxHp, 10);
+
+  // ember-quest: projs [0]=pebble, [1]=ember; Warden HP 11/12; hero_slash keeps true pixel colors (flash=false)
   const ember = normalizeScene({
-    room: 7,
-    name: "Sanctum",
-    zone: "dungeon",
-    w: 19,
-    h: 11,
-    player: [9, 8, 3],
-    shield: true,
-    slash: true,
-    enemies: [[4, 9, 3, 7], [0, 4, 5, 2]],
-    projs: [[3, 10, 6], [2, 12, 7]],
+    quest: 1,
+    scene: {
+      room: 7,
+      name: "Sanctum",
+      zone: "dungeon",
+      w: 20,
+      h: 11,
+      player: [9, 8, 3],
+      shield: true,
+      slash: true,
+      enemies: [[4, 9, 3, 11], [0, 4, 5, 2]],
+      projs: [[0, 10, 6], [1, 12, 7]],
+    },
   });
   assert.equal(ember.meta.sourceFormat, "ember-quest");
   assert.equal(ember.theme, "ember");
   assert.equal(ember.room, 7);
   assert.equal(ember.hud.shield, true);
   assert.equal(ember.hud.slash, true);
-  assert.equal(ember.hud.bossHp, 7);
+  assert.equal(ember.hud.bossHp, 11);
+  assert.equal(ember.hud.bossMaxHp, 12);
   assert.equal(ember.hud.bossLabel, "EMBER WARDEN");
-  assert.equal(ember.entities.find((e) => e.role === "player").sprite, "hero_slash");
-  assert.equal(ember.entities.find((e) => e.role === "player").flipX, true);
+  const emberHero = ember.entities.find((e) => e.role === "player");
+  assert.equal(emberHero.sprite, "hero_slash");
+  assert.equal(emberHero.flipX, true);
+  assert.equal(emberHero.flash, false, "hero_slash must not wash out sprite pixels with flash tint");
   assert.equal(ember.projectiles.length, 2);
-  assert.equal(ember.projectiles[0].kind, "bomb");
-  assert.equal(ember.projectiles[1].kind, "boomerang");
+  assert.equal(ember.projectiles[0].kind, "pebble");
+  assert.equal(ember.projectiles[1].kind, "ember");
+
+  // Verify hero_slash renders its true colors via RLE runs
+  const slashAtlas = createSpriteAtlas({ canvasFactory: null });
+  slashAtlas.register({ name: "hero_slash", w: 2, h: 2, pixels: [17, 13, 11, 7] });
+  const slashMock = createMockContext(200, 110);
+  renderSceneFrame(slashMock.ctx, ember, { atlas: slashAtlas });
+  const slashColors = new Set(slashMock.fills.map((f) => f.color));
+  assert.ok(slashColors.has(PALETTE_THEMES.ember[17]));
+  assert.ok(slashColors.has(PALETTE_THEMES.ember[13]));
+  assert.ok(slashColors.has(PALETTE_THEMES.ember[11]));
+  assert.ok(slashColors.has(PALETTE_THEMES.ember[7]));
+
+  // Honor explicit boss_max_hp envelope override
+  const emberExplicitMax = normalizeScene({
+    quest: 2,
+    boss_max_hp: 20,
+    scene: {
+      room: 7,
+      w: 20,
+      h: 11,
+      player: [9, 8, 0],
+      enemies: [[4, 9, 3, 14]],
+      projs: [],
+    },
+  });
+  assert.equal(emberExplicitMax.hud.bossMaxHp, 20);
 });
 
 // --- 4. Tilemap, multi-entity, flip/tint/beam/particle rendering oracle ------
@@ -756,3 +871,269 @@ test("Oracle (PBT fuzz): 500 deterministic fuzzed payloads never throw, preserve
   }
   assert.equal({}.polluted, undefined);
 });
+
+// --- 8. Round 2 regression oracles (brand, DoS, errors, lifecycle, bounds) ---
+
+test("Oracle (R2-1): unbranded valid:true objects cannot bypass normalizeScene or CSP/cap guards", () => {
+  const forged = {
+    valid: true,
+    w: 20,
+    h: 10,
+    bg: "url(javascript:alert(1))",
+    entities: Array.from({ length: 400 }, () => ({
+      x: 1,
+      y: 1,
+      tint: "red;background:url(evil)",
+    })),
+  };
+  const mock = createMockContext(200, 100);
+  const res = renderSceneFrame(mock.ctx, forged, { tick: 1 });
+  assert.equal(res.rendered, true);
+  assert.equal(res.entitiesDrawn, MAX_ENTITIES, "forged valid:true must still obey MAX_ENTITIES");
+  for (const fill of mock.fills) {
+    assert.match(fill.color, /^#[0-9a-f]{6}$/, `non-hex fillStyle leaked: ${fill.color}`);
+  }
+
+  const minimalMock = createMockContext(100, 100);
+  const minimalRes = renderSceneFrame(minimalMock.ctx, { valid: true });
+  assert.equal(minimalRes.rendered, false);
+  assert.equal(minimalRes.reason, "invalid_scene");
+  assert.equal(minimalMock.saveDepth, 0);
+});
+
+test("Oracle (R2-2): sparse 10M arrays, 1M null arrays, and 10MB strings complete well under 20ms", () => {
+  const sparse10M = [];
+  sparse10M.length = 10_000_000;
+
+  let t0 = performance.now();
+  const sSparse = normalizeScene({ w: 48, h: 24, entities: sparse10M });
+  let dt = performance.now() - t0;
+  assert.ok(sSparse);
+  assert.equal(sSparse.entities.length, 0);
+  assert.ok(sSparse.meta.droppedCount > 0);
+  assert.ok(dt < 20, `sparse 10M normalizeScene took ${dt.toFixed(2)}ms (expected < 20ms)`);
+
+  const atlas = createSpriteAtlas({ canvasFactory: null });
+  t0 = performance.now();
+  const reg = atlas.registerManifest(sparse10M);
+  dt = performance.now() - t0;
+  assert.equal(reg, 0);
+  assert.ok(dt < 20, `sparse 10M registerManifest took ${dt.toFixed(2)}ms (expected < 20ms)`);
+
+  const millionNulls = new Array(1_000_000).fill(null);
+  t0 = performance.now();
+  const sNulls = normalizeScene({ w: 48, h: 22, px: 24, dual: false, entities: millionNulls });
+  dt = performance.now() - t0;
+  assert.ok(sNulls);
+  assert.equal(sNulls.entities.length, 1); // player only
+  assert.ok(sNulls.meta.droppedCount > 0);
+  assert.ok(dt < 20, `1M null star-swarm normalizeScene took ${dt.toFixed(2)}ms (expected < 20ms)`);
+
+  const hugeStr = "a".repeat(10_000_000);
+  t0 = performance.now();
+  const sHugeStr = normalizeScene({
+    w: 16,
+    h: 16,
+    stage: hugeStr,
+    entities: [{ kind: hugeStr, sprite: hugeStr, x: 1, y: 1 }],
+  });
+  dt = performance.now() - t0;
+  assert.ok(sHugeStr);
+  assert.equal(sHugeStr.stage.length, 32);
+  assert.equal(sHugeStr.entities[0].kind.length, 32);
+  assert.ok(dt < 20, `10MB string normalizeScene took ${dt.toFixed(2)}ms (expected < 20ms)`);
+});
+
+test("Oracle (R2-3): shared opts.atlas survives dispose(), while owned atlas clears and zeros backing canvases", () => {
+  const offscreen = createOffscreenFactory();
+  const sharedAtlas = createSpriteAtlas({ canvasFactory: offscreen.factory });
+  assert.equal(sharedAtlas.register({ name: "hero", w: 2, h: 2, pixels: [11, 12, 13, 14] }), true);
+
+  const c1 = createMockCanvas(160, 120);
+  const c2 = createMockCanvas(160, 120);
+  const r1 = createSceneRenderer(c1.canvas, { atlas: sharedAtlas });
+  const r2 = createSceneRenderer(c2.canvas, { atlas: sharedAtlas });
+
+  r1.render({ w: 10, h: 10, entities: [{ kind: "hero", x: 1, y: 1 }] });
+  r1.dispose();
+  assert.equal(r1.disposed, true);
+  assert.equal(sharedAtlas.size, 1, "disposing non-owning renderer must preserve shared atlas");
+  assert.equal(r2.atlas.has("hero"), true);
+  assert.equal(offscreen.created[0].width, 2);
+  assert.equal(offscreen.created[0].height, 2);
+
+  // Owned atlas must clear sprites and zero backing canvas dims on dispose()
+  const ownOffscreen = createOffscreenFactory();
+  const c3 = createMockCanvas(160, 120);
+  const rOwned = createSceneRenderer(c3.canvas, { atlasOpts: { canvasFactory: ownOffscreen.factory } });
+  rOwned.registerSprite({ name: "hero", w: 2, h: 2, pixels: [11, 12, 13, 14] });
+  rOwned.render({ w: 10, h: 10, entities: [{ kind: "hero", x: 1, y: 1 }] });
+  assert.equal(ownOffscreen.created.length, 1);
+  assert.equal(ownOffscreen.created[0].width, 2);
+  rOwned.dispose();
+  assert.equal(rOwned.atlas.size, 0);
+  assert.equal(rOwned.atlas.cacheSize, 0);
+  assert.equal(ownOffscreen.created[0].width, 0);
+  assert.equal(ownOffscreen.created[0].height, 0);
+});
+
+test("Oracle (R2-4): null opts, throwing getters, and throwing Canvas2D methods degrade safely", () => {
+  // Null opts across all 5 entrypoints
+  const atlas = createSpriteAtlas(null);
+  assert.equal(atlas.register({ name: "hero", w: 1, h: 1, pixels: [11] }), true);
+  assert.ok(atlas.getBitmap("hero", GROVE_PALETTE, null));
+  const { canvas, mock } = createMockCanvas(160, 120);
+  assert.equal(renderSceneFrame(mock.ctx, { w: 8, h: 8, entities: [{ kind: "hero", x: 1, y: 1 }] }, null).rendered, true);
+  const renderer = createSceneRenderer(canvas, null);
+  assert.equal(renderer.render({ w: 8, h: 8, entities: [{ kind: "hero", x: 1, y: 1 }] }, null).rendered, true);
+  renderer.dispose();
+
+  // Throwing getter in normalizeSpriteDef
+  const badDef = { name: "boom", w: 1, h: 1 };
+  Object.defineProperty(badDef, "pixels", {
+    enumerable: true,
+    get() {
+      throw new Error("sprite getter boom");
+    },
+  });
+  assert.equal(normalizeSpriteDef(badDef), null);
+
+  // Throwing ctx.save
+  const saveThrowMock = createMockContext(100, 100);
+  saveThrowMock.ctx.save = () => {
+    throw new Error("save fail");
+  };
+  const rSave = renderSceneFrame(saveThrowMock.ctx, { w: 8, h: 8 });
+  assert.equal(rSave.rendered, false);
+  assert.equal(rSave.reason, "ctx_error");
+  assert.equal(saveThrowMock.restoredCount, 0, "must not call restore() if save() threw");
+
+  // Throwing ctx.fillRect
+  const fillThrowMock = createMockContext(100, 100);
+  fillThrowMock.ctx.fillRect = () => {
+    throw new Error("fillRect fail");
+  };
+  const rFill = renderSceneFrame(fillThrowMock.ctx, { w: 8, h: 8 });
+  assert.equal(rFill.rendered, false);
+  assert.equal(rFill.reason, "ctx_error");
+  assert.equal(fillThrowMock.savedCount, fillThrowMock.restoredCount);
+
+  // Throwing ctx.drawImage falls back cleanly to fallback entity geometry
+  const offscreen = createOffscreenFactory();
+  const drawAtlas = createSpriteAtlas({ canvasFactory: offscreen.factory });
+  drawAtlas.register({ name: "hero", w: 2, h: 2, pixels: [11, 12, 13, 14] });
+  const drawThrowMock = createMockContext(100, 100);
+  drawThrowMock.ctx.drawImage = () => {
+    throw new Error("drawImage boom");
+  };
+  const rDraw = renderSceneFrame(drawThrowMock.ctx, { w: 8, h: 8, entities: [{ kind: "hero", x: 1, y: 1 }] }, { atlas: drawAtlas });
+  assert.equal(rDraw.rendered, true);
+  assert.equal(rDraw.spritesUsed, 0);
+  assert.equal(rDraw.fallbacksUsed, 1);
+  assert.equal(drawThrowMock.saveDepth, 0);
+
+  // Throwing ctx.fillText degrades HUD text cleanly without failing the frame
+  const textThrowMock = createMockContext(200, 120);
+  textThrowMock.ctx.fillText = () => {
+    throw new Error("fillText fail");
+  };
+  const rText = renderSceneFrame(textThrowMock.ctx, {
+    w: 20,
+    h: 12,
+    entities: [{ kind: "boss", role: "boss", x: 5, y: 2, hp: 5, maxHp: 10 }],
+  });
+  assert.equal(rText.rendered, true);
+  assert.equal(textThrowMock.saveDepth, 0);
+
+  // Throwing ctx.restore never propagates
+  const restoreThrowMock = createMockContext(100, 100);
+  restoreThrowMock.ctx.restore = () => {
+    throw new Error("restore fail");
+  };
+  const rRestore = renderSceneFrame(restoreThrowMock.ctx, { w: 8, h: 8 });
+  assert.equal(rRestore.rendered, true);
+});
+
+test("Oracle (R2-5): resize() aligns with computeViewport max 8192px and tiny canvases skip boss HUD", () => {
+  const c1 = createMockCanvas(320, 240);
+  const renderer = createSceneRenderer(c1.canvas);
+  const wide = renderer.resize(2560, 1440, 4);
+  assert.ok(wide.width <= 8192 && wide.height <= 8192);
+  assert.equal(wide.width, 8192);
+  assert.equal(wide.height, 4608); // 16:9 aspect ratio preserved
+  const vpWide = computeViewport(wide.width, wide.height, 48, 24, wide.dpr);
+  assert.equal(vpWide.width, wide.width);
+  assert.equal(vpWide.height, wide.height);
+
+  const sq = renderer.resize(4096, 4096, 4);
+  assert.equal(sq.width, 8192);
+  assert.equal(sq.height, 8192);
+  const vpSq = computeViewport(sq.width, sq.height, 48, 24, sq.dpr);
+  assert.equal(vpSq.width, sq.width);
+  assert.equal(vpSq.height, sq.height);
+  renderer.dispose();
+
+  for (const [w, h] of [[0, 0], [10, 10]]) {
+    const mock = createMockContext(w, h);
+    const res = renderSceneFrame(mock.ctx, {
+      w: 48,
+      h: 22,
+      px: 24,
+      dual: false,
+      entities: [{ t: 3, x: 22, y: 3, hp: 10, s: 0, cap: false }],
+    });
+    assert.equal(res.rendered, true);
+    assert.equal(mock.texts.length, 0, `${w}x${h} canvas must skip boss HUD text`);
+  }
+});
+
+test("Oracle (R2-6): flipX string 'false', nested dangerous keys, and extra/tile droppedCount accounting", () => {
+  const sFlip = normalizeScene({
+    w: 16,
+    h: 16,
+    entities: [
+      { kind: "hero", x: 1, y: 1, flipX: "false", flipY: "false" },
+      { kind: "hero", x: 2, y: 1, flipX: "true", flipY: "1" },
+    ],
+  });
+  assert.equal(sFlip.entities[0].flipX, false);
+  assert.equal(sFlip.entities[0].flipY, false);
+  assert.equal(sFlip.entities[1].flipX, true);
+  assert.equal(sFlip.entities[1].flipY, true);
+
+  // Nested dangerous keys are rejected safely
+  const poisonCam = Object.create(null);
+  poisonCam.x = 5;
+  poisonCam.y = 5;
+  Object.defineProperty(poisonCam, "__proto__", { value: { pwn: 1 }, enumerable: true });
+  const sPoison = normalizeScene({ w: 10, h: 10, camera: poisonCam });
+  assert.deepEqual(sPoison.camera, { x: 0, y: 0 });
+  assert.equal({}.pwn, undefined);
+
+  // extraParticles / extraBeams truncation increments meta.droppedCount
+  const sExtra = normalizeScene({
+    w: 48,
+    h: 22,
+    px: 24,
+    dual: false,
+    entities: [],
+    particles: Array.from({ length: MAX_PARTICLES + 10 }, () => ({ x: 1, y: 1 })),
+    beams: Array.from({ length: MAX_BEAMS + 5 }, () => ({ x: 1, y: 1, w: 1, h: 1 })),
+  });
+  assert.equal(sExtra.particles.length, MAX_PARTICLES);
+  assert.equal(sExtra.beams.length, MAX_BEAMS);
+  assert.equal(sExtra.meta.droppedCount, 15);
+
+  // Layers skipped due to exhausted tile cell budget increment droppedCount
+  const sBudget = normalizeScene({
+    w: 64,
+    h: 64,
+    layers: [
+      { w: 64, h: 64, cells: new Array(4096).fill(1) },
+      { w: 4, h: 4, cells: new Array(16).fill(1) },
+    ],
+  });
+  assert.equal(sBudget.layers.length, 1);
+  assert.equal(sBudget.meta.droppedCount, 1);
+});
+
