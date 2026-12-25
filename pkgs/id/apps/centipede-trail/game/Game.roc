@@ -2,35 +2,16 @@ import lib.RocCap
 import kit.Tape
 import rng.Rng
 import lib.RocText
+import lib.Line
 import kit.Record
 import lib.RocList
 
 # Centipede Trail: shoot a segmented centipede winding down a mushroom field.
-#
-# The field is 15 by 14 cells. Mushrooms (M) grow on about one cell in eight
-# of rows 1 to 12, from a Park-Miller stream seeded by the run. You (@) move
-# in the bottom four rows and cannot walk through mushrooms. A ten-segment
-# centipede starts across the top row heading right.
-#
-# Time moves in beats. W, A, S and D choose a step and X a shot for the next
-# beat; the last key before a beat counts. On each beat you act first, then
-# your shot, then the centipede, then the visitors. One shot (|) can be in
-# the air; it climbs three cells a beat. It takes a mushroom down one step
-# (M, m, then ,), and kills a segment, turning it into a fresh mushroom: the
-# segment behind it becomes the head (O) of a new centipede.
-#
-# Every segment moves on its own: one cell along its row, or, when the edge
-# or a mushroom is in the way, one row down (one row up once it has reached
-# the bottom, until it is back at the top of your rows) with its heading
-# reversed. A segment that meets a poisoned mushroom (P) dives straight to
-# the bottom row. The centipede moves every second beat on Easy, two beats in
-# three on Normal and every beat on Hard.
-#
-# Visitors keep their own clocks. A flea (F) drops down a seeded column every
-# 40 beats and may leave mushrooms. A spider (S) zigzags across your rows
-# every 30 beats, eating mushrooms. A scorpion (Z) crosses a seeded upper row
-# every 70 beats, poisoning the mushrooms it passes. Touching a segment, the
-# flea or the spider ends the run. Clear every segment to win.
+# Classic mode (default, Wave 1) preserves deterministic cabinet opening play.
+# Campaign mode (press C) runs 3 escalating waves with 3 lives, smart enemy AI
+# (bullet-dodging/chasing spider, density-seeking scorpion, lane-blocking flea,
+# split-segment pincer heads), combo multipliers, dive-intercept bonuses,
+# poisoned-mushroom purge rewards, and a Wave 3 Armored Queen boss.
 Seg : { at : U64, right : Bool, down : Bool, head : Bool, dive : Bool }
 
 Model : {
@@ -38,6 +19,9 @@ Model : {
     segs : List(Seg), at : U64, alive : Bool, bullet : U64, flea : U64, spider : U64,
     spider_right : Bool, spider_down : Bool, scorpion : U64, beats : U64, score : U64,
     kills : U64, intent : Str, phase : Str, path : Str,
+    campaign : Bool, wave : U64, lives : U64, invuln : U64, queen_hp : U64,
+    combo : U64, combo_timer : U64, splits : U64, pest_kills : U64,
+    poison_cleared : U64, dive_kills : U64, cues : List(Str), event_msg : Str,
 }
 
 Game := {}.{
@@ -77,13 +61,16 @@ gone : U64
 gone = 999
 
 max_beats : U64
-max_beats = 600
+max_beats = 900
 
 max_path : U64
-max_path = 1000
+max_path = 1200
 
 seed_count : U64
 seed_count = 90
+
+max_wave : U64
+max_wave = 3
 
 hp_at : List(U8), U64 -> U8
 hp_at = |hp, i| List.get(hp, i) ?? 0
@@ -96,6 +83,24 @@ set_hp = |hp, at, value| List.map_with_index(hp, |h, i| if i == at { value } els
 
 set_flag : List(Bool), U64, Bool -> List(Bool)
 set_flag = |flags, at, value| List.map_with_index(flags, |f, i| if i == at { value } else { f })
+
+add_cue : List(Str), Str -> List(Str)
+add_cue = |cues, cue| if List.len(cues) >= 4 { cues } else { List.append(cues, cue) }
+
+wave_segs : U64 -> List(Seg)
+wave_segs = |wave|
+    if wave <= 1 {
+        List.map(RocList.indices(10), |k| { at: 9 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False })
+    } else if wave == 2 {
+        lead = List.map(RocList.indices(8), |k| { at: 7 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False })
+        flank = List.map(RocList.indices(4), |k| { at: 14 - k, right: Bool.False, down: Bool.True, head: k == 0, dive: Bool.False })
+        List.concat(lead, flank)
+    } else {
+        lead = List.map(RocList.indices(6), |k| { at: 20 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False })
+        left = List.map(RocList.indices(4), |k| { at: 3 + k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False })
+        right = List.map(RocList.indices(4), |k| { at: 14 - k, right: Bool.False, down: Bool.True, head: k == 0, dive: Bool.False })
+        List.concat(List.concat(lead, left), right)
+    }
 
 start : U64, U64 -> Model
 start = |seed, difficulty| {
@@ -111,35 +116,109 @@ start = |seed, difficulty| {
     })
     {
         seed: s, difficulty, rng: grown.rng, hp: grown.hp, poison: List.repeat(Bool.False, cell_count),
-        segs: List.map(RocList.indices(10), |k| { at: 9 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False }),
+        segs: wave_segs(1),
         at: player_start, alive: Bool.True, bullet: gone, flea: gone, spider: gone,
         spider_right: Bool.True, spider_down: Bool.True, scorpion: gone, beats: 0, score: 0,
         kills: 0, intent: "", phase: "in_progress", path: "",
+        campaign: Bool.False, wave: 1, lives: 1, invuln: 0, queen_hp: 0,
+        combo: 0, combo_timer: 0, splits: 0, pest_kills: 0,
+        poison_cleared: 0, dive_kills: 0, cues: ["menu"], event_msg: "",
     }
 }
 
 init : U64 -> Model
 init = |seed| start(seed, 2)
 
+start_campaign : U64, U64 -> Model
+start_campaign = |seed, difficulty| {
+    base = start(seed, difficulty)
+    { ..base, campaign: Bool.True, lives: 3, path: "c", event_msg: "CAMPAIGN W1: 3 lives + AI visitors + combo!" }
+}
+
 ## ---- the shot ------------------------------------------------------------------
 
 acts : U64, U64 -> Bool
 acts = |difficulty, beat| if difficulty == 1 { beat % 2 == 0 } else if difficulty == 2 { beat % 3 != 0 } else { Bool.True }
 
+wave_acts : Model -> Bool
+wave_acts = |m| if m.campaign and m.wave >= 3 { Bool.True } else if m.campaign and m.wave == 2 { m.beats % 4 != 0 } else { acts(m.difficulty, m.beats) }
+
+combo_mult : Model -> U64
+combo_mult = |m| if !m.campaign or m.combo <= 1 { 1 } else if m.combo >= 5 { 5 } else { m.combo }
+
+bump_combo : Model -> { combo : U64, timer : U64 }
+bump_combo = |m|
+    if !m.campaign {
+        { combo: m.combo, timer: m.combo_timer }
+    } else {
+        c = if m.combo >= 5 { 5 } else { m.combo + 1 }
+        { combo: c, timer: 12 }
+    }
+
 seg_at : List(Seg), U64 -> Bool
 seg_at = |segs, cell| List.any(segs, |s| s.at == cell)
 
 ## Removes the first segment on `cell`; the one behind it leads from now on.
+## In Campaign mode, diving intercepts award +150 x combo and Wave 3 Queen head takes 3 hits.
 kill_seg : Model, U64 -> Model
 kill_seg = |m, cell| {
     numbered = List.map_with_index(m.segs, |s, i| { s, i })
-    k = match List.first(List.keep_if(numbered, |e| e.s.at == cell)) {
+    found = List.first(List.keep_if(numbered, |e| e.s.at == cell))
+    k = match found {
         Ok(e) => e.i
         Err(_) => gone
     }
-    worth = if List.any(numbered, |e| e.i == k and e.s.head) { 100 } else { 10 }
-    left = List.map(List.keep_if(numbered, |e| e.i != k), |e| if e.i == k + 1 { { ..e.s, head: Bool.True } } else { e.s })
-    { ..m, segs: left, score: m.score + worth, kills: m.kills + 1, hp: set_hp(m.hp, cell, 3), poison: set_flag(m.poison, cell, Bool.False) }
+    hit_seg = match found {
+        Ok(e) => e.s
+        Err(_) => { at: gone, right: Bool.True, down: Bool.True, head: Bool.False, dive: Bool.False }
+    }
+    is_split = List.any(numbered, |e| e.i == k + 1)
+    is_queen = m.campaign and m.wave >= 3 and m.queen_hp > 1 and k == 0 and hit_seg.head
+    if is_queen {
+        cues1 = add_cue(m.cues, "boss")
+        { ..m, queen_hp: m.queen_hp - 1, score: m.score + 75, cues: cues1, event_msg: "QUEEN ARMOR HIT! HP ${(m.queen_hp - 1).to_str()}" }
+    } else {
+        is_dive = m.campaign and hit_seg.dive
+        cb = bump_combo(m)
+        mult = if !m.campaign { 1 } else if cb.combo <= 1 { 1 } else { cb.combo }
+        base_worth = if is_dive {
+            150
+        } else if m.campaign and m.wave >= 3 and m.queen_hp == 1 and k == 0 and hit_seg.head {
+            300
+        } else if hit_seg.head {
+            100
+        } else {
+            10
+        }
+        worth = base_worth * mult
+        left = List.map(List.keep_if(numbered, |e| e.i != k), |e| if e.i == k + 1 { { ..e.s, head: Bool.True } } else { e.s })
+        qhp = if m.campaign and m.wave >= 3 and k == 0 and hit_seg.head { 0 } else { m.queen_hp }
+        cue = if is_dive or cb.combo >= 3 { "combo" } else if hit_seg.head { "explosion" } else { "hit" }
+        ev = if is_dive {
+            "DIVE INTERCEPT +${worth.to_str()}"
+        } else if m.campaign and cb.combo >= 2 {
+            "COMBO x${mult.to_str()} +${worth.to_str()}"
+        } else if m.campaign {
+            if hit_seg.head { "HEAD +${worth.to_str()}" } else { m.event_msg }
+        } else {
+            m.event_msg
+        }
+        {
+            ..m,
+            segs: left,
+            queen_hp: qhp,
+            score: m.score + worth,
+            kills: m.kills + 1,
+            splits: if is_split { m.splits + 1 } else { m.splits },
+            dive_kills: if is_dive { m.dive_kills + 1 } else { m.dive_kills },
+            combo: cb.combo,
+            combo_timer: cb.timer,
+            hp: set_hp(m.hp, cell, 3),
+            poison: set_flag(m.poison, cell, Bool.False),
+            cues: add_cue(m.cues, cue),
+            event_msg: ev,
+        }
+    }
 }
 
 Hit : { m : Model, hit : Bool }
@@ -150,17 +229,63 @@ strike = |m, cell| {
     if seg_at(m.segs, cell) {
         { m: kill_seg(m, cell), hit: Bool.True }
     } else if cell == m.spider {
-        { m: { ..m, spider: gone, score: m.score + 300, kills: m.kills + 1 }, hit: Bool.True }
+        cb = bump_combo(m)
+        mult = if !m.campaign { 1 } else if cb.combo <= 1 { 1 } else { cb.combo }
+        pts = 300 * mult
+        {
+            m: {
+                ..m, spider: gone, score: m.score + pts, kills: m.kills + 1, pest_kills: m.pest_kills + 1,
+                combo: cb.combo, combo_timer: cb.timer, cues: add_cue(m.cues, "explosion"),
+                event_msg: if m.campaign { "SPIDER +${pts.to_str()}!" } else { m.event_msg },
+            },
+            hit: Bool.True,
+        }
     } else if cell == m.flea {
-        { m: { ..m, flea: gone, score: m.score + 200, kills: m.kills + 1 }, hit: Bool.True }
+        cb = bump_combo(m)
+        mult = if !m.campaign { 1 } else if cb.combo <= 1 { 1 } else { cb.combo }
+        pts = 200 * mult
+        {
+            m: {
+                ..m, flea: gone, score: m.score + pts, kills: m.kills + 1, pest_kills: m.pest_kills + 1,
+                combo: cb.combo, combo_timer: cb.timer, cues: add_cue(m.cues, "explosion"),
+                event_msg: if m.campaign { "FLEA +${pts.to_str()}!" } else { m.event_msg },
+            },
+            hit: Bool.True,
+        }
     } else if cell == m.scorpion {
-        { m: { ..m, scorpion: gone, score: m.score + 1000, kills: m.kills + 1 }, hit: Bool.True }
+        cb = bump_combo(m)
+        mult = if !m.campaign { 1 } else if cb.combo <= 1 { 1 } else { cb.combo }
+        pts = 1000 * mult
+        {
+            m: {
+                ..m, scorpion: gone, score: m.score + pts, kills: m.kills + 1, pest_kills: m.pest_kills + 1,
+                combo: cb.combo, combo_timer: cb.timer, cues: add_cue(m.cues, "score"),
+                event_msg: if m.campaign { "SCORPION +${pts.to_str()}!" } else { m.event_msg },
+            },
+            hit: Bool.True,
+        }
     } else if hp_at(m.hp, cell) > 0 {
         left = hp_at(m.hp, cell) - 1
+        was_poison = flag_at(m.poison, cell)
         if left == 0 {
-            { m: { ..m, hp: set_hp(m.hp, cell, 0), poison: set_flag(m.poison, cell, Bool.False), score: m.score + 1 }, hit: Bool.True }
+            if was_poison {
+                cb = bump_combo(m)
+                mult = if !m.campaign { 1 } else if cb.combo <= 1 { 1 } else { cb.combo }
+                pts = (if m.campaign { 15 } else { 1 }) * mult
+                {
+                    m: {
+                        ..m, hp: set_hp(m.hp, cell, 0), poison: set_flag(m.poison, cell, Bool.False),
+                        score: m.score + pts, poison_cleared: m.poison_cleared + 1,
+                        combo: cb.combo, combo_timer: cb.timer, cues: add_cue(m.cues, "clear"),
+                        event_msg: if m.campaign { "POISON PURGED +${pts.to_str()}" } else { m.event_msg },
+                    },
+                    hit: Bool.True,
+                }
+            } else {
+                { m: { ..m, hp: set_hp(m.hp, cell, 0), poison: set_flag(m.poison, cell, Bool.False), score: m.score + 1, cues: add_cue(m.cues, "hit") }, hit: Bool.True }
+            }
         } else {
-            { m: { ..m, hp: set_hp(m.hp, cell, left) }, hit: Bool.True }
+            { m: { ..m, hp: set_hp(m.hp, cell, left), cues: add_cue(m.cues, "hit") }, hit: Bool.True }
         }
     } else {
         { m, hit: Bool.False }
@@ -183,7 +308,22 @@ shoot = |m| {
     { ..flown.m, bullet: flown.b }
 }
 
-## ---- the centipede -------------------------------------------------------------
+## ---- the centipede & pincer AI -------------------------------------------------
+
+abs_diff : U64, U64 -> U64
+abs_diff = |a, b| if a >= b { a - b } else { b - a }
+
+pincer_ready : Model, Seg -> Bool
+pincer_ready = |m, s|
+    if !m.campaign or !s.head {
+        Bool.False
+    } else {
+        pcol = m.at % cols
+        scol = s.at % cols
+        has_left = List.any(m.segs, |o| o.head and o.at % cols < pcol)
+        has_right = List.any(m.segs, |o| o.head and o.at % cols > pcol)
+        has_left and has_right and scol != pcol
+    }
 
 seg_move : Model, Seg -> Seg
 seg_move = |m, s| {
@@ -205,15 +345,34 @@ seg_move = |m, s| {
             poisoned = inside and flag_at(m.poison, ahead)
             turn_up = if s.down { row == rows - 1 } else { row != zone_top }
             next_row = if turn_up { row - 1 } else { row + 1 }
-            { ..s, at: next_row * cols + col, right: !s.right, down: !turn_up, dive: poisoned and next_row < rows - 1 }
+            pincer_dive = m.campaign and m.wave >= 2 and row >= zone_top - 2 and row < rows - 2 and pincer_ready(m, s) and (m.beats + col) % 4 == 0
+            { ..s, at: next_row * cols + col, right: !s.right, down: !turn_up, dive: (poisoned or pincer_dive) and next_row < rows - 1 }
         }
     }
 }
 
-## ---- visitors ------------------------------------------------------------------
+## ---- visitors & AI -------------------------------------------------------------
+
+col_lower_mushrooms : List(U8), U64 -> U64
+col_lower_mushrooms = |hp, col|
+    List.fold([5, 6, 7, 8, 9, 10, 11, 12], 0, |acc, r|
+        if hp_at(hp, r * cols + col) > 0 { acc + 1 } else { acc })
+
+## Flea AI: pick the sparsest lower firing lane (tie-broken near player col) to seed mushrooms.
+flea_ai_spawn_col : Model -> U64
+flea_ai_spawn_col = |m| {
+    pcol = m.at % cols
+    List.fold(RocList.indices(cols), { col: pcol, score: -999.I64 }, |acc, c| {
+        cnt = col_lower_mushrooms(m.hp, c).to_i64_wrap()
+        near_bonus = (14 - abs_diff(c, pcol).to_i64_wrap()) * 2
+        s = (8 - cnt) * 15 + near_bonus
+        if s > acc.score { { col: c, score: s } } else { acc }
+    }).col
+}
 
 flea_turn : Model -> Model
 flea_turn = |m| {
+    interval = if m.campaign and m.wave >= 3 { 28 } else if m.campaign and m.wave == 2 { 32 } else { 40 }
     moved = if m.flea != gone {
         f = m.flea
         row = f / cols
@@ -222,53 +381,117 @@ flea_turn = |m| {
             { ..m, rng: d.rng, hp: if d.index == 0 { set_hp(m.hp, f, 3) } else { m.hp } }
         } else { m }
         { ..seeded, flea: if row < rows - 1 { f + cols } else { gone } }
-    } else if m.beats % 40 == 0 {
-        d = Rng.park_miller_sample(m.rng, cols)
-        { ..m, rng: d.rng, flea: d.index }
+    } else if m.beats % interval == 0 {
+        if m.campaign {
+            c = flea_ai_spawn_col(m)
+            { ..m, flea: c, cues: add_cue(m.cues, "move") }
+        } else {
+            d = Rng.park_miller_sample(m.rng, cols)
+            { ..m, rng: d.rng, flea: d.index }
+        }
     } else { m }
-    if moved.flea == moved.at { { ..moved, alive: Bool.False } } else { moved }
+    if moved.flea == moved.at and moved.invuln == 0 { { ..moved, alive: Bool.False } } else { moved }
 }
 
 eat : Model, U64 -> Model
 eat = |m, cell| { ..m, hp: set_hp(m.hp, cell, 0), poison: set_flag(m.poison, cell, Bool.False) }
 
+## Spider AI: evaluates candidate diagonal moves, dodging active vertical shots,
+## chasing the player's column, and prioritizing mushroom clears in the player zone.
+spider_ai_move : Model -> Model
+spider_ai_move = |m| {
+    row = m.spider / cols
+    col = m.spider % cols
+    prow = m.at / cols
+    pcol = m.at % cols
+    bcol = if m.bullet != gone { m.bullet % cols } else { 99 }
+    brow = if m.bullet != gone { m.bullet / cols } else { 0 }
+    dc = if m.spider_right { 1.I64 } else { -1.I64 }
+    nc_i = col.to_i64_wrap() + dc
+    if nc_i < 0 or nc_i >= cols.to_i64_wrap() {
+        { ..m, spider: gone }
+    } else {
+        nc = nc_i.to_u64_wrap()
+        cand_rows = List.keep_if([if row > zone_top { row - 1 } else { row }, if row < rows - 1 { row + 1 } else { row }], |r| r != row)
+        best = List.fold(cand_rows, { row: row, down: m.spider_down, score: -9999.I64 }, |acc, nr| {
+            cell = nr * cols + nc
+            ## Bullet dodge: avoid stepping directly into an ascending shot line.
+            in_line = m.bullet != gone and nc == bcol and nr <= brow and brow - nr <= 5
+            dodge_pen = if in_line { 500.I64 } else { 0.I64 }
+            ## Chase/weave pressure toward player zone.
+            chase = (20 - abs_diff(nc, pcol).to_i64_wrap() - abs_diff(nr, prow).to_i64_wrap()) * 5
+            mush_bonus = if hp_at(m.hp, cell) > 0 { 45.I64 } else { 0.I64 }
+            weave = if (m.beats % 4 < 2) == (nr > row) { 25.I64 } else { 0.I64 }
+            s = chase + mush_bonus + weave - dodge_pen
+            if s > acc.score { { row: nr, down: nr > row, score: s } } else { acc }
+        })
+        cell = best.row * cols + nc
+        eat({ ..m, spider: cell, spider_down: best.down }, cell)
+    }
+}
+
 spider_turn : Model -> Model
 spider_turn = |m| {
+    interval = if m.campaign and m.wave >= 3 { 20 } else if m.campaign and m.wave == 2 { 24 } else { 30 }
+    offset = interval / 2
     moved = if m.spider != gone {
-        row = m.spider / cols
-        col = m.spider % cols
-        turn_up = if m.spider_down { row == rows - 1 } else { row != zone_top }
-        next_row = if turn_up { row - 1 } else { row + 1 }
-        stays = if m.spider_right { col + 1 < cols } else { col > 0 }
-        if stays {
-            cell = next_row * cols + (if m.spider_right { col + 1 } else { col - 1 })
-            eat({ ..m, spider: cell, spider_down: !turn_up }, cell)
+        if m.campaign {
+            spider_ai_move(m)
         } else {
-            { ..m, spider: gone, spider_down: !turn_up }
+            row = m.spider / cols
+            col = m.spider % cols
+            turn_up = if m.spider_down { row == rows - 1 } else { row != zone_top }
+            next_row = if turn_up { row - 1 } else { row + 1 }
+            stays = if m.spider_right { col + 1 < cols } else { col > 0 }
+            if stays {
+                cell = next_row * cols + (if m.spider_right { col + 1 } else { col - 1 })
+                eat({ ..m, spider: cell, spider_down: !turn_up }, cell)
+            } else {
+                { ..m, spider: gone, spider_down: !turn_up }
+            }
         }
-    } else if m.beats % 30 == 15 {
+    } else if m.beats % interval == offset {
         d = Rng.park_miller_sample(m.rng, 2)
         cell = (zone_top + 1) * cols + (if d.index == 0 { 0 } else { cols - 1 })
         eat({ ..m, rng: d.rng, spider_right: d.index == 0, spider_down: Bool.True, spider: cell }, cell)
     } else { m }
-    if moved.spider == moved.at { { ..moved, alive: Bool.False } } else { moved }
+    if moved.spider == moved.at and moved.invuln == 0 { { ..moved, alive: Bool.False } } else { moved }
 }
 
 poison_at : Model, U64 -> Model
 poison_at = |m, cell| if hp_at(m.hp, cell) > 0 { { ..m, poison: set_flag(m.poison, cell, Bool.True) } } else { m }
 
+## Scorpion AI: scan upper rows 1..8 and pick the row with the most unpoisoned mushrooms.
+scorpion_ai_row : Model -> U64
+scorpion_ai_row = |m|
+    List.fold([1, 2, 3, 4, 5, 6, 7, 8], { row: 1, cnt: 0 }, |acc, r| {
+        cnt = List.fold(RocList.indices(cols), 0, |c_acc, c| {
+            idx = r * cols + c
+            if hp_at(m.hp, idx) > 0 and !flag_at(m.poison, idx) { c_acc + 1 } else { c_acc }
+        })
+        if cnt > acc.cnt { { row: r, cnt } } else { acc }
+    }).row
+
 scorpion_turn : Model -> Model
 scorpion_turn = |m| {
+    interval = if m.campaign and m.wave >= 3 { 45 } else if m.campaign and m.wave == 2 { 55 } else { 70 }
+    offset = interval / 2
     if m.scorpion != gone {
         if m.scorpion % cols + 1 < cols {
             poison_at({ ..m, scorpion: m.scorpion + 1 }, m.scorpion + 1)
         } else {
             { ..m, scorpion: gone }
         }
-    } else if m.beats % 70 == 35 {
-        d = Rng.park_miller_sample(m.rng, 8)
-        cell = (1 + d.index) * cols
-        poison_at({ ..m, rng: d.rng, scorpion: cell }, cell)
+    } else if m.beats % interval == offset {
+        if m.campaign {
+            r = scorpion_ai_row(m)
+            cell = r * cols
+            poison_at({ ..m, scorpion: cell }, cell)
+        } else {
+            d = Rng.park_miller_sample(m.rng, 8)
+            cell = (1 + d.index) * cols
+            poison_at({ ..m, rng: d.rng, scorpion: cell }, cell)
+        }
     } else { m }
 }
 
@@ -283,34 +506,99 @@ walk = |m, key| {
     if !ok or hp_at(m.hp, t) > 0 {
         m
     } else {
-        touched = seg_at(m.segs, t) or t == m.spider or t == m.flea or t == m.scorpion
+        touched = m.invuln == 0 and (seg_at(m.segs, t) or t == m.spider or t == m.flea or t == m.scorpion)
         { ..m, at: t, alive: m.alive and !touched }
+    }
+}
+
+advance_wave : Model -> Model
+advance_wave = |m| {
+    next_w = m.wave + 1
+    bonus = 500 * m.wave
+    new_lives = if m.lives < 3 { m.lives + 1 } else { 3 }
+    is_boss = next_w >= max_wave
+    {
+        ..m,
+        wave: next_w,
+        segs: wave_segs(next_w),
+        queen_hp: if is_boss { 3 } else { 0 },
+        bullet: gone,
+        spider: gone,
+        flea: gone,
+        scorpion: gone,
+        invuln: 6,
+        lives: new_lives,
+        score: m.score + bonus,
+        cues: add_cue(m.cues, if is_boss { "boss" } else { "levelup" }),
+        event_msg: if is_boss { "WAVE 3: SWARM QUEEN BOSS! +${bonus.to_str()}" } else { "WAVE ${next_w.to_str()}! +${bonus.to_str()} +1 LIFE" },
+    }
+}
+
+respawn_player : Model -> Model
+respawn_player = |m| {
+    rem = if m.lives > 0 { m.lives - 1 } else { 0 }
+    if rem == 0 {
+        { ..m, lives: 0, alive: Bool.False, phase: "lost", cues: add_cue(m.cues, "loss"), event_msg: "GAME OVER." }
+    } else {
+        cleared_hp = set_hp(m.hp, player_start, 0)
+        cleared_p = set_flag(m.poison, player_start, Bool.False)
+        {
+            ..m,
+            lives: rem,
+            alive: Bool.True,
+            at: player_start,
+            bullet: gone,
+            spider: gone,
+            flea: gone,
+            invuln: 8,
+            combo: 0,
+            combo_timer: 0,
+            hp: cleared_hp,
+            poison: cleared_p,
+            cues: add_cue(m.cues, "hurt"),
+            event_msg: "HIT! ${rem.to_str()} lives left (shielded)",
+        }
     }
 }
 
 tick : Model -> Model
 tick = |m| {
-    beat = { ..m, beats: m.beats + 1, intent: "", path: "${m.path}." }
+    dec_timer = if m.combo_timer > 0 { m.combo_timer - 1 } else { 0 }
+    dec_combo = if dec_timer == 0 { 0 } else { m.combo }
+    dec_inv = if m.invuln > 0 { m.invuln - 1 } else { 0 }
+    beat = { ..m, beats: m.beats + 1, intent: "", path: "${m.path}.", cues: [], combo: dec_combo, combo_timer: dec_timer, invuln: dec_inv }
     key = m.intent
     acted = if key == "w" or key == "a" or key == "s" or key == "d" {
         walk(beat, key)
     } else if key == "x" and m.bullet == gone {
-        { ..beat, bullet: m.at }
+        { ..beat, bullet: m.at, cues: ["shoot"] }
     } else { beat }
     shot = if acted.alive and acted.bullet != gone { shoot(acted) } else { acted }
-    crawled = if shot.alive and acts(shot.difficulty, shot.beats) {
+    crawled = if shot.alive and wave_acts(shot) {
         moved = List.map(shot.segs, |s| seg_move(shot, s))
-        { ..shot, segs: moved, alive: !(List.any(moved, |s| s.at == shot.at)) }
+        hit_p = shot.invuln == 0 and List.any(moved, |s| s.at == shot.at)
+        { ..shot, segs: moved, alive: !hit_p }
     } else { shot }
     fleas = if crawled.alive { flea_turn(crawled) } else { crawled }
     spiders = if fleas.alive { spider_turn(fleas) } else { fleas }
     after = if spiders.alive { scorpion_turn(spiders) } else { spiders }
     if !after.alive {
-        { ..after, phase: "lost" }
+        if after.campaign {
+            respawn_player(after)
+        } else {
+            { ..after, lives: 0, phase: "lost", cues: add_cue(after.cues, "loss") }
+        }
     } else if List.is_empty(after.segs) {
-        { ..after, phase: "won", score: after.score + 500 }
+        if after.campaign and after.wave < max_wave {
+            advance_wave(after)
+        } else if after.campaign {
+            win_bonus = 1000 + after.lives * 250
+            { ..after, phase: "won", score: after.score + win_bonus, cues: add_cue(after.cues, "win"), event_msg: "CAMPAIGN CLEAR! +${win_bonus.to_str()}" }
+        } else {
+            { ..after, phase: "won", score: after.score + 500, cues: add_cue(after.cues, "win") }
+        }
     } else if after.beats >= max_beats {
-        { ..after, phase: "lost" }
+        { ..after, phase: "lost", cues: add_cue(after.cues, "loss") }
     } else { after }
 }
 
@@ -318,10 +606,9 @@ tick = |m| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
-
-## Arrow escapes, direction words and space map onto the tape keys, so
-## buttons/keyboard/text all record identically. Pause is tape parity:
-## an odd count of p in the path means paused (snapshot-safe, no field).
+## Arrow escapes, direction words, uppercase letters, and space map onto the
+## tape keys so buttons/keyboard/text all record identically. Pause (`p`) and
+## Help (`h`) are tape parity flags (snapshot-safe, overflow-proof).
 canon : Str -> Str
 canon = |key|
     if key == "up" or key == "\u(1b)[A" { "w" }
@@ -329,34 +616,80 @@ canon = |key|
     else if key == "down" or key == "\u(1b)[B" { "s" }
     else if key == "right" or key == "\u(1b)[C" { "d" }
     else if key == " " or key == "space" { "x" }
-    else { key }
+    else if key == "\u(1b)" { "esc" }
+    else {
+        lo = RocText.lowercase(Str.trim(key))
+        if lo == "up" { "w" }
+        else if lo == "left" { "a" }
+        else if lo == "down" { "s" }
+        else if lo == "right" { "d" }
+        else if lo == "space" or lo == "fire" { "x" }
+        else if lo == "pause" or lo == "/pause" { "p" }
+        else if lo == "help" or lo == "/help" or lo == "?" { "h" }
+        else if lo == "escape" or lo == "esc" { "esc" }
+        else if lo == "campaign" or lo == "arcade" { "c" }
+        else { lo }
+    }
+
+count_byte : Str, U8 -> U64
+count_byte = |text, needle| List.len(List.keep_if(Str.to_utf8(text), |b| b == needle))
 
 paused : Model -> Bool
-paused = |m| List.len(List.keep_if(Str.to_utf8(m.path), |b| b == 112)) % 2 == 1
+paused = |m| count_byte(m.path, 112) % 2 == 1
+
+help_open : Model -> Bool
+help_open = |m| count_byte(m.path, 104) % 2 == 1
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     key = canon(raw)
-    if key == "reset" { start(m.seed, m.difficulty) }
-    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
-    else if m.phase != "in_progress" { m }
-    else if key == "p" or key == "pause" { capped({ ..m, path: "${m.path}p" }) }
-    else if paused(m) { m }
-    else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
-    else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" or key == "fire" {
-        k = if key == "fire" { "x" } else { key }
-        capped({ ..m, intent: k, path: "${m.path}${k}" })
-    } else { m }
+    if key == "reset" or key == "r" {
+        if m.campaign { start_campaign(m.seed, m.difficulty) } else { start(m.seed, m.difficulty) }
+    } else if key == "c" and (m.path == "" or m.phase != "in_progress") {
+        start_campaign(m.seed, m.difficulty)
+    } else if key == "next" and m.phase != "in_progress" {
+        if m.campaign { start_campaign(m.seed + 1, m.difficulty) } else { start(m.seed + 1, m.difficulty) }
+    } else if key == "h" {
+        capped({ ..m, path: "${m.path}h", cues: ["click"] })
+    } else if key == "esc" {
+        if help_open(m) {
+            capped({ ..m, path: "${m.path}h", cues: ["click"] })
+        } else if m.phase == "in_progress" {
+            capped({ ..m, path: "${m.path}p", cues: ["click"] })
+        } else {
+            m
+        }
+    } else if m.phase != "in_progress" {
+        m
+    } else if key == "p" {
+        capped({ ..m, path: "${m.path}p", cues: ["click"] })
+    } else if paused(m) or help_open(m) {
+        m
+    } else if RocCap.is_beat(key) {
+        if m.path == "" { m } else { capped(tick(m)) }
+    } else if key == "v" and m.path == "" {
+        start(m.seed, 1 + m.difficulty % 3)
+    } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" {
+        capped({ ..m, intent: key, path: "${m.path}${key}" })
+    } else {
+        m
+    }
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !(paused(m)), 250)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !(paused(m)) and !(help_open(m)), 250)
 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
 level = |m| Record.level_name(m.difficulty)
+
+goals_done : Model -> U64
+goals_done = |m|
+    (if m.splits >= 1 { 1 } else { 0 })
+        + (if m.pest_kills >= 1 { 1 } else { 0 })
+        + (if m.poison_cleared >= 1 { 1 } else { 0 })
+        + (if m.dive_kills >= 1 or m.wave >= 3 { 1 } else { 0 })
 
 mushroom : Model, U64 -> U8
 mushroom = |m, i| {
@@ -374,7 +707,14 @@ square = |m, i| {
         if m.alive { 64 } else { 88 }
     } else {
         match List.last(List.keep_if(m.segs, |s| s.at == i)) {
-            Ok(s) => if s.head { 79 } else { 111 }
+            Ok(s) =>
+                if m.campaign and m.wave >= 3 and m.queen_hp > 0 and s.head and List.first(m.segs) == Ok(s) {
+                    81
+                } else if s.head {
+                    79
+                } else {
+                    111
+                }
             Err(_) => {
                 if i == m.spider { 83 }
                 else if i == m.flea { 70 }
@@ -395,31 +735,192 @@ mushrooms = |m| List.len(List.keep_if(m.hp, |h| h > 0))
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "The centipede is gone! Reset to play again." }
+    if help_open(m) { "HELP OPEN. H, ?, or Esc closes." }
+    else if paused(m) { "PAUSED. P or Esc resumes." }
+    else if m.phase == "won" { if m.campaign { "Campaign clear! Next or Reset to play again." } else { "The centipede is gone! C for AI Campaign or Reset." } }
     else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
     else if m.phase == "lost" and m.alive { "Time is up. Reset to retry." }
-    else if m.phase == "lost" { "Caught. Reset to retry." }
-    else if m.path == "" { "WASD moves in the bottom four rows and X fires up. Clear every segment." }
-    else if paused(m) { "PAUSED. P resumes." }
+    else if m.phase == "lost" { "Caught. Reset to retry (or C for 3-life Campaign)." }
+    else if m.event_msg != "" { m.event_msg }
+    else if m.path == "" { "WASD moves in the bottom four rows, X fires. C starts 3-life AI Campaign." }
     else if List.any(m.segs, |s| s.at / cols >= rows - 4) { "DANGER: segments in your rows!" }
     else if m.spider != gone { "Spider in your rows!" }
     else { "A hit segment turns into a mushroom and the one behind leads." }
 
+help_overlay : Str
+help_overlay = Str.join_with([
+    "+---------- CENTIPEDE TRAIL HELP ----------+",
+    "| WASD/Arrows Move | X/Space Fire | R Reset|",
+    "| P Pause | H/? Help | Esc Close/Pause     |",
+    "| C = 3-Life AI Campaign (Waves 1-3 + Boss)|",
+    "| V = Cycle Difficulty (before start)      |",
+    "| @ Player  | Shot  O Head  o Body  Q Queen|",
+    "| M/m/, Mushroom   P/p/; Poison (Dive!)    |",
+    "| F Flea(200) S Spider(300) Z Scorpion(1k) |",
+    "| Campaign: AI dodges shots, seeks poison, |",
+    "|   combos up to x5, Dive Intercept +150x! |",
+    "| Goals: Split | Pest | Poison | Dive/W3   |",
+    "+------------------------------------------+",
+], "\n")
+
 view : Model -> Str
 view = |m| {
-    status = "Beat ${m.beats.to_str()}  Segments ${List.len(m.segs).to_str()}  Mushrooms ${mushrooms(m).to_str()}"
-    hint = "[<][^][v][>] [Fire X] [Pause P] [Reset]"
-    "CENTIPEDE TRAIL  ${level(m)}  ${m.score.to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+    mode_tag = if m.campaign { "W${m.wave.to_str()}/${max_wave.to_str()} HP${m.lives.to_str()}" } else { level(m) }
+    combo_s = if m.campaign and m.combo >= 2 { "  x${combo_mult(m).to_str()}" } else { "" }
+    status = "Beat ${m.beats.to_str()}  Segments ${List.len(m.segs).to_str()}  Mushrooms ${mushrooms(m).to_str()}  Goals ${goals_done(m).to_str()}/4${combo_s}"
+    hint = "[<][^][v][>] [Fire X] [Campaign C] [Pause P] [Help H] [Reset]"
+    body = if help_open(m) { "${board(m)}\n${help_overlay}" } else { board(m) }
+    "CENTIPEDE TRAIL  ${mode_tag}  ${m.score.to_str()} pts\n${body}\n${status}\n${notice(m)}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
+## ---- adaptive MML music, cues & declarative scene-canvas JSON -----------------
+
+music_mml : Model -> Str
+music_mml = |m|
+    if m.phase == "won" {
+        "t144 v11 o5 l8 c e g o6 c4 o5 g o6 c2"
+    } else if m.phase == "lost" {
+        "t100 v10 o3 l4 g f e- d2"
+    } else if m.campaign and m.wave >= 3 {
+        "t180 v12 o3 l16 e e g e a e g# e b e a e g e f# e d d f d a d g d"
+    } else if List.any(m.segs, |s| s.at / cols >= rows - 4) {
+        "t168 v12 o4 l16 c e g c8 o3 b8 g# o4 c e b8 a8 g# f# e"
+    } else if m.campaign and m.wave == 2 {
+        "t156 v11 o4 l8 d f a g f e d o3 a o4 c e g f e4 d4"
+    } else {
+        "t140 v10 o4 l8 c e g e a g e d c e g e f d o3 b o4 c"
+    }
+
+intensity_str : Model -> Str
+intensity_str = |m|
+    if m.phase != "in_progress" {
+        "0.25"
+    } else if m.campaign and m.wave >= 3 {
+        "0.92"
+    } else if List.any(m.segs, |s| s.at / cols >= rows - 4) {
+        "0.80"
+    } else if m.campaign and m.wave == 2 {
+        "0.62"
+    } else {
+        "0.40"
+    }
+
+scene_theme : Model -> Str
+scene_theme = |m|
+    if m.wave >= 3 { "dusk" } else if m.wave == 2 { "copper" } else { "grove" }
+
+scene_bg : Model -> Str
+scene_bg = |m|
+    if m.wave >= 3 { "#110e30" } else if m.wave == 2 { "#211411" } else { "#15182f" }
+
+scene_tile_row : Model, U64 -> Str
+scene_tile_row = |m, r| {
+    chars = List.map(RocList.indices(cols), |c| {
+        idx = r * cols + c
+        h = hp_at(m.hp, idx)
+        p = flag_at(m.poison, idx)
+        if h == 0 { " " }
+        else if h == 3 { if p { "P" } else { "M" } }
+        else if h == 2 { if p { "p" } else { "m" } }
+        else if p { ";" } else { "," }
+    })
+    Line.json_quote(Str.join_with(chars, ""))
+}
+
+ent_json : Str, Str, Str, U64, U64, Str, U64, U64, Bool, Bool -> Str
+ent_json = |id, kind, role, cell, dir_flag, tint, hp_val, max_hp, angry, shield| {
+    x = cell % cols
+    y = cell / cols
+    dir = if dir_flag == 0 { "-1" } else { "1" }
+    Str.join_with([
+        "{\"id\":${Line.json_quote(id)}",
+        "\"kind\":${Line.json_quote(kind)}",
+        "\"role\":${Line.json_quote(role)}",
+        "\"x\":${x.to_str()},\"y\":${y.to_str()}",
+        "\"w\":1,\"h\":1,\"dir\":${dir}",
+        "\"hp\":${hp_val.to_str()},\"maxHp\":${max_hp.to_str()}",
+        "\"tint\":${Line.json_quote(tint)}",
+        "\"angry\":${if angry { "true" } else { "false" }}",
+        "\"shield\":${if shield { "true" } else { "false" }}}",
+    ], ",")
+}
+
+scene_json : Model -> Str
+scene_json = |m| {
+    rows_j = "[${Str.join_with(List.map(RocList.indices(rows), |r| scene_tile_row(m, r)), ",")}]"
+    tile_colors = "{\"M\":\"#6ab844\",\"m\":\"#d8864e\",\",\":\"#9dacc2\",\"P\":\"#ff7ca6\",\"p\":\"#d497ff\",\";\":\"#9252b6\"}"
+    danger = List.any(m.segs, |s| s.at / cols >= rows - 4)
+    zone_col = if danger { "#e44948" } else { "#35d6bd" }
+    beams_j = "[{\"x\":0,\"y\":${zone_top.to_str()},\"w\":${cols.to_str()},\"h\":4,\"color\":\"${zone_col}\",\"alpha\":0.16,\"kind\":\"rect\"}]"
+    p_ent = ent_json("player", "player", "player", m.at, 1, "#5bbaf8", m.lives, if m.campaign { 3 } else { 1 }, Bool.False, m.invuln > 0)
+    seg_ents = List.map_with_index(m.segs, |s, i| {
+        is_q = m.campaign and m.wave >= 3 and m.queen_hp > 0 and i == 0 and s.head
+        role = if is_q { "boss" } else { "enemy" }
+        kind = if is_q { "queen" } else if s.head { "head" } else { "segment" }
+        tint = if is_q { "#ff7ca6" } else if s.dive { "#ff8837" } else if s.head { "#ffc94c" } else { "#c4ea75" }
+        ehp = if is_q { m.queen_hp } else { 1 }
+        emhp = if is_q { 3 } else { 1 }
+        ent_json("seg-${i.to_str()}", kind, role, s.at, if s.right { 1 } else { 0 }, tint, ehp, emhp, s.dive, Bool.False)
+    })
+    vis_ents = List.join([
+        if m.spider != gone { [ent_json("spider", "spider", "hazard", m.spider, if m.spider_right { 1 } else { 0 }, "#e44948", 1, 1, Bool.True, Bool.False)] } else { [] },
+        if m.flea != gone { [ent_json("flea", "flea", "hazard", m.flea, 1, "#c2eaff", 1, 1, Bool.False, Bool.False)] } else { [] },
+        if m.scorpion != gone { [ent_json("scorpion", "scorpion", "hazard", m.scorpion, 1, "#ffc94c", 1, 1, Bool.True, Bool.False)] } else { [] },
+    ])
+    ents_j = "[${Str.join_with(List.join([[p_ent], seg_ents, vis_ents]), ",")}]"
+    projs_j = if m.bullet != gone {
+        bx = m.bullet % cols
+        by = m.bullet / cols
+        "[{\"kind\":\"bolt\",\"x\":${bx.to_str()},\"y\":${by.to_str()},\"w\":0.4,\"h\":0.8,\"color\":\"#fff191\"}]"
+    } else {
+        "[]"
+    }
+    is_boss = m.campaign and m.wave >= 3 and m.queen_hp > 0
+    hud_j = if is_boss {
+        "{\"bossHp\":${m.queen_hp.to_str()},\"bossMaxHp\":3,\"bossLabel\":\"SWARM QUEEN\"}"
+    } else {
+        "{\"bossHp\":0,\"bossMaxHp\":0,\"bossLabel\":\"\"}"
+    }
+    Str.join_with([
+        "{\"w\":${cols.to_str()},\"h\":${rows.to_str()}",
+        "\"theme\":${Line.json_quote(scene_theme(m))}",
+        "\"bg\":${Line.json_quote(scene_bg(m))}",
+        "\"stage\":${Line.json_quote(m.wave.to_str())}",
+        "\"zone\":${Line.json_quote(if m.campaign { "campaign" } else { "classic" })}",
+        "\"layers\":[{\"name\":\"mushrooms\",\"w\":${cols.to_str()},\"h\":${rows.to_str()},\"cells\":${rows_j},\"tileColors\":${tile_colors}}]",
+        "\"beams\":${beams_j}",
+        "\"entities\":${ents_j}",
+        "\"projectiles\":${projs_j}",
+        "\"hud\":${hud_j}}",
+    ], ",")
+}
+
 records : Model -> Str
-records = |m| Record.completion({
-    app_id: "centipede-trail", title: "Centipede Trail", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.score,
-    fields: [{ name: "kills", value: m.kills }, { name: "segments", value: List.len(m.segs) }, { name: "beats", value: m.beats }],
-})
+records = |m| {
+    pts = m.score.to_str()
+    mml = music_mml(m)
+    is_boss = m.campaign and m.wave >= 3 and m.queen_hp > 0
+    cues_j = "[${Str.join_with(List.map(m.cues, Line.json_quote), ",")}]"
+    music_j = "{\"theme\":\"retro8bit\",\"boss\":${if is_boss { "true" } else { "false" }},\"intensity\":${intensity_str(m)},\"mml\":${Line.json_quote(mml)}}"
+    summary = Line.json_quote("Centipede Trail ${m.phase} on ${level(m)}, ${pts} points")
+    result = "{\"app_id\":\"centipede-trail\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${Line.json_quote(m.phase)},\"summary\":${summary}}"
+    Str.join_with([
+        "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts}",
+        "\"kills\":${m.kills.to_str()},\"segments\":${List.len(m.segs).to_str()},\"beats\":${m.beats.to_str()}",
+        "\"wave\":${m.wave.to_str()},\"lives\":${m.lives.to_str()},\"combo\":${m.combo.to_str()}",
+        "\"campaign\":${if m.campaign { "true" } else { "false" }}",
+        "\"paused\":${if paused(m) { "true" } else { "false" }}",
+        "\"show_help\":${if help_open(m) { "true" } else { "false" }}",
+        "\"goals_done\":${goals_done(m).to_str()},\"goals_total\":4",
+        "\"splits\":${m.splits.to_str()},\"pest_kills\":${m.pest_kills.to_str()}",
+        "\"poison_cleared\":${m.poison_cleared.to_str()},\"dive_kills\":${m.dive_kills.to_str()}",
+        "\"audio_cues\":${cues_j},\"mml\":${Line.json_quote(mml)},\"music\":${music_j}",
+        "\"scene\":${scene_json(m)},\"app_result\":${result}}",
+    ], ",")
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
@@ -442,19 +943,22 @@ restore = |text| Tape.replay(text, "CT1", { seeds: seed_count, levels: 3, budget
 ## ---- tests -------------------------------------------------------------------
 
 ## Seed 0 on Normal: split the centipede early, shoot the spider on its way
-## through and pick off the rest as they come down.
+## through and pick off the rest as they come down (canonical playthroughs.mjs contract).
 route_zero : Str
 route_zero = "d.d.d.x.x.x.w.x....x.a.a.a.x.d.d.x.w.a.x.d.d.d.x.x.x.x.a.a.x.d.x..x.w.x..x."
 
+# Oracle: canonical Classic playthroughs.mjs victory and exact snapshot roundtrip.
 expect {
     out = play(init(0), route_zero)
     out.phase == "won" and out.beats == 40 and out.kills == 11 and out.score == 1622 and out.flea == 12 and out.scorpion == 20 and restore(snapshot(out)) == out
 }
+# Oracle: deterministic seeded board layout and mushroom counts.
 expect board(init(0)) == "oooooooooO.....\n....M.MM......M\n.M....M..M.....\n.........M...M.\n.....M.........\n.M......M......\n.....M.....M...\n.....M.........\n....M.M........\n...........MM..\n...............\n...............\n...M......M...M\n.......@......."
 expect mushrooms(init(0)) == 22 and mushrooms(init(5)) == 21
+# Oracle: hitting a middle segment splits the chain into two headed centipedes and increments splits.
 expect {
     split = play(init(0), "d.d.d.x.x.x.w.x....x.")
-    split.beats == 12 and split.score == 11 and split.kills == 1 and List.map(split.segs, |s| s.at) == [27, 28, 29, 14, 13, 12, 24, 9, 8] and List.map(split.segs, |s| s.head) == [Bool.True, Bool.False, Bool.False, Bool.False, Bool.False, Bool.False, Bool.True, Bool.False, Bool.False]
+    split.beats == 12 and split.score == 11 and split.kills == 1 and split.splits == 1 and List.map(split.segs, |s| s.at) == [27, 28, 29, 14, 13, 12, 24, 9, 8] and List.map(split.segs, |s| s.head) == [Bool.True, Bool.False, Bool.False, Bool.False, Bool.False, Bool.False, Bool.True, Bool.False, Bool.False]
 }
 expect Str.contains(view(play(init(0), "d.d.d.x.x.x.w.x....x.")), "........ooM.ooo\n....M.MM.O..Ooo\n")
 expect {
@@ -467,6 +971,7 @@ expect {
 }
 expect play(init(0), "x.").bullet == 157 and play(init(0), "x..").bullet == 112 and play(init(0), "x...").bullet == 67
 expect play(init(0), "w.w.w.w.").at == 157 and play(init(0), "s.").at == 202
+# Oracle: poisoned mushroom triggers dive plunge to the bottom row.
 expect {
     field = init(0)
     poisoned = { ..field, hp: set_hp(field.hp, 34, 3), poison: set_flag(field.poison, 34, Bool.True) }
@@ -491,15 +996,92 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "v"))) == play(ini
 expect play(init(0), "....").beats == 0 and play(init(0), "dq").path == "d" and play(init(0), "dddd").intent == "d"
 expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("CT1104") == init(0) and restore("CT1002") == init(0) and restore("CT1") == init(0) and restore("bad") == init(0)
-expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1622")
+expect restore("CT19999999999999999999") == init(0) and restore("CT1-12") == init(0)
+# Oracle: records emit completion fields, retro8bit MML, audio cues, and declarative scene.
+expect {
+    rec = records(play(init(0), route_zero))
+    Str.contains(rec, "\"outcome\":\"won\"")
+        and Str.contains(rec, "\"p1\":1622")
+        and Str.contains(rec, "\"theme\":\"retro8bit\"")
+        and Str.contains(rec, "\"mml\":\"")
+        and Str.contains(rec, "\"audio_cues\":[")
+        and Str.contains(rec, "\"scene\":{")
+        and Str.contains(rec, "\"layers\":[")
+}
+# Oracle: wants() subscribes only when started, playing, unpaused, and help closed.
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
-
 expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and update(init(0), 1, " ") == update(init(0), 1, "x")
+# Oracle: pause, help, and Esc toggle cleanly, freeze wants() and ticks, and never leak Escape bytes.
 expect {
     held = play(init(0), "dp")
-    paused(held) and update(held, 1, "tick") == held and !(paused(play(held, "p"))) and restore(snapshot(held)) == held
+    helped = update(held, 1, "?")
+    esc_h = update(helped, 1, "Escape")
+    esc_p = update(esc_h, 1, "\u(1b)")
+    paused(held)
+        and help_open(helped)
+        and !(Str.contains(wants(held), "time.tick"))
+        and !(Str.contains(wants(helped), "time.tick"))
+        and update(held, 1, "tick") == held
+        and update(helped, 1, "tick") == helped
+        and Str.contains(view(helped), "CENTIPEDE TRAIL HELP")
+        and !help_open(esc_h) and paused(esc_h)
+        and !paused(esc_p)
+        and !List.any(Str.to_utf8(view(helped)), |b| b == 27)
+        and !List.any(Str.to_utf8(records(helped)), |b| b == 27)
+        and !Str.contains(snapshot(esc_p), "escape")
+        and !Str.contains(snapshot(esc_p), "Escape")
+        and restore(snapshot(held)) == held
+        and restore(snapshot(helped)) == helped
+}
+# Oracle: AI Campaign mode starts with 3 lives, bullet-dodging spider AI, density-seeking scorpion AI,
+# sparse-lane flea AI, pincer awareness, wave escalation (W2 12 segs, W3 14 segs + Armored Queen), combo, and dive/poison bonuses.
+expect {
+    c0 = update(init(0), 1, "c")
+    w2 = advance_wave(c0)
+    w3 = advance_wave(w2)
+    dive_m = { ..c0, segs: [{ at: 187, right: Bool.True, down: Bool.True, head: Bool.True, dive: Bool.True }], bullet: 202 }
+    intercepted = kill_seg(dive_m, 187)
+    ## Spider dodge oracle: spider at (12,5) going right; ascending bullet at (12,6) threatens (11,6), so AI picks (13,6) = 201.
+    sp_base = { ..c0, hp: List.repeat(0, cell_count), spider: 185, spider_right: Bool.True, spider_down: Bool.False, bullet: 186, at: 202 }
+    sp_moved = spider_ai_move(sp_base)
+    ## Scorpion AI oracle: row 3 has 5 unpoisoned mushrooms vs 0 elsewhere.
+    sc_hp = List.map_with_index(List.repeat(0, cell_count), |_, i| if i / cols == 3 and i % cols < 5 { 3 } else { 0 })
+    s_row = scorpion_ai_row({ ..c0, hp: sc_hp, poison: List.repeat(Bool.False, cell_count) })
+    ## Flea AI oracle: col 2 is empty in lower rows while every other col has 1 mushroom in row 6.
+    fl_hp = List.map_with_index(List.repeat(0, cell_count), |_, i| if i / cols == 6 and i % cols != 2 { 3 } else { 0 })
+    f_col = flea_ai_spawn_col({ ..c0, hp: fl_hp })
+    ## Pincer oracle: heads on both sides of player col 7 enable pincer; single head does not.
+    pincer_m = { ..c0, at: 202, segs: [{ at: 125, right: Bool.True, down: Bool.True, head: Bool.True, dive: Bool.False }, { at: 130, right: Bool.False, down: Bool.True, head: Bool.True, dive: Bool.False }] }
+    solo_m = { ..c0, at: 202, segs: [{ at: 125, right: Bool.True, down: Bool.True, head: Bool.True, dive: Bool.False }] }
+    ## Wave 3 Queen armor oracle: 3 hits to crack head (3 -> 2 -> 1 -> dead).
+    q_hit1 = kill_seg(w3, 20)
+    q_hit2 = kill_seg(q_hit1, 20)
+    q_hit3 = kill_seg(q_hit2, 20)
+    ## Poison purge oracle: clearing a 1-HP poisoned mushroom in Campaign awards +15.
+    pm = { ..c0, hp: set_hp(List.repeat(0, cell_count), 155, 1), poison: set_flag(List.repeat(Bool.False, cell_count), 155, Bool.True), score: 0 }
+    purged = strike(pm, 155).m
+    resp = respawn_player(c0)
+    dead = respawn_player({ ..c0, lives: 1 })
+    w3_rec = records(w3)
+    c0.campaign and c0.lives == 3 and restore(snapshot(c0)) == c0
+        and w2.wave == 2 and List.len(w2.segs) == 12
+        and w3.wave == 3 and List.len(w3.segs) == 14 and w3.queen_hp == 3
+        and intercepted.dive_kills == 1 and intercepted.score == 150 and intercepted.combo == 1
+        and sp_moved.spider == 201
+        and s_row == 3
+        and f_col == 2
+        and pincer_ready(pincer_m, { at: 125, right: Bool.True, down: Bool.True, head: Bool.True, dive: Bool.False })
+        and !pincer_ready(solo_m, { at: 125, right: Bool.True, down: Bool.True, head: Bool.True, dive: Bool.False })
+        and q_hit1.queen_hp == 2 and List.len(q_hit1.segs) == 14
+        and q_hit2.queen_hp == 1 and List.len(q_hit2.segs) == 14
+        and q_hit3.queen_hp == 0 and List.len(q_hit3.segs) == 13
+        and purged.poison_cleared == 1 and purged.score == 15
+        and Str.contains(w3_rec, "\"boss\":true") and Str.contains(w3_rec, "\"SWARM QUEEN\"")
+        and resp.lives == 2 and resp.alive and resp.invuln == 8
+        and dead.lives == 0 and !dead.alive and dead.phase == "lost"
 }
 expect {
     out = play(init(0), route_zero)
-    update(out, 1, "next") == start(1, 2) and update(play(init(0), "v"), 1, "reset").difficulty == 3 and Str.contains(view(init(0)), "[Fire X]")
+    update(out, 1, "next") == start(1, 2) and update(play(init(0), "v"), 1, "reset").difficulty == 3 and Str.contains(view(init(0)), "[Fire X]") and Str.contains(view(init(0)), "[Help H]")
 }
+
