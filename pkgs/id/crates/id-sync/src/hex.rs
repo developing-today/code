@@ -82,6 +82,7 @@ mod proptests_012112 {
             let padded_upper = format!("  {}  ", lower.to_ascii_uppercase());
             prop_assert_eq!(normalize_key(&padded_upper).expect("valid key"), lower);
         }
+    }
 }
 
 #[cfg(test)]
