@@ -13,6 +13,7 @@ Model : {
     solved : Bool,
     hint : U64,
     hints : U64,
+    cursor : U64,
 }
 
 Trace : { beams : List(U64), lit : List(U64), steps : U64 }
@@ -146,8 +147,16 @@ init = |seed| {
     normalized_seed = seed % max_u64
     stage = stage_for(normalized_seed)
     opening = List.fold(stage.flips, stage.goal, |tiles, i| set_cell(tiles, i, rotate_tile(cell_at(tiles, i))))
-    refresh({ seed: normalized_seed, cells: opening, tick: 0, beams: [], lit: [], solved: Bool.False, hint: no_cell, hints: 0 })
+    refresh({ seed: normalized_seed, cells: opening, tick: 0, beams: [], lit: [], solved: Bool.False, hint: no_cell, hints: 0, cursor: first_optic(opening) })
 }
+
+## The cursor starts on the first rotatable optic so Enter is useful at once
+## and arrow-key play never begins on a dead cell.
+first_optic : List(U64) -> U64
+first_optic = |cells| List.first(List.keep_if(all_indices, |index| {
+    tile = cell_at(cells, index)
+    tile >= mirror_slash and tile <= splitter_left
+})) ?? 0
 
 ## Recompute all rays in stable order. A branch is visited at most once per
 ## (cell,direction), and the explicit step ceiling keeps corrupt levels bounded.
@@ -295,9 +304,12 @@ rotate_tile = |tile|
     else if tile == splitter_left { splitter_right }
     else { tile }
 
+## A solved or out-of-rotations board is locked: the result stands until
+## reset, previous, or next. A successful rotation also parks the cursor on
+## the optic that just turned, so Enter-based play stays where the action is.
 rotate_at : Model, U64 -> Model
 rotate_at = |model, index| {
-    if index >= cell_count {
+    if index >= cell_count or model.solved or out_of_rotations(model) {
         model
     } else {
         tile = cell_at(model.cells, index)
@@ -305,7 +317,7 @@ rotate_at = |model, index| {
         if rotated == tile or model.tick == max_u64 {
             model
         } else {
-            refresh({ ..model, cells: set_cell(model.cells, index, rotated), tick: model.tick + 1, hint: no_cell })
+            refresh({ ..model, cells: set_cell(model.cells, index, rotated), tick: model.tick + 1, hint: no_cell, cursor: index })
         }
     }
 }
@@ -315,11 +327,31 @@ rotate_at = |model, index| {
 par : Model -> U64
 par = |model| List.len(stage_for(model.seed).flips)
 
+## The rotation budget is the lose condition: par plus an allowance that
+## tightens as the stages advance, so later boards punish wandering sooner.
+## Losing is derived from tick and solved, never stored, so snapshots and
+## legacy restores need no extra field to reproduce it.
+rotation_budget : Model -> U64
+rotation_budget = |model| {
+    allowance = if stage_number(model.seed) < 4 { 8 } else if stage_number(model.seed) < 8 { 6 } else { 5 }
+    par(model) + allowance
+}
+
+rotations_left : Model -> U64
+rotations_left = |model| if rotation_budget(model) > model.tick { rotation_budget(model) - model.tick } else { 0 }
+
+out_of_rotations : Model -> Bool
+out_of_rotations = |model| !model.solved and model.tick >= rotation_budget(model)
+
 score : Model -> U64
 score = |model| {
     lit_points = 100 * List.len(model.lit)
     over = if model.tick > par(model) { model.tick - par(model) } else { 0 }
-    docked = 25 * over + 50 * model.hints
+    ## Cap both dock terms: the bonus already floors at zero past 500, and
+    ## capping keeps a restored huge tick or hint count from overflowing.
+    over_capped = if over > 20 { 20 } else { over }
+    hints_capped = if model.hints > 10 { 10 } else { model.hints }
+    docked = 25 * over_capped + 50 * hints_capped
     bonus = if !model.solved { 0 } else if docked >= 500 { 0 } else { 500 - docked }
     lit_points + bonus
 }
@@ -332,20 +364,61 @@ grade = |model|
     else if model.tick <= par(model) + 5 { "B" }
     else { "C" }
 
-## A hint names the first optic that differs from the stage's solution;
-## it costs 50 points of solved bonus instead of leaving the player stuck.
+## A hint names the first optic that differs from the stage's solution and
+## parks the cursor on it, so Enter acts on the hint immediately. It costs
+## 50 points of solved bonus instead of leaving the player stuck. Pressing
+## Hint again while one is already shown is free, and a finished board
+## (solved or out of rotations) takes no hints at all.
 take_hint : Model -> Model
 take_hint = |model| {
-    goal = stage_for(model.seed).goal
-    wrong = List.keep_if(all_indices, |i| cell_at(model.cells, i) != cell_at(goal, i))
-    match List.first(wrong) {
-        Ok(i) => { ..model, hint: i, hints: model.hints + 1 }
-        Err(_) => model
+    if model.solved or out_of_rotations(model) or model.hint < cell_count or model.hints == max_u64 {
+        model
+    } else {
+        goal = stage_for(model.seed).goal
+        wrong = List.keep_if(all_indices, |i| cell_at(model.cells, i) != cell_at(goal, i))
+        match List.first(wrong) {
+            Ok(i) => { ..model, hint: i, hints: model.hints + 1, cursor: i }
+            Err(_) => model
+        }
+    }
+}
+
+## Word, capital, and arrow aliases from the on-screen button row and
+## keyboards canonicalise to the existing tape tokens, so a replay recorded
+## with "Next", "↑", or "ENTER" lands on exactly the same state (and
+## snapshot) as one recorded with the canonical tokens.
+canonical_event : Str -> Str
+canonical_event = |event|
+    if event == "up" or event == "Up" or event == "UP" or event == "↑" { "up" }
+    else if event == "down" or event == "Down" or event == "DOWN" or event == "↓" { "down" }
+    else if event == "left" or event == "Left" or event == "LEFT" or event == "←" { "left" }
+    else if event == "right" or event == "Right" or event == "RIGHT" or event == "→" { "right" }
+    else if event == "enter" or event == "Enter" or event == "ENTER" or event == "return" or event == "Return" or event == "space" or event == "Space" or event == " " { "enter" }
+    else if event == "hint" or event == "Hint" or event == "HINT" { "hint" }
+    else if event == "reset" or event == "Reset" or event == "RESET" or event == "restart" or event == "Restart" or event == "RESTART" { "reset" }
+    else if event == "next" or event == "Next" or event == "NEXT" { "next" }
+    else if event == "previous" or event == "Previous" or event == "PREVIOUS" or event == "prev" or event == "Prev" { "previous" }
+    else { event }
+
+## Arrow movement clamps at the board edge instead of wrapping, and a
+## finished board ignores the cursor as firmly as it ignores rotations.
+move_cursor : Model, U64 -> Model
+move_cursor = |model, direction| {
+    if model.solved or out_of_rotations(model) or model.cursor >= cell_count {
+        model
+    } else {
+        moved =
+            if direction == north { if model.cursor >= board_width { model.cursor - board_width } else { model.cursor } }
+            else if direction == south { if model.cursor + board_width < cell_count { model.cursor + board_width } else { model.cursor } }
+            else if direction == west { if model.cursor % board_width > 0 { model.cursor - 1 } else { model.cursor } }
+            else { if model.cursor % board_width < board_width - 1 { model.cursor + 1 } else { model.cursor } }
+        { ..model, cursor: moved }
     }
 }
 
 update : Model, U64, Str -> Model
-update = |model, _player, event| {
+update = |model, _player, raw_event| {
+    event = canonical_event(raw_event)
     if event == "reset" {
         init(model.seed)
     } else if event == "next" {
@@ -354,12 +427,22 @@ update = |model, _player, event| {
         take_hint(model)
     } else if event == "previous" {
         init(if model.seed == 0 { List.len(stages) - 1 } else { model.seed - 1 })
+    } else if event == "up" {
+        move_cursor(model, north)
+    } else if event == "down" {
+        move_cursor(model, south)
+    } else if event == "left" {
+        move_cursor(model, west)
+    } else if event == "right" {
+        move_cursor(model, east)
+    } else if event == "enter" {
+        rotate_at(model, model.cursor)
     } else {
         parts = Str.split_on(event, ":")
         command = List.get(parts, 0) ?? ""
         index_text = List.get(parts, 1) ?? ""
         index = parse_u64(index_text, no_cell)
-        if command == "rotate" { rotate_at(model, index) } else { model }
+        if List.any(["rotate", "Rotate", "ROTATE", "turn", "Turn", "flip", "Flip"], |name| name == command) { rotate_at(model, index) } else { model }
     }
 }
 
@@ -377,6 +460,7 @@ snapshot = |model| encode(RocJson.Object([
     { key: "cells", value: RocJson.Array(List.map(model.cells, |tile| RocJson.Number(tile.to_str()))) },
     { key: "hint", value: RocJson.Number(model.hint.to_str()) },
     { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+    { key: "cursor", value: RocJson.Number(model.cursor.to_str()) },
 ]))
 
 restore : Str -> Model
@@ -389,10 +473,13 @@ restore = |text| match RocJson.decode(text) {
         cells = array_numbers(RocJson.get_or_null(doc, "cells"))
         hint = number_field(doc, "hint", no_cell)
         hints = number_field(doc, "hints", 0)
+        ## Cursor is additive: a legacy snapshot without it restores with
+        ## the cursor on the first optic, exactly where init would put it.
+        cursor = number_field(doc, "cursor", no_cell)
         if format != "mirror-lasers-v1" or seed == max_u64 or tick == max_u64 or !valid_cells(cells) {
             init(0)
         } else {
-            refresh({ seed: seed, cells: cells, tick: tick, beams: [], lit: [], solved: Bool.False, hint: if hint < cell_count { hint } else { no_cell }, hints: hints })
+            refresh({ seed: seed, cells: cells, tick: tick, beams: [], lit: [], solved: Bool.False, hint: if hint < cell_count { hint } else { no_cell }, hints: hints, cursor: if cursor < cell_count { cursor } else { first_optic(cells) } })
         }
     }
 }
@@ -439,14 +526,18 @@ records = |model| encode(RocJson.Object([
     { key: "solved", value: RocJson.Bool(model.solved) },
     { key: "score", value: RocJson.Number(score(model).to_str()) },
     { key: "par", value: RocJson.Number(par(model).to_str()) },
+    { key: "budget", value: RocJson.Number(rotation_budget(model).to_str()) },
+    { key: "rotations_left", value: RocJson.Number(rotations_left(model).to_str()) },
+    { key: "lost", value: RocJson.Bool(out_of_rotations(model)) },
+    { key: "cursor", value: RocJson.Number(model.cursor.to_str()) },
     { key: "hints", value: RocJson.Number(model.hints.to_str()) },
     { key: "grade", value: RocJson.String(grade(model)) },
     { key: "snapshot", value: RocJson.String(snapshot(model)) },
     { key: "app_result", value: RocJson.Object([
         { key: "app_id", value: RocJson.String("mirror-lasers") },
         { key: "result_kind", value: RocJson.String("puzzle") },
-        { key: "outcome", value: RocJson.String(if model.solved { "solved" } else { "in_progress" }) },
-        { key: "summary", value: RocJson.String(if model.solved { "Every crystal is lit" } else { "Route the beam to every crystal" }) },
+        { key: "outcome", value: RocJson.String(if model.solved { "solved" } else if out_of_rotations(model) { "lost" } else { "in_progress" }) },
+        { key: "summary", value: RocJson.String(if model.solved { "Every crystal is lit" } else if out_of_rotations(model) { "Out of rotations with crystals still dark" } else { "Route the beam to every crystal" }) },
     ]) },
 ]))
 
@@ -456,24 +547,35 @@ wants = |_model| "{}"
 view : Model -> Str
 view = |model| {
     rows_text = List.map(rows, |y| Str.join_with(List.map(columns, |x| render_cell(model, y * board_width + x)), " "))
-    status = if model.solved { "Solved — every crystal is lit · grade ${grade(model)}" } else { "Rotate a mirror with rotate:<cell>" }
     stage = stage_for(model.seed)
     crystals = List.len(targets_in(model.cells))
+    dark = if crystals > List.len(model.lit) { crystals - List.len(model.lit) } else { 0 }
+    left = rotations_left(model)
+    status =
+        if model.solved { "Solved — every crystal is lit · grade ${grade(model)} · Next for the following stage" }
+        else if out_of_rotations(model) { "Lost — out of rotations with ${dark.to_str()} crystal(s) still dark · Reset to retry this stage or Next to skip it" }
+        else if left <= 2 { "Goal: light every crystal (${dark.to_str()} still dark) · Warning: only ${left.to_str()} rotation(s) left before this stage is lost" }
+        else { "Goal: light every crystal (${dark.to_str()} still dark) · ${left.to_str()} rotations left" }
+    cursor_tile = cell_at(model.cells, model.cursor)
+    cursor_action = if cursor_tile >= mirror_slash and cursor_tile <= splitter_left { "Enter rotates it" } else { "move onto a mirror or splitter, then Enter" }
+    cursor_line = "Cursor: cell ${model.cursor.to_str()} (row ${(model.cursor / board_width + 1).to_str()}, column ${(model.cursor % board_width + 1).to_str()}) · ${cursor_action}"
     hint_line = if model.hint < cell_count { "\nHint: rotate cell ${model.hint.to_str()} (row ${(model.hint / board_width + 1).to_str()}, column ${(model.hint % board_width + 1).to_str()})" } else { "" }
-    "${stage.name} · ${(stage_number(model.seed) + 1).to_str()}/${List.len(stages).to_str()} · ${model.tick.to_str()} rotations · par ${par(model).to_str()} · crystals ${List.len(model.lit).to_str()}/${crystals.to_str()} · score ${score(model).to_str()} · ${status}\n${Str.join_with(rows_text, "\n")}${hint_line}\nControls: rotate:0-24 | previous | hint | reset | next\nLegend: S source  T unlit  * lit  / B mirrors  > < splitters  o beam"
+    "${stage.name} · ${(stage_number(model.seed) + 1).to_str()}/${List.len(stages).to_str()} · rotations ${model.tick.to_str()}/${rotation_budget(model).to_str()} · par ${par(model).to_str()} · crystals ${List.len(model.lit).to_str()}/${crystals.to_str()} · score ${score(model).to_str()}\n${status}\n${Str.join_with(rows_text, "\n")}\n${cursor_line}${hint_line}\n[Up] [Down] [Left] [Right] [Enter] [Hint] [Previous] [Reset] [Next]\nControls: rotate:0-24 | up/down/left/right | enter | previous | hint | reset | next\nLegend: S source  T unlit  * lit  / B mirrors  > < splitters  o beam  (x) cursor"
 }
 
 render_cell : Model, U64 -> Str
 render_cell = |model, index| {
     tile = cell_at(model.cells, index)
-    if tile == source { "S" }
-    else if tile == crystal { if List.any(model.lit, |lit| lit == index) { "*" } else { "T" } }
-    else if tile == mirror_slash { "/" }
-    else if tile == mirror_backslash { "B" }
-    else if tile == splitter_right { ">" }
-    else if tile == splitter_left { "<" }
-    else if List.any(model.beams, |beam| beam == index) { "o" }
-    else { "." }
+    glyph =
+        if tile == source { "S" }
+        else if tile == crystal { if List.any(model.lit, |lit| lit == index) { "*" } else { "T" } }
+        else if tile == mirror_slash { "/" }
+        else if tile == mirror_backslash { "B" }
+        else if tile == splitter_right { ">" }
+        else if tile == splitter_left { "<" }
+        else if List.any(model.beams, |beam| beam == index) { "o" }
+        else { "." }
+    if index == model.cursor { "(${glyph})" } else { glyph }
 }
 
 layout : Model, U64, U64 -> Str
@@ -554,13 +656,68 @@ expect {
     and Str.contains(view(hinted), "Hint: rotate cell 2")
 }
 
-## Oracle: controls and symbol legends match accepted commands and render cleanly without ANSI escapes.
+## Oracle: controls, button row, goal, and symbol legends match accepted
+## commands and render cleanly without ANSI escapes.
 expect {
     v = view(init(0))
-    Str.contains(v, "Controls: rotate:0-24 | previous | hint | reset | next")
-    and Str.contains(v, "Legend: S source  T unlit  * lit  / B mirrors  > < splitters  o beam")
-    and Str.contains(v, "Rotate a mirror with rotate:<cell>")
+    Str.contains(v, "[Up] [Down] [Left] [Right] [Enter] [Hint] [Previous] [Reset] [Next]")
+    and Str.contains(v, "Controls: rotate:0-24 | up/down/left/right | enter | previous | hint | reset | next")
+    and Str.contains(v, "Legend: S source  T unlit  * lit  / B mirrors  > < splitters  o beam  (x) cursor")
+    and Str.contains(v, "Goal: light every crystal (1 still dark)")
+    and Str.contains(v, "Cursor: cell 2")
     and !Str.contains(v, "\u(001b)")
+}
+
+## Button-row play to completion and on to the next stage: Twin Shores
+## starts with the cursor on cell 3, so Down, Down, Enter turns cell 13,
+## Left, Left, Enter turns cell 11, and Next deals stage three fresh.
+expect {
+    start = init(1)
+    played = List.fold(["Down", "Down", "Enter", "Left", "Left", "Enter"], start, |m, event| update(m, 1, event))
+    dealt = update(played, 1, "Next")
+    start.cursor == 3 and played.solved and played.tick == 2
+    and dealt == init(2) and !dealt.solved and dealt.tick == 0
+    and update(dealt, 1, "Previous") == start
+}
+
+## Aliases canonicalise to the tape tokens: capitals, arrows, and word
+## forms land on identical state and snapshots as the canonical events.
+## A repeated Hint is free, and a solved board is locked against play.
+expect {
+    fresh = init(0)
+    hinted = update(fresh, 1, "HINT")
+    solved = update(fresh, 1, "Rotate:2")
+    hinted == update(fresh, 1, "hint") and update(hinted, 1, "Hint") == hinted
+    and snapshot(update(fresh, 1, "↓")) == snapshot(update(fresh, 1, "down"))
+    and snapshot(update(fresh, 1, "ENTER")) == snapshot(solved)
+    and solved.solved and update(solved, 1, "rotate:11") == solved
+    and update(solved, 1, "hint") == solved and update(solved, 1, "Left") == solved
+    and update(solved, 1, "Restart") == fresh
+}
+
+## The rotation budget is the lose condition: First Light allows par 1
+## plus 8, warns with two rotations left, then locks the board unsolved
+## until Reset retries the same stage or Next moves on (seed + 1).
+expect {
+    fresh = init(0)
+    warned = List.fold(["rotate:11", "rotate:11", "rotate:11", "rotate:11", "rotate:11", "rotate:11", "rotate:11"], fresh, |m, event| update(m, 1, event))
+    lost = List.fold(["rotate:11", "rotate:11"], warned, |m, event| update(m, 1, event))
+    rotation_budget(fresh) == 9 and rotations_left(warned) == 2
+    and Str.contains(view(warned), "Warning: only 2 rotation(s) left")
+    and out_of_rotations(lost) and !lost.solved and lost.tick == 9
+    and Str.contains(view(lost), "Lost — out of rotations")
+    and Str.contains(records(lost), "\"outcome\":\"lost\"")
+    and update(lost, 1, "rotate:2") == lost and update(lost, 1, "hint") == lost
+    and update(lost, 1, "Enter") == lost and restore(snapshot(lost)) == lost
+    and update(lost, 1, "Reset") == fresh and update(lost, 1, "Next") == init(1)
+}
+
+## Legacy snapshots carry no cursor field; restore parks the cursor on the
+## first optic, matching init, and play continues from there.
+expect {
+    legacy = "{\"format\":\"mirror-lasers-v1\",\"seed\":0,\"tick\":0,\"cells\":[0,0,4,0,2,0,0,0,0,0,1,5,3,0,0,0,0,0,0,0,0,2,0,0,0],\"hint\":25,\"hints\":0}"
+    restored = restore(legacy)
+    restored == init(0) and update(restored, 1, "Enter").solved
 }
 
 ## Oracle: invalid/out-of-range commands leave state unchanged; reset after hint/moves matches init.
