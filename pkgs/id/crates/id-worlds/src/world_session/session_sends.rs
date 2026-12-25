@@ -196,13 +196,7 @@ pub(super) async fn send_delegation<I: SessionIo>(
         // Coded so a joined shell shows the refusal and keeps the
         // session (#32141).
         Err(_) => {
-            send_error_with_code(
-                meter,
-                io,
-                Some(DELEGATION_FAILED_CODE),
-                "delegation denied",
-            )
-            .await
+            send_error_with_code(meter, io, Some(DELEGATION_FAILED_CODE), "delegation denied").await
         }
     }
 }

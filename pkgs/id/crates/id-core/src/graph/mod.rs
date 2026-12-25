@@ -32,6 +32,7 @@ pub mod journal;
 pub mod journal_batch;
 pub mod journal_handover;
 pub mod journal_reconcile;
+pub mod lens_migration;
 pub mod link_display;
 pub mod live_query;
 pub mod live_query_quota;
