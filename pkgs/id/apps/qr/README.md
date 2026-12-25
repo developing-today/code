@@ -6,11 +6,11 @@ Pure multi-platform Roc app for ISO/IEC 18004 QR encoding/decoding (`packages/id
 
 From `app.toml`:
 
-- **App ID / Route:** `qr` at `/qr`
+- **App ID / Version / Route:** `qr` (`version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/qr`)
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `semantic`, `line_mode = true`
 - **WASM bundle:** `web/qr-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`wants` returns `"{}"`)
+- **Purity / Permissions:** `pure`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 8 inline `expect` checks)
 
 ## Capabilities & Invariants
 
