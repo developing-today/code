@@ -8,6 +8,7 @@
 ## `Score.audit` reconciliation, `Replay.play` verification, simultaneous multi-attempt
 ## ghost replay overlay (`id.replay-overlay/v1`), graph triple export
 ## (`id.tetromino-well/v1:...`), and canonical `TW1:...` replay snapshot/restore.
+import lib.RocNum
 import lib.RocJson
 import replay.Overlay
 import tet.Bag
@@ -559,13 +560,10 @@ base_hint_cap = |stage| if clamp_stage(stage) >= 4 { 2 } else { 6 - clamp_stage(
 hint_budget : Model -> U64
 hint_budget = |m| base_hint_cap(m.stage) + m.wins * 2
 
-sat_sub : U64, U64 -> U64
-sat_sub = |a, b| if a > b { a - b } else { 0 }
-
 hints_remaining : Model -> U64
 hints_remaining = |m| {
-    per_attempt = sat_sub(base_hint_cap(m.stage), m.hints_used)
-    lifetime = sat_sub(hint_budget(m), m.hint_debt)
+    per_attempt = RocNum.sub_floor(base_hint_cap(m.stage), m.hints_used)
+    lifetime = RocNum.sub_floor(hint_budget(m), m.hint_debt)
     if per_attempt < lifetime { per_attempt } else { lifetime }
 }
 

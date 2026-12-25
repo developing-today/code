@@ -1,4 +1,5 @@
 import lib.RocCap
+import lib.RocText
 import replay.Overlay
 import graph.Graph
 import kit.Tape
@@ -578,8 +579,6 @@ tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, k
 # non-default: ";SSHMMc" = streak, hints, notice code, and a check digit
 # binding them to seed/level/tape, so casual edits are rejected and legacy
 # snapshots (no suffix) restore exactly as before with streak/hints/msg 0.
-pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
 
 snapshot_check : Model, U64, U64, U64 -> U64
 snapshot_check = |m, streak, hints, msg|
@@ -592,7 +591,7 @@ snapshot = |m| {
         if m.streak == 0 and m.hints == 0 and m.msg == 0 {
             ""
         } else {
-            ";${pad2(m.streak)}${m.hints.to_str()}${pad2(m.msg)}${snapshot_check(m, m.streak, m.hints, m.msg).to_str()}"
+            ";${RocText.zero_pad(m.streak, 2)}${m.hints.to_str()}${RocText.zero_pad(m.msg, 2)}${snapshot_check(m, m.streak, m.hints, m.msg).to_str()}"
         }
     if m.paused { "${base}${suffix}P" } else { "${base}${suffix}" }
 }
