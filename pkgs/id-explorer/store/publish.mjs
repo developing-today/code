@@ -218,7 +218,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
   add.onclick = () => appendPage();
 
   for (const id of data.namespaces) {
-    field("namespace").add(new Option(id === data.actor.id ? "My ID · " + id : id, id));
+    field("namespace").add(new Option(id === data.actor.id ? "My ID" : id, id));
   }
   const genreSelect = field("primaryGenre");
   for (const slug of GENRE_CATALOG) {

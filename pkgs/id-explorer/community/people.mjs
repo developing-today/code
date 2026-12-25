@@ -143,16 +143,26 @@ function recolor(){
 function init(){
   if(policy)return;
   policy=colorPolicy();
-  window.addEventListener("storage",e=>{if(e.key===policyKey || e.key===STREAMER_MODE_KEY || e.key==="id.showAccountIds" || !e.key)recolor();});
+  window.addEventListener("storage",e=>{
+    if(e.key===policyKey)recolor();
+    if(e.key===STREAMER_MODE_KEY || e.key==="id.showAccountIds" || !e.key){
+      refreshPrivacy();
+    }
+  });
   window.addEventListener("id-color-policy",recolor);
-  window.addEventListener("id-streamer-mode",recolor);
-  window.addEventListener("id-account-ids",recolor);
+  function refreshPrivacy(){
+    recolor();
+    inspector?.syncPrivacy();
+  }
+  window.addEventListener("id-streamer-mode",refreshPrivacy);
+  window.addEventListener("id-account-ids",refreshPrivacy);
   function suspend(){
     epoch++;
     for(const r of registry.values())if(r.current.pet)draw(r,{...r.current,pet:""});
     inspector?.hide();
   }
   function resume(){
+    refreshPrivacy();
     invalidate();
     inspector?.verify();
   }
@@ -170,9 +180,9 @@ function draw(record,row){
   record.current=row;
   const resolved=resolveDisplayIdentity(row,{appId:record.appId??null,streamerMode:isStreamerMode()});
   label.textContent=resolved.name;
-  if(hash)hash.textContent=reduced(row.id);
+  if(hash)hash.textContent=record.inline?accountSuffix(row.id):reduced(row.id);
   if(node)node.title=showAccountIds()?row.id:resolved.name;
-  drawAvatar(dot,row.id,row.avatar,hue(row),policy.palette);
+  if(dot)drawAvatar(dot,row.id,row.avatar,hue(row),policy.palette);
 }
 function apply(data){
   if(inspector && inspector.viewer!==data.viewer)inspector.expired();
@@ -221,18 +231,41 @@ export function refreshPeople(){
   for(const r of registry.values())r.loaded=false;
   if(registry.size)schedule();
 }
-export function personBadge(id,viewer,appId=null){
-  if(!personID(id)||!enabled())return el("bdi",personID(id)?defaultAlias(trueColor(id))+accountSuffix(id):id);
+// A name inside a button or message must never introduce a nested control.
+// Use the same batched lookup, private nickname scope and live privacy updates.
+export function personLabel(id,viewer,appId=null){
+  if(!personID(id))return el("bdi",id==="u-"+"0".repeat(64)?"Member":id);
+  if(!enabled())return el("bdi",defaultAlias(trueColor(id)));
+  init();
+  const node=el("span",null,"id-person-label"),label=el("bdi"),hash=el("span");
+  node.append(label,hash);
+  registerBadge({id,viewer,appId,node,label,hash,inline:true});
+  return node;
+}
+export function personBadge(id,viewer,appId=null,initialAlias=""){
+  if(!personID(id)||!enabled())return personLabel(id,viewer,appId);
   init();
   const node=button("",()=>inspectPerson(id,viewer,null,false,appId),"id-person");
   const dot=el("i",null,"id-swatch"),label=el("bdi"),hash=el("small",reduced(id));
   node.title=showAccountIds()?id:"";node.setAttribute("aria-haspopup","dialog");dot.setAttribute("aria-hidden","true");
   badgeOwners.set(node,id);
   node.append(dot,label,hash);
-  const r={id,viewer,appId,label,dot,hash,node};
-  draw(r,fresh(id));
-  registry.set(node,r);
+  registerBadge({id,viewer,appId,label,dot,hash,node},{...fresh(id),alias:initialAlias});
+  return node;
+}
+function registerBadge(record,initial=fresh(record.id)){
+  draw(record,initial);
+  registry.set(record.node,record);
   schedule();
+}
+// Share the same name lookup and privacy refresh as account and chat badges.
+// Linked cards stay non-interactive so they cannot discard an open editor.
+function linkedBadge(id,viewer,initial={}){
+  const node=el("div",null,"id-linked-head"),dot=el("i",null,"id-swatch");
+  const label=el("bdi"),hash=el("small"),meta=el("div");
+  meta.append(label,hash);
+  node.append(dot,meta);
+  registerBadge({id,viewer,node,dot,label,hash},{...fresh(id),...initial,id});
   return node;
 }
 
@@ -264,6 +297,13 @@ function displaySettings(host,preview){
   };
   section.append(legend,line,streamerLine,ids,label,message);
   host.append(section);
+  return ()=>{
+    streamer.checked=isStreamerMode();
+    ids.firstChild.checked=showAccountIds();
+    ids.firstChild.disabled=streamer.checked;
+    message.textContent="";
+    preview?.();
+  };
 }
 function colorLine(label,value) {
   const line=el("div",null,"id-color-line"),dot=el("i",null,"id-swatch");
@@ -405,7 +445,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     links.append(listing,copyButton("Copy app profile link",
       formatIdLink({kind:"user",target:id,app:appId,view:"profile"})));
   }
-  const social=viewer ? socialPanel({viewer,subject:id,command,personBadge,active,expanded,
+  const social=viewer ? socialPanel({viewer,subject:id,command,personBadge,personLabel,active,expanded,
     openProfile:(next,show=false)=>inspectPerson(next,viewer,mount,show,appId)}) : null;
   content.append(summary);
   if(social){
@@ -455,8 +495,6 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     refreshPrivacy=()=>{
       if(own)input.type=isStreamerMode()?"password":"text";
       else input.placeholder=isStreamerMode()?fallback:row.alias||fallback;
-      manual.hidden=true;
-      manual.value="";
     };
     refreshPrivacy();
     field.append(input);
@@ -635,7 +673,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   const recent=el("section",null,"id-recent"),results=el("div");
   recent.append(el("h3",scoped?"Recent activity across apps":"Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
   content.append(presetGallery(id,fallback,chooseName),editor,...(linkedSection?[linkedSection]:[]),recent,colors,full);
-  let renderLinked=null;
+  let renderLinked=null,syncLinkedLabels=()=>{};
   if(linkedSection){
     const labelFor=idValue=>shortID(idValue);
     renderLinked=async()=>{
@@ -657,7 +695,8 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       })):[]);
       linkedSection.hidden=false;
       const heading=el("h3","Linked accounts & relationships");
-      const activeBadge=el("p","Active ID · "+(showAccountIds()?labelFor(info.active||id):"this account"),"id-active-badge");
+      const activeBadge=el("p","","id-active-badge");
+      const edgesToUpdate=[];
       const sectionNodes=[heading,activeBadge];
       if(readOnly){
         sectionNodes.push(el("p","Switched to a linked account (read-only). Switch back to your primary ID to edit relationships or disconnect.","id-readonly-note"));
@@ -666,29 +705,8 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       const statusEl=el("p",null,"id-feedback");
       statusEl.setAttribute("role","status");
       if(readOnly && info.root && info.root!==id){
-        let rootRow=null,rootLoaded=false;
-        for(const r of registry.values()){
-          if(r.id===info.root && r.current){
-            rootRow=r.current;
-            if(r.loaded){rootLoaded=true;break;}
-          }
-        }
-        if(!rootLoaded && personID(info.root)){
-          try{
-            const looked=await lookupPeople([info.root]);
-            if(!active())return;
-            const found=Array.isArray(looked?.people)?looked.people.find(p=>p.id===info.root):null;
-            if(found)rootRow=found;
-          }catch{}
-        }
         const primaryCard=el("article",null,"id-linked-card id-linked-primary");
-        const top=el("div",null,"id-linked-head");
-        const swatch=el("i",null,"id-swatch");
-        drawAvatar(swatch,info.root,rootRow?.avatar||"",pickedColor(info.root,rootRow?.hue??null,policy.strict),policy.palette);
-        const cardMeta=el("div");
-        const primaryAlias=isStreamerMode()?"Player":(rootRow?.alias||defaultAlias(trueColor(info.root)));
-        cardMeta.append(el("bdi",primaryAlias),el("small",reduced(info.root)));
-        top.append(swatch,cardMeta);
+        const top=linkedBadge(info.root,viewer);
         const primaryLabel=el("span","Primary ID","id-edge-pill");
         const cardStatus=el("small",null,"id-linked-status");
         cardStatus.setAttribute("role","status");
@@ -712,14 +730,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       }
       for(const item of visibleItems){
         const card=el("article",null,"id-linked-card");
-        const top=el("div",null,"id-linked-head");
-        const swatch=el("i",null,"id-swatch");
-        drawAvatar(swatch,item.peer,item.avatar,pickedColor(item.peer,item.hue??null,policy.strict),policy.palette);
-        const cardMeta=el("div");
-        const aliasName=isStreamerMode()?"Player":(item.alias||defaultAlias(trueColor(item.peer)));
-        cardMeta.append(el("bdi",aliasName),el("small",reduced(item.peer)));
-        top.append(swatch,cardMeta);
-        card.append(top);
+        card.append(linkedBadge(item.peer,viewer,{alias:item.alias||"",avatar:item.avatar||"",hue:item.hue??null}));
         const relField=el("label","Relationship");
         const relSelect=el("select");
         for(const [val,label] of LINK_RELATIONS)relSelect.add(new Option(label,val));
@@ -738,10 +749,14 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
         const isSupersededByOwner=(item.supersededBy||[]).includes(id);
         const supersedesOwner=(item.supersedes||[]).includes(id);
         if((item.supersedes||[]).length){
-          edges.append(el("span","Supersedes: "+item.supersedes.map(x=>showAccountIds()?labelFor(x):"linked ID").join(", "),"id-edge-pill"));
+          const node=el("span","","id-edge-pill");
+          edgesToUpdate.push([node,"Supersedes: ",item.supersedes]);
+          edges.append(node);
         }
         if((item.supersededBy||[]).length){
-          edges.append(el("span","Superseded by: "+item.supersededBy.map(x=>showAccountIds()?labelFor(x):"linked ID").join(", "),"id-edge-pill"));
+          const node=el("span","","id-edge-pill");
+          edgesToUpdate.push([node,"Superseded by: ",item.supersededBy]);
+          edges.append(node);
         }
         const actions=el("div",null,"id-linked-actions");
         if(!readOnly){
@@ -804,11 +819,20 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
         linkMore.href="/try/store/?account=1&link=1";
         sectionNodes.push(linkMore);
       }
+      // Clear visible IDs synchronously, including offline. Keep draft notes intact.
+      syncLinkedLabels=()=>{
+        activeBadge.textContent="Active ID · "+(showAccountIds()?labelFor(info.active||id):"this account");
+        for(const [node,prefix,ids] of edgesToUpdate)
+          node.textContent=prefix+ids.map(x=>showAccountIds()?labelFor(x):"linked ID").join(", ");
+      };
+      syncLinkedLabels();
       linkedSection.replaceChildren(...sectionNodes);
     };
     renderLinked();
   }
-  displaySettings(content,()=>{
+  const syncPrivacy=displaySettings(content,()=>{
+    manual.hidden=true;
+    manual.value="";
     full.hidden=!showAccountIds();
     revealFull=showAccountIds();
     fullCode.textContent=revealFull?id:maskId(id);
@@ -816,7 +840,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     refreshPrivacy();preview();describe();
     if(own){
       editor.querySelector("input[type=range]").oninput();
-      renderLinked?.();
+      syncLinkedLabels();
     }
   });
 
@@ -872,7 +896,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       }
     }
   }
-  inspector={viewer,host:d,hide,expired,verify};
+  inspector={viewer,host:d,hide,expired,verify,syncPrivacy};
   if(document.hidden)hide();
   else { social?.refresh(); load(); }
 }
