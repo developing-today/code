@@ -7,9 +7,7 @@
 //!
 //! Refs #20792, #20785, #6520, #6501.
 
-use id_core::json_unique::{
-    from_slice_without_duplicate_keys, parse_json_without_duplicate_keys,
-};
+use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};
 use serde::Deserialize;
 
 #[test]

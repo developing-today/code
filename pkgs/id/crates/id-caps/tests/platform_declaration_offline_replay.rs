@@ -59,7 +59,10 @@ fn signature_and_domain_tampering_fail_closed_with_bad_signature() {
     // Bit-flip in signature fails closed.
     let mut bad_sig = signed.clone();
     bad_sig.signature[0] ^= 0x01;
-    assert_eq!(bad_sig.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        bad_sig.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
     assert_eq!(PlatformRefusal::BadSignature.code(), "bad_signature");
 
     // Mutating epoch after signing fails closed.
@@ -76,12 +79,18 @@ fn signature_and_domain_tampering_fail_closed_with_bad_signature() {
         .declaration
         .offered_capabilities
         .push("time.now".to_owned());
-    assert_eq!(bad_caps.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        bad_caps.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
 
     // Substituting another identity key fails closed.
     let mut wrong_id = signed;
     wrong_id.declaration.identity = identity_for(&other_key);
-    assert_eq!(wrong_id.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        wrong_id.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
 }
 
 #[test]
@@ -140,7 +149,9 @@ fn format_version_empty_fields_duplicates_and_unknown_capability_refused() {
     bad_fmt.format_version = PLATFORM_FORMAT_VERSION + 1;
     assert_eq!(
         validate_platform_declaration(&bad_fmt, None),
-        Err(PlatformRefusal::UnsupportedFormat(PLATFORM_FORMAT_VERSION + 1))
+        Err(PlatformRefusal::UnsupportedFormat(
+            PLATFORM_FORMAT_VERSION + 1
+        ))
     );
 
     let mut empty_name = base.clone();
