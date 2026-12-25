@@ -1,6 +1,6 @@
 # Star Swarm
 
-*Galaga*-inspired pure Roc formation shooter for `roc-world`, `roc-web-wasm`, and `roc-stdio`.
+*Galaga*-inspired pure Roc formation shooter for `roc-world`, `roc-web-wasm`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`, and `roc-stdio`.
 
 **Goal:** clear the Wave 8 Swarm Queen for **CAMPAIGN CLEAR** (+2000 campaign bonus on top of the wave bonus), then `[Next]` continues into endless escalating waves or `[Restart]` starts a new run keeping `best_score`. Losing the last ship is game over (`[Restart]` retries, `[Challenge]` starts a fresh bonus-stage run). Clearing a non-challenge wave also restores 1 life (max 5).
 
@@ -45,6 +45,14 @@ Imminent threats override the status line with a named red **DANGER** warning: `
 - `app_result`: standard `id` score outcome (`app_id: "star-swarm"`, `result_kind: "score"`)
 
 `Game.sprites` also exports 8 indexed pixel-matrix sprite definitions (`star-swarm/player`, `dual-player`, `drone`, `wasp`, `flagship`, `queen`, `beam`, `powerup`) following the `id-sprites` 0–32 palette convention.
+
+## Manifest & Wants Contract (`app.toml`)
+
+- **App:** `id = "star-swarm"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/star-swarm"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "screen"`, `line_mode = false`, `wasm_bundle = "web/star-swarm-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`. While `phase == "playing"` and neither paused nor showing help, `Game.program.wants` subscribes to `{"v":1,"subscribe":["time.tick:120"],"requests":[]}`; otherwise `subscribe` is empty.
 
 ## Verification
 
