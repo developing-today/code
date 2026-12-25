@@ -25,6 +25,12 @@ Model : {
     # Hints bought this game; persisted in the snapshot suffix so
     # undo/restore cannot refund their score cost.
     hints : U64,
+    # Score debt from hints (escalating 10/20/40), undos (5 each)
+    # and restarts (5, 10, 15...). Carried across reset and a
+    # loss-retry, persisted in the snapshot suffix, so no route
+    # wipes penalties or replays a revealed valley for free.
+    debt : U64,
+    restarts : U64,
 }
 
 Game := {}.{
@@ -93,14 +99,14 @@ init = |seed| {
         food: 10, stone: 0, coal: 0, ore: 0, bars: 0, walls: 0,
         house: Bool.False, phase: "in_progress", journal: "", show_help: Bool.False,
         notice: "Assign the crew with shift, then dig, forge, build or wait.",
-        hints: 0,
+        hints: 0, debt: 0, restarts: 0,
     }
 }
 
 # Valley digits 0-3 are the four mirrored maps at level 0. Digits
 # 4-7 and 8-9 replay those maps at levels 1 and 2, where each winter
-# night burns one extra coal; next after a verdict climbs the ladder
-# and reset keeps the current rung. Host seeds still pick map seed % 4.
+# night burns one extra coal; next after a win climbs the ladder,
+# a loss retries, and reset keeps the current rung. Host seeds still pick map seed % 4.
 level_of : Model -> U64
 level_of = |m| m.valley / 4
 
@@ -109,6 +115,33 @@ burn_of = |m| 1 + level_of(m)
 
 start : U64 -> Model
 start = |valley| { ..init(valley % 4), valley: valley }
+
+# Escalating hint prices: the three hints cost 10, 20, then 40.
+hint_total : U64 -> U64
+hint_total = |hints| if hints == 0 { 0 } else if hints == 1 { 10 } else if hints == 2 { 30 } else { 70 }
+
+hint_price : U64 -> U64
+hint_price = |hints| if hints == 0 { 10 } else if hints == 1 { 20 } else { 40 }
+
+cap_debt : U64 -> U64
+cap_debt = |debt| if debt > 999 { 999 } else { debt }
+
+# Reset / loss-retry: same valley, hints stay bought, debt carries,
+# and a restart after real progress is charged 5, 10, 15... A
+# pristine valley (no shifts, hints or debt) resets for free.
+restart : Model -> Model
+restart = |m|
+    if m.day == 0 and m.hints == 0 and m.debt == 0 and m.restarts == 0 {
+        start(m.valley)
+    } else {
+        count = if m.restarts >= 99 { 99 } else { m.restarts + 1 }
+        charge = if m.journal == "" { 0 } else { 5 * count }
+        fresh = start(m.valley)
+        {
+            ..fresh, hints: m.hints, debt: cap_debt(m.debt + charge), restarts: count,
+            notice: "Restart ${count.to_str()} in valley ${m.valley.to_str()}: -${charge.to_str()} restart debt, hints stay bought, debt carries.",
+        }
+    }
 
 # The survey is rectangular. Never let a horizontal order wrap a row.
 target : U64, Str -> U64
@@ -256,15 +289,15 @@ undo = |m| {
             Ok(text) => text
             Err(_) => ""
         }
-        suffix = if m.hints == 0 { "" } else { "!${m.hints.to_str()}" }
-        replayed = restore("E1${m.valley.to_str()}${kept}${digit(bytes, n - 2).to_str()}${suffix}")
+        replayed = restore("E1${m.valley.to_str()}${kept}${digit(bytes, n - 2).to_str()}${snapshot_suffix(m)}")
         if replayed.journal == kept { replayed } else { m }
     }
 }
 
-# Every rejection explains itself and spends no day, meal or tape.
+# Every rejection is a loud ERROR, explains itself, and spends
+# no day, meal, tape or score (only the notice line changes).
 reject : Model, Str -> Model
-reject = |m, why| { ..m, notice: why, show_help: Bool.False }
+reject = |m, why| { ..m, notice: "ERROR: ${why}", show_help: Bool.False }
 
 blocked_why : Model, Str -> Str
 blocked_why = |m, key|
@@ -289,9 +322,9 @@ blocked_why = |m, key|
 done_notice : Model, Str, Model -> Str
 done_notice = |before, key, after|
     if after.phase == "survived" {
-        "WIN: the walls held and the crew survived all 24 days! next for a harder valley, reset to rematch."
+        "WIN: the walls held and the crew survived all 24 days! Grade ${grade_of(after)}, score ${score_of(after).to_str()}. next for a harder valley, reset to rematch (restart debt applies)."
     } else if after.phase != "in_progress" {
-        "LOSE: ${after.phase} on day ${after.day.to_str()}. undo to rewind, next valley, or reset."
+        "LOSE: ${after.phase} on day ${after.day.to_str()}. Grade ${grade_of(after)}, score ${score_of(after).to_str()}. undo (-5 debt) to rewind, next retries this valley, or reset."
     } else if key == "f" {
         "Forged a bar (${after.bars.to_str()} in store). Day ${after.day.to_str()} of 24."
     } else if key == "b" {
@@ -320,8 +353,9 @@ gate_walls = |m| if m.day < 12 { 1 } else if m.day < 18 { 2 } else { 3 }
 gate_day : Model -> U64
 gate_day = |m| if m.day < 12 { 12 } else if m.day < 18 { 18 } else { 24 }
 
-# One contextual nudge, never a route: capped at 3 per game and
-# each costs 15 score, kept through undo and restore.
+# One contextual nudge, never a route: capped at 3 per valley
+# attempt-chain and priced 10/20/40 score debt, kept through
+# undo, reset, loss-retry and restore.
 hint_text : Model -> Str
 hint_text = |m|
     if m.walls < gate_walls(m) and m.bars == 0 and (m.ore < 2 or m.coal < 1) {
@@ -345,30 +379,38 @@ hint_text = |m|
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
     key = canonical(normalize(raw_key))
-    if Str.starts_with(Str.trim(raw_key), "{") or key == "" {
-        # Host capability beats and empty input are protocol noise,
-        # not typed orders; they stay silent.
+    if Str.starts_with(Str.trim(raw_key), "{") {
+        # Host capability beats are protocol noise, not typed
+        # orders; they stay silent. Empty typed input is junk.
         m
+    } else if key == "" or Str.contains(key, " ") {
+        reject(m, "Unknown order: send exactly one order, no extra words. Try wasd or ^<v>, shift, forge, build, hothouse, wait, hint, undo, help, next, reset.")
     } else if !known(key) {
         reject(m, "Unknown order. Try wasd or ^<v>, shift, forge, build, hothouse, wait, hint, undo, help, next, reset.")
     } else if key == "reset" {
-        start(m.valley)
+        restart(m)
     } else if key == "help" or key == "?" {
         { ..m, show_help: !m.show_help }
     } else if key == "next" {
-        # After a verdict, climb to the next valley (harder winters
-        # past valley 3); mid-game next explains itself instead.
+        # Only a win climbs to the next valley (harder winters
+        # past valley 3) with a clean slate. A loss retries this
+        # valley with hints/debt carried: losing can never farm
+        # levels or their score bonus. Mid-game next rejects.
         if m.phase == "in_progress" {
             reject(m, "Next valley unlocks after a verdict; reset restarts this valley at the same level.")
-        } else {
+        } else if m.phase == "survived" {
             start(if m.valley >= 9 { 9 } else { m.valley + 1 })
+        } else {
+            restart(m)
         }
     } else if key == "undo" or key == "u" {
         if m.journal == "" {
             reject(m, "Nothing to undo yet; no shift has been ordered.")
         } else {
             undone = undo(m)
-            { ..undone, show_help: Bool.False, notice: "Undid the last shift; back to day ${undone.day.to_str()}. Hint costs stay paid." }
+            # Undo is a paid rewind, not a free oracle: 5 debt a
+            # shift, so trial-and-error scouting costs score.
+            { ..undone, debt: cap_debt(m.debt + 5), show_help: Bool.False, notice: "Undid the last shift (-5 debt); back to day ${undone.day.to_str()}. Hint costs stay paid." }
         }
     } else if m.phase != "in_progress" {
         reject(m, "Game over (${m.phase}). undo to rewind, next for the next valley, or reset to rematch.")
@@ -377,7 +419,8 @@ update = |m, _pid, raw_key| {
             reject(m, "No hints left: 3 already bought this game.")
         } else {
             bought = m.hints + 1
-            { ..m, hints: bought, show_help: Bool.False, notice: "${hint_text(m)} (hint ${bought.to_str()}/3, -15 score)" }
+            price = hint_price(m.hints)
+            { ..m, hints: bought, debt: cap_debt(m.debt + price), show_help: Bool.False, notice: "${hint_text(m)} (hint ${bought.to_str()}/3, -${price.to_str()} score debt)" }
         }
     } else if key == "x" {
         { ..m, farmers: (m.farmers + 1) % 3, show_help: Bool.False }
@@ -399,14 +442,30 @@ season : U64 -> Str
 season = |day|
     if day < 6 { "Spring" } else if day < 12 { "Summer" } else if day < 18 { "Autumn" } else { "Winter" }
 
-# A day per point, 25 a wall, 100 for surviving, 50 per valley
-# level, minus 15 a hint (saturating, never below zero).
+# A day per point, 25 a wall, and 100 + 50 per valley level for
+# surviving (the level bonus is paid on the win, never banked by
+# merely arriving), minus all debt (saturating, never below 0).
 score_of : Model -> U64
 score_of = |m| {
-    earned = m.day + 25 * m.walls + (if m.phase == "survived" { 100 } else { 0 }) + 50 * level_of(m)
-    cost = 15 * m.hints
-    if earned >= cost { earned - cost } else { 0 }
+    earned = m.day + 25 * m.walls + (if m.phase == "survived" { 100 + 50 * level_of(m) } else { 0 })
+    if earned >= m.debt { earned - m.debt } else { 0 }
 }
+
+# S-F grade against the clean-win par for this level. A loss is
+# capped at E (a late loss) and usually F; no grade mid-game.
+grade_of : Model -> Str
+grade_of = |m|
+    if m.phase == "survived" {
+        par = 199 + 50 * level_of(m)
+        score = score_of(m)
+        if score + 4 >= par { "S" } else if score + 25 >= par { "A" } else if score + 55 >= par { "B" } else if score + 95 >= par { "C" } else { "D" }
+    } else if m.phase == "in_progress" {
+        "-"
+    } else if m.day >= 18 {
+        "E"
+    } else {
+        "F"
+    }
 
 # Name tonight's danger before the player commits the day.
 warning : Model -> Str
@@ -426,11 +485,11 @@ warning = |m|
         } else if m.day >= 18 and m.coal < burn_of(m) {
             "DANGER: not enough coal for tonight's cold (need ${burn_of(m).to_str()})!"
         } else if m.day >= 15 and m.day < 18 and m.coal < burn_of(m) * 6 {
-            "Low coal: winter needs ${(burn_of(m) * 6).to_str()} coal in store, you have ${m.coal.to_str()}"
+            "DANGER: low coal - winter needs ${(burn_of(m) * 6).to_str()} coal in store, you have ${m.coal.to_str()}"
         } else if m.day >= 18 and m.coal < burn_of(m) * (24 - m.day) {
-            "Low coal: ${(24 - m.day).to_str()} winter nights left at ${burn_of(m).to_str()} coal a night"
+            "DANGER: low coal - ${(24 - m.day).to_str()} winter nights left at ${burn_of(m).to_str()} coal a night"
         } else {
-            ""
+            "DANGER: none tonight; keep the next wall deadline in sight."
         }
         deadline
     }
@@ -440,13 +499,41 @@ forecast = |m|
     if m.phase == "survived" {
         "You held the pass!  next valley or reset"
     } else if m.phase != "in_progress" {
-        "Lost: ${m.phase}  undo, next valley, or reset"
+        "Lost: ${m.phase}  undo (-5 debt), next retries this valley, or reset"
     } else if m.day < 12 {
         "Day 12 quake: need 1 wall"
     } else if m.day < 18 {
         "Day 18 snow: need 2 walls"
     } else {
         "Day 24 flood: need 3 walls"
+    }
+
+# State-aware buttons: every label shown is a verbatim command
+# the parser accepts AND that can succeed right now. Blocked
+# steps, unaffordable recipes, spent hints, an empty undo stack,
+# mid-game next and all play orders after a verdict are hidden.
+can_step : Model, Str -> Bool
+can_step = |m, key| {
+    dest = target(m.pos, key)
+    dest != m.pos and at(m.cells, dest) != "#"
+}
+
+buttons_of : Model -> Str
+buttons_of = |m|
+    if m.phase != "in_progress" {
+        "Buttons: [undo] [next] [reset]"
+    } else {
+        north = if can_step(m, "w") { " [^]" } else { "" }
+        west = if can_step(m, "a") { " [<]" } else { "" }
+        south = if can_step(m, "s") { " [v]" } else { "" }
+        east = if can_step(m, "d") { " [>]" } else { "" }
+        forge = if m.ore >= 2 and m.coal >= 1 { " [forge]" } else { "" }
+        build = if m.stone >= 3 and m.bars >= 1 and m.walls < 3 { " [build]" } else { "" }
+        house_btn = if m.stone >= 3 and m.ore >= 1 and !m.house { " [hothouse]" } else { "" }
+        hint_btn = if m.hints < 3 { " [hint]" } else { "" }
+        undo_btn = if m.journal != "" { " [undo]" } else { "" }
+        reset_btn = if m.journal != "" or m.hints > 0 { " [reset]" } else { "" }
+        "Buttons:${north}${west}${south}${east} [shift]${forge}${build}${house_btn} [wait]${hint_btn}${undo_btn} [help]${reset_btn}"
     }
 
 view : Model -> Str
@@ -470,20 +557,20 @@ view = |m| {
     })
     miners = 3 - m.farmers
     warm = if m.house { "+2 house" } else { "" }
-    title = "EMBERHOLD  Valley ${m.valley.to_str()} Lv${(level_of(m) + 1).to_str()}  ${season(m.day)}  ${m.day.to_str()}/24 days  Score ${score_of(m).to_str()}"
+    title = "EMBERHOLD  Valley ${m.valley.to_str()} Lv${(level_of(m) + 1).to_str()}  ${season(m.day)}  ${m.day.to_str()}/24 days  Score ${score_of(m).to_str()}  Grade ${grade_of(m)}  Debt ${m.debt.to_str()}"
     goal = "GOAL: survive 24 days - walls 1 by day 12, 2 by 18, 3 by 24; feed the crew, stock coal for winter."
     pantry = "Meals ${m.food.to_str()}/24  Coal ${m.coal.to_str()}  ${warm}"
     stores = "Stone ${m.stone.to_str()}  Ore ${m.ore.to_str()}  Bars ${m.bars.to_str()}  Walls ${m.walls.to_str()}/3"
     crew = "x Shift: ${m.farmers.to_str()} farm / ${miners.to_str()} mine"
     help =
         if m.show_help {
-            "Help: turn-based survival puzzle. shift (x) reassigns the crew free; every other order spends a day, then farms produce and the crew eats 3 meals. Winter nights burn coal. hint buys advice (max 3, -15 score each); undo rewinds one shift; next climbs to a harder valley after a verdict; reset rematches this valley. Labels work bare or bracketed, any case. Send ? to close."
+            "Help: turn-based survival puzzle. shift (x) reassigns the crew free; every other order spends a day, then farms produce and the crew eats 3 meals. Winter nights burn coal. hint buys advice (max 3, debt 10/20/40); undo rewinds one shift (-5 debt); a win lets next climb to a harder valley, a loss makes next retry this one; reset rematches this valley and restarts are charged debt that carries. Labels work bare or bracketed, any case. Send ? to close."
         } else {
             "Controls: wasd/arrows dig   x shift   p wait   ? help   -3 meals/day\nf Bar: 2 ore + 1 coal\nb Wall: 3 stone + 1 bar\nh Hothouse: 3 stone + 1 ore (+2/day)"
         }
-    buttons = "Buttons: [^] [<] [v] [>] [shift] [forge] [build] [hothouse] [wait] [hint] [undo] [help] [next] [reset]"
+    buttons = buttons_of(m)
     warn = warning(m)
-    warn_line = if warn == "" { "" } else { "\n${warn}" }
+    warn_line = if m.phase == "in_progress" { "\n${warn}" } else { "" }
     "${title}\n${goal}\n${forecast(m)}${warn_line}${board}\n${pantry}\n${stores}\n${crew}\n${m.notice}\n${help}\n${buttons}"
 }
 
@@ -518,6 +605,9 @@ records = |m| {
         { key: "valley", value: RocJson.Number(m.valley.to_str()) },
         { key: "level", value: RocJson.Number((level_of(m) + 1).to_str()) },
         { key: "hints", value: RocJson.Number(m.hints.to_str()) },
+        { key: "debt", value: RocJson.Number(m.debt.to_str()) },
+        { key: "restarts", value: RocJson.Number(m.restarts.to_str()) },
+        { key: "grade", value: RocJson.String(grade_of(m)) },
         { key: "app_result", value: result },
     ])
     match RocJson.encode(doc) {
@@ -527,15 +617,28 @@ records = |m| {
 }
 
 # E1, valley, (farmer count, action) per completed shift, current
-# farmer count, plus an additive "!hints" suffix only when hints
-# were bought, so pre-hint saves restore byte-identically. The base
-# save fits in 52 bytes even after an arbitrary number of crew
-# reassignments or rejected movement orders.
+# farmer count, plus a suffix only when penalties exist. The
+# legacy "!hints" suffix (debt exactly the hint prices, no
+# restarts) still restores and re-encodes byte-identically; any
+# extra debt/restarts use the extended fixed-width
+# "!h" + 3-digit debt + 2-digit restarts form. The base save
+# fits in 52 bytes even after arbitrary crew reassignments.
+pad3 : U64 -> Str
+pad3 = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }
+
+pad2 : U64 -> Str
+pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+
+snapshot_suffix : Model -> Str
+snapshot_suffix = |m|
+    if m.debt == hint_total(m.hints) and m.restarts == 0 {
+        if m.hints == 0 { "" } else { "!${m.hints.to_str()}" }
+    } else {
+        "!${m.hints.to_str()}${pad3(m.debt)}${pad2(m.restarts)}"
+    }
+
 snapshot : Model -> Str
-snapshot = |m| {
-    suffix = if m.hints == 0 { "" } else { "!${m.hints.to_str()}" }
-    "E1${m.valley.to_str()}${m.journal}${m.farmers.to_str()}${suffix}"
-}
+snapshot = |m| "E1${m.valley.to_str()}${m.journal}${m.farmers.to_str()}${snapshot_suffix(m)}"
 
 digit : List(U8), U64 -> U64
 digit = |bytes, index|
@@ -556,20 +659,27 @@ assign : Model, U64 -> Model
 assign = |m, count|
     if m.phase == "in_progress" and count <= 2 { { ..m, farmers: count } } else { m }
 
-# Replay, then require byte-for-byte agreement. Noncanonical digits,
-# extra actions after a loss and impossible recipes all fail closed.
+# Replay, then require byte-for-byte agreement. Noncanonical
+# digits, extra actions after a loss, impossible recipes and
+# underpaid hint debt (debt below the hint prices) fail closed.
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     total = List.len(bytes)
-    has_suffix = total >= 6 and letter(bytes, total - 2) == "!"
-    hints = if has_suffix { digit(bytes, total - 1) } else { 0 }
-    n = if has_suffix { total - 2 } else { total }
-    if n < 4 or n > 52 or n % 2 != 0 or hints > 3 or letter(bytes, 0) != "E" or letter(bytes, 1) != "1" {
+    offsets = List.map_with_index(bytes, |_b, i| i)
+    bang = List.fold(offsets, total, |found, i|
+        if found == total and letter(bytes, i) == "!" { i } else { found }
+    )
+    n = bang
+    suffix_len = total - n
+    hints = if suffix_len >= 2 { digit(bytes, n + 1) } else { 0 }
+    debt = if suffix_len == 0 { 0 } else if suffix_len == 2 { hint_total(hints) } else if suffix_len == 7 { 100 * digit(bytes, n + 2) + 10 * digit(bytes, n + 3) + digit(bytes, n + 4) } else { 0 }
+    restarts = if suffix_len == 7 { 10 * digit(bytes, n + 5) + digit(bytes, n + 6) } else { 0 }
+    suffix_ok = suffix_len == 0 or (suffix_len == 2 and hints >= 1 and hints <= 3) or (suffix_len == 7 and hints <= 3 and debt >= hint_total(hints))
+    if n < 4 or n > 52 or n % 2 != 0 or !suffix_ok or letter(bytes, 0) != "E" or letter(bytes, 1) != "1" {
         init(0)
     } else {
         begin = start(digit(bytes, 2))
-        offsets = List.map_with_index(bytes, |_b, i| i)
         played = List.fold(offsets, begin, |m, i|
             if i >= 3 and i % 2 == 1 and i + 1 < n {
                 update(assign(m, digit(bytes, i)), 1, letter(bytes, i + 1))
@@ -577,7 +687,7 @@ restore = |text| {
                 m
             }
         )
-        result = { ..assign(played, digit(bytes, n - 1)), hints: hints }
+        result = { ..assign(played, digit(bytes, n - 1)), hints: hints, debt: debt, restarts: restarts }
         if snapshot(result) == text { result } else { init(0) }
     }
 }
@@ -626,7 +736,7 @@ expect close_day({ ..autumn, coal: 0 }, "p").phase == "frozen"
 expect play({ ..autumn, walls: 2 }, "awdwpp").phase == "flood"
 expect thaw.phase == "survived" and thaw.day == 24 and thaw.food == 4 and thaw.coal == 2
 expect Str.contains(records(thaw), "\"score\":199")
-expect update(thaw, 1, "reset") == init(0)
+expect update(thaw, 1, "reset").day == 0 and update(thaw, 1, "reset").restarts == 1 and update(thaw, 1, "reset").debt == 5
 
 # Persistence oracle: exact state equality for reachable checkpoints,
 # including an uncommitted worker assignment, and continuation parity.
@@ -651,7 +761,7 @@ expect {
 expect update(init(0), 1, "undo").day == 0 and Str.contains(update(init(0), 1, "undo").notice, "Nothing to undo")
 expect update(init(0), 1, "next").day == 0 and Str.contains(update(init(0), 1, "next").notice, "unlocks after a verdict")
 expect update(thaw, 1, "next") == init(1)
-expect Str.contains(view(init(0)), "[forge]") and Str.contains(view(init(0)), "Score 0")
+expect !Str.contains(view(init(0)), "[forge]") and Str.contains(view(init(0)), "Score 0")
 expect Str.contains(view({ ..init(0), day: 11, walls: 0 }), "DANGER: quake tonight")
 expect Str.contains(view({ ..init(0), food: 0, farmers: 0 }), "starves tonight")
 expect restore(snapshot(update(update(init(0), 1, "east"), 1, "shift"))) == play(init(0), "dx")
@@ -686,17 +796,17 @@ expect {
     lost.day == 0 and Str.contains(lost.notice, "Unknown order")
 }
 expect Str.contains(view(init(0)), "GOAL: survive 24 days")
-expect Str.contains(view(init(0)), "Buttons: [^] [<] [v] [>] [shift] [forge] [build] [hothouse] [wait] [hint] [undo] [help] [next] [reset]")
+expect Str.contains(view(init(0)), "Buttons: [^] [<] [v] [>] [shift] [wait] [hint] [help]")
 
 # Win and lose both reach a verdict notice; orders after it reject.
 expect thaw.phase == "survived" and Str.contains(thaw.notice, "WIN:")
 expect Str.contains(play(init(0), "xxpppp").notice, "LOSE: starved")
 
-# Hints: capped at 3, -15 score each, never refunded by undo or
-# restore; the suffix is additive and old saves still restore.
+# Hints: capped at 3, escalating 10/20/40 debt, never refunded
+# by undo or restore; the suffix is additive, old saves restore.
 expect {
     hinted = update(summer, 1, "hint")
-    hinted.hints == 1 and score_of(hinted) == 22 and Str.contains(hinted.notice, "Hint:")
+    hinted.hints == 1 and hinted.debt == 10 and score_of(hinted) == 27 and Str.contains(hinted.notice, "Hint:")
         and restore(snapshot(hinted)).hints == 1
         and snapshot(restore(snapshot(hinted))) == snapshot(hinted)
 }
@@ -708,12 +818,69 @@ expect {
 }
 expect restore("E101d1") == play(init(0), "d")
 expect restore("E101d1!9") == init(0) and restore("E101d1!0") == init(0)
-expect restore(snapshot(update(play(init(0), "d"), 1, "hint"))) == { ..play(init(0), "d"), hints: 1 }
+expect restore(snapshot(update(play(init(0), "d"), 1, "hint"))) == { ..play(init(0), "d"), hints: 1, debt: 10 }
 
 # Escalation: next climbs past valley 3 into harder winters, reset
 # preserves the rung, and the ladder caps at valley 9.
 expect update({ ..start(3), phase: "survived" }, 1, "next") == start(4)
 expect level_of(start(4)) == 1 and burn_of(start(4)) == 2 and burn_of(start(8)) == 3
 expect update(start(5), 1, "reset") == start(5)
-expect update({ ..start(9), phase: "flood" }, 1, "[Next]") == start(9)
+expect update({ ..start(9), phase: "flood" }, 1, "[Next]").valley == 9 and update({ ..start(9), phase: "flood" }, 1, "[Next]").restarts == 1
 expect restore(snapshot(start(6))) == start(6)
+
+# Lane IW oracles: state-aware verbatim buttons, escalating debt
+# that survives reset/loss-retry/undo/restore, loss never climbs
+# or banks level score, grades, and junk as loud zero-change ERROR.
+expect {
+    stocked = { ..init(0), ore: 2, coal: 1, stone: 3, bars: 1 }
+    Str.contains(view(stocked), "[forge] [build] [hothouse] [wait]")
+        and !Str.contains(view(init(0)), "[next]")
+        and !Str.contains(view(init(0)), "[undo]")
+        and !Str.contains(view({ ..init(0), hints: 3 }), "[hint]")
+        and Str.contains(view(thaw), "Buttons: [undo] [next] [reset]")
+        and !Str.contains(view(thaw), "[forge]")
+        and Str.contains(view(play(init(0), "d")), "[undo]")
+}
+expect {
+    priced = update(update(update(init(0), 1, "hint"), 1, "hint"), 1, "hint")
+    priced.debt == 70 and Str.contains(update(priced, 1, "hint").notice, "ERROR:")
+        and update(update(priced, 1, "reset"), 1, "hint").hints == 3
+        and Str.contains(update(update(priced, 1, "reset"), 1, "hint").notice, "No hints left")
+}
+expect {
+    hinted = update(play(init(0), "d"), 1, "hint")
+    rematch = update(hinted, 1, "reset")
+    rematch.day == 0 and rematch.hints == 1 and rematch.debt == 15 and rematch.restarts == 1
+        and update(rematch, 1, "hint").debt == 35
+        and restore(snapshot(rematch)).debt == 15 and restore(snapshot(rematch)).restarts == 1
+        and snapshot(restore(snapshot(rematch))) == snapshot(rematch)
+}
+expect {
+    lost = play(init(0), "xxpppp")
+    retry = update(lost, 1, "next")
+    lost.phase == "starved" and retry.valley == 0 and retry.day == 0
+        and retry.restarts == 1 and retry.debt == 5 and score_of(retry) == 0
+        and score_of(start(9)) == 0 and grade_of(lost) == "F"
+}
+expect {
+    camp = play(init(0), "dd")
+    undone = update(camp, 1, "undo")
+    undone.debt == 5 and update(undone, 1, "undo").debt == 10
+        and restore(snapshot(undone)).debt == 5 and snapshot(restore(snapshot(undone))) == snapshot(undone)
+        and grade_of(thaw) == "S" and Str.contains(records(thaw), "\"grade\":\"S\"")
+        and grade_of(play(summer, "xxpppppp")) == "E"
+}
+expect List.all(["east now", "forge forge", "xyz", "w2", "", "  ", "[east] extra"], |junk| {
+    after = update(init(0), 1, junk)
+    after.day == 0 and after.journal == "" and after.pos == 31 and after.food == 10
+        and score_of(after) == 0 and Str.contains(after.notice, "ERROR:")
+})
+expect {
+    won = play(init(0), "xxdddxxfbwxaaaxxsxaaxxfbfbawawdwpp")
+    quaked = play(init(0), "pppppppppppp")
+    won.phase == "survived" and won.day == 24 and grade_of(won) == "S"
+        and quaked.phase == "quake" and grade_of(quaked) == "F"
+        and Str.contains(view(init(0)), "DANGER: none tonight")
+}
+expect restore("E101d1!1").hints == 1 and restore("E101d1!1").debt == 10 and snapshot(restore("E101d1!1")) == "E101d1!1"
+expect restore("E101d1!100000") == init(0) and restore("E101d1!101501") == { ..play(init(0), "d"), hints: 1, debt: 15, restarts: 1 }

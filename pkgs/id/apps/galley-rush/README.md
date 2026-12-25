@@ -12,19 +12,19 @@ information in this first slice.
 Inputs are ASCII-trimmed before matching:
 
 - Choose `0` (`soup`/`Soup`), `1` (`stew`/`Stew`), or `2` (`tart`/`Tart`) for the active cook.
-- `tab`, `next`, or `p` swaps the active cook until one of them locks a dish; then the other cook chooses. A cook can lock only once per round.
+- `tab`, `swap`, or `p` swaps the active cook until one of them locks a dish; then the other cook chooses. A cook can lock only once per round.
 - Explicit cook claims are accepted as `a 0`, `a 1`, `a 2`, `a soup`/`A soup`, `a stew`/`A stew`, `a tart`/`A tart`, and the matching `b`/`B` forms.
 - On touch, a primary pointer release click (`{"type":"pointer","event":"release","button":"primary","is_click":true,"x":0..2,"y":2}`) selects Soup (`0`), Stew (`1`), or Tart (`2`) for the active cook. Press, drag, secondary clicks, and off-row taps are ignored.
 - At widths below 48 layout columns (`layout(model, width, height)`), the compact view keeps the ticket and all three recipe targets on short, stable rows for phone screens.
-- The eight-round ticket sequence (`(seed + round - 1) % 3`) is derived from `seed % 1000000`. Six or more matched tickets saves the service (`service_saved`); fewer yields `service_failed`.
-- `r`, `R`, `reset`, or `RESET` restarts the shift with the same seed. Once `done` is true, all other gameplay inputs are ignored until reset.
+- The eight-round ticket sequence (`(seed + round - 1) % 3`) is derived from `seed % 1000000`. Six or more matched tickets saves the service at level 1 (`service_saved`); fewer yields `service_failed`. `next` after a win escalates the level (rush rounds start earlier; target 7/8 from level 3), after a loss it eases the level (floor 1).
+- `r`, `R`, `reset`, or `RESET` restarts the shift with the same seed. Once service has started (or after `done`) a restart carries a 150+ pt charge — plus any hint spend — as debt subtracted from points for grading, so replaying a known seed or hint-then-reset is not free; an untouched shift resets free. Hints cost 25 then 75 pts, max two per shift. Junk/wrong-arity input is a loud `ERROR` with no gameplay change. Once `done` is true, `next` starts the next shift and other gameplay inputs are refused.
 - The `roc-stdio` wrapper (`stdio/main.roc`) opens with `READY galley-rush round=1/8 cook=A`, accepts `records` or `state` (returns `Game.program.records`), `quit` or `exit` (returns `BYE galley-rush <records>`), and empty lines (re-renders `view`).
 
 ## Records, Wants, and Snapshots
 
 - **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
 - **`records`**: Emits JSON with `round`, `score`, `burnt`, `baked`, `active_cook` (`"A"` or `"B"`), `ticket` (`"Soup"`, `"Stew"`, or `"Tart"`), `done`, and `app_result` (`app_id: "galley-rush"`, `result_kind: "match"`, `players: ["Cook A", "Cook B"]`, `outcome` in `"in_progress" | "service_saved" | "service_failed"`, `summary`).
-- **`snapshot` / `restore`**: Version-1 JSON save (`<= 256` UTF-8 bytes) containing `version` (`1`), `seed` (`0..=999999`), `round` (`1..=8`), `score`, `burnt`, `baked`, `claim_a`, `claim_b` (`9` when unlocked, `0..=2` when locked), and `active` (`0` or `1`). `restore` validates all counter and pending-claim invariants and falls back to `init(0)` on invalid or oversized saves.
+- **`snapshot` / `restore`**: Version-4 JSON save (`<= 512` UTF-8 bytes) containing `version` (`4`), `seed` (`0..=999999`), `round` (`1..=8`), `score`, `burnt`, `baked`, `claim_a`, `claim_b` (`9` when unlocked, `0..=2` when locked), `active` (`0` or `1`), `points`, `streak`, `best_streak`, `solo`, and bounded `level` (1..5), `debt` (<=1500), `hints` (<=2), `restarts`, `hint_round`. Legacy v1/v2/v3 saves restore with defaults. `restore` validates all counter and pending-claim invariants (including points + hint spend) and falls back to `init(0)` on invalid or oversized saves.
 
 ## Platforms, Build, and Check
 
@@ -37,7 +37,7 @@ Declared in `app.toml`:
 Build and test commands:
 
 ```sh
-cd game && roc test main.roc   # 14 inline expect tests in game/Game.roc
+cd game && roc test main.roc   # 33 inline expect tests in game/Game.roc
 cd ../program && ./build.sh
 cd ../web && ./build.sh
 cd ../stdio && ./build.sh
@@ -52,3 +52,5 @@ starts a new shift instead of replaying identical tickets; `hint`
 names the dish for 25 pts; goal/DANGER line tracks the 6-of-8 target;
 invalid text input explains the choices. Snapshot v3 carries solo;
 v1/v2 saves restore as two-cook.
+
+Arcade-quarter pass (lane AAA): state-aware verbatim `Buttons:` rows (no unaffordable/spent `[Hint]`, no locked `[Swap]`/`[Solo]`), capped escalating hints, restart/hint debt surviving reset and snapshot restore, level escalation/ease on `next`, loss grade capped D/F (S needs 1450 effective pts), `records` shows only the clue in rush rounds, and loud zero-change `ERROR` for junk input. Snapshot v4; v1–v3 still restore.
