@@ -1452,6 +1452,7 @@ impl<'c> Scanner<'c> {
                                 match cap_expr(arg) {
                                     Some(Some(lit)) => use_name(&mut facts, lit)?,
                                     Some(None) => {}
+                                    None if matches!(arg, [Token { tok: Tok::Lit, .. }]) => {}
                                     None => facts.dynamic = true,
                                 }
                             }
@@ -2101,6 +2102,16 @@ Cap := { next : U64 }.{
         )
         .unwrap();
         assert_eq!(used.used(), &names(&["chat.say"]));
+        assert!(used.certified());
+    }
+
+    #[test]
+    fn numeric_argument_to_a_numeric_cap_parameter_is_not_a_dynamic_capability() {
+        let used = scan(
+            "init = |_seed| clamp_u64(500, 1000)\n\nclamp_u64 : U64, U64 -> U64\nclamp_u64 = |n, cap| if n > cap { cap } else { n }\n",
+        )
+        .unwrap();
+        assert!(used.used().is_empty());
         assert!(used.certified());
     }
 
