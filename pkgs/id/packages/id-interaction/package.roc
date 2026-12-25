@@ -1,1 +1,1 @@
-package [Form, Validate, Focus, Selection, Page, Shortcut, Filter, Toast] {}
+package [Form, Validate, Focus, Selection, Page, Shortcut, Filter, Toast, Pagination] {}

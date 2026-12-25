@@ -1,13 +1,13 @@
 ## Pure deterministic token-bucket rate shaper portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Uses integer refill rates (`refill_tokens` per `refill_period_ms`) and explicit `now_ms` clocks so all hosts agree.
 TokenBucket := {}.{
-    State := {
+    State : {
         capacity : U64,
         tokens : U64,
         refill_tokens : U64,
         refill_period_ms : U64,
         last_refill_ms : U64,
-    }.{}
+    }
 
     ## Create a full token bucket starting at `now_ms`.
     init : U64, U64, U64, U64 -> Try(State, [InvalidCapacity, InvalidRefill])

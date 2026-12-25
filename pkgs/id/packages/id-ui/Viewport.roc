@@ -1,16 +1,16 @@
 ## Pure cross-platform responsive viewport breakpoints and scroll-window geometry for Android, desktop, web, and TUI Roc hosts.
 ## Uses Material/adaptive logical width breakpoints (`600`, `840`, `1200` dp/px) and saturating scroll math.
 Viewport := {}.{
-    ScrollWindow := {
+    ScrollWindow : {
         offset : U64,
         viewport_extent : U64,
         content_extent : U64,
-    }.{}
+    }
 
-    VisibleRange := {
+    VisibleRange : {
         first_index : U64,
         last_exclusive : U64,
-    }.{}
+    }
 
     ## Classify logical viewport width into adaptive breakpoints (`Compact < 600`, `Medium < 840`, `Expanded < 1200`, `Large >= 1200`).
     classify_width : U64 -> [Compact, Medium, Expanded, Large]

@@ -1,14 +1,14 @@
 ## Pure keyboard, gamepad, and accessibility focus-traversal ring portable across desktop, web, Android, and TUI.
 FocusRing := {}.{
-    Item := {
+    Item : {
         id : Str,
         enabled : Bool,
-    }.{}
+    }
 
-    State := {
+    State : {
         items : List(Item),
         focused : Str,
-    }.{}
+    }
 
     ## Build a focus ring from `items`, automatically focusing the first enabled item if any.
     init : List(Item) -> State

@@ -1,17 +1,17 @@
 ## Pure deterministic offset/page pagination arithmetic portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Uses 1-based page numbers with saturating bounds so callers never underflow or compute invalid slice indices.
 Pagination := {}.{
-    PageSpec := {
+    PageSpec : {
         page : U64,
         per_page : U64,
         total_items : U64,
-    }.{}
+    }
 
-    SliceBounds := {
+    SliceBounds : {
         start : U64,
         end : U64,
         count : U64,
-    }.{}
+    }
 
     ## Construct a validated pagination spec (`page >= 1`, `per_page >= 1`), clamping `page` to the last valid page.
     init : U64, U64, U64 -> Try(PageSpec, [InvalidPage, InvalidPerPage])

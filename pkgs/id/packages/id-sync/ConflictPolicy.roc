@@ -1,11 +1,11 @@
 ## Pure deterministic conflict-resolution policy engine for distributed sync across CLI, desktop, web, Android, and cloud hosts.
 ## Resolves competing local and remote write candidates without nondeterministic ties using explicit node-rank tiebreakers.
 ConflictPolicy := {}.{
-    Candidate := {
+    Candidate : {
         revision : U64,
         updated_at_ms : U64,
         node_rank : U64,
-    }.{}
+    }
 
     ## Resolve a conflict between `local` and `remote` according to `policy`.
     ## Returns `KeepLocal`, `TakeRemote`, or `Tie` (only if both candidates are completely identical under a comparison policy).
