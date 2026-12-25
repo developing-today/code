@@ -1,0 +1,1752 @@
+// Clean-room bounded LowRes NX runtime adapter (Contract #3, Epic #31813 / #31708).
+//
+// M0 RESOLVED LICENSE EVIDENCE:
+// Upstream timoinutilis/lowres-nx commit 77c84f09cff9 (2020-09-05T10:32:32Z,
+// "Changed to zlib license") relicensed from LGPL-3.0 -> zlib across LICENSE
+// (+17/-165) and 105 source files (core/*). Tags v1.1 (9553ba19cdd8),
+// v1.2 (12aeb1690108), and HEAD (63d5988f74e1eea2ecd6ea0445a8ce260b0a9822)
+// are all zlib. Tag v1.0 (d45b99c63d8f) was LGPL-3.0 and is NEVER used.
+//
+// This adapter is authored 100% clean-room under MIT (repo NOTICE) with zero
+// upstream C/ObjC code, zero eval/new Function, zero ambient FS/net/wall-clock.
+// Implements:
+// - Bounded .nx structured BASIC parser & static validator (rejects > 512 KiB,
+//   binary/null bytes, invalid UTF-8, forbidden host commands, syntax errors,
+//   unmatched blocks, missing/duplicate labels).
+// - Real structured BASIC interpreter with WAIT VBL frame-yielding execution,
+//   Map-backed variables & bounded 1D/2D DIM arrays (16384 total element cap),
+//   GOSUB stack cap (64), fuel budget per frame, clean division-by-zero handling.
+// - 160x128 16-color palette framebuffer (mutable via PAL), clean-room 4x6
+//   ASCII bitmap font, private 4096 B storage slot, and full id.vm-save/v1
+//   state serialization (pc, stacks, vars, arrays, palette, framebuffer, storage).
+
+import { sha256Hex } from "../sha256.mjs";
+import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
+import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+
+const WIDTH = 160;
+const HEIGHT = 128;
+const FB_PIXELS = WIDTH * HEIGHT;
+const MAX_ROM_BYTES = 524_288;
+const MAX_LINES = 4096;
+const MAX_LABELS = 512;
+const MAX_GOSUB_DEPTH = 64;
+const MAX_LOOP_DEPTH = 32;
+const MAX_TOTAL_ARRAY_ELEMS = 16_384;
+const MAX_STRING_LEN = 4096;
+const MAX_TOKENS_PER_LINE = 512;
+const STORAGE_BYTES = 4096;
+const BUDGET_MS = 1000 / 60;
+const DEFAULT_MAX_FUEL = 250_000;
+const MAX_AUDIO_EVENTS = 128;
+
+// Default crisp 16-color LowRes NX-style RGB palette (mutable via PAL idx,r,g,b).
+const DEFAULT_PALETTE = new Uint8Array([
+  0x0a, 0x0e, 0x1a, // 0 deep navy black
+  0x1d, 0x2b, 0x53, // 1 dark blue
+  0x7e, 0x25, 0x53, // 2 plum
+  0x00, 0x87, 0x51, // 3 emerald
+  0xab, 0x52, 0x36, // 4 brown
+  0x5f, 0x57, 0x4f, // 5 dark gray
+  0xc2, 0xc3, 0xc7, // 6 light gray
+  0xff, 0xf1, 0xe8, // 7 white
+  0xff, 0x00, 0x4d, // 8 red
+  0xff, 0xa3, 0x00, // 9 orange
+  0xff, 0xec, 0x27, // 10 yellow
+  0x00, 0xe4, 0x36, // 11 green
+  0x29, 0xad, 0xff, // 12 sky blue
+  0x83, 0x76, 0x9c, // 13 slate
+  0xff, 0x77, 0xa8, // 14 pink
+  0xff, 0xcc, 0xaa, // 15 peach
+]);
+
+const FORBIDDEN_COMMANDS = new Set([
+  "SYSTEM", "SHELL", "OPEN", "CLOSE", "LOAD", "SAVE", "CHAIN",
+  "EXEC", "FILES", "KILL", "MKDIR", "CHDIR", "EVAL", "IMPORT",
+]);
+
+// Button bitmasks for JOY(0) / BUTTON(0, n)
+const BTN_UP = 1;
+const BTN_DOWN = 2;
+const BTN_LEFT = 4;
+const BTN_RIGHT = 8;
+const BTN_A = 16;
+const BTN_B = 32;
+
+const KEY_TO_BIT = Object.freeze({
+  ArrowUp: BTN_UP,
+  ArrowDown: BTN_DOWN,
+  ArrowLeft: BTN_LEFT,
+  ArrowRight: BTN_RIGHT,
+  z: BTN_A, Z: BTN_A, " ": BTN_A,
+  x: BTN_B, X: BTN_B, Enter: BTN_B,
+});
+
+// Clean-room 4x6 ASCII bitmap font (3 bits wide + 1px spacing).
+const FONT_4X6 = Object.freeze({
+  0x20: [0, 0, 0, 0, 0, 0],
+  0x21: [2, 2, 2, 0, 2, 0],
+  0x22: [5, 5, 0, 0, 0, 0],
+  0x23: [5, 7, 5, 7, 5, 0],
+  0x24: [3, 6, 2, 3, 6, 0],
+  0x25: [5, 1, 2, 4, 5, 0],
+  0x26: [2, 5, 2, 5, 3, 0],
+  0x27: [2, 2, 0, 0, 0, 0],
+  0x28: [1, 2, 2, 2, 1, 0],
+  0x29: [4, 2, 2, 2, 4, 0],
+  0x2a: [0, 5, 2, 5, 0, 0],
+  0x2b: [0, 2, 7, 2, 0, 0],
+  0x2c: [0, 0, 0, 2, 4, 0],
+  0x2d: [0, 0, 7, 0, 0, 0],
+  0x2e: [0, 0, 0, 0, 2, 0],
+  0x2f: [1, 1, 2, 4, 4, 0],
+  0x30: [7, 5, 5, 5, 7, 0],
+  0x31: [2, 6, 2, 2, 7, 0],
+  0x32: [7, 1, 7, 4, 7, 0],
+  0x33: [7, 1, 7, 1, 7, 0],
+  0x34: [5, 5, 7, 1, 1, 0],
+  0x35: [7, 4, 7, 1, 7, 0],
+  0x36: [7, 4, 7, 5, 7, 0],
+  0x37: [7, 1, 1, 2, 2, 0],
+  0x38: [7, 5, 7, 5, 7, 0],
+  0x39: [7, 5, 7, 1, 7, 0],
+  0x3a: [0, 2, 0, 2, 0, 0],
+  0x3b: [0, 2, 0, 2, 4, 0],
+  0x3c: [1, 2, 4, 2, 1, 0],
+  0x3d: [0, 7, 0, 7, 0, 0],
+  0x3e: [4, 2, 1, 2, 4, 0],
+  0x3f: [7, 1, 2, 0, 2, 0],
+  0x40: [7, 5, 7, 4, 7, 0],
+  0x41: [2, 5, 7, 5, 5, 0],
+  0x42: [6, 5, 6, 5, 6, 0],
+  0x43: [7, 4, 4, 4, 7, 0],
+  0x44: [6, 5, 5, 5, 6, 0],
+  0x45: [7, 4, 6, 4, 7, 0],
+  0x46: [7, 4, 6, 4, 4, 0],
+  0x47: [7, 4, 5, 5, 7, 0],
+  0x48: [5, 5, 7, 5, 5, 0],
+  0x49: [7, 2, 2, 2, 7, 0],
+  0x4a: [1, 1, 1, 5, 7, 0],
+  0x4b: [5, 5, 6, 5, 5, 0],
+  0x4c: [4, 4, 4, 4, 7, 0],
+  0x4d: [5, 7, 7, 5, 5, 0],
+  0x4e: [7, 5, 5, 5, 5, 0],
+  0x4f: [7, 5, 5, 5, 7, 0],
+  0x50: [7, 5, 7, 4, 4, 0],
+  0x51: [7, 5, 5, 7, 1, 0],
+  0x52: [6, 5, 6, 5, 5, 0],
+  0x53: [7, 4, 7, 1, 7, 0],
+  0x54: [7, 2, 2, 2, 2, 0],
+  0x55: [5, 5, 5, 5, 7, 0],
+  0x56: [5, 5, 5, 5, 2, 0],
+  0x57: [5, 5, 7, 7, 5, 0],
+  0x58: [5, 5, 2, 5, 5, 0],
+  0x59: [5, 5, 2, 2, 2, 0],
+  0x5a: [7, 1, 2, 4, 7, 0],
+  0x5b: [6, 4, 4, 4, 6, 0],
+  0x5c: [4, 4, 2, 1, 1, 0],
+  0x5d: [3, 1, 1, 1, 3, 0],
+  0x5e: [2, 5, 0, 0, 0, 0],
+  0x5f: [0, 0, 0, 0, 7, 0],
+});
+
+export const LOWRES_NX_SYSTEM_DESCRIPTOR = deepFreeze({
+  systemId: "lowres-nx",
+  profileId: "lowres-nx-basic-v1",
+  displayName: "LowRes NX (BASIC Subset)",
+  runtimeId: "lowres-nx-basic",
+  declarationPath: "pkgs/id/platforms/fantasy-console/lowres-nx.toml",
+  adapterModule: "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
+  status: "experimental",
+  extensions: [".nx"],
+  limits: {
+    maxRomBytes: MAX_ROM_BYTES,
+    maxMemoryBytes: 262_144,
+    maxFuelPerFrame: DEFAULT_MAX_FUEL,
+    targetHz: 60,
+    width: WIDTH,
+    height: HEIGHT,
+  },
+  capabilities: {
+    display: "framebuffer",
+    displayFormat: "4bpp-16color",
+    input: ["gamepad-2", "keyboard", "pointer"],
+    stepMode: "frame",
+    audio: "muted-metadata",
+    save: true,
+    resetSameRom: true,
+  },
+  license: {
+    spdx: "MIT",
+    upstreamUrl: "https://github.com/timoinutilis/lowres-nx",
+    revision: "63d5988f74e1eea2ecd6ea0445a8ce260b0a9822",
+    noticesPath: "pkgs/id-explorer/platforms/notices/lowres-nx.json",
+  },
+  cabinetRoute: "/try/system/lowres-nx/",
+});
+
+function makeError(code, reason) {
+  const err = new Error(reason);
+  err.code = code;
+  return err;
+}
+
+function nowMs() {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : 0;
+}
+
+// ---------- BASIC Line Tokenizer ----------
+
+function tokenizeLine(rawLine, lineNo) {
+  const tokens = [];
+  let i = 0;
+  const n = rawLine.length;
+
+  while (i < n) {
+    if (tokens.length > MAX_TOKENS_PER_LINE) {
+      throw makeError("syntax_error", `line ${lineNo} exceeds token limit`);
+    }
+    const ch = rawLine[i];
+    if (ch === " " || ch === "\t") { i++; continue; }
+    // Comment starts with '
+    if (ch === "'") break;
+    // String literal
+    if (ch === '"') {
+      i++;
+      let val = "";
+      let closed = false;
+      while (i < n) {
+        if (rawLine[i] === '"') {
+          if (rawLine[i + 1] === '"') { val += '"'; i += 2; continue; }
+          i++;
+          closed = true;
+          break;
+        }
+        val += rawLine[i++];
+        if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", `string literal too long at line ${lineNo}`);
+      }
+      if (!closed) throw makeError("syntax_error", `unterminated string at line ${lineNo}`);
+      tokens.push({ type: "STR", value: val, line: lineNo });
+      continue;
+    }
+    // Hex/binary literals (&H / &B)
+    if (ch === "&" && (rawLine[i + 1] === "H" || rawLine[i + 1] === "h")) {
+      i += 2;
+      const start = i;
+      while (i < n && /[0-9a-fA-F]/.test(rawLine[i])) i++;
+      if (i === start) throw makeError("syntax_error", `invalid hex literal at line ${lineNo}`);
+      tokens.push({ type: "NUM", value: parseInt(rawLine.slice(start, i), 16), line: lineNo });
+      continue;
+    }
+    // Number literal
+    if ((ch >= "0" && ch <= "9") || (ch === "." && rawLine[i + 1] >= "0" && rawLine[i + 1] <= "9")) {
+      const start = i;
+      while (i < n && /[0-9]/.test(rawLine[i])) i++;
+      if (rawLine[i] === ".") {
+        i++;
+        while (i < n && /[0-9]/.test(rawLine[i])) i++;
+      }
+      const num = Number(rawLine.slice(start, i));
+      if (!Number.isFinite(num)) throw makeError("syntax_error", `invalid number at line ${lineNo}`);
+      tokens.push({ type: "NUM", value: num, line: lineNo });
+      continue;
+    }
+    // Identifier / keyword (optional trailing $)
+    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
+      const start = i;
+      while (i < n && /[a-zA-Z0-9_]/.test(rawLine[i])) i++;
+      if (rawLine[i] === "$") i++;
+      const raw = rawLine.slice(start, i);
+      const upper = raw.toUpperCase();
+      if (upper === "REM") break;
+      tokens.push({ type: "ID", value: upper, raw, line: lineNo });
+      continue;
+    }
+    // Two-char comparison operators
+    const two = rawLine.slice(i, i + 2);
+    if (two === "<>" || two === "<=" || two === ">=") {
+      tokens.push({ type: "OP", value: two, line: lineNo });
+      i += 2;
+      continue;
+    }
+    if ("+-*/\\^=<>".includes(ch)) {
+      tokens.push({ type: "OP", value: ch, line: lineNo });
+      i++;
+      continue;
+    }
+    if ("(),:;".includes(ch)) {
+      tokens.push({ type: "PUNCT", value: ch, line: lineNo });
+      i++;
+      continue;
+    }
+    throw makeError("syntax_error", `unexpected character '${ch}' at line ${lineNo}`);
+  }
+  return tokens;
+}
+
+// Split a line's token array on top-level ':' (leaving labels intact).
+function splitStatements(tokens) {
+  const groups = [];
+  let cur = [];
+  let parenDepth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === "PUNCT" && t.value === "(") parenDepth++;
+    else if (t.type === "PUNCT" && t.value === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (t.type === "PUNCT" && t.value === ":" && parenDepth === 0) {
+      if (cur.length > 0) groups.push(cur);
+      cur = [];
+      continue;
+    }
+    cur.push(t);
+  }
+  if (cur.length > 0) groups.push(cur);
+  return groups;
+}
+
+// Parse a BASIC expression from tokens[pos..] using a lightweight Pratt/RD parser.
+function parseExprFrom(tokens, startPos, lineNo) {
+  let pos = startPos;
+  const peek = () => tokens[pos] || null;
+  const consume = () => tokens[pos++];
+  const matchOp = (...ops) => {
+    const t = peek();
+    if (t && t.type === "OP" && ops.includes(t.value)) { pos++; return t.value; }
+    return null;
+  };
+  const matchId = (...ids) => {
+    const t = peek();
+    if (t && t.type === "ID" && ids.includes(t.value)) { pos++; return t.value; }
+    return null;
+  };
+
+  function parseOr(depth) {
+    if (depth > 48) throw makeError("syntax_error", `expression too deep at line ${lineNo}`);
+    let l = parseAnd(depth + 1);
+    while (matchId("OR")) l = { type: "Bin", op: "OR", left: l, right: parseAnd(depth + 1) };
+    return l;
+  }
+  function parseAnd(depth) {
+    let l = parseNot(depth + 1);
+    while (matchId("AND")) l = { type: "Bin", op: "AND", left: l, right: parseNot(depth + 1) };
+    return l;
+  }
+  function parseNot(depth) {
+    if (matchId("NOT")) return { type: "Unary", op: "NOT", arg: parseNot(depth + 1) };
+    return parseCmp(depth + 1);
+  }
+  function parseCmp(depth) {
+    let l = parseAdd(depth + 1);
+    const op = matchOp("=", "<>", "<", "<=", ">", ">=");
+    if (op) return { type: "Bin", op, left: l, right: parseAdd(depth + 1) };
+    return l;
+  }
+  function parseAdd(depth) {
+    let l = parseMul(depth + 1);
+    while (true) {
+      const op = matchOp("+", "-");
+      if (!op) break;
+      l = { type: "Bin", op, left: l, right: parseMul(depth + 1) };
+    }
+    return l;
+  }
+  function parseMul(depth) {
+    let l = parseUnary(depth + 1);
+    while (true) {
+      const op = matchOp("*", "/", "\\") || matchId("MOD");
+      if (!op) break;
+      l = { type: "Bin", op, left: l, right: parseUnary(depth + 1) };
+    }
+    return l;
+  }
+  function parseUnary(depth) {
+    const op = matchOp("+", "-");
+    if (op) return { type: "Unary", op, arg: parseUnary(depth + 1) };
+    return parsePow(depth + 1);
+  }
+  function parsePow(depth) {
+    const l = parsePrimary(depth + 1);
+    if (matchOp("^")) return { type: "Bin", op: "^", left: l, right: parseUnary(depth + 1) };
+    return l;
+  }
+  function parsePrimary(depth) {
+    if (depth > 48) throw makeError("syntax_error", `expression too deep at line ${lineNo}`);
+    const t = peek();
+    if (!t) throw makeError("syntax_error", `unexpected end of expression at line ${lineNo}`);
+    if (t.type === "NUM") { consume(); return { type: "Lit", value: t.value }; }
+    if (t.type === "STR") { consume(); return { type: "Lit", value: t.value }; }
+    if (t.type === "PUNCT" && t.value === "(") {
+      consume();
+      const e = parseOr(depth + 1);
+      const close = consume();
+      if (!close || close.type !== "PUNCT" || close.value !== ")") {
+        throw makeError("syntax_error", `missing ')' at line ${lineNo}`);
+      }
+      return e;
+    }
+    if (t.type === "ID") {
+      consume();
+      // Special two-word function: BUTTON TAP(0, n)
+      let name = t.value;
+      if (name === "BUTTON" && peek() && peek().type === "ID" && peek().value === "TAP") {
+        consume();
+        name = "BUTTON TAP";
+      }
+      if (FORBIDDEN_COMMANDS.has(name)) {
+        throw makeError("forbidden_command", `forbidden command '${name}' at line ${lineNo}`);
+      }
+      if (peek() && peek().type === "PUNCT" && peek().value === "(") {
+        consume();
+        const args = [];
+        if (!(peek() && peek().type === "PUNCT" && peek().value === ")")) {
+          while (true) {
+            args.push(parseOr(depth + 1));
+            if (peek() && peek().type === "PUNCT" && peek().value === ",") { consume(); continue; }
+            break;
+          }
+        }
+        const close = consume();
+        if (!close || close.type !== "PUNCT" || close.value !== ")") {
+          throw makeError("syntax_error", `missing ')' in call '${name}' at line ${lineNo}`);
+        }
+        return { type: "Call", name, args };
+      }
+      return { type: "Var", name };
+    }
+    throw makeError("syntax_error", `unexpected token '${t.value}' at line ${lineNo}`);
+  }
+
+  const expr = parseOr(0);
+  return { expr, nextPos: pos };
+}
+
+function parseArgList(tokens, startPos, lineNo) {
+  const args = [];
+  let pos = startPos;
+  while (pos < tokens.length) {
+    const r = parseExprFrom(tokens, pos, lineNo);
+    args.push(r.expr);
+    pos = r.nextPos;
+    if (pos < tokens.length && tokens[pos].type === "PUNCT" && tokens[pos].value === ",") {
+      pos++;
+      continue;
+    }
+    break;
+  }
+  if (pos < tokens.length) {
+    throw makeError("syntax_error", `unexpected token '${tokens[pos].value}' at line ${lineNo}`);
+  }
+  return args;
+}
+
+function parseSingleStmt(tokens, lineNo) {
+  const first = tokens[0];
+  if (!first || first.type !== "ID") {
+    throw makeError("syntax_error", `expected statement at line ${lineNo}`);
+  }
+  const kw = first.value;
+  if (FORBIDDEN_COMMANDS.has(kw)) {
+    throw makeError("forbidden_command", `command '${kw}' is forbidden in LowRes NX sandbox`);
+  }
+
+  if (kw === "CLS") return { op: "CLS", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "PAL") return { op: "PAL", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "INK" || kw === "COLOR") return { op: "INK", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "PLOT") return { op: "PLOT", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "LINE") return { op: "LINE", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "BOX") return { op: "BOX", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "BOXF") return { op: "BOXF", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "TEXT") return { op: "TEXT", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "PRINT") return { op: "PRINT", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "LOCATE") return { op: "LOCATE", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "POKE") return { op: "POKE", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "PLAY" || kw === "SOUND") return { op: "PLAY", args: parseArgList(tokens, 1, lineNo), line: lineNo };
+  if (kw === "END" || kw === "STOP") return { op: "END", line: lineNo };
+  if (kw === "RETURN") return { op: "RETURN", line: lineNo };
+  if (kw === "WEND") return { op: "WEND", line: lineNo };
+  if (kw === "ELSE") return { op: "ELSE", line: lineNo };
+
+  if (kw === "WAIT") {
+    if (tokens.length >= 2 && tokens[1].type === "ID" && tokens[1].value === "VBL") {
+      return { op: "WAIT_VBL", line: lineNo };
+    }
+    return { op: "WAIT_VBL", line: lineNo };
+  }
+
+  if (kw === "GOTO" || kw === "GOSUB") {
+    if (tokens.length !== 2 || (tokens[1].type !== "ID" && tokens[1].type !== "NUM")) {
+      throw makeError("syntax_error", `${kw} expects label at line ${lineNo}`);
+    }
+    return { op: kw, label: String(tokens[1].value).toUpperCase(), line: lineNo };
+  }
+
+  if (kw === "EXIT") {
+    const target = tokens[1] && tokens[1].type === "ID" ? tokens[1].value : "";
+    if (!["FOR", "WHILE", "DO"].includes(target)) {
+      throw makeError("syntax_error", `EXIT expects FOR, WHILE, or DO at line ${lineNo}`);
+    }
+    return { op: "EXIT", target, line: lineNo };
+  }
+
+  if (kw === "NEXT") {
+    const v = tokens[1] && tokens[1].type === "ID" ? tokens[1].value : null;
+    return { op: "NEXT", varName: v, line: lineNo };
+  }
+
+  if (kw === "DIM") {
+    const decls = [];
+    let pos = 1;
+    while (pos < tokens.length) {
+      const nameTok = tokens[pos++];
+      if (!nameTok || nameTok.type !== "ID") throw makeError("syntax_error", `expected array name in DIM at line ${lineNo}`);
+      if (!tokens[pos] || tokens[pos].value !== "(") throw makeError("syntax_error", `expected '(' in DIM at line ${lineNo}`);
+      pos++;
+      const dims = [];
+      while (true) {
+        const r = parseExprFrom(tokens, pos, lineNo);
+        dims.push(r.expr);
+        pos = r.nextPos;
+        if (tokens[pos] && tokens[pos].value === ",") { pos++; continue; }
+        break;
+      }
+      if (!tokens[pos] || tokens[pos].value !== ")") throw makeError("syntax_error", `expected ')' in DIM at line ${lineNo}`);
+      pos++;
+      if (dims.length < 1 || dims.length > 2) throw makeError("syntax_error", `DIM supports 1D or 2D arrays at line ${lineNo}`);
+      decls.push({ name: nameTok.value, dims });
+      if (tokens[pos] && tokens[pos].value === ",") { pos++; continue; }
+      break;
+    }
+    if (pos < tokens.length) throw makeError("syntax_error", `unexpected token in DIM at line ${lineNo}`);
+    return { op: "DIM", decls, line: lineNo };
+  }
+
+  if (kw === "FOR") {
+    const varTok = tokens[1];
+    if (!varTok || varTok.type !== "ID" || !tokens[2] || tokens[2].value !== "=") {
+      throw makeError("syntax_error", `invalid FOR syntax at line ${lineNo}`);
+    }
+    const r1 = parseExprFrom(tokens, 3, lineNo);
+    let pos = r1.nextPos;
+    if (!tokens[pos] || tokens[pos].type !== "ID" || tokens[pos].value !== "TO") {
+      throw makeError("syntax_error", `expected TO in FOR at line ${lineNo}`);
+    }
+    pos++;
+    const r2 = parseExprFrom(tokens, pos, lineNo);
+    pos = r2.nextPos;
+    let stepExpr = null;
+    if (tokens[pos] && tokens[pos].type === "ID" && tokens[pos].value === "STEP") {
+      pos++;
+      const r3 = parseExprFrom(tokens, pos, lineNo);
+      stepExpr = r3.expr;
+      pos = r3.nextPos;
+    }
+    if (pos < tokens.length) throw makeError("syntax_error", `unexpected token in FOR at line ${lineNo}`);
+    return { op: "FOR", varName: varTok.value, start: r1.expr, stop: r2.expr, step: stepExpr, line: lineNo };
+  }
+
+  if (kw === "WHILE") {
+    const r = parseExprFrom(tokens, 1, lineNo);
+    if (r.nextPos < tokens.length) throw makeError("syntax_error", `unexpected token in WHILE at line ${lineNo}`);
+    return { op: "WHILE", cond: r.expr, line: lineNo };
+  }
+
+  if (kw === "DO") {
+    if (tokens.length === 1) return { op: "DO", kind: "PLAIN", cond: null, line: lineNo };
+    const mod = tokens[1].type === "ID" ? tokens[1].value : "";
+    if (mod !== "WHILE" && mod !== "UNTIL") throw makeError("syntax_error", `invalid DO clause at line ${lineNo}`);
+    const r = parseExprFrom(tokens, 2, lineNo);
+    if (r.nextPos < tokens.length) throw makeError("syntax_error", `unexpected token in DO at line ${lineNo}`);
+    return { op: "DO", kind: mod, cond: r.expr, line: lineNo };
+  }
+
+  if (kw === "LOOP") {
+    if (tokens.length === 1) return { op: "LOOP", kind: "PLAIN", cond: null, line: lineNo };
+    const mod = tokens[1].type === "ID" ? tokens[1].value : "";
+    if (mod !== "WHILE" && mod !== "UNTIL") throw makeError("syntax_error", `invalid LOOP clause at line ${lineNo}`);
+    const r = parseExprFrom(tokens, 2, lineNo);
+    if (r.nextPos < tokens.length) throw makeError("syntax_error", `unexpected token in LOOP at line ${lineNo}`);
+    return { op: "LOOP", kind: mod, cond: r.expr, line: lineNo };
+  }
+
+  if (kw === "END" || (kw === "ENDIF")) {
+    return { op: "ENDIF", line: lineNo };
+  }
+
+  // ELSEIF cond THEN
+  if (kw === "ELSEIF") {
+    const thenIdx = tokens.findIndex((t, idx) => idx >= 1 && t.type === "ID" && t.value === "THEN");
+    if (thenIdx < 0) throw makeError("syntax_error", `ELSEIF missing THEN at line ${lineNo}`);
+    const r = parseExprFrom(tokens, 1, lineNo);
+    if (r.nextPos !== thenIdx) throw makeError("syntax_error", `invalid ELSEIF condition at line ${lineNo}`);
+    return { op: "ELSEIF", cond: r.expr, line: lineNo };
+  }
+
+  // IF cond THEN [single-line...]
+  if (kw === "IF") {
+    const thenIdx = tokens.findIndex((t, idx) => idx >= 1 && t.type === "ID" && t.value === "THEN");
+    if (thenIdx < 0) throw makeError("syntax_error", `IF missing THEN at line ${lineNo}`);
+    const r = parseExprFrom(tokens, 1, lineNo);
+    if (r.nextPos !== thenIdx) throw makeError("syntax_error", `invalid IF condition at line ${lineNo}`);
+    if (thenIdx === tokens.length - 1) {
+      return { op: "IF_BLOCK", cond: r.expr, line: lineNo };
+    }
+    // Single-line IF ... THEN <stmt> [ELSE <stmt>]
+    const rest = tokens.slice(thenIdx + 1);
+    const elseIdx = rest.findIndex((t) => t.type === "ID" && t.value === "ELSE");
+    const thenTokens = elseIdx >= 0 ? rest.slice(0, elseIdx) : rest;
+    const elseTokens = elseIdx >= 0 ? rest.slice(elseIdx + 1) : null;
+    if (thenTokens.length === 0) throw makeError("syntax_error", `empty THEN branch at line ${lineNo}`);
+    const thenStmt = parseSingleStmt(thenTokens, lineNo);
+    const elseStmt = elseTokens && elseTokens.length > 0 ? parseSingleStmt(elseTokens, lineNo) : null;
+    return { op: "IF_INLINE", cond: r.expr, thenStmt, elseStmt, line: lineNo };
+  }
+
+  // Optional LET prefix for assignment
+  let idx = 0;
+  if (kw === "LET") idx = 1;
+  const targetTok = tokens[idx++];
+  if (!targetTok || targetTok.type !== "ID") throw makeError("syntax_error", `invalid assignment at line ${lineNo}`);
+  if (FORBIDDEN_COMMANDS.has(targetTok.value)) {
+    throw makeError("forbidden_command", `command '${targetTok.value}' is forbidden`);
+  }
+  // Check array element assignment: A(i[, j]) = expr
+  let indices = null;
+  if (tokens[idx] && tokens[idx].type === "PUNCT" && tokens[idx].value === "(") {
+    idx++;
+    indices = [];
+    while (true) {
+      const r = parseExprFrom(tokens, idx, lineNo);
+      indices.push(r.expr);
+      idx = r.nextPos;
+      if (tokens[idx] && tokens[idx].value === ",") { idx++; continue; }
+      break;
+    }
+    if (!tokens[idx] || tokens[idx].value !== ")") throw makeError("syntax_error", `missing ')' at line ${lineNo}`);
+    idx++;
+  }
+  if (!tokens[idx] || tokens[idx].type !== "OP" || tokens[idx].value !== "=") {
+    throw makeError("syntax_error", `unknown statement '${first.raw}' at line ${lineNo}`);
+  }
+  idx++;
+  const r = parseExprFrom(tokens, idx, lineNo);
+  if (r.nextPos < tokens.length) throw makeError("syntax_error", `unexpected trailing token at line ${lineNo}`);
+  return { op: "ASSIGN", name: targetTok.value, indices, value: r.expr, line: lineNo };
+}
+
+/**
+ * Parse and statically validate a LowRes NX (.nx) BASIC program.
+ */
+export function parseLowresNx(inputBytes) {
+  if (!(inputBytes instanceof Uint8Array) && !(inputBytes instanceof ArrayBuffer)) {
+    return { ok: false, code: "invalid_input", reason: "expected Uint8Array or ArrayBuffer" };
+  }
+  const bytes = inputBytes instanceof Uint8Array ? new Uint8Array(inputBytes) : new Uint8Array(inputBytes.slice(0));
+  if (bytes.length === 0) {
+    return { ok: false, code: "empty_cartridge", reason: "LowRes NX program is empty" };
+  }
+  if (bytes.length > MAX_ROM_BYTES) {
+    return { ok: false, code: "oversized_cartridge", reason: `LowRes NX program exceeds ${MAX_ROM_BYTES} bytes` };
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 0) {
+      return { ok: false, code: "binary_or_null", reason: "LowRes NX program contains null byte" };
+    }
+  }
+
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return { ok: false, code: "invalid_utf8", reason: "LowRes NX program is not valid UTF-8" };
+  }
+
+  const rawLines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  if (rawLines.length > MAX_LINES) {
+    return { ok: false, code: "too_many_lines", reason: `LowRes NX program exceeds ${MAX_LINES} lines` };
+  }
+
+  const stmts = [];
+  const labels = new Map();
+
+  try {
+    for (let li = 0; li < rawLines.length; li++) {
+      const lineNo = li + 1;
+      const tokens = tokenizeLine(rawLines[li], lineNo);
+      if (tokens.length === 0) continue;
+
+      // Strip leading label (NAME:)
+      let start = 0;
+      if (
+        tokens.length >= 2 &&
+        (tokens[0].type === "ID" || tokens[0].type === "NUM") &&
+        tokens[1].type === "PUNCT" &&
+        tokens[1].value === ":"
+      ) {
+        const lbl = String(tokens[0].value).toUpperCase();
+        if (labels.has(lbl)) throw makeError("syntax_error", `duplicate label '${lbl}' at line ${lineNo}`);
+        if (labels.size >= MAX_LABELS) throw makeError("too_many_labels", `exceeds ${MAX_LABELS} labels`);
+        labels.set(lbl, stmts.length);
+        start = 2;
+      }
+      if (start >= tokens.length) continue;
+
+      const subGroups = splitStatements(tokens.slice(start));
+      for (const grp of subGroups) {
+        // Merge two-word END IF -> ENDIF
+        if (grp.length === 2 && grp[0].type === "ID" && grp[0].value === "END" && grp[1].type === "ID" && grp[1].value === "IF") {
+          stmts.push({ op: "ENDIF", line: lineNo });
+          continue;
+        }
+        stmts.push(parseSingleStmt(grp, lineNo));
+      }
+    }
+  } catch (err) {
+    return { ok: false, code: err.code || "syntax_error", reason: err.message };
+  }
+
+  if (stmts.length === 0) {
+    return { ok: false, code: "empty_program", reason: "LowRes NX program has no executable statements" };
+  }
+
+  // Validate labels referenced by GOTO/GOSUB and match structured blocks.
+  const ifStack = [];
+  const whileStack = [];
+  const doStack = [];
+  const forStack = [];
+
+  for (let i = 0; i < stmts.length; i++) {
+    const s = stmts[i];
+    if ((s.op === "GOTO" || s.op === "GOSUB") && !labels.has(s.label)) {
+      return { ok: false, code: "missing_label", reason: `unknown label '${s.label}' at line ${s.line}` };
+    }
+    if (s.op === "IF_BLOCK") {
+      ifStack.push({ ifIdx: i, branches: [i], elseIdx: -1 });
+    } else if (s.op === "ELSEIF") {
+      if (ifStack.length === 0) return { ok: false, code: "syntax_error", reason: `ELSEIF without IF at line ${s.line}` };
+      const top = ifStack[ifStack.length - 1];
+      if (top.elseIdx >= 0) return { ok: false, code: "syntax_error", reason: `ELSEIF after ELSE at line ${s.line}` };
+      top.branches.push(i);
+    } else if (s.op === "ELSE") {
+      if (ifStack.length === 0) return { ok: false, code: "syntax_error", reason: `ELSE without IF at line ${s.line}` };
+      const top = ifStack[ifStack.length - 1];
+      if (top.elseIdx >= 0) return { ok: false, code: "syntax_error", reason: `duplicate ELSE at line ${s.line}` };
+      top.elseIdx = i;
+    } else if (s.op === "ENDIF") {
+      if (ifStack.length === 0) return { ok: false, code: "syntax_error", reason: `END IF without IF at line ${s.line}` };
+      const top = ifStack.pop();
+      const targetAfterElse = top.elseIdx >= 0 ? top.elseIdx + 1 : i;
+      for (let b = 0; b < top.branches.length; b++) {
+        const bIdx = top.branches[b];
+        const nextIdx = b + 1 < top.branches.length ? top.branches[b + 1] : targetAfterElse;
+        stmts[bIdx].falseJump = nextIdx;
+        if (b > 0) stmts[bIdx].endJump = i + 1;
+      }
+      if (top.elseIdx >= 0) stmts[top.elseIdx].endJump = i + 1;
+      stmts[i].endJump = i + 1;
+    } else if (s.op === "WHILE") {
+      whileStack.push(i);
+    } else if (s.op === "WEND") {
+      if (whileStack.length === 0) return { ok: false, code: "syntax_error", reason: `WEND without WHILE at line ${s.line}` };
+      const startIdx = whileStack.pop();
+      stmts[startIdx].endIdx = i;
+      stmts[i].startIdx = startIdx;
+    } else if (s.op === "DO") {
+      doStack.push(i);
+    } else if (s.op === "LOOP") {
+      if (doStack.length === 0) return { ok: false, code: "syntax_error", reason: `LOOP without DO at line ${s.line}` };
+      const startIdx = doStack.pop();
+      stmts[startIdx].endIdx = i;
+      stmts[i].startIdx = startIdx;
+    } else if (s.op === "FOR") {
+      forStack.push(i);
+    } else if (s.op === "NEXT") {
+      if (forStack.length === 0) return { ok: false, code: "syntax_error", reason: `NEXT without FOR at line ${s.line}` };
+      const startIdx = forStack.pop();
+      stmts[startIdx].endIdx = i;
+      stmts[i].startIdx = startIdx;
+    }
+  }
+  if (ifStack.length > 0) return { ok: false, code: "syntax_error", reason: "unclosed IF block" };
+  if (whileStack.length > 0) return { ok: false, code: "syntax_error", reason: "unclosed WHILE block" };
+  if (doStack.length > 0) return { ok: false, code: "syntax_error", reason: "unclosed DO block" };
+  if (forStack.length > 0) return { ok: false, code: "syntax_error", reason: "unclosed FOR block" };
+
+  return { ok: true, stmts, labels, lineCount: rawLines.length, stmtCount: stmts.length };
+}
+
+// ---------- VM Helpers ----------
+
+function base64FromBytes(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  return btoa(bin);
+}
+
+function bytesFromBase64(b64) {
+  if (typeof b64 !== "string") throw new Error("base64 must be string");
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function createLowresNxVm(program, maxFuel) {
+  const fb = new Uint8Array(FB_PIXELS);
+  const palette = new Uint8Array(DEFAULT_PALETTE);
+  const storage = new Uint8Array(STORAGE_BYTES);
+  const vars = new Map();
+  const arrays = new Map();
+  let totalArrayElems = 0;
+  let ink = 7;
+  let cursorX = 0;
+  let cursorY = 0;
+  let pc = 0;
+  let forStack = [];
+  let whileStack = [];
+  let doStack = [];
+  let gosubStack = [];
+  let joyMask = 0;
+  let prevJoyMask = 0;
+  let frameCount = 0;
+  let fuelUsed = 0;
+  let halted = false;
+  let dirty = true;
+  let lastError = null;
+  let rngState = 0x243f6a88;
+  const audioEvents = [];
+
+  function spendFuel(n = 1) {
+    fuelUsed += n;
+    if (fuelUsed > maxFuel) throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
+  }
+
+  function nextRng() {
+    let x = rngState | 0;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    rngState = x >>> 0;
+    return rngState;
+  }
+
+  function clampCol(c) {
+    return ((Math.trunc(Number(c ?? ink)) % 16) + 16) % 16;
+  }
+
+  function setPixel(x, y, col) {
+    const ix = Math.trunc(x);
+    const iy = Math.trunc(y);
+    if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return;
+    fb[iy * WIDTH + ix] = clampCol(col);
+    dirty = true;
+  }
+
+  function drawLine(x1, y1, x2, y2, col) {
+    let ax = Math.trunc(x1);
+    let ay = Math.trunc(y1);
+    const bx = Math.trunc(x2);
+    const by = Math.trunc(y2);
+    const dx = Math.abs(bx - ax);
+    const dy = -Math.abs(by - ay);
+    const sx = ax < bx ? 1 : -1;
+    const sy = ay < by ? 1 : -1;
+    let err = dx + dy;
+    let guard = 0;
+    while (guard++ < 4096) {
+      setPixel(ax, ay, col);
+      if (ax === bx && ay === by) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; ax += sx; }
+      if (e2 <= dx) { err += dx; ay += sy; }
+    }
+  }
+
+  function drawBox(x1, y1, x2, y2, col, fill) {
+    const ax = Math.trunc(Math.min(x1, x2));
+    const ay = Math.trunc(Math.min(y1, y2));
+    const bx = Math.trunc(Math.max(x1, x2));
+    const by = Math.trunc(Math.max(y1, y2));
+    if (fill) {
+      const c = clampCol(col);
+      const sx = Math.max(0, ax);
+      const sy = Math.max(0, ay);
+      const ex = Math.min(WIDTH - 1, bx);
+      const ey = Math.min(HEIGHT - 1, by);
+      for (let py = sy; py <= ey; py++) {
+        const row = py * WIDTH;
+        for (let px = sx; px <= ex; px++) fb[row + px] = c;
+      }
+      dirty = true;
+    } else {
+      drawLine(ax, ay, bx, ay, col);
+      drawLine(ax, by, bx, by, col);
+      drawLine(ax, ay, ax, by, col);
+      drawLine(bx, ay, bx, by, col);
+    }
+  }
+
+  function drawText(x, y, s, col) {
+    const str = String(s);
+    let cx = Math.trunc(x);
+    let cy = Math.trunc(y);
+    for (let k = 0; k < str.length; k++) {
+      let code = str.charCodeAt(k);
+      if (code >= 0x61 && code <= 0x7a) code -= 0x20;
+      const glyph = FONT_4X6[code] || FONT_4X6[0x20];
+      for (let ry = 0; ry < 6; ry++) {
+        const row = glyph[ry];
+        for (let rx = 0; rx < 3; rx++) {
+          if (row & (4 >> rx)) setPixel(cx + rx, cy + ry, col);
+        }
+      }
+      cx += 4;
+    }
+  }
+
+  function evalCall(name, args) {
+    const vals = args.map(evalExpr);
+    switch (name) {
+      case "JOY": return Math.trunc(Number(vals[0] ?? 0)) === 0 ? joyMask : 0;
+      case "UP": return Math.trunc(Number(vals[0] ?? 0)) === 0 && (joyMask & BTN_UP) ? 1 : 0;
+      case "DOWN": return Math.trunc(Number(vals[0] ?? 0)) === 0 && (joyMask & BTN_DOWN) ? 1 : 0;
+      case "LEFT": return Math.trunc(Number(vals[0] ?? 0)) === 0 && (joyMask & BTN_LEFT) ? 1 : 0;
+      case "RIGHT": return Math.trunc(Number(vals[0] ?? 0)) === 0 && (joyMask & BTN_RIGHT) ? 1 : 0;
+      case "BUTTON": {
+        const pad = Math.trunc(Number(vals[0] ?? 0));
+        const b = Math.trunc(Number(vals[1] ?? 0));
+        if (pad !== 0) return 0;
+        const bit = b === 0 ? BTN_A : b === 1 ? BTN_B : 0;
+        return (joyMask & bit) ? 1 : 0;
+      }
+      case "BUTTON TAP":
+      case "BUTTONTAP": {
+        const pad = Math.trunc(Number(vals[0] ?? 0));
+        const b = Math.trunc(Number(vals[1] ?? 0));
+        if (pad !== 0) return 0;
+        const bit = b === 0 ? BTN_A : b === 1 ? BTN_B : 0;
+        return ((joyMask & bit) && !(prevJoyMask & bit)) ? 1 : 0;
+      }
+      case "PEEK": {
+        const addr = Math.trunc(Number(vals[0] ?? 0));
+        return addr >= 0 && addr < STORAGE_BYTES ? storage[addr] : 0;
+      }
+      case "ABS": return Math.abs(Number(vals[0] ?? 0));
+      case "INT": return Math.floor(Number(vals[0] ?? 0));
+      case "SGN": {
+        const v = Number(vals[0] ?? 0);
+        return v > 0 ? 1 : v < 0 ? -1 : 0;
+      }
+      case "SQR": {
+        const v = Number(vals[0] ?? 0);
+        if (v < 0) throw makeError("value_error", "SQR domain error");
+        return Math.sqrt(v);
+      }
+      case "SIN": return Math.sin(Number(vals[0] ?? 0));
+      case "COS": return Math.cos(Number(vals[0] ?? 0));
+      case "TAN": return Math.tan(Number(vals[0] ?? 0));
+      case "MIN": return Math.min(Number(vals[0] ?? 0), Number(vals[1] ?? 0));
+      case "MAX": return Math.max(Number(vals[0] ?? 0), Number(vals[1] ?? 0));
+      case "LEN": return String(vals[0] ?? "").length;
+      case "MID$": {
+        const s = String(vals[0] ?? "");
+        const start = Math.max(1, Math.trunc(Number(vals[1] ?? 1))) - 1;
+        const len = vals.length >= 3 ? Math.max(0, Math.trunc(Number(vals[2]))) : s.length;
+        return s.slice(start, start + len);
+      }
+      case "LEFT$": return String(vals[0] ?? "").slice(0, Math.max(0, Math.trunc(Number(vals[1] ?? 0))));
+      case "RIGHT$": {
+        const s = String(vals[0] ?? "");
+        const n = Math.max(0, Math.trunc(Number(vals[1] ?? 0)));
+        return n === 0 ? "" : s.slice(-n);
+      }
+      case "STR$": return String(vals[0] ?? "");
+      case "VAL": {
+        const v = Number(vals[0]);
+        return Number.isFinite(v) ? v : 0;
+      }
+      case "ASC": {
+        const s = String(vals[0] ?? "");
+        return s.length > 0 ? s.charCodeAt(0) : 0;
+      }
+      case "CHR$": return String.fromCharCode(Math.trunc(Number(vals[0] ?? 0)) & 0x7f);
+      case "TIMER": return frameCount;
+      case "RND": {
+        const n = Math.trunc(Number(vals[0] ?? 1));
+        if (n <= 0) return nextRng() / 0x100000000;
+        return nextRng() % (n + 1);
+      }
+      default: {
+        // Array read!
+        const arr = arrays.get(name);
+        if (!arr) throw makeError("undefined_symbol", `unknown function or array '${name}'`);
+        if (vals.length !== arr.dims.length) throw makeError("index_error", `array '${name}' dimension mismatch`);
+        const i0 = Math.trunc(Number(vals[0]));
+        const i1 = vals.length === 2 ? Math.trunc(Number(vals[1])) : 0;
+        if (i0 < 0 || i0 >= arr.dims[0] || (vals.length === 2 && (i1 < 0 || i1 >= arr.dims[1]))) {
+          throw makeError("index_error", `array '${name}' subscript out of range`);
+        }
+        const flat = vals.length === 2 ? i0 * arr.dims[1] + i1 : i0;
+        return arr.data[flat];
+      }
+    }
+  }
+
+  function evalExpr(node) {
+    spendFuel(1);
+    switch (node.type) {
+      case "Lit": return node.value;
+      case "Var":
+        if (node.name === "TIMER") return frameCount;
+        if (node.name === "PI") return Math.PI;
+        if (vars.has(node.name)) return vars.get(node.name);
+        return node.name.endsWith("$") ? "" : 0;
+      case "Unary": {
+        const v = evalExpr(node.arg);
+        if (node.op === "-") return -Number(v);
+        if (node.op === "+") return +Number(v);
+        if (node.op === "NOT") return Number(v) === 0 ? 1 : 0;
+        throw makeError("runtime_error", `unknown unary op '${node.op}'`);
+      }
+      case "Bin": {
+        const l = evalExpr(node.left);
+        const r = evalExpr(node.right);
+        switch (node.op) {
+          case "+":
+            if (typeof l === "string" || typeof r === "string") {
+              const s = String(l) + String(r);
+              if (s.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
+              return s;
+            }
+            return Number(l) + Number(r);
+          case "-": return Number(l) - Number(r);
+          case "*": return Number(l) * Number(r);
+          case "/": {
+            const d = Number(r);
+            if (d === 0) throw makeError("division_by_zero", "division by zero");
+            return Number(l) / d;
+          }
+          case "\\": {
+            const d = Math.trunc(Number(r));
+            if (d === 0) throw makeError("division_by_zero", "integer division by zero");
+            return Math.trunc(Math.trunc(Number(l)) / d);
+          }
+          case "MOD": {
+            const d = Number(r);
+            if (d === 0) throw makeError("division_by_zero", "MOD by zero");
+            return ((Number(l) % d) + d) % d;
+          }
+          case "^": {
+            const res = Math.pow(Number(l), Number(r));
+            if (!Number.isFinite(res)) throw makeError("overflow", "exponent overflow");
+            return res;
+          }
+          case "=": return l === r ? 1 : 0;
+          case "<>": return l !== r ? 1 : 0;
+          case "<": return l < r ? 1 : 0;
+          case "<=": return l <= r ? 1 : 0;
+          case ">": return l > r ? 1 : 0;
+          case ">=": return l >= r ? 1 : 0;
+          case "AND": return (Number(l) !== 0 && Number(r) !== 0) ? 1 : 0;
+          case "OR": return (Number(l) !== 0 || Number(r) !== 0) ? 1 : 0;
+          default: throw makeError("runtime_error", `unknown op '${node.op}'`);
+        }
+      }
+      case "Call":
+        return evalCall(node.name, node.args);
+      default:
+        throw makeError("runtime_error", `unsupported expr '${node.type}'`);
+    }
+  }
+
+  function execStmt(s) {
+    switch (s.op) {
+      case "CLS": {
+        const c = s.args.length > 0 ? clampCol(evalExpr(s.args[0])) : 0;
+        fb.fill(c);
+        cursorX = 0;
+        cursorY = 0;
+        dirty = true;
+        pc++;
+        return false;
+      }
+      case "PAL": {
+        const vals = s.args.map(evalExpr);
+        const idx = clampCol(vals[0]);
+        palette[idx * 3] = Math.max(0, Math.min(255, Math.trunc(Number(vals[1] ?? 0))));
+        palette[idx * 3 + 1] = Math.max(0, Math.min(255, Math.trunc(Number(vals[2] ?? 0))));
+        palette[idx * 3 + 2] = Math.max(0, Math.min(255, Math.trunc(Number(vals[3] ?? 0))));
+        dirty = true;
+        pc++;
+        return false;
+      }
+      case "INK":
+        if (s.args.length > 0) ink = clampCol(evalExpr(s.args[0]));
+        pc++;
+        return false;
+      case "PLOT": {
+        const vals = s.args.map(evalExpr);
+        setPixel(Number(vals[0]), Number(vals[1]), vals.length >= 3 ? vals[2] : ink);
+        pc++;
+        return false;
+      }
+      case "LINE": {
+        const vals = s.args.map(evalExpr);
+        drawLine(vals[0], vals[1], vals[2], vals[3], vals.length >= 5 ? vals[4] : ink);
+        pc++;
+        return false;
+      }
+      case "BOX": {
+        const vals = s.args.map(evalExpr);
+        drawBox(vals[0], vals[1], vals[2], vals[3], vals.length >= 5 ? vals[4] : ink, false);
+        pc++;
+        return false;
+      }
+      case "BOXF": {
+        const vals = s.args.map(evalExpr);
+        drawBox(vals[0], vals[1], vals[2], vals[3], vals.length >= 5 ? vals[4] : ink, true);
+        pc++;
+        return false;
+      }
+      case "TEXT": {
+        const vals = s.args.map(evalExpr);
+        drawText(Number(vals[0]), Number(vals[1]), vals[2] ?? "", vals.length >= 4 ? vals[3] : ink);
+        pc++;
+        return false;
+      }
+      case "LOCATE": {
+        const vals = s.args.map(evalExpr);
+        cursorX = Math.max(0, Math.trunc(Number(vals[0] ?? 0)));
+        cursorY = Math.max(0, Math.trunc(Number(vals[1] ?? 0)));
+        pc++;
+        return false;
+      }
+      case "PRINT": {
+        const txt = s.args.map((a) => String(evalExpr(a))).join(" ");
+        drawText(cursorX * 4, cursorY * 6, txt, ink);
+        cursorX = 0;
+        cursorY = (cursorY + 1) % Math.floor(HEIGHT / 6);
+        pc++;
+        return false;
+      }
+      case "POKE": {
+        const vals = s.args.map(evalExpr);
+        const addr = Math.trunc(Number(vals[0] ?? 0));
+        if (addr >= 0 && addr < STORAGE_BYTES) storage[addr] = Math.trunc(Number(vals[1] ?? 0)) & 0xff;
+        pc++;
+        return false;
+      }
+      case "PLAY": {
+        const vals = s.args.map(evalExpr);
+        if (audioEvents.length < MAX_AUDIO_EVENTS) {
+          audioEvents.push({
+            kind: "play",
+            voice: Math.trunc(Number(vals[0] ?? 0)),
+            pitch: Math.trunc(Number(vals[1] ?? 0)),
+            frame: frameCount,
+            muted: true,
+          });
+        }
+        pc++;
+        return false;
+      }
+      case "WAIT_VBL":
+        pc++;
+        return true; // yield frame cleanly!
+      case "END":
+        halted = true;
+        return true;
+      case "GOTO":
+        pc = program.labels.get(s.label);
+        return false;
+      case "GOSUB":
+        if (gosubStack.length >= MAX_GOSUB_DEPTH) {
+          throw makeError("stack_overflow", `GOSUB stack depth exceeded (${MAX_GOSUB_DEPTH})`);
+        }
+        gosubStack.push(pc + 1);
+        pc = program.labels.get(s.label);
+        return false;
+      case "RETURN":
+        if (gosubStack.length === 0) throw makeError("stack_underflow", "RETURN without GOSUB");
+        pc = gosubStack.pop();
+        return false;
+      case "DIM": {
+        for (const decl of s.decls) {
+          const dims = decl.dims.map((d) => Math.trunc(Number(evalExpr(d))) + 1);
+          if (dims.some((d) => !Number.isInteger(d) || d < 1 || d > MAX_TOTAL_ARRAY_ELEMS)) {
+            throw makeError("memory_limit", `DIM '${decl.name}' out of bounds`);
+          }
+          const size = dims.reduce((a, b) => a * b, 1);
+          const prev = arrays.get(decl.name);
+          const nextTotal = totalArrayElems - (prev ? prev.data.length : 0) + size;
+          if (!Number.isFinite(size) || size > MAX_TOTAL_ARRAY_ELEMS || nextTotal > MAX_TOTAL_ARRAY_ELEMS) {
+            throw makeError("memory_limit", `DIM '${decl.name}' exceeds ${MAX_TOTAL_ARRAY_ELEMS} total element cap`);
+          }
+          totalArrayElems = nextTotal;
+          const isStr = decl.name.endsWith("$");
+          arrays.set(decl.name, { dims, isStr, data: new Array(size).fill(isStr ? "" : 0) });
+        }
+        pc++;
+        return false;
+      }
+      case "ASSIGN": {
+        const val = evalExpr(s.value);
+        if (s.indices === null) {
+          vars.set(s.name, val);
+        } else {
+          const arr = arrays.get(s.name);
+          if (!arr) throw makeError("undefined_symbol", `undeclared array '${s.name}'`);
+          const idxs = s.indices.map((e) => Math.trunc(Number(evalExpr(e))));
+          if (idxs.length !== arr.dims.length) throw makeError("index_error", `array '${s.name}' dim mismatch`);
+          const i0 = idxs[0];
+          const i1 = idxs.length === 2 ? idxs[1] : 0;
+          if (i0 < 0 || i0 >= arr.dims[0] || (idxs.length === 2 && (i1 < 0 || i1 >= arr.dims[1]))) {
+            throw makeError("index_error", `array '${s.name}' subscript out of range`);
+          }
+          arr.data[idxs.length === 2 ? i0 * arr.dims[1] + i1 : i0] = val;
+        }
+        pc++;
+        return false;
+      }
+      case "IF_INLINE": {
+        const cond = Number(evalExpr(s.cond)) !== 0;
+        const nextPc = pc + 1;
+        if (cond) {
+          const yielded = execStmt(s.thenStmt);
+          if (pc === nextPc - 1) pc = nextPc;
+          return yielded;
+        }
+        if (s.elseStmt) {
+          const yielded = execStmt(s.elseStmt);
+          if (pc === nextPc - 1) pc = nextPc;
+          return yielded;
+        }
+        pc = nextPc;
+        return false;
+      }
+      case "IF_BLOCK":
+        pc = Number(evalExpr(s.cond)) !== 0 ? pc + 1 : s.falseJump;
+        return false;
+      case "ELSEIF":
+        if (s.endJump !== undefined && pc > 0) {
+          // Arriving sequentially from a true branch skips to END IF.
+          pc = s.endJump;
+        } else {
+          pc = Number(evalExpr(s.cond)) !== 0 ? pc + 1 : s.falseJump;
+        }
+        return false;
+      case "ELSE":
+        pc = s.endJump;
+        return false;
+      case "ENDIF":
+        pc++;
+        return false;
+      case "FOR": {
+        const start = Number(evalExpr(s.start));
+        const stop = Number(evalExpr(s.stop));
+        const step = s.step ? Number(evalExpr(s.step)) : 1;
+        if (step === 0) throw makeError("value_error", "FOR STEP cannot be zero");
+        vars.set(s.varName, start);
+        if ((step > 0 && start > stop) || (step < 0 && start < stop)) {
+          pc = s.endIdx + 1;
+        } else {
+          if (forStack.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "FOR nesting too deep");
+          forStack.push({ varName: s.varName, stop, step, startIdx: pc, endIdx: s.endIdx });
+          pc++;
+        }
+        return false;
+      }
+      case "NEXT": {
+        if (forStack.length === 0) throw makeError("syntax_error", "NEXT without active FOR");
+        const top = forStack[forStack.length - 1];
+        const nextVal = Number(vars.get(top.varName) ?? 0) + top.step;
+        vars.set(top.varName, nextVal);
+        if ((top.step > 0 && nextVal <= top.stop) || (top.step < 0 && nextVal >= top.stop)) {
+          pc = top.startIdx + 1;
+        } else {
+          forStack.pop();
+          pc++;
+        }
+        return false;
+      }
+      case "WHILE": {
+        if (Number(evalExpr(s.cond)) === 0) {
+          pc = s.endIdx + 1;
+        } else {
+          if (whileStack.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "WHILE nesting too deep");
+          whileStack.push({ startIdx: pc, endIdx: s.endIdx });
+          pc++;
+        }
+        return false;
+      }
+      case "WEND": {
+        if (whileStack.length === 0) throw makeError("syntax_error", "WEND without active WHILE");
+        const top = whileStack.pop();
+        pc = top.startIdx;
+        return false;
+      }
+      case "DO": {
+        if (s.kind === "WHILE" && Number(evalExpr(s.cond)) === 0) {
+          pc = s.endIdx + 1;
+        } else if (s.kind === "UNTIL" && Number(evalExpr(s.cond)) !== 0) {
+          pc = s.endIdx + 1;
+        } else {
+          if (doStack.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "DO nesting too deep");
+          doStack.push({ startIdx: pc, endIdx: s.endIdx });
+          pc++;
+        }
+        return false;
+      }
+      case "LOOP": {
+        if (doStack.length === 0) throw makeError("syntax_error", "LOOP without active DO");
+        const top = doStack.pop();
+        if (s.kind === "WHILE" && Number(evalExpr(s.cond)) === 0) pc++;
+        else if (s.kind === "UNTIL" && Number(evalExpr(s.cond)) !== 0) pc++;
+        else pc = top.startIdx;
+        return false;
+      }
+      case "EXIT": {
+        if (s.target === "FOR") {
+          if (forStack.length === 0) throw makeError("syntax_error", "EXIT FOR outside loop");
+          pc = forStack.pop().endIdx + 1;
+        } else if (s.target === "WHILE") {
+          if (whileStack.length === 0) throw makeError("syntax_error", "EXIT WHILE outside loop");
+          pc = whileStack.pop().endIdx + 1;
+        } else if (s.target === "DO") {
+          if (doStack.length === 0) throw makeError("syntax_error", "EXIT DO outside loop");
+          pc = doStack.pop().endIdx + 1;
+        }
+        return false;
+      }
+      default:
+        throw makeError("runtime_error", `unsupported stmt '${s.op}'`);
+    }
+  }
+
+  // Handle ELSEIF arriving cleanly from a previous true branch vs from falseJump.
+  function execStep() {
+    const s = program.stmts[pc];
+    if (s.op === "ELSEIF") {
+      // Check if previous executed statement was falseJump pointing here — handled below!
+      pc = s.endJump;
+      return false;
+    }
+    if (s.op === "IF_BLOCK") {
+      const cond = Number(evalExpr(s.cond)) !== 0;
+      if (cond) {
+        pc++;
+        return false;
+      }
+      let target = s.falseJump;
+      while (target < program.stmts.length && program.stmts[target].op === "ELSEIF") {
+        const br = program.stmts[target];
+        if (Number(evalExpr(br.cond)) !== 0) {
+          pc = target + 1;
+          return false;
+        }
+        target = br.falseJump;
+      }
+      pc = target;
+      return false;
+    }
+    return execStmt(s);
+  }
+
+  function stepFrame() {
+    if (halted) return { ok: false, ran: false, code: lastError || "halted" };
+    fuelUsed = 0;
+    try {
+      while (pc >= 0 && pc < program.stmts.length) {
+        spendFuel(1);
+        const yielded = execStep();
+        if (yielded) break;
+      }
+      if (pc >= program.stmts.length) halted = true;
+      frameCount += 1;
+      prevJoyMask = joyMask;
+      return { ok: true, ran: true, frameCount, frameDirty: dirty };
+    } catch (err) {
+      halted = true;
+      lastError = err.code || "runtime_error";
+      return { ok: false, ran: false, code: lastError, reason: err.message };
+    }
+  }
+
+  function serializeState() {
+    return {
+      fbBase64: base64FromBytes(fb),
+      paletteBase64: base64FromBytes(palette),
+      storageBase64: base64FromBytes(storage),
+      vars: [...vars.entries()],
+      arrays: [...arrays.entries()].map(([k, v]) => [k, { dims: [...v.dims], isStr: v.isStr, data: [...v.data] }]),
+      ink,
+      cursorX,
+      cursorY,
+      pc,
+      forStack: forStack.map((f) => ({ ...f })),
+      whileStack: whileStack.map((w) => ({ ...w })),
+      doStack: doStack.map((d) => ({ ...d })),
+      gosubStack: [...gosubStack],
+      joyMask,
+      prevJoyMask,
+      frameCount,
+      halted,
+      rngState,
+      audioEvents: audioEvents.map((e) => ({ ...e })),
+    };
+  }
+
+  function restoreState(s) {
+    if (!s || typeof s !== "object") return { ok: false, code: "invalid_payload", reason: "missing vm state" };
+    if (!Number.isInteger(s.pc) || s.pc < 0 || s.pc > program.stmts.length) {
+      return { ok: false, code: "invalid_payload", reason: "pc out of range in save" };
+    }
+    if (!Number.isInteger(s.frameCount) || s.frameCount < 0) {
+      return { ok: false, code: "invalid_payload", reason: "invalid frameCount in save" };
+    }
+    if (!Array.isArray(s.vars) || !Array.isArray(s.arrays) || !Array.isArray(s.gosubStack)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid vars/arrays/stack in save" };
+    }
+    if (s.gosubStack.length > MAX_GOSUB_DEPTH) {
+      return { ok: false, code: "stack_overflow", reason: "gosubStack exceeds limit in save" };
+    }
+    let nextFb, nextPal, nextStorage;
+    try {
+      nextFb = bytesFromBase64(s.fbBase64);
+      nextPal = bytesFromBase64(s.paletteBase64);
+      nextStorage = bytesFromBase64(s.storageBase64);
+    } catch {
+      return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save" };
+    }
+    if (nextFb.length !== FB_PIXELS || nextPal.length !== 48 || nextStorage.length !== STORAGE_BYTES) {
+      return { ok: false, code: "invalid_payload_size", reason: "save buffer length mismatch" };
+    }
+    const nextVars = new Map();
+    for (const pair of s.vars) {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+        return { ok: false, code: "invalid_payload", reason: "invalid var entry in save" };
+      }
+      const v = pair[1];
+      if (typeof v !== "number" && typeof v !== "string") {
+        return { ok: false, code: "invalid_payload", reason: "invalid var type in save" };
+      }
+      if (typeof v === "number" && !Number.isFinite(v)) {
+        return { ok: false, code: "invalid_payload", reason: "non-finite var in save" };
+      }
+      nextVars.set(pair[0], v);
+    }
+    const nextArrays = new Map();
+    let nextTotal = 0;
+    for (const pair of s.arrays) {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !pair[1] || typeof pair[1] !== "object") {
+        return { ok: false, code: "invalid_payload", reason: "invalid array entry in save" };
+      }
+      const { dims, isStr, data } = pair[1];
+      if (!Array.isArray(dims) || dims.length < 1 || dims.length > 2 || !Array.isArray(data)) {
+        return { ok: false, code: "invalid_payload", reason: "invalid array shape in save" };
+      }
+      const expectedLen = dims.reduce((a, b) => a * b, 1);
+      if (!Number.isInteger(expectedLen) || expectedLen !== data.length) {
+        return { ok: false, code: "invalid_payload_size", reason: "array data length mismatch in save" };
+      }
+      nextTotal += expectedLen;
+      if (nextTotal > MAX_TOTAL_ARRAY_ELEMS) {
+        return { ok: false, code: "memory_limit", reason: "restored arrays exceed element cap" };
+      }
+      nextArrays.set(pair[0], { dims: [...dims], isStr: Boolean(isStr), data: [...data] });
+    }
+
+    // Atomic commit.
+    fb.set(nextFb);
+    palette.set(nextPal);
+    storage.set(nextStorage);
+    vars.clear();
+    for (const [k, v] of nextVars.entries()) vars.set(k, v);
+    arrays.clear();
+    for (const [k, v] of nextArrays.entries()) arrays.set(k, v);
+    totalArrayElems = nextTotal;
+    ink = Number.isInteger(s.ink) ? (s.ink & 15) : 7;
+    cursorX = Number.isInteger(s.cursorX) ? s.cursorX : 0;
+    cursorY = Number.isInteger(s.cursorY) ? s.cursorY : 0;
+    pc = s.pc;
+    forStack = Array.isArray(s.forStack) ? s.forStack.map((f) => ({ ...f })) : [];
+    whileStack = Array.isArray(s.whileStack) ? s.whileStack.map((w) => ({ ...w })) : [];
+    doStack = Array.isArray(s.doStack) ? s.doStack.map((d) => ({ ...d })) : [];
+    gosubStack = s.gosubStack.filter((g) => Number.isInteger(g) && g >= 0 && g <= program.stmts.length);
+    joyMask = Number.isInteger(s.joyMask) ? (s.joyMask & 0xff) : 0;
+    prevJoyMask = Number.isInteger(s.prevJoyMask) ? (s.prevJoyMask & 0xff) : 0;
+    frameCount = s.frameCount;
+    halted = Boolean(s.halted);
+    rngState = Number.isInteger(s.rngState) ? (s.rngState >>> 0) : 0x243f6a88;
+    audioEvents.length = 0;
+    if (Array.isArray(s.audioEvents)) {
+      for (const ev of s.audioEvents.slice(0, MAX_AUDIO_EVENTS)) {
+        if (ev && typeof ev === "object") audioEvents.push({ ...ev, muted: true });
+      }
+    }
+    dirty = true;
+    lastError = null;
+    return { ok: true };
+  }
+
+  return {
+    getRgba() {
+      const rgba = new Uint8Array(FB_PIXELS * 4);
+      for (let i = 0; i < FB_PIXELS; i++) {
+        const p = fb[i] * 3;
+        const o = i * 4;
+        rgba[o] = palette[p];
+        rgba[o + 1] = palette[p + 1];
+        rgba[o + 2] = palette[p + 2];
+        rgba[o + 3] = 255;
+      }
+      return rgba;
+    },
+    isDirty: () => dirty,
+    clearDirty: () => { dirty = false; },
+    isHalted: () => halted,
+    getFrameCount: () => frameCount,
+    getFuelUsed: () => fuelUsed,
+    getPc: () => pc,
+    getStorage: () => new Uint8Array(storage),
+    getAudioEvents: () => Object.freeze(audioEvents.map((e) => Object.freeze({ ...e }))),
+    setKeyBit(bit, pressed) {
+      if (pressed) joyMask |= bit;
+      else joyMask &= ~bit;
+    },
+    setJoyMask(mask) {
+      joyMask = (Math.trunc(Number(mask)) & 0xff) >>> 0;
+    },
+    stepFrame,
+    serializeState,
+    restoreState,
+  };
+}
+
+/**
+ * Create a Contract #3 compliant clean-room LowRes NX adapter.
+ */
+export function createLowresNxAdapter(options = {}) {
+  const maxFuelPerFrame =
+    Number.isInteger(options.maxFuelPerFrame) && options.maxFuelPerFrame > 0
+      ? options.maxFuelPerFrame
+      : DEFAULT_MAX_FUEL;
+  const descRes = validateSystemDescriptor(LOWRES_NX_SYSTEM_DESCRIPTOR);
+  if (!descRes.ok) throw new Error(`invalid LowRes NX descriptor: ${descRes.errors.join("; ")}`);
+  const descriptor = descRes.value;
+
+  let loaded = false;
+  let paused = false;
+  let pinnedBytes = null;
+  let loadedSha256 = null;
+  let loadedCartId = null;
+  let vm = null;
+  let loadMs = 0;
+  let frameMs = 0;
+  let guestMs = 0;
+  let abiMs = 0;
+  let budgetMisses = 0;
+  let lastErrorCode = null;
+
+  function validate(bytes) {
+    const parsed = parseLowresNx(bytes);
+    if (!parsed.ok) return parsed;
+    return { ok: true, lineCount: parsed.lineCount, stmtCount: parsed.stmtCount };
+  }
+
+  function compileAndInit(bytesCopy) {
+    const parsed = parseLowresNx(bytesCopy);
+    if (!parsed.ok) return parsed;
+    return { ok: true, vm: createLowresNxVm(parsed, maxFuelPerFrame) };
+  }
+
+  function runOneFrame() {
+    if (!loaded || !vm) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+    const t0 = nowMs();
+    const res = vm.stepFrame();
+    const elapsed = nowMs() - t0;
+    guestMs = elapsed;
+    frameMs = elapsed;
+    abiMs = 0;
+    if (elapsed > BUDGET_MS) budgetMisses += 1;
+    if (!res.ok) {
+      lastErrorCode = res.code;
+      return { ...res, frameCount: vm.getFrameCount(), frameDirty: vm.isDirty() };
+    }
+    lastErrorCode = null;
+    return res;
+  }
+
+  return Object.freeze({
+    describe: () => descriptor,
+    validate,
+    load(bytes, meta = {}) {
+      const t0 = nowMs();
+      if (!(bytes instanceof Uint8Array) && !(bytes instanceof ArrayBuffer)) {
+        lastErrorCode = "invalid_input";
+        return { ok: false, code: "invalid_input", reason: "expected Uint8Array or ArrayBuffer" };
+      }
+      const copy = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes.slice(0));
+      const res = compileAndInit(copy);
+      loadMs = nowMs() - t0;
+      if (!res.ok) {
+        lastErrorCode = res.code;
+        return res;
+      }
+      pinnedBytes = copy;
+      loadedSha256 = sha256Hex(copy);
+      loadedCartId = typeof meta.cartId === "string" && meta.cartId.trim() ? meta.cartId.trim() : `lowres-nx/${loadedSha256.slice(0, 12)}`;
+      vm = res.vm;
+      loaded = true;
+      paused = false;
+      frameMs = 0;
+      guestMs = 0;
+      abiMs = 0;
+      budgetMisses = 0;
+      lastErrorCode = null;
+      return { ok: true, sha256: loadedSha256, cartId: loadedCartId };
+    },
+    runFrame() {
+      if (!loaded || !vm) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+      if (paused) return { ok: true, ran: false, paused: true, frameCount: vm.getFrameCount(), frameDirty: vm.isDirty() };
+      return runOneFrame();
+    },
+    step: runOneFrame,
+    tickTimer() {
+      if (!loaded || !vm) return { ok: false, frameCount: 0 };
+      return { ok: true, paused, frameCount: vm.getFrameCount() };
+    },
+    setInput(state) {
+      if (!loaded || !vm || !state || typeof state !== "object") return false;
+      if (typeof state.joyMask === "number") {
+        vm.setJoyMask(state.joyMask);
+        return true;
+      }
+      return true;
+    },
+    keyDown(key) {
+      if (!loaded || !vm) return false;
+      const bit = KEY_TO_BIT[key];
+      if (!bit) return false;
+      vm.setKeyBit(bit, true);
+      return true;
+    },
+    keyUp(key) {
+      if (!loaded || !vm) return false;
+      const bit = KEY_TO_BIT[key];
+      if (!bit) return false;
+      vm.setKeyBit(bit, false);
+      return true;
+    },
+    sendText() {
+      return { ok: false, reason: "lowres-nx does not accept text stream input" };
+    },
+    getFrame() {
+      if (!loaded || !vm) {
+        return { width: WIDTH, height: HEIGHT, rgba: new Uint8Array(FB_PIXELS * 4), dirty: false };
+      }
+      const dirty = vm.isDirty();
+      const rgba = vm.getRgba();
+      vm.clearDirty();
+      return { width: WIDTH, height: HEIGHT, rgba, dirty };
+    },
+    pause() { paused = true; },
+    resume() { paused = false; },
+    resetSameRom() {
+      if (!pinnedBytes) return { ok: false, code: "not_loaded", reason: "no cartridge pinned to reset" };
+      const res = compileAndInit(new Uint8Array(pinnedBytes));
+      if (!res.ok) { lastErrorCode = res.code; return res; }
+      vm = res.vm;
+      paused = false;
+      lastErrorCode = null;
+      return { ok: true, sha256: loadedSha256 };
+    },
+    eject() {
+      loaded = false;
+      paused = false;
+      pinnedBytes = null;
+      loadedSha256 = null;
+      loadedCartId = null;
+      vm = null;
+      loadMs = 0;
+      frameMs = 0;
+      guestMs = 0;
+      abiMs = 0;
+      budgetMisses = 0;
+      lastErrorCode = null;
+    },
+    snapshot() {
+      if (!loaded || !vm) return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
+      try {
+        const envelope = createSaveEnvelope({
+          systemId: descriptor.systemId,
+          profileId: descriptor.profileId,
+          cartId: loadedCartId,
+          sha256: loadedSha256,
+          stateVersion: 1,
+          payload: { paused, vmState: vm.serializeState() },
+        });
+        return { ok: true, envelope };
+      } catch (err) {
+        return { ok: false, code: "snapshot_failed", reason: err.message };
+      }
+    },
+    restore(blob) {
+      if (!loaded || !vm) return { ok: false, code: "not_loaded", reason: "load cartridge before restoring snapshot" };
+      const valid = validateSaveEnvelope(blob, {
+        systemId: descriptor.systemId,
+        profileId: descriptor.profileId,
+        sha256: loadedSha256,
+      });
+      if (!valid.ok) { lastErrorCode = valid.code; return valid; }
+      if (valid.value.stateVersion > 1) {
+        lastErrorCode = "future_state_version";
+        return { ok: false, code: "future_state_version", reason: `save stateVersion ${valid.value.stateVersion} newer than supported 1` };
+      }
+      const p = valid.value.payload;
+      if (!p || typeof p !== "object" || typeof p.paused !== "boolean") {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "invalid lowres-nx save payload" };
+      }
+      const res = vm.restoreState(p.vmState);
+      if (!res.ok) { lastErrorCode = res.code; return res; }
+      paused = p.paused;
+      lastErrorCode = null;
+      return { ok: true };
+    },
+    getDiagnostics() {
+      return Object.freeze({
+        runtimeId: descriptor.runtimeId,
+        systemId: descriptor.systemId,
+        profileId: descriptor.profileId,
+        guestHash: loaded ? loadedSha256 : null,
+        executionTier: "js-interpreter-bounded",
+        frameCount: vm ? vm.getFrameCount() : 0,
+        loadMs,
+        frameMs,
+        guestMs,
+        abiMs,
+        renderMs: 0,
+        budgetMs: BUDGET_MS,
+        budgetMisses,
+        fuelUsed: vm ? vm.getFuelUsed() : 0,
+        memBytes: vm ? FB_PIXELS + 48 + STORAGE_BYTES : 0,
+        cycles: 0,
+        timers: 0,
+        audioUnderruns: 0,
+        halted: !loaded || paused || (vm ? vm.isHalted() : true),
+        frameDirty: vm ? vm.isDirty() : false,
+        audioEvents: vm ? vm.getAudioEvents().length : 0,
+        paused,
+        loaded,
+        stepMode: "frame",
+        instructionStep: false,
+        lastErrorCode,
+      });
+    },
+    getStorage: () => (vm ? vm.getStorage() : new Uint8Array(STORAGE_BYTES)),
+    getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
+  });
+}

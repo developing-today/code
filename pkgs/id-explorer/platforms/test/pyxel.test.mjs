@@ -1,0 +1,303 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+import { assertAdapterContract, validateDiagnostics } from "../adapter-contract.mjs";
+import { validateCartridgeManifest } from "../cartridge-manifest.mjs";
+import { sha256Hex } from "../sha256.mjs";
+import { validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  PYXEL_SYSTEM_DESCRIPTOR,
+  createPyxelAdapter,
+  parsePyxapp,
+} from "../adapters/pyxel.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fixturesDir = path.resolve(here, "../fixtures/pyxel");
+const adapterPath = path.resolve(here, "../adapters/pyxel.mjs");
+
+const readFixture = (name) => new Uint8Array(fs.readFileSync(path.join(fixturesDir, name)));
+const beaconBytes = readFixture("beacon.pyxapp");
+const unsafeImportBytes = readFixture("unsafe-import.pyxapp");
+const unsafeDunderBytes = readFixture("unsafe-dunder.pyxapp");
+const zipBombBytes = readFixture("zip-bomb.pyxapp");
+const pathTraversalBytes = readFixture("path-traversal.pyxapp");
+const corruptBytes = readFixture("corrupt.pyxapp");
+
+function pixelRgba(frame, x, y) {
+  const i = (y * frame.width + x) * 4;
+  return [frame.rgba[i], frame.rgba[i + 1], frame.rgba[i + 2], frame.rgba[i + 3]];
+}
+
+// Local CRC-32 + ZIP builder for unit tests of adversarial ZIP shapes.
+const CRC_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  CRC_TABLE[i] = c >>> 0;
+}
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function makeTestZip(entries, { flag = 0, verMadeBy = 0x0314, extAttr = 0o100644 << 16, overlap = false } = {}) {
+  const enc = new TextEncoder();
+  const locals = [];
+  const centrals = [];
+  let off = 0;
+  for (let idx = 0; idx < entries.length; idx++) {
+    const e = entries[idx];
+    const nameB = enc.encode(e.name);
+    const raw = e.data instanceof Uint8Array ? e.data : enc.encode(e.data);
+    const method = e.method ?? 0;
+    const comp = method === 8 ? new Uint8Array(zlib.deflateRawSync(raw)) : raw;
+    const crcVal = crc32(raw);
+    const localOff = overlap && idx === 1 ? 0 : off;
+
+    const lh = new Uint8Array(30 + nameB.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, flag, true);
+    lv.setUint16(8, method, true);
+    lv.setUint32(14, crcVal, true);
+    lv.setUint32(18, comp.length, true);
+    lv.setUint32(22, raw.length, true);
+    lv.setUint16(26, nameB.length, true);
+    lh.set(nameB, 30);
+
+    const ch = new Uint8Array(46 + nameB.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, verMadeBy, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, flag, true);
+    cv.setUint16(10, method, true);
+    cv.setUint32(16, crcVal, true);
+    cv.setUint32(20, comp.length, true);
+    cv.setUint32(24, raw.length, true);
+    cv.setUint16(28, nameB.length, true);
+    cv.setUint32(38, extAttr, true);
+    cv.setUint32(42, localOff, true);
+    ch.set(nameB, 46);
+
+    if (!(overlap && idx === 1)) {
+      locals.push(lh, comp);
+      off += lh.length + comp.length;
+    }
+    centrals.push(ch);
+  }
+  const cdLen = centrals.reduce((s, c) => s + c.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, cdLen, true);
+  ev.setUint32(16, off, true);
+  const all = [...locals, ...centrals, eocd];
+  const out = new Uint8Array(all.reduce((s, p) => s + p.length, 0));
+  let p = 0;
+  for (const part of all) { out.set(part, p); p += part.length; }
+  return out;
+}
+
+test("Pyxel descriptor and adapter satisfy Contracts #1 and #3 (oracle: system-registry.mjs & adapter-contract.mjs)", () => {
+  const descRes = validateSystemDescriptor(PYXEL_SYSTEM_DESCRIPTOR);
+  assert.equal(descRes.ok, true, descRes.ok ? "" : descRes.errors.join("; "));
+  assert.equal(descRes.value.cabinetRoute, "/try/system/pyxel/");
+  assert.equal(descRes.value.status, "experimental");
+  assert.equal(descRes.value.capabilities.stepMode, "frame");
+
+  const adapter = createPyxelAdapter();
+  assertAdapterContract(adapter);
+  const diag = adapter.getDiagnostics();
+  assert.equal(validateDiagnostics(diag).ok, true);
+  assert.equal(diag.instructionStep, false);
+  assert.equal(diag.loaded, false);
+});
+
+test("Pyxel fixture manifest matches schema and beacon.pyxapp digest (oracle: cartridge-manifest.schema.json)", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(fixturesDir, "manifest.json"), "utf8"));
+  assert.equal(manifest.length, 1);
+  const res = validateCartridgeManifest(manifest[0]);
+  assert.equal(res.ok, true, res.ok ? "" : res.errors.join("; "));
+  assert.equal(manifest[0].sha256, sha256Hex(beaconBytes));
+  assert.equal(manifest[0].sizeBytes, beaconBytes.length);
+});
+
+test("Pyxel adapter source contains zero forbidden host/network/pyodide/CDN APIs (oracle: M0 isolation policy)", () => {
+  const src = fs.readFileSync(adapterPath, "utf8");
+  for (const banned of [
+    /\bimport\s+.*["']node:/,
+    /\brequire\s*\(/,
+    /\bimport\s*\(/,
+    /\beval\s*\(/,
+    /\bnew\s+Function\s*\(/,
+    /\bchild_process\b/,
+    /\bfetch\s*\(/,
+    /\bXMLHttpRequest\b/,
+    /\bWebSocket\b/,
+    /pyodide/i,
+    /kitao\.dev/i,
+    /cdn\.jsdelivr\.net/i,
+    /\bMath\.random\s*\(/,
+    /\bDate\.now\s*\(/,
+  ]) {
+    assert.equal(banned.test(src), false, `pyxel adapter matched banned pattern ${banned}`);
+  }
+});
+
+test("beacon.pyxapp decompresses via pure-JS DEFLATE, renders 160x120 Pyxel palette, moves on input, and persists save_data (oracle: beacon main.py coordinates & Pyxel palette)", () => {
+  const parsed = parsePyxapp(beaconBytes);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.startupScript, "beacon/main.py");
+
+  const adapter = createPyxelAdapter();
+  const mutableCopy = new Uint8Array(beaconBytes);
+  const loadRes = adapter.load(mutableCopy, { cartId: "pyxel/beacon" });
+  assert.equal(loadRes.ok, true);
+  // Mutate caller's buffer to verify defensive copy for resetSameRom().
+  mutableCopy.fill(0);
+
+  const f1 = adapter.runFrame();
+  assert.equal(f1.ok, true);
+  assert.equal(f1.frameCount, 1);
+  const frame1 = adapter.getFrame();
+  assert.equal(frame1.width, 160);
+  assert.equal(frame1.height, 120);
+  assert.equal(frame1.rgba.length, 160 * 120 * 4);
+  // cls(1) = navy (#2b335f)
+  assert.deepEqual(pixelRgba(frame1, 100, 50), [0x2b, 0x33, 0x5f, 255]);
+  // rect(12,12,24,14,3) + rectb(12,12,24,14,7)
+  assert.deepEqual(pixelRgba(frame1, 12, 12), [0xee, 0xee, 0xee, 255]);
+  assert.deepEqual(pixelRgba(frame1, 20, 18), [0x19, 0x95, 0x9c, 255]);
+  // circ(40,48,6,10) center yellow (#e9c35b)
+  assert.deepEqual(pixelRgba(frame1, 40, 48), [0xe9, 0xc3, 0x5b, 255]);
+  // pset(150,10,8) red (#d4186c)
+  assert.deepEqual(pixelRgba(frame1, 150, 10), [0xd4, 0x18, 0x6c, 255]);
+  // line(0,110,159,110,12) cyan (#7696de)
+  assert.deepEqual(pixelRgba(frame1, 80, 110), [0x76, 0x96, 0xde, 255]);
+
+  // Press ArrowRight + Z: moves circle +2 x and increments save_data[0] + emits muted audio event.
+  assert.equal(adapter.keyDown("ArrowRight"), true);
+  assert.equal(adapter.keyDown("z"), true);
+  const f2 = adapter.runFrame();
+  assert.equal(f2.ok, true);
+  assert.equal(f2.frameCount, 2);
+  const frame2 = adapter.getFrame();
+  assert.deepEqual(pixelRgba(frame2, 42, 48), [0xe9, 0xc3, 0x5b, 255]);
+  assert.equal(adapter.getStorage()[0], 1);
+  assert.equal(adapter.getAudioEvents().length, 1);
+  assert.equal(adapter.getAudioEvents()[0].muted, true);
+
+  // Pause halts runFrame; step advances exactly 1 frame.
+  adapter.pause();
+  const fp = adapter.runFrame();
+  assert.equal(fp.ok, true);
+  assert.equal(fp.ran, false);
+  assert.equal(fp.paused, true);
+  assert.equal(fp.frameCount, 2);
+  const fs1 = adapter.step();
+  assert.equal(fs1.ok, true);
+  assert.equal(fs1.frameCount, 3);
+
+  // resetSameRom uses defensive copy even though caller zeroed mutableCopy.
+  adapter.keyUp("ArrowRight");
+  adapter.keyUp("z");
+  assert.equal(adapter.resetSameRom().ok, true);
+  assert.equal(adapter.getDiagnostics().frameCount, 0);
+  assert.equal(adapter.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(adapter.getFrame(), 40, 48), [0xe9, 0xc3, 0x5b, 255]);
+});
+
+test("Pyxel rejects all hostile/corrupt fixtures and preserves prior cart atomically (oracle: security & ZIP parser contract)", () => {
+  const adapter = createPyxelAdapter();
+  assert.equal(adapter.load(beaconBytes, { cartId: "pyxel/beacon" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const beforeHash = adapter.getDiagnostics().guestHash;
+  const beforeFrame = adapter.getDiagnostics().frameCount;
+
+  assert.equal(adapter.load(unsafeImportBytes).code, "forbidden_import");
+  assert.equal(adapter.load(unsafeDunderBytes).code, "forbidden_attribute");
+  assert.equal(adapter.load(zipBombBytes).code, "zip_bomb");
+  assert.equal(adapter.load(pathTraversalBytes).code, "path_traversal");
+  assert.equal(adapter.load(corruptBytes).code, "crc_mismatch");
+
+  // Also test encrypted, symlink, and overlapping ZIP byte ranges.
+  const encrypted = makeTestZip([{ name: ".pyxapp_startup_script", data: "main.py\n" }, { name: "main.py", data: "x=1\n" }], { flag: 1 });
+  assert.equal(parsePyxapp(encrypted).code, "encrypted_zip");
+  const symlink = makeTestZip([{ name: ".pyxapp_startup_script", data: "main.py\n" }, { name: "main.py", data: "x=1\n" }], { verMadeBy: 0x0314, extAttr: 0o120777 << 16 });
+  assert.equal(parsePyxapp(symlink).code, "symlink_forbidden");
+  const overlap = makeTestZip([{ name: ".pyxapp_startup_script", data: "main.py\n" }, { name: "main.py", data: "x=1\n" }], { overlap: true });
+  assert.equal(parsePyxapp(overlap).ok, false);
+
+  // Prior cart untouched after all failed loads!
+  assert.equal(adapter.getDiagnostics().guestHash, beforeHash);
+  assert.equal(adapter.getDiagnostics().frameCount, beforeFrame);
+});
+
+test("Pyxel snapshot/restore round-trips state and rejects mismatch, future version, and cyclic heap (oracle: Contract #4 save-envelope & 3-color cycle check)", () => {
+  const adapter = createPyxelAdapter();
+  assert.equal(adapter.load(beaconBytes, { cartId: "pyxel/beacon" }).ok, true);
+  adapter.keyDown("ArrowRight");
+  adapter.keyDown("z");
+  adapter.runFrame();
+  adapter.keyUp("z");
+  adapter.runFrame();
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const savedFrame = adapter.getFrame();
+
+  // Advance further, then restore back.
+  adapter.runFrame();
+  adapter.runFrame();
+  assert.equal(adapter.getDiagnostics().frameCount, 4);
+  assert.equal(adapter.restore(snap.envelope).ok, true);
+  assert.equal(adapter.getDiagnostics().frameCount, 2);
+  assert.deepEqual(adapter.getFrame().rgba, savedFrame.rgba);
+  assert.equal(adapter.getStorage()[0], 1);
+
+  // Mismatched systemId / profileId / sha256 / future stateVersion rejected non-destructively.
+  assert.equal(adapter.restore({ ...snap.envelope, systemId: "tic80" }).code, "system_mismatch");
+  assert.equal(adapter.restore({ ...snap.envelope, profileId: "other-v1" }).code, "profile_mismatch");
+  assert.equal(adapter.restore({ ...snap.envelope, sha256: "0".repeat(64) }).code, "digest_mismatch");
+  assert.equal(adapter.restore({ ...snap.envelope, stateVersion: 99 }).code, "future_state_version");
+  assert.equal(adapter.getDiagnostics().frameCount, 2);
+
+  // Inject cyclic heap reference -> O(N) 3-color cycle detector rejects cleanly.
+  const cyclic = JSON.parse(JSON.stringify(snap.envelope));
+  cyclic.payload.vmState.heap.push({ t: "list", items: [{ t: "ref", id: cyclic.payload.vmState.heap.length }] });
+  assert.equal(adapter.restore(cyclic).code, "cyclic_heap");
+  assert.equal(adapter.getDiagnostics().frameCount, 2);
+});
+
+test("Pyxel Map-backed dicts block prototype pollution and fuel bounds infinite loops (oracle: sandbox invariants)", () => {
+  const protoZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "import pyxel\npyxel.init(16, 16)\nd = {'__proto__': 42}\nval = d['__proto__']\ndef u():\n    pass\ndef dr():\n    pyxel.cls(val % 16)\npyxel.run(u, dr)\n", method: 8 },
+  ]);
+  const a1 = createPyxelAdapter();
+  assert.equal(a1.load(protoZip).ok, true);
+  assert.equal(a1.runFrame().ok, true);
+  assert.equal(({}).polluted, undefined);
+  assert.deepEqual(pixelRgba(a1.getFrame(), 0, 0), [0xe9, 0xc3, 0x5b, 255]); // 42 % 16 = 10 yellow
+
+  const loopZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "import pyxel\npyxel.init(16, 16)\ndef u():\n    while True:\n        pass\ndef dr():\n    pass\npyxel.run(u, dr)\n", method: 8 },
+  ]);
+  const a2 = createPyxelAdapter({ maxFuelPerFrame: 500 });
+  assert.equal(a2.load(loopZip).ok, true);
+  assert.equal(a2.runFrame().code, "fuel_exhausted");
+});
+
+test("Pyxel build_fixtures.mjs enforces #3352 strict zero-arg CLI contract (oracle: exit code 2)", () => {
+  const res = spawnSync(process.execPath, [path.join(fixturesDir, "build_fixtures.mjs"), "--bogus"], { encoding: "utf8" });
+  assert.equal(res.status, 2);
+});
