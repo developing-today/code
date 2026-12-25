@@ -90,6 +90,56 @@ export function installDefaultHold(pad, send, active = () => true, options = {})
   });
 }
 
+
+/**
+ * Re-parse declared actions from a fresh paint. Games declare actions
+ * mid-game ("Press F to fire" only after picking up the blaster), so the
+ * deck diffs the new declaration set against the one it is showing.
+ * `taken` holds keys already on the deck outside the declared group.
+ */
+export function declaredDeckUpdate(current, text, taken = []) {
+  const skip = new Set([...taken].map(key => String(key).toLowerCase()));
+  const declared = declaredActions(text).filter(([key]) => !skip.has(key.toLowerCase()));
+  const keys = declared.map(([key]) => key);
+  const changed = keys.length !== current.length || keys.some((key, i) => key !== current[i]);
+  return { changed, declared, keys };
+}
+
+/**
+ * Full terminal transcript: every command typed and every distinct game
+ * view, in order, capped so a long session cannot grow without bound.
+ * Consecutive identical views collapse; trims are named in the text.
+ */
+export function createTranscript(limit = 1000) {
+  const entries = [];
+  let trimmed = 0;
+  const push = entry => {
+    entries.push(entry);
+    while (entries.length > limit) { entries.shift(); trimmed++; }
+  };
+  return {
+    command(text) {
+      const command = String(text ?? "").trim();
+      if (command) push({ kind: "command", text: command });
+      return Boolean(command);
+    },
+    view(text) {
+      const view = String(text ?? "").trim();
+      if (!view) return false;
+      const last = entries[entries.length - 1];
+      if (last?.kind === "view" && last.text === view) return false;
+      push({ kind: "view", text: view });
+      return true;
+    },
+    clear() { entries.length = 0; trimmed = 0; },
+    get size() { return entries.length; },
+    text() {
+      const head = trimmed ? [`… ${trimmed} earlier ${trimmed === 1 ? "entry" : "entries"} trimmed …`] : [];
+      return [...head, ...entries.map(({ kind, text }) => kind === "command" ? "> " + text : text)].join("\n");
+    },
+  };
+}
+
 /** Text-centric games auto-provide their command box alongside the deck. */
 export function textBoxWanted({ kind = "text", text = "", deck = null } = {}) {
   if (!deck) return false;
@@ -151,11 +201,19 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
   bar.className = "quake-bar";
   const heading = doc.createElement("strong");
   heading.textContent = title;
+  const copy = doc.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Copy";
+  copy.setAttribute("aria-label", "Copy the full terminal transcript");
+  const clear = doc.createElement("button");
+  clear.type = "button";
+  clear.textContent = "Clear";
+  clear.setAttribute("aria-label", "Clear the terminal transcript");
   const close = doc.createElement("button");
   close.type = "button";
   close.textContent = "Close";
   close.setAttribute("aria-label", "Close terminal");
-  bar.append(heading, close);
+  bar.append(heading, copy, clear, close);
   const log = doc.createElement("pre");
   log.className = "quake-log";
   log.setAttribute("aria-live", "polite");
@@ -201,7 +259,7 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
 
   let drag = null;
   bar.addEventListener("pointerdown", event => {
-    if (event.target === close || event.button > 0) return;
+    if (event.target.closest?.("button") || event.button > 0) return;
     const rect = panel.getBoundingClientRect();
     drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
     bar.setPointerCapture?.(event.pointerId);
@@ -219,19 +277,28 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
   bar.addEventListener("pointerup", drop);
   bar.addEventListener("pointercancel", drop);
 
-  const lines = [];
-  const show = () => { log.textContent = lines.slice(-40).join("\n"); log.scrollTop = log.scrollHeight; };
+  // Full transcript, not a view tail: commands, whole responses, and
+  // every distinct painted view (via note()), copyable and capped.
+  const transcript = createTranscript();
+  const show = () => { log.textContent = transcript.text(); log.scrollTop = log.scrollHeight; };
+  const note = text => { if (transcript.view(text) && !panel.hidden) show(); };
+  note(view());
   form.addEventListener("submit", event => {
     event.preventDefault();
     const command = input.value.trim();
     if (!command) return;
     input.value = "";
-    lines.push("> " + command);
+    transcript.command(command);
     send(command);
-    const text = String(view() ?? "").trim();
-    if (text) lines.push(text.split("\n").slice(-6).join("\n"));
+    transcript.view(view());
     show();
   });
+  clear.onclick = () => { transcript.clear(); show(); input.focus?.({ preventScroll: true }); };
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(transcript.text()); copy.textContent = "Copied"; }
+    catch { copy.textContent = "Copy failed"; }
+    setTimeout(() => { copy.textContent = "Copy"; }, 1600);
+  };
 
   let openListenersActive = false;
   let lastOpener = opener;
@@ -277,6 +344,8 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
     panel.hidden = !open;
     if (open) {
       attachOpenListeners();
+      note(view());
+      show();
       place(parseTerminalPosition(store.get(TERMINAL_POSITION_KEY)) ?? lastPos);
       input.focus?.({ preventScroll: true });
     } else {
@@ -295,6 +364,8 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
   close.onclick = () => toggle(false);
   return {
     toggle,
+    note,
+    transcript: () => transcript.text(),
     panel,
     get open() { return !panel.hidden; },
     destroy() {
