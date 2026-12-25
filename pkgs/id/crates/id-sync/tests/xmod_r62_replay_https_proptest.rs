@@ -9,7 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_sync::replay::ReplayGraph;
-use id_sync::replay::https::{fetch_https, mirror_https_page};
+use id_sync::replay::{fetch_https, mirror_https_page};
 use proptest::prelude::*;
 use tempfile::tempdir;
 

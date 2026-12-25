@@ -23,7 +23,7 @@ proptest! {
     #[test]
     fn origin_query_sign_verify_and_boundary_rejections(
         seed in any::<u8>(),
-        nonce in prop::array::uniform16(any::<u8>()),
+        nonce in prop::array::uniform32(any::<u8>()),
         query_digest in prop::array::uniform32(any::<u8>()),
         scope in prop::collection::vec(any::<u8>(), 0..32),
         issued_at in 1u64..100_000,
@@ -82,7 +82,7 @@ proptest! {
         let expires_at = issued_at + ttl;
         let query = OriginQuery::sign(
             &origin_key,
-            [origin_seed; 16],
+            [origin_seed; 32],
             QueryBinding {
                 query_digest: [0xAB; 32],
                 scope: b"world.search".to_vec(),

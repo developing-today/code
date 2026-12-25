@@ -71,7 +71,8 @@ proptest! {
         let (signer_key, chain) = if use_delegation {
             let del_key = signing_key(delegate_seed);
             let del_pub = del_key.verifying_key().to_bytes();
-            let delegated = base_chain
+            let mut delegated = base_chain.clone();
+            delegated
                 .delegate(
                     &root_key,
                     del_pub,

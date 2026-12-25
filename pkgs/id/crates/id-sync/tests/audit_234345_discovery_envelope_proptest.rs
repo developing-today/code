@@ -61,12 +61,12 @@ proptest! {
     fn visibility_and_relay_predicates_hold(
         vis in prop::option::of(prop_oneof![
             Just(Visibility::Unlisted),
-            Just(Visibility::Public),
+            Just(Visibility::Listed),
         ]),
         relay_required in any::<bool>()
     ) {
         prop_assert_eq!(pkarr_publishable(vis), vis.is_some());
-        prop_assert_eq!(registry_listable(vis), vis == Some(Visibility::Public));
+        prop_assert_eq!(registry_listable(vis), vis == Some(Visibility::Listed));
         prop_assert_eq!(direct_connections_allowed(relay_required), !relay_required);
     }
 

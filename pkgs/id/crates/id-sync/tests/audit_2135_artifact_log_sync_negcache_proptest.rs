@@ -32,13 +32,13 @@ proptest! {
                 media_type: "text/plain".to_owned(),
                 content: serde_json::json!({ "text": text, "idx": idx }),
             });
-            let art = log.sign(&sk, &kind)?;
+            let art = log.sign(&sk, &kind).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
             author = art.author.clone();
             prop_assert!(art.verify().is_ok());
 
             // First insert stores; second identical insert reports Duplicate.
-            prop_assert_eq!(log.insert(art.clone())?, Stored::Added);
-            prop_assert_eq!(log.insert(art.clone())?, Stored::Duplicate);
+            prop_assert_eq!(log.insert(art.clone()).map_err(|e| TestCaseError::fail(format!("{e:?}")))?, Stored::New);
+            prop_assert_eq!(log.insert(art.clone()).map_err(|e| TestCaseError::fail(format!("{e:?}")))?, Stored::Duplicate);
 
             // Tampering with body must fail signature verification.
             let mut tampered = art;
@@ -53,7 +53,7 @@ proptest! {
             value: Some("ok".to_owned()),
         });
         let tag_art = log.sign(&sk, &tag_kind)?;
-        prop_assert_eq!(log.insert(tag_art)?, Stored::Added);
+        prop_assert_eq!(log.insert(tag_art)?, Stored::New);
 
         let expected_head = (docs.len() + 1) as u64;
         prop_assert_eq!(log.head_seq(&author), expected_head);

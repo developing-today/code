@@ -179,9 +179,9 @@ proptest! {
             valid_from: issued_at,
             valid_until: issued_at + span,
         };
-        let signed = issuer.verify_present(&content, challenge, "scope-r", ctx)?;
+        let signed = issuer.verify_present(&content, challenge, "scope-r", ctx).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         let encoded = signed.encode();
-        let decoded = SignedReceipt::decode(&encoded)?;
+        let decoded = SignedReceipt::decode(&encoded).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert_eq!(decoded.clone(), signed);
         prop_assert!(check_presence(&decoded.body, &content).is_ok());
 
@@ -196,11 +196,11 @@ proptest! {
         tampered.signature[flip_idx] ^= 0x01;
         prop_assert_eq!(verify(&bindings, &tampered, issued_at), Err(ReceiptError::BadSignature));
 
-        let verified = verify(&bindings, &decoded, issued_at)?;
+        let verified = verify(&bindings, &decoded, issued_at).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert_eq!(verified.assertion(), Assertion::VerifiedPresent);
 
         let mut ledger = ReceiptLedger::new();
-        ledger.record(verified)?;
+        ledger.record(verified).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         let summary = ledger.summary_at(issued_at);
         prop_assert_eq!(summary.total, 1);
         prop_assert_eq!(summary.verified_present, 1);

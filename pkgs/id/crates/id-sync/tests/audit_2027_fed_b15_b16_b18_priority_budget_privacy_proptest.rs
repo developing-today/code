@@ -92,7 +92,7 @@ proptest! {
         );
         disabled.insert("disabled".to_owned());
 
-        let planned = plan(request_id, &remotes, &policies, &disabled, Some(&advice), now);
+        let planned = plan(RequestId(request_id), &remotes, &policies, &disabled, Some(&advice), now);
         prop_assert_eq!(planned.eligible_count() + planned.skipped_count(), remotes.len());
         prop_assert!(planned.skipped.contains(&("peer-0".to_owned(), SkipReason::DuplicateEntry)));
         prop_assert!(
@@ -133,7 +133,7 @@ proptest! {
             peer_id: "p1".to_owned(),
             priority: 1,
         }];
-        let planned = plan(request_id, &remotes, &policies, &BTreeSet::new(), None, 0);
+        let planned = plan(RequestId(request_id), &remotes, &policies, &BTreeSet::new(), None, 0);
         let mut search = Search::new(planned, 5, true, deadline);
 
         prop_assert_eq!(search.next(0), Err(SearchError::LocalNotFirst));
@@ -210,7 +210,7 @@ proptest! {
             want_bytes
         );
 
-        let refund = ledger.close(&res_id)?;
+        let refund = ledger.close(&res_id).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert_eq!(
             refund.get(&Dimension::PeerSlots).copied().unwrap_or(0),
             want_slots - spend_slots
@@ -237,7 +237,7 @@ proptest! {
         grant_vec.insert(Dimension::Hops, hops);
         grant_vec.insert(Dimension::Bytes, bytes);
         let mut alloc = ChildAllocator::new(Grant {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             vector: grant_vec,
             deadline,
         });

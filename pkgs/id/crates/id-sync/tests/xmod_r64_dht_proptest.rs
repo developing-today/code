@@ -74,8 +74,8 @@ proptest! {
         probe in ".*",
     ) {
         let default_policy = DhtPolicy::default();
-        prop_assert_eq!(default_policy, DhtPolicy::Off);
         prop_assert!(default_policy.is_off());
+        prop_assert_eq!(default_policy, DhtPolicy::Off);
         prop_assert!(!default_policy.is_on());
         prop_assert!(!default_policy.is_server_wide());
         prop_assert_eq!(default_policy.opted_in_count(), 0);

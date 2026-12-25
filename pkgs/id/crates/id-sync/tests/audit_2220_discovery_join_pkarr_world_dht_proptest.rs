@@ -40,15 +40,17 @@ proptest! {
             facts_hash: None,
         };
         let mut cfg = ClientDiscoveryConfig::default();
-        cfg.require_relay = require_relay;
+        cfg.relay_required = require_relay;
 
-        let (route, disclosure) = route_for(&ann, &cfg);
+        let _ = &ann;
+        let route = route_for(&cfg, Some("https://relay.example"))
+            .expect("the announcement names a relay, so a route exists");
         if require_relay {
             prop_assert!(matches!(route, JoinRoute::RelayOnly { .. }), "expected JoinRoute::RelayOnly");
-            prop_assert_eq!(disclosure, RELAY_REQUIRED_DISCLOSURE);
+            prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
         } else {
             prop_assert!(matches!(route, JoinRoute::DirectAllowed { .. }), "expected JoinRoute::DirectAllowed");
-            prop_assert_eq!(disclosure, DIRECT_DISCLOSURE);
+            prop_assert_eq!(route.disclosure(), DIRECT_DISCLOSURE);
         }
     }
 
@@ -63,19 +65,20 @@ proptest! {
         prop_assert_eq!(encoded_key.len(), 52);
         prop_assert!(encoded_key.chars().all(|c| Z32_ALPHABET.contains(c)));
 
-        let single = txt_packet(&key, "_ida", &[body_a.as_slice()])?;
+        let single = txt_packet(&key, "_ida", &[body_a.as_slice()]).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert!(single.len() <= MAX_DNS_PACKET_BYTES);
-        let decoded = txt_records(&single, &key, "_ida")?;
+        let decoded = txt_records(&single, &key, "_ida").map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert_eq!(decoded, vec![body_a.clone()]);
 
         let multi = txt_packet_multi(
             &key,
             &[("_ida", body_a.as_slice()), ("_idf", body_b.as_slice())],
-        )?;
+        )
+        .map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert!(multi.len() <= MAX_DNS_PACKET_BYTES);
-        prop_assert_eq!(txt_records(&multi, &key, "_ida")?, vec![body_a]);
-        prop_assert_eq!(txt_records(&multi, &key, "_idf")?, vec![body_b]);
-        prop_assert!(txt_records(&multi, &key, "_missing")?.is_empty());
+        prop_assert_eq!(txt_records(&multi, &key, "_ida").map_err(|e| TestCaseError::fail(format!("{e:?}")))?, vec![body_a]);
+        prop_assert_eq!(txt_records(&multi, &key, "_idf").map_err(|e| TestCaseError::fail(format!("{e:?}")))?, vec![body_b]);
+        prop_assert!(txt_records(&multi, &key, "_missing").map_err(|e| TestCaseError::fail(format!("{e:?}")))?.is_empty());
     }
 }
 
