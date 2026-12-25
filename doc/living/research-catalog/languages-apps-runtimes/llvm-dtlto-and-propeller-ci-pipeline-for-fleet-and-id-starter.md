@@ -27,13 +27,13 @@ LLVM's **Integrated Distributed ThinLTO (`DTLTO`)** moves ThinLTO backend distri
 
 ### 2.2 CLI Surface & JSON Schema
 
-| Layer | Interface / Key | Exact Behavior & Constraints |
-| --- | --- | --- |
-| Clang Driver (ELF) | `-flto=thin -fuse-ld=lld -fthinlto-distributor=<path> -Xthinlto-distributor=<arg>` | Reference local distributor ships at `$LLVMSRC/llvm/utils/dtlto/local.py`; matching Clang + LLD versions required |
-| ELF LLD Flags (`lld 24.0.0git`) | `--thinlto-distributor=`, `--thinlto-remote-compiler=`, `--thinlto-distributor-arg=`, `--thinlto-remote-compiler-prepend-arg=`, `--thinlto-remote-compiler-arg=` | COFF LLD exposes `/` equivalents; no `clang-cl` driver CLI yet ([LLD DTLTO Docs](https://lld.llvm.org/DTLTO.html)) |
-| JSON `common` Object | `linker_output`, `args`, `inputs` | `common.args[0]` is the compiler executable; `common.args` + `common.inputs` apply to every job |
-| JSON `jobs[]` Entry | `args`, `inputs`, `outputs` | `inputs[0]` = bitcode module, `inputs[1]` = individual summary index (`.thinlto.bc`); `outputs[0]` = primary native `.o` |
-| Sample PGO Flag | `--lto-sample-profile=<file>` | Supported in `DTLTO`; other LLD LTO options are silently accepted without effect ([LLD DTLTO Docs](https://lld.llvm.org/DTLTO.html)) |
+| Layer                           | Interface / Key                                                                                                                                                  | Exact Behavior & Constraints                                                                                                         |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Clang Driver (ELF)              | `-flto=thin -fuse-ld=lld -fthinlto-distributor=<path> -Xthinlto-distributor=<arg>`                                                                               | Reference local distributor ships at `$LLVMSRC/llvm/utils/dtlto/local.py`; matching Clang + LLD versions required                    |
+| ELF LLD Flags (`lld 24.0.0git`) | `--thinlto-distributor=`, `--thinlto-remote-compiler=`, `--thinlto-distributor-arg=`, `--thinlto-remote-compiler-prepend-arg=`, `--thinlto-remote-compiler-arg=` | COFF LLD exposes `/` equivalents; no `clang-cl` driver CLI yet ([LLD DTLTO Docs](https://lld.llvm.org/DTLTO.html))                   |
+| JSON `common` Object            | `linker_output`, `args`, `inputs`                                                                                                                                | `common.args[0]` is the compiler executable; `common.args` + `common.inputs` apply to every job                                      |
+| JSON `jobs[]` Entry             | `args`, `inputs`, `outputs`                                                                                                                                      | `inputs[0]` = bitcode module, `inputs[1]` = individual summary index (`.thinlto.bc`); `outputs[0]` = primary native `.o`             |
+| Sample PGO Flag                 | `--lto-sample-profile=<file>`                                                                                                                                    | Supported in `DTLTO`; other LLD LTO options are silently accepted without effect ([LLD DTLTO Docs](https://lld.llvm.org/DTLTO.html)) |
 
 ## 3. History & Ecosystem Status (2025–2026)
 
@@ -43,13 +43,13 @@ LLVM's **Integrated Distributed ThinLTO (`DTLTO`)** moves ThinLTO backend distri
 
 ## 4. Failure Modes, Trade-Offs & CI Guardrails
 
-| Risk / Limitation | Root Cause in Primary Docs | CI Mitigation for `fleet` / `id` |
-| --- | --- | --- |
-| **Propeller incompatibility under `DTLTO`** | Basic block sections are explicitly unavailable in `DTLTO` CodeGen as of `2026-12-22` ([LLVM DTLTO Docs](https://llvm.org/docs/DTLTO.html)) | Keep Propeller gated behind an experimental CI flag; run production Linux ELF layout optimization via post-link BOLT |
-| **Silent option drift & miscompilation** | Unsupported LLD LTO flags are silently accepted without effect; flags creating extra input/output files cause miscompilation if the distributor does not push/fetch them ([LLD DTLTO Docs](https://lld.llvm.org/DTLTO.html)) | Pin an explicit allowlist of `--thinlto-remote-compiler-arg=` flags in CI and fail builds if unrecognized LTO flags appear |
-| **Toolchain skew** | Matching Clang and LLD versions are required for `DTLTO` ([LLVM DTLTO Docs](https://llvm.org/docs/DTLTO.html)) | Pin exact `llvmPackages` revision in `flake.nix` so remote workers and the linking host share identical store paths |
-| **ThinLTO cache misses** | `DTLTO` cannot yet share ThinLTO cache entries with in-process ThinLTO ([LLVM DTLTO Docs](https://llvm.org/docs/DTLTO.html)) | Use a dedicated `DTLTO` cache namespace in homelab/Nix builders; do not mix with local in-process ThinLTO caches |
-| **No Mach-O / Wasm support** | `DTLTO` is ELF and COFF only | Gate `DTLTO` strictly to `x86_64-linux` / `aarch64-linux` ELF targets; keep macOS and Wasm on standard ThinLTO |
+| Risk / Limitation                           | Root Cause in Primary Docs                                                                                                                                                                                                   | CI Mitigation for `fleet` / `id`                                                                                           |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **Propeller incompatibility under `DTLTO`** | Basic block sections are explicitly unavailable in `DTLTO` CodeGen as of `2026-12-22` ([LLVM DTLTO Docs](https://llvm.org/docs/DTLTO.html))                                                                                  | Keep Propeller gated behind an experimental CI flag; run production Linux ELF layout optimization via post-link BOLT       |
+| **Silent option drift & miscompilation**    | Unsupported LLD LTO flags are silently accepted without effect; flags creating extra input/output files cause miscompilation if the distributor does not push/fetch them ([LLD DTLTO Docs](https://lld.llvm.org/DTLTO.html)) | Pin an explicit allowlist of `--thinlto-remote-compiler-arg=` flags in CI and fail builds if unrecognized LTO flags appear |
+| **Toolchain skew**                          | Matching Clang and LLD versions are required for `DTLTO` ([LLVM DTLTO Docs](https://llvm.org/docs/DTLTO.html))                                                                                                               | Pin exact `llvmPackages` revision in `flake.nix` so remote workers and the linking host share identical store paths        |
+| **ThinLTO cache misses**                    | `DTLTO` cannot yet share ThinLTO cache entries with in-process ThinLTO ([LLVM DTLTO Docs](https://llvm.org/docs/DTLTO.html))                                                                                                 | Use a dedicated `DTLTO` cache namespace in homelab/Nix builders; do not mix with local in-process ThinLTO caches           |
+| **No Mach-O / Wasm support**                | `DTLTO` is ELF and COFF only                                                                                                                                                                                                 | Gate `DTLTO` strictly to `x86_64-linux` / `aarch64-linux` ELF targets; keep macOS and Wasm on standard ThinLTO             |
 
 ## 5. Cross-Platform, Wasm & Android Implications
 
@@ -60,15 +60,18 @@ LLVM's **Integrated Distributed ThinLTO (`DTLTO`)** moves ThinLTO backend distri
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - `DTLTO` distributes ThinLTO backend compilations via an external distributor invoked by LLD during the link step, using a JSON job file containing `common` (`linker_output`, `args`, `inputs`) and `jobs[]` (`args`, `inputs[0]`=bitcode, `inputs[1]`=`.thinlto.bc`, `outputs[0]`=native `.o`) ([LLVM DTLTO Docs](https://llvm.org/docs/DTLTO.html)).
 - Static libraries with bitcode members are handled transparently via temporary extraction of referenced members; thin archives require no extraction ([LLVM DTLTO Docs](https://llvm.org/docs/DTLTO.html)).
 - As of `2026-12-22`, `DTLTO` supports ELF and COFF only, does **not** support basic block sections (required by Propeller), cannot share cache entries with in-process ThinLTO, and requires matching Clang + LLD versions ([LLVM DTLTO Docs](https://llvm.org/docs/DTLTO.html)).
 - ELF LLD `24.0.0git` exposes `--thinlto-distributor`, `--thinlto-remote-compiler`, `--thinlto-distributor-arg`, `--thinlto-remote-compiler-prepend-arg`, `--thinlto-remote-compiler-arg`, and `--lto-sample-profile=<file>`; other LLD LTO options are silently accepted without effect, and extra input/output files can cause miscompilation if unhandled by the distributor ([LLD DTLTO Docs](https://lld.llvm.org/DTLTO.html)).
 
 ### Vendor / Community Claims
+
 - LLVM Discourse and Rust Internals contributors report that post-link BOLT works across compilers (including Rust via `cargo-pgo` + BOLT) and can remove/shorten instructions, whereas Propeller requires compiler-level basic-block-section flags not yet exposed in `rustc` ([LLVM Discourse](https://discourse.llvm.org/t/is-propeller-necessarily-better-than-bolt/83387), [Rust Internals](https://internals.rust-lang.org/t/add-propeller-support-to-the-rustc-compiler/19757)).
 
 ### Speculation & Open Prototype Questions
+
 - Expected wall-clock speedup from a custom SSH/NATS `DTLTO` distributor across a multi-node homelab Nix cluster vs. `$LLVMSRC/llvm/utils/dtlto/local.py` has not yet been benchmarked on `developing-today/code` C/C++ dependencies.
 - Timeline for upstream LLVM adding basic-block-section support to `DTLTO` and `rustc` stabilizing Propeller flags remains unconfirmed.
 

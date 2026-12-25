@@ -9,7 +9,7 @@ Multi-platform RFC 1436 Gopher client state machine.
 - **RFC 1436 Dot-Unstuffing**: Unstuffs leading `..` to `.` on Type-0 text documents and `unstuff` commands.
 - **Malformed-Line Degradation**: Lines missing tabs or containing ANSI ESC sequences safely degrade to informational type `i` with `degraded: true` and zero `0x1B` bytes.
 
-- **Arcade CHALLENGE mode**: `challenge` starts a 6-round multiple-choice quiz about Gopher as implemented here (item types `0`/`1`/`7`/`9`/`g`/`I`/`h`, error type `3`, default port 70, selector/host/port menu lines, the search item, the `gopher://` URL scheme). Additive only: idle records and snapshots are byte-identical to the plain viewer, and legacy snapshots restore exactly.
+- **Arcade CHALLENGE mode**: `challenge` starts a 6-round multiple-choice quiz about Gopher as implemented here (item types `0`/`1`/`7`/`9`/`g`/`I`/`h`, error type `3`, default port 70, selector/host/port menu lines, the search item, the `gopher://` URL scheme). Additive only: a default idle viewer's records and snapshots are byte-identical to the plain viewer, and legacy snapshots restore exactly. The init seed and attempt count rotate question order and choice positions, so runs do not replay from memorised answer numbers.
 
 - **Live fetches**: the program asks the host for `net.connect` (plain TCP) and `net.send` (the selector and CRLF), then collects the `{"cap":"net"}` data events until the server hangs up, keeping at most 256 KiB. The world needs both grants and an operator allowlist entry that names the server's `host:port`.
 
@@ -24,23 +24,25 @@ Multi-platform RFC 1436 Gopher client state machine.
 - `back` — Return to previous selector in history.
 - `help` — List commands.
 - `quit` — End session (exits challenge mode first when one is active).
+- Unknown commands and malformed arguments are explicit `ERR …` feedback, never silently accepted.
 
 ## Challenge mode
 
-`challenge` starts a run; the view shows a HUD line (`goal=4/6 correct score=… banked=… round=…/6 lives=… streak=… level=…`), the current question, and a declared button row `[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]` (the idle view advertises `[Challenge]`). The same commands work from the text box / terminal:
+`challenge` starts a run; the view shows a HUD line (`goal=4/6 correct score=… banked=… round=…/6 lives=… streak=… level=… correct=…/6 debt=…`), the current question, and a declared button row `[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Restart] [Help] [Challenge Off]` — every label is a verbatim valid command (the idle view advertises `[Challenge] [Help]`). The same commands work from the text box / terminal, in any case:
 
-- `answer <n>` or a bare `1`–`4` — Answer the current round. A wrong answer costs 1 of 3 lives and advances to the next round; losing the last life ends the run immediately (`DANGER` warning on the last life).
-- Scoring — Correct answers earn escalating base points (100/125/150/175/200/250) plus a 25-pt bonus per streak step beyond the first, multiplied by the level.
-- `hint` — Show the round's hint for −25 pts (score floors at 0), once per round.
+- `answer <n>`, a bare `1`–`4`, or the words `one`–`four` — Answer the current round. A wrong answer costs 1 of 3 lives and advances to the next round; losing the last life ends the run immediately (`DANGER` warning on the last life).
+- Scoring — Correct answers earn escalating base points (100/125/150/175/200/250) plus a 25-pt bonus per streak step beyond the first, multiplied by the level. A hinted correct answer does not grow the streak.
+- `hint` — Show the round's hint for 25 × level pts, once per round. Paid from score first; any remainder is **debt** repaid from the next correct answer (and deducted before a win banks), so a hint at score 0 is never free.
 - Win/lose — Answer at least 4/6 correct to win: grade **S** = 6/6, **A** = 5/6, **B** = 4/6 with score ≥ 600 × level, otherwise **C**. Fewer correct, or running out of lives, shows the `GAME OVER` banner.
-- `next` — Refused mid-game. After game over it banks the run's score and starts a harder level: points multiply by the level and the choices rotate, so memorised answer numbers fail.
-- `challenge off` or `quit` — Exit to the viewer. While no challenge is active, `answer`/`1`–`4`/`hint`/`next` keep their old viewer behaviour.
+- `next` — Refused mid-game. After a **win** it banks the run's score (minus hint debt) and starts a harder level: points multiply by the level and the choices rotate. After a **loss** it retries the same level with the run score forfeited and questions/choices rotated — losing on purpose cannot farm banked points or level multipliers.
+- `restart` — Forfeit the current run (banked/level kept) and start again with rotated questions/choices.
+- `challenge off` or `quit` — Exit to the viewer, keeping banked/level/seed/attempt as a profile (a finished win is banked on exit); `challenge` resumes that profile instead of wiping progression. While no challenge is active, `answer`/`1`–`4`/`hint`/`next` keep their old viewer behaviour.
 
-Challenge state rides in records/snapshots under a `challenge` key only while a run is active, so idle output is unchanged and pre-challenge snapshots restore exactly.
+Challenge state rides in records/snapshots under a `challenge` key while a run is active or a non-default profile exists, so default idle output is unchanged and pre-challenge snapshots restore exactly. Restored active states are clamped and phase/win/grade are recomputed from round/lives/correct/score, so a crafted snapshot cannot claim a win or bank points without finishing a run.
 
 ## Build & Test
 
-`core/App.roc` defines 22 inline `expect` tests (including full challenge win/lose paths, hint cost, `next`-after-game-over, mid-challenge snapshot round-trip and legacy snapshot restore).
+`core/App.roc` defines 25 inline `expect` tests (including full challenge win/lose paths, hint cost/debt, win-`next` level-up and loss-`next` retry, seeded/word/uppercase commands, exit/restart profile preservation, crafted-snapshot normalisation, mid-challenge snapshot round-trip and legacy snapshot restore).
 
 ```bash
 roc test pkgs/id/apps/gopher-viewer/core/main.roc

@@ -67,19 +67,19 @@
 - **Acceptance sketch**:
   1. Implement `FeedHead`/`FeedDelta` verification, canonicalised subject matching, and local allow/deny override precedence.
   2. Add unit tests for delta chain continuity, signature failure rejection, and local override precedence.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0091` | 3 | **Clustered -> Packet A2-B** | Comms abuse controls: typed blocks, rate limiters, count-based (never byte-based) per-counterparty caps behind refusal contract. |
-| `IDEA-0095` | 3 | **Deduped -> open `#2723`** | Grant lifecycle two-phase post/void resolution sweep and §5 revocation enforcement are tracked in `#2723`. |
-| `IDEA-0096` | 3 | **Clustered -> Packet A2-A** | `id group join <INVITE>` parses tickets but always fails (CLI-9 stubbed admission). |
-| `IDEA-0097` | 3 | **Clustered -> Packet A2-B** | Guest-burn admission and per-account quotas (`#1067`) with provider use auditable as part of the grant (`#1063`). |
-| `IDEA-0102` | 3 | **Clustered -> Packet A2-C** | Least-authority denial and revocation proof (optional effect denied/revoked while authorized features continue). |
-| `IDEA-0103` | 3 | **Clustered -> Packet A2-C** | Local authority decision record (operation category, policy/revocation frontier, grant ref, interval, disposition, private receipt; uniform unavailable to foreign callers). |
-| `IDEA-0108` | 3 | **Clustered -> Packet A2-C** | Permission broadening and revocation oracle (remembered read grant must never silently cover write; delta-only prompt; stable refusal across surfaces). |
-| `IDEA-0109` | 3 | **Clustered -> Packet A2-C** | Permission UX: pre-connect disclosure, server-admin grant modes, remembered grants with defined denial semantics. |
-| `IDEA-0113` | 3 | **Clustered -> Packet A2-D** | Shared threat-list feeds (`FeedHead`/`FeedDelta`), versioned, signed, subscribable, locally overridable, canonicalised subjects & reason codes. |
-| `IDEA-0116` | 3 | **Clustered -> Packet A2-B** | Waiting-pool total cap against Sybil floods (bounded rows in memory/disk, refusal policy, restore-on-open pruning). |
-| `IDEA-0548` | 3 | **Deduped -> open `#21488`** | PennMUSH-style declarative boolean admission locks (`@lock`) and granular `@power` scopes already filed in `#21488`. |
-| `IDEA-0554` | 3 | **Deduped -> open `#21495`** | `#6015` land/parcel capability domains and LambdaMOO/Habitat world-constitution template already filed in `#21495`. |
-| `IDEA-0574` | 2 | **Deduped -> open `#21527` (and `#21470`)** | Four-layer distributed capability revocation (leases, DCGKA rotation, Willow epoch/prefix overwrite, signed revocations) already filed in `#21527` / `#21470`. |
-| `IDEA-0598` | 2 | **Deduped -> open `#21550`** | Composable moderation-as-apps and signed `id.label/1` labeler protocol already filed in `#21550`. |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0091` | 3 | **Clustered -> Packet A2-B** | Comms abuse controls: typed blocks, rate limiters, count-based (never byte-based) per-counterparty caps behind refusal contract. |
+     | `IDEA-0095` | 3 | **Deduped -> open `#2723`** | Grant lifecycle two-phase post/void resolution sweep and §5 revocation enforcement are tracked in `#2723`. |
+     | `IDEA-0096` | 3 | **Clustered -> Packet A2-A** | `id group join <INVITE>` parses tickets but always fails (CLI-9 stubbed admission). |
+     | `IDEA-0097` | 3 | **Clustered -> Packet A2-B** | Guest-burn admission and per-account quotas (`#1067`) with provider use auditable as part of the grant (`#1063`). |
+     | `IDEA-0102` | 3 | **Clustered -> Packet A2-C** | Least-authority denial and revocation proof (optional effect denied/revoked while authorized features continue). |
+     | `IDEA-0103` | 3 | **Clustered -> Packet A2-C** | Local authority decision record (operation category, policy/revocation frontier, grant ref, interval, disposition, private receipt; uniform unavailable to foreign callers). |
+     | `IDEA-0108` | 3 | **Clustered -> Packet A2-C** | Permission broadening and revocation oracle (remembered read grant must never silently cover write; delta-only prompt; stable refusal across surfaces). |
+     | `IDEA-0109` | 3 | **Clustered -> Packet A2-C** | Permission UX: pre-connect disclosure, server-admin grant modes, remembered grants with defined denial semantics. |
+     | `IDEA-0113` | 3 | **Clustered -> Packet A2-D** | Shared threat-list feeds (`FeedHead`/`FeedDelta`), versioned, signed, subscribable, locally overridable, canonicalised subjects & reason codes. |
+     | `IDEA-0116` | 3 | **Clustered -> Packet A2-B** | Waiting-pool total cap against Sybil floods (bounded rows in memory/disk, refusal policy, restore-on-open pruning). |
+     | `IDEA-0548` | 3 | **Deduped -> open `#21488`** | PennMUSH-style declarative boolean admission locks (`@lock`) and granular `@power` scopes already filed in `#21488`. |
+     | `IDEA-0554` | 3 | **Deduped -> open `#21495`** | `#6015` land/parcel capability domains and LambdaMOO/Habitat world-constitution template already filed in `#21495`. |
+     | `IDEA-0574` | 2 | **Deduped -> open `#21527` (and `#21470`)** | Four-layer distributed capability revocation (leases, DCGKA rotation, Willow epoch/prefix overwrite, signed revocations) already filed in `#21527` / `#21470`. |
+     | `IDEA-0598` | 2 | **Deduped -> open `#21550`** | Composable moderation-as-apps and signed `id.label/1` labeler protocol already filed in `#21550`. |

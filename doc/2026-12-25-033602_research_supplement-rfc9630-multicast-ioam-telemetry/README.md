@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b661` (`code-producer-seat`)
 - **Track / Cells**: Track D (`D874-D876`)
-- **Primary Source**: IETF RFC 9630, *Multicast On-Path Telemetry Using In Situ Operations, Administration, and Maintenance (IOAM)* (Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9630/
+- **Primary Source**: IETF RFC 9630, _Multicast On-Path Telemetry Using In Situ Operations, Administration, and Maintenance (IOAM)_ (Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9630/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

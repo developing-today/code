@@ -41,8 +41,8 @@ Rather than attempting monolithic full-program theorem proving, the ShardStore t
 
 - Separate functional API equivalence, crash durability, and concurrent linearizability into distinct harnesses so each tool operates in a tractable state space.
 - Pair executable reference models with code-coverage tracking so newly added APIs and failure paths do not silently escape validation.
-| Execution Lens | Property Checked | Primary Technique |
-| --- | --- | --- |
-| Sequential, crash-free | Direct equivalence to reference model | Property-based testing + failure injection (tens of millions of random sequences before deployment) |
-| Sequential, with crashes | Weaker post-crash equivalence (durability + consistency) | Crash-extended reference model checking persistence and forward progress |
-| Concurrent, crash-free | Linearizability across thread interleavings | Stateless model checking in Rust via Shuttle (and Loom for small units) |
+  | Execution Lens | Property Checked | Primary Technique |
+  | --- | --- | --- |
+  | Sequential, crash-free | Direct equivalence to reference model | Property-based testing + failure injection (tens of millions of random sequences before deployment) |
+  | Sequential, with crashes | Weaker post-crash equivalence (durability + consistency) | Crash-extended reference model checking persistence and forward progress |
+  | Concurrent, crash-free | Linearizability across thread interleavings | Stateless model checking in Rust via Shuttle (and Loom for small units) |

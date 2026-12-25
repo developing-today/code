@@ -18,8 +18,18 @@ import lib.RocText
 ## form one closed cycle.
 ##
 ## Every move is a pure transition. An illegal move (out of range,
-## malformed, an edge already in that state, or any move after the win)
-## returns the state unchanged.
+## malformed, an edge already in that state, or any move after the win
+## or loss) leaves the board and history unchanged and sets a notice
+## code the view explains, so bad input is never silent.
+##
+## Arcade campaign: solving banks the puzzle score and `next` deals a
+## larger grid at the next level (5 -> 7 -> 10) with a tighter move
+## budget and fewer hints. Spending the whole move budget without
+## solving loses the puzzle; `next` then skips it and `reset` retries
+## it, both keeping the level and banked score. Hints are limited and
+## cost points, and contradictions (an over-full clue, a branching or
+## dead-end point, a premature closed loop) raise a DANGER warning
+## and dock the live score until fixed.
 
 Puzzle : { name : Str, rows : List(Str) }
 
@@ -35,6 +45,10 @@ Model : {
     history : List(Str),
     unique : Bool,
     won : Bool,
+    level : U64,
+    banked : U64,
+    hints : U64,
+    notice : U64,
 }
 
 Game := {}.{
@@ -137,6 +151,10 @@ build = |seed, pref, transform, puzzle| {
         history: [],
         unique: n > 0 and !(List.is_empty(solution)) and is_loop(n, solution),
         won: Bool.False,
+        level: 1,
+        banked: 0,
+        hints: 0,
+        notice: 0,
     }
 }
 
@@ -393,21 +411,47 @@ update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "undo" and List.len(args) == 1 {
-        if List.is_empty(model.history) {
-            model
+        if is_lost(model) {
+            { ..model, notice: 15 }
+        } else if List.is_empty(model.history) {
+            { ..model, notice: 8 }
         } else {
-            List.fold(List.drop_last(model.history, 1), deal(model.seed, model.size_pref), |m, move| apply_move(m, move))
+            base = { ..deal(model.seed, model.size_pref), level: model.level, banked: model.banked, hints: model.hints }
+            undone = List.fold(List.drop_last(model.history, 1), base, |m, move| apply_move(m, move))
+            { ..undone, notice: 7 }
         }
     } else if command == "hint" and List.len(args) == 1 {
         hint_move(model)
+    } else if command == "check" and List.len(args) == 1 {
+        if model.won {
+            { ..model, notice: 4 }
+        } else if is_lost(model) {
+            { ..model, notice: 15 }
+        } else if danger_count(model) > 0 {
+            { ..model, notice: 12 }
+        } else {
+            { ..model, notice: 11 }
+        }
     } else if command == "next" and List.len(args) == 1 {
-        if model.won { deal(model.seed + 1, model.size_pref) } else { model }
+        if model.won {
+            bigger = if model.size == 5 { 7 } else { 10 }
+            fresh = deal(model.seed + 1, bigger)
+            { ..fresh, level: model.level + 1, banked: model.banked + puzzle_score(model), notice: 18 }
+        } else if is_lost(model) {
+            skipped = deal(model.seed + 1, model.size_pref)
+            { ..skipped, level: model.level, banked: model.banked, notice: 17 }
+        } else {
+            { ..model, notice: 9 }
+        }
     } else if command == "reset" and List.len(args) == 1 {
-        if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
+        retry = deal(model.seed, model.size_pref)
+        { ..retry, level: model.level, banked: model.banked, notice: 10 }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "0")
     } else if command == "" {
         model
+    } else if model.won or is_lost(model) {
+        { ..model, notice: 15 }
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
@@ -425,17 +469,82 @@ clues_satisfied = |model| List.len(List.keep_if(RocList.range(0, model.size * mo
 clue_total : Model -> U64
 clue_total = |model| List.len(List.keep_if(model.clues, |k| k != no_clue))
 
-## Live arcade score: 50 per satisfied clue, 500 for the solved loop.
+## Satisfied clues that earn points. A 0 clue is satisfied by an empty
+## board, so it earns nothing until the loop is solved.
+scoring_clues : Model -> U64
+scoring_clues = |model| List.len(List.keep_if(RocList.range(0, model.size * model.size), |i| {
+    clue = List.get(model.clues, i) ?? no_clue
+    clue != no_clue and clue != 0 and count_lines(model.edges, cell_edges(model.size, i)) == clue
+}))
+
+sub_sat : U64, U64 -> U64
+sub_sat = |a, b| if a > b { a - b } else { 0 }
+
+## Contradictions visible from the clues alone (never the solution):
+## over-full or unreachable clues, branching points, dead-end points
+## with nowhere to continue, and a closed loop that leaves clues unmet.
+danger_count : Model -> U64
+danger_count = |model| {
+    n = model.size
+    bad_clues = List.len(List.keep_if(RocList.range(0, n * n), |i| {
+        clue = List.get(model.clues, i) ?? no_clue
+        sides = cell_edges(n, i)
+        lines = count_lines(model.edges, sides)
+        open = List.len(List.keep_if(sides, |e| state_of(model.edges, e) == 0))
+        clue != no_clue and (lines > clue or lines + open < clue)
+    }))
+    bad_points = List.len(List.keep_if(RocList.range(0, (n + 1) * (n + 1)), |pt| {
+        sides = vertex_edges(n, pt)
+        lines = count_lines(model.edges, sides)
+        open = List.len(List.keep_if(sides, |e| state_of(model.edges, e) == 0))
+        lines > 2 or (lines == 1 and open == 0)
+    }))
+    premature = if !(model.won) and is_loop(n, model.edges) { 1 } else { 0 }
+    bad_clues + bad_points + premature
+}
+
+## Move budget: enough to mark every edge once plus corrections,
+## tightening as the level rises. Spending it unsolved loses.
+move_budget : Model -> U64
+move_budget = |model| {
+    tightening = if (model.level - 1) * 5 > model.size * 2 { model.size * 2 } else { (model.level - 1) * 5 }
+    edge_count(model.size) + model.size * 4 - tightening
+}
+
+moves_left : Model -> U64
+moves_left = |model| sub_sat(move_budget(model), List.len(model.history))
+
+is_lost : Model -> Bool
+is_lost = |model| !(model.won) and List.len(model.history) >= move_budget(model)
+
+hint_limit : Model -> U64
+hint_limit = |model| if model.level >= 4 { 1 } else if model.level >= 2 { 2 } else { 3 }
+
+hints_left : Model -> U64
+hints_left = |model| sub_sat(hint_limit(model), model.hints)
+
+## Live puzzle score: 50 per satisfied scoring clue and a solved bonus
+## that grows with size and level, minus 75 per hint used and 25 per
+## live contradiction. The campaign score adds the banked total.
+puzzle_score : Model -> U64
+puzzle_score = |model| {
+    earned = scoring_clues(model) * 50 + (if model.won { 500 + model.size * 10 + (model.level - 1) * 100 } else { 0 })
+    sub_sat(earned, model.hints * 75 + danger_count(model) * 25)
+}
+
 score : Model -> U64
-score = |model| clues_satisfied(model) * 50 + (if model.won { 500 } else { 0 })
+score = |model| model.banked + puzzle_score(model)
 
 ## Hint: fix the first edge that disagrees with the unique solution -
 ## draw a missing loop edge, or clear a wrongly drawn one. Recorded as
 ## the canonical move, so snapshots replay it like any other move.
+## Hints are limited per puzzle, cost score, and undo never refunds one.
 hint_move : Model -> Model
 hint_move = |model| {
-    if model.won {
-        model
+    if model.won or is_lost(model) {
+        { ..model, notice: 15 }
+    } else if hints_left(model) == 0 {
+        { ..model, notice: 6 }
     } else {
         wrong = List.find_first(RocList.range(0, edge_count(model.size)), |e| {
             want = state_of(model.solution, e)
@@ -443,8 +552,18 @@ hint_move = |model| {
             (want == 1 and have != 1) or (want != 1 and have == 1)
         })
         match wrong {
-            Ok(e) => apply_move(model, "${if state_of(model.solution, e) == 1 { "line" } else { "clear" }} ${edge_name(model.size, e)}")
-            Err(_) => model
+            Ok(e) => {
+                verb = if state_of(model.solution, e) == 1 { "line" } else { "clear" }
+                fixed = apply_move(model, Str.concat(Str.concat(verb, " "), edge_name(model.size, e)))
+                if fixed.won {
+                    { ..fixed, hints: model.hints + 1 }
+                } else if is_lost(fixed) {
+                    { ..fixed, hints: model.hints + 1, notice: 14 }
+                } else {
+                    { ..fixed, hints: model.hints + 1, notice: 5 }
+                }
+            }
+            Err(_) => { ..model, notice: 11 }
         }
     }
 }
@@ -452,28 +571,35 @@ hint_move = |model| {
 new_game : Model, Str, Str -> Model
 new_game = |model, seed_text, size_text| match U64.from_str(seed_text) {
     Ok(seed) => match U64.from_str(size_text) {
-        Ok(pref) => if pref == 0 or pref == 5 or pref == 7 or pref == 10 { deal(seed, pref) } else { model }
-        Err(_) => model
+        Ok(pref) => if pref == 0 or pref == 5 or pref == 7 or pref == 10 { deal(seed, pref) } else { { ..model, notice: 2 } }
+        Err(_) => { ..model, notice: 2 }
     }
-    Err(_) => model
+    Err(_) => { ..model, notice: 2 }
 }
 
 ## Apply one canonical move and record it, or return the model unchanged.
 apply_move : Model, Str -> Model
 apply_move = |model, move| {
     if model.won {
-        model
+        { ..model, notice: 15 }
     } else {
         match next_edges(model, move) {
             Ok(edges) => {
                 if edges == model.edges {
-                    model
+                    { ..model, notice: 3 }
                 } else {
                     won = clues_met(model.size, model.clues, edges) and is_loop(model.size, edges)
-                    { ..model, edges, history: List.append(model.history, move), won }
+                    moved = { ..model, edges, history: List.append(model.history, move), won }
+                    if won {
+                        { ..moved, notice: 4 }
+                    } else if is_lost(moved) {
+                        { ..moved, notice: 14 }
+                    } else {
+                        { ..moved, notice: 1 }
+                    }
                 }
             }
-            Err(_) => model
+            Err(_) => { ..model, notice: 2 }
         }
     }
 }
@@ -550,7 +676,7 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
                 edge_count(n)
             }
         if !valid or e >= edge_count(n) {
-            model
+            { ..model, notice: 2 }
         } else {
             current = state_of(model.edges, e)
             command =
@@ -561,10 +687,10 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
                 } else {
                     "cross"
                 }
-            apply_move(model, "${command} ${edge_name(n, e)}")
+            apply_move(model, Str.concat(Str.concat(command, " "), edge_name(n, e)))
         }
     }
-    Err(_) => model
+    Err(_) => { ..model, notice: 2 }
 }
 
 ## ---- views -------------------------------------------------------------------
@@ -598,10 +724,66 @@ view = |model| {
     }
     grid_lines = List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, [point_line(r), cell_line(r)]))
     loop_edges = List.len(List.keep_if(model.edges, |v| v == 1))
-    title = "SLITHERLINK ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}"
-    status = if model.won { "SOLVED: one loop, every clue met - score ${score(model).to_str()} - type next" } else { "Score ${score(model).to_str()} - clues ${clues_satisfied(model).to_str()}/${clue_total(model).to_str()} - loop edges ${loop_edges.to_str()} - moves ${List.len(model.history).to_str()}" }
-    help = "[Undo] [Hint] [Next] [Reset] - line|cross|clear h <row> <col> or v <row> <col>, undo, hint, next, reset, new <seed> [5|7|10]"
-    Str.join_with(List.concat(List.concat([title, numbers], grid_lines), [point_line(n), status, help]), "\n")
+    title = "SLITHERLINK ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} level=${model.level.to_str()}"
+    goal = "Goal: draw ONE closed loop so every numbered cell has exactly that many loop sides, before your moves run out."
+    status =
+        if model.won {
+            "SOLVED: one loop, every clue met - score ${score(model).to_str()} - type next for level ${(model.level + 1).to_str()}"
+        } else if is_lost(model) {
+            "LOST: move budget spent - score ${score(model).to_str()} - type next to skip or reset to retry"
+        } else {
+            "Score ${score(model).to_str()} (banked ${model.banked.to_str()}) - clues ${clues_satisfied(model).to_str()}/${clue_total(model).to_str()} - loop edges ${loop_edges.to_str()} - moves left ${moves_left(model).to_str()}/${move_budget(model).to_str()} - hints left ${hints_left(model).to_str()}"
+        }
+    danger = danger_count(model)
+    alert =
+        if danger > 0 and !(model.won) {
+            Str.concat(Str.concat(notice_text(model), " "), "DANGER: ${danger.to_str()} contradiction(s) - an over-full clue, a branching or dead-end point, or a premature loop; each docks 25 points until fixed")
+        } else {
+            notice_text(model)
+        }
+    help = "[Undo] [Hint] [Check] [Next] [Reset] - line|cross|clear h <row> <col> or v <row> <col>, undo, hint, check, next, reset, new <seed> [5|7|10]"
+    Str.join_with(List.concat(List.concat([title, goal, numbers], grid_lines), [point_line(n), status, alert, help]), "\n")
+}
+
+## The last action explained; invalid input and dead ends say so.
+notice_text : Model -> Str
+notice_text = |model| {
+    code = model.notice
+    if code == 1 {
+        "Moved."
+    } else if code == 2 {
+        "Invalid command or edge - nothing changed. Try line h 2 3, cross v 1 4, hint, check, undo, next or reset."
+    } else if code == 3 {
+        "That edge is already in that state - nothing changed."
+    } else if code == 4 {
+        "Solved - type next to bank the score and climb a level."
+    } else if code == 5 {
+        "Hint applied (-75 points). Hints left: ${hints_left(model).to_str()}."
+    } else if code == 6 {
+        "No hints left on this puzzle - undo, check for contradictions, or reset."
+    } else if code == 7 {
+        "Undone."
+    } else if code == 8 {
+        "Nothing to undo yet."
+    } else if code == 9 {
+        "Next unlocks when this puzzle is solved (or lost) - keep drawing, or reset to retry it."
+    } else if code == 10 {
+        "Reset to the same deal; level and banked score kept."
+    } else if code == 11 {
+        "Check: no contradiction yet - every clue can still be met."
+    } else if code == 12 {
+        "Check: DANGER - a clue or point is already impossible; fix the marked trouble or undo."
+    } else if code == 14 {
+        "Out of moves - puzzle lost. Type next to skip it or reset to retry."
+    } else if code == 15 {
+        "This puzzle is finished - type next, reset, or new <seed>."
+    } else if code == 17 {
+        "Skipped the lost puzzle; level and banked score kept."
+    } else if code == 18 {
+        "Level up: bigger grid, tighter move budget, fewer hints."
+    } else {
+        "Draw the loop: line h 2 3 draws an edge, cross v 1 4 crosses one out, check looks for contradictions."
+    }
 }
 
 layout : Model, U64, U64 -> Str
@@ -622,16 +804,23 @@ records = |model| RocJson.encode_or(
         { key: "h_edges", value: RocJson.from_strings(h_rows(model.edges, model.size)) },
         { key: "v_edges", value: RocJson.from_strings(v_rows(model.edges, model.size)) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "moves_left", value: RocJson.Number(moves_left(model).to_str()) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "banked", value: RocJson.Number(model.banked.to_str()) },
+        { key: "hints_used", value: RocJson.Number(model.hints.to_str()) },
+        { key: "hints_left", value: RocJson.Number(hints_left(model).to_str()) },
+        { key: "danger", value: RocJson.Number(danger_count(model).to_str()) },
         { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "clues_met", value: RocJson.Number(clues_satisfied(model).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "lost", value: RocJson.Bool(is_lost(model)) },
         {
             key: "app_result",
             value: RocJson.Object([
                 { key: "app_id", value: RocJson.String("slitherlink") },
                 { key: "result_kind", value: RocJson.String("completion") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                { key: "outcome", value: RocJson.String(if model.won { "won" } else if is_lost(model) { "lost" } else { "in_progress" }) },
                 { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} in ${List.len(model.history).to_str()} moves") },
             ]),
         },
@@ -655,39 +844,61 @@ v_rows = |edges, n| List.map(RocList.range(0, n), |r| Str.join_with(List.map(Roc
 
 ## ---- snapshot and restore ------------------------------------------------------
 
-## Canonical complete state: the seed and size choice fix the deal, and the
-## history replays the moves. The edges are kept as a check on the replay.
+## Canonical complete state (version 2): the seed and size choice fix
+## the deal, the history replays the moves, and the campaign fields
+## ride along. The edges are kept as a check on the replay. Version-1
+## snapshots (no campaign fields) still restore with level 1.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(
     RocJson.Object([
-        { key: "version", value: RocJson.Number("1") },
+        { key: "version", value: RocJson.Number("2") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
         { key: "history", value: RocJson.from_strings(model.history) },
         { key: "h_edges", value: RocJson.from_strings(h_rows(model.edges, model.size)) },
         { key: "v_edges", value: RocJson.from_strings(v_rows(model.edges, model.size)) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "lost", value: RocJson.Bool(is_lost(model)) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "banked", value: RocJson.Number(model.banked.to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "notice", value: RocJson.Number(model.notice.to_str()) },
     ]),
     "{}",
 )
 
 ## Re-deal and replay; any move that does not apply, or an edges or won
 ## field that disagrees with the replay, restores a fresh seed-zero game.
+## Version 1 is the legacy form: no campaign fields, defaults apply,
+## and a long legacy history still replays (loss is derived, and the
+## replay itself is never blocked by the move budget).
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         pref = RocJson.get_number_u64_or(doc, "size_pref", 0)
-        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "size_pref") and (pref == 0 or pref == 5 or pref == 7 or pref == 10)
+        version = RocJson.get_number_u64_or(doc, "version", 0)
+        level = RocJson.get_number_u64_or(doc, "level", 1)
+        hints = RocJson.get_number_u64_or(doc, "hints", 0)
+        notice = RocJson.get_number_u64_or(doc, "notice", 0)
+        campaign_ok = version == 1 or (RocJson.has_number_u64(doc, "level") and RocJson.has_number_u64(doc, "banked") and RocJson.has_number_u64(doc, "hints") and RocJson.has_number_u64(doc, "notice") and level >= 1 and level <= 1000 and hints <= 10 and notice <= 18)
+        well_formed = (version == 1 or version == 2) and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "size_pref") and (pref == 0 or pref == 5 or pref == 7 or pref == 10) and campaign_ok
         if !well_formed {
             init(0)
         } else {
-            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
+            dealt = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
+            base =
+                if version == 2 {
+                    { ..dealt, level, banked: RocJson.get_number_u64_or(doc, "banked", 0), hints }
+                } else {
+                    dealt
+                }
             replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
-            m = replayed.model
-            consistent = replayed.ok and RocJson.get_strings_or(doc, "h_edges", []) == h_rows(m.edges, m.size) and RocJson.get_strings_or(doc, "v_edges", []) == v_rows(m.edges, m.size) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
+            replay_model = replayed.model
+            m = if version == 2 { { ..replay_model, notice } } else { replay_model }
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "h_edges", []) == h_rows(m.edges, m.size) and RocJson.get_strings_or(doc, "v_edges", []) == v_rows(m.edges, m.size) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won and (version == 1 or RocJson.get_bool_or(doc, "lost", Bool.False) == is_lost(m))
             if consistent { m } else { init(0) }
         }
     }
@@ -751,14 +962,19 @@ expect List.len(List.keep_if(RocList.range(0, 8), |t| deal(t * 3, 5).transform =
 expect List.all(RocList.range(0, 16), |s| deal(s, 0).unique)
 expect deal(9, 0).edges == List.repeat(0, edge_count(deal(9, 0).size))
 
-## Illegal moves leave the state unchanged.
+## Illegal moves leave the board and history unchanged but explain
+## themselves in the notice instead of failing silently.
 expect {
     g = deal(1, 5)
-    List.all(["line h 0 1", "line h 7 1", "line h 1 6", "line v 6 1", "line v 1 7", "line d 1 1", "line h 1", "cross a b c", "clear h 1 1", "dance", "new x", "new 1 6", "reset", "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
+    List.all(["line h 0 1", "line h 7 1", "line h 1 6", "line v 6 1", "line v 1 7", "line d 1 1", "line h 1", "cross a b c", "clear h 1 1", "dance", "new x", "new 1 6", "{\"type\":\"pointer\"}"], |bad| {
+        after = update(g, 0, bad)
+        after.edges == g.edges and after.history == g.history and after.notice != 0 and Str.contains(view(after), "nothing changed")
+    })
 }
 expect {
     g = update(deal(1, 5), 0, "line h 2 3")
-    update(g, 0, "line h 2 3") == g and update(g, 0, "LINE H 2 3") == g
+    again = update(g, 0, "line h 2 3")
+    again.edges == g.edges and again.history == g.history and again.notice == 3 and update(g, 0, "LINE H 2 3").notice == 3
 }
 
 ## Moves and pointer cycling.
@@ -773,16 +989,20 @@ expect {
     e = update(d, 0, Pointer.click("secondary", 0, 1))
     a.history == ["line h 2 3"] and (state_of(b.edges, 7)) == 2 and c.edges == g.edges and d.history == ["line h 2 3", "cross h 2 3", "clear h 2 3", "cross v 1 1"] and e.edges == g.edges
 }
-expect update(deal(1, 5), 0, Pointer.click("primary", 0, 0)) == deal(1, 5)
-expect update(deal(1, 5), 0, Pointer.click("primary", 1, 1)) == deal(1, 5)
-expect update(deal(1, 5), 0, Pointer.click("middle", 1, 0)) == deal(1, 5)
-expect update(deal(1, 5), 0, Pointer.click("primary", 11, 0)) == deal(1, 5)
+expect {
+    g = deal(1, 5)
+    List.all([Pointer.click("primary", 0, 0), Pointer.click("primary", 1, 1), Pointer.click("middle", 1, 0), Pointer.click("primary", 11, 0)], |tap| {
+        after = update(g, 0, tap)
+        after.edges == g.edges and after.history == g.history and after.notice == 2
+    })
+}
 
 ## Win detection, for every size, and no moves after the win.
 expect List.all([5, 7, 10], |size| {
     g = deal(8, size)
     done = play(g, solving_moves(g))
-    done.won and done.edges != g.solution and !(play(g, List.drop_last(solving_moves(g), 1)).won) and update(done, 0, "clear h 1 1") == done
+    after = update(done, 0, "clear h 1 1")
+    done.won and done.edges != g.solution and !(play(g, List.drop_last(solving_moves(g), 1)).won) and after.edges == done.edges and after.history == done.history and after.notice == 15
 })
 
 ## Crosses do not matter for the win, and a wrong extra edge blocks it.
@@ -814,7 +1034,10 @@ expect {
     restore(tampered) == init(0)
 }
 expect restore("{\"version\":1,\"seed\":2,\"size_pref\":5,\"history\":[\"line h 1 1\",\"line h 1 1\"],\"h_edges\":[],\"v_edges\":[],\"won\":false}") == init(0)
-expect update(update(deal(2, 5), 0, "line h 1 1"), 0, "reset") == deal(2, 5)
+expect {
+    retried = update(update(deal(2, 5), 0, "line h 1 1"), 0, "reset")
+    retried.edges == deal(2, 5).edges and retried.history == [] and retried.seed == 2 and retried.notice == 10
+}
 expect update(deal(2, 5), 0, "new 7 10") == deal(7, 10)
 
 ## Hidden information: the records show the player's own edges and never
@@ -833,16 +1056,84 @@ expect Str.contains(view(deal(0, 5)), "SLITHERLINK 5x5 seed=0")
 expect {
     g = deal(8, 7)
     hinted = update(g, 0, "hint")
-    List.len(hinted.history) == 1 and update(hinted, 0, "undo") == g and update(g, 0, "next") == g and Str.contains(view(g), "[Hint]")
+    undone = update(hinted, 0, "undo")
+    blocked = update(g, 0, "next")
+    List.len(hinted.history) == 1 and hinted.hints == 1 and undone.edges == g.edges and undone.history == [] and undone.hints == 1 and blocked.edges == g.edges and blocked.notice == 9 and Str.contains(view(g), "[Hint]") and Str.contains(view(g), "[Check]") and Str.contains(view(g), "Goal: draw ONE closed loop")
 }
 expect {
     g = deal(8, 7)
     done = play(g, solving_moves(g))
-    done.won and score(done) == clue_total(done) * 50 + 500 and update(done, 0, "next").seed == 9 and !(update(done, 0, "undo").won)
+    done.won and score(done) == scoring_clues(done) * 50 + 570 and update(done, 0, "next").seed == 9 and !(update(done, 0, "undo").won)
 }
 expect {
     g = deal(8, 7)
     wrong = update(g, 0, "line ${edge_name(7, List.get(List.keep_if(RocList.range(0, edge_count(7)), |e| state_of(g.solution, e) != 1), 0) ?? 0)}")
     fixed = update(wrong, 0, "hint")
     fixed.edges == g.edges and restore(snapshot(fixed)) == fixed
+}
+
+## Campaign win to completion, twice: solving banks the score and
+## `next` escalates 5 -> 7 -> 10 with fewer hints and a tighter budget.
+expect {
+    g = deal(2, 5)
+    done = play(g, solving_moves(g))
+    nxt = update(done, 0, "next")
+    done2 = play(nxt, solving_moves(nxt))
+    nxt2 = update(done2, 0, "next")
+    done.won and nxt.level == 2 and nxt.size == 7 and nxt.seed == 3 and nxt.banked == puzzle_score(done) and nxt.banked > 0 and score(nxt) == nxt.banked and hints_left(nxt) == 2 and move_budget(nxt) == 135 and done2.won and nxt2.level == 3 and nxt2.size == 10 and nxt2.banked > nxt.banked and restore(snapshot(nxt2)) == nxt2
+}
+
+## Reset and a post-win snapshot keep the campaign; undo on an empty
+## history and the declared button row explain themselves.
+expect {
+    g = deal(2, 5)
+    nxt = update(play(g, solving_moves(g)), 0, "next")
+    moved = update(nxt, 0, "line h 1 1")
+    retried = update(moved, 0, "reset")
+    hinted = update(nxt, 0, "hint")
+    retried.level == 2 and retried.banked == nxt.banked and retried.seed == nxt.seed and retried.history == [] and restore(snapshot(hinted)) == hinted and update(g, 0, "undo").notice == 8 and Str.contains(view(g), "[Undo] [Hint] [Check] [Next] [Reset]") and score(g) == 0 and moves_left(g) == move_budget(g)
+}
+
+## Lose to completion: toggling one edge spends the whole budget.
+## The lost puzzle refuses moves, hints and undo; `next` skips it and
+## `reset` retries the same deal, both keeping level and banked score.
+expect {
+    g = deal(1, 5)
+    toggles = List.map(RocList.range(0, move_budget(g)), |i| if i % 2 == 0 { "line h 1 1" } else { "clear h 1 1" })
+    almost = play(g, List.drop_last(toggles, 1))
+    lost_game = play(g, toggles)
+    skipped = update(lost_game, 0, "next")
+    retried = update(lost_game, 0, "reset")
+    !(is_lost(almost)) and is_lost(lost_game) and !(lost_game.won) and lost_game.notice == 14 and Str.contains(view(lost_game), "LOST: move budget spent") and Str.contains(records(lost_game), "\"outcome\":\"lost\"") and update(lost_game, 0, "line h 1 2").notice == 15 and update(lost_game, 0, "line h 1 2").edges == lost_game.edges and update(lost_game, 0, "hint").notice == 15 and update(lost_game, 0, "undo").history == lost_game.history and skipped.seed == 2 and skipped.level == 1 and skipped.size == 5 and skipped.notice == 17 and retried.seed == 1 and retried.history == [] and !(is_lost(retried)) and restore(snapshot(lost_game)) == lost_game
+}
+
+## DANGER feedback: a branching point is flagged, `check` reports it,
+## and clearing the branch reduces the contradiction count. A fresh
+## board checks clean.
+expect {
+    g = deal(1, 5)
+    branch = play(g, ["line h 1 1", "line h 1 2", "line v 1 2"])
+    cleared = update(branch, 0, "clear v 1 2")
+    danger_count(g) == 0 and update(g, 0, "check").notice == 11 and danger_count(branch) >= 1 and Str.contains(view(branch), "DANGER:") and update(branch, 0, "check").notice == 12 and danger_count(cleared) < danger_count(branch) and Str.contains(records(branch), "\"danger\":")
+}
+
+## Hints are limited and cost score; the fourth hint is refused with
+## an explanation instead of solving the puzzle for free.
+expect {
+    g = deal(8, 7)
+    hinted = play(g, ["hint", "hint", "hint"])
+    refused = update(hinted, 0, "hint")
+    hinted.hints == 3 and hints_left(hinted) == 0 and List.len(hinted.history) == 3 and refused.notice == 6 and refused.history == hinted.history and refused.edges == hinted.edges and puzzle_score(hinted) == sub_sat(scoring_clues(hinted) * 50, 225 + danger_count(hinted) * 25) and restore(snapshot(hinted)) == hinted
+}
+
+## Legacy version-1 snapshots still restore (level 1, no banked score),
+## including a history longer than today's move budget: the replay is
+## never blocked, and the loss is derived afterwards.
+expect {
+    g = deal(2, 5)
+    legacy = restore("{\"version\":1,\"seed\":2,\"size_pref\":5,\"history\":[\"line h 1 1\"],\"h_edges\":[\"#....\",\".....\",\".....\",\".....\",\".....\",\".....\"],\"v_edges\":[\"......\",\"......\",\"......\",\"......\",\"......\"],\"won\":false}")
+    toggles = List.map(RocList.range(0, 82), |i| if i % 2 == 0 { "line h 1 1" } else { "clear h 1 1" })
+    long_text = RocJson.encode_or(RocJson.Object([{ key: "version", value: RocJson.Number("1") }, { key: "seed", value: RocJson.Number("2") }, { key: "size_pref", value: RocJson.Number("5") }, { key: "history", value: RocJson.from_strings(toggles) }, { key: "h_edges", value: RocJson.from_strings(h_rows(g.edges, 5)) }, { key: "v_edges", value: RocJson.from_strings(v_rows(g.edges, 5)) }, { key: "won", value: RocJson.Bool(Bool.False) }]), "{}")
+    long_legacy = restore(long_text)
+    legacy.seed == 2 and legacy.size == 5 and legacy.history == ["line h 1 1"] and legacy.level == 1 and legacy.banked == 0 and !(legacy.won) and List.len(long_legacy.history) == 82 and is_lost(long_legacy)
 }

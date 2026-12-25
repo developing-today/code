@@ -60,18 +60,18 @@ parameters:
 
 ## 3. Block `RWX` vs. Filesystem `RWX` Comparison
 
-| Dimension | Block `RWX` (`DRBD 9` Dual-Primary) | Filesystem `RWX` (`linstor-csi-nfs-server` + `DRBD Reactor`) |
-| --- | --- | --- |
-| **PVC `volumeMode`** | `Block` | `Filesystem` |
-| **Access Guard** | Strictly gated to KubeVirt (`vm.kubevirt.io/name`); non-KubeVirt pods fail with `FailedPrecondition` | Any multi-pod workload (`Deployment`, `StatefulSet`, shared scratch) |
-| **Data Path** | Direct kernel DRBD block device (`/dev/drbd*`) | NFS-Ganesha export over `DRBD Reactor` HA failover |
-| **Consistency Groups** | **Supported** (atomic multi-disk live migration & `VolumeGroupSnapshot`) | **Unsupported** (NFS export incompatible with consistency groups) |
-| **`fsGroup` Handling** | N/A (raw block device owned by QEMU) | `fsGroupPolicy: File` (`v2.12.0+` recursively chowns export on mount) |
-| **Primary Failure Mode** | Conflicting writes during dual-primary window if QEMU fencing fails or DRBD network splits | Brief NFSv4 grace-period pause during `DRBD Reactor` primary failover; large `fsGroup` chown stalls |
+| Dimension                | Block `RWX` (`DRBD 9` Dual-Primary)                                                                  | Filesystem `RWX` (`linstor-csi-nfs-server` + `DRBD Reactor`)                                        |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **PVC `volumeMode`**     | `Block`                                                                                              | `Filesystem`                                                                                        |
+| **Access Guard**         | Strictly gated to KubeVirt (`vm.kubevirt.io/name`); non-KubeVirt pods fail with `FailedPrecondition` | Any multi-pod workload (`Deployment`, `StatefulSet`, shared scratch)                                |
+| **Data Path**            | Direct kernel DRBD block device (`/dev/drbd*`)                                                       | NFS-Ganesha export over `DRBD Reactor` HA failover                                                  |
+| **Consistency Groups**   | **Supported** (atomic multi-disk live migration & `VolumeGroupSnapshot`)                             | **Unsupported** (NFS export incompatible with consistency groups)                                   |
+| **`fsGroup` Handling**   | N/A (raw block device owned by QEMU)                                                                 | `fsGroupPolicy: File` (`v2.12.0+` recursively chowns export on mount)                               |
+| **Primary Failure Mode** | Conflicting writes during dual-primary window if QEMU fencing fails or DRBD network splits           | Brief NFSv4 grace-period pause during `DRBD Reactor` primary failover; large `fsGroup` chown stalls |
 
 ## 4. Failure Modes, Performance & Network Sizing
 
-1. **Conflicting Writes During Dual-Primary Window (`LINBIT/drbd#161`)**: Upstream `LINBIT/drbd#161` documents a `DRBD 9.3.4` failure mode where a conflicting write inside the `allow-two-primaries` window of a live migration triggers `"FATAL: Local commit of prepared ... failed!"`, minting two divergent current UUIDs and leaving a `SyncTarget` stuck `Inconsistent`/`StandAlone`. *Mitigation*: ensure KubeVirt/QEMU never writes from source and target concurrently, keep a 3-node (2+1 tiebreaker) quorum so minority partitions suspend I/O immediately, and test live-migration abort drills before upgrading Talos DRBD extensions.
+1. **Conflicting Writes During Dual-Primary Window (`LINBIT/drbd#161`)**: Upstream `LINBIT/drbd#161` documents a `DRBD 9.3.4` failure mode where a conflicting write inside the `allow-two-primaries` window of a live migration triggers `"FATAL: Local commit of prepared ... failed!"`, minting two divergent current UUIDs and leaving a `SyncTarget` stuck `Inconsistent`/`StandAlone`. _Mitigation_: ensure KubeVirt/QEMU never writes from source and target concurrently, keep a 3-node (2+1 tiebreaker) quorum so minority partitions suspend I/O immediately, and test live-migration abort drills before upgrading Talos DRBD extensions.
 2. **10 GbE vs. 25 GbE Convergence Math (Analytical Bound, Not Vendor Benchmark)**:
    - Under `Protocol C`, every guest write traverses the replication link synchronously while QEMU simultaneously copies dirty guest RAM pages over the migration network.
    - On a **shared 10 GbE** link (~1.15 GB/s usable), a VM dirtying RAM at 400 MB/s while writing 300 MB/s to disk leaves ~450 MB/s for baseline RAM transfer—a 32 GiB VM takes **~70–90+ seconds** to converge and risks auto-converge throttling if a second VM migrates concurrently.

@@ -34,13 +34,16 @@ App := {}.{
 ## holds word numbers) and 3 for one word looked up by dice (`a`). `rng` is the
 ## passphrase generator, started from `seed`, and `drawn` lists how many words
 ## each passphrase since then took, so a snapshot can replay it. `rate` is an
-## extra guess rate a second, or 0.
-Model : { seed : U64, rng : U64, drawn : List(U64), rate : U64, mode : U64, a : U64, b : U64, words : List(U64), message : Str, ok : Bool }
+## extra guess rate a second, or 0. Challenge fields are additive: `phase` is
+## 0 in tool mode, 1 in a live round, 2 after a win and 3 after a loss;
+## `round` is the live round, or the next round after a win; `moves` counts
+## moves left in a live round; `score` and `best` persist across reset.
+Model : { seed : U64, rng : U64, drawn : List(U64), rate : U64, mode : U64, a : U64, b : U64, words : List(U64), message : Str, ok : Bool, score : U64, best : U64, round : U64, moves : U64, phase : U64 }
 
 title = "Password Entropy & Passphrase Estimator"
 app_id = "password-entropy"
-help = "Try check, then a password, or estimate 12 all. phrase 5 draws a passphrase; dice 16655 looks up a word by dice. stronger levels up the current result."
-more = "Commands: check <password>, estimate <length> <classes>, phrase [3-12], dice <five dice 1-6>, stronger, seed <n>, rate <guesses a second>. Classes: lower, upper, digits, symbols, space, all."
+help = "Try check, then a password, or estimate 12 all. phrase 5 draws a passphrase; dice 16655 looks up a word by dice. stronger levels up the current result. challenge starts a scored round: land inside the bit window before moves run out."
+more = "Commands: challenge (play), next (continue), hint (clue, costs 15 points), check <password>, estimate <length> <classes>, phrase [3-12] (passphrase), dice <five dice 1-6>, stronger (up), example, seed <n>, rate <guesses a second>, reset (restart), help. Classes: lower, upper, digits, symbols, space, all. Commands are case-insensitive; extra words are refused, not ignored."
 note = "Entropy assumes every character or word was picked at random; a password a person makes up is usually much weaker."
 
 wants : Model -> Str
@@ -53,36 +56,65 @@ panel : Model -> Panel.Data
 panel = |model| { app_id: app_id, title: title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${verdict(model)}\n[Example] [Phrase] [Stronger] [Help] [Reset]"
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${verdict(model)}\n${buttons(model)}"
 
-## Arcade verdict: a grade and the 80-bit goal, shown under every result.
+## Declared buttons: lowercase labels that are exactly the commands they send,
+## valid for the current state (no dead buttons in a finished round).
+buttons : Model -> Str
+buttons = |model| {
+    if model.phase == 1 {
+        "Buttons: [stronger] [phrase] [hint] [help] [reset]"
+    } else if model.phase == 2 or model.phase == 3 {
+        "Buttons: [next] [help] [reset]"
+    } else if model.mode == 0 {
+        "Buttons: [example] [phrase] [challenge] [help] [reset]"
+    } else {
+        "Buttons: [stronger] [phrase] [example] [challenge] [help] [reset]"
+    }
+}
+
+## Arcade verdict: GOAL/DANGER/grade lines under every result. In a live
+## round the exact bits stay hidden; only the band is shown.
 verdict : Model -> Str
 verdict = |model| {
-    if model.mode == 0 {
-        "Goal: reach 80+ bits. Press [Example] or [Phrase], then [Stronger] to level up."
-    } else {
-        found = if model.mode == 1 { estimate_found(model) } else if model.mode == 2 { phrase_found(model) } else { dice_found(model) }
-        whole = shr(found.bits, frac)
-        if whole < 28 {
-            "Grade: DANGER weak (${whole.to_str()} bits). Goal: 80+ bits — press [Stronger]."
-        } else if whole < 50 {
-            "Grade: fair (${whole.to_str()} bits). Goal: 80+ bits — press [Stronger]."
-        } else if whole < 80 {
-            "Grade: strong (${whole.to_str()} bits). Goal: 80+ bits — one [Stronger] may do it."
+    if model.phase == 1 {
+        lo = target_bits(model.round)
+        hi = lo + span_bits(model.round)
+        if model.mode == 0 {
+            "GOAL: land ${lo.to_str()}-${hi.to_str()} bits in ${model.moves.to_str()} moves (round ${model.round.to_str()}, score ${model.score.to_str()}). DANGER: overshooting the window wastes a move."
         } else {
-            "Grade: excellent (${whole.to_str()} bits). Goal reached: 80+ bits!"
+            whole = shr(found_bits(model), frac)
+            band = if whole < lo { "below" } else { "above" }
+            "GOAL: land ${lo.to_str()}-${hi.to_str()} bits. DANGER: ${band} the window, ${model.moves.to_str()} moves left (round ${model.round.to_str()}, score ${model.score.to_str()})."
+        }
+    } else if model.phase == 2 {
+        "WIN: round banked. Score ${model.score.to_str()} (best ${model.best.to_str()}). Press [next] for round ${model.round.to_str()}, or [reset] to return to the tool."
+    } else if model.phase == 3 {
+        "LOSE: round ${model.round.to_str()} got away. Score ${model.score.to_str()} (best ${model.best.to_str()}). Press [next] to retry it, or [reset] to return to the tool."
+    } else if model.mode == 0 {
+        "Goal: reach 80+ bits, or press [challenge] for a scored round. Press [example] or [phrase], then [stronger] to level up."
+    } else {
+        whole = shr(found_bits(model), frac)
+        if whole < 28 {
+            "Grade: DANGER weak (${whole.to_str()} bits). Goal: 80+ bits — press [stronger], or [challenge] for a scored round."
+        } else if whole < 50 {
+            "Grade: fair (${whole.to_str()} bits). Goal: 80+ bits — press [stronger], or [challenge] for a scored round."
+        } else if whole < 80 {
+            "Grade: strong (${whole.to_str()} bits). Goal: 80+ bits — one [stronger] may do it."
+        } else {
+            "Grade: excellent (${whole.to_str()} bits). Goal reached: 80+ bits! Press [challenge] to play for score."
         }
     }
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| "${Panel.text(panel(model))}\n${verdict(model)}\n${buttons(model)}"
 
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 init : U64 -> Model
-init = |seed| { seed: seed, rng: seed, drawn: [], rate: 0, mode: 0, a: 0, b: 0, words: [], message: help, ok: Bool.True }
+init = |seed| { seed: seed, rng: seed, drawn: [], rate: 0, mode: 0, a: 0, b: 0, words: [], message: help, ok: Bool.True, score: 0, best: 0, round: 1, moves: 0, phase: 0 }
 
 refuse : Model, Str -> Model
 refuse = |model, text| { ..model, ok: Bool.False, message: text }
@@ -95,10 +127,39 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, 200) {
     TooLong => refuse(model, "Use at most 200 UTF-8 bytes. Enter help for an example.")
     Multiline => refuse(model, Commands.multiline_message)
-    Help => { ..model, ok: Bool.True, message: "${more} ${help}" }
-    Reset => init(model.seed)
-    Example => estimate(model, 12, 15)
-    Submit(words) => if lower(Commands.arg(words, 0)) == "check" { check(model, raw) } else { apply(model, words) }
+    Help => if single_word(raw) { { ..model, ok: Bool.True, message: "${more} ${help}" } } else { refuse(model, "Use help on its own; extra words change nothing.") }
+    Reset => if single_word(raw) { reset_model(model) } else { refuse(model, "Use reset on its own; extra words change nothing and nothing was wiped.") }
+    Example => if !single_word(raw) { refuse(model, "Use example on its own; extra words change nothing.") } else if model.phase == 2 or model.phase == 3 { refuse(model, "The round is over. Press next to play on, or reset to return to the tool.") } else { finish_move(model, estimate(model, 12, 15)) }
+    Submit(words) => if lower(Commands.arg(words, 0)) == "check" {
+        if model.phase == 2 or model.phase == 3 { refuse(model, "The round is over. Press next to play on, or reset to return to the tool.") } else { finish_move(model, check(model, raw)) }
+    } else {
+        apply(model, words)
+    }
+}
+
+## True when the raw line is one word (tabs count as spaces), so a host that
+## matches only the first word cannot let "reset now" wipe state.
+single_word : Str -> Bool
+single_word = |raw| {
+    spaced = Str.from_utf8_lossy(List.map(Str.to_utf8(raw), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b }))
+    List.len(List.keep_if(Str.split_on(spaced, " "), |w| w != "")) == 1
+}
+
+## Reset clears the result and any live round, but keeps the setup: seed,
+## extra rate, generator position, score, best and round all survive, so
+## reset cannot farm a fresh identical passphrase or erase a score. Giving
+## up a live round costs the same penalty as losing it.
+reset_model : Model -> Model
+reset_model = |model| {
+    penalty = if model.phase == 1 { if model.score >= 30 { 30 } else { model.score } } else { 0 }
+    kept_score = model.score - penalty
+    note_text =
+        if model.phase == 1 {
+            "Round forfeited (-${penalty.to_str()} points). Seed, rate and generator position kept; score ${kept_score.to_str()}, next challenge is round ${model.round.to_str()}."
+        } else {
+            "Reset. Seed, rate, generator position and score kept, so the next phrase continues the sequence instead of replaying it."
+        }
+    { ..model, mode: 0, a: 0, b: 0, words: [], phase: 0, moves: 0, score: kept_score, ok: Bool.True, message: note_text }
 }
 
 # --- fixed-point logarithms ------------------------------------------------------
@@ -332,18 +393,83 @@ dice_found = |model| {
     { bits: log2_fixed(list_size), head: ["Dice ${dice_text(model.a)}: ${word_at(model.a)}", "One word from the 7,776-word EFF list"] }
 }
 
+found_bits : Model -> U64
+found_bits = |model| if model.mode == 1 { estimate_found(model).bits } else if model.mode == 2 { phrase_found(model).bits } else { dice_found(model).bits }
+
 lines : Model -> List(Str)
 lines = |model| {
     if model.mode == 0 {
-        []
+        if model.phase == 1 {
+            lo = target_bits(model.round)
+            ["Round ${model.round.to_str()}: land ${lo.to_str()}-${(lo + span_bits(model.round)).to_str()} bits", "Moves left: ${model.moves.to_str()}  Score: ${model.score.to_str()}  Best: ${model.best.to_str()}"]
+        } else {
+            []
+        }
     } else {
         found = if model.mode == 1 { estimate_found(model) } else if model.mode == 2 { phrase_found(model) } else { dice_found(model) }
-        b = found.bits
-        shown = bits_text(b)
-        rates = if model.rate > 0 { List.append(base_rates, model.rate) } else { base_rates }
-        entropy = "Entropy: ${shown} bits, about 2^${shown} guesses"
-        timing = List.map(rates, |r| "At ${grouped(r)} guesses a second, trying every guess takes ${duration(b, r)}")
-        List.join([found.head, [entropy], timing])
+        if model.phase == 1 {
+            lo = target_bits(model.round)
+            hi = lo + span_bits(model.round)
+            whole = shr(found.bits, frac)
+            band = if whole < lo { "below" } else { "above" }
+            List.join([found.head, ["Challenge: ${band} the ${lo.to_str()}-${hi.to_str()} bit window (exact entropy hidden until the round ends)", "Moves left: ${model.moves.to_str()}  Score: ${model.score.to_str()}  Best: ${model.best.to_str()}"]])
+        } else {
+            b = found.bits
+            shown = bits_text(b)
+            rates = if model.rate > 0 { List.append(base_rates, model.rate) } else { base_rates }
+            entropy = "Entropy: ${shown} bits, about 2^${shown} guesses"
+            timing = List.map(rates, |r| "At ${grouped(r)} guesses a second, trying every guess takes ${duration(b, r)}")
+            List.join([found.head, [entropy], timing])
+        }
+    }
+}
+
+# --- challenge -------------------------------------------------------------------
+
+## Escalation: the window climbs 15 bits a round, narrows, and the move
+## budget shrinks, so later rounds are not the first round replayed.
+target_bits : U64 -> U64
+target_bits = |round| 50 + 15 * (if round >= 1 { round - 1 } else { 0 })
+
+span_bits : U64 -> U64
+span_bits = |round| if round <= 2 { 20 } else if round <= 4 { 15 } else { 10 }
+
+move_budget : U64 -> U64
+move_budget = |round| if round <= 2 { 6 } else if round <= 4 { 5 } else if round <= 6 { 4 } else { 3 }
+
+start_round : Model -> Model
+start_round = |model| {
+    lo = target_bits(model.round)
+    hi = lo + span_bits(model.round)
+    budget = move_budget(model.round)
+    { ..model, mode: 0, a: 0, b: 0, words: [], phase: 1, moves: budget, ok: Bool.True, message: "Round ${model.round.to_str()}: land ${lo.to_str()}-${hi.to_str()} bits in ${budget.to_str()} moves. Estimate, check, phrase, dice, example and stronger each spend a move; exact entropy is hidden until the round ends. Score ${model.score.to_str()}." }
+}
+
+## Scores a result-producing command. Outside a live round it is a plain
+## tool result; inside one it spends a move, wins inside the window, and
+## loses when the budget runs out. Invalid results spend nothing.
+finish_move : Model, Model -> Model
+finish_move = |before, result| {
+    if before.phase != 1 or !result.ok {
+        result
+    } else {
+        left = if before.moves > 0 { before.moves - 1 } else { 0 }
+        lo = target_bits(before.round)
+        hi = lo + span_bits(before.round)
+        whole = shr(found_bits(result), frac)
+        if whole >= lo and whole <= hi {
+            points = 100 + left * 20 + (hi - whole) * 2
+            new_score = before.score + points
+            { ..result, score: new_score, best: if new_score > before.best { new_score } else { before.best }, round: before.round + 1, moves: left, phase: 2, ok: Bool.True, message: "WIN! ${whole.to_str()} bits landed in the ${lo.to_str()}-${hi.to_str()} window. +${points.to_str()} points, score ${new_score.to_str()}. Press next for round ${(before.round + 1).to_str()}." }
+        } else if left == 0 {
+            penalty = if before.score >= 30 { 30 } else { before.score }
+            new_score = before.score - penalty
+            band = if whole < lo { "below" } else { "above" }
+            { ..result, score: new_score, moves: 0, phase: 3, ok: Bool.True, message: "LOSE: out of moves, last result ${band} the ${lo.to_str()}-${hi.to_str()} window (-${penalty.to_str()} points, score ${new_score.to_str()}). Exact entropy is shown again. Press next to retry round ${before.round.to_str()}." }
+        } else {
+            band = if whole < lo { "Below" } else { "Above" }
+            { ..result, moves: left, ok: Bool.True, message: "${band} the ${lo.to_str()}-${hi.to_str()} window. ${left.to_str()} moves left; exact entropy stays hidden until the round ends." }
+        }
     }
 }
 
@@ -405,80 +531,191 @@ draw = |model, count| {
     { ..model, rng: out.r, drawn: List.append(model.drawn, count), mode: 2, words: out.picked, ok: Bool.True, message: note }
 }
 
+## Canonical command name for a typed word: case-insensitive, with aliases,
+## so buttons, the text box and a terminal all drive the same commands.
+canonical : Str -> Str
+canonical = |word| match lower(word) {
+    "passphrase" => "phrase"
+    "up" => "stronger"
+    "level" => "stronger"
+    "play" => "challenge"
+    "start" => "challenge"
+    "continue" => "next"
+    "clue" => "hint"
+    "restart" => "reset"
+    "clear" => "reset"
+    "est" => "estimate"
+    other => other
+}
+
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = lower(Commands.arg(words, 0))
+    command = canonical(Commands.arg(words, 0))
     count = List.len(words)
-    if command == "estimate" and count >= 3 {
-        length = number(Commands.arg(words, 1))
-        named = List.drop_first(words, 2)
-        unknown = List.keep_if(named, |w| class_bit(w) == 0)
-        mask = List.fold(named, 0, |m, w| U64.bitwise_or(m, class_bit(w)))
-        if length < 1 or length > 200 {
-            refuse(model, "Give a length from 1 to 200 characters.")
-        } else if !List.is_empty(unknown) {
-            bad = List.first(unknown) ?? ""
-            refuse(model, "Classes are lower, upper, digits, symbols, space or all, not ${bad}.")
+    round_over = model.phase == 2 or model.phase == 3
+    if count == 0 {
+        refuse(model, "Type a command, such as challenge, phrase, or estimate 12 all. Enter help for the full list.")
+    } else if command == "help" {
+        if count == 1 { { ..model, ok: Bool.True, message: "${more} ${help}" } } else { refuse(model, "Use help on its own; extra words change nothing.") }
+    } else if command == "reset" {
+        if count == 1 { reset_model(model) } else { refuse(model, "Use reset on its own; extra words change nothing and nothing was wiped.") }
+    } else if command == "example" {
+        if count != 1 {
+            refuse(model, "Use example on its own; extra words change nothing.")
+        } else if round_over {
+            refuse(model, "The round is over. Press next to play on, or reset to return to the tool.")
         } else {
-            estimate(model, length, mask)
+            finish_move(model, estimate(model, 12, 15))
         }
-    } else if command == "phrase" and count <= 2 {
-        size = if count == 1 { 5 } else { number(Commands.arg(words, 1)) }
-        if size < 3 or size > 12 {
-            refuse(model, "Draw from 3 to 12 words.")
+    } else if command == "challenge" {
+        if count != 1 {
+            refuse(model, "Use challenge on its own; extra words change nothing.")
+        } else if model.phase == 1 {
+            refuse(model, "Round ${model.round.to_str()} is already live with ${model.moves.to_str()} moves left. Finish it, or reset to forfeit it.")
+        } else if round_over {
+            refuse(model, "The round is over. Press next to play on, or reset to return to the tool.")
         } else {
-            draw(model, size)
+            start_round(model)
         }
-    } else if command == "dice" and count == 2 {
-        bytes = Str.to_utf8(Commands.arg(words, 1))
-        if List.len(bytes) == 5 and List.all(bytes, |b| b >= 49 and b <= 54) {
-            index = List.fold(bytes, 0, |n, b| n * 6 + (b - 49).to_u64())
-            { ..model, mode: 3, a: index, words: [], ok: Bool.True, message: "Roll five dice for each word to pick a passphrase nobody can reproduce." }
+    } else if command == "next" {
+        if count != 1 {
+            refuse(model, "Use next on its own; extra words change nothing.")
+        } else if round_over {
+            start_round(model)
+        } else if model.phase == 1 {
+            refuse(model, "Round ${model.round.to_str()} is still live with ${model.moves.to_str()} moves left; next unlocks when it ends.")
         } else {
-            refuse(model, "Give five dice from 1 to 6, such as dice 16655.")
+            refuse(model, "No round to advance. Press challenge to start round ${model.round.to_str()}.")
         }
-    } else if command == "stronger" and count == 1 {
-        if model.mode == 1 {
+    } else if command == "hint" {
+        if count != 1 {
+            refuse(model, "Use hint on its own; extra words change nothing.")
+        } else if model.phase != 1 {
+            refuse(model, "Hints only work in a live round. Press challenge first.")
+        } else if model.score < 15 {
+            refuse(model, "A hint costs 15 points and your score is ${model.score.to_str()}; hints are never free. Win a round first.")
+        } else {
+            lo = target_bits(model.round)
+            { ..model, score: model.score - 15, ok: Bool.True, message: "Hint (-15 points, score ${(model.score - 15).to_str()}): one passphrase word is about 12.9 bits, one all-class character about 6.6 bits, one lowercase character about 4.7 bits. Aim just past ${lo.to_str()} bits; overshooting wastes a move." }
+        }
+    } else if command == "estimate" {
+        if round_over {
+            refuse(model, "The round is over. Press next to play on, or reset to return to the tool.")
+        } else if count < 3 {
+            refuse(model, "Give estimate <length> <classes>, such as estimate 12 all.")
+        } else {
+            length = number(Commands.arg(words, 1))
+            named = List.drop_first(words, 2)
+            unknown = List.keep_if(named, |w| class_bit(w) == 0)
+            mask = List.fold(named, 0, |m, w| U64.bitwise_or(m, class_bit(w)))
+            if length < 1 or length > 200 {
+                refuse(model, "Give a length from 1 to 200 characters.")
+            } else if !List.is_empty(unknown) {
+                bad = List.first(unknown) ?? ""
+                refuse(model, "Classes are lower, upper, digits, symbols, space or all, not ${bad}.")
+            } else {
+                finish_move(model, estimate(model, length, mask))
+            }
+        }
+    } else if command == "phrase" {
+        if round_over {
+            refuse(model, "The round is over. Press next to play on, or reset to return to the tool.")
+        } else if count > 2 {
+            refuse(model, "Use phrase or phrase <3-12> with no extra words.")
+        } else {
+            size = if count == 1 { 5 } else { number(Commands.arg(words, 1)) }
+            if size < 3 or size > 12 {
+                refuse(model, "Draw from 3 to 12 words.")
+            } else {
+                finish_move(model, draw(model, size))
+            }
+        }
+    } else if command == "dice" {
+        if round_over {
+            refuse(model, "The round is over. Press next to play on, or reset to return to the tool.")
+        } else if count != 2 {
+            refuse(model, "Give dice <five dice 1-6> with no extra words, such as dice 16655.")
+        } else {
+            bytes = Str.to_utf8(Commands.arg(words, 1))
+            if List.len(bytes) == 5 and List.all(bytes, |b| b >= 49 and b <= 54) {
+                index = List.fold(bytes, 0, |n, b| n * 6 + (b - 49).to_u64())
+                finish_move(model, { ..model, mode: 3, a: index, words: [], ok: Bool.True, message: "Roll five dice for each word to pick a passphrase nobody can reproduce." })
+            } else {
+                refuse(model, "Give five dice from 1 to 6, such as dice 16655.")
+            }
+        }
+    } else if command == "stronger" {
+        if count != 1 {
+            refuse(model, "Use stronger on its own; extra words change nothing.")
+        } else if round_over {
+            refuse(model, "The round is over. Press next to play on, or reset to return to the tool.")
+        } else if model.mode == 1 {
             if model.a >= 200 {
                 refuse(model, "Already at the 200-character maximum.")
             } else {
-                estimate(model, if model.a + 4 > 200 { 200 } else { model.a + 4 }, model.b)
+                finish_move(model, estimate(model, if model.a + 4 > 200 { 200 } else { model.a + 4 }, model.b))
             }
         } else if model.mode == 2 {
             if List.len(model.words) >= 12 {
                 refuse(model, "Already at the 12-word maximum.")
             } else {
-                draw(model, List.len(model.words) + 1)
+                finish_move(model, draw(model, List.len(model.words) + 1))
             }
         } else if model.mode == 3 {
-            draw(model, 5)
+            finish_move(model, draw(model, 5))
         } else {
-            estimate(model, 16, 15)
+            finish_move(model, estimate(model, 16, 15))
         }
-    } else if command == "seed" and count == 2 {
-        start = number(Commands.arg(words, 1))
-        cleared = if model.mode == 2 { 0 } else { model.mode }
-        if start == bad_number {
-            refuse(model, "Give a seed from 0 to 18446744073709551615.")
+    } else if command == "seed" {
+        if count != 2 {
+            refuse(model, "Give seed <n> with no extra words.")
+        } else if model.phase != 0 {
+            refuse(model, "Seed is locked during a round, so a passphrase cannot be rerolled. Reset to return to the tool first.")
         } else {
-            { ..model, seed: start, rng: start, drawn: [], mode: cleared, words: [], ok: Bool.True, message: "Seeded the passphrase generator with ${start.to_str()}. Anyone with the seed can draw the same words." }
+            start = number(Commands.arg(words, 1))
+            cleared = if model.mode == 2 { 0 } else { model.mode }
+            if start == bad_number {
+                refuse(model, "Give a seed from 0 to 9999999999999999 (up to 16 digits).")
+            } else {
+                { ..model, seed: start, rng: start, drawn: [], mode: cleared, words: [], ok: Bool.True, message: "Seeded the passphrase generator with ${start.to_str()}. Anyone with the seed can draw the same words." }
+            }
         }
-    } else if command == "rate" and count == 2 {
-        rate = number(Commands.arg(words, 1))
-        if rate < 1 or rate > 1000000000000000 {
-            refuse(model, "Give a rate from 1 to 1,000,000,000,000,000 guesses a second.")
+    } else if command == "rate" {
+        if count != 2 {
+            refuse(model, "Give rate <guesses a second> with no extra words.")
         } else {
-            { ..model, rate: rate, ok: Bool.True, message: "Added ${grouped(rate)} guesses a second." }
+            rate = number(Commands.arg(words, 1))
+            if rate < 1 or rate > 1000000000000000 {
+                refuse(model, "Give a rate from 1 to 1,000,000,000,000,000 guesses a second.")
+            } else {
+                { ..model, rate: rate, ok: Bool.True, message: "Added ${grouped(rate)} guesses a second." }
+            }
         }
     } else {
-        refuse(model, more)
+        refuse(model, "Unknown command '${command}'. ${more}")
     }
 }
 
 # --- snapshots -------------------------------------------------------------------
 
+## Tamper-evident checksum over the snapshot body and the game fields, so a
+## hand-edited score line does not restore. Shift/xor only: no overflow.
+game_check : Str, U64, U64, U64, U64, U64 -> U64
+game_check = |body, score, best, round, phase, moves| {
+    text = "${body}|${score.to_str()}|${best.to_str()}|${round.to_str()}|${phase.to_str()}|${moves.to_str()}"
+    hashed = List.fold(Str.to_utf8(text), 1469598103934665603, |h, b| {
+        turned = U64.bitwise_xor(shl(h, 7), shr(h, 57))
+        U64.bitwise_xor(turned, b.to_u64() + 1)
+    })
+    hashed % 1000000000000
+}
+
 ## The seed, any extra rate, each passphrase drawn since the seed, then the
 ## estimate or dice shown. Never a password: check is kept as an estimate.
+## Legacy snapshots (tool mode, no score) are byte-identical to before. Two
+## additive lines only: `clear` when reset kept the generator history but
+## cleared the result, and a checksummed `game` line once a challenge has
+## been played.
 snapshot : Model -> Str
 snapshot = |model| {
     rate = if model.rate > 0 { ["rate ${model.rate.to_str()}"] } else { [] }
@@ -489,23 +726,73 @@ snapshot = |model| {
             ["estimate ${model.a.to_str()} ${canon}"]
         } else if model.mode == 3 {
             ["dice ${dice_text(model.a)}"]
+        } else if model.mode == 2 {
+            []
+        } else if !List.is_empty(model.drawn) {
+            ["clear"]
         } else {
             []
         }
-    Str.join_with(List.join([["seed ${model.seed.to_str()}"], rate, phrases, shown]), "\n")
+    body = Str.join_with(List.join([["seed ${model.seed.to_str()}"], rate, phrases, shown]), "\n")
+    if model.phase != 0 or model.score > 0 or model.best > 0 or model.round > 1 {
+        check_sum = game_check(body, model.score, model.best, model.round, model.phase, model.moves)
+        "${body}\ngame ${model.score.to_str()} ${model.best.to_str()} ${model.round.to_str()} ${model.phase.to_str()} ${model.moves.to_str()} ${check_sum.to_str()}"
+    } else {
+        body
+    }
+}
+
+## Parses and verifies a trailing game line against the lines before it.
+restore_game : Model, Str, Str -> { model : Model, good : Bool }
+restore_game = |model, entry, body| {
+    parts = Str.split_on(entry, " ")
+    score = number(List.get(parts, 1) ?? "")
+    best = number(List.get(parts, 2) ?? "")
+    round = number(List.get(parts, 3) ?? "")
+    phase = number(List.get(parts, 4) ?? "")
+    moves = number(List.get(parts, 5) ?? "")
+    check_sum = number(List.get(parts, 6) ?? "")
+    valid = List.len(parts) == 7 and score <= 1000000000 and best >= score and best <= 1000000000 and round >= 1 and round <= 10000 and phase <= 3 and moves <= 6 and check_sum == game_check(body, score, best, round, phase, moves)
+    if valid {
+        note_text =
+            if phase == 1 {
+                "Round ${round.to_str()} restored with ${moves.to_str()} moves left. Score ${score.to_str()}."
+            } else if phase == 2 {
+                "Win restored. Score ${score.to_str()}. Press next for round ${round.to_str()}."
+            } else if phase == 3 {
+                "Loss restored. Score ${score.to_str()}. Press next to retry round ${round.to_str()}."
+            } else {
+                "Score ${score.to_str()} restored; next challenge is round ${round.to_str()}."
+            }
+        { model: { ..model, score: score, best: best, round: round, phase: phase, moves: moves, ok: Bool.True, message: note_text }, good: Bool.True }
+    } else {
+        { model: model, good: Bool.False }
+    }
 }
 
 ## Replays a snapshot's commands; anything else restores the blank estimator.
+## Legacy snapshots replay exactly as before: no game line, no clear line,
+## tool mode throughout, so no moves are spent and no score appears.
 restore : Str -> Model
 restore = |text| {
     entries = List.map_with_index(Str.split_on(text, "\n"), |entry, i| { entry: entry, i: i })
+    total = List.len(entries)
     replayed = List.fold(entries, { model: init(0), good: Bool.True }, |st, item| {
         first = List.first(Str.split_on(item.entry, " ")) ?? ""
-        allowed = if item.i == 0 { first == "seed" } else { first == "rate" or first == "phrase" or first == "estimate" or first == "dice" }
-        next = update(st.model, 1, item.entry)
-        kept = { model: next, good: Bool.True }
-        failed = { model: st.model, good: Bool.False }
-        if st.good and allowed and next.ok { kept } else { failed }
+        allowed = if item.i == 0 { first == "seed" } else { first == "rate" or first == "phrase" or first == "estimate" or first == "dice" or first == "clear" or first == "game" }
+        if !st.good or !allowed {
+            { model: st.model, good: Bool.False }
+        } else if first == "game" {
+            if item.i + 1 != total {
+                { model: st.model, good: Bool.False }
+            } else {
+                body = Str.join_with(List.map(List.take_first(entries, item.i), |e| e.entry), "\n")
+                restore_game(st.model, item.entry, body)
+            }
+        } else {
+            next = update(st.model, 1, item.entry)
+            if next.ok { { model: next, good: Bool.True } } else { { model: st.model, good: Bool.False } }
+        }
     })
     if replayed.good { replayed.model } else { init(0) }
 }
@@ -556,7 +843,7 @@ expect run(["estimate 5 lower vowels"]).message == "Classes are lower, upper, di
 expect run(["phrase 2"]).message == "Draw from 3 to 12 words."
 expect run(["dice 16675"]).message == "Give five dice from 1 to 6, such as dice 16655."
 expect run(["rate 0"]).message == "Give a rate from 1 to 1,000,000,000,000,000 guesses a second."
-expect run(["bogus"]).message == more
+expect run(["bogus"]).ok == Bool.False and Str.contains(run(["bogus"]).message, "Unknown command 'bogus'")
 
 expect {
     text = snapshot(run(["seed 42", "rate 5000", "phrase 6", "phrase 4", "dice 66666"]))
@@ -575,10 +862,106 @@ expect {
     weak = run(["check abc"])
     up.a == 12 and List.len(ph.words) == 6 and blank.mode == 1 and blank.a == 16 and
         Str.contains(view(weak), "DANGER weak") and
-        Str.contains(view(up), "[Stronger]") and
+        Str.contains(view(up), "Buttons: [stronger]") and
         Str.contains(view(init(0)), "Goal: reach 80+ bits") and
         snapshot(restore(snapshot(up))) == snapshot(up)
 }
+
+# Challenge win to completion, then next round escalates and wins again.
+expect {
+    won = run(["challenge", "estimate 8 all"])
+    round_two = run(["challenge", "estimate 8 all", "next"])
+    won_again = run(["challenge", "estimate 8 all", "next", "estimate 10 all"])
+    won.phase == 2 and won.round == 2 and won.score > 0 and won.best == won.score and
+        Str.contains(view(won), "Buttons: [next] [help] [reset]") and
+        Str.contains(view(won), "WIN") and
+        round_two.phase == 1 and round_two.round == 2 and round_two.moves == 6 and
+        Str.contains(view(round_two), "GOAL: land 65-85 bits") and
+        won_again.phase == 2 and won_again.round == 3 and won_again.score > won.score
+}
+
+# Challenge loss to completion: budget spent below the window, next retries
+# the same round, and the retry can still be won.
+expect {
+    lost = run(["challenge", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower"])
+    retry = run(["challenge", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "next"])
+    recovered = run(["challenge", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "estimate 1 lower", "next", "phrase"])
+    lost.phase == 3 and lost.moves == 0 and lost.score == 0 and lost.round == 1 and
+        Str.contains(view(lost), "LOSE") and
+        Str.contains(view(lost), "Buttons: [next]") and
+        retry.phase == 1 and retry.round == 1 and retry.moves == 6 and
+        recovered.phase == 2 and recovered.score > 0
+}
+
+# Exact entropy is hidden in a live round and revealed when it ends;
+# overshooting also spends a move without winning.
+expect {
+    live = run(["challenge", "estimate 1 lower"])
+    over = run(["challenge", "estimate 200 all"])
+    !Str.contains(view(live), "Entropy:") and Str.contains(view(live), "below the 50-70 bit window") and
+        live.moves == 5 and over.phase == 1 and over.moves == 5 and
+        Str.contains(view(over), "above the 50-70 bit window") and
+        Str.contains(view(run(["estimate 1 lower"])), "Entropy:")
+}
+
+# Hint is never free: refused at score 0, charged after a win.
+expect {
+    broke = run(["challenge", "hint"])
+    won = run(["challenge", "estimate 8 all", "next"])
+    hinted = run(["challenge", "estimate 8 all", "next", "hint"])
+    broke.ok == Bool.False and broke.score == 0 and broke.moves == 6 and
+        hinted.ok and hinted.score == won.score - 15 and hinted.moves == won.moves
+}
+
+# Extra words never wipe or act; invalid input spends no move and says why.
+expect {
+    kept = run(["estimate 8 lower", "reset now"])
+    live = run(["challenge", "phrase 5 extra", "stronger now", "seed 9", "dice 11111 extra"])
+    kept.mode == 1 and kept.a == 8 and !kept.ok and
+        live.phase == 1 and live.moves == 6 and live.mode == 0 and !live.ok and
+        !run(["help now"]).ok and !run(["example now"]).ok and !run(["next"]).ok and
+        Str.contains(run(["phrase 5 extra"]).message, "no extra words")
+}
+
+# Reset keeps setup and score and continues the generator, so the next
+# phrase is not an identical replay; forfeiting a live round is penalised.
+expect {
+    first = run(["rate 5000", "phrase"])
+    cleared = run(["rate 5000", "phrase", "reset"])
+    second = run(["rate 5000", "phrase", "reset", "phrase"])
+    forfeit = run(["challenge", "estimate 8 all", "next", "reset"])
+    cleared.mode == 0 and cleared.rate == 5000 and List.len(cleared.drawn) == 1 and
+        second.words != first.words and
+        snapshot(restore(snapshot(cleared))) == snapshot(cleared) and
+        restore(snapshot(cleared)).mode == 0 and
+        forfeit.phase == 0 and forfeit.round == 2 and forfeit.score > 0 and
+        Str.contains(forfeit.message, "forfeited")
+}
+
+# Case-insensitive aliases drive the same commands as the buttons.
+expect {
+    aliased = run(["PLAY", "Estimate 8 ALL"])
+    upped = run(["challenge", "UP"])
+    aliased.phase == 2 and upped.phase == 1 and upped.moves == 5 and
+        run(["PassPhrase"]).mode == 2 and run(["RESTART"]).mode == 0 and
+        Str.contains(view(init(0)), "Buttons: [example] [phrase] [challenge] [help] [reset]") and
+        Str.contains(view(run(["challenge"])), "Buttons: [stronger] [phrase] [hint] [help] [reset]")
+}
+
+# Legacy snapshots restore byte-identically with no score invented; game
+# snapshots round-trip, and a tampered score line restores the blank tool.
+expect {
+    legacy = "seed 42\nrate 5000\nphrase 6\nphrase 4\ndice 66666"
+    restored_legacy = restore(legacy)
+    won = run(["challenge", "estimate 8 all"])
+    restored_won = restore(snapshot(won))
+    restored_legacy.score == 0 and restored_legacy.phase == 0 and snapshot(restored_legacy) == legacy and
+        restored_won.score == won.score and restored_won.phase == 2 and restored_won.round == 2 and
+        snapshot(restored_won) == snapshot(won) and
+        snapshot(restore("seed 0\ngame 999 999 9 2 0 123")) == "seed 0" and
+        snapshot(restore("seed 0\ngame 999 999 9 2 0 123\nphrase 5")) == "seed 0"
+}
+
 
 eff_chunks : List(Str)
 eff_chunks = [

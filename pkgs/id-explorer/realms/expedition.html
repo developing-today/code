@@ -65,7 +65,11 @@
           Undo
         </button>
         <button type="button" id="journal">Journal</button>
-        <button type="button" id="menu" aria-label="Settings, saves and game modes">
+        <button
+          type="button"
+          id="menu"
+          aria-label="Settings, saves and game modes"
+        >
           ☰
         </button>
       </div>
@@ -74,67 +78,82 @@
     <div id="main-content" tabindex="-1">
       <div id="loading" role="status">Lighting the first lantern…</div>
       <main hidden>
-      <section class="scene" aria-label="Your expedition">
-        <div class="row heading">
-          <div>
-            <small id="chapter"></small>
-            <h2 id="name"></h2>
+        <section class="scene" aria-label="Your expedition">
+          <div class="row heading">
+            <div>
+              <small id="chapter"></small>
+              <h2 id="name"></h2>
+            </div>
+            <div class="time"><b id="day"></b><span id="season"></span></div>
           </div>
-          <div class="time"><b id="day"></b><span id="season"></span></div>
-        </div>
-        <div class="picture">
-          <canvas
-            id="cavern"
-            width="384"
-            height="168"
-            aria-label="A living underground village"
-            role="img"
-          ></canvas>
-          <div id="village" role="group" aria-label="Preview a village job">
-            <button type="button" data-site="mend" aria-label="Hall · preview repairs">
-              <span>Hall</span>
-            </button>
-            <button type="button" data-site="farm" aria-label="Farm · preview harvest">
-              <span>Farm</span>
-            </button>
-            <button type="button" data-site="mine" aria-label="Mine · preview ore">
-              <span>Mine</span>
-            </button>
+          <div class="picture">
+            <canvas
+              id="cavern"
+              width="384"
+              height="168"
+              aria-label="A living underground village"
+              role="img"
+            ></canvas>
+            <div id="village" role="group" aria-label="Preview a village job">
+              <button
+                type="button"
+                data-site="mend"
+                aria-label="Hall · preview repairs"
+              >
+                <span>Hall</span>
+              </button>
+              <button
+                type="button"
+                data-site="farm"
+                aria-label="Farm · preview harvest"
+              >
+                <span>Farm</span>
+              </button>
+              <button
+                type="button"
+                data-site="mine"
+                aria-label="Mine · preview ore"
+              >
+                <span>Mine</span>
+              </button>
+            </div>
+            <span id="toast" hidden></span>
           </div>
-          <span id="toast" hidden></span>
-        </div>
-        <div class="trail">
-          <div class="row">
-            <strong id="distance"></strong><span id="pace"></span>
+          <div class="trail">
+            <div class="row">
+              <strong id="distance"></strong><span id="pace"></span>
+            </div>
+            <progress
+              id="progress"
+              aria-label="Path to the next cave"
+            ></progress>
           </div>
-          <progress id="progress" aria-label="Path to the next cave"></progress>
-        </div>
-        <div id="stocks" aria-label="Hall resources"></div>
-        <div id="bounty" hidden></div>
-        <div class="row report">
-          <div id="status" role="status" aria-live="polite"></div>
-          <button type="button" id="camp" aria-haspopup="dialog">Camp</button>
-        </div>
-      </section>
-      <section class="play">
-        <small id="phase"></small>
-        <h2 id="prompt" tabindex="-1"></h2>
-        <p id="hint"></p>
-        <div id="actions"></div>
-        <div class="row tools">
-          <button type="button" id="planner">Plan jobs</button>
-          <button type="button" id="help">How to play</button>
-        </div>
-        <div id="sequence" hidden>
-          <small>Job order · up to 6 days</small>
-          <p id="queue" aria-live="polite"></p>
-          <div class="row">
-            <button type="button" id="auto">Suggest jobs</button>
-            <button type="button" id="clear">Clear</button>
-            <button type="button" id="run" class="primary">Run plan</button>
+          <div id="stocks" aria-label="Hall resources"></div>
+          <div id="bounty" hidden></div>
+          <div class="row report">
+            <div id="status" role="status" aria-live="polite"></div>
+            <button type="button" id="camp" aria-haspopup="dialog">Camp</button>
           </div>
-        </div>
-      </section>
+        </section>
+        <section class="play">
+          <small id="phase"></small>
+          <h2 id="prompt" tabindex="-1"></h2>
+          <p id="hint"></p>
+          <div id="actions"></div>
+          <div class="row tools">
+            <button type="button" id="planner">Plan jobs</button>
+            <button type="button" id="help">How to play</button>
+          </div>
+          <div id="sequence" hidden>
+            <small>Job order · up to 6 days</small>
+            <p id="queue" aria-live="polite"></p>
+            <div class="row">
+              <button type="button" id="auto">Suggest jobs</button>
+              <button type="button" id="clear">Clear</button>
+              <button type="button" id="run" class="primary">Run plan</button>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
     <footer>

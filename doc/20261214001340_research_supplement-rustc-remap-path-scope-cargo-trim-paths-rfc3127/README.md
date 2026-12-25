@@ -46,7 +46,7 @@ This supplement synthesizes fine-grained source path sanitization in `rustc` and
 - [Tracking Issue for `trim-paths` RFC 3127 (#111540) -- rust-lang/rust](https://github.com/rust-lang/rust/issues/111540)
 - [Profiles -- The Cargo Book](https://doc.rust-lang.org/beta/cargo/reference/profiles.html)
 - [Rust Release Notes -- Rust Documentation](https://doc.rust-lang.org/releases.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Leaking builder usernames/workspace paths in release binaries | Leaving `trim-paths = "none"` or remapping only `macro` without debuginfo paths | Configure `trim-paths = "object"` (or `--remap-path-scope=object`) in release profiles so panic strings, embedded debuginfo, and split-debuginfo paths are sanitized |
-| Runtime test/tool regressions from remapped `file!()` | Code reading fixture paths relative to `std::file!()` under `macro` scope remapping | Use `CARGO_MANIFEST_DIR` or explicit test-data env vars instead of `file!()` for runtime path resolution |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Leaking builder usernames/workspace paths in release binaries | Leaving `trim-paths = "none"` or remapping only `macro` without debuginfo paths | Configure `trim-paths = "object"` (or `--remap-path-scope=object`) in release profiles so panic strings, embedded debuginfo, and split-debuginfo paths are sanitized |
+  | Runtime test/tool regressions from remapped `file!()` | Code reading fixture paths relative to `std::file!()` under `macro` scope remapping | Use `CARGO_MANIFEST_DIR` or explicit test-data env vars instead of `file!()` for runtime path resolution |

@@ -373,7 +373,10 @@ for (const seed of [1, 11, 42]) {
     "{bad",
   ])
     game.update(1, bad);
-  assert.equal(JSON.stringify(game.records()), start);
+  // Rejected input changes nothing but the explanatory notice.
+  const afterBad = game.records();
+  assert.equal(afterBad.notice, 1);
+  assert.deepEqual({ ...afterBad, notice: 0 }, JSON.parse(start));
   game.update(1, "new 7");
   same(game, new Dig(7), "new 7");
   const forged = JSON.parse(game.snapshot());

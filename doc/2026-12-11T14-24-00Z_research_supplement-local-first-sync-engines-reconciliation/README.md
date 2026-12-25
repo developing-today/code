@@ -64,9 +64,9 @@ Replicating an entire multi-tenant database to every device is impractical for l
 3. [Zero Sync Engine Documentation](https://zero.rocicorp.dev/)
 4. [ElectricSQL Documentation](https://electric-sql.com/docs/intro)
 5. [PowerSync Documentation](https://docs.powersync.com/)
-| Sync Architecture | Authority Model | Local Query Surface | Partial Sync Unit | Main Trade-Off |
-| --- | --- | --- | --- | --- |
-| Peer CRDT Local-First | Peer convergence | Document or graph API | Document or Merkle subspace | Complex global invariants and revocation |
-| Replicache / Zero | Server-authoritative rebase | Key-value or IVM relational queries | Query-driven synced subsets | Final confirmation waits for server round-trip |
-| ElectricSQL | Postgres logical replication | Local store and reactive hooks | HTTP-cacheable table Shapes | Read-path sync focused; writes via app API |
-| PowerSync | Backend DB + bucket definitions | Embedded SQLite | Parameterized permission buckets | Bucket definition updates require client resync |
+   | Sync Architecture | Authority Model | Local Query Surface | Partial Sync Unit | Main Trade-Off |
+   | --- | --- | --- | --- | --- |
+   | Peer CRDT Local-First | Peer convergence | Document or graph API | Document or Merkle subspace | Complex global invariants and revocation |
+   | Replicache / Zero | Server-authoritative rebase | Key-value or IVM relational queries | Query-driven synced subsets | Final confirmation waits for server round-trip |
+   | ElectricSQL | Postgres logical replication | Local store and reactive hooks | HTTP-cacheable table Shapes | Read-path sync focused; writes via app API |
+   | PowerSync | Backend DB + bucket definitions | Embedded SQLite | Parameterized permission buckets | Bucket definition updates require client resync |

@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b659` (`code-producer-seat`)
 - **Track / Cells**: Track D (`D871-D873`)
-- **Primary Source**: IETF RFC 9618, *Updates to X.509 Policy Validation* (D. Benjamin, LAMPS WG, Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9618/
+- **Primary Source**: IETF RFC 9618, _Updates to X.509 Policy Validation_ (D. Benjamin, LAMPS WG, Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9618/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

@@ -23,14 +23,14 @@ Previously, `workerd` ran only as a single local-disk instance suited for local 
 - **Direct `wrangler.json` / Container Deployment:** `workerd serve --experimental .` reads `wrangler.json` and `wrangler.jsonc` directly (with `worker.config.json` from the `cf` CLI planned next). Official multi-arch images (`docker.io/cloudflare/workerd:latest` for `linux/amd64` and `linux/arm64`) omit `esbuild`, so containerized deployments must pre-bundle ES modules and set `"no_bundle": true`.
 - **Single-Binary Built-In Service Matrix:**
 
-| Service | Status in `workerd` | Cluster Support | Notes |
-| :--- | :--- | :--- | :--- |
-| **Workers / Durable Objects / DO Facets** | Supported | Yes | SQLite state + alarms persisted to bucket; idle objects evict from RAM. |
-| **D1 / R2 / Workflows / Cron Triggers / Static Assets / Cache API** | Experimental | Yes | Built into the single `workerd` binary (`--experimental`). |
-| **Rate Limits** | Experimental | Per-instance | Not cluster-wide yet. |
-| **KV / Queues** | Experimental | Yes (`config.capnp`) | Requires Cap'n Proto config in clusters until `wrangler.json` support lands. |
+| Service                                                             | Status in `workerd` | Cluster Support      | Notes                                                                        |
+| :------------------------------------------------------------------ | :------------------ | :------------------- | :--------------------------------------------------------------------------- |
+| **Workers / Durable Objects / DO Facets**                           | Supported           | Yes                  | SQLite state + alarms persisted to bucket; idle objects evict from RAM.      |
+| **D1 / R2 / Workflows / Cron Triggers / Static Assets / Cache API** | Experimental        | Yes                  | Built into the single `workerd` binary (`--experimental`).                   |
+| **Rate Limits**                                                     | Experimental        | Per-instance         | Not cluster-wide yet.                                                        |
+| **KV / Queues**                                                     | Experimental        | Yes (`config.capnp`) | Requires Cap'n Proto config in clusters until `wrangler.json` support lands. |
 
-- **Critical Security Boundary:** Cloudflare explicitly warns: *"A cluster is meant to run a single application whose code you trust. `workerd` is not a hardened sandbox."* Self-hosted `workerd` clusters must **not** execute untrusted third-party tenant scripts in a shared cluster without external VM/microVM isolation ([Cloudflare Changelog Dec 3, 2026](https://developers.cloudflare.com/changelog/post/2026-12-03-workerd-self-hosted-durable-objects/)).
+- **Critical Security Boundary:** Cloudflare explicitly warns: _"A cluster is meant to run a single application whose code you trust. `workerd` is not a hardened sandbox."_ Self-hosted `workerd` clusters must **not** execute untrusted third-party tenant scripts in a shared cluster without external VM/microVM isolation ([Cloudflare Changelog Dec 3, 2026](https://developers.cloudflare.com/changelog/post/2026-12-03-workerd-self-hosted-durable-objects/)).
 
 ## 2. Inbound UDP for Workers Public Beta (Dec 16, 2026)
 

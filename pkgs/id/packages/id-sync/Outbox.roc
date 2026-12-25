@@ -263,6 +263,30 @@ Outbox := {}.{
             Ok({ ..queue, pending: List.take_first(queue.pending, keep_count) })
         }
     }
+
+    ## Number of items carried by a replay batch.
+    batch_len : Batch(payload) -> U64
+    batch_len = |batch| List.len(batch.items)
+
+    ## Inclusive final sequence number of a replay batch (`first + len - 1`), checking U64 overflow.
+    batch_last_sequence : Batch(payload) -> Try(U64, [Empty, Exhausted])
+    batch_last_sequence = |batch| {
+        count = List.len(batch.items)
+        if count == 0 { Err(Empty) }
+        else if count - 1 > 18446744073709551615 - batch.first { Err(Exhausted) }
+        else { Ok(batch.first + (count - 1)) }
+    }
+
+    ## Current cumulative acknowledged watermark (`queue.through`).
+    acknowledged_through : Queue(payload) -> U64
+    acknowledged_through = |queue| queue.through
+
+    ## True when at least one pending item has been sent (`<= sent_through`) but not yet acknowledged.
+    has_in_flight : Queue(payload), U64 -> Try(Bool, [BeyondTail])
+    has_in_flight = |queue, sent_through| match in_flight_count(queue, sent_through) {
+        Ok(count) => Ok(count > 0)
+        Err(BeyondTail) => Err(BeyondTail)
+    }
 }
 
 expect {
@@ -387,4 +411,18 @@ expect {
     empty_q : Outbox.Queue(Str)
     empty_q = Outbox.empty(4)
     Outbox.oldest_sequence(empty_q) == Err(Empty) and Outbox.utilization_percent(empty_q) == 0
+}
+expect match Outbox.restore(10, ["a", "b", "c"], 4) {
+    Ok(q) =>
+        Outbox.acknowledged_through(q) == 10
+            and Outbox.has_in_flight(q, 10) == Ok(Bool.False)
+            and Outbox.has_in_flight(q, 12) == Ok(Bool.True)
+            and Outbox.has_in_flight(q, 14) == Err(BeyondTail)
+            and match Outbox.replay(q, 2) {
+                Ok(batch) => Outbox.batch_len(batch) == 2 and Outbox.batch_last_sequence(batch) == Ok(12)
+                Err(_) => Bool.False
+            }
+            and Outbox.batch_last_sequence({ first: 1, items: [] }) == Err(Empty)
+            and Outbox.batch_last_sequence({ first: 18446744073709551615, items: ["a", "b"] }) == Err(Exhausted)
+    Err(_) => Bool.False
 }

@@ -9,11 +9,14 @@ Feed four districts for twelve nights. The aqueduct runs dry after night eight. 
 | w a s d | Select a gate on the two-by-two map       |
 | x       | Toggle the selected gate                  |
 | z       | Commit the settings and advance one night |
+| hint    | Contextual advice (resting gate, danger, drought math) |
 | reset   | Restart with the same festival schedule   |
 | ^ < v > | Button select (same as w a s d); gate = x, night = z |
-| next    | After surviving, new festival schedule    |
+| next    | After surviving or going dry, new festival schedule |
 
-Brackets mark the selected gate. A **v** lets water through and a **-** shuts it off. The numbers by each district preview the delivery and the draw for the upcoming night. Each tilde on the gauge is one stored unit. Gate settings persist until you change them. Move and toggle as often as you like before committing.
+The view declares a button row for the host default-controls deck — `[^] [<] [v] [>] [Gate] [Night] [Hint] [Help] [Reset]` while playing, `[next] [Reset] [Hint] [Help]` once the season ends. Each label lowercased is a command the text box and terminal accept too; word commands (`up left down right gate night commit hint help reset restart retry next`), the legacy labels `x gate` / `z next night`, and keys in either case all alias the same actions. Square brackets appear nowhere else in the view.
+
+Asterisks mark the selected gate, and a `*` after a district name marks tonight's festival (double draw). The view states the goal, names every district in DANGER of going dry tonight, warns about tonight's spill and below-stock tanks before the drought, and reports each resolved night (rain, drawn, spilled) as it happens. The season ends in a YOU WIN / YOU LOSE verdict with final score and grade. A **v** lets water through and a **-** shuts it off. The numbers by each district preview the delivery and the draw for the upcoming night. Each tilde on the gauge is one stored unit. Gate settings persist until you change them. Move and toggle as often as you like before committing.
 
 The game starts with four units in each tank and an empty basin. Each night resolves in this order.
 
@@ -35,7 +38,7 @@ Send each character separately for this seed-zero route. The resting gate moves 
 | 5–8    | `xwxzxdxzxsxzxaxz` | 6, 6, 6, 6        | 0     |
 | 9–12   | `zzzz`             | 1, 1, 1, 1        | 0     |
 
-Each resolved night earns ten points. Surviving earns another 100 plus one per remaining unit. This route earns 224 points. The water ledger balances the initial 16 plus 48 from rain against 60 drawn, zero spilled and four remaining.
+Each resolved night earns ten points. Surviving earns another 100 plus one per remaining unit. A surviving town drew 60 of the 64 units that ever exist, so the final score is 224 minus total spill: 224 is a perfect zero-spill keep (grade S; A/B/C/D for one to three-plus units spilled, F for going dry). This route earns 224 points. The water ledger balances the initial 16 plus 48 from rain against 60 drawn, zero spilled and four remaining.
 
 ## Host contract
 
@@ -48,7 +51,7 @@ A C1 save contains the festival offset, cursor, two decimal digits per night's g
 Declared in `app.toml` (`id = "cistern-keep"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/cistern-keep"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `wasm_bundle = "web/cistern-keep-web.wasm"`), `roc-stdio` (`stdio/main.roc`), plus gateway targets `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface, execution & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; in `game/Game.roc`, `wants` returns `{"v":1,"subscribe":[],"requests":[]}` and 25 inline `expect` checks verify rules and replay
+- **Surface, execution & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; in `game/Game.roc`, `wants` returns `{"v":1,"subscribe":[],"requests":[]}` and 30 inline `expect` checks verify rules and replay
 
 ## Build and test
 

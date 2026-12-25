@@ -11,13 +11,17 @@ import kit.Commands
 ## - Strict MIME allowlist (`image/png`, `image/jpeg`, `image/gif`, `image/webp`)
 ##   and 256 MiB max payload size check (rejecting spoofed HTML/scripts & oversize).
 ## - Captions, likes, and comments with UTF-8 preservation.
-## - Arcade challenge mode: deterministic escalating upload-gate rounds
+## - Arcade challenge mode: seed-rotated escalating upload-gate rounds
 ##   (MIME allowlist, 256 MiB cap, likes/comments counting), 3 lives,
-##   streak scoring, hints at a score cost, win/lose grades.
+##   streak scoring, hints at a score cost (owed from the next correct
+##   answer when the score cannot cover it, so a hint is never free),
+##   win/lose grades. A wrong answer withholds the correct choice until
+##   the round is cleared or the game is lost, so retrying is a real guess.
 ## - Semantic JSON v1 (`Ui.render_json`) and escape-free `roc-stdio` line CLI
 ##   (`caption`, `album`, `like`, `comment`, `list`, `help`, `quit`, plus
-##   arcade `challenge`/`play`, `answer <n>` or bare `1`-`4`, `hint`,
-##   `next`, and `quit`/`lab` to leave the arcade).
+##   arcade `challenge`/`play`/`restart`, `answer <n>` or bare `1`-`4`,
+##   `hint`, `next`, and `quit`/`lab` to leave the arcade; commands are
+##   case-insensitive).
 
 Comment : {
     author : Str,
@@ -49,6 +53,7 @@ Arcade : {
     streak : U64,
     hint_used : Bool,
     last_win : Bool,
+    hint_debt : U64,
 }
 
 Quest : {
@@ -71,6 +76,7 @@ Model : {
     outcome : Str,
     stdio_reply : Str,
     arcade : Arcade,
+    seed : U64,
 }
 
 idle_arcade : Arcade
@@ -82,10 +88,11 @@ idle_arcade = {
     streak: 0,
     hint_used: Bool.False,
     last_win: Bool.False,
+    hint_debt: 0,
 }
 
 buttons_text : Str
-buttons_text = "[Challenge] [Hint] [Next] [Help]"
+buttons_text = "Buttons: [Challenge] [1] [2] [3] [4] [Hint] [Next] [Help]"
 
 App := {}.{
     State : Model
@@ -114,7 +121,7 @@ max_media_bytes : U64
 max_media_bytes = 268435456
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     albums: [{ id: "default", title: "Camera Roll" }],
     media: [],
     events: 0,
@@ -123,6 +130,7 @@ init = |_seed| {
     outcome: "init",
     stdio_reply: "READY instagram media=0",
     arcade: idle_arcade,
+    seed: seed,
 }
 
 stdio_init : U64 -> Model
@@ -171,7 +179,9 @@ stdio_view = |model| Line.format_line(model.stdio_reply)
 apply_line_cmd : Model, Str -> Model
 apply_line_cmd = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
-    match cmd.command {
+    # Commands are case-insensitive (button labels arrive capitalised);
+    # cmd.raw is untouched so caption/album/comment text keeps its case.
+    match lower_ascii(cmd.command) {
         "" => model
         "quit" =>
             if model.arcade.phase == "idle" {
@@ -182,11 +192,18 @@ apply_line_cmd = |model, raw_line| {
         "lab" => exit_challenge(model)
         "challenge" => start_challenge(model)
         "play" => start_challenge(model)
+        "restart" => start_challenge(model)
         "answer" => answer_pick(model, parse_pick(Line.arg(cmd, 0) ?? ""), Bool.False)
         "1" => answer_pick(model, 1, Bool.True)
         "2" => answer_pick(model, 2, Bool.True)
         "3" => answer_pick(model, 3, Bool.True)
         "4" => answer_pick(model, 4, Bool.True)
+        "0" => answer_pick(model, 0, Bool.True)
+        "5" => answer_pick(model, 0, Bool.True)
+        "6" => answer_pick(model, 0, Bool.True)
+        "7" => answer_pick(model, 0, Bool.True)
+        "8" => answer_pick(model, 0, Bool.True)
+        "9" => answer_pick(model, 0, Bool.True)
         "hint" => hint_cmd(model)
         "next" => next_cmd(model)
         "caption" => {
@@ -224,7 +241,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "help" => {
             ..model,
-            stdio_reply: "COMMANDS: caption <text> | album <title> | like <id> | comment <id> <text> | list | challenge (or play) | answer <1-4> or bare 1-4 | hint (-30 score) | next | quit/lab exits arcade, quit when idle exits | help | ${buttons_text}",
+            stdio_reply: "COMMANDS: caption <text> | album <title> | like <id> | comment <id> <text> | list | challenge (or play/restart) | answer <1-4> or bare 1-4 | hint (-30 score, owed if score is short) | next | quit/lab exits arcade, quit when idle exits | help | ${hud_text(model)} | ${buttons_text}",
         }
         _ => { ..model, outcome: "unknown", stdio_reply: "ERR: unknown_command" }
     }
@@ -313,12 +330,17 @@ comment_media = |model, id, author, text| {
 }
 
 # --- Arcade challenge mode -------------------------------------------------
-# Deterministic 8-round escalation over the upload gate and feed counters.
+# 8-round escalation over the upload gate and feed counters. The seed
+# rotates each round's choice order (seed 0 keeps the canonical order),
+# so a memorised digit sequence does not replay across seeds.
 # Correct: 100 + 25*(round-1) + 10*streak-before-this-answer points.
-# Wrong: lose a life and the streak; `next` retries the same round.
-# Hint: -30 score (floored at 0), charged once per attempt.
-# Win: clear round 8. Lose: lives reach 0. Grades: win S/A/B/C by score,
-# lose D (score >= 600) or F.
+# Wrong: lose a life and the streak; `next` retries the same round, and
+# the correct choice is withheld until the round is cleared or lost.
+# Hint: -30 score once per round; any part the score cannot cover is
+# owed from the next correct answer, so a hint is never free.
+# Win: clear round 8. Lose: lives reach 0. Win grades are calibrated to
+# the reachable range (base points alone total 1500, perfect is 1780):
+# S >= 1700, A >= 1550, B >= 1450, else C. Lose: D >= 600, else F.
 
 hud_text : Model -> Str
 hud_text = |model| {
@@ -335,7 +357,7 @@ grade_text : Model -> Str
 grade_text = |model| {
     a = model.arcade
     if a.phase == "won" {
-        if a.score >= 1500 { "S" } else if a.score >= 1200 { "A" } else if a.score >= 900 { "B" } else { "C" }
+        if a.score >= 1700 { "S" } else if a.score >= 1550 { "A" } else if a.score >= 1450 { "B" } else { "C" }
     } else if a.phase == "lost" {
         if a.score >= 600 { "D" } else { "F" }
     } else {
@@ -343,8 +365,8 @@ grade_text = |model| {
     }
 }
 
-question_for : U64 -> Quest
-question_for = |rnd|
+base_question_for : U64 -> Quest
+base_question_for = |rnd|
     if rnd == 1 {
         {
             prompt: "Which MIME type is on the upload allowlist?",
@@ -435,9 +457,41 @@ question_for = |rnd|
         }
     }
 
+# Choice-order rotation for a seed/round. Seed 0 is the canonical order
+# (legacy snapshots restore with seed 0). The seed is reduced first so
+# every product below stays far inside U64.
+shift_for : U64, U64 -> U64
+shift_for = |seed, rnd|
+    if seed == 0 {
+        0
+    } else {
+        s = seed % 1000003
+        ((s * 2654435761 + rnd * 2246822519 + s * rnd * 3266489917) / 4096) % 4
+    }
+
+question_for : U64, U64 -> Quest
+question_for = |seed, rnd| {
+    base = base_question_for(rnd)
+    shift = shift_for(seed, rnd)
+    if shift == 0 {
+        base
+    } else {
+        choices = [base.c1, base.c2, base.c3, base.c4]
+        pick = |i| List.get(choices, (i + shift) % 4) ?? ""
+        {
+            ..base,
+            c1: pick(0),
+            c2: pick(1),
+            c3: pick(2),
+            c4: pick(3),
+            correct: ((base.correct + 3 - shift) % 4) + 1,
+        }
+    }
+}
+
 question_text : Model -> Str
 question_text = |model| {
-    q = question_for(model.arcade.round)
+    q = question_for(model.seed, model.arcade.round)
     "${q.prompt} 1) ${q.c1} 2) ${q.c2} 3) ${q.c3} 4) ${q.c4} | answer <n> or bare 1-4, hint (-30), next, quit/lab"
 }
 
@@ -447,7 +501,7 @@ parse_pick = |s|
 
 start_challenge : Model -> Model
 start_challenge = |model| {
-    a = { phase: "ask", round: 1, score: 0, lives: 3, streak: 0, hint_used: Bool.False, last_win: Bool.False }
+    a = { phase: "ask", round: 1, score: 0, lives: 3, streak: 0, hint_used: Bool.False, last_win: Bool.False, hint_debt: 0 }
     m1 = { ..model, arcade: a, outcome: "challenge" }
     { ..m1, stdio_reply: "CHALLENGE ${hud_text(m1)} | ${question_text(m1)} | ${buttons_text}" }
 }
@@ -471,20 +525,29 @@ hint_cmd = |model| {
     if a.phase != "ask" {
         { ..model, outcome: "challenge-error", stdio_reply: "ERR: no_open_question (challenge to play, next after answering) | ${hud_text(model)} | ${buttons_text}" }
     } else if a.hint_used {
-        q = question_for(a.round)
+        q = question_for(model.seed, a.round)
         { ..model, outcome: "challenge-hint", stdio_reply: "HINT (already paid) ${q.hint_text} | ${hud_text(model)} | ${buttons_text}" }
     } else {
-        q = question_for(a.round)
+        q = question_for(model.seed, a.round)
+        # Never free: whatever the score cannot cover is owed from the
+        # next correct answer's points.
         paid = if a.score >= 30 { a.score - 30 } else { 0 }
-        m1 = { ..model, arcade: { ..a, score: paid, hint_used: Bool.True }, outcome: "challenge-hint" }
-        { ..m1, stdio_reply: "HINT (-30 score) ${q.hint_text} | ${hud_text(m1)} | ${question_text(m1)} | ${buttons_text}" }
+        owed = if a.score >= 30 { a.hint_debt } else { a.hint_debt + (30 - a.score) }
+        m1 = { ..model, arcade: { ..a, score: paid, hint_used: Bool.True, hint_debt: owed }, outcome: "challenge-hint" }
+        owed_text = if owed > 0 { " | ${U64.to_str(owed)} owed from next correct" } else { "" }
+        { ..m1, stdio_reply: "HINT (-30 score) ${q.hint_text}${owed_text} | ${hud_text(m1)} | ${question_text(m1)} | ${buttons_text}" }
     }
 }
 
 next_cmd : Model -> Model
 next_cmd = |model| {
     a = model.arcade
-    if a.phase == "feedback" and a.last_win {
+    if a.phase == "feedback" and a.last_win and a.round >= 8 {
+        # Only reachable from a tampered state; a real round-8 win ends
+        # the game in answer_pick. Never advance past the final round.
+        m1 = { ..model, arcade: { ..a, phase: "won" }, outcome: "challenge-won" }
+        { ..m1, stdio_reply: "WIN! GRADE ${grade_text(m1)} | ${hud_text(m1)} | challenge to replay, quit/lab to exit | ${buttons_text}" }
+    } else if a.phase == "feedback" and a.last_win {
         m1 = {
             ..model,
             arcade: { ..a, phase: "ask", round: a.round + 1, hint_used: Bool.False },
@@ -492,7 +555,9 @@ next_cmd = |model| {
         }
         { ..m1, stdio_reply: "NEXT harder round ${U64.to_str(m1.arcade.round)}/8 | ${hud_text(m1)} | ${question_text(m1)} | ${buttons_text}" }
     } else if a.phase == "feedback" {
-        m1 = { ..model, arcade: { ..a, phase: "ask", hint_used: Bool.False }, outcome: "challenge-next" }
+        # Retry keeps hint_used: the hint was bought once for this round,
+        # so re-reading it on the retry is not charged again.
+        m1 = { ..model, arcade: { ..a, phase: "ask" }, outcome: "challenge-next" }
         { ..m1, stdio_reply: "RETRY round ${U64.to_str(a.round)}/8 | ${hud_text(m1)} | ${question_text(m1)} | ${buttons_text}" }
     } else if a.phase == "ask" {
         { ..model, outcome: "challenge-error", stdio_reply: "ERR: answer_first (answer <n> or bare 1-4, hint for help) | ${hud_text(model)} | ${buttons_text}" }
@@ -514,25 +579,33 @@ answer_pick = |model, pick, from_bare| {
     } else if pick < 1 or pick > 4 {
         { ..model, outcome: "challenge-error", stdio_reply: "ERR: invalid_answer use answer <1-4> or bare 1-4 | ${hud_text(model)} | ${buttons_text}" }
     } else {
-        q = question_for(a.round)
+        q = question_for(model.seed, a.round)
         if pick == q.correct {
-            points = 100 + (a.round - 1) * 25 + a.streak * 10
+            # Guarded/capped so a tampered round or streak can neither
+            # underflow nor mint unbounded points.
+            round_step = if a.round >= 1 and a.round <= 8 { a.round - 1 } else if a.round > 8 { 7 } else { 0 }
+            streak_step = if a.streak > 8 { 8 } else { a.streak }
+            points = 100 + round_step * 25 + streak_step * 10
+            net_points = if points >= a.hint_debt { points - a.hint_debt } else { 0 }
+            debt_left = if a.hint_debt > points { a.hint_debt - points } else { 0 }
             won_game = a.round >= 8
             m1 = {
                 ..model,
                 arcade: {
                     ..a,
                     phase: if won_game { "won" } else { "feedback" },
-                    score: a.score + points,
+                    score: a.score + net_points,
                     streak: a.streak + 1,
                     last_win: Bool.True,
+                    hint_debt: debt_left,
                 },
                 outcome: if won_game { "challenge-won" } else { "challenge-correct" },
             }
+            debt_text = if a.hint_debt > 0 { " (hint debt -${U64.to_str(a.hint_debt - debt_left)})" } else { "" }
             if won_game {
-                { ..m1, stdio_reply: "CORRECT +${U64.to_str(points)} ${q.why} | WIN! GRADE ${grade_text(m1)} | ${hud_text(m1)} | challenge to replay, quit/lab to exit | ${buttons_text}" }
+                { ..m1, stdio_reply: "CORRECT +${U64.to_str(net_points)}${debt_text} ${q.why} | WIN! GRADE ${grade_text(m1)} | ${hud_text(m1)} | challenge to replay, quit/lab to exit | ${buttons_text}" }
             } else {
-                { ..m1, stdio_reply: "CORRECT +${U64.to_str(points)} ${q.why} | next for a harder round | ${hud_text(m1)} | ${buttons_text}" }
+                { ..m1, stdio_reply: "CORRECT +${U64.to_str(net_points)}${debt_text} ${q.why} | next for a harder round | ${hud_text(m1)} | ${buttons_text}" }
             }
         } else {
             lives_left = if a.lives >= 1 { a.lives - 1 } else { 0 }
@@ -551,7 +624,10 @@ answer_pick = |model, pick, from_bare| {
             if lost_game {
                 { ..m1, stdio_reply: "WRONG correct was ${U64.to_str(q.correct)}) ${q.why} | LOSE GRADE ${grade_text(m1)} | ${hud_text(m1)} | challenge to replay, quit/lab to exit | ${buttons_text}" }
             } else {
-                { ..m1, stdio_reply: "WRONG correct was ${U64.to_str(q.correct)}) ${q.why} | next to retry this round | ${hud_text(m1)} | ${buttons_text}" }
+                # Withhold the correct choice and explanation until the
+                # round is cleared (or the game lost): revealing them
+                # here would make the retry a guaranteed free clear.
+                { ..m1, stdio_reply: "WRONG - life lost, streak reset, correct answer withheld | next to retry this round | ${hud_text(m1)} | ${buttons_text}" }
             }
         }
     }
@@ -646,7 +722,7 @@ snapshot : Model -> Str
 snapshot = |model| {
     a_j = Str.join_with(List.map(model.albums, encode_album), ",")
     m_j = Str.join_with(List.map(model.media, encode_media), ",")
-    "{\"v\":\"IG1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"albums\":[${a_j}],\"media\":[${m_j}],\"arcade\":${Line.json_quote(encode_arcade(model.arcade))}}"
+    "{\"v\":\"IG1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"albums\":[${a_j}],\"media\":[${m_j}],\"arcade\":${Line.json_quote(encode_arcade(model.arcade))},\"seed\":${U64.to_str(model.seed)}}"
 }
 
 restore : Str -> Model
@@ -677,19 +753,28 @@ restore = |text| match RocJson.decode(text) {
                 outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY instagram",
                 arcade: parse_arcade(RocJson.get_string_or(doc, "arcade", "")),
+                # Legacy IG1 snapshots have no seed and restore to the
+                # canonical seed-0 choice order they were played in.
+                seed: RocJson.get_number_u64_or(doc, "seed", 0),
             }
         }
 }
 
 # Arcade snapshot codec: one additive IG1 string field
-# "phase_code:round:score:lives:streak:hint_used:last_win".
-# Legacy IG1 snapshots have no such field and restore to idle.
+# "phase_code:round:score:lives:streak:hint_used:last_win:hint_debt".
+# Legacy IG1 snapshots have no such field (or the 7-field form without
+# hint_debt) and restore to idle / zero debt. Structurally impossible
+# states (round outside 1-8, lives above 3, score/streak beyond a
+# perfect run through the rounds cleared, won before round 8, lost
+# with lives left, ...) are tampered
+# or corrupt and restore to idle instead of crashing or minting points;
+# the feed around them is preserved by restore.
 encode_arcade : Arcade -> Str
 encode_arcade = |a| {
     code = if a.phase == "ask" { 1 } else if a.phase == "feedback" { 2 } else if a.phase == "won" { 3 } else if a.phase == "lost" { 4 } else { 0 }
     hint_flag = if a.hint_used { 1 } else { 0 }
     win_flag = if a.last_win { 1 } else { 0 }
-    "${U64.to_str(code)}:${U64.to_str(a.round)}:${U64.to_str(a.score)}:${U64.to_str(a.lives)}:${U64.to_str(a.streak)}:${U64.to_str(hint_flag)}:${U64.to_str(win_flag)}"
+    "${U64.to_str(code)}:${U64.to_str(a.round)}:${U64.to_str(a.score)}:${U64.to_str(a.lives)}:${U64.to_str(a.streak)}:${U64.to_str(hint_flag)}:${U64.to_str(win_flag)}:${U64.to_str(a.hint_debt)}"
 }
 
 parse_arcade : Str -> Arcade
@@ -699,28 +784,66 @@ parse_arcade = |text| {
         idle_arcade
     } else {
         code = List.get(nums, 0) ?? 0
-        {
-            phase: if code == 1 { "ask" } else if code == 2 { "feedback" } else if code == 3 { "won" } else if code == 4 { "lost" } else { "idle" },
-            round: List.get(nums, 1) ?? 0,
-            score: List.get(nums, 2) ?? 0,
-            lives: List.get(nums, 3) ?? 3,
-            streak: List.get(nums, 4) ?? 0,
-            hint_used: (List.get(nums, 5) ?? 0) == 1,
-            last_win: (List.get(nums, 6) ?? 0) == 1,
+        round = List.get(nums, 1) ?? 0
+        score = List.get(nums, 2) ?? 0
+        lives = List.get(nums, 3) ?? 3
+        streak = List.get(nums, 4) ?? 0
+        hint_flag = List.get(nums, 5) ?? 0
+        win_flag = List.get(nums, 6) ?? 0
+        hint_debt = List.get(nums, 7) ?? 0
+        # Rounds actually cleared in this state; score and streak can
+        # never exceed a perfect run through those rounds, a wrong or
+        # lost state has streak 0, and hint debt is settled by the
+        # correct answer that reaches feedback-win/won.
+        cleared = if code == 3 { 8 } else if code == 2 and win_flag == 1 { round } else if round >= 1 { round - 1 } else { 0 }
+        valid = code >= 1 and code <= 4
+            and round >= 1 and round <= 8
+            and score <= max_cumulative(cleared) and hint_debt <= 30
+            and hint_flag <= 1 and win_flag <= 1
+            and (if code == 4 or (code == 2 and win_flag == 0) { streak == 0 } else { streak <= cleared })
+            and (if code == 3 or (code == 2 and win_flag == 1) { hint_debt == 0 } else { Bool.True })
+            and (if code == 4 { lives == 0 and win_flag == 0 } else { lives >= 1 and lives <= 3 })
+            and (if code == 3 { round == 8 and win_flag == 1 } else { Bool.True })
+            and (if code == 2 and round == 8 { win_flag == 0 } else { Bool.True })
+        if !valid {
+            idle_arcade
+        } else {
+            {
+                phase: if code == 1 { "ask" } else if code == 2 { "feedback" } else if code == 3 { "won" } else { "lost" },
+                round: round,
+                score: score,
+                lives: lives,
+                streak: streak,
+                hint_used: hint_flag == 1,
+                last_win: win_flag == 1,
+                hint_debt: hint_debt,
+            }
         }
     }
 }
+
+# Perfect-run score through k cleared rounds (k <= 8, so 1780 max):
+# base points 100k + 25 per round step, streak bonus 10 per step.
+max_cumulative : U64 -> U64
+max_cumulative = |k|
+    if k == 0 { 0 } else { 100 * k + 35 * ((k * (k - 1)) / 2) }
 
 parse_nums : List(U8), U64, U64, List(U64) -> List(U64)
 parse_nums = |bytes, idx, cur, acc|
     if idx >= List.len(bytes) {
         List.append(acc, cur)
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 58 {
             parse_nums(bytes, idx + 1, 0, List.append(acc, cur))
+        } else if b >= 48 and b <= 57 {
+            # Cap accumulation so a huge digit run cannot overflow U64;
+            # any capped value then fails parse_arcade validation.
+            next_cur = if cur > 100000 { cur } else { cur * 10 + digit_value(b) }
+            parse_nums(bytes, idx + 1, next_cur, acc)
         } else {
-            parse_nums(bytes, idx + 1, cur * 10 + digit_value(b), acc)
+            # Non-digit garbage poisons the field past every valid range.
+            parse_nums(bytes, idx + 1, 999999, acc)
         }
     }
 
@@ -730,6 +853,9 @@ digit_value = |b|
 
 # --- Shared helpers --------------------------------------------------------
 
+lower_ascii : Str -> Str
+lower_ascii = |s|
+    RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 tail_after_first_space : Str -> Str
 tail_after_first_space = |s| {
@@ -743,14 +869,11 @@ tail_after_first_space = |s| {
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 skip_non_spaces : List(U8), U64, U64 -> U64
 skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -800,10 +923,10 @@ expect {
     w14 = stdio_update(w13, "next")
     w15 = stdio_update(w14, "4")
     Str.contains(stdio_view(w0), "GOAL: clear 8")
-    and Str.contains(stdio_view(w0), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(stdio_view(w0), "Buttons: [Challenge] [1] [2] [3] [4] [Hint] [Next] [Help]")
     and Str.contains(view(w0), "SCORE 0")
     and Str.contains(view(w0), "ROUND 1/8")
-    and Str.contains(view(w0), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(view(w0), "Buttons: [Challenge] [1] [2] [3] [4] [Hint] [Next] [Help]")
     and w15.arcade.phase == "won"
     and w15.arcade.score == 1780
     and w15.arcade.lives == 3
@@ -824,12 +947,14 @@ expect {
     l7 = stdio_update(l6, "quit")
     l8 = stdio_update(l7, "quit")
     l1.arcade.lives == 2 and l1.arcade.phase == "feedback"
+    and !(Str.contains(stdio_view(l1), "correct was"))
     and l2.arcade.round == 1 and l2.arcade.phase == "ask"
     and l3.arcade.lives == 1
     and Str.contains(stdio_view(l3), "DANGER: last life!")
     and Str.contains(view(l3), "DANGER: last life!")
     and l5.arcade.phase == "lost" and l5.arcade.lives == 0
     and Str.contains(stdio_view(l5), "LOSE GRADE F")
+    and Str.contains(stdio_view(l5), "correct was 2")
     and Str.contains(stdio_view(l6), "game_over")
     and l7.arcade.phase == "idle" and Str.contains(stdio_view(l7), "ARCADE_EXIT")
     and stdio_view(l8) == "BYE"
@@ -876,7 +1001,7 @@ expect {
     and restored.arcade.streak == 1
     and restored.arcade.hint_used
     and List.len(restored.media) == 1
-    and Str.contains(snapshot(s4), "\"arcade\":\"1:2:70:3:1:1:1\"")
+    and Str.contains(snapshot(s4), "\"arcade\":\"1:2:70:3:1:1:1:0\"")
     and legacy.events == 5 and legacy.arcade.phase == "idle"
     and !(Str.contains(records(s0), "arcade"))
 }
@@ -888,7 +1013,117 @@ expect {
     i2 = stdio_update(i0, "help")
     stdio_view(i1) == "ERR: unknown_command"
     and Str.contains(stdio_view(i2), "challenge")
-    and Str.contains(stdio_view(i2), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(stdio_view(i2), "Buttons: [Challenge] [1] [2] [3] [4] [Hint] [Next] [Help]")
     and Str.contains(view(i0), "GOAL: clear 8")
-    and Str.contains(view(i0), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(view(i0), "Buttons: [Challenge] [1] [2] [3] [4] [Hint] [Next] [Help]")
+}
+
+expect {
+    # Regression: a hint at score 0 is owed, not free; a wrong answer
+    # withholds the correct choice; the retry re-reads the paid hint
+    # without a second charge; the debt settles on the correct answer.
+    d0 = stdio_update(stdio_init(0), "challenge")
+    d1 = stdio_update(d0, "hint")
+    d2 = stdio_update(d1, "answer 1")
+    d3 = stdio_update(d2, "next")
+    d4 = stdio_update(d3, "hint")
+    d5 = stdio_update(d4, "answer 2")
+    d1.arcade.score == 0 and d1.arcade.hint_debt == 30
+    and Str.contains(stdio_view(d1), "30 owed from next correct")
+    and Str.contains(snapshot(d1), "\"arcade\":\"1:1:0:3:0:1:0:30\"")
+    and restore(snapshot(d1)).arcade.hint_debt == 30
+    and d2.arcade.lives == 2 and d2.arcade.phase == "feedback"
+    and !(Str.contains(stdio_view(d2), "correct was"))
+    and !(Str.contains(stdio_view(d2), "image/png is allowed"))
+    and d3.arcade.phase == "ask" and d3.arcade.round == 1 and d3.arcade.hint_used
+    and d4.arcade.score == 0 and d4.arcade.hint_debt == 30
+    and Str.contains(stdio_view(d4), "already paid")
+    and d5.arcade.score == 70 and d5.arcade.hint_debt == 0 and d5.arcade.streak == 1
+    and Str.contains(stdio_view(d5), "hint debt -30")
+    and Str.contains(stdio_view(d5), "image/png is allowed")
+}
+
+expect {
+    # Regression: the seed rotates choice order (seed 1 round 1 puts
+    # image/png at 3, so the canonical digit 2 is wrong), seed 0 keeps
+    # the canonical order, and the seed survives a snapshot round-trip
+    # so the restored question has the same correct digit.
+    s0 = stdio_update(stdio_init(1), "challenge")
+    s_wrong = stdio_update(s0, "answer 2")
+    s1 = stdio_update(s0, "answer 3")
+    restored = restore(snapshot(s0))
+    s_restored = stdio_update(restored, "answer 3")
+    c0 = stdio_update(stdio_init(0), "challenge")
+    Str.contains(stdio_view(s0), "1) image/svg+xml")
+    and Str.contains(stdio_view(c0), "1) text/html")
+    and s_wrong.arcade.lives == 2 and s_wrong.arcade.phase == "feedback"
+    and s1.arcade.score == 100 and s1.arcade.phase == "feedback"
+    and restored.seed == 1 and restored.arcade.phase == "ask"
+    and Str.contains(snapshot(s0), "\"seed\":1")
+    and s_restored.arcade.score == 100
+}
+
+expect {
+    # Regression: every declared button label parses verbatim, commands
+    # are case-insensitive without mangling caption text, out-of-range
+    # bare digits in the arcade are invalid_answer (not unknown), and
+    # restart resets the run while preserving the feed.
+    b0 = stdio_update(stdio_init(0), "Challenge")
+    b1 = stdio_update(b0, "5")
+    b2 = stdio_update(b1, "HINT")
+    b3 = stdio_update(b2, "Answer 2")
+    b4 = stdio_update(b3, "Next")
+    b5 = stdio_update(b4, "Caption Keep Me")
+    b6 = stdio_update(b5, "restart")
+    b7 = stdio_update(b6, "9")
+    b8 = stdio_update(b7, "2")
+    b9 = stdio_update(b8, "Help")
+    b0.arcade.phase == "ask" and b0.arcade.round == 1
+    and Str.contains(view(b0), "Buttons: [Challenge] [1] [2] [3] [4] [Hint] [Next] [Help]")
+    and Str.contains(stdio_view(b1), "invalid_answer")
+    and b1.arcade.phase == "ask" and b1.arcade.lives == 3 and b1.arcade.score == 0
+    and b2.arcade.hint_debt == 30
+    and b3.arcade.score == 70
+    and b4.arcade.round == 2 and b4.arcade.phase == "ask"
+    and Str.contains(stdio_view(b5), "text=Keep Me")
+    and List.len(b5.media) == 1 and b5.arcade.round == 2
+    and b6.arcade.round == 1 and b6.arcade.score == 0 and b6.arcade.lives == 3
+    and List.len(b6.media) == 1
+    and Str.contains(stdio_view(b7), "invalid_answer") and b7.arcade.lives == 3
+    and b8.arcade.score == 100 and b8.arcade.phase == "feedback"
+    and Str.contains(stdio_view(b9), "SCORE 100")
+    and Str.contains(stdio_view(b9), "Buttons: [Challenge] [1] [2] [3] [4] [Hint] [Next] [Help]")
+}
+
+expect {
+    # Regression: tampered arcade snapshots restore to idle (feed and
+    # events preserved) instead of underflowing, overflowing, or
+    # minting points; the legacy 7-field codec still restores; win
+    # grade bands are reachable across the real score range.
+    t_round0 = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"1:0:0:3:0:0:0:0\"}")
+    t_huge = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"1:999:999999:999:999:0:0:0\"}")
+    t_digits = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"1:99999999999999999999999999:0:3:0:0:0:0\"}")
+    t_garbage = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"1:x:0:3:0:0:0:0\"}")
+    t_won_early = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"3:3:500:3:3:0:1:0\"}")
+    t_score = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"1:1:1780:3:0:0:0:0\"}")
+    legacy7 = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"1:2:70:3:1:1:1\"}")
+    legacy7_answered = stdio_update(legacy7, "answer 3")
+    grade_s = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"3:8:1750:3:8:0:1:0\"}")
+    grade_a = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"3:8:1600:3:8:0:1:0\"}")
+    grade_b = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"3:8:1500:3:8:0:1:0\"}")
+    grade_c = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"x\",\"albums\":[],\"media\":[],\"arcade\":\"3:8:1400:3:8:0:1:0\"}")
+    t_round0.arcade.phase == "idle" and t_round0.events == 5
+    and t_huge.arcade.phase == "idle" and t_huge.arcade.score == 0
+    and t_digits.arcade.phase == "idle"
+    and t_garbage.arcade.phase == "idle"
+    and t_won_early.arcade.phase == "idle"
+    and t_score.arcade.phase == "idle"
+    and legacy7.arcade.phase == "ask" and legacy7.arcade.round == 2
+    and legacy7.arcade.score == 70 and legacy7.arcade.hint_debt == 0
+    and legacy7.seed == 0
+    and legacy7_answered.arcade.score == 205
+    and Str.contains(view(grade_s), "GRADE S")
+    and Str.contains(view(grade_a), "GRADE A")
+    and Str.contains(view(grade_b), "GRADE B")
+    and Str.contains(view(grade_c), "GRADE C")
 }

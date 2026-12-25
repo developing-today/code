@@ -54,8 +54,8 @@ Blending sRGB-encoded pixels directly in gamma space produces dark fringes on an
 3. [W3C Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/)
 4. [linebender/color GitHub Repository](https://github.com/linebender/color)
 5. [color Crate Documentation](https://docs.rs/color/latest/color/)
-| Color Space | Perceptual Lightness | Gamut Coverage | Primary Role in ID |
-| --- | --- | --- | --- |
-| sRGB / HSL | Poor (hue-dependent) | sRGB only | Legacy hex import/export only |
-| OKLCH (CSS Color 4) | High (uniform `L`) | Unbounded (maps to P3/sRGB) | Theme tokens, user accents, peer cursors, charts |
-| Linear sRGB / Linear P3 | Physical light intensity | sRGB / Display P3 | GPU shader alpha blending and antialiasing |
+   | Color Space | Perceptual Lightness | Gamut Coverage | Primary Role in ID |
+   | --- | --- | --- | --- |
+   | sRGB / HSL | Poor (hue-dependent) | sRGB only | Legacy hex import/export only |
+   | OKLCH (CSS Color 4) | High (uniform `L`) | Unbounded (maps to P3/sRGB) | Theme tokens, user accents, peer cursors, charts |
+   | Linear sRGB / Linear P3 | Physical light intensity | sRGB / Display P3 | GPU shader alpha blending and antialiasing |

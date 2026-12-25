@@ -277,7 +277,7 @@ impl SchemaRegistry {
             .ok_or_else(|| ValidateError::UnknownType(sub.type_name.clone()))?;
         let def = versions
             .get(&sub.version)
-            .ok_or(ValidateError::UnknownVersion {
+            .ok_or_else(|| ValidateError::UnknownVersion {
                 type_name: sub.type_name.clone(),
                 version: sub.version,
             })?;

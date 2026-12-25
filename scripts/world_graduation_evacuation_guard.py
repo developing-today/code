@@ -9,6 +9,7 @@ contract. Closure is verified complete before any switch; the old
 hub is never trusted during evacuation. Pure core; live verbs and
 routes stay with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 

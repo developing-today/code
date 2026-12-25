@@ -46,8 +46,8 @@ Every `<scrape_config>` inherits defaults from `global` and can override them pe
 ## 5. Sources
 
 - [Configuration -- Prometheus Official Documentation](https://prometheus.io/docs/prometheus/latest/configuration/configuration/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Cardinality explosion OOM-kills Prometheus | Unbounded `sample_limit` / `body_size_limit` on multi-tenant or high-churn jobs | Set explicit `sample_limit`, `body_size_limit`, and `label_value_length_limit` on every `scrape_config` |
-| Target spoofs `job` or `instance` labels | Enabling `honor_labels: true` on non-federated application endpoints | Keep `honor_labels: false` by default; reserve `true` strictly for trusted federation / Pushgateway jobs |
-| Out-of-order / rejected samples from exporter clock skew | Target emits stale or future timestamps with `honor_timestamps: true` | Set `honor_timestamps: false` unless target-side timestamps are strictly required and synchronized |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Cardinality explosion OOM-kills Prometheus | Unbounded `sample_limit` / `body_size_limit` on multi-tenant or high-churn jobs | Set explicit `sample_limit`, `body_size_limit`, and `label_value_length_limit` on every `scrape_config` |
+  | Target spoofs `job` or `instance` labels | Enabling `honor_labels: true` on non-federated application endpoints | Keep `honor_labels: false` by default; reserve `true` strictly for trusted federation / Pushgateway jobs |
+  | Out-of-order / rejected samples from exporter clock skew | Target emits stale or future timestamps with `honor_timestamps: true` | Set `honor_timestamps: false` unless target-side timestamps are strictly required and synchronized |

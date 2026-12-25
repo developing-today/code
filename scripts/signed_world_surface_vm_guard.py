@@ -8,6 +8,7 @@ weakening, signed config never inside the Nix build sandbox, and
 hosted coverage stays independent (not VM equivalence). Pure core;
 live VM wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 

@@ -110,13 +110,17 @@ resolve = |m, hit| {
     change = last and !done
     seat = if change { m.seat % 4 + 1 } else { m.seat }
     visit_total = m.visit_points + value
+    bust_reason =
+        if total > 101 { "overshoot" }
+        else if total == 101 { "needs a double" }
+        else { "leaves 1" }
     result =
         if win { "CHECKOUT!" }
-        else if bust { "BUST, visit void" }
+        else if bust { "BUST (${bust_reason}), visit void" }
         else { "+${value.to_str()}" }
     cheer = if last and !bust and visit_total >= 60 { "  BIG VISIT!" } else { "" }
     visit_note = if last { "  visit ${visit_total.to_str()}${cheer}" } else { "" }
-    notice = "P${m.seat.to_str()} hit ${label(hit)}  ${result}${visit_note}"
+    notice = "P${m.seat.to_str()} hit ${label(hit)}  ${result}${visit_note}  left ${(101 - saved).to_str()}"
     {
         ..m, done: done, scores: scores, seat: seat, notice: notice,
         visit: if change { m.visit + 1 } else { m.visit },
@@ -138,7 +142,8 @@ launch = |m, aim| {
         else { 82 }
     hit = impact(aim, draw.index, accuracy)
     code = aim + 10
-    resolve({ ..m, cursor: aim, rng: draw.rng, path: "${m.path}${code.to_str()}" }, hit)
+    thrown = resolve({ ..m, cursor: aim, rng: draw.rng, path: "${m.path}${code.to_str()}" }, hit)
+    if hit == aim { thrown } else { { ..thrown, notice: "${thrown.notice} (drifted from ${label(aim)})" } }
 }
 
 position : Model, U64 -> Model
@@ -162,17 +167,44 @@ adjust = |aim, key| {
     else { aim }
 }
 
+# Restart/next keep the chosen setup: reset used to silently drop the
+# humans/difficulty selection back to 1 human on Normal. A human win
+# escalates the next match one difficulty step (capped at Hard); a CPU
+# win or draw keeps the level so the same challenge can be retried.
+rematch : Model, U64, U64 -> Model
+rematch = |m, seed, level| { ..init(seed), humans: m.humans, difficulty: level }
+
+next_difficulty : Model -> U64
+next_difficulty = |m|
+    if winner_seat(m) >= 1 and winner_seat(m) <= m.humans and m.difficulty < 3 { m.difficulty + 1 } else { m.difficulty }
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
-    else if m.done { m }
+    if key == "reset" or key == "r" { rematch(m, m.seed, m.difficulty) }
+    else if key == "n" and m.done { rematch(m, m.seed + 1, next_difficulty(m)) }
+    else if m.done { { ..m, notice: "Match over — [n] next match or [r] restart this seed." } }
+    else if key == "tick" { m }
+    else if key == "n" { { ..m, notice: "Next match unlocks at the end — [r] restarts now." } }
     else if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
     else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) and key != "c" { m }
-    else if !cpu(m) and key == "c" { m }
+    else if key == "u" or key == "v" { { ..m, notice: "Setup locked after the first throw; restart to change humans or difficulty." } }
+    else if cpu(m) and key == "f" {
+        # Fast-forward every CPU dart until a human seat (or the end).
+        # Each dart still goes through "c", so the saved path replays
+        # exactly as if C had been pressed dart by dart.
+        List.fold(List.repeat("", 12), m, |acc, _v| if cpu(acc) { update(acc, 1, "c") } else { acc })
+    }
+    else if cpu(m) and key != "c" { { ..m, notice: "CPU P${m.seat.to_str()} to throw — [c] one dart or [f] fast-forward." } }
+    else if !cpu(m) and key == "c" { { ..m, notice: "Your throw — [x] throws the aim, [b] auto-aims." } }
+    else if !cpu(m) and key == "f" { { ..m, notice: "Fast-forward is for CPU turns; your throw — [x] or [b]." } }
     else if key == "b" or key == "c" { launch(m, policy(remaining(m), m.difficulty)) }
     else if key == "x" { launch(m, m.cursor) }
-    else { { ..m, cursor: adjust(m.cursor, key) } }
+    else if key == "a" or key == "d" or key == "w" or key == "s" {
+        aimed = adjust(m.cursor, key)
+        if aimed == m.cursor { { ..m, notice: "Bull has no sector — [w]/[s] change ring, [x] throws." } }
+        else { { ..m, cursor: aimed } }
+    }
+    else { { ..m, notice: "Unknown key — a/d sector, w/s ring, x throw, b auto, r restart." } }
 
 ## The finish, spelled out: the exact double (or bull) that checks out,
 ## or the setup dart that leaves one. No mental arithmetic at the oche.
@@ -185,16 +217,85 @@ checkout_guide = |m| {
     else { "Setup: aim ${label(policy(left, 3))} to leave a double" }
 }
 
+level_name : U64 -> Str
+level_name = |level| if level == 1 { "Easy" } else if level == 2 { "Normal" } else { "Hard" }
+
+# The pace needed to finish before the visits run out; it climbs every
+# round the checkout slips, which is the match's escalating pressure.
+pace_line : Model -> Str
+pace_line = |m| {
+    round = (m.visit + 3) / 4
+    visits_left = 9 - round
+    pace = (remaining(m) + visits_left - 1) / visits_left
+    if m.done { "Next: [n] new seed at ${level_name(next_difficulty(m))}; [r] replays this seed" }
+    else { "Pace: ${pace.to_str()}/visit over ${visits_left.to_str()} visits left" }
+}
+
+danger_line : Model -> Str
+danger_line = |m| {
+    shown = if cpu(m) { policy(remaining(m), m.difficulty) } else { m.cursor }
+    value = points(shown)
+    left = remaining(m)
+    bust_aim =
+        if value > left { Bool.True }
+        else if left - value == 1 { Bool.True }
+        else if value == left and ring(shown) != 1 and shown != 61 { Bool.True }
+        else { Bool.False }
+    rival = List.fold(seats, 0, |a, p| {
+        if p == m.seat { a }
+        else if a == 0 { p }
+        else if (List.get(m.scores, p - 1) ?? 0) > (List.get(m.scores, a - 1) ?? 0) { p }
+        else { a }
+    })
+    rival_left = 101 - (List.get(m.scores, rival - 1) ?? 0)
+    who = if rival > m.humans { "C" } else { "P" }
+    rival_name = "${who}${rival.to_str()}"
+    rival_finish = rival_left == 50 or (rival_left <= 40 and rival_left % 2 == 0)
+    best = high(m.scores)
+    runner = high(List.map(seats, |p| if p == winner_seat(m) { 0 } else { List.get(m.scores, p - 1) ?? 0 }))
+    if m.done and winner_seat(m) == 0 { "Margin: level at ${best.to_str()}" }
+    else if m.done { "Margin: ${(best - runner).to_str()} over next best ${runner.to_str()}" }
+    else if bust_aim { "DANGER: ${label(shown)} busts the visit (left ${left.to_str()})" }
+    else if rival_finish { "Danger: ${rival_name} is on a finish (left ${rival_left.to_str()})" }
+    else if rival_left >= 101 { "Danger: none yet, rivals need 101" }
+    else { "Danger: nearest rival ${rival_name} needs ${rival_left.to_str()}" }
+}
+
+result_line : Model -> Str
+result_line = |m| {
+    winner = winner_seat(m)
+    best = high(m.scores).to_str()
+    if winner == 0 { "DRAW — joint leaders at ${best}. [n] next match, [r] restart." }
+    else if winner <= m.humans and m.humans == 1 { "YOU WIN — P1 takes it with ${best}. [n] next match, [r] restart." }
+    else if winner <= m.humans { "P${winner.to_str()} WINS with ${best}. [n] next match, [r] restart." }
+    else { "CPU P${winner.to_str()} WINS with ${best} — you lose. [n] next match, [r] restart." }
+}
+
+# Declared action buttons, re-read from the view text on every paint by
+# the default-controls deck / text box / Quake terminal. Only actions
+# that work right now are declared: no sector buttons on the bull, no
+# setup buttons once play starts, only C/F on a CPU turn, N/R at the end.
+buttons : Model -> Str
+buttons = |m| {
+    setup_seg = if m.path == "" { "[u] humans  [v] difficulty  " } else { "" }
+    sector_seg = if m.cursor >= 60 { "" } else { "[a] sector-  [d] sector+  " }
+    if m.done { "Buttons: [n] next match  [r] restart  [reset] replay seed" }
+    else if cpu(m) { "Buttons: [c] CPU dart  [f] fast-forward  [r] restart" }
+    else { "Buttons: ${setup_seg}${sector_seg}[w] ring+  [s] ring-  [x] throw  [b] auto  [r] restart" }
+}
+
 view : Model -> Str
 view = |m| {
     round = (m.visit + 3) / 4
-    title = "BRASS DARTS  101  ${round.to_str()}/8"
+    title = if m.done { "BRASS DARTS  101  final" } else { "BRASS DARTS  101  ${round.to_str()}/8" }
+    goal = "Goal: exactly 101 finishing on a double or bull; else highest after 8 rounds. Bust voids the visit."
     shown = if cpu(m) { policy(remaining(m), m.difficulty) } else { m.cursor }
-    aim = "Aim  ${label(shown)}"
-    left = "Left  ${remaining(m).to_str()}   Darts  ${(3 - m.thrown).to_str()}   Best visit  ${m.best_visit.to_str()}"
-    guide = checkout_guide(m)
-    hint = if m.done { "Final points" } else { "A/D sector  W/S ring  X throw" }
-    "${title}\n${standings(m)}\n${aim}\n${left}\n${guide}\n${m.notice}\n${hint}\n${settings(m)}"
+    aim = if m.done { "Final points" } else { "Aim  ${label(shown)}" }
+    left =
+        if m.done { "Best visit  ${m.best_visit.to_str()}" }
+        else { "Left  ${remaining(m).to_str()}   Darts  ${(3 - m.thrown).to_str()}   Best visit  ${m.best_visit.to_str()}" }
+    guide = if m.done { result_line(m) } else { checkout_guide(m) }
+    "${title}\n${goal}\n${standings(m)}\n${aim}\n${left}\n${guide}\n${pace_line(m)}\n${danger_line(m)}\n${m.notice}\n${buttons(m)}\n${settings(m)}"
 }
 
 # Eight visits per seat, three throws apiece. Only the final selector
@@ -202,14 +303,19 @@ view = |m| {
 high : List(U64) -> U64
 high = |values| List.fold(values, 0, |a, b| if a > b { a } else { b })
 
+leaders : Model -> List(U64)
+leaders = |m| List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == high(m.scores))
+
+# Winning seat, or 0 while playing / on a draw.
+winner_seat : Model -> U64
+winner_seat = |m|
+    if !m.done or List.len(leaders(m)) > 1 { 0 } else { List.get(leaders(m), 0) ?? 0 }
+
 outcome : Model -> Str
 outcome = |m|
     if !m.done { "in_progress" }
-    else {
-        best = high(m.scores)
-        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
-    }
+    else if winner_seat(m) == 0 { "draw" }
+    else { "p${winner_seat(m).to_str()}" }
 
 cpu : Model -> Bool
 cpu = |m| !m.done and m.seat > m.humans
@@ -222,9 +328,9 @@ standings = |m| Str.join_with(List.map(seats, |p| {
 
 settings : Model -> Str
 settings = |m| {
-    level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    if m.done { "${outcome(m)}  /  reset to replay" }
-    else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance" }
+    level = level_name(m.difficulty)
+    if m.done { "${outcome(m)}  /  humans ${m.humans.to_str()}  ${level}" }
+    else if cpu(m) { "P${m.seat.to_str()} CPU  /  C dart, F fast-forward" }
     else if m.path == "" { "U humans ${m.humans.to_str()}  V ${level}  B auto" }
     else { "P${m.seat.to_str()} to play  /  B auto" }
 }
@@ -286,7 +392,11 @@ restore = |s| {
 }
 
 # Oracles: user setup cycles, ABI projections and denial of invalid moves.
-expect play(init(3), "uuuuvvv?c") == init(3)
+expect {
+    denied = play(init(3), "uuuuvvv?c")
+    denied.humans == 1 and denied.difficulty == 2 and denied.path == "" and denied.scores == init(3).scores
+    and Str.contains(denied.notice, "Your throw")
+}
 expect play(init(3), "uuvv").humans == 3 and play(init(3), "uuvv").difficulty == 1
 expect restore(snapshot(play(init(3), "uuvv"))) == play(init(3), "uuvv")
 expect restore("bad") == init(0) and restore("XK1000000000012") == init(0)
@@ -324,15 +434,27 @@ expect play(init(1), "adwwwww") == init(1) and play(init(1), "s").cursor == 61
 expect Str.contains(view(play(init(1), "w")), "Aim  D 20") and restore_move(init(1), 72) == init(1)
 expect {
     turn = play(init(91), "duwxxad")
-    restore(snapshot(turn)) == turn and play(turn, "uv") == turn
+    locked = play(turn, "uv")
+    restore(snapshot(turn)) == turn and locked.path == turn.path and locked.scores == turn.scores
+    and Str.contains(locked.notice, "Setup locked")
 }
 expect {
     next = play(init(1), "xxx")
-    next.seat == 2 and cpu(next) and play(next, "wxdab") == next and restore(snapshot(next)) == next
+    denied = play(next, "wxdab")
+    next.seat == 2 and cpu(next) and denied.path == next.path and denied.scores == next.scores
+    and Str.contains(denied.notice, "CPU P2 to throw") and restore(snapshot(next)) == next
 }
-finish = List.fold(List.repeat("", 96), play(init(2147483645), "v"), |m, _v| update(m, 1, if cpu(m) { "c" } else { "b" }))
+finish = List.fold(List.repeat("", 96), play(init(2147483645), "v"), |m, _v| if m.done { m } else { update(m, 1, if cpu(m) { "c" } else { "b" }) })
 expect finish.done and !cpu(finish) and high(finish.scores) <= 101
-expect play(finish, "wxsdcvb") == finish and update(finish, 1, "reset") == init(2147483645)
+expect {
+    denied = play(finish, "wxsdcvb")
+    denied.done and denied.scores == finish.scores and denied.path == finish.path
+    and Str.contains(denied.notice, "Match over")
+    and update(finish, 1, "reset") == { ..init(2147483645), difficulty: 3 }
+    and update(finish, 1, "r") == update(finish, 1, "reset")
+    and update(finish, 1, "n").seed == 0 and update(finish, 1, "n").difficulty == 3
+    and !update(finish, 1, "n").done and update(finish, 1, "n").path == ""
+}
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") == init(0)
 expect Str.contains(records(finish), "brass-darts") and Str.contains(view(finish), "Final points")
 # Checkout guidance, visit scoring and the big-visit cheer.
@@ -344,4 +466,68 @@ expect {
     midway = resolve(start, 0)
     won = resolve(midway, 20)
     midway.visit_points == 20 and won.visit_points == 60 and won.best_visit == 60 and Str.contains(won.notice, "BIG VISIT")
+    and Str.contains(midway.notice, "left 40")
 }
+# Goal/pace/danger lines, declared buttons, and feedback for dead keys.
+expect Str.contains(view(init(1)), "Goal: exactly 101") and Str.contains(view(init(1)), "Pace: 13/visit")
+expect Str.contains(view(init(1)), "Buttons: [u] humans") and Str.contains(view(init(1)), "[x] throw")
+expect Str.contains(view({ ..init(1), scores: [61, 0, 0, 0], cursor: 40 }), "DANGER: T 20 busts")
+expect Str.contains(view({ ..init(1), scores: [0, 69, 0, 0] }), "C2 is on a finish")
+expect {
+    bull = play(init(1), "www")
+    bull.cursor == 60 and !Str.contains(view(bull), "[a] sector")
+    and Str.contains(play(bull, "a").notice, "Bull has no sector") and play(bull, "a").cursor == 60
+}
+expect Str.contains(update(init(1), 1, "?").notice, "Unknown key") and update(init(1), 1, "?").path == ""
+expect Str.contains(play(init(1), "c").notice, "Your throw") and Str.contains(play(init(1), "f").notice, "Fast-forward")
+expect Str.contains(play(init(1), "n").notice, "Next match unlocks")
+expect {
+    setup = play(init(3), "uuvv")
+    update(setup, 1, "reset") == setup and update(setup, 1, "r") == setup
+}
+# Fast-forward stops at a human seat OR the end of the match: a CPU
+# checkout during "f" (seed 1 does exactly that) leaves the seat on the
+# winning CPU, so seat == 1 is not guaranteed — done with a CPU winner is.
+expect {
+    cpu_turn = play(init(1), "xxx")
+    fast = play(cpu_turn, "f")
+    Str.contains(view(cpu_turn), "[f] fast-forward") and (fast.seat == 1 or fast.done)
+    and (!fast.done or winner_seat(fast) > fast.humans) and fast.path != cpu_turn.path
+    and !cpu(fast) and restore(snapshot(fast)) == fast
+}
+expect Str.contains(resolve({ ..init(1), scores: [80, 0, 0, 0], baseline: 80 }, 0).notice, "BUST (leaves 1)")
+expect Str.contains(resolve({ ..init(1), scores: [90, 0, 0, 0], baseline: 90 }, 40).notice, "BUST (overshoot)")
+# Win to completion: checkout, result line, escalating next match.
+expect {
+    start = { ..init(1), scores: [41, 0, 0, 0], baseline: 41 }
+    won = resolve(resolve(start, 0), 20)
+    next = update(won, 1, "n")
+    won.done and outcome(won) == "p1" and Str.contains(view(won), "YOU WIN")
+    and Str.contains(view(won), "[n] next match") and Str.contains(view(won), "Margin:")
+    and next.seed == 2 and next.difficulty == 3 and next.humans == 1 and next.path == "" and !next.done
+    and update(won, 1, "r").difficulty == 2 and update(won, 1, "r").seed == 1
+    and Str.contains(update(won, 1, "x").notice, "Match over")
+}
+# Lose to completion, both ways: CPU checkout and CPU ahead at time.
+expect {
+    start = { ..init(1), seat: 4, visit: 32, thrown: 2, scores: [20, 5, 6, 61], baseline: 61 }
+    lost = resolve(start, 20)
+    next = update(lost, 1, "n")
+    lost.done and outcome(lost) == "p4" and Str.contains(view(lost), "CPU P4 WINS")
+    and Str.contains(view(lost), "you lose") and next.seed == 2 and next.difficulty == 2 and !next.done
+}
+expect {
+    start = { ..init(1), seat: 4, visit: 32, thrown: 2, scores: [20, 95, 6, 0], baseline: 0 }
+    lost = resolve(start, 0)
+    lost.done and outcome(lost) == "p2" and Str.contains(view(lost), "CPU P2 WINS")
+    and Str.contains(view(lost), "[r] restart")
+}
+# Legacy B4 snapshots restore byte-for-byte; crafted ones are rejected
+# by range checks or exact round-trip equality (prefix, cursor, setup
+# digits, invalid human code, CPU code that is not the policy aim).
+expect restore("B4100000000031210") == init(3)
+expect restore("B4100000000011210101010") == play(init(1), "xxx")
+expect restore("XX100000000031210") == init(0) and restore("B4100000000031299") == init(0)
+expect restore("B4100000000039210") == init(0) and restore("B4100000000031910") == init(0)
+expect restore("B410000000003121099") == init(0)
+expect restore("B410000000001121010101011") == init(0)

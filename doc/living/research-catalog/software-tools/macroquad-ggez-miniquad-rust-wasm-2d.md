@@ -20,12 +20,12 @@
 
 ## 2. Architecture & Backend Matrix
 
-| Layer | Crate & License | Supported Backends | Key Capabilities & Explicit Non-Goals |
-| --- | --- | --- | --- |
-| **2D Engine & UI** | `macroquad` (`0.4`, Apache-2.0 / MIT) | Inherits all `miniquad` targets via single codebase | Automatic 2D geometry batching, built-in immediate-mode UI, zero-dep `async`/`await` main loop, optional `particles` / `physics-platformer` / `tiled` companion crates |
-| **Rendering & Platform** | `miniquad` (Apache-2.0 / MIT) | Windows (GL 2.2/3), Linux (GL 2.2/3, GLES 2/3), macOS (GL 3, Metal), iOS (GLES 2/3, Metal), **WASM (WebGL 1)**, **Android (GLES 2/3)** | Fast clean builds, low-end device support, hackable single-file backends. **Non-goals**: Vulkan/DX12 and type-level GPU state validation |
-| **Browser Loader** | `mq_js_bundle.js` / `gl.js` | `<canvas id="glcanvas">` + `load("app.wasm")` | Static JS glue + `wasm32-unknown-unknown` binary; no `wasm-bindgen` or npm bundler required |
-| **Android Packaging** | `notfl3/cargo-apk` (`cargo quad-apk`) | Dockerized APK build (`target/android-artifacts/(debug\|release)/apk`) | `log-impl` forwards Rust logs to `adb`; zero Android-specific game code required |
+| Layer                    | Crate & License                       | Supported Backends                                                                                                                     | Key Capabilities & Explicit Non-Goals                                                                                                                                  |
+| ------------------------ | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **2D Engine & UI**       | `macroquad` (`0.4`, Apache-2.0 / MIT) | Inherits all `miniquad` targets via single codebase                                                                                    | Automatic 2D geometry batching, built-in immediate-mode UI, zero-dep `async`/`await` main loop, optional `particles` / `physics-platformer` / `tiled` companion crates |
+| **Rendering & Platform** | `miniquad` (Apache-2.0 / MIT)         | Windows (GL 2.2/3), Linux (GL 2.2/3, GLES 2/3), macOS (GL 3, Metal), iOS (GLES 2/3, Metal), **WASM (WebGL 1)**, **Android (GLES 2/3)** | Fast clean builds, low-end device support, hackable single-file backends. **Non-goals**: Vulkan/DX12 and type-level GPU state validation                               |
+| **Browser Loader**       | `mq_js_bundle.js` / `gl.js`           | `<canvas id="glcanvas">` + `load("app.wasm")`                                                                                          | Static JS glue + `wasm32-unknown-unknown` binary; no `wasm-bindgen` or npm bundler required                                                                            |
+| **Android Packaging**    | `notfl3/cargo-apk` (`cargo quad-apk`) | Dockerized APK build (`target/android-artifacts/(debug\|release)/apk`)                                                                 | `log-impl` forwards Rust logs to `adb`; zero Android-specific game code required                                                                                       |
 
 ## 3. History & Design Philosophy
 
@@ -56,13 +56,16 @@
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - `not-fl3/macroquad` (`0.4`, Apache-2.0 / MIT) provides single-codebase 2D rendering with automatic geometry batching, built-in immediate-mode UI, and a zero-dependency `async`/`await` main loop (no Tokio, no executors, no `futures-rs`) targeting Windows, Linux, macOS, HTML5/Wasm32, Android, and iOS; recommends `[profile.dev.package.'*'] opt-level = 3` ([not-fl3/macroquad](https://github.com/not-fl3/macroquad)).
 - `not-fl3/miniquad` (Apache-2.0 / MIT) supports Windows (GL 2.2/3), Linux (GL 2.2/3, GLES 2/3, `shell.nix`), macOS (GL 3, Metal), iOS (GLES 2/3, Metal), WASM (WebGL 1), and Android (GLES 2/3 via `notfl3/cargo-apk` / `cargo quad-apk`), and explicitly lists Vulkan/DX12 and type-level GPU state guarantees as non-goals ([not-fl3/miniquad](https://github.com/not-fl3/miniquad)).
 
 ### Vendor / Project Claims
+
 - Clean-build timings (`~5s` for `miniquad` desktop/web; `16s` for `macroquad` on a ~6-year-old ThinkPad x230) and "no code modifications for Android required, everything should just works" are author-reported benchmarks/claims in the upstream READMEs ([not-fl3/macroquad](https://github.com/not-fl3/macroquad), [not-fl3/miniquad](https://github.com/not-fl3/miniquad)).
 
 ### Speculation & Open Benchmark Questions
+
 - Exact stripped `wasm-opt -Oz` + Brotli payload size for a representative 2D ROC Arcade cartridge hosted on `miniquad` vs. Godot 4's ~5 MB baseline has not yet been measured in this repo.
 - Whether `notfl3/cargo-apk`'s default Docker image ships NDK r28+ 16 KB ELF alignment out of the box requires direct inspection of the container's NDK version and `readelf -l` verification on produced `.so` files.
 

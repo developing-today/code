@@ -30,5 +30,6 @@ Pods consume trust anchors through the `clusterTrustBundle` projected volume sou
 2. **By `signerName` + `labelSelector`**: Selects the intersection of all `ClusterTrustBundle` objects matching both the signer name and label selector.
 
 During volume generation and refresh, Kubelet strips PEM block headers and inter-block data, deduplicates all collected certificates, writes them in an arbitrary but stable order, and fails the mount if zero certificates are collected.
-  - Kubernetes API Reference, *ClusterTrustBundle (`certificates.k8s.io/v1`)* (`https://kubernetes.io/docs/reference/kubernetes-api/certificates/cluster-trust-bundle-v1/`)
-  - Kubernetes Enhancements, *KEP-3257: Cluster Trust Bundles* (`https://github.com/kubernetes/enhancements/blob/master/keps/sig-auth/3257-cluster-trust-bundles/README.md`)
+
+- Kubernetes API Reference, _ClusterTrustBundle (`certificates.k8s.io/v1`)_ (`https://kubernetes.io/docs/reference/kubernetes-api/certificates/cluster-trust-bundle-v1/`)
+- Kubernetes Enhancements, _KEP-3257: Cluster Trust Bundles_ (`https://github.com/kubernetes/enhancements/blob/master/keps/sig-auth/3257-cluster-trust-bundles/README.md`)

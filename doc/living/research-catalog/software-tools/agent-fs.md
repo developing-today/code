@@ -21,11 +21,13 @@ revision: 2
 ## 2. Architecture: Turso AgentFS vs. Factory-AI `vfs` vs. ID Graph VFS
 
 ### Turso `AgentFS` (`tursodatabase/agentfs`)
+
 - **Single-File SQLite State**: `agentfs init my-agent` creates `.agentfs/my-agent.db` storing the full virtual filesystem, key-value state, and a SQL-queryable tool-call timeline (`agentfs timeline my-agent`).
 - **POSIX Mounting (`FUSE` / `NFS`)**: `agentfs mount my-agent ./mnt` mounts the SQLite database via FUSE on Linux or NFS on macOS so unmodified Unix tools (`git`, `grep`, `diff`, `ls`, `tail`) work transparently; `agentfs run /bin/bash` launches a sandboxed shell with the database mounted at `/agent`.
 - **Portability & Snapshotting**: Snapshotting an agent's complete state is literally `cp agent.db snapshot.db` (or WAL checkpoint + copy); SDKs are available for TypeScript (`agentfs-sdk`) and Rust.
 
 ### Factory-AI `vfs` (Hard Fork of `tursodatabase/agentfs` at `0.6.4`)
+
 - **Normalized POSIX Schema**: Separates namespace (`dentries`) from file storage (`inodes` + chunked/inline content) to support hard links, POSIX metadata, sparse files, and SQL-queryable history.
 - **Copy-on-Write Overlay & Whiteouts**: Captures dirty/untracked files over a base git checkout, records deletions as whiteouts, and packs local-only commits plus raw git index bytes while keeping git-ignored build caches base-local.
 - **Content-Addressed Portable Sessions**: `vfs pack` acquires an exclusive lock, refuses live sessions (exit code 3), compacts on a private staging copy, and emits a manifest with whole-file `dbSha256` + per-chunk digests for resumable, out-of-order streaming across machines.
@@ -33,12 +35,12 @@ revision: 2
 
 ### Comparison Against `developing-today/code` (`id-graph-v1` & Atlas VFS)
 
-| Dimension | Turso `AgentFS` / Factory `vfs` | `pkgs/id/` Graph VFS & Atlas VFS |
-| --- | --- | --- |
-| **Primary Data Model** | POSIX `dentries` + `inodes` + tool-call log in one SQLite file | Typed content-addressed graph entities, edges, capabilities, and projections |
+| Dimension                   | Turso `AgentFS` / Factory `vfs`                                                 | `pkgs/id/` Graph VFS & Atlas VFS                                              |
+| --------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| **Primary Data Model**      | POSIX `dentries` + `inodes` + tool-call log in one SQLite file                  | Typed content-addressed graph entities, edges, capabilities, and projections  |
 | **Multi-Agent Concurrency** | Single-writer SQLite WAL + exclusive session locks (`pack` refuses live mounts) | Causal / CRDT / journal-replicated multi-writer graph with capability scoping |
-| **Unix Tool Compatibility** | Native via FUSE (Linux) / NFS (macOS) / `virtio-fuse` | Requires a FUSE/9P or MCP projection adapter over Graph VFS |
-| **Best Fit** | Ephemeral, auditable per-agent coding sandboxes & portable session handoff | Long-lived, multi-user, capability-governed shared knowledge & app state |
+| **Unix Tool Compatibility** | Native via FUSE (Linux) / NFS (macOS) / `virtio-fuse`                           | Requires a FUSE/9P or MCP projection adapter over Graph VFS                   |
+| **Best Fit**                | Ephemeral, auditable per-agent coding sandboxes & portable session handoff      | Long-lived, multi-user, capability-governed shared knowledge & app state      |
 
 ## 3. Design Trade-Offs & Failure Modes
 
@@ -60,7 +62,7 @@ revision: 2
 ## 6. Primary Sources & Citations
 
 - Turso `tursodatabase/agentfs` GitHub Repository: https://github.com/tursodatabase/agentfs
-- Turso Blog, *AgentFS with FUSE: SQLite-backed agent state as a POSIX filesystem* (Dec 8, 2025): https://turso.tech/blog/agentfs-fuse
+- Turso Blog, _AgentFS with FUSE: SQLite-backed agent state as a POSIX filesystem_ (Dec 8, 2025): https://turso.tech/blog/agentfs-fuse
 - Factory-AI `vfs` GitHub Repository: https://github.com/Factory-AI/vfs
 
 ## Change log

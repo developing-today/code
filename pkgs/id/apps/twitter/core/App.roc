@@ -13,8 +13,12 @@ import kit.Commands
 ## - Viewer petnames overriding self-claimed display names (#9128).
 ## - ATProto DID/handle verification state with monotonic revision checks.
 ## - Semantic JSON v1 (`Ui.render_json`) and escape-free `roc-stdio` line CLI.
-## - Arcade challenge ("Viral Timeline"): 5 escalating rounds counting
-##   hashtags, mentions and distinct authors in a fixed mini-feed.
+## - Challenge mode (`challenge`): a 6-round escalating quiz derived from this
+##   app's own commands/behaviour; `answer <n>` or bare `1`-`4`, `hint` (-25,
+##   once per round), 3 lives, streak scoring, win at >=4/6 with an S/A/B/C
+##   grade, `next` after game over banks the score into a harder run, and
+##   `challenge off` / `quit` exits. Idle records/snapshots are byte-identical
+##   to the pre-existing format; legacy snapshots restore exactly.
 
 Post : {
     id : Str,
@@ -67,6 +71,18 @@ Model : {
     challenge_tries : U64,
     challenge_streak : U64,
     challenge_hint_used : Bool,
+    challenge_correct : U64,
+    challenge_over : Bool,
+    challenge_won : Bool,
+    challenge_msg : Str,
+}
+
+Question : {
+    prompt : Str,
+    options : List(Str),
+    answer : U64,
+    hint : Str,
+    points : U64,
 }
 
 App := {}.{
@@ -111,6 +127,10 @@ init = |_seed| {
     challenge_tries: 3,
     challenge_streak: 0,
     challenge_hint_used: Bool.False,
+    challenge_correct: 0,
+    challenge_over: Bool.False,
+    challenge_won: Bool.False,
+    challenge_msg: "",
 }
 
 stdio_init : U64 -> Model
@@ -119,7 +139,14 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+update = |model, pid, ev|
+    # Bare digits are valid JSON numbers, so route_event would swallow
+    # them as JSON docs; challenge answers must reach the line handler.
+    if ev == "1" or ev == "2" or ev == "3" or ev == "4" {
+        apply_line_cmd({ ..model, events: model.events + 1, last_participant: pid, last_payload: ev }, ev)
+    } else {
+        Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+    }
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -143,13 +170,31 @@ apply_json_cmd = |model, doc| {
     } else if kind == "petname" {
         set_petname(model, RocJson.get_string_or(doc, "viewer", ""), RocJson.get_string_or(doc, "target_did", ""), RocJson.get_string_or(doc, "petname", ""))
     } else if kind == "challenge" {
-        start_challenge(model)
+        if RocJson.get_string_or(doc, "arg", "") == "off" {
+            exit_challenge(model)
+        } else if model.challenge_active and !model.challenge_over {
+            { ..model, stdio_reply: hud_text(model) }
+        } else {
+            start_challenge(model, 1, 0)
+        }
     } else if kind == "answer" {
-        handle_answer_value(model, RocJson.get_number_u64_or(doc, "answer", 999999), Bool.True)
+        if model.challenge_active or model.challenge_over {
+            answer_challenge(model, RocJson.get_digits_u64_or(doc, "answer", 19, RocJson.get_digits_u64_or(doc, "n", 19, 0)))
+        } else {
+            { ..model, outcome: "challenge-inactive", stdio_reply: "ERR: no_challenge (type challenge to start) [Challenge]" }
+        }
     } else if kind == "hint" {
-        handle_hint(model)
+        if model.challenge_active or model.challenge_over {
+            hint_challenge(model)
+        } else {
+            { ..model, outcome: "challenge-inactive", stdio_reply: "ERR: no_challenge (type challenge to start) [Challenge]" }
+        }
     } else if kind == "next" {
-        handle_next(model)
+        if model.challenge_active or model.challenge_over {
+            next_challenge(model)
+        } else {
+            { ..model, outcome: "challenge-inactive", stdio_reply: "ERR: no_challenge (type challenge to start) [Challenge]" }
+        }
     } else if kind == "reset" {
         reset_model(model)
     } else if kind == "verify_did" or kind == "atproto_verify" {
@@ -171,7 +216,34 @@ stdio_view = |model| Line.format_line(model.stdio_reply)
 apply_line_cmd : Model, Str -> Model
 apply_line_cmd = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
-    match cmd.command {
+    arg0 = Line.arg(cmd, 0) ?? ""
+    if cmd.command == "challenge" {
+        if arg0 == "off" {
+            exit_challenge(model)
+        } else if model.challenge_active and !model.challenge_over {
+            { ..model, stdio_reply: hud_text(model) }
+        } else {
+            start_challenge(model, 1, 0)
+        }
+    } else if (model.challenge_active or model.challenge_over) and cmd.command == "quit" {
+        exit_challenge(model)
+    } else if (model.challenge_active or model.challenge_over) and cmd.command == "help" {
+        { ..model, stdio_reply: hud_text(model) }
+    } else if model.challenge_active and cmd.command == "answer" {
+        answer_challenge(model, parse_choice(arg0))
+    } else if model.challenge_active and (cmd.command == "1" or cmd.command == "2" or cmd.command == "3" or cmd.command == "4") {
+        answer_challenge(model, parse_choice(cmd.command))
+    } else if cmd.command == "answer" or cmd.command == "hint" or cmd.command == "next" {
+        if !model.challenge_active and !model.challenge_over {
+            { ..model, outcome: "challenge-inactive", stdio_reply: "ERR: no_challenge (type challenge to start) [Challenge]" }
+        } else if cmd.command == "hint" {
+            hint_challenge(model)
+        } else if cmd.command == "next" {
+            next_challenge(model)
+        } else {
+            answer_challenge(model, parse_choice(arg0))
+        }
+    } else match cmd.command {
         "" => model
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "post" => {
@@ -209,14 +281,10 @@ apply_line_cmd = |model, raw_line| {
         "list" => {
             { ..model, stdio_reply: "TIMELINE posts=${U64.to_str(List.len(model.posts))} identities=${U64.to_str(List.len(model.identities))}" }
         }
-        "challenge" => start_challenge(model)
-        "answer" => handle_answer(model, cmd.raw)
-        "hint" => handle_hint(model)
-        "next" => handle_next(model)
         "reset" => reset_model(model)
         "help" => {
             ..model,
-            stdio_reply: "COMMANDS: post <text> | reply <id> <text> | quote <id> <text> | petname <did> <name> | verify <did> <handle> | timeline | challenge | answer <n> | hint | next | reset | quit. ${challenge_help}",
+            stdio_reply: "COMMANDS: post <text> | reply <id> <text> | quote <id> <text> | petname <did> <name> | verify <did> <handle> | timeline | challenge | answer <n> | 1-4 | hint | next | challenge off | reset | quit. ${challenge_help}",
         }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
@@ -338,18 +406,22 @@ view = |model| {
         "Microblog Feed",
         Ui.document([
             Ui.page("Microblog Feed", [
-                Ui.note(button_row),
+                Ui.note(button_row(model)),
                 Ui.note(hud_line(model)),
                 Ui.form("compose_post", [
                     Ui.field("text", "What is happening?", "body", ""),
                     Ui.button("post", "Post"),
                     Ui.button("challenge", "Challenge"),
+                    Ui.button("answer 1", "Answer 1"),
+                    Ui.button("answer 2", "Answer 2"),
+                    Ui.button("answer 3", "Answer 3"),
+                    Ui.button("answer 4", "Answer 4"),
                     Ui.button("hint", "Hint"),
                     Ui.button("next", "Next"),
                     Ui.button("help", "Help"),
                     Ui.button("reset", "Reset"),
                 ]),
-                Ui.section("Viral Timeline Challenge", challenge_cards(model)),
+                Ui.section("Challenge", challenge_cards(model)),
                 Ui.section("Timeline", post_cards),
                 Ui.section("ATProto Verified Identities", [Ui.list("unordered", id_items)]),
                 Ui.status_bar_text(
@@ -358,7 +430,7 @@ view = |model| {
                 ),
             ]),
         ]),
-        [Ui.action("post", "compose_post", "Post"), Ui.action("challenge", "compose_post", "Challenge"), Ui.action("hint", "compose_post", "Hint"), Ui.action("next", "compose_post", "Next"), Ui.action("help", "compose_post", "Help"), Ui.action("reset", "compose_post", "Reset")],
+        [Ui.action("post", "compose_post", "Post"), Ui.action("challenge", "compose_post", "Challenge"), Ui.action("answer 1", "compose_post", "Answer 1"), Ui.action("answer 2", "compose_post", "Answer 2"), Ui.action("answer 3", "compose_post", "Answer 3"), Ui.action("answer 4", "compose_post", "Answer 4"), Ui.action("hint", "compose_post", "Hint"), Ui.action("next", "compose_post", "Next"), Ui.action("help", "compose_post", "Help"), Ui.action("reset", "compose_post", "Reset")],
     )
     Ui.render_json(doc)
 }
@@ -376,7 +448,9 @@ records = |model| {
     p_j = Str.join_with(List.map(model.posts, encode_post), ",")
     pet_j = Str.join_with(List.map(model.petnames, encode_petname), ",")
     id_j = Str.join_with(List.map(model.identities, encode_identity), ",")
-    "{\"app_id\":\"twitter\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"posts\":[${p_j}],\"petnames\":[${pet_j}],\"identities\":[${id_j}],\"challenge\":{\"active\":${if model.challenge_active { "true" } else { "false" }},\"set\":${U64.to_str(model.challenge_set)},\"round\":${U64.to_str(model.challenge_round)},\"score\":${I64.to_str(model.challenge_score)},\"banked\":${I64.to_str(model.challenge_banked)},\"tries\":${U64.to_str(model.challenge_tries)},\"streak\":${U64.to_str(model.challenge_streak)}}}"
+    correct_suffix = if model.challenge_set == 0 { "" } else { ",\"correct\":${U64.to_str(model.challenge_correct)}" }
+    active_str = if model.challenge_active { "true" } else { "false" }
+    "{\"app_id\":\"twitter\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"posts\":[${p_j}],\"petnames\":[${pet_j}],\"identities\":[${id_j}],\"challenge\":{\"active\":${active_str},\"set\":${U64.to_str(model.challenge_set)},\"round\":${U64.to_str(model.challenge_round)},\"score\":${I64.to_str(model.challenge_score)},\"banked\":${I64.to_str(model.challenge_banked)},\"tries\":${U64.to_str(model.challenge_tries)},\"streak\":${U64.to_str(model.challenge_streak)}${correct_suffix}}}"
 }
 
 encode_post : Post -> Str
@@ -394,10 +468,14 @@ snapshot = |model| {
     pet_j = Str.join_with(List.map(model.petnames, encode_petname), ",")
     id_j = Str.join_with(List.map(model.identities, encode_identity), ",")
     base = "{\"v\":\"TW1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"posts\":[${p_j}],\"petnames\":[${pet_j}],\"identities\":[${id_j}]"
+    hint_str = if model.challenge_hint_used { "true" } else { "false" }
+    active_str = if model.challenge_active { "true" } else { "false" }
+    over_str = if model.challenge_over { "true" } else { "false" }
+    won_str = if model.challenge_won { "true" } else { "false" }
     if model.challenge_set == 0 {
         Str.concat(base, "}")
     } else {
-        "${base},\"ch_set\":${U64.to_str(model.challenge_set)},\"ch_round\":${U64.to_str(model.challenge_round)},\"ch_score\":${Line.json_quote(I64.to_str(model.challenge_score))},\"ch_banked\":${Line.json_quote(I64.to_str(model.challenge_banked))},\"ch_tries\":${U64.to_str(model.challenge_tries)},\"ch_streak\":${U64.to_str(model.challenge_streak)},\"ch_hint\":${if model.challenge_hint_used { "true" } else { "false" }},\"ch_active\":${if model.challenge_active { "true" } else { "false" }},\"sr\":${Line.json_quote(model.stdio_reply)}}"
+        "${base},\"ch_set\":${U64.to_str(model.challenge_set)},\"ch_round\":${U64.to_str(model.challenge_round)},\"ch_score\":${Line.json_quote(I64.to_str(model.challenge_score))},\"ch_banked\":${Line.json_quote(I64.to_str(model.challenge_banked))},\"ch_tries\":${U64.to_str(model.challenge_tries)},\"ch_streak\":${U64.to_str(model.challenge_streak)},\"ch_hint\":${hint_str},\"ch_active\":${active_str},\"ch_correct\":${U64.to_str(model.challenge_correct)},\"ch_over\":${over_str},\"ch_won\":${won_str},\"ch_msg\":${Line.json_quote(model.challenge_msg)},\"sr\":${Line.json_quote(model.stdio_reply)}}"
     }
 }
 
@@ -434,7 +512,10 @@ restore = |text| match RocJson.decode(text) {
             ch_score = parse_i64(RocJson.get_string_or(doc, "ch_score", ""))
             ch_banked = parse_i64(RocJson.get_string_or(doc, "ch_banked", ""))
             ch_active = RocJson.get_bool_or(doc, "ch_active", Bool.False)
-            ch_valid = ch_set >= 1 and ch_round >= 1 and ch_round <= 5 and ch_tries <= 3 and ch_streak <= 5 and ch_score.ok and ch_banked.ok and (!ch_active or ch_tries >= 1)
+            ch_correct = RocJson.get_digits_u64_or(doc, "ch_correct", 19, 0)
+            ch_over = RocJson.get_bool_or(doc, "ch_over", ch_set >= 1 and !ch_active)
+            ch_won = RocJson.get_bool_or(doc, "ch_won", ch_score.value >= 300)
+            ch_valid = ch_set >= 1 and ch_round >= 1 and ch_round <= 7 and ch_tries <= 3 and ch_streak <= 6 and ch_correct <= 6 and ch_score.ok and ch_banked.ok
             sr = RocJson.get_string_or(doc, "sr", "")
             {
                 posts: posts,
@@ -454,6 +535,10 @@ restore = |text| match RocJson.decode(text) {
                 challenge_tries: if ch_valid { ch_tries } else { 3 },
                 challenge_streak: if ch_valid { ch_streak } else { 0 },
                 challenge_hint_used: ch_valid and RocJson.get_bool_or(doc, "ch_hint", Bool.False),
+                challenge_correct: if ch_valid { ch_correct } else { 0 },
+                challenge_over: ch_valid and ch_over,
+                challenge_won: ch_valid and ch_over and ch_won,
+                challenge_msg: if ch_valid { RocJson.get_string_or(doc, "ch_msg", "") } else { "" },
             }
         }
 }
@@ -482,289 +567,281 @@ tail_after_first_space = |s| {
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 skip_non_spaces : List(U8), U64, U64 -> U64
 skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 
-# --- Arcade challenge: Viral Timeline --------------------------------------
-#
-# 5 escalating rounds per set. Each round shows a fixed mini-feed and asks
-# how many posts carry a hashtag/mention, or how many distinct authors
-# posted. Answers are computed from the feed below, never stored.
-# Scoring 100/60/30 by try plus streak bonus; hint costs 25 once per
-# round; reaching 300 by the end of round 5 wins. `next` banks a finished
-# set and starts a harder one; `challenge` restarts; `reset` clears all.
 
-button_row = "[Challenge] [Hint] [Next] [Help] [Reset]"
-challenge_help = "Arcade: challenge starts 5 rounds, answer <n> guesses a feed count (3 tries per round), hint costs 25 points, next banks a finished set and starts a harder one. Reach 300 points to win."
-challenge_goal : I64
-challenge_goal = 300
+# --- Challenge mode --------------------------------------------------------
+# 6 escalating rounds about this app's own behaviour. Correct: base points
+# (100/150/200/250/300/400, +50 per extra level) + 25 per current streak.
+# Wrong: -1 of 3 lives (challenge_tries) and advance. Hint: -25 once per
+# round. Win at >=4/6. `next` after game over banks the score into a harder
+# run (level+1 in challenge_set: more points, answer positions rotated).
+# Idle state (challenge_set == 0) adds nothing to records or snapshots, so
+# both stay byte-identical to the pre-existing format.
+
+challenge_help = "Challenge: challenge starts a 6-round quiz about this app, answer <n> or bare 1-4 answers, hint costs 25 once per round, a wrong answer costs 1 of 3 lives, win with at least 4/6, next after game over banks your score into a harder run, challenge off or quit exits."
+
+challenge_questions : List(Question)
+challenge_questions = [
+    {
+        prompt: "What is the maximum post length this app accepts?",
+        options: ["140 Unicode scalars", "280 Unicode scalars", "500 Unicode scalars", "1000 Unicode scalars"],
+        answer: 2,
+        hint: "One scalar over the cap is refused-oversize; think classic tweet length, doubled.",
+        points: 100,
+    },
+    {
+        prompt: "A post with an empty id auto-generates which id form?",
+        options: ["tw-<seq>", "post-<seq>", "tweet-<seq>", "id-<seq>"],
+        answer: 1,
+        hint: "The prefix is this app's two-letter shorthand, then the sequence number.",
+        points: 150,
+    },
+    {
+        prompt: "ATProto verification rejects a DID unless it starts with which prefix (and the signature is valid)?",
+        options: ["did:plc: only", "@", "did:", "https://"],
+        answer: 3,
+        hint: "Any DID method is allowed; the check is on the scheme before the method.",
+        points: 200,
+    },
+    {
+        prompt: "A JSON poll command assigns the new poll which id?",
+        options: ["poll-0 always", "the question text", "tw-<seq>", "poll-<n> where n is the poll count plus 1"],
+        answer: 4,
+        hint: "Ids are 1-based: the first poll created is poll-1.",
+        points: 250,
+    },
+    {
+        prompt: "Verifying a known DID again with a rev that is not strictly increasing gives which outcome?",
+        options: ["atproto-verified", "atproto-non-monotonic-rev", "atproto-rejected", "bad_args"],
+        answer: 2,
+        hint: "Revisions must move forward only; a stale rev is named for that monotonicity rule.",
+        points: 300,
+    },
+    {
+        prompt: "Which statement about snapshot/restore in this app is true?",
+        options: ["Polls are restored from the snapshot", "Petnames are dropped on restore", "The snapshot version is TW2", "Polls reset to empty on restore (they are not serialized)"],
+        answer: 4,
+        hint: "Posts, petnames and identities round-trip under version TW1; one JSON-only feature does not.",
+        points: 400,
+    },
+]
+
+parse_choice : Str -> U64
+parse_choice = |text| match text {
+    "1" => 1
+    "2" => 2
+    "3" => 3
+    "4" => 4
+    _ => 0
+}
+
+question_at : U64 -> Question
+question_at = |round| {
+    fallback = { prompt: "", options: ["", "", "", ""], answer: 1, hint: "", points: 0 }
+    if round >= 1 and round <= 6 { List.get(challenge_questions, round - 1) ?? fallback } else { fallback }
+}
+
+shift_of : U64 -> U64
+shift_of = |level| {
+    raw = if level == 0 { 0 } else { level - 1 }
+    if raw >= 12 { 0 } else if raw >= 8 { raw - 8 } else if raw >= 4 { raw - 4 } else { raw }
+}
+
+correct_pos : Question, U64 -> U64
+correct_pos = |q, shift| if q.answer > shift { q.answer - shift } else { q.answer + 4 - shift }
+
+option_at : Question, U64, U64 -> Str
+option_at = |q, pos, shift| {
+    idx = if pos + shift > 4 { pos + shift - 4 } else { pos + shift }
+    List.get(q.options, idx - 1) ?? ""
+}
+
+challenge_grade : U64, I64 -> Str
+challenge_grade = |correct, score|
+    if correct >= 6 { "S" } else if correct == 5 { "A" } else if score >= 600 { "B" } else { "C" }
+
+button_row : Model -> Str
+button_row = |model|
+    if model.challenge_active or model.challenge_over {
+        "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]"
+    } else {
+        "[Challenge] [Hint] [Next] [Help] [Reset]"
+    }
 
 hud_line : Model -> Str
-hud_line = |model| "Goal: ${I64.to_str(challenge_goal)} | Score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Round: ${U64.to_str(model.challenge_round)}/5 | Tries: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}"
+hud_line = |model|
+    if model.challenge_active or model.challenge_over {
+        hud_text(model)
+    } else {
+        "Score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Round: ${U64.to_str(model.challenge_round)}/6 | Lives: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)} | Correct: ${U64.to_str(model.challenge_correct)}/6 [Challenge]"
+    }
+
+hud_text : Model -> Str
+hud_text = |model| {
+    shown_round = if model.challenge_round > 6 { 6 } else { model.challenge_round }
+    head = "CHALLENGE Lv${U64.to_str(model.challenge_set)} Round ${U64.to_str(shown_round)}/6 Score ${I64.to_str(model.challenge_score)} Banked ${I64.to_str(model.challenge_banked)} Lives ${U64.to_str(model.challenge_tries)} Streak ${U64.to_str(model.challenge_streak)} Correct ${U64.to_str(model.challenge_correct)}/6"
+    danger = if model.challenge_tries == 1 and !model.challenge_over { " DANGER: last life!" } else { "" }
+    msg = if model.challenge_msg == "" { "" } else { "${model.challenge_msg} " }
+    if model.challenge_over {
+        banner = if model.challenge_won {
+            grade = challenge_grade(model.challenge_correct, model.challenge_score)
+            "*** CHALLENGE WON *** Grade: ${grade} Correct ${U64.to_str(model.challenge_correct)}/6 Score ${I64.to_str(model.challenge_score)} Lives left ${U64.to_str(model.challenge_tries)}. Type next to bank your score into a harder run, or challenge off to exit."
+        } else {
+            "*** CHALLENGE LOST *** Correct ${U64.to_str(model.challenge_correct)}/6 (need 4) Score ${I64.to_str(model.challenge_score)}. Type next to bank your score into a harder run, or challenge off to exit."
+        }
+        "${msg}${head} ${banner} ${button_row(model)}"
+    } else {
+        q = question_at(model.challenge_round)
+        shift = shift_of(model.challenge_set)
+        o1 = option_at(q, 1, shift)
+        o2 = option_at(q, 2, shift)
+        o3 = option_at(q, 3, shift)
+        o4 = option_at(q, 4, shift)
+        "${msg}${head}${danger} Q${U64.to_str(model.challenge_round)}: ${q.prompt} 1) ${o1} 2) ${o2} 3) ${o3} 4) ${o4} ${button_row(model)}"
+    }
+}
 
 reset_model : Model -> Model
 reset_model = |_model| { ..init(0), outcome: "reset", stdio_reply: "RESET twitter posts=0. ${challenge_help}" }
 
-challenge_feed : U64, U64 -> List(Str)
-challenge_feed = |set, round| {
-    if set == 1 and round == 1 {
-        ["alice|hello #roc", "bob|hi @alice #roc", "alice|again #id"]
-    } else if set == 1 and round == 2 {
-        ["alice|one", "bob|two", "alice|three", "cara|four"]
-    } else if set == 1 and round == 3 {
-        ["bob|@alice yes", "cara|@alice no", "alice|@bob hi", "dan|plain"]
-    } else if set == 1 and round == 4 {
-        ["alice|#id one", "bob|#id two #roc", "cara|none", "dan|#id three", "alice|#roc"]
-    } else if set == 1 {
-        ["alice|a", "bob|b", "cara|c", "bob|d", "dan|e", "alice|f"]
-    } else if set == 2 and round == 1 {
-        ["alice|#roc a", "bob|#roc b", "cara|#id", "dan|#roc c", "alice|x", "bob|#roc d"]
-    } else if set == 2 and round == 2 {
-        ["alice|@cara hi", "bob|@cara yo", "cara|@bob hi", "dan|@cara ok", "alice|plain", "erin|@cara !"]
-    } else if set == 2 and round == 3 {
-        ["alice|1", "bob|2", "cara|3", "dan|4", "erin|5", "bob|6", "alice|7"]
-    } else if set == 2 and round == 4 {
-        ["alice|#id a", "bob|#roc", "cara|#id b", "dan|#id c", "erin|x", "alice|#id d", "bob|#id e"]
-    } else if set == 2 {
-        ["alice|@dan a", "bob|@dan b", "cara|@erin", "dan|@alice", "erin|@dan c", "alice|@dan d", "bob|x", "cara|@dan e"]
-    } else if round == 1 {
-        ["alice|#roc", "bob|#roc", "cara|#roc", "dan|#id", "erin|#roc", "fred|x", "alice|#roc", "bob|#id"]
-    } else if round == 2 {
-        ["alice|1", "bob|2", "cara|3", "dan|4", "erin|5", "fred|6", "alice|7", "bob|8"]
-    } else if round == 3 {
-        ["alice|@erin a", "bob|@erin b", "cara|@dan", "dan|@erin c", "erin|@alice", "fred|@erin d", "alice|x", "bob|@erin e", "cara|@erin f"]
-    } else if round == 4 {
-        ["alice|#id", "bob|#id", "cara|#roc", "dan|#id", "erin|#id", "fred|#roc", "alice|#id", "bob|x", "cara|#id"]
+start_challenge : Model, U64, I64 -> Model
+start_challenge = |model, level, banked| {
+    m1 = {
+        ..model,
+        outcome: "challenge-started",
+        challenge_active: Bool.True,
+        challenge_set: level,
+        challenge_round: 1,
+        challenge_score: 0,
+        challenge_banked: banked,
+        challenge_tries: 3,
+        challenge_streak: 0,
+        challenge_hint_used: Bool.False,
+        challenge_correct: 0,
+        challenge_over: Bool.False,
+        challenge_won: Bool.False,
+        challenge_msg: if level > 1 { "Harder run! Answers rotated, +50 pts per question." } else { "Challenge started! Win with at least 4/6." },
+    }
+    { ..m1, stdio_reply: hud_text(m1) }
+}
+
+exit_challenge : Model -> Model
+exit_challenge = |model| {
+    ..model,
+    outcome: "challenge-off",
+    challenge_active: Bool.False,
+    challenge_set: 0,
+    challenge_round: 0,
+    challenge_score: 0,
+    challenge_banked: 0,
+    challenge_tries: 3,
+    challenge_streak: 0,
+    challenge_hint_used: Bool.False,
+    challenge_correct: 0,
+    challenge_over: Bool.False,
+    challenge_won: Bool.False,
+    challenge_msg: "",
+    stdio_reply: "CHALLENGE_OFF [Challenge]",
+}
+
+answer_challenge : Model, U64 -> Model
+answer_challenge = |model, n| {
+    if model.challenge_over {
+        { ..model, stdio_reply: hud_text(model) }
+    } else if n < 1 or n > 4 {
+        { ..model, outcome: "challenge-bad-answer", stdio_reply: "ERR: answer 1-4 ${button_row(model)}" }
     } else {
-        ["alice|1", "bob|2", "cara|3", "dan|4", "erin|5", "fred|6", "gina|7", "alice|8", "bob|9", "cara|10"]
+        q = question_at(model.challenge_round)
+        shift = shift_of(model.challenge_set)
+        right = correct_pos(q, shift)
+        if n == right {
+            gained = (q.points + (model.challenge_set - 1) * 50 + model.challenge_streak * 25).to_i64_wrap()
+            advance({
+                ..model,
+                outcome: "challenge-correct",
+                challenge_score: model.challenge_score + gained,
+                challenge_streak: model.challenge_streak + 1,
+                challenge_correct: model.challenge_correct + 1,
+                challenge_msg: "Correct! +${I64.to_str(gained)}.",
+            })
+        } else {
+            advance({
+                ..model,
+                outcome: "challenge-wrong",
+                challenge_tries: if model.challenge_tries == 0 { 0 } else { model.challenge_tries - 1 },
+                challenge_streak: 0,
+                challenge_msg: "Wrong. Correct answer was ${U64.to_str(right)}. -1 life.",
+            })
+        }
     }
 }
 
-challenge_needle : U64, U64 -> Str
-challenge_needle = |set, round| {
-    if set == 1 and round == 1 {
-        "#roc"
-    } else if set == 1 and round == 2 {
-        ""
-    } else if set == 1 and round == 3 {
-        "@alice"
-    } else if set == 1 and round == 4 {
-        "#id"
-    } else if set == 1 {
-        ""
-    } else if set == 2 and round == 1 {
-        "#roc"
-    } else if set == 2 and round == 2 {
-        "@cara"
-    } else if set == 2 and round == 3 {
-        ""
-    } else if set == 2 and round == 4 {
-        "#id"
-    } else if set == 2 {
-        "@dan"
-    } else if round == 1 {
-        "#roc"
-    } else if round == 2 {
-        ""
-    } else if round == 3 {
-        "@erin"
-    } else if round == 4 {
-        "#id"
-    } else {
-        ""
+advance : Model -> Model
+advance = |model| {
+    next_round = model.challenge_round + 1
+    dead = model.challenge_tries == 0
+    done = dead or next_round > 6
+    won = !dead and model.challenge_correct >= 4
+    m1 = {
+        ..model,
+        challenge_round: next_round,
+        challenge_hint_used: Bool.False,
+        challenge_over: done,
+        challenge_won: if done { won } else { Bool.False },
+        outcome: if done and won { "challenge-won" } else if done { "challenge-lost" } else { model.outcome },
     }
+    { ..m1, stdio_reply: hud_text(m1) }
 }
 
-feed_author : Str -> Str
-feed_author = |entry| List.get(Str.split_on(entry, "|"), 0) ?? ""
-
-distinct_authors : List(Str) -> U64
-distinct_authors = |feed| {
-    authors = List.fold(feed, [], |acc, entry| {
-        author = feed_author(entry)
-        if List.any(acc, |a| a == author) { acc } else { List.append(acc, author) }
-    })
-    List.len(authors)
-}
-
-challenge_answer : U64, U64 -> U64
-challenge_answer = |set, round| {
-    feed = challenge_feed(set, round)
-    needle = challenge_needle(set, round)
-    if needle == "" {
-        distinct_authors(feed)
-    } else {
-        List.count_if(feed, |entry| Str.contains(entry, needle))
-    }
-}
-
-challenge_prompt : Model -> Str
-challenge_prompt = |model| {
-    needle = challenge_needle(model.challenge_set, model.challenge_round)
-    if needle == "" {
-        "How many distinct authors posted in this feed?"
-    } else {
-        "How many posts mention ${needle} in this feed?"
-    }
-}
-
-challenge_hint_text : Model -> Str
-challenge_hint_text = |model| {
-    answer = challenge_answer(model.challenge_set, model.challenge_round)
-    needle = challenge_needle(model.challenge_set, model.challenge_round)
-    low = if answer > 1 { answer - 1 } else { 0 }
-    step = if needle == "" {
-        "list each author once, skipping repeats"
-    } else {
-        "scan top to bottom and tally only posts containing ${needle}"
-    }
-    "the answer is between ${U64.to_str(low)} and ${U64.to_str(answer + 1)}; first step: ${step}."
-}
-
-try_points : U64 -> I64
-try_points = |tries| match tries {
-    3 => 100
-    2 => 60
-    _ => 30
-}
-
-streak_bonus : U64 -> I64
-streak_bonus = |streak| match streak {
-    0 => 0
-    1 => 10
-    2 => 20
-    3 => 30
-    _ => 40
-}
-
-challenge_grade : I64 -> Str
-challenge_grade = |score| if score >= 500 { "S" } else if score >= 400 { "A" } else if score >= 300 { "B" } else if score >= 200 { "C" } else { "D" }
-
-finish_banner : I64 -> Str
-finish_banner = |score| if score >= challenge_goal { "WIN! You went viral and reached the ${I64.to_str(challenge_goal)}-point goal!" } else { "LOSE - the timeline scrolled past below the ${I64.to_str(challenge_goal)}-point goal." }
-
-start_challenge : Model -> Model
-start_challenge = |model| { ..model, outcome: "challenge-started", challenge_active: Bool.True, challenge_set: 1, challenge_round: 1, challenge_score: 0, challenge_banked: 0, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, stdio_reply: "CHALLENGE started! Reach ${I64.to_str(challenge_goal)} points in 5 rounds. Round 1/5: ${challenge_prompt({ ..model, challenge_set: 1, challenge_round: 1 })} Feed: ${Str.join_with(challenge_feed(1, 1), " ; ")} Answer with answer <n>." }
-
-correct_answer : Model -> Model
-correct_answer = |model| {
-    points = try_points(model.challenge_tries) + streak_bonus(model.challenge_streak)
-    score = model.challenge_score + points
-    streak = model.challenge_streak + 1
-    if model.challenge_round < 5 {
-        next_round = model.challenge_round + 1
-        { ..model, outcome: "challenge-correct", challenge_score: score, challenge_streak: streak, challenge_round: next_round, challenge_tries: 3, challenge_hint_used: Bool.False, stdio_reply: "Correct! +${I64.to_str(points)} points (score ${I64.to_str(score)}, streak ${U64.to_str(streak)}). Round ${U64.to_str(next_round)}/5: ${challenge_prompt({ ..model, challenge_round: next_round })} Feed: ${Str.join_with(challenge_feed(model.challenge_set, next_round), " ; ")}" }
-    } else {
-        { ..model, outcome: "challenge-finished", challenge_active: Bool.False, challenge_score: score, challenge_streak: streak, stdio_reply: "Correct! +${I64.to_str(points)} points. ${finish_banner(score)} Final score ${I64.to_str(score)}, grade ${challenge_grade(score)}. Type next to bank it and start a harder set, or challenge to restart." }
-    }
-}
-
-wrong_answer : Model -> Model
-wrong_answer = |model| {
-    tries = model.challenge_tries - 1
-    answer = challenge_answer(model.challenge_set, model.challenge_round)
-    if tries > 0 {
-        message = if tries == 1 { "Wrong. DANGER: last try! One try left in round ${U64.to_str(model.challenge_round)}/5." } else { "Wrong. ${U64.to_str(tries)} tries left in round ${U64.to_str(model.challenge_round)}/5." }
-        { ..model, outcome: "challenge-wrong", challenge_tries: tries, stdio_reply: message }
-    } else if model.challenge_round < 5 {
-        next_round = model.challenge_round + 1
-        { ..model, outcome: "challenge-wrong", challenge_round: next_round, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, stdio_reply: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. Round ${U64.to_str(next_round)}/5: ${challenge_prompt({ ..model, challenge_round: next_round })} Feed: ${Str.join_with(challenge_feed(model.challenge_set, next_round), " ; ")}" }
-    } else {
-        { ..model, outcome: "challenge-finished", challenge_active: Bool.False, challenge_tries: 0, challenge_streak: 0, stdio_reply: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. ${finish_banner(model.challenge_score)} Final score ${I64.to_str(model.challenge_score)}, grade ${challenge_grade(model.challenge_score)}. Type next to bank it and start a harder set, or challenge to restart." }
-    }
-}
-
-handle_answer_value : Model, U64, Bool -> Model
-handle_answer_value = |model, value, parsed_ok| {
-    if !model.challenge_active {
-        { ..model, outcome: "challenge-inactive", stdio_reply: "ERR: no challenge round is active. Type challenge to start." }
-    } else if !parsed_ok {
-        { ..model, outcome: "challenge-bad-answer", stdio_reply: "Answer with a whole number, like answer 2. No try used." }
-    } else if value == challenge_answer(model.challenge_set, model.challenge_round) {
-        correct_answer(model)
-    } else {
-        wrong_answer(model)
-    }
-}
-
-handle_answer : Model, Str -> Model
-handle_answer = |model, raw| {
-    parsed = parse_u64(tail_after_first_space(raw))
-    handle_answer_value(model, parsed.value, parsed.ok)
-}
-
-handle_hint : Model -> Model
-handle_hint = |model| {
-    if !model.challenge_active {
-        { ..model, outcome: "challenge-inactive", stdio_reply: "ERR: no hint available - no challenge round is active. Type challenge to start." }
+hint_challenge : Model -> Model
+hint_challenge = |model| {
+    if model.challenge_over {
+        { ..model, stdio_reply: hud_text(model) }
     } else if model.challenge_hint_used {
-        { ..model, outcome: "challenge-hint", stdio_reply: "Hint already used this round: ${challenge_hint_text(model)}" }
+        m1 = { ..model, outcome: "challenge-hint", challenge_msg: "Hint already used this round (no charge)." }
+        { ..m1, stdio_reply: hud_text(m1) }
     } else {
-        score = model.challenge_score - 25
-        { ..model, outcome: "challenge-hint", challenge_score: score, challenge_hint_used: Bool.True, stdio_reply: "Hint (-25 points, score ${I64.to_str(score)}): ${challenge_hint_text(model)}" }
+        q = question_at(model.challenge_round)
+        m1 = {
+            ..model,
+            outcome: "challenge-hint",
+            challenge_score: model.challenge_score - 25,
+            challenge_hint_used: Bool.True,
+            challenge_msg: "Hint (-25): ${q.hint}",
+        }
+        { ..m1, stdio_reply: hud_text(m1) }
     }
 }
 
-handle_next : Model -> Model
-handle_next = |model| {
-    if model.challenge_active {
-        { ..model, outcome: "challenge-active", stdio_reply: "Finish this set first - round ${U64.to_str(model.challenge_round)}/5 is still in play." }
-    } else if model.challenge_set == 0 {
-        { ..model, outcome: "challenge-inactive", stdio_reply: "ERR: no finished challenge to bank. Type challenge to start." }
-    } else {
+next_challenge : Model -> Model
+next_challenge = |model| {
+    if model.challenge_over {
         banked = model.challenge_banked + model.challenge_score
-        set = model.challenge_set + 1
-        { ..model, outcome: "challenge-started", challenge_active: Bool.True, challenge_set: set, challenge_round: 1, challenge_score: 0, challenge_banked: banked, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, stdio_reply: "Banked ${I64.to_str(model.challenge_score)} points (banked total ${I64.to_str(banked)}). Harder set ${U64.to_str(set)}: round 1/5, goal ${I64.to_str(challenge_goal)}. ${challenge_prompt({ ..model, challenge_set: set, challenge_round: 1 })} Feed: ${Str.join_with(challenge_feed(set, 1), " ; ")}" }
+        m1 = start_challenge(model, model.challenge_set + 1, banked)
+        m2 = { ..m1, outcome: "challenge-next", challenge_msg: "Banked ${I64.to_str(model.challenge_score)} (total ${I64.to_str(banked)}). Harder run Lv${U64.to_str(model.challenge_set + 1)}!" }
+        { ..m2, stdio_reply: hud_text(m2) }
+    } else {
+        m1 = { ..model, outcome: "challenge-next", challenge_msg: "Answer the current question first." }
+        { ..m1, stdio_reply: hud_text(m1) }
     }
 }
 
 challenge_lines : Model -> List(Str)
 challenge_lines = |model| {
-    if model.challenge_set == 0 {
-        ["No challenge yet. Type challenge (or tap Challenge) to play Viral Timeline.", challenge_help]
-    } else if model.challenge_active {
-        base = [
-            "Challenge set ${U64.to_str(model.challenge_set)} - round ${U64.to_str(model.challenge_round)}/5 - goal ${I64.to_str(challenge_goal)}",
-            challenge_prompt(model),
-            Str.concat("Feed: ", Str.join_with(challenge_feed(model.challenge_set, model.challenge_round), " ; ")),
-            "Score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Tries left: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}",
-            model.stdio_reply,
-        ]
-        with_danger = if model.challenge_tries == 1 { List.append(base, "DANGER: last try!") } else { base }
-        with_final = if model.challenge_round == 5 and model.challenge_score < challenge_goal { List.append(with_danger, "DANGER: final round - you need ${I64.to_str(challenge_goal - model.challenge_score)} more points to win!") } else { with_danger }
-        if model.challenge_hint_used { List.append(with_final, "Hint: ${challenge_hint_text(model)}") } else { with_final }
+    if model.challenge_active or model.challenge_over {
+        [hud_text(model)]
     } else {
-        [
-            finish_banner(model.challenge_score),
-            "Final score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Grade: ${challenge_grade(model.challenge_score)}",
-            model.stdio_reply,
-            "Type next to bank ${I64.to_str(model.challenge_score)} points and start a harder set, or challenge to restart.",
-        ]
+        ["[Challenge] Type challenge for a 6-round quiz about this app: answer <n> or 1-4, hint -25, 3 lives, win at 4/6.", challenge_help]
     }
 }
 
 challenge_cards = |model| List.map(challenge_lines(model), |line| Ui.note(line))
-
-digit_u64 : U8 -> U64
-digit_u64 = |b| match b {
-    48 => 0
-    49 => 1
-    50 => 2
-    51 => 3
-    52 => 4
-    53 => 5
-    54 => 6
-    55 => 7
-    56 => 8
-    _ => 9
-}
 
 digit_i64 : U8 -> I64
 digit_i64 = |b| match b {
@@ -778,13 +855,6 @@ digit_i64 = |b| match b {
     55 => 7
     56 => 8
     _ => 9
-}
-
-parse_u64 : Str -> { value : U64, ok : Bool }
-parse_u64 = |text| {
-    bytes = Str.to_utf8(text)
-    parsed = List.fold(bytes, { value: 0, ok: Bool.True }, |acc, b| if b >= 48 and b <= 57 { if acc.value > 999999999 { acc } else { { value: acc.value * 10 + digit_u64(b), ok: acc.ok } } } else { { value: acc.value, ok: Bool.False } })
-    { value: parsed.value, ok: parsed.ok and !List.is_empty(bytes) }
 }
 
 parse_i64_digits : List(U8) -> { value : I64, ok : Bool }
@@ -827,114 +897,100 @@ expect {
     List.len(restored.posts) == 1 and restore("bad").events == 0
 }
 
-## Challenge oracle: button row and HUD are declared in the semantic view.
-expect Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
-    and Str.contains(view(init(0)), "Goal: 300")
-    and Str.contains(view(init(0)), "Round: 0/5")
+## Challenge oracle: idle view advertises [Challenge]; a started run shows
+## the HUD and the exact declared button row; help advertises challenge.
+expect Str.contains(view(init(0)), "[Challenge]")
+    and Str.contains(view(init(0)), "Round: 0/6")
+    and Str.contains(view(update(init(0), 1, "challenge")), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
     and Str.contains(update(init(0), 1, "help").stdio_reply, "challenge")
 
-## Challenge oracle: set 1 answers counted by hand (2 posts mention #roc,
-## 3 distinct authors, 2 mention @alice, 3 mention #id, 4 distinct
-## authors), all first-try: 100+110+120+130+140 = 600, WIN, grade S;
-## next banks 600 and starts harder set 2 (answer 4); tool posts survive.
+## Challenge oracle: win to completion. Answers 2,1,3,4,2,4; hint in
+## round 2 costs 25 once (second hint free). Score: 100, hint to 75,
+## +175, +250, +325, +400, +525 = 1750, grade S. `next` banks 1750 into
+## harder Lv2 (answers rotated: Q1 correct is now 1, worth 100+50=150);
+## existing posts survive play.
 expect {
     p1 = update(init(0), 1, "post Hello world")
     c1 = update(p1, 1, "challenge")
     c2 = update(c1, 1, "answer 2")
-    c3 = update(c2, 1, "answer 3")
-    c4 = update(c3, 1, "answer 2")
-    c5 = update(c4, 1, "answer 3")
-    c6 = update(c5, 1, "answer 4")
-    n1 = update(c6, 1, "next")
-    c1.challenge_active and c1.challenge_round == 1
-        and c2.challenge_score == 100 and c3.challenge_score == 210
-        and c4.challenge_score == 330 and c5.challenge_score == 460
-        and c6.challenge_score == 600 and !c6.challenge_active
-        and List.len(c6.posts) == 1
-        and Str.contains(c6.stdio_reply, "WIN")
-        and Str.contains(c6.stdio_reply, "grade S")
-        and List.any(challenge_lines(c6), |l| Str.contains(l, "Grade: S"))
-        and restore(snapshot(c6)) == c6
-        and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_round == 1
-        and n1.challenge_score == 0 and n1.challenge_banked == 600
-        and challenge_answer(2, 1) == 4
-}
-
-## Challenge oracle: second-try 60, third-try 30 + 10 streak bonus,
-## last try raises DANGER in reply and lines; bad answer uses no try.
-expect {
-    c1 = update(init(0), 1, "challenge")
-    bad = update(c1, 1, "answer nope")
-    w1 = update(c1, 1, "answer 999")
-    a1 = update(w1, 1, "answer 2")
-    w2 = update(a1, 1, "answer 999")
-    w3 = update(w2, 1, "answer 999")
-    a2 = update(w3, 1, "answer 3")
-    bad.challenge_tries == 3
-        and w1.challenge_tries == 2 and a1.challenge_score == 60 and a1.challenge_streak == 1
-        and w3.challenge_tries == 1
-        and Str.contains(w3.stdio_reply, "DANGER")
-        and List.any(challenge_lines(w3), |l| Str.contains(l, "DANGER"))
-        and a2.challenge_score == 100 and a2.challenge_round == 3
-}
-
-## Challenge oracle: hint costs 25 once per round, gives a range and a
-## first step, uses no try; hint with no challenge is an error reply.
-expect {
-    c1 = update(init(0), 1, "challenge")
-    h1 = update(c1, 1, "hint")
+    h1 = update(c2, 1, "hint")
     h2 = update(h1, 1, "hint")
-    a1 = update(h2, 1, "answer 2")
-    h1.challenge_score == -25 and h1.challenge_hint_used and h1.challenge_tries == 3
-        and Str.contains(h1.stdio_reply, "between 1 and 3")
-        and h2.challenge_score == -25
-        and a1.challenge_score == 75 and a1.challenge_round == 2
-        and Str.contains(update(init(0), 1, "hint").stdio_reply, "ERR")
+    c3 = update(h2, 1, "1")
+    c4 = update(c3, 1, "answer 3")
+    c5 = update(c4, 1, "4")
+    c6 = update(c5, 1, "answer 2")
+    c7 = update(c6, 1, "4")
+    n1 = update(c7, 1, "next")
+    n2 = update(n1, 1, "answer 1")
+    c1.challenge_active and c1.challenge_round == 1
+        and c2.challenge_score == 100
+        and h1.challenge_score == 75 and h1.challenge_hint_used and h2.challenge_score == 75
+        and c7.challenge_over and c7.challenge_won and c7.challenge_correct == 6
+        and c7.challenge_score == 1750 and c7.challenge_tries == 3
+        and List.len(c7.posts) == 1
+        and Str.contains(c7.stdio_reply, "CHALLENGE WON")
+        and Str.contains(c7.stdio_reply, "Grade: S")
+        and n1.challenge_set == 2 and n1.challenge_round == 1 and !n1.challenge_over
+        and n1.challenge_score == 0 and n1.challenge_banked == 1750 and n1.challenge_tries == 3
+        and n2.challenge_correct == 1 and n2.challenge_score == 150
 }
 
-## Challenge oracle: losing every round (3 wrong each) ends at 0 with
-## LOSE + grade D; next still banks and starts set 2; reset clears all.
+## Challenge oracle: win at exactly 4/6 (first four correct = 850, grade
+## B, 1 life left); lose by running out of lives (wrong 1,2,1 against
+## answers 2,1,3) with DANGER at 1 life; `next` still banks into Lv2;
+## `challenge off` and `quit` exit, idle `quit` still says BYE and a bare
+## digit while idle is still an unknown command.
 expect {
-    c1 = update(init(0), 1, "challenge")
-    w1 = update(c1, 1, "answer 999")
-    w2 = update(w1, 1, "answer 999")
-    w3 = update(w2, 1, "answer 999")
-    w4 = update(w3, 1, "answer 999")
-    w5 = update(w4, 1, "answer 999")
-    w6 = update(w5, 1, "answer 999")
-    w7 = update(w6, 1, "answer 999")
-    w8 = update(w7, 1, "answer 999")
-    w9 = update(w8, 1, "answer 999")
-    w10 = update(w9, 1, "answer 999")
-    w11 = update(w10, 1, "answer 999")
-    w12 = update(w11, 1, "answer 999")
-    w13 = update(w12, 1, "answer 999")
-    w14 = update(w13, 1, "answer 999")
-    w15 = update(w14, 1, "answer 999")
-    n1 = update(w15, 1, "next")
-    r1 = update(n1, 1, "reset")
-    w3.challenge_round == 2 and w3.challenge_tries == 3
-        and !w15.challenge_active and w15.challenge_round == 5 and w15.challenge_score == 0
-        and Str.contains(w15.stdio_reply, "LOSE")
-        and List.any(challenge_lines(w15), |l| Str.contains(l, "Grade: D"))
-        and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_banked == 0
-        and r1.challenge_set == 0 and List.is_empty(r1.posts)
+    w1 = update(init(0), 1, "challenge")
+    w2 = update(w1, 1, "2")
+    w3 = update(w2, 1, "1")
+    w4 = update(w3, 1, "3")
+    w5 = update(w4, 1, "4")
+    w6 = update(w5, 1, "1")
+    w7 = update(w6, 1, "1")
+    l1 = update(init(0), 1, "challenge")
+    l2 = update(l1, 1, "answer 1")
+    l3 = update(l2, 1, "answer 2")
+    l4 = update(l3, 1, "answer 1")
+    l5 = update(l4, 1, "next")
+    l6 = update(l5, 1, "challenge off")
+    l7 = update(update(init(0), 1, "challenge"), 1, "quit")
+    w7.challenge_over and w7.challenge_won and w7.challenge_correct == 4
+        and w7.challenge_score == 850 and w7.challenge_tries == 1
+        and Str.contains(w7.stdio_reply, "Grade: B")
+        and l2.challenge_tries == 2 and l3.challenge_tries == 1
+        and Str.contains(l3.stdio_reply, "DANGER: last life!")
+        and l4.challenge_over and !l4.challenge_won and l4.challenge_tries == 0
+        and Str.contains(l4.stdio_reply, "CHALLENGE LOST")
+        and l5.challenge_set == 2 and l5.challenge_round == 1 and l5.challenge_tries == 3
+        and !l6.challenge_active and l6.challenge_set == 0 and !l7.challenge_active
+        and update(init(0), 1, "quit").stdio_reply == "BYE"
+        and update(init(0), 1, "1").stdio_reply == "ERR: unknown_command"
 }
 
-## Challenge oracle: mid-challenge snapshot round-trips exactly; legacy
-## TW1 snapshots (no ch_* fields) restore idle with posts unchanged, and
-## an idle snapshot carries no challenge fields at all.
+## Challenge oracle: snapshot round-trips mid-challenge exactly; idle
+## records/snapshot are byte-identical to the pre-existing format; a
+## legacy TW1 snapshot (no ch_* fields) restores exactly and re-snapshots
+## byte-identically with the challenge idle.
 expect {
-    c1 = update(init(0), 1, "challenge")
-    c2 = update(c1, 1, "answer 2")
-    c3 = update(c2, 1, "hint")
-    c4 = update(c3, 1, "answer 999")
     legacy = "{\"v\":\"TW1\",\"events\":1,\"lp\":1,\"pl\":\"post Hello world\",\"outcome\":\"posted\",\"posts\":[{\"id\":\"tw-1\",\"author\":\"guest\",\"body\":\"Hello world\",\"reply_to\":\"\",\"quote_of\":\"\",\"seq\":1}],\"petnames\":[],\"identities\":[]}"
     restored_legacy = restore(legacy)
-    Str.contains(snapshot(c4), "\"ch_set\":1")
-        and restore(snapshot(c4)) == c4
-        and !Str.contains(snapshot(init(0)), "ch_set")
+    idle = update(init(0), 1, "post Hello world")
+    c1 = update(idle, 1, "challenge")
+    c2 = update(c1, 1, "answer 2")
+    c3 = update(c2, 1, "hint")
+    restored = restore(snapshot(c3))
+    snapshot(init(0)) == "{\"v\":\"TW1\",\"events\":0,\"lp\":0,\"pl\":\"\",\"outcome\":\"init\",\"posts\":[],\"petnames\":[],\"identities\":[]}"
+        and records(init(0)) == "{\"app_id\":\"twitter\",\"events\":0,\"last_participant\":0,\"last_payload\":\"\",\"outcome\":\"init\",\"posts\":[],\"petnames\":[],\"identities\":[],\"challenge\":{\"active\":false,\"set\":0,\"round\":0,\"score\":0,\"banked\":0,\"tries\":3,\"streak\":0}}"
+        and !Str.contains(snapshot(idle), "ch_set")
+        and !Str.contains(records(idle), "correct")
+        and snapshot(restored_legacy) == legacy
         and restored_legacy.challenge_set == 0 and !restored_legacy.challenge_active
-        and List.len(restored_legacy.posts) == 1
-        and restored_legacy.outcome == "posted"
+        and List.len(restored_legacy.posts) == 1 and restored_legacy.outcome == "posted"
+        and restored == c3
+        and restored.challenge_round == 2 and restored.challenge_score == 75
+        and restored.challenge_correct == 1 and restored.challenge_hint_used
+        and snapshot(restored) == snapshot(c3)
+        and Str.contains(view(restored), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
 }
+

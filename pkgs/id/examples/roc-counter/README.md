@@ -67,7 +67,7 @@ id world invite "$HOST_NODE" --world arena --admin-token "$WORLD_ADMIN" \
   --name Ada --share --addr "$HOST_ADDR" --no-relay
 ```
 
-Copy the complete single line beginning `idworld:invite:v1:` (not its label).
+Copy the complete single line beginning `id://ticket/` (not its label).
 Transfer it privately to the other device. In that device's Bash terminal,
 paste it at the hidden prompt, rather than putting the bearer in shell history:
 

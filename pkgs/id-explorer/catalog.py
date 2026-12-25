@@ -28,7 +28,9 @@ METADATA_FIELDS = (
 )
 
 
-def validate_store_asset_path(app_id: str, field: str, raw: object, store_dir: Path) -> None:
+def validate_store_asset_path(
+    app_id: str, field: str, raw: object, store_dir: Path
+) -> None:
     if not isinstance(raw, str) or not raw:
         raise ValueError(f"invalid {field} for {app_id}: {raw!r}")
     if not raw.startswith("/try/store/") or re.search(r"[\s?#\0\\]", raw):
@@ -85,10 +87,10 @@ def validate_catalog_metadata(
 
 
 def run_support(id_root: Path) -> dict:
-    """Derive replay and purity facts from app sources with the shared matrix.
+    """Derive replay, purity and command facts from app sources with the shared matrix.
 
     Oracle: `roc-kit.py matrix`, the same source test/store-discovery.test.mjs
-    compares against, so a new challenge seed cannot leave a stale copy behind.
+    compares against, so a new challenge seed or command cannot leave a stale copy behind.
     """
     out = subprocess.run(
         [sys.executable, "-I", str(id_root / "scripts/roc-kit.py"), "matrix", "--json"],
@@ -118,6 +120,14 @@ def run_support(id_root: Path) -> dict:
         "impure": [a["id"] for a in apps if a["hosts"]["world"]["purity"] == "impure"],
         "unsetPurity": [a["id"] for a in apps if a["hosts"]["world"]["purity"] is None],
         "resultKind": dict(sorted(kinds.items())),
+        "lineModeOff": [
+            a["id"] for a in apps if a["hosts"]["stdio"]["line_mode"] is False
+        ],
+        "cliCommands": {
+            a["id"]: a["hosts"]["stdio"]["cli_commands"]
+            for a in apps
+            if a["hosts"]["stdio"]["cli_commands"]
+        },
     }
 
 

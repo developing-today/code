@@ -50,7 +50,7 @@ Unlike container-per-request serverless runtimes, `workerd` multiplexes thousand
 - **Stateless Workers & RPC Service Bindings:** Handle edge routing, auth verification, Wasm execution, and strongly typed inter-Worker RPC (`WorkerEntrypoint`).
 - **SQLite-Backed Durable Objects:** Provide strongly consistent per-entity state (`"storage": "sqlite"` in `wrangler.json`) and WebSocket hibernation.
 - **R2 Jurisdictions:** Support jurisdiction headers (`eu`, `fedramp` where entitled) for regional data residency.
-- **Compatibility Date Governance:** `workerd` versions track maximum supported `compatibility_date` values so runtime upgrades never break older deployed Workers. **Critical API footgun:** uploading a Worker via the Workers Script/Versions API *without* an explicit `compatibility_date` silently defaults to `2021-11-02` (pre-flag baseline)—always pin a current `compatibility_date` in `wrangler.jsonc` and API metadata.
+- **Compatibility Date Governance:** `workerd` versions track maximum supported `compatibility_date` values so runtime upgrades never break older deployed Workers. **Critical API footgun:** uploading a Worker via the Workers Script/Versions API _without_ an explicit `compatibility_date` silently defaults to `2021-11-02` (pre-flag baseline)—always pin a current `compatibility_date` in `wrangler.jsonc` and API metadata.
 - **Self-Hosted Sandbox Boundary:** Upstream `cloudflare/workerd` explicitly warns that standalone `workerd` is **not a hardened sandbox** against V8/runtime implementation bugs; running untrusted or potentially malicious user code in self-hosted `workerd` requires an outer VM or microVM isolation boundary (Cloudflare's hosted platform adds multiple defense-in-depth layers).
 
 ## 4. Concrete Relevance to `developing-today/code`
@@ -58,12 +58,12 @@ Unlike container-per-request serverless runtimes, `workerd` multiplexes thousand
 - **Live Account Topology:** Account `234b866b99ce2b142d7963d8d139cbfa` runs 36 Workers (including `id-launchpad`, `id-explorer`, `atlas-search`, `fleet-hosted`, `pm-service`), 18 D1 DBs, 13 R2 buckets, 8 KV namespaces, and 3 Queues.
 - **Entitlement Boundary Verified:** `dispatch_namespaces` (Workers for Platforms) returned HTTP 403 `code 10121` (not enabled on this account), reinforcing the decision to keep dynamic untrusted Roc validator execution in local/Fleet Wasmtime sandboxes rather than relying on dynamic Worker dispatch.
 - **Compatibility Date Hygiene:** New Workers provisioned in Wave 3+ (including `id-hosted-worker`, `#27686`, with `id-hosted-tenancy` D1 and US/EU R2 buckets) should set `compatibility_date >= 2026-08-04` and omit redundant `nodejs_compat` flags.
-Comparable to Fly.io Machines, Deno Deploy, and AWS Lambda + DynamoDB. Strengths: sub-millisecond isolate warm starts, co-located DO SQLite + WebSockets, zero egress on R2, and browser-standard Wasm + JSPI alignment. Limits: 10 GB per-DO SQLite/D1 practical shard cap, global RTT physics floor, and account-plan entitlements (e.g., Workers for Platforms dispatch namespaces require paid add-on).
+  Comparable to Fly.io Machines, Deno Deploy, and AWS Lambda + DynamoDB. Strengths: sub-millisecond isolate warm starts, co-located DO SQLite + WebSockets, zero egress on R2, and browser-standard Wasm + JSPI alignment. Limits: 10 GB per-DO SQLite/D1 practical shard cap, global RTT physics floor, and account-plan entitlements (e.g., Workers for Platforms dispatch namespaces require paid add-on).
 
 ## 5. Primary Sources
 
-- Cloudflare Changelog, *Node.js compatibility is now enabled by default* (2026-08-04): https://developers.cloudflare.com/changelog/post/2026-08-04-nodejs-compat-default/
-- Cloudflare Workers Docs, *Node.js compatibility* (updated 2026-08-12): https://developers.cloudflare.com/workers/runtime-apis/nodejs/
+- Cloudflare Changelog, _Node.js compatibility is now enabled by default_ (2026-08-04): https://developers.cloudflare.com/changelog/post/2026-08-04-nodejs-compat-default/
+- Cloudflare Workers Docs, _Node.js compatibility_ (updated 2026-08-12): https://developers.cloudflare.com/workers/runtime-apis/nodejs/
 - `cloudflare/workerd` Source, `compatibility-date.capnp`: https://github.com/cloudflare/workerd/blob/main/src/workerd/io/compatibility-date.capnp
 - Related catalog entries: [Security Fail-Closed Jurisdictions](../crosscutting/security-fail-closed-jurisdictions.md), [Declarative Cloudflare & Turso Deploy](../crosscutting/declarative-cf-turso-deploy.md), [Hrana & SQLite WAL](../protocols-standards/hrana-sqlite-wal.md), [Latency Ladder](../crosscutting/latency-ladder.md)
 - Cloudflare Containers, Hyperdrive & Dynamic Worker Loaders

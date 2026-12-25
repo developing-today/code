@@ -21,11 +21,7 @@ Surf := {}.{
     records = report
 
     lines : Model -> List(Str)
-    lines = |m| [
-        "Wake Rush  Bay ${m.stage.to_str()}  ${status(m)}  Score ${m.score.to_str()}",
-        "Safe ${m.safe.to_str()}/3  Towing ${m.tow.to_str()}  Hull ${m.hull.to_str()}  Seconds ${(m.clock / 10).to_str()}",
-        "Steer in Launchpad for real-time play. Enter ocean for Free Sail.",
-    ]
+    lines = readout
 }
 
 Model : {
@@ -33,6 +29,8 @@ Model : {
     clock : U64, hull : U64, tow : U64, safe : U64, pearls : U64,
     stuns : U64, turbo : U64, armor : U64, magnet : U64,
     cooldown : U64, shield : U64,
+    # Transient feedback for the last command; never in the WR1 pack.
+    note : Str,
 }
 
 hearts : U64 -> U64
@@ -49,7 +47,7 @@ launch = |level, seed, lap, stage, score, turbo, armor, magnet| {
     {
         level, seed, lap, stage, score, turbo, armor, magnet,
         clock: duration(level, lap), hull: hearts(level) + armor, tow: 0, safe: 0,
-        pearls: 0, stuns: 0, cooldown: 0, shield: 0,
+        pearls: 0, stuns: 0, cooldown: 0, shield: 0, note: "",
     }
 }
 
@@ -75,28 +73,111 @@ bank = |m| {
     { ..m, safe: count, tow: 0, score: award(m.score, cargo + finish) }
 }
 
+readout : Model -> List(Str)
+readout = |m| {
+    state = status(m)
+    goal = if state == "playing" {
+            "GOAL: tow castaways to the ring; bank all 3 to clear bay ${m.stage.to_str()}/3, lap ${m.lap.to_str()}."
+        } else if state == "upgrade" {
+            "GOAL: pick an upgrade for bay ${(m.stage + 1).to_str()} of 3."
+        } else if state == "won" {
+            "GOAL complete! again starts a faster lap; ocean is Free Sail."
+        } else {
+            "GOAL failed. again retries this level and seed, score reset."
+        }
+    danger = if m.note != "" { "Note: ${m.note}" }
+        else if state == "playing" and m.clock <= 50 {
+            "DANGER: clock low. Bank the tow or grab a pearl for +2 seconds."
+        } else if state == "playing" and m.hull == 1 {
+            "DANGER: one heart left. Dash through charges to stay safe."
+        } else if state == "playing" {
+            "DANGER: krakens charge the ring; a dash bursts through one."
+        } else if state == "upgrade" {
+            "DANGER: hunters speed up every bay; choose for the forecast."
+        } else { "Note: rescue is Last Rescue; ocean is Free Sail." }
+    buttons = if state == "upgrade" {
+            "Buttons: [turbo] [armor] [magnet] [restart] [ocean]"
+        } else if state == "playing" {
+            "Buttons: [dash] [restart] [ocean]"
+        } else { "Buttons: [again] [restart] [ocean]" }
+    [
+        "Wake Rush  Bay ${m.stage.to_str()}  ${state}  Score ${m.score.to_str()}",
+        "Safe ${m.safe.to_str()}/3  Towing ${m.tow.to_str()}  Hull ${m.hull.to_str()}  Seconds ${(m.clock / 10).to_str()}",
+        goal,
+        danger,
+        buttons,
+        "Steer in Launchpad for real-time play. Enter ocean for Free Sail.",
+    ]
+}
+
+## Canonicalise capitalised, bracketed and button-label forms of the
+## player commands. Host events (tick, hit, pickup, dock, pearl,
+## stun) are exact lowercase only, so a capitalised word can never
+## forge one; unknown words are rejected whole with a note.
+canon : Str -> Str
+canon = |text|
+    if text == "Dash" or text == "DASH" or text == "[dash]" { "dash" }
+    else if text == "Turbo" or text == "TURBO" or text == "[turbo]"
+        or text == "Upgrade turbo" or text == "upgrade turbo" { "turbo" }
+    else if text == "Armor" or text == "ARMOR" or text == "[armor]"
+        or text == "Upgrade hull" or text == "upgrade hull" { "armor" }
+    else if text == "Magnet" or text == "MAGNET" or text == "[magnet]"
+        or text == "Upgrade magnet" or text == "upgrade magnet" { "magnet" }
+    else if text == "Again" or text == "AGAIN" or text == "[again]"
+        or text == "Next lap" or text == "next lap" { "again" }
+    else if text == "Restart" or text == "RESTART" or text == "[restart]"
+        or text == "Retry" or text == "retry" { "restart" }
+    else { text }
+
 transition : Model, Str -> Model
-transition = |m, cmd| {
-    if status(m) == "upgrade" {
+transition = |m, raw| {
+    cmd = canon(raw)
+    if cmd == "restart" {
+        # Same level, seed and lap; score resets so a restart can
+        # never farm pearls, stuns or cargo from the abandoned run.
+        next = launch(m.level, m.seed, m.lap, 1, 0, 0, 0, 0)
+        { ..next, note: "Restarted. Bank all 3 in each of 3 bays." }
+    } else if status(m) == "upgrade" {
         if cmd == "turbo" or cmd == "armor" or cmd == "magnet" {
-            launch(m.level, m.seed, m.lap, m.stage + 1, m.score,
+            next = launch(m.level, m.seed, m.lap, m.stage + 1, m.score,
                 m.turbo + (if cmd == "turbo" { 1 } else { 0 }),
                 m.armor + (if cmd == "armor" { 1 } else { 0 }),
                 m.magnet + (if cmd == "magnet" { 1 } else { 0 }))
-        } else { m }
+            { ..next, note: "Bay ${next.stage.to_str()} of 3. Bank all 3 to clear it." }
+        } else { { ..m, note: "Choose an upgrade first: turbo, armor or magnet." } }
     } else if status(m) == "won" and cmd == "again" {
-        launch(m.level, (m.seed + 1) % 6, if m.lap < 99999 { m.lap + 1 } else { m.lap }, 1, m.score, 0, 0, 0)
-    } else if status(m) != "playing" { m }
-    else if cmd == "tick" { { ..m, clock: m.clock - 1, shield: dec(m.shield), cooldown: dec(m.cooldown) } }
-    else if cmd == "dash" and m.cooldown == 0 { { ..m, cooldown: 23 - 6 * m.turbo } }
-    else if cmd == "hit" and m.shield == 0 { { ..m, hull: m.hull - 1, shield: 18 } }
-    else if cmd == "pickup" and m.safe + m.tow < 3 { { ..m, tow: m.tow + 1 } }
-    else if cmd == "dock" and m.tow > 0 { bank(m) }
-    else if cmd == "pearl" and m.pearls < 3 {
-        { ..m, score: award(m.score, 80), pearls: m.pearls + 1, clock: m.clock + 20, cooldown: 0 }
+        next = launch(m.level, (m.seed + 1) % 6, if m.lap < 99999 { m.lap + 1 } else { m.lap }, 1, m.score, 0, 0, 0)
+        { ..next, note: "Lap ${next.lap.to_str()}: less time, same score to defend." }
+    } else if status(m) == "lost" and cmd == "again" {
+        next = launch(m.level, m.seed, m.lap, 1, 0, 0, 0, 0)
+        { ..next, note: "Retry: same level and seed, score reset." }
+    } else if status(m) != "playing" {
+        { ..m, note: "Run over. again for the next lap or a retry; ocean is Free Sail." }
+    } else if cmd == "tick" {
+        { ..m, clock: m.clock - 1, shield: dec(m.shield), cooldown: dec(m.cooldown), note: "" }
+    } else if cmd == "dash" and m.cooldown == 0 {
+        { ..m, cooldown: 23 - 6 * m.turbo, note: "Dash!" }
+    } else if cmd == "dash" {
+        { ..m, note: "Dash recharging. A pearl resets it at once." }
+    } else if cmd == "hit" and m.shield == 0 {
+        { ..m, hull: m.hull - 1, shield: 18, note: "Hit! Hull ${(m.hull - 1).to_str()} left." }
+    } else if cmd == "pickup" and m.safe + m.tow < 3 {
+        { ..m, tow: m.tow + 1, note: "Towing ${(m.tow + 1).to_str()}. Bank at the ring." }
+    } else if cmd == "dock" and m.tow > 0 {
+        docked = bank(m)
+        { ..docked, note: if docked.safe == 3 { "Bay clear!" } else { "Banked! ${docked.safe.to_str()} of 3 safe." } }
+    } else if cmd == "pearl" and m.pearls < 3 {
+        { ..m, score: award(m.score, 80), pearls: m.pearls + 1, clock: m.clock + 20, cooldown: 0, note: "Pearl! +80, +2 seconds, dash ready." }
     } else if cmd == "stun" and m.stuns < 3 {
-        { ..m, score: award(m.score, 40), stuns: m.stuns + 1 }
-    } else { m }
+        { ..m, score: award(m.score, 40), stuns: m.stuns + 1, note: "Stunned! +40." }
+    } else if cmd == "hit" or cmd == "pickup" or cmd == "dock"
+        or cmd == "pearl" or cmd == "stun" {
+        m
+    } else if cmd == "again" or cmd == "turbo" or cmd == "armor" or cmd == "magnet" {
+        { ..m, note: "Not now. Bank all 3, then pick an upgrade." }
+    } else {
+        { ..m, note: "Unknown command. dash bursts; restart or ocean to leave." }
+    }
 }
 
 pack : Model -> Str
@@ -108,13 +189,22 @@ read = |words, index| match U64.from_str(List.get(words, index) ?? "") {
     Err(_) => 1000000000
 }
 
+## Reachable packs only. A bay pays at most 1650 (cargo 600, perfect
+## 150, time 540, pearls 240, stuns 120), every award is a multiple
+## of 10, a cleared bay still has hull and clock, a sunk hull keeps
+## its fresh shield, and dash cooldown shrinks with turbo.
 valid : Model -> Bool
 valid = |m| {
     m.level < 3 and m.seed < 6 and m.lap <= 99999 and m.stage >= 1 and m.stage <= 3
-    and m.score <= 999999999 and m.tow <= 3 and m.safe <= 3 and m.safe + m.tow <= 3
+    and m.score <= 999999999 and m.score % 10 == 0
+    and m.score <= 1650 * (m.lap * 3 + m.stage)
+    and m.tow <= 3 and m.safe <= 3 and m.safe + m.tow <= 3
     and m.turbo <= 2 and m.armor <= 2 and m.magnet <= 2 and m.turbo + m.armor + m.magnet == m.stage - 1
     and m.hull <= hearts(m.level) + m.armor and m.stuns <= 3 and m.pearls <= 3
-    and m.clock <= duration(m.level, m.lap) + m.pearls * 20 and m.cooldown <= 23 and m.shield <= 18
+    and m.clock <= duration(m.level, m.lap) + m.pearls * 20
+    and m.cooldown <= 23 - 6 * m.turbo and m.shield <= 18
+    and (m.safe < 3 or (m.hull > 0 and m.clock > 0))
+    and (m.hull > 0 or m.shield == 18)
 }
 
 unpack : Str -> Model
@@ -140,6 +230,7 @@ unpack = |text| {
             magnet: read(words, 14),
             cooldown: read(words, 15),
             shield: read(words, 16),
+            note: "",
         }
         if valid(m) and pack(m) == text { m } else { fallback }
     }
@@ -166,6 +257,7 @@ report = |m| match RocJson.encode(RocJson.Object([
     { key: "magnet", value: RocJson.Number(m.magnet.to_str()) },
     { key: "cooldown", value: RocJson.Number(m.cooldown.to_str()) },
     { key: "shield", value: RocJson.Number(m.shield.to_str()) },
+    { key: "note", value: RocJson.String(m.note) },
 ])) {
     Ok(text) => text
     Err(_) => "{}"
@@ -175,7 +267,7 @@ expect {
     a = launch(1, 2, 0, 1, 0, 0, 0, 0)
     b = List.fold(["hit", "hit", "dash", "tick", "pearl", "pickup", "pickup", "dock"], a, transition)
     b.hull == 2 and b.shield == 17 and b.clock == 369 and b.cooldown == 0 and b.safe == 2
-    and b.score == 380 and unpack(pack(b)) == b and transition(b, "dock") == b
+    and b.score == 380 and pack(unpack(pack(b))) == pack(b) and transition(b, "dock") == b
 }
 expect {
     a = launch(2, 5, 0, 1, 0, 0, 0, 0)
@@ -183,9 +275,33 @@ expect {
     c = transition(b, "turbo")
     d = List.fold(List.repeat("tick", 251), c, transition)
     b.score == 1000 and status(b) == "upgrade" and c.turbo == 1 and c.stage == 2
-    and status(d) == "lost" and d.clock == 0 and transition(d, "pearl") == d
+    and status(d) == "lost" and d.clock == 0
+    and pack(transition(d, "pearl")) == pack(d)
+    and Str.contains(transition(d, "pearl").note, "Run over")
+    and transition(d, "again").score == 0 and transition(d, "again").stage == 1
+    and transition(d, "again").level == 2 and transition(d, "again").seed == 5
 }
 expect {
     a = launch(0, 0, 0, 1, 0, 0, 0, 0)
-    List.all(["", "WR1", "WR1 0 0 0 0", "WR1 0 0 0 1 0 480 5 0 0 0 0 0 0 0 0 18446744073709551615"], |s| unpack(s) == a)
+    List.all(["", "WR1", "WR1 0 0 0 0", "WR1 0 0 0 1 0 480 5 0 0 0 0 0 0 0 0 18446744073709551615", "WR1 0 0 0 1 999990 480 5 0 0 0 0 0 0 0 0 0", "WR1 0 0 0 1 15 480 5 0 0 0 0 0 0 0 0 0", "WR1 0 0 0 1 1000 0 5 0 3 0 0 0 0 0 0 0", "WR1 0 0 0 1 0 480 0 0 0 0 0 0 0 0 0 0", "WR1 0 0 0 3 0 480 5 0 0 0 0 2 0 0 23 0"], |s| unpack(s) == a)
+}
+
+# Win bay 3, take the faster lap; capitalised player commands work,
+# a capitalised host event and an unknown word never fire.
+expect {
+    near = { ..launch(0, 0, 0, 3, 1000, 1, 1, 0), safe: 2, tow: 1 }
+    won = transition(near, "dock")
+    lap = transition(won, "Next lap")
+    start = launch(1, 2, 0, 1, 0, 0, 0, 0)
+    won.score == 1730 and status(won) == "won"
+    and lap.lap == 1 and lap.stage == 1 and lap.seed == 1
+    and lap.score == 1730 and lap.clock == 460 and lap.hull == 5
+    and transition(start, "Dash") == transition(start, "dash")
+    and transition(start, "[dash]").cooldown == 23
+    and pack(transition(start, "Pickup")) == pack(start)
+    and Str.contains(transition(start, "Pickup").note, "Unknown")
+    and pack(transition(won, "againx")) == pack(won)
+    and transition(start, "restart").score == 0
+    and List.any(readout(start), |line| Str.contains(line, "Buttons: [dash]"))
+    and List.any(readout(won), |line| Str.contains(line, "GOAL complete"))
 }

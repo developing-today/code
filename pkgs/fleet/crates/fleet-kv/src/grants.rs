@@ -240,9 +240,7 @@ pub fn grants(primary: &dyn Pipeline, group_id: &str) -> Result<Vec<Grant>> {
         .next()
         .map(|rows| rows.rows)
         .unwrap_or_default();
-    rows.into_iter()
-        .map(|row| decode_grant_row(&row))
-        .collect()
+    rows.into_iter().map(|row| decode_grant_row(&row)).collect()
 }
 
 /// Who belongs to which group and which namespaces each group owns: the

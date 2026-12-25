@@ -9,6 +9,7 @@ an evidence link, and per-target support stays distinct from
 unverified (unverified is never counted as supported). The catalogue
 is a generated view; hand edits are not a regeneration.
 """
+
 from __future__ import annotations
 
 VALID_SUPPORT = ("supported", "unsupported", "unverified")
@@ -37,16 +38,27 @@ def evaluate(record: dict) -> list[str]:
             findings.append(f"row {name} missing evidence link")
         for target, support in (row.get("targets") or {}).items():
             if support not in VALID_SUPPORT:
-                findings.append(f"row {name} target {target} support {support!r} not in {VALID_SUPPORT}")
+                findings.append(
+                    f"row {name} target {target} support {support!r} not in {VALID_SUPPORT}"
+                )
         if row.get("counts_unverified_as_supported"):
             findings.append(f"row {name} counts unverified as supported")
     return findings
 
 
 def _self_check() -> None:
-    good = {"registry_hash": "h1", "catalogue_source_hash": "h1",
-            "rows": [{"name": "cap-a", "kind": "host", "evidence_link": "doc/x",
-                      "targets": {"web": "supported", "android": "unverified"}}]}
+    good = {
+        "registry_hash": "h1",
+        "catalogue_source_hash": "h1",
+        "rows": [
+            {
+                "name": "cap-a",
+                "kind": "host",
+                "evidence_link": "doc/x",
+                "targets": {"web": "supported", "android": "unverified"},
+            }
+        ],
+    }
     assert evaluate(good) == []
     assert evaluate({}) != []
     print("catalogue_regeneration_discipline_guard self-check OK")

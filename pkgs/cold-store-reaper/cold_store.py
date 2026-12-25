@@ -236,7 +236,9 @@ def evaluate_backup_health(
         first_dt = _parse_iso_utc(rec.get("first_seen_at")) or last_dt
 
         age_hours = (
-            (now_utc - last_dt).total_seconds() / 3600.0 if last_dt is not None else None
+            (now_utc - last_dt).total_seconds() / 3600.0
+            if last_dt is not None
+            else None
         )
         unchanged_days = (
             (last_dt - first_dt).total_seconds() / 86400.0
@@ -323,6 +325,7 @@ def scan_backup_archive_dir(archive_dir: Path, *, family: str = "turso") -> list
             payload_sha256=sha,
         )
     return [by_source[k] for k in sorted(by_source)]
+
 
 # Manifest sync target (DESIGN.md section 3): the hosted copy of this schema lives
 # in Cloudflare D1. The token comes from the environment only; the account
@@ -1686,7 +1689,10 @@ class ColdStore:
             conn.execute(
                 "INSERT INTO meta (key, value) VALUES (?, ?)"
                 " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (meta_key, json.dumps(freshness, separators=(",", ":"), sort_keys=True)),
+                (
+                    meta_key,
+                    json.dumps(freshness, separators=(",", ":"), sort_keys=True),
+                ),
             )
         conn.close()
         return {

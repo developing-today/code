@@ -52,6 +52,9 @@ Model : {
     total_waves : U64,
     shuffles : U64,
     undos : U64,
+    hints_left : U64,
+    undos_left : U64,
+    debt : U64,
     pending : Bool,
     cursor_r : U64,
     cursor_c : U64,
@@ -114,7 +117,7 @@ max_shuffle_budget : U64
 max_shuffle_budget = 16
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 1200
 
 max_undo_stack : U64
 max_undo_stack = 32
@@ -124,6 +127,22 @@ seed_mod = 1000000
 
 move_bonus_points : U64
 move_bonus_points = 25
+
+# Hint/undo economy: capped per stage AND paid as point debt deducted from
+# future wave/bonus points. Debt and spent allowances are never restored by
+# undo and survive `next`/retry, so hint/undo/next loops cannot farm them;
+# only a fresh run (reset/seed/load, score back to stage 1) clears debt.
+hint_cost_points : U64
+hint_cost_points = 15
+
+undo_cost_points : U64
+undo_cost_points = 20
+
+hints_per_stage : U64
+hints_per_stage = 3
+
+undos_per_stage : U64
+undos_per_stage = 3
 
 stage_target : U64 -> U64
 stage_target = |stage| {
@@ -360,6 +379,9 @@ init = |raw_seed| {
         total_waves: 0,
         shuffles: gen.shuffles,
         undos: 0,
+        hints_left: hints_per_stage,
+        undos_left: undos_per_stage,
+        debt: 0,
         pending: Bool.False,
         cursor_r: 0,
         cursor_c: 0,
@@ -370,7 +392,7 @@ init = |raw_seed| {
         hint_from: 0,
         hint_to: 0,
         phase: "playing",
-        notice: "Swap adjacent prisms: 'swap r1 c1 r2 c2' or w/a/s/d + 'pick'.",
+        notice: "Goal 150 in 12 moves. Swap adjacent prisms, or w/a/s/d + 'pick'.",
         inspect: "",
         undo_stack: [],
         command_log: [],
@@ -432,6 +454,9 @@ apply_undo = |m, frame, rest| {
     total_waves: frame.total_waves,
     shuffles: frame.shuffles,
     undos: m.undos + 1,
+    hints_left: m.hints_left,
+    undos_left: if m.undos_left > 0 { m.undos_left - 1 } else { 0 },
+    debt: m.debt + undo_cost_points,
     pending: frame.pending,
     cursor_r: frame.cursor_r,
     cursor_c: frame.cursor_c,
@@ -444,7 +469,7 @@ apply_undo = |m, frame, rest| {
     phase: frame.phase,
     inspect: "",
     undo_stack: rest,
-    notice: "Undid last move. Stage ${frame.stage.to_str()}, moves left ${frame.moves_left.to_str()}.",
+    notice: "Undid move (+${undo_cost_points.to_str()} debt). Stage ${frame.stage.to_str()}, moves ${frame.moves_left.to_str()}.",
 }
 
 # ---------------------------------------------------------------------------
@@ -510,6 +535,22 @@ canonical_verb = |verb| match verb {
     "esc" => "clear"
     "cp" => "checkpoint"
     "?" => "help"
+    "[w]" => "w"
+    "[a]" => "a"
+    "[s]" => "s"
+    "[d]" => "d"
+    "[pick]" => "pick"
+    "[hints]" => "hints"
+    "[shuffle]" => "shuffle"
+    "[resolve]" => "resolve"
+    "[settle]" => "settle"
+    "[clear]" => "clear"
+    "[help]" => "help"
+    "[legend]" => "legend"
+    "[records]" => "records"
+    "[checkpoint]" => "checkpoint"
+    "[swap]" => "swap"
+    "[cascade]" => "cascade"
     other => other
 }
 
@@ -549,8 +590,12 @@ describe_turn_failure = |reason| match reason {
 commit_waves : Model, List(U8), U64, List(List(U64)), Bool, Bool, Str -> Model
 commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_tag| {
     scored = score_waves(waves)
-    new_score = m.score + scored.points
-    new_stage_score = m.stage_score + scored.points
+    paid = if m.debt < scored.points { m.debt } else { scored.points }
+    eff_points = scored.points - paid
+    debt_after = m.debt - paid
+    debt_note = if paid > 0 { " (-${paid.to_str()} debt)" } else { "" }
+    new_score = m.score + eff_points
+    new_stage_score = m.stage_score + eff_points
     new_best = if scored.count > m.best_combo { scored.count } else { m.best_combo }
     new_cleared = m.total_cleared + scored.cleared
     new_waves = m.total_waves + scored.count
@@ -568,7 +613,8 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
             moves_left: moves_after,
             best_combo: new_best,
             last_combo: scored.count,
-            last_points: scored.points,
+            last_points: eff_points,
+            debt: debt_after,
             total_cleared: new_cleared,
             total_waves: new_waves,
             pending: Bool.True,
@@ -576,16 +622,18 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
             hint_active: Bool.False,
             inspect: "",
             undo_stack: push_undo(m.undo_stack, prev_frame),
-            notice: "${mode_tag}Cleared ${scored.cleared.to_str()} (+${scored.points.to_str()}).${combo_txt} Waves pending: type 'resolve'.",
+            notice: "${mode_tag}Cleared ${scored.cleared.to_str()} (+${eff_points.to_str()}).${debt_note}${combo_txt} Pending: 'resolve'.",
         }
     } else {
         target = stage_target(m.stage)
         playable = ensure_playable(next_board, next_rng)
         shuf_add = if playable.shuffled { 1 } else { 0 }
-        shuf_note = if playable.shuffled { " Deadlock! Auto-shuffled." } else { "" }
+        shuf_note = if playable.shuffled { " Auto-shuffled." } else { "" }
 
         if new_stage_score >= target {
-            bonus = moves_after * move_bonus_points
+            bonus_raw = moves_after * move_bonus_points
+            bonus_paid = if debt_after < bonus_raw { debt_after } else { bonus_raw }
+            bonus = bonus_raw - bonus_paid
             {
                 ..m,
                 board: playable.board,
@@ -596,7 +644,8 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
                 moves_left: moves_after,
                 best_combo: new_best,
                 last_combo: scored.count,
-                last_points: scored.points,
+                last_points: eff_points,
+                debt: debt_after - bonus_paid,
                 total_cleared: new_cleared,
                 total_waves: new_waves,
                 shuffles: m.shuffles + shuf_add,
@@ -606,7 +655,7 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
                 phase: "stage_clear",
                 inspect: "",
                 undo_stack: push_undo(m.undo_stack, prev_frame),
-                notice: "STAGE ${m.stage.to_str()} CLEAR! +${bonus.to_str()} bonus. Type 'next'.${shuf_note}",
+                notice: "STAGE ${m.stage.to_str()} CLEAR! +${bonus.to_str()} bonus.${debt_note} Type 'next'.${shuf_note}",
             }
         } else if moves_after == 0 {
             {
@@ -618,7 +667,8 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
                 moves_left: 0,
                 best_combo: new_best,
                 last_combo: scored.count,
-                last_points: scored.points,
+                last_points: eff_points,
+                debt: debt_after,
                 total_cleared: new_cleared,
                 total_waves: new_waves,
                 shuffles: m.shuffles + shuf_add,
@@ -628,7 +678,7 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
                 phase: "out_of_moves",
                 inspect: "",
                 undo_stack: push_undo(m.undo_stack, prev_frame),
-                notice: "Out of moves! Score ${new_score.to_str()} (need ${target.to_str()}). 'next' retries, 'undo'/'reset'.",
+                notice: "Out of moves! Stage ${new_stage_score.to_str()}/${target.to_str()}.${debt_note} 'next' retries.",
             }
         } else {
             {
@@ -640,7 +690,8 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
                 moves_left: moves_after,
                 best_combo: new_best,
                 last_combo: scored.count,
-                last_points: scored.points,
+                last_points: eff_points,
+                debt: debt_after,
                 total_cleared: new_cleared,
                 total_waves: new_waves,
                 shuffles: m.shuffles + shuf_add,
@@ -650,7 +701,7 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
                 phase: "playing",
                 inspect: "",
                 undo_stack: push_undo(m.undo_stack, prev_frame),
-                notice: "${mode_tag}Cleared ${scored.cleared.to_str()} in ${scored.count.to_str()} wave(s) +${scored.points.to_str()}.${combo_txt}${shuf_note}",
+                notice: "${mode_tag}Cleared ${scored.cleared.to_str()} in ${scored.count.to_str()} wave(s) +${eff_points.to_str()}.${debt_note}${combo_txt}${shuf_note}",
             }
         }
     }
@@ -745,18 +796,21 @@ cmd_move_cursor = |m, dir| {
     } else {
         m.cursor_c
     }
+    edge_note = if next_r == m.cursor_r and next_c == m.cursor_c { "Edge! " } else { "" }
     {
         ..m,
         cursor_r: next_r,
         cursor_c: next_c,
         inspect: "",
-        notice: "Cursor at (${next_r.to_str()},${next_c.to_str()}) [${tile_glyph(tile_at(m.board, next_r, next_c))}].",
+        notice: "${edge_note}Cursor (${next_r.to_str()},${next_c.to_str()}) [${tile_glyph(tile_at(m.board, next_r, next_c))}]. 'pick' selects.",
     }
 }
 
 cmd_pick : Model -> Model
 cmd_pick = |m| {
-    if m.phase != "playing" {
+    if m.pending {
+        { ..m, inspect: "", notice: "Pending matches remain! Type 'resolve' or 'settle'." }
+    } else if m.phase != "playing" {
         { ..m, inspect: "", notice: "Stage over. Type 'next', 'undo', or 'reset'." }
     } else if !m.selected {
         {
@@ -788,6 +842,8 @@ cmd_hint = |m| {
         { ..m, inspect: "", notice: "Stage over. Type 'next', 'undo', or 'reset'." }
     } else if m.pending {
         { ..m, inspect: "", notice: "Pending matches exist; type 'resolve' or 'settle'." }
+    } else if m.hints_left == 0 {
+        { ..m, inspect: "", notice: "No hints left this stage (cap ${hints_per_stage.to_str()}, ${hint_cost_points.to_str()} pts each)." }
     } else {
         count = legal_move_count(m.board)
         match Hint.first(bounds, m.board) {
@@ -803,8 +859,10 @@ cmd_hint = |m| {
                     hint_active: Bool.True,
                     hint_from: mv.from_cell,
                     hint_to: mv.to_cell,
+                    hints_left: m.hints_left - 1,
+                    debt: m.debt + hint_cost_points,
                     inspect: "",
-                    notice: "Hint: swap ${r1.to_str()} ${c1.to_str()} ${r2.to_str()} ${c2.to_str()} (${count.to_str()} legal move(s)).",
+                    notice: "Hint: swap ${r1.to_str()} ${c1.to_str()} ${r2.to_str()} ${c2.to_str()} (${count.to_str()} legal). Cost ${hint_cost_points.to_str()} debt; ${(m.hints_left - 1).to_str()} left.",
                 }
             }
             Ok(Hint.Choice.NoMove) => {
@@ -820,7 +878,9 @@ cmd_hint = |m| {
 
 cmd_shuffle : Model -> Model
 cmd_shuffle = |m| {
-    if m.phase != "playing" {
+    if m.pending {
+        { ..m, inspect: "", notice: "Pending matches remain! Type 'resolve' or 'settle'." }
+    } else if m.phase != "playing" {
         { ..m, inspect: "", notice: "Stage over. Type 'next', 'undo', or 'reset'." }
     } else {
         match Shuffle.recover(bounds, m.board, m.rng, max_shuffle_budget) {
@@ -866,7 +926,9 @@ cmd_shuffle = |m| {
 
 cmd_resolve : Model -> Model
 cmd_resolve = |m| {
-    if !m.pending {
+    if m.phase != "playing" {
+        { ..m, inspect: "", notice: "Stage over. Type 'next', 'undo', or 'reset'." }
+    } else if !m.pending {
         { ..m, inspect: "", notice: "Board is already settled." }
     } else {
         match Round.resolve(bounds, m.board, m.rng, max_wave_budget) {
@@ -903,7 +965,7 @@ cmd_settle = |m| {
                             pending: next_p,
                             shuffles: m.shuffles + if playable.shuffled { 1 } else { 0 },
                             inspect: "",
-                            notice: "Refilled ${filled.filled.to_str()} empty cell(s).",
+                            notice: if next_p { "Refilled ${filled.filled.to_str()} cell(s). Waves pending: 'resolve'." } else { "Refilled ${filled.filled.to_str()} empty cell(s)." },
                         }
                     } else {
                         next_p = is_pending_board(filled.tiles)
@@ -916,11 +978,40 @@ cmd_settle = |m| {
 
 cmd_undo : Model -> Model
 cmd_undo = |m| {
-    match List.last(m.undo_stack) {
-        Err(_) => { ..m, inspect: "", notice: "Nothing to undo." }
-        Ok(frame) => {
-            rest = List.take_first(m.undo_stack, List.len(m.undo_stack) - 1)
-            apply_undo(m, frame, rest)
+    if m.undos_left == 0 {
+        { ..m, inspect: "", notice: "No undos left this stage (cap ${undos_per_stage.to_str()}, ${undo_cost_points.to_str()} pts each)." }
+    } else {
+        match List.last(m.undo_stack) {
+            Err(_) => { ..m, inspect: "", notice: "Nothing to undo." }
+            Ok(frame) => {
+                rest = List.take_first(m.undo_stack, List.len(m.undo_stack) - 1)
+                apply_undo(m, frame, rest)
+            }
+        }
+    }
+}
+
+# Opening the full legal-swap list costs the same as a hint (it is strictly
+# more information); closing it is free. Guards never charge.
+cmd_hints_list : Model -> Model
+cmd_hints_list = |m| {
+    if m.inspect == "hints" {
+        { ..m, inspect: "", notice: "Closed hints." }
+    } else if m.phase != "playing" {
+        { ..m, inspect: "", notice: "Stage over. Type 'next', 'undo', or 'reset'." }
+    } else if m.pending {
+        { ..m, inspect: "", notice: "Pending matches remain! Type 'resolve' or 'settle'." }
+    } else if legal_move_count(m.board) == 0 {
+        { ..m, inspect: "", notice: "No legal swaps! Type 'shuffle' to recover the board." }
+    } else if m.hints_left == 0 {
+        { ..m, inspect: "", notice: "No hints left this stage (cap ${hints_per_stage.to_str()}, ${hint_cost_points.to_str()} pts each)." }
+    } else {
+        {
+            ..m,
+            inspect: "hints",
+            hints_left: m.hints_left - 1,
+            debt: m.debt + hint_cost_points,
+            notice: "Legal swaps listed. Cost ${hint_cost_points.to_str()} debt; ${(m.hints_left - 1).to_str()} hint(s) left.",
         }
     }
 }
@@ -942,6 +1033,8 @@ cmd_next = |m| {
             stage: next_stage,
             stage_score: 0,
             moves_left: stage_moves(next_stage),
+            hints_left: hints_per_stage,
+            undos_left: undos_per_stage,
             shuffles: m.shuffles + gen.shuffles,
             pending: Bool.False,
             cursor_r: 0,
@@ -963,6 +1056,8 @@ cmd_next = |m| {
             score: rolled,
             stage_score: 0,
             moves_left: stage_moves(m.stage),
+            hints_left: hints_per_stage,
+            undos_left: undos_per_stage,
             shuffles: m.shuffles + gen.shuffles,
             pending: Bool.False,
             cursor_r: 0,
@@ -980,18 +1075,38 @@ cmd_next = |m| {
     }
 }
 
+# Snapshot tape entries are colon-free (sanitize_log_cmd strips ':'), so a
+# recorded `load` stores its checkpoint token dotted + lowercased
+# (`load pm1.<start>.<seed>.<cleared>.<flag>.<36>`); normalize accepts both
+# that tape spelling and the raw `PM1:...` token typed by hand.
+normalize_load_token : Str -> Str
+normalize_load_token = |token| {
+    dotted = Str.join_with(Str.split_on(token, "."), ":")
+    match Str.split_on(dotted, ":") {
+        ["pm1", a, b, c, d, e] => "PM1:${a}:${b}:${c}:${d}:${e}"
+        _ => dotted
+    }
+}
+
+dot_load_token : Str -> Str
+dot_load_token = |token| RocText.lowercase(Str.join_with(Str.split_on(normalize_load_token(token), ":"), "."))
+
 cmd_load_checkpoint : Model, Str -> Model
 cmd_load_checkpoint = |m, token| {
-    match Checkpoint.decode(token) {
+    match Checkpoint.decode(normalize_load_token(token)) {
         Ok(local) => {
             s = local.start_seed % seed_mod
-            {
-                ..init(s),
-                rng: local.seed,
-                board: local.board,
-                total_cleared: local.cleared,
-                pending: local.pending,
-                notice: "Loaded checkpoint (seed ${s.to_str()}, cleared ${local.cleared.to_str()}).",
+            if List.len(local.board) != board_len or !List.all(local.board, |t| t >= 1 and t <= 6) or local.pending or is_pending_board(local.board) {
+                { ..m, inspect: "", notice: "Checkpoint rejected: load a full, settled board (no runs/empties)." }
+            } else {
+                {
+                    ..init(s),
+                    rng: local.seed,
+                    board: local.board,
+                    total_cleared: local.cleared,
+                    pending: Bool.False,
+                    notice: "Loaded practice board (seed ${s.to_str()}). Stage 1, score 0.",
+                }
             }
         }
         Err(Checkpoint.Failure.BadFormat) => { ..m, inspect: "", notice: "Bad checkpoint format (expected PM1:start:seed:clr:flg:36)." }
@@ -1002,9 +1117,9 @@ cmd_load_checkpoint = |m, token| {
 toggle_inspect : Model, Str -> Model
 toggle_inspect = |m, key| {
     if m.inspect == key {
-        { ..m, inspect: "" }
+        { ..m, inspect: "", notice: "Closed ${key}." }
     } else {
-        { ..m, inspect: key }
+        { ..m, inspect: key, notice: "Showing ${key}. Type '${key}' to close." }
     }
 }
 
@@ -1016,29 +1131,32 @@ update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     trimmed = Str.trim(raw)
     if trimmed == "" {
-        m
+        { ..m, notice: "Type a command, or 'help' for the list." }
     } else {
-        lower = RocText.lowercase(trimmed)
         raw_parts = List.keep_if(Str.split_on(trimmed, " "), |p| p != "")
         parts = List.map(raw_parts, RocText.lowercase)
         verb = canonical_verb(List.get(parts, 0) ?? "")
         args = List.drop_first(parts, 1)
 
-        if verb == "seed" {
-            match List.get(args, 0) {
-                Ok(num_s) => match RocText.canonical_u64(num_s) {
+        if List.len(m.command_log) >= max_command_log and verb != "seed" and verb != "reset" and verb != "help" and verb != "legend" and verb != "records" and verb != "checkpoint" {
+            # Tape full: refuse state-changing commands rather than silently
+            # dropping them from the snapshot tape (restore would diverge).
+            { ..m, inspect: "", notice: "Tape full (${max_command_log.to_str()} cmds): 'reset'/'seed <n>' for a fresh run." }
+        } else if verb == "seed" {
+            match args {
+                [num_s] => match RocText.canonical_u64(num_s) {
                     Ok(n) => init(n)
                     Err(_) => { ..m, inspect: "", notice: "Usage: seed <non-negative integer>." }
                 }
-                Err(_) => { ..m, inspect: "", notice: "Usage: seed <non-negative integer>." }
+                _ => { ..m, inspect: "", notice: "Usage: seed <non-negative integer>." }
             }
         } else if verb == "reset" {
             fresh = init(m.seed)
             { ..fresh, notice: "Reset seed ${m.seed.to_str()}. New Stage 1 ready." }
         } else if verb == "load" {
-            match List.get(raw_parts, 1) {
-                Ok(tok) => cmd_load_checkpoint(m, tok)
-                Err(_) => { ..m, inspect: "", notice: "Usage: load PM1:<start>:<seed>:<cleared>:<flag>:<36-digits>." }
+            match raw_parts {
+                [_, tok] => record_cmd(cmd_load_checkpoint(m, tok), "load ${dot_load_token(tok)}")
+                _ => record_cmd({ ..m, inspect: "", notice: "Usage: load PM1:<start>:<seed>:<cleared>:<flag>:<36-digits>." }, "load")
             }
         } else {
             next = match verb {
@@ -1049,9 +1167,9 @@ update = |m, _pid, raw| {
                 "a" => cmd_move_cursor(m, "left")
                 "d" => cmd_move_cursor(m, "right")
                 "pick" => cmd_pick(m)
-                "clear" => { ..m, selected: Bool.False, inspect: "", notice: "Selection cleared." }
+                "clear" => { ..m, selected: Bool.False, inspect: "", notice: if m.selected or m.inspect != "" { "Selection cleared." } else { "Nothing to clear." } }
                 "hint" => cmd_hint(m)
-                "hints" => toggle_inspect(m, "hints")
+                "hints" => cmd_hints_list(m)
                 "shuffle" => cmd_shuffle(m)
                 "resolve" => cmd_resolve(m)
                 "settle" => cmd_settle(m)
@@ -1061,7 +1179,7 @@ update = |m, _pid, raw| {
                 "help" => toggle_inspect(m, "help")
                 "legend" => toggle_inspect(m, "legend")
                 "records" => toggle_inspect(m, "records")
-                _ => { ..m, inspect: "", notice: "Unknown command '${lower}'. Type 'help'." }
+                _ => { ..m, inspect: "", notice: "Unknown command. Type 'help'." }
             }
             record_cmd(next, trimmed)
         }
@@ -1113,8 +1231,23 @@ status_header = |m| {
     banner = "=== PRISM MATCH ===  Seed ${m.seed.to_str()} | Stage ${m.stage.to_str()} | ${m.phase}"
     remaining = if target > m.stage_score { target - m.stage_score } else { 0 }
     stats = "Score ${m.score.to_str()} | Goal ${m.stage_score.to_str()}/${target.to_str()} (${remaining.to_str()} to go) | Moves ${m.moves_left.to_str()}/${stage_moves(m.stage).to_str()}"
-    combo = "Combo best x${m.best_combo.to_str()} last x${m.last_combo.to_str()} | Cleared ${m.total_cleared.to_str()} | Legal ${legal_move_count(m.board).to_str()}"
-    "${banner}\n${stats}\n${combo}"
+    legal = legal_move_count(m.board)
+    combo = "Combo best x${m.best_combo.to_str()} last x${m.last_combo.to_str()} | Cleared ${m.total_cleared.to_str()} | Legal ${legal.to_str()} | Hints ${m.hints_left.to_str()} Undos ${m.undos_left.to_str()} Debt ${m.debt.to_str()}"
+    pace = if m.moves_left == 0 { remaining } else { (remaining + m.moves_left - 1) / m.moves_left }
+    goal_line = if m.phase == "stage_clear" {
+        "Goal met! [Next] Stage ${(m.stage + 1).to_str()}: ${stage_target(m.stage + 1).to_str()} pts in ${stage_moves(m.stage + 1).to_str()} moves."
+    } else if m.phase == "out_of_moves" {
+        "Goal missed by ${remaining.to_str()} pts. [Next] retries Stage ${m.stage.to_str()}; [Reset] restarts."
+    } else if m.pending {
+        "Pending waves! Type 'resolve' or 'settle' to finish the move."
+    } else if legal == 0 {
+        "DANGER: no legal swaps! Type 'shuffle' to recover (free)."
+    } else if m.moves_left <= 3 {
+        "DANGER: ${m.moves_left.to_str()} move(s) left, ${remaining.to_str()} pts to go (need ${pace.to_str()}/move)."
+    } else {
+        "Goal: ${target.to_str()} pts in ${stage_moves(m.stage).to_str()} moves; ${remaining.to_str()} to go, need ${pace.to_str()}/move."
+    }
+    "${banner}\n${stats}\n${goal_line}\n${combo}"
 }
 
 format_cell : Model, U64, U64 -> Str
@@ -1149,14 +1282,32 @@ render_board = |m| {
     List.concat([col_hdr, top], List.append(rows, top))
 }
 
+# Declared arcade controls, state-aware: only buttons that do something now
+# are shown, and every label works verbatim as a typed command (any case),
+# so button hosts, the text box, and the Quake terminal share one vocabulary.
+buttons_row : Model -> Str
+buttons_row = |m| {
+    undo_btn = if List.len(m.undo_stack) > 0 and m.undos_left > 0 { " [Undo]" } else { "" }
+    if m.phase == "stage_clear" or m.phase == "out_of_moves" {
+        "Buttons: [Next]${undo_btn} [Reset]"
+    } else if m.pending {
+        "Buttons: [Resolve] [Settle]${undo_btn} [Reset]"
+    } else if legal_move_count(m.board) == 0 {
+        "Buttons: [Shuffle]${undo_btn} [Reset]"
+    } else {
+        hint_btn = if m.hints_left > 0 { " [Hint]" } else { "" }
+        "Buttons: [W] [A] [S] [D] [Pick]${hint_btn}${undo_btn} [Reset]"
+    }
+}
+
 view_main : Model -> Str
 view_main = |m| {
     header = status_header(m)
     board_lines = render_board(m)
     note = "> ${m.notice}"
-    buttons = "[Hint] [Undo] [Next] [Reset]"
-    keys1 = "Cmd: swap r1 c1 r2 c2 | w/a/s/d/arrows + pick | hints | shuffle"
-    keys2 = "     seed <n> | checkpoint | legend | help | records"
+    buttons = buttons_row(m)
+    keys1 = "Cmd: swap r1 c1 r2 c2 | w/a/s/d + pick | hint/hints 15pts x3/stage"
+    keys2 = "     undo 20pts x3/stage | seed <n> | checkpoint | legend | help"
     Str.join_with(List.concat([header], List.concat(board_lines, [note, buttons, keys1, keys2])), "\n")
 }
 
@@ -1181,7 +1332,7 @@ view_hints = |m| {
                 List.concat(lines, extra)
             }
     }
-    Str.join_with(List.concat([header, "--- LEGAL SWAPS ---"], List.append(body, "Type 'hints' to close.")), "\n")
+    Str.join_with(List.concat([header, "--- LEGAL SWAPS ---"], List.concat(body, ["> ${m.notice}", buttons_row(m), "Type 'hints' to close (free)."])), "\n")
 }
 
 view_checkpoint : Model -> Str
@@ -1198,7 +1349,7 @@ view_checkpoint = |m| {
             "  ${cp}",
             "Replay snapshot (PM1:seed:count:tape):",
         ],
-        List.append(List.map(snap_lines, |ln| "  ${ln}"), "Type 'checkpoint' to close, or 'load <board_cp>'."),
+        List.concat(List.map(snap_lines, |ln| "  ${ln}"), ["> ${m.notice}", buttons_row(m), "Type 'checkpoint' to close, or 'load <board_cp>'."]),
     )
     Str.join_with(lines, "\n")
 }
@@ -1238,16 +1389,18 @@ view_help = |m| {
         "  w/a/s/d           Move cursor (also up/left/down/right)",
         "  pick / p          Select tile at cursor; pick neighbor to swap",
         "  clear             Clear selection and close overlay",
-        "  hint / h          Show first legal swap via Hint.first",
-        "  hints / moves     Toggle legal swap list via Hint.all",
+        "  hint / h          First legal swap; 15pt debt, max 3/stage",
+        "  hints / moves     Legal swap list; same 15pt debt + cap",
         "  shuffle           Recover deadlock via Shuffle.recover",
         "  resolve / settle  Finish pending waves / refill empty cells",
-        "  undo / u          Undo previous move (up to 32 steps)",
+        "  undo / u          Undo move; 20pt debt, max 3/stage",
         "  next / n          Harder next stage after clear; retry if out",
         "  reset | seed <n>  Restart current seed or load a new seed",
-        "  Buttons: [Hint] [Undo] [Next] [Reset] work as typed commands",
+        buttons_row(m),
+        "  Button labels above work verbatim as typed commands",
+        "> ${m.notice}",
         "  checkpoint / cp   Show board Checkpoint and PM1 replay tape",
-        "  load <token>      Decode & load an id-prism-match Checkpoint",
+        "  load <token>      Load a full, settled Checkpoint board",
         "  legend | records  Tile legend or JSON records export",
     ], "\n")
 }
@@ -1264,6 +1417,10 @@ view_legend = |m| {
         "  Stage 3: 400 / 10 moves    Stage 4: 560 /  9 moves",
         "  Stage 5: 750 /  8 moves    Stage 6+: +220 goal, min 6 moves",
         "  Stage clear bonus: moves_left * 25, then 'next' deals fresh.",
+        "  Hint/hints: 15pt debt, 3/stage. Undo: 20pt debt, 3/stage.",
+        "  Debt is paid from future points; undo/next cannot erase it.",
+        "> ${m.notice}",
+        buttons_row(m),
         "Type 'legend' to close.",
     ], "\n")
 }
@@ -1330,6 +1487,9 @@ records = |m| {
         "\"total_waves\":${m.total_waves.to_str()}",
         "\"shuffles\":${m.shuffles.to_str()}",
         "\"undos\":${m.undos.to_str()}",
+        "\"hints_left\":${m.hints_left.to_str()}",
+        "\"undos_left\":${m.undos_left.to_str()}",
+        "\"debt\":${m.debt.to_str()}",
         "\"legal_moves\":${legal.to_str()}",
         "\"pending\":${if m.pending { "true" } else { "false" }}",
         "\"phase\":${json_quote(m.phase)}",
@@ -1474,7 +1634,7 @@ matched_eq = |b, tiles, expected| match Runs.matched(b, tiles) {
 }
 
 # ---------------------------------------------------------------------------
-# Unit, Property & Integration Expect Tests (44 tests)
+# Unit, Property & Integration Expect Tests (58 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init creates a full, settled, playable 6x6 board with valid checkpoint.
@@ -1659,14 +1819,18 @@ expect {
     }
 }
 
-# 21. `hint` highlights a valid swap via `Hint.first` and does not spend moves.
+# 21. `hint` highlights a valid swap via `Hint.first`, spends no move, but
+# charges 15pt debt (paid from the hinted swap's >=30 points).
 expect {
     s0 = init(0)
     s1 = update(s0, 1, "hint")
     s1.hint_active and
         s1.moves_left == s0.moves_left and
+        s1.hints_left == 2 and
+        s1.debt == 15 and
         Str.contains(s1.notice, "Hint: swap") and
-        update(s1, 1, first_hint_cmd(s1)).score >= 30
+        Str.contains(s1.notice, "Cost 15") and
+        update(s1, 1, first_hint_cmd(s1)).score >= 15
 }
 
 # 22. `hints` toggles legal move listing via `Hint.all` within 78 columns.
@@ -1854,7 +2018,7 @@ expect {
     won.phase == "stage_clear" and
         blocked.score == won.score and
         Str.contains(blocked.notice, "next") and
-        Str.contains(view(won), "[Hint] [Undo] [Next] [Reset]") and
+        Str.contains(view(won), "Buttons: [Next] [Undo] [Reset]") and
         Str.contains(view(won), "Score ${won.score.to_str()}") and
         Str.contains(records(won), "\"live_score\":${won.score.to_str()}") and
         Str.contains(records(won), "\"stage_remaining\":0") and
@@ -1951,4 +2115,275 @@ expect {
         reset.score == 0 and
         reset.stage == 1 and
         snapshot(reset) == "PM1:9:0:"
+}
+
+# 45. Win played to completion from a fresh seed: hint swaps (>=30 pts each)
+# clear Stage 1 (150 pts) within 5 moves, bonus paid, [Next]-style `next`
+# escalates to Stage 2 with a higher goal and a fresh goal line.
+expect {
+    done = play_n_hints(init(0), 12)
+    nxt = update(done, 1, "next")
+    done.phase == "stage_clear" and
+        done.moves_left >= 7 and
+        done.score > done.stage_score and
+        Str.contains(view(done), "Goal met!") and
+        nxt.phase == "playing" and
+        nxt.stage == 2 and
+        nxt.moves_left == stage_moves(2) and
+        stage_target(nxt.stage) > stage_target(1) and
+        Str.contains(view(nxt), "Goal: 260 pts in 11 moves") and
+        Str.contains(view(nxt), "Buttons: [W] [A] [S] [D] [Pick] [Hint] [Undo] [Reset]") and
+        view_ok(view(nxt))
+}
+
+# 46. Lose played to completion at an escalated stage: six real hint swaps
+# cannot reach the Stage 100 goal, so the run ends out_of_moves and `next`
+# retries the same stage with the failed stage's points rolled back.
+expect {
+    s0 = { ..init(0), stage: 100, score: 5000, stage_score: 0, moves_left: stage_moves(100) }
+    done = play_n_hints(s0, 12)
+    retry = update(done, 1, "next")
+    done.phase == "out_of_moves" and
+        done.moves_left == 0 and
+        done.stage_score < stage_target(100) and
+        Str.contains(view(done), "Goal missed by") and
+        retry.phase == "playing" and
+        retry.stage == 100 and
+        retry.stage_score == 0 and
+        retry.score == 5000 and
+        retry.moves_left == stage_moves(100) and
+        legal_move_count(retry.board) >= 1
+}
+
+# 47. DANGER feedback + pace on the goal line when moves run low; declared
+# state-aware button row present in overlay views too; hint states its cost
+# (no exact payoff preview).
+expect {
+    low = { ..init(0), moves_left: 2, stage_score: 0 }
+    hinted = update(init(0), 1, "hint")
+    Str.contains(view(low), "DANGER: 2 move(s) left") and
+        Str.contains(view(low), "need 75/move") and
+        Str.contains(view(update(low, 1, "hints")), "Buttons: [W] [A] [S] [D] [Pick] [Hint] [Reset]") and
+        Str.contains(view(update(low, 1, "legend")), "Buttons: [W] [A] [S] [D] [Pick] [Hint] [Reset]") and
+        Str.contains(view(update(low, 1, "checkpoint")), "Buttons: [W] [A] [S] [D] [Pick] [Hint] [Reset]") and
+        view_ok(view(low)) and
+        Str.contains(hinted.notice, "Cost 15") and
+        hinted.debt == 15 and
+        !Str.contains(hinted.notice, "clears")
+}
+
+# 48. `load` is recorded on the snapshot tape (dotted token), so
+# snapshot/restore round-trips a checkpoint-loaded board; the dotted
+# spelling also loads directly, and legacy alias tapes still restore.
+expect {
+    s0 = play(init(5), [first_hint_cmd(init(5))])
+    tok = board_checkpoint(s0)
+    loaded = update(init(0), 1, "load ${tok}")
+    dotted = update(init(0), 1, "load ${dot_load_token(tok)}")
+    same_model(restore(snapshot(loaded)), loaded) and
+        Str.contains(snapshot(loaded), "load pm1.") and
+        dotted.board == s0.board and
+        same_model(restore("PM1:23:3:down;right;h"), play(init(23), ["s", "d", "hint"]))
+}
+
+# 49. Hint economy: 3 hints/stage at 15pt debt each, then capped; the full
+# `hints` list charges the same (no free bypass), closing it is free.
+expect {
+    h = play(init(0), ["hint", "hint", "hint"])
+    blocked = update(h, 1, "hint")
+    list_blocked = update(h, 1, "hints")
+    l1 = update(init(0), 1, "hints")
+    l2 = update(l1, 1, "hints")
+    l3 = update(l2, 1, "hints")
+    h.hints_left == 0 and
+        h.debt == 45 and
+        h.moves_left == 12 and
+        Str.contains(blocked.notice, "No hints left") and
+        blocked.debt == 45 and
+        list_blocked.inspect == "" and
+        Str.contains(list_blocked.notice, "No hints left") and
+        l1.inspect == "hints" and
+        l1.hints_left == 2 and
+        l1.debt == 15 and
+        l2.inspect == "" and
+        l2.hints_left == 2 and
+        l2.debt == 15 and
+        l3.hints_left == 1 and
+        l3.debt == 30
+}
+
+# 50. Undo economy: 3 undos/stage at 20pt debt each; undo restores the board
+# but never the spent allowance or the debt, so brute-force retry is capped.
+expect {
+    s0 = { ..init(0), board: setup_h_match, rng: 123 }
+    u1 = play(s0, ["swap 0 1 1 1", "undo"])
+    u2 = play(u1, ["swap 0 1 1 1", "undo"])
+    u3 = play(u2, ["swap 0 1 1 1", "undo"])
+    a4 = update(u3, 1, "swap 0 1 1 1")
+    u4 = update(a4, 1, "undo")
+    u1.board == s0.board and
+        u1.score == 0 and
+        u1.undos_left == 2 and
+        u1.debt == 20 and
+        u2.board == s0.board and
+        u2.undos_left == 1 and
+        u2.debt == 20 and
+        u3.undos_left == 0 and
+        u3.debt == 20 and
+        Str.contains(u4.notice, "No undos left") and
+        u4.board == a4.board and
+        u4.score == a4.score
+}
+
+# 51. Forged checkpoint free-win blocked: a pending all-runs board (which
+# `settle` would clear for huge free points) is rejected on `load`.
+expect {
+    forged = Checkpoint.encode({ board: List.repeat(1.U8, 36), seed: 1, start_seed: 0, cleared: 999, pending: Bool.True })
+    match forged {
+        Ok(tok) => {
+            loaded = update(init(0), 1, "load ${tok}")
+            loaded.board == init(0).board and
+                loaded.score == 0 and
+                loaded.total_cleared == 0 and
+                Str.contains(loaded.notice, "rejected")
+        }
+        Err(_) => Bool.False
+    }
+}
+
+# 52. State-aware declared Buttons rows; every label works verbatim as typed
+# (cursor/pick to play, shuffle on deadlock, resolve when pending, next at
+# stage clear), and locked buttons are not shown.
+expect {
+    dead = { ..init(0), board: deadlock_board, rng: 42 }
+    with_run = [
+        1, 1, 1, 2, 3, 4,
+        2, 3, 4, 5, 6, 1,
+        3, 4, 5, 6, 1, 2,
+        4, 5, 6, 1, 2, 3,
+        5, 6, 1, 2, 3, 4,
+        6, 1, 2, 3, 4, 5,
+    ]
+    pend = { ..init(0), board: with_run, pending: Bool.True, rng: 9 }
+    picked = play(init(0), ["[D]", "[Pick]"])
+    shuffled = update(dead, 1, "[Shuffle]")
+    resolved = update(pend, 1, "[Resolve]")
+    Str.contains(view(init(0)), "Buttons: [W] [A] [S] [D] [Pick] [Hint] [Reset]") and
+        picked.cursor_c == 1 and
+        picked.selected and
+        Str.contains(view(dead), "Buttons: [Shuffle] [Reset]") and
+        legal_move_count(shuffled.board) >= 1 and
+        shuffled.shuffles == dead.shuffles + 1 and
+        Str.contains(view(pend), "Buttons: [Resolve] [Settle] [Reset]") and
+        resolved.total_cleared >= 3 and
+        resolved.score >= 30 and
+        Str.contains(view({ ..init(0), phase: "stage_clear" }), "Buttons: [Next] [Reset]") and
+        view_ok(view(dead)) and
+        view_ok(view(pend))
+}
+
+# 53. WIN to completion: hint swaps clear Stage 1, the [Next] button deals
+# the harder Stage 2 (score kept, allowances refilled, no debt carried).
+expect {
+    done = play_n_hints(init(0), 12)
+    nxt = update(done, 1, "[Next]")
+    done.phase == "stage_clear" and
+        Str.contains(view(done), "Buttons: [Next] [Undo] [Reset]") and
+        nxt.phase == "playing" and
+        nxt.stage == 2 and
+        nxt.score == done.score and
+        nxt.hints_left == 3 and
+        nxt.undos_left == 3 and
+        nxt.debt == 0 and
+        Str.contains(view(nxt), "Goal: 260 pts in 11 moves") and
+        view_ok(view(nxt))
+}
+
+# 54. LOSE to completion: escalated Stage 100 runs out of moves, swaps are
+# blocked with feedback, and [Next] retries the same stage preserving the
+# pre-stage score and setup.
+expect {
+    s0 = { ..init(0), stage: 100, score: 5000, stage_score: 0, moves_left: stage_moves(100) }
+    done = play_n_hints(s0, 12)
+    blocked = update(done, 1, first_hint_cmd(done))
+    retry = update(done, 1, "[Next]")
+    done.phase == "out_of_moves" and
+        done.moves_left == 0 and
+        Str.contains(view(done), "Goal missed by") and
+        Str.contains(view(done), "Buttons: [Next] [Undo] [Reset]") and
+        blocked.score == done.score and
+        Str.contains(blocked.notice, "Out of moves") and
+        retry.phase == "playing" and
+        retry.stage == 100 and
+        retry.score == 5000 and
+        retry.hints_left == 3 and
+        retry.undos_left == 3 and
+        retry.debt == 0 and
+        retry.moves_left == stage_moves(100)
+}
+
+# 55. Tape cap is loud, not silent: at the cap, state-changing commands are
+# refused (snapshot cannot diverge), overlays still open, [Reset] recovers;
+# empty input gets feedback and is not recorded.
+expect {
+    full = { ..init(9), command_log: List.repeat("w", max_command_log) }
+    blocked = update(full, 1, "hint")
+    helped = update(full, 1, "help")
+    reset = update(full, 1, "[Reset]")
+    empty = update(init(0), 1, "   ")
+    Str.contains(blocked.notice, "Tape full") and
+        blocked.hints_left == 3 and
+        blocked.debt == 0 and
+        helped.inspect == "help" and
+        snapshot(reset) == "PM1:9:0:" and
+        reset.score == 0 and
+        Str.contains(empty.notice, "help") and
+        snapshot(empty) == snapshot(init(0)) and
+        empty.board == init(0).board
+}
+
+# 56. No silent/dead controls: cursor edge, clear-with-nothing, and
+# pick/hint/shuffle/resolve guards all answer without charging or mutating.
+expect {
+    pend = { ..init(0), pending: Bool.True }
+    edge = update(init(0), 1, "w")
+    clear0 = update(init(0), 1, "clear")
+    pick_p = update(pend, 1, "pick")
+    hint_p = update(pend, 1, "hint")
+    shuffle_p = update(pend, 1, "shuffle")
+    resolve_clear = update({ ..init(0), phase: "stage_clear" }, 1, "resolve")
+    Str.contains(edge.notice, "Edge") and
+        edge.cursor_r == 0 and
+        Str.contains(clear0.notice, "Nothing to clear") and
+        Str.contains(pick_p.notice, "resolve") and
+        !pick_p.selected and
+        Str.contains(hint_p.notice, "resolve") and
+        hint_p.hints_left == 3 and
+        hint_p.debt == 0 and
+        Str.contains(shuffle_p.notice, "resolve") and
+        shuffle_p.shuffles == pend.shuffles and
+        Str.contains(resolve_clear.notice, "Stage over")
+}
+
+# 57. Snapshot/restore round-trips the hint/undo economy: hint debt is paid
+# by the swap, undo debt remains, allowances stay spent after restore.
+expect {
+    s1 = play(init(23), ["hint", first_hint_cmd(init(23)), "undo"])
+    restored = restore(snapshot(s1))
+    same_model(restored, s1) and
+        restored.debt == 20 and
+        restored.hints_left == 2 and
+        restored.undos_left == 2
+}
+
+# 58. Economy is visible: header and records expose hints/undos/debt, and
+# the opening view states the goal line.
+expect {
+    s = update(init(0), 1, "hint")
+    Str.contains(view(init(0)), "Goal: 150 pts in 12 moves") and
+        Str.contains(view(s), "Hints 2 Undos 3 Debt 15") and
+        Str.contains(records(s), "\"hints_left\":2") and
+        Str.contains(records(s), "\"undos_left\":3") and
+        Str.contains(records(s), "\"debt\":15") and
+        view_ok(view(s))
 }
