@@ -37,6 +37,7 @@ layout 720896 # measured 641830 bytes, 2026-12-24
 liars-dice 524288 # measured 449397 bytes, 2026-12-25
 loan-debt-amortizer 524288 # measured 426764 bytes, 2026-12-23
 markdown-table-pivot 524288 # measured 469939 bytes, 2026-12-23
+mini-crossword 524288 # measured 467221 bytes, 2026-12-25
 notebook 524288 # measured 437482 bytes, 2026-12-23
 pacifism 1245184 # measured 1124860 bytes, 2026-12-23
 riichi-mahjong 786432 # measured 677090 bytes, 2026-12-23
