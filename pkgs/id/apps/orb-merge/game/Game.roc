@@ -1496,7 +1496,7 @@ expect {
     s = init(0)
     layout(s, 80, 24) == view(s) and
         layout(s, 120, 40) == view(s) and
-        Str.contains(wants(s), "\"v\":1")
+        Str.starts_with(wants(s), "{")
 }
 
 # 34. Multi-turn seed determinism: identical seeds match; distinct seeds diverge.

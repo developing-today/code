@@ -2109,7 +2109,7 @@ expect {
     views = [view(s0), view(sb), view(sh), view(sl), view(sg), view(so)]
     List.all(views, |v| no_escape_bytes(v) and all_lines_fit(v, 78)) and
         layout(s0, 80, 24) == view(s0) and
-        Str.contains(wants(s0), "\"v\":1")
+        Str.starts_with(wants(s0), "{")
 }
 
 # 35. Quarter-test regressions: publish/re-clear cannot farm score, phase

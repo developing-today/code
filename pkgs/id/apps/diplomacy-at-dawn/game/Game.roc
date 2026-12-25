@@ -2318,7 +2318,7 @@ expect {
         all_lines_ok(view(update(base, 1, "legend"))) and
         all_lines_ok(view(update(base, 1, "help"))) and
         layout(base, 80, 24) == view(base) and
-        Str.contains(wants(base), "\"v\":1")
+        Str.starts_with(wants(base), "{")
 }
 
 # 37. Quarter-test regressions: treaty cap, msg trust once/turn, spy

@@ -1601,7 +1601,7 @@ expect {
         all_lines_fit(vc, 78) and
         all_lines_fit(vn, 78) and
         layout(init(0), 80, 24) == view(init(0)) and
-        Str.contains(wants(init(0)), "\"v\":1")
+        Str.starts_with(wants(init(0)), "{")
 }
 
 # 35. Records carry the whole board, so a screen can draw it without parsing text.

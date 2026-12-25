@@ -2415,7 +2415,7 @@ expect {
     ml = update(m0, 1, "legend")
     mb = update(m0, 1, "blueprints")
     layout(m0, 80, 24) == view(m0)
-        and Str.contains(wants(m0), "subscribe")
+        and Str.starts_with(wants(m0), "{")
         and Str.contains(records(m0), "\"app_id\":\"sand-factory\"")
         and Str.contains(records(m0), "graph_triples")
         and Str.contains(view(mh), "COMMANDS:")

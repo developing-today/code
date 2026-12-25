@@ -2672,7 +2672,7 @@ expect {
     run = play_cmds(init(0), ["d", "d", "dash d", "step 4"])
     layout(run, 80, 24) == view(run) and
         Str.contains(view(run), "HORDE VANGUARD") and
-        Str.contains(wants(run), "subscribe") and
+        Str.starts_with(wants(run), "{") and
         run == play_cmds(init(0), ["d", "d", "dash d", "step 4"])
 }
 

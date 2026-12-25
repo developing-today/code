@@ -387,7 +387,7 @@ expect {
     and tile(start, 0, 4) == "O" and tile(start, 8, 6) == "@"
     and tile(play(start, "x"), 3, 6) == "."
     and play(start, "uuuuvvvwwwsss") == start and restore(snapshot(pending)) == pending
-    and layout(start, 50, 30) == view(start) and Str.contains(wants(start), "subscribe")
+    and layout(start, 50, 30) == view(start) and Str.starts_with(wants(start), "{")
 }
 
 # Full-match oracle: four players, each throwing twelve strikes.

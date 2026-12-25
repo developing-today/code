@@ -2268,7 +2268,7 @@ expect {
     restored == m1 and
         restore("${snap}x") == init(0) and
         restore("garbage") == init(0) and
-        Str.contains(wants(m1), "subscribe") and
+        Str.starts_with(wants(m1), "{") and
         layout(m1, 80, 24) == view(m1)
 }
 

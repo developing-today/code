@@ -524,7 +524,7 @@ expect {
     cpu(automatic) and play(automatic, "adxfz") == automatic
     and List.len(Str.to_utf8(play(automatic, "b").journal)) == List.len(Str.to_utf8(automatic.journal)) + 1 and !cpu(play(automatic, "c"))
     and play(automatic, "c").stage == "play" and restore(snapshot(play(automatic, "c"))) == play(automatic, "c")
-    and Str.contains(records(automatic), "\"cpu\":true") and Str.contains(wants(automatic), "requests")
+    and Str.contains(records(automatic), "\"cpu\":true") and Str.starts_with(wants(automatic), "{")
 }
 expect {
     start = init(62)

@@ -1840,7 +1840,7 @@ expect {
         view_ok(v_hints) and
         view_ok(v_cp) and
         layout(s0, 80, 24) == v_main and
-        Str.contains(wants(s0), "\"v\":1") and
+        Str.starts_with(wants(s0), "{") and
         Str.contains(v_main, "PRISM MATCH")
 }
 

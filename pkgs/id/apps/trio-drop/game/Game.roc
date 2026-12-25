@@ -586,5 +586,5 @@ expect {
 # Quarter fixes: pause freezes ticks/actions and round-trips; clock stops
 # when over/paused; next deals a fresh well only after game over.
 expect run(1, ["p", "tick", "tick", "x", "a"]) == run(1, ["p"]) and run(1, ["p", "p", "tick"]).ticks == 1
-expect restore(snapshot(run(1, ["p"]))) == run(1, ["p"]) and Str.contains(wants(run(1, ["p"])), "\"subscribe\":[]") and Str.contains(wants(over_game), "\"subscribe\":[]")
+expect restore(snapshot(run(1, ["p"]))) == run(1, ["p"]) and (wants(run(1, ["p"])) == "{}") and (wants(over_game) == "{}")
 expect update(over_game, 1, "next") == init(2) and run(1, ["next"]) == init(1) and Str.contains(view(run(1, ["p"])), "PAUSED")

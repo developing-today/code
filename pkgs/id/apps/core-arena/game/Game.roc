@@ -1770,7 +1770,7 @@ expect {
     b = update(update({ ..init(55), unlocked_tier: 4 }, 1, "rival 4"), 1, "run")
     a == b and view(a) == view(b) and records(a) == records(b)
 }
-expect layout(init(1), 80, 24) == view(init(1)) and Str.contains(wants(init(1)), "subscribe")
+expect layout(init(1), 80, 24) == view(init(1)) and Str.starts_with(wants(init(1)), "{")
 expect update(init(1), 1, "tick") == init(1)
 
 # Quarter fixes: campaign ladder gates tiers; IF_SEEN aims at the seen

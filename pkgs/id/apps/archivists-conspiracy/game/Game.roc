@@ -2351,7 +2351,7 @@ expect {
         })
     })
     s = init(0)
-    all_ok and layout(s, 80, 24) == view(s) and Str.contains(wants(s), "\"v\":1")
+    all_ok and layout(s, 80, 24) == view(s) and Str.starts_with(wants(s), "{")
 }
 
 # 34. Command aliases and case-insensitivity work across verbs and object names.

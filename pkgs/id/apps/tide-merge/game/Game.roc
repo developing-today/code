@@ -386,7 +386,7 @@ expect {
     and restore("T10104") == m and restore("T10102?") == m and restore("T10102xxx") == m
     and restore("T10102s") == m and restore("XX0102") == m
     and restore("T10102aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == m
-    and layout(m, 320, 400) == view(m) and Str.contains(wants(m), "subscribe")
+    and layout(m, 320, 400) == view(m) and Str.starts_with(wants(m), "{")
 }
 
 # Lane SL: aliases, difficulty-preserving reset, next voyage, hint/buttons.

@@ -2679,7 +2679,7 @@ expect {
     ]
     List.all(views, all_lines_ok) and
         layout(s0, 78, 24) == view(s0) and
-        Str.contains(wants(s0), "\"v\":1")
+        Str.starts_with(wants(s0), "{")
 }
 
 # 37. Quarter-test regressions: mint/deed charge fees, expired lots

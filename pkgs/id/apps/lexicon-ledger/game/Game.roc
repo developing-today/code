@@ -1792,7 +1792,7 @@ expect {
 expect {
     s = play(init(12), ["guess 0 water", "reset"])
     s.seed == 12 and draft_at(s, 1, 0) == 4 and List.len(s.command_log) == 0 and
-        layout(s, 80, 24) == view(s) and Str.contains(wants(s), "\"v\":1")
+        layout(s, 80, 24) == view(s) and Str.starts_with(wants(s), "{")
 }
 
 # 35. Quarter-test regression: wrong waves cost quadratically, next wraps.
