@@ -1,4 +1,7 @@
 //! One empty target at a time. Only the window ever receives live state.
+//! Native-Rust ECS backend transfer coordinator over `model.rs` state;
+//! invokes no Wasm guest ABI exports directly (see `pilot.rs` and
+//! `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 use std::thread::{Builder, JoinHandle};
 use std::time::{Duration, Instant};
 
