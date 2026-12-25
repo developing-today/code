@@ -107,7 +107,9 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
   }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointerdown=e=>{
-    if(!enabled()||!e.isPrimary||e.button!==0)return clear()
+    if(!enabled())return clear()
+    if(!e.isPrimary||e.button!==0)return
+    if(point)clear()
     // The camera can move while a finger is down. Capture the floor point
     // now, but wait for the owner to release before starting any action.
     point={id:e.pointerId,x:e.clientX,y:e.clientY,target:project(e),dragging:false}

@@ -30,13 +30,25 @@ test('tap commits once only on uninterrupted primary release',()=>{
   let n=0
   const reset=tapTarget(canvas,()=>true,()=>n++)
   const e={pointerId:4,button:0,isPrimary:true,clientX:3,clientY:10}
+  const secondary={pointerId:5,button:0,isPrimary:false,clientX:3,clientY:10}
+  const rightClick={pointerId:6,button:2,isPrimary:true,clientX:3,clientY:10}
   const down=()=>canvas.onpointerdown(e),up=()=>canvas.onpointerup(e)
   down();reset();up()
   down();canvas.onpointermove({...e,clientX:21});up()
   down();canvas.onpointercancel(e);up()
-  down();canvas.onpointerdown({...e,isPrimary:false,pointerId:5});up()
+  // Lone secondary finger and non-primary button never start a tap.
+  canvas.onpointerdown(secondary);canvas.onpointerup(secondary)
+  canvas.onpointerdown(rightClick);canvas.onpointerup(rightClick)
   assert.equal(n,0)
-  down();up();up()
+  // Secondary finger and non-primary button during an active primary tap do not cancel it.
+  down()
+  canvas.onpointerdown(secondary)
+  canvas.onpointermove({...secondary,clientX:80})
+  canvas.onpointerup(secondary)
+  canvas.onpointercancel(secondary)
+  canvas.onpointerdown(rightClick)
+  canvas.onpointerup(rightClick)
+  up();up()
   assert.equal(n,1)
 })
 test('oracle: drag-to-follow streams walk/run/sprint tiers past 12px and cancels cleanly without firing tap commit',()=>{
@@ -174,3 +186,39 @@ test('drag-to-follow zeroes motion when returning inside the deadzone without fi
   assert.deepEqual(taps,[])
   assert.deepEqual(drags,[[1,0,'walk'],[0,0,null],[0,0,null]])
 })
+
+test('oracle: secondary fingers and non-primary buttons do not cancel an active primary drag while disabled clears it',()=>{
+  const canvas={setPointerCapture(){}}
+  let active=true
+  const taps=[],drags=[]
+  tapTarget(canvas,()=>active,t=>taps.push(t),e=>({x:e.clientX,y:e.clientY}),(dx,dy,tier)=>drags.push([dx,dy,tier]))
+  const primary={pointerId:21,button:0,isPrimary:true,clientX:100,clientY:100}
+  const second={pointerId:22,button:0,isPrimary:false,clientX:300,clientY:300}
+  const right={pointerId:23,button:2,isPrimary:true,clientX:250,clientY:250}
+  canvas.onpointerdown(primary)
+  canvas.onpointermove({...primary,clientX:130,clientY:100})
+  assert.deepEqual(drags,[[1,0,'walk']])
+  // Secondary finger lifecycle + non-primary button must not emit [0,0,null] or stop drag.
+  canvas.onpointerdown(second)
+  canvas.onpointermove({...second,clientX:400,clientY:300})
+  canvas.onpointerup({...second,clientX:400,clientY:300})
+  canvas.onpointercancel(second)
+  canvas.onlostpointercapture(second)
+  canvas.onpointerdown(right)
+  canvas.onpointerup(right)
+  assert.deepEqual(drags,[[1,0,'walk']])
+  // Primary drag continues cleanly into run/sprint and ends once on primary pointerup.
+  canvas.onpointermove({...primary,clientX:170,clientY:100})
+  canvas.onpointermove({...primary,clientX:230,clientY:100})
+  canvas.onpointerup({...primary,clientX:230,clientY:100})
+  assert.deepEqual(taps,[])
+  assert.deepEqual(drags,[[1,0,'walk'],[1,0,'run'],[1,0,'sprint'],[0,0,null]])
+  // Disabling controls still clears an in-flight drag on pointerdown.
+  drags.length=0
+  canvas.onpointerdown(primary)
+  canvas.onpointermove({...primary,clientX:170,clientY:100})
+  active=false
+  canvas.onpointerdown(second)
+  assert.deepEqual(drags,[[1,0,'run'],[0,0,null]])
+})
+

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {controlBox,actionLabel,stickVector,touchControls} from './touch.mjs'
+import {controlBox,actionLabel,stickVector,touchControls,layoutControls} from './touch.mjs'
 
 function pad(settings={}){
   const joy={x:0,y:0},events=[],listeners={},items={}
@@ -215,3 +215,103 @@ test('window blur releases active controls, destroy unregisters listeners, and c
   const fallback=controlBox('stick',null,Number.NaN,0)
   assert.ok(Number.isFinite(fallback.left)&&Number.isFinite(fallback.top)&&fallback.size>=1)
 })
+
+test('oracle: touchControls tolerates throwing setPointerCapture and releasePointerCapture with lazy fallback cleanup',()=>{
+  const p=pad({runMode:'hold'})
+  p.stick.setPointerCapture=()=>{throw Object.assign(new Error('No active pointer'),{name:'NotFoundError'})}
+  p.run.setPointerCapture=()=>{throw Object.assign(new Error('No active pointer'),{name:'NotFoundError'})}
+  p.stick.hasPointerCapture=()=>true
+  p.stick.releasePointerCapture=()=>{throw new Error('Detached node')}
+  // Steer engages even when setPointerCapture throws, and off-element pointerup releases it cleanly.
+  p.stick.send('pointerdown',7,40,0)
+  assert.equal(p.joy.x,1)
+  assert.equal(typeof p.listeners.pointerup,'function')
+  p.listeners.pointerup({type:'pointerup',pointerId:7})
+  assert.deepEqual(p.joy,{x:0,y:0})
+  assert.equal(p.listeners.pointerup,undefined)
+  // Throwing releasePointerCapture during release() does not abort cleanup of remaining controls.
+  p.stick.send('pointerdown',9,40,0)
+  p.run.send('pointerdown',8)
+  assert.equal(p.joy.x,1)
+  assert.equal(p.running(),true)
+  assert.doesNotThrow(()=>p.release())
+  assert.deepEqual(p.joy,{x:0,y:0})
+  assert.equal(p.running(),false)
+})
+
+test('oracle: layoutControls drag works and cleans up cleanly even when dot.setPointerCapture throws',t=>{
+  const prevDoc=globalThis.document
+  const prevWin=globalThis.window
+  const prevInnerW=globalThis.innerWidth
+  const prevInnerH=globalThis.innerHeight
+  const winListeners=new Map()
+  const addWin=(type,fn)=>{
+    if(!winListeners.has(type))winListeners.set(type,new Set())
+    winListeners.get(type).add(fn)
+  }
+  const remWin=(type,fn)=>{winListeners.get(type)?.delete(fn)}
+  const dispatchWin=(type,ev)=>{for(const fn of [...(winListeners.get(type)||[])])fn(ev)}
+  const makeNode=(tag)=>{
+    const node={
+      tagName:tag.toUpperCase(),
+      style:{setProperty(k,v){this[k]=v}},
+      children:[],
+      attributes:new Map(),
+      setAttribute(k,v){this.attributes.set(k,String(v))},
+      removeAttribute(k){if(k==='style')this.style={setProperty(sk,sv){this[sk]=sv}};this.attributes.delete(k)},
+      append(...els){this.children.push(...els)},
+      remove(){},
+      showModal(){this.open=true},
+      close(){this.open=false;this.onclose?.()},
+      getBoundingClientRect(){
+        const l=parseFloat(this.style.left)||20
+        const top=parseFloat(this.style.top)||120
+        const w=parseFloat(this.style.width)||104
+        return {left:l,top,width:w,height:w,right:l+w,bottom:top+w}
+      },
+      setPointerCapture(){throw Object.assign(new Error('Capture refused'),{name:'NotFoundError'})},
+      hasPointerCapture(){return false},
+      releasePointerCapture(){throw new Error('Release refused')},
+    }
+    return node
+  }
+  const byId=Object.fromEntries(['stick','jump','act','run'].map((id,i)=>{
+    const n=makeNode('div')
+    n.style.left=(20+i*120)+'px';n.style.top='120px';n.style.width='80px'
+    return [id,n]
+  }))
+  const body=makeNode('body')
+  globalThis.innerWidth=800
+  globalThis.innerHeight=600
+  globalThis.window={addEventListener:addWin,removeEventListener:remWin}
+  globalThis.document={
+    body,
+    getElementById:id=>byId[id],
+    createElement:makeNode,
+  }
+  t.after(()=>{
+    if(prevDoc===undefined)delete globalThis.document;else globalThis.document=prevDoc
+    if(prevWin===undefined)delete globalThis.window;else globalThis.window=prevWin
+    if(prevInnerW===undefined)delete globalThis.innerWidth;else globalThis.innerWidth=prevInnerW
+    if(prevInnerH===undefined)delete globalThis.innerHeight;else globalThis.innerHeight=prevInnerH
+  })
+
+  let saved=null
+  const api={local:(_,d)=>d,save:(_,v)=>{saved=v}}
+  const ctl=layoutControls(api,{leftHanded:false,runMode:'hold'})
+  ctl.edit()
+  const modal=body.children.at(-1)
+  const stickDot=modal.children.find(c=>c.textContent==='Joystick')
+  const beforeLeft=parseFloat(stickDot.style.left)
+  stickDot.onpointerdown({pointerId:5,clientX:beforeLeft+10,clientY:130})
+  dispatchWin('pointermove',{pointerId:5,clientX:beforeLeft+160,clientY:240})
+  const afterLeft=parseFloat(stickDot.style.left)
+  assert.ok(afterLeft>beforeLeft+50,'dragging dot must move it even when setPointerCapture throws')
+  dispatchWin('pointerup',{pointerId:5})
+  assert.equal(winListeners.get('pointermove')?.size??0,0,'window pointermove fallback removed on pointerup')
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'window pointerup fallback removed on pointerup')
+  const saveBtn=modal.children[0].children.find(c=>c.textContent==='Save')
+  saveBtn.onclick()
+  assert.ok(saved&&Number.isFinite(saved.stick.x)&&Number.isFinite(saved.stick.y))
+})
+

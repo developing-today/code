@@ -1598,8 +1598,11 @@ export function atmosphere(api) {
         }
         const people=actorList()
         if(closing && (o.key==='arcade'||o.key==='den') && blocked(o,api.objects,people,api.room)) {
+          const alreadyAlarm=api.read(o.key+'Alarm',false)===true
+          const okAlarm=alreadyAlarm || api.write?.(o.key+'Alarm',true)!==false
+          if(!okAlarm && api.online?.()===true) break
           triggerAlarm(o.key)
-          if(api.read(o.key+'Alarm',false)!==true) api.write?.(o.key+'Alarm',true)
+          if(api.online?.()===true) roomAlarms[o.key].synced=true
           a.voice(420,0.2,0.08,'sawtooth',0,1.08,'actions')
           api.say?.((ROOM_RECTS[o.key].name)+' closing · exit room')
           break

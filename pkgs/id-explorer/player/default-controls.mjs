@@ -412,7 +412,7 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
     if (event.target.closest?.("button") || event.button > 0) return;
     const rect = panel.getBoundingClientRect();
     drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
-    bar.setPointerCapture?.(event.pointerId);
+    try { bar.setPointerCapture?.(event.pointerId); } catch {}
   });
   bar.addEventListener("pointermove", event => {
     if (drag) place({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });

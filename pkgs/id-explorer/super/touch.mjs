@@ -59,10 +59,18 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
     steer(v.x,v.y)
     update()
   }
+  const fallbacks=new Map()
+  function clearFallback(el){
+    const stop=fallbacks.get(el)
+    if(!stop)return
+    fallbacks.delete(el)
+    stop()
+  }
   function release(){
     for(const [el,id] of owners){
       owners.delete(el)
-      if(el.hasPointerCapture?.(id))el.releasePointerCapture(id)
+      clearFallback(el)
+      try{if(el.hasPointerCapture?.(id))el.releasePointerCapture?.(id)}catch{}
     }
     use.classList.remove('active')
     leap.classList.remove('active')
@@ -100,19 +108,31 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
     el.onpointerdown=e=>{
       if(e.button!==0||!canPress()||owners.has(el))return
       e.preventDefault()
-      el.setPointerCapture(e.pointerId)
+      let captured=false
+      try{el.setPointerCapture?.(e.pointerId);captured=true}catch{}
       owners.set(el,e.pointerId)
+      if(!captured&&doc.defaultView?.addEventListener){
+        const end=ev=>{if(owners.get(el)===ev.pointerId)finish(ev)}
+        doc.defaultView.addEventListener('pointerup',end)
+        doc.defaultView.addEventListener('pointercancel',end)
+        fallbacks.set(el,()=>{
+          doc.defaultView.removeEventListener?.('pointerup',end)
+          doc.defaultView.removeEventListener?.('pointercancel',end)
+        })
+      }
       down(e)
     }
     if(drag)el.onpointermove=e=>{
       if(owners.get(el)===e.pointerId&&canPress())drag(e)
     }
-    el.onpointerup=el.onlostpointercapture=el.onpointercancel=e=>{
+    const finish=e=>{
       if(e.type==='lostpointercapture'&&e.target&&e.target!==el)return
       if(owners.get(el)!==e.pointerId)return
       owners.delete(el)
+      clearFallback(el)
       up(e,e.type==='pointerup'&&available())
     }
+    el.onpointerup=el.onlostpointercapture=el.onpointercancel=finish
   }
   function inside(el,e){
     const r=el.getBoundingClientRect()
@@ -229,6 +249,7 @@ export function layoutControls(api,prefs){
       info.textContent=save.disabled?'Separate controls':names[selected]+' · '+slider.value+' px'
     }
     slider.oninput=()=>{draft[selected].size=Number(slider.value);render()}
+    let activeEnd=null
     for(const id of controls){
       const dot=dots[id]=document.createElement('button')
       dot.type='button'
@@ -240,22 +261,46 @@ export function layoutControls(api,prefs){
       draft[id]={x:unit(r.left-12,b.dx),y:unit(r.width?r.top-84:b.dy,b.dy),size}
       dot.onclick=()=>{selected=id;render()}
       dot.onpointerdown=e=>{
+        activeEnd?.()
         selected=id;render()
-        dot.setPointerCapture(e.pointerId)
+        let captured=false
+        try{dot.setPointerCapture?.(e.pointerId);captured=true}catch{}
         const box=dot.getBoundingClientRect()
         const ox=e.clientX-box.left,oy=e.clientY-box.top
-        dot.onpointermove=p=>{
-          if(p.pointerId!==e.pointerId||!dot.hasPointerCapture(p.pointerId))return
+        let dragging=true
+        const onMove=p=>{
+          if(!dragging||p.pointerId!==e.pointerId||(captured&&!dot.hasPointerCapture?.(p.pointerId)))return
           const v=draft[id],bounds=controlBox(id,v,innerWidth,innerHeight)
           v.x=unit(p.clientX-ox-12,bounds.dx)
           v.y=unit(p.clientY-oy-84,bounds.dy)
           render()
         }
+        const end=p=>{
+          if(!dragging)return
+          if(p&&p.pointerId!==undefined&&p.pointerId!==e.pointerId)return
+          dragging=false
+          if(activeEnd===end)activeEnd=null
+          dot.onpointermove=dot.onpointerup=dot.onpointercancel=dot.onlostpointercapture=null
+          if(!captured){
+            window.removeEventListener('pointermove',onMove)
+            window.removeEventListener('pointerup',end)
+            window.removeEventListener('pointercancel',end)
+          }
+          try{if(captured&&dot.hasPointerCapture?.(e.pointerId))dot.releasePointerCapture?.(e.pointerId)}catch{}
+        }
+        activeEnd=end
+        dot.onpointermove=onMove
+        dot.onpointerup=dot.onpointercancel=dot.onlostpointercapture=end
+        if(!captured){
+          window.addEventListener('pointermove',onMove)
+          window.addEventListener('pointerup',end)
+          window.addEventListener('pointercancel',end)
+        }
       }
     }
     const cancel=()=>modal.close()
     window.addEventListener('resize',cancel)
-    modal.onclose=()=>{window.removeEventListener('resize',cancel);modal.remove();apply()}
+    modal.onclose=()=>{activeEnd?.();window.removeEventListener('resize',cancel);modal.remove();apply()}
     document.body.append(modal);modal.showModal();render()
   }
   window.addEventListener('resize',apply)
