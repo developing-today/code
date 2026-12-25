@@ -48,21 +48,21 @@ Compared to zero-ETL competitor **PuppyGraph 1.21.0** (proprietary, read-only, o
 
 ### 2.2 Side-by-Side Comparison Matrix
 
-| Dimension | BigQuery Graph (GA, Sep 2026) | Spanner Graph (ISO GQL) | PuppyGraph 1.21.0 (Zero-ETL) | Native Graph (Memgraph / LadybugDB) |
-|---|---|---|---|---|
-| **Primary Workload** | OLAP / petabyte-scale analytical & AI-agent sweeps | OLTP / globally distributed operational graph | Read-only zero-ETL analytical queries | Low-latency operational & embedded/in-memory graph |
-| **Query Standard** | **ISO GQL + ISO SQL/PGQ** + SQL/ML | **ISO GQL** + SQL (shared schema with BigQuery Graph) | openCypher & Gremlin (non-GQL) | Cypher / ISO GQL (MemGQL) |
-| **Multi-Cloud Iceberg** | Native (Unity Catalog, AWS Glue, Snowflake) | No (Spanner storage + Data Boost) | Native (GCP Lakehouse, OneLake, Iceberg/Delta) | Requires ETL / ingestion |
-| **Write-Back Support** | Table appends + reverse ETL to Spanner | Native ACID transactional writes | **None** (strictly read-only) | Native transactional writes |
-| **Security Governance** | Inherits BigQuery row- & column-level security | Spanner IAM / fine-grained access control | Enforced Ontology pre-execution validator | Engine-specific RBAC/PBAC |
-| **Portability / Lock-In** | GCP managed only (SQL/GQL syntax portable) | GCP managed (or Spanner Omni) | Proprietary Docker / cloud | Self-hostable on Talos/homelab |
+| Dimension                 | BigQuery Graph (GA, Sep 2026)                      | Spanner Graph (ISO GQL)                               | PuppyGraph 1.21.0 (Zero-ETL)                   | Native Graph (Memgraph / LadybugDB)                |
+| ------------------------- | -------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------- |
+| **Primary Workload**      | OLAP / petabyte-scale analytical & AI-agent sweeps | OLTP / globally distributed operational graph         | Read-only zero-ETL analytical queries          | Low-latency operational & embedded/in-memory graph |
+| **Query Standard**        | **ISO GQL + ISO SQL/PGQ** + SQL/ML                 | **ISO GQL** + SQL (shared schema with BigQuery Graph) | openCypher & Gremlin (non-GQL)                 | Cypher / ISO GQL (MemGQL)                          |
+| **Multi-Cloud Iceberg**   | Native (Unity Catalog, AWS Glue, Snowflake)        | No (Spanner storage + Data Boost)                     | Native (GCP Lakehouse, OneLake, Iceberg/Delta) | Requires ETL / ingestion                           |
+| **Write-Back Support**    | Table appends + reverse ETL to Spanner             | Native ACID transactional writes                      | **None** (strictly read-only)                  | Native transactional writes                        |
+| **Security Governance**   | Inherits BigQuery row- & column-level security     | Spanner IAM / fine-grained access control             | Enforced Ontology pre-execution validator      | Engine-specific RBAC/PBAC                          |
+| **Portability / Lock-In** | GCP managed only (SQL/GQL syntax portable)         | GCP managed (or Spanner Omni)                         | Proprietary Docker / cloud                     | Self-hostable on Talos/homelab                     |
 
 ---
 
 ## 3. Failure Modes & Operational Risks
 
 1. **OLAP Latency Floor for Interactive Agent Loops**: Although BigQuery Graph GA improved path-finding speed, BigQuery remains a distributed columnar analytics engine—slot scheduling and cold-scan startup latencies make it unsuitable for sub-20 ms per-request operational authorization (`id` ReBAC) or high-frequency interactive UI lookups.
-2. **Cross-Cloud Egress & Slot Cost Spikes**: Traversing remote Iceberg tables in AWS Glue, Snowflake, or Databricks via Borderless Lakehouse avoids ETL pipelines, *but* unbounded multi-hop `TRAIL`/`ACYCLIC` traversals over unpartitioned external Parquet/Iceberg files can trigger large byte scans and cloud egress bills unless bounded by hop limits and partition filters.
+2. **Cross-Cloud Egress & Slot Cost Spikes**: Traversing remote Iceberg tables in AWS Glue, Snowflake, or Databricks via Borderless Lakehouse avoids ETL pipelines, _but_ unbounded multi-hop `TRAIL`/`ACYCLIC` traversals over unpartitioned external Parquet/Iceberg files can trigger large byte scans and cloud egress bills unless bounded by hop limits and partition filters.
 3. **Virtual Graph Staleness vs. Federated Pressure**: Using Spanner Change Streams introduces eventual-consistency lag between operational writes and analytical graph views; conversely, heavy live federated queries directly against Spanner can compete with OLTP capacity unless isolated (e.g., via Spanner read-only replicas or Data Boost).
 4. **Reverse-ETL Feedback Drift**: Pushing AI-agent conclusions or churn/risk labels back into Spanner Graph without provenance/idempotency keys risks feedback loops where stale analytical writes overwrite fresh operational mutations.
 
@@ -89,17 +89,17 @@ Compared to zero-ETL competitor **PuppyGraph 1.21.0** (proprietary, read-only, o
 
 ## 6. Concrete Relevance to `developing-today/code`
 
-| Surface / Project | Recommendation | Rationale |
-|---|---|---|
-| **`atlas` (Analytical Graph & Code/Knowledge Sweeps)** | **Adopt BigQuery Graph GA as the analytical companion to Spanner Graph** | Shared ISO GQL schema eliminates query translation; fits Drew's GCP credit allocation; `CALL` named functions map 1-to-1 to safe MCP agent tools. |
-| **`atlas` (Operational / Local-First / Homelab Graph)** | **Keep Spanner Graph (cloud OLTP) and LadybugDB/Memgraph (self-hosted)** | BigQuery Graph cannot replace low-latency OLTP writes or Talos homelab independence. |
-| **Cloudflare R2 / Basin Iceberg Pipelines** | **Test BigQuery Graph over Iceberg sinks for cross-cloud analytics** | Avoids duplicating R2/Iceberg telemetry into a standalone graph DB; enforce partition pruning and hop limits to cap scan cost. |
-| **`id` AuthZ (ReBAC)** | **Do NOT use BigQuery Graph for live authorization** | Keep live ReBAC in SpiceDB/OpenFGA/Spanner; use BigQuery Graph only for offline permission-graph audits and blast-radius analysis. |
+| Surface / Project                                       | Recommendation                                                           | Rationale                                                                                                                                         |
+| ------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`atlas` (Analytical Graph & Code/Knowledge Sweeps)**  | **Adopt BigQuery Graph GA as the analytical companion to Spanner Graph** | Shared ISO GQL schema eliminates query translation; fits Drew's GCP credit allocation; `CALL` named functions map 1-to-1 to safe MCP agent tools. |
+| **`atlas` (Operational / Local-First / Homelab Graph)** | **Keep Spanner Graph (cloud OLTP) and LadybugDB/Memgraph (self-hosted)** | BigQuery Graph cannot replace low-latency OLTP writes or Talos homelab independence.                                                              |
+| **Cloudflare R2 / Basin Iceberg Pipelines**             | **Test BigQuery Graph over Iceberg sinks for cross-cloud analytics**     | Avoids duplicating R2/Iceberg telemetry into a standalone graph DB; enforce partition pruning and hop limits to cap scan cost.                    |
+| **`id` AuthZ (ReBAC)**                                  | **Do NOT use BigQuery Graph for live authorization**                     | Keep live ReBAC in SpiceDB/OpenFGA/Spanner; use BigQuery Graph only for offline permission-graph audits and blast-radius analysis.                |
 
 ---
 
 ## 7. Primary Sources
 
-1. Google Cloud Blog, *BigQuery Graph: Connecting Data and AI at Scale* (GA announcement, 2026-09-01): https://cloud.google.com/blog/products/data-analytics/bigquery-graph-connecting-data-and-ai-at-scale
-2. Google Cloud Documentation, *Introduction to BigQuery Graph* (updated 2026-12-10): https://docs.cloud.google.com/bigquery/docs/graph-overview
-3. Google Cloud Blog, *Introducing BigQuery Graph: Unlock hidden relationships in your data* (Preview announcement, 2026-04-14): https://cloud.google.com/blog/products/data-analytics/introducing-bigquery-graph
+1. Google Cloud Blog, _BigQuery Graph: Connecting Data and AI at Scale_ (GA announcement, 2026-09-01): https://cloud.google.com/blog/products/data-analytics/bigquery-graph-connecting-data-and-ai-at-scale
+2. Google Cloud Documentation, _Introduction to BigQuery Graph_ (updated 2026-12-10): https://docs.cloud.google.com/bigquery/docs/graph-overview
+3. Google Cloud Blog, _Introducing BigQuery Graph: Unlock hidden relationships in your data_ (Preview announcement, 2026-04-14): https://cloud.google.com/blog/products/data-analytics/introducing-bigquery-graph

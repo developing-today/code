@@ -13,7 +13,11 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const NES_WIDTH = 256;
 export const NES_HEIGHT = 240;
@@ -758,13 +762,19 @@ function buildDescriptor(overrides = {}) {
  * @param {{ wasmBytes?: Uint8Array | ArrayBuffer, maxFuelPerFrame?: number, maxRomBytes?: number, maxMemoryBytes?: number }} [options]
  */
 export function createNesAdapter(options = {}) {
+  const { descriptor: resolvedDesc, isDirectDescriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "nes",
+    "NES",
+    NES_SYSTEM_DESCRIPTOR,
+  );
   let rawMaxFuel;
   let rawMaxRom;
   let rawMaxMem;
   let constructorWasmBytes = null;
   let constructorWasmError = null;
 
-  if (options !== null && typeof options === "object") {
+  if (!isDirectDescriptor && options !== null && typeof options === "object" && !Array.isArray(options)) {
     try {
       rawMaxFuel = options.maxFuelPerFrame;
     } catch {
@@ -813,11 +823,17 @@ export function createNesAdapter(options = {}) {
     }
   }
 
-  const descriptor = buildDescriptor({
-    maxFuelPerFrame: rawMaxFuel,
-    maxRomBytes: rawMaxRom,
-    maxMemoryBytes: rawMaxMem,
-  });
+  const descriptor =
+    resolvedDesc !== NES_SYSTEM_DESCRIPTOR &&
+    rawMaxFuel === undefined &&
+    rawMaxRom === undefined &&
+    rawMaxMem === undefined
+      ? resolvedDesc
+      : buildDescriptor({
+          maxFuelPerFrame: rawMaxFuel ?? resolvedDesc.limits.maxFuelPerFrame,
+          maxRomBytes: rawMaxRom ?? resolvedDesc.limits.maxRomBytes,
+          maxMemoryBytes: rawMaxMem ?? resolvedDesc.limits.maxMemoryBytes,
+        });
   let pinnedWasmBytes = constructorWasmBytes;
   let pinnedWasmError = constructorWasmError;
 

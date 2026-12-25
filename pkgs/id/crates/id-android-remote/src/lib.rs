@@ -47,6 +47,9 @@ pub mod blobs;
 /// A host's public world directory, read before joining (#32081).
 pub mod directory;
 
+/// Sharing a joined world with a friend (#32141).
+pub mod share;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
@@ -230,6 +233,8 @@ pub enum RemoteSessionUpdate {
     ProviderRequest(Value),
     /// The host stored a blob the session put (#32029).
     BlobStored(blobs::BlobReceipt),
+    /// The host minted a capability the session shared (#32141).
+    Shared(share::SharedCapability),
 }
 
 /// Parse a server frame into a displayable session update.
@@ -268,6 +273,11 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
     if kind == "document" {
         return Ok(Some(RemoteSessionUpdate::Document(frame.clone())));
     }
+    if kind == "invite" {
+        return Ok(Some(RemoteSessionUpdate::Shared(share::shared_capability(
+            frame,
+        )?)));
+    }
     if kind == "blob_stored" {
         return Ok(Some(RemoteSessionUpdate::BlobStored(blobs::blob_receipt(
             frame,
@@ -299,6 +309,7 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
 /// - `documents_fetch_failed`, `document_fetch_failed`: one listing or
 ///   read failed (#30953).
 /// - `blob_put_failed`: the world refused one blob (#32029).
+/// - `delegation_failed`: the world refused one share (#32141).
 /// - any error the host marks `retryable` (#30225), such as a saturated
 ///   host's `capacity_overload`: a later retry can succeed.
 fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
@@ -310,6 +321,7 @@ fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
         Some("documents_fetch_failed") => "documents",
         Some("document_fetch_failed") => "document",
         Some("blob_put_failed") => "blob_put",
+        Some("delegation_failed") => "share",
         _ if retryable => "request",
         _ => return None,
     };
@@ -320,7 +332,7 @@ fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
         .get("message")
         .and_then(Value::as_str)
         .filter(|message| {
-            matches!(event, "documents" | "document" | "blob_put")
+            matches!(event, "documents" | "document" | "blob_put" | "share")
                 && !message.trim().is_empty()
                 && message.chars().count() <= 120
                 && !message.chars().any(char::is_control)
@@ -459,6 +471,32 @@ impl RemoteWorldSession {
             .context(SessionDropped::Send)?;
         self.record("client", frame);
         Ok(kind)
+    }
+
+    /// Share the joined world with a friend (#32141): the `attenuate` built
+    /// by [`share::share_frame`]. The minted capability arrives as
+    /// [`RemoteSessionUpdate::Shared`]; a refusal as an
+    /// [`RemoteSessionUpdate::InputRefused`] for `share`, and the session
+    /// stays up. The recording redacts the minted capability.
+    ///
+    /// # Errors
+    ///
+    /// When the name or lifetime is refused locally, or a
+    /// [`SessionDropped::Send`] transport error when the stream is closed.
+    pub async fn send_share(
+        &mut self,
+        kind: share::ShareKind,
+        name: &str,
+        hours: u64,
+        now_ms: u64,
+    ) -> Result<()> {
+        let frame = share::share_frame(kind, name, hours, now_ms)?;
+        self.client
+            .send_json(&frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", &frame);
+        Ok(())
     }
 
     /// Put a small file into the joined world's blob store (#32029): the
@@ -616,7 +654,9 @@ impl RemoteWorldSession {
         if frame.get("capability").is_some()
             && matches!(
                 frame.get("type").and_then(Value::as_str),
-                Some("join" | "info" | "records" | "documents" | "document")
+                // #32141: the host's `invite` reply carries the minted
+                // capability, as secret as the session's own.
+                Some("join" | "info" | "records" | "documents" | "document" | "invite")
             )
         {
             frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());

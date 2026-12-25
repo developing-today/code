@@ -6,10 +6,11 @@
   "platform": "android",
   "posture": "remote-only: the shell is a presentation client of a remote world host reached over iroh; it hosts no world and implements no hosted or quota surface",
   "presentation": {
-    "error": "not presented as content: a coded refusal (a rate_limited chat, records_fetch_failed, documents_fetch_failed, document_fetch_failed, blob_put_failed, or any retryable error) shows as a notice and the session stays up; any other error frame refuses the session and surfaces as a session failure",
+    "error": "not presented as content: a coded refusal (a rate_limited chat, records_fetch_failed, documents_fetch_failed, document_fetch_failed, blob_put_failed, delegation_failed, or any retryable error) shows as a notice and the session stays up; any other error frame refuses the session and surfaces as a session failure",
     "events": "chat events are folded into the app's chat panel, the last 50 lines named by the snapshot's participants (#30232); other events are folded into the session's sequence tracking, and the presented content is the view frame that follows them",
     "blob_stored": "the receipt of a small file the user put into the world from the system file picker (at most 4096 bytes, hashed and sent as blob_put): its host-computed content hash and size, shown under the button (#32029, tests/live_blobs.rs)",
     "worlds": "the host's public world directory, read before joining with the directory query on its own stream, needing no capability: each world as a button with its name, the default marked, and whether it is asleep, open or how many are present, at most 200; a tap fills the world name (#32081, tests/live_directory.rs)",
+    "invite": "the capability the world minted for a share (attenuate from the session's own, for watch, play, or play and chat, named for the friend, lasting a day), handed to the Android share sheet with the host address and world and kept nowhere; the recording redacts it (#32141, tests/live_share.rs)",
     "records": "a records reply is listed as key = value rows, keys in order, at most 200 a page, with More for the next page (#30665)",
     "documents": "a documents reply is listed as one button per name, at most 200 a page, with More for the next page; a document reply opens as its name, size and text, cut at 64 KiB (#30953)",
     "provider_request": "client.notify only (#31492): offered with provider_offer only while the user has turned on Let this world nudge me for the session, off by default; a request is checked like the native shell's NotifyExecutor (optional unsigned head, content-bearing fields refused, 30 a minute) and answered with provider_reply; an accepted hint shows as an in-app notice while the app is open, never as a system notification, background wake or push",
@@ -23,6 +24,7 @@
     "documents",
     "event",
     "form_result_status",
+    "invite",
     "module_info",
     "provider_request",
     "records",
@@ -34,6 +36,7 @@
   "reconnect": "a relay drop is rejoined with backoff, up to three times (#26044), presenting the last applied sequence as `after` and the last view's `resume_token`; the host replays only the missed events, and the app keeps its chat and open form, unless the host answers with a fresh snapshot or the replay is not contiguous, which starts the app afresh (#31398, tests/live_resume.rs)",
   "recorded_for": "Android shell conformance (issue #18570); the recorded session is captured from the bridge's actual join and view path (`join_world_session` over an iroh loopback host), with the join capability redacted",
   "sends": [
+    "attenuate",
     "blob_put",
     "chat",
     "directory",

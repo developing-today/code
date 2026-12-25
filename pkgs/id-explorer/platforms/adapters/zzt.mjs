@@ -15,7 +15,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const ZZT_BOARD_W = 60;
 export const ZZT_BOARD_H = 25;
@@ -703,11 +708,7 @@ function createInitialState(parsed) {
 }
 
 export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid ZZT system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "zzt", "ZZT");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(ZZT_WIDTH * ZZT_HEIGHT * 4);
 
@@ -1782,4 +1783,14 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       });
     },
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "zzt",
+    "ZZT",
+    ZZT_SYSTEM_DESCRIPTOR,
+  );
+  return createZztAdapter(descriptor);
 }

@@ -200,15 +200,15 @@ Decision precedence enforced by `CapLedger::decide_for(cap, actor_permits)`:
    `granted`).
 7. Otherwise → `Deny(CapError::denied())`.
 
-## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 75 entries)
+## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 90 entries)
 
-Total: **62 runtime providers** (requests, subscriptions, events) +
+Total: **77 runtime providers** (requests, subscriptions, events) +
 **13 `PlatformModule`s**. Note: the tables below group entries by
 `ProviderKind` for readability; in `PRODUCTION_CATALOG_ENTRIES`
 (`world_caps/catalog.rs`), the 13 `PlatformModule` entries appear at slice
 indices `28..=40` between `speech.synthesize` and `layout.self`.
 
-### 4.1 Runtime providers (62)
+### 4.1 Runtime providers (77)
 
 | Capability                  | Kind         | Default ceiling   |
 | --------------------------- | ------------ | ----------------- |
@@ -274,6 +274,21 @@ indices `28..=40` between `speech.synthesize` and `layout.self`.
 | `timer.delay`               | Request      | Excluded          |
 | `timer.sound`               | Request      | Excluded          |
 | `netplay.rollback`          | Request      | Excluded          |
+| `display.text-stream`       | Request      | Excluded          |
+| `display.tile-text`         | Request      | Excluded          |
+| `input.controller`          | Request      | Excluded          |
+| `input.keyboard-text`       | Request      | Excluded          |
+| `program.bundle`            | Request      | Excluded          |
+| `program.gba`               | Request      | Excluded          |
+| `program.rom`               | Request      | Excluded          |
+| `program.story`             | Request      | Excluded          |
+| `program.world`             | Request      | Excluded          |
+| `step.frame`                | Request      | Excluded          |
+| `step.instruction`          | Request      | Excluded          |
+| `step.turn`                 | Request      | Excluded          |
+| `storage.memory-card`       | Request      | Excluded          |
+| `storage.snapshot`          | Request      | Excluded          |
+| `storage.sram`              | Request      | Excluded          |
 
 ### 4.2 Platform modules (13)
 

@@ -34,14 +34,14 @@ Choosing a single group E2EE protocol for both **`Fleet` team channels** and **o
 
 ## Mechanics, Protocols & State Models
 
-| Dimension | `MLS` (`RFC 9420` / `OpenMLS`) | `Keyhive` (`BeeKEM`) | `p2panda-encryption` |
-| :--- | :--- | :--- | :--- |
-| Commit ordering model | Total order required via Delivery Service (`Section 14`) | Concurrent CRDT / causal DAG (`BeeKEM` FR-CGKA) | Causal / local-perspective verification; tolerates temporary forks |
-| Rekeying complexity | `O(log2 N)` HPKE ciphertexts per commit | Concurrent `TreeKEM`-style `O(log N)` amortized | DCGKA / 2-SM message-encryption layers for P2P |
-| Access control & devices | External Authentication Service (AS) + leaf per device | Built-in convergent capabilities + user-proxy device groups | Modular `p2panda-spaces` / local-first group state |
-| Post-quantum roadmap | Active IETF draft (9 ML-KEM/ML-DSA suites) + `OpenMLS` X-Wing | Not a current goal (Ed25519 / X25519; no crypto agility) | Classical primitives; modular Rust crate architecture |
-| Audit & standardization | IETF Standard (`RFC 9420`); audited `OpenMLS` / `mls-rs` | Academic paper (`sunoopark.com/p/26/beekem.pdf`); code pre-audit | Research-backed Rust crates; pre-1.0 ecosystem |
-| Best fit in `developing-today/code` | Server-ordered `Fleet` & `Launchpad` channels | Offline-first `id` CRDT workspaces & capability delegation | Ultra-fragmented / non-internet `id` P2P group sync |
+| Dimension                           | `MLS` (`RFC 9420` / `OpenMLS`)                                | `Keyhive` (`BeeKEM`)                                             | `p2panda-encryption`                                               |
+| :---------------------------------- | :------------------------------------------------------------ | :--------------------------------------------------------------- | :----------------------------------------------------------------- |
+| Commit ordering model               | Total order required via Delivery Service (`Section 14`)      | Concurrent CRDT / causal DAG (`BeeKEM` FR-CGKA)                  | Causal / local-perspective verification; tolerates temporary forks |
+| Rekeying complexity                 | `O(log2 N)` HPKE ciphertexts per commit                       | Concurrent `TreeKEM`-style `O(log N)` amortized                  | DCGKA / 2-SM message-encryption layers for P2P                     |
+| Access control & devices            | External Authentication Service (AS) + leaf per device        | Built-in convergent capabilities + user-proxy device groups      | Modular `p2panda-spaces` / local-first group state                 |
+| Post-quantum roadmap                | Active IETF draft (9 ML-KEM/ML-DSA suites) + `OpenMLS` X-Wing | Not a current goal (Ed25519 / X25519; no crypto agility)         | Classical primitives; modular Rust crate architecture              |
+| Audit & standardization             | IETF Standard (`RFC 9420`); audited `OpenMLS` / `mls-rs`      | Academic paper (`sunoopark.com/p/26/beekem.pdf`); code pre-audit | Research-backed Rust crates; pre-1.0 ecosystem                     |
+| Best fit in `developing-today/code` | Server-ordered `Fleet` & `Launchpad` channels                 | Offline-first `id` CRDT workspaces & capability delegation       | Ultra-fragmented / non-internet `id` P2P group sync                |
 
 ## Benchmarks, Performance & Operational Constraints
 

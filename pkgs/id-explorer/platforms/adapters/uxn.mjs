@@ -13,7 +13,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const UXN_RAM_BYTES = 65536;
 export const UXN_LOAD_ADDR = 0x0100;
@@ -228,11 +233,7 @@ function createInitialState() {
 }
 
 export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Uxn system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "uxn", "Uxn");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(UXN_WIDTH * UXN_HEIGHT * 4);
 
@@ -1335,4 +1336,14 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       };
     },
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "uxn",
+    "Uxn",
+    UXN_SYSTEM_DESCRIPTOR,
+  );
+  return createUxnAdapter(descriptor);
 }

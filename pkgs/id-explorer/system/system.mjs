@@ -1,0 +1,1473 @@
+// Shared System Console Shell SPA (/try/system/<systemId>/[cart/<slug>/]).
+//
+// Integrates all 20 registered systems from system-registry.mjs, real positive
+// fixtures & Zig WASM cores under /try/platforms/fixtures/, console-switcher.mjs
+// routing & save isolation, chip8-console.mjs catalog/profiles, live privacy-safe
+// diagnostics-panel.mjs, and structured commercial-safe notices-panel.mjs.
+
+import { defaultRegistry } from "../platforms/system-registry.mjs";
+import {
+  buildCartRoute,
+  buildSystemRoute,
+  parseConsoleRoute,
+} from "../platforms/console-switcher.mjs";
+import { createMemorySaveStore } from "../platforms/save-envelope.mjs";
+import {
+  CHIP8_PROFILES,
+  extractCartridgeSlug,
+} from "../platforms/chip8-console.mjs";
+import {
+  buildDiagnosticSnapshot,
+  renderDiagnosticsDom,
+} from "../platforms/diagnostics-panel.mjs";
+import {
+  buildRegistryFallbackNotices,
+  loadNotices,
+  renderNoticesDom,
+} from "../platforms/notices-panel.mjs";
+import { sha256Hex } from "../platforms/sha256.mjs";
+
+const FIXTURE_FILES = Object.freeze({
+  wasm4: [
+    { slug: "beacon", cartridgeId: "wasm4/beacon", title: "Beacon", file: "beacon.wasm" },
+    { slug: "counter-save", cartridgeId: "wasm4/counter-save", title: "Counter Save", file: "counter-save.wasm" },
+  ],
+  tic80: [{ slug: "beacon", cartridgeId: "tic80/beacon", title: "Beacon", file: "beacon.tic" }],
+  uxn: [{ slug: "beacon", cartridgeId: "uxn/beacon", title: "Beacon", file: "beacon.rom" }],
+  zmachine: [
+    { slug: "beacon-z3", cartridgeId: "zmachine/beacon-z3", title: "Beacon Station (v3)", file: "beacon.z3" },
+    { slug: "beacon-z5", cartridgeId: "zmachine/beacon-z5", title: "Beacon Station (v5)", file: "beacon.z5" },
+  ],
+  glulx: [
+    { slug: "beacon-ulx", cartridgeId: "glulx/beacon-ulx", title: "Beacon Observatory (.ulx)", file: "beacon.ulx" },
+    { slug: "beacon-gblorb", cartridgeId: "glulx/beacon-gblorb", title: "Beacon Observatory (.gblorb)", file: "beacon.gblorb" },
+  ],
+  pico8: [{ slug: "beacon", cartridgeId: "pico8/beacon", title: "Beacon", file: "beacon.p8" }],
+  microw8: [
+    { slug: "beacon-wasm", cartridgeId: "microw8/beacon-wasm", title: "Beacon (.wasm)", file: "beacon.wasm" },
+    { slug: "beacon-uw8", cartridgeId: "microw8/beacon-uw8", title: "Beacon (.uw8)", file: "beacon.uw8" },
+  ],
+  pyxel: [{ slug: "beacon", cartridgeId: "pyxel/beacon", title: "Beacon", file: "beacon.pyxapp" }],
+  vircon32: [{ slug: "beacon", cartridgeId: "vircon32/beacon", title: "Beacon", file: "beacon.v32" }],
+  liko12: [{ slug: "scout", cartridgeId: "liko12/scout", title: "Scout", file: "scout.lk12" }],
+  zzt: [{ slug: "beacon-hall", cartridgeId: "zzt/beacon-hall", title: "Beacon Hall", file: "beacon_hall.zzt" }],
+  "makecode-arcade": [
+    { slug: "sprite-dash", cartridgeId: "makecode-arcade/sprite-dash", title: "Sprite Dash", file: "sprite_dash.mkcd" },
+  ],
+  "lowres-nx": [{ slug: "starbox", cartridgeId: "lowres-nx/starbox", title: "Starbox", file: "starbox.nx" }],
+  nes: [{ slug: "homebrew", cartridgeId: "nes/homebrew", title: "Beacon NES", file: "homebrew.nes" }],
+  gb: [{ slug: "homebrew-beacon", cartridgeId: "gb/homebrew-beacon", title: "Homebrew Beacon (DMG)", file: "homebrew.gb" }],
+  gbc: [{ slug: "homebrew-prism", cartridgeId: "gbc/homebrew-prism", title: "Homebrew Prism (CGB)", file: "homebrew.gbc" }],
+  gba: [{ slug: "homebrew-beacon", cartridgeId: "gba/homebrew-beacon", title: "Homebrew Beacon (GBA)", file: "homebrew.gba" }],
+});
+
+const CORE_WASM_PATHS = Object.freeze({
+  nes: { url: "/try/platforms/fixtures/nes/core/nes_core.wasm", optionKey: "wasmBytes" },
+  gb: { url: "/try/platforms/fixtures/gb/core/gb_core.wasm", optionKey: "coreWasm" },
+  gbc: { url: "/try/platforms/fixtures/gb/core/gb_core.wasm", optionKey: "coreWasm", extra: { systemId: "gbc" } },
+  gba: { url: "/try/platforms/fixtures/gba/core/gba_core.wasm", optionKey: "coreWasmBytes" },
+});
+
+const CHIP8_SMOKE_FIXTURES = Object.freeze({
+  chip8: Object.freeze({
+    slug: "base-smoke",
+    cartridgeId: "chip8/base-smoke",
+    systemId: "chip8",
+    profileId: "chip8",
+    title: "Base CHIP-8 Smoke",
+    spdx: "MIT",
+    sizeBytes: 24,
+    sha256: "96c546d1ecc50776a5634562392eb94fec3f1cad888a124103b54fc3f83d44dc",
+    url: "/try/platforms/fixtures/chip8/base_smoke.ch8",
+  }),
+  superchip: Object.freeze({
+    slug: "schip-hires-smoke",
+    cartridgeId: "superchip/schip-hires-smoke",
+    systemId: "superchip",
+    profileId: "superchip",
+    title: "Super-CHIP Hi-Res Smoke",
+    spdx: "MIT",
+    sizeBytes: 72,
+    sha256: "8103f921655679445dbed529497ee0860a61402b60b90941b77385e8c4bebec7",
+    url: "/try/platforms/fixtures/chip8/schip_hires_smoke.ch8",
+  }),
+  xochip: Object.freeze({
+    slug: "xochip-dualplane-smoke",
+    cartridgeId: "xochip/xochip-dualplane-smoke",
+    systemId: "xochip",
+    profileId: "xochip",
+    title: "XO-CHIP Dual-Plane Smoke",
+    spdx: "MIT",
+    sizeBytes: 46,
+    sha256: "ddb438fde099c682ba34022286db39b13911db28a2a38d4dfa9be550e87d7762",
+    url: "/try/platforms/fixtures/chip8/xochip_dualplane_smoke.ch8",
+  }),
+});
+
+const CHIP8_SYSTEMS = new Set(["chip8", "superchip", "xochip"]);
+const CH8_FILENAME_RE = /^[A-Za-z0-9._-]+\.ch8$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const SHA256_PREFIX_RE = /^[0-9a-f]{4,64}$/;
+const adapterModuleCache = new Map();
+const coreBytesCache = new Map();
+const saveStore = createMemorySaveStore({ maxEntries: 128 });
+
+let activeSystem = null;
+let activeAdapter = null;
+let activeCartEntry = null;
+let activeCartDigest = null;
+let runningTimer = null;
+let supportMode = "supported";
+let degradedReason = null;
+let lastColdLaunchMs = null;
+let lastFrameMs = null;
+let lastGuestMs = null;
+let lastRenderMs = null;
+let lastSaveMs = null;
+let switchSeq = 0;
+let activeLoadSeq = 0;
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+/**
+ * Extract allowlisted Super cabinet framing params (`return=super`, `cabinet=1`)
+ * before invoking strict `parseConsoleRoute` (which only accepts `sha256`).
+ * Any untrusted values for `return` or `cabinet` are stripped and never reflected.
+ */
+export function stripCabinetFraming(search) {
+  if (!search) return { cleanSearch: "", framingParams: new URLSearchParams() };
+  const raw = search.startsWith("?") ? search.slice(1) : search;
+  const params = new URLSearchParams(raw);
+  const framingParams = new URLSearchParams();
+  if (params.has("return")) {
+    if (params.get("return") === "super") {
+      framingParams.set("return", "super");
+    }
+    params.delete("return");
+  }
+  if (params.has("cabinet")) {
+    if (params.get("cabinet") === "1") {
+      framingParams.set("cabinet", "1");
+    }
+    params.delete("cabinet");
+  }
+  const rest = params.toString();
+  return { cleanSearch: rest ? `?${rest}` : "", framingParams };
+}
+
+export function verifyShaPrefix(digest, requestedShaPrefix) {
+  if (
+    requestedShaPrefix === null ||
+    requestedShaPrefix === undefined ||
+    requestedShaPrefix === ""
+  ) {
+    return { ok: true };
+  }
+  if (typeof requestedShaPrefix !== "string") {
+    return {
+      ok: false,
+      reason: "invalid sha256 prefix",
+    };
+  }
+  const prefix = requestedShaPrefix.toLowerCase();
+  if (!SHA256_PREFIX_RE.test(prefix)) {
+    return {
+      ok: false,
+      reason: `invalid sha256 prefix '${prefix}'`,
+    };
+  }
+  const normalized = typeof digest === "string" ? digest.toLowerCase() : "";
+  if (!SHA256_RE.test(normalized)) {
+    return {
+      ok: false,
+      reason: `cannot verify deep-link sha256 '${prefix}': cartridge digest unavailable`,
+    };
+  }
+  if (!normalized.startsWith(prefix)) {
+    return {
+      ok: false,
+      reason: `deep-link sha256 '${prefix}' does not match cartridge digest`,
+    };
+  }
+  return { ok: true };
+}
+
+export function verifyPinnedEntrySha256(entry, validatedDigest, expectedShaPrefix = null) {
+  if (!entry || typeof entry !== "object") {
+    return {
+      ok: false,
+      reason: "invalid cartridge metadata",
+    };
+  }
+
+  let rawCartId;
+  let rawSlug;
+  let rawPinned;
+  try {
+    rawCartId = entry.cartridgeId;
+    rawSlug = entry.slug;
+    rawPinned = entry.sha256;
+  } catch {
+    return {
+      ok: false,
+      reason: "invalid cartridge metadata",
+    };
+  }
+
+  const cartLabel =
+    typeof rawCartId === "string" && rawCartId
+      ? rawCartId
+      : typeof rawSlug === "string" && rawSlug
+        ? rawSlug
+        : "cartridge";
+
+  let prefix = null;
+  if (expectedShaPrefix !== null && expectedShaPrefix !== undefined && expectedShaPrefix !== "") {
+    if (typeof expectedShaPrefix !== "string") {
+      return {
+        ok: false,
+        reason: `invalid deep-link sha256 prefix for '${cartLabel}'`,
+      };
+    }
+    const normalizedPrefix = expectedShaPrefix.toLowerCase();
+    if (!SHA256_PREFIX_RE.test(normalizedPrefix)) {
+      return {
+        ok: false,
+        reason: `invalid deep-link sha256 prefix for '${cartLabel}'`,
+      };
+    }
+    prefix = normalizedPrefix;
+  }
+
+  if (typeof rawPinned !== "string" || !SHA256_RE.test(rawPinned.toLowerCase())) {
+    return {
+      ok: false,
+      reason: `missing or invalid pinned sha256 metadata for '${cartLabel}'`,
+    };
+  }
+  const pinned = rawPinned.toLowerCase();
+
+  const actual =
+    typeof validatedDigest === "string" && SHA256_RE.test(validatedDigest.toLowerCase())
+      ? validatedDigest.toLowerCase()
+      : null;
+
+  if (prefix && !pinned.startsWith(prefix)) {
+    return {
+      ok: false,
+      reason: `deep-link sha256 '${prefix}' does not match '${cartLabel}'`,
+    };
+  }
+
+  if (!actual) {
+    return {
+      ok: false,
+      reason: `cannot verify pinned sha256 for '${cartLabel}': cartridge digest unavailable`,
+    };
+  }
+
+  if (actual !== pinned) {
+    return {
+      ok: false,
+      reason: `pinned sha256 mismatch for '${cartLabel}': expected ${pinned.slice(0, 12)}…, got ${actual.slice(0, 12)}…`,
+    };
+  }
+
+  if (prefix && !actual.startsWith(prefix)) {
+    return {
+      ok: false,
+      reason: `deep-link sha256 '${prefix}' does not match '${cartLabel}'`,
+    };
+  }
+
+  return { ok: true, digest: actual };
+}
+
+export function resolveSaveLookupIdentity({
+  adapter,
+  activeSystem: sys,
+  activeCartDigest: cartDigest,
+  activeCartEntry: cartEntry,
+}) {
+  const desc = adapter && typeof adapter.describe === "function" ? adapter.describe() || {} : {};
+  const diag =
+    adapter && typeof adapter.getDiagnostics === "function" ? adapter.getDiagnostics() || {} : {};
+  const systemId = desc.systemId || diag.systemId || sys?.systemId || null;
+  const profileId = desc.profileId || diag.profileId || sys?.profileId || null;
+  const candidates = [cartDigest, cartEntry?.sha256, diag.guestHash];
+  let sha256 = null;
+  for (const candidate of candidates) {
+    if (typeof candidate === "string") {
+      const lower = candidate.toLowerCase();
+      if (SHA256_RE.test(lower)) {
+        sha256 = lower;
+        break;
+      }
+    }
+  }
+  return { systemId, profileId, sha256 };
+}
+
+export function selectChip8CatalogEntry(allCarts, requestedSlug, maxDisplay = 12) {
+  const list = Array.isArray(allCarts) ? allCarts : [];
+  const defaultSlice = list.slice(0, maxDisplay);
+  if (!requestedSlug) {
+    return { matched: list[0] || null, displayedCarts: defaultSlice, notFound: false };
+  }
+  const idx = list.findIndex((c) => c && extractCartridgeSlug(c.cartridgeId) === requestedSlug);
+  if (idx < 0) {
+    return { matched: null, displayedCarts: defaultSlice, notFound: true };
+  }
+  const matched = list[idx];
+  const displayedCarts =
+    idx < maxDisplay
+      ? defaultSlice
+      : [matched, ...list.slice(0, Math.max(0, maxDisplay - 1))];
+  return { matched, displayedCarts, notFound: false };
+}
+
+export function selectStandardCartEntry(cartEntries, requestedSlug) {
+  const list = Array.isArray(cartEntries) ? cartEntries : [];
+  if (!requestedSlug) {
+    return { matched: list[0] || null, notFound: false };
+  }
+  const matched = list.find((c) => c && c.slug === requestedSlug) || null;
+  return { matched, notFound: matched === null };
+}
+
+export function resolveChip8RomUrl(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  if (typeof entry.url === "string" && entry.url.startsWith("/try/platforms/fixtures/chip8/")) {
+    return entry.url;
+  }
+  const quirkFile = entry.quirks && typeof entry.quirks.file === "string" ? entry.quirks.file : null;
+  if (quirkFile && CH8_FILENAME_RE.test(quirkFile)) {
+    return `/try/platforms/fixtures/chip8/${quirkFile}`;
+  }
+  if (typeof entry.upstreamUrl === "string") {
+    const idx = entry.upstreamUrl.lastIndexOf("/");
+    const filename = idx >= 0 ? entry.upstreamUrl.slice(idx + 1) : "";
+    if (CH8_FILENAME_RE.test(filename)) {
+      return `/try/platforms/fixtures/chip8/roms/${filename}`;
+    }
+  }
+  return null;
+}
+
+export function decodeScreenJsonToRgba(frame) {
+  if (!frame || frame.format !== "screen-json-v1" || !frame.view) return null;
+  let doc = null;
+  if (typeof frame.view === "string") {
+    try {
+      doc = JSON.parse(frame.view);
+    } catch {
+      return null;
+    }
+  } else if (typeof frame.view === "object") {
+    doc = frame.view;
+  }
+  if (!doc || !Array.isArray(doc.rows)) return null;
+  const rows = doc.rows;
+  const width =
+    Number.isInteger(doc.width) && doc.width > 0
+      ? doc.width
+      : Number.isInteger(frame.width) && frame.width > 0
+        ? frame.width
+        : 0;
+  const height =
+    Number.isInteger(doc.height) && doc.height > 0
+      ? doc.height
+      : Number.isInteger(frame.height) && frame.height > 0
+        ? frame.height
+        : rows.length;
+  if (width <= 0 || height <= 0 || width > 1024 || height > 1024) return null;
+
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const row = typeof rows[y] === "string" ? rows[y] : "";
+    for (let x = 0; x < width; x += 1) {
+      const ch = x < row.length ? row.charCodeAt(x) : 32;
+      const off = (y * width + x) * 4;
+      if (ch === 32) {
+        // Dark background (#0b1118)
+        rgba[off] = 11;
+        rgba[off + 1] = 17;
+        rgba[off + 2] = 24;
+        rgba[off + 3] = 255;
+      } else if (ch === 43) {
+        // '+' XO-CHIP plane 2 (bright yellow)
+        rgba[off] = 255;
+        rgba[off + 1] = 226;
+        rgba[off + 2] = 56;
+        rgba[off + 3] = 255;
+      } else if (ch === 64) {
+        // '@' XO-CHIP both planes (bright white)
+        rgba[off] = 248;
+        rgba[off + 1] = 250;
+        rgba[off + 2] = 252;
+        rgba[off + 3] = 255;
+      } else {
+        // '#' plane 1 (phosphor green)
+        rgba[off] = 0;
+        rgba[off + 1] = 255;
+        rgba[off + 2] = 136;
+        rgba[off + 3] = 255;
+      }
+    }
+  }
+  return { width, height, rgba };
+}
+
+function appendFraming(route, framingParams) {
+  if (!framingParams || [...framingParams.keys()].length === 0) return route;
+  const u = new URL(route, location.origin);
+  for (const [k, v] of framingParams.entries()) {
+    u.searchParams.set(k, v);
+  }
+  return u.pathname + u.search;
+}
+
+function resolveRouteFromLocation() {
+  const { cleanSearch, framingParams } = stripCabinetFraming(location.search);
+  if (location.pathname === "/try/system/" || location.pathname === "/try/system/index.html") {
+    return {
+      ok: true,
+      value: { kind: "system", systemId: "wasm4", slug: null, sha256Prefix: null },
+      framingParams,
+    };
+  }
+  const parsed = parseConsoleRoute(location.pathname, cleanSearch);
+  if (!parsed.ok) {
+    return { ok: false, reason: parsed.reason, framingParams };
+  }
+  return { ok: true, value: parsed.value, framingParams };
+}
+
+function setStatus(message, mode = "supported") {
+  const el = $("console-status");
+  if (!el) return;
+  el.textContent = message;
+  el.setAttribute("data-mode", mode);
+}
+
+function budgetClassForSystem(sys) {
+  if (!sys) return "60hz";
+  if (sys.capabilities?.stepMode === "turn") return "turn";
+  if (sys.limits?.targetHz === 30) return "30hz";
+  return "60hz";
+}
+
+function targetFrameMsForClass(budgetClass) {
+  if (budgetClass === "turn") return 250.0;
+  if (budgetClass === "30hz") return 33.3;
+  return 16.7;
+}
+
+function renderDiagnostics() {
+  const mount = $("diagnostics-mount");
+  if (!mount) return;
+  const diag = activeAdapter && typeof activeAdapter.getDiagnostics === "function"
+    ? activeAdapter.getDiagnostics() || {}
+    : {};
+  const budgetClass = budgetClassForSystem(activeSystem);
+  const snapshot = buildDiagnosticSnapshot({
+    buildId: "id-explorer-system-m7",
+    runtimeId: diag.runtimeId || activeSystem?.runtimeId || null,
+    runtimeVersion: activeSystem?.license?.revision || "v1",
+    systemId: activeSystem?.systemId || diag.systemId || null,
+    profileId: activeSystem?.profileId || diag.profileId || null,
+    guestHash: activeCartDigest || diag.guestHash || activeCartEntry?.sha256 || null,
+    fps: lastFrameMs && lastFrameMs > 0 ? Math.min(activeSystem?.limits?.targetHz || 60, 1000 / lastFrameMs) : null,
+    budgetClass,
+    targetFrameMs: targetFrameMsForClass(budgetClass),
+    frameMs: lastFrameMs,
+    frameBudgetMisses: Number.isInteger(diag.budgetMisses) ? diag.budgetMisses : 0,
+    guestMs: lastGuestMs,
+    abiMs: 0,
+    renderMs: lastRenderMs,
+    memBytes: Number.isInteger(diag.memBytes) ? diag.memBytes : null,
+    memLimitBytes: activeSystem?.limits?.maxMemoryBytes ?? null,
+    fuelUsed: Number.isInteger(diag.fuelUsed) ? diag.fuelUsed : null,
+    fuelLimit: activeSystem?.limits?.maxFuelPerFrame ?? null,
+    fuelRefused: false,
+    audioUnderruns: Number.isInteger(diag.audioUnderruns) ? diag.audioUnderruns : 0,
+    coldLaunchMs: lastColdLaunchMs,
+    saveMs: lastSaveMs,
+    supportMode,
+    degradedReason,
+    remotePhases: { state: "unknown" },
+  });
+  mount.replaceChildren(renderDiagnosticsDom(snapshot, document));
+}
+
+function renderFrameToDom() {
+  const canvas = $("vm-screen");
+  const textEl = $("vm-text");
+  if (!canvas || !textEl) return;
+
+  const t0 = performance.now();
+  const frame = activeAdapter && typeof activeAdapter.getFrame === "function"
+    ? activeAdapter.getFrame()
+    : null;
+
+  let renderedFramebuffer = false;
+  if (frame && frame.rgba && ArrayBuffer.isView(frame.rgba) && frame.width > 0 && frame.height > 0) {
+    canvas.hidden = false;
+    if (canvas.width !== frame.width) canvas.width = frame.width;
+    if (canvas.height !== frame.height) canvas.height = frame.height;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const clamped = new Uint8ClampedArray(
+        frame.rgba.buffer,
+        frame.rgba.byteOffset,
+        frame.rgba.byteLength,
+      );
+      if (clamped.byteLength === frame.width * frame.height * 4) {
+        const img = new ImageData(clamped, frame.width, frame.height);
+        ctx.putImageData(img, 0, 0);
+        renderedFramebuffer = true;
+      }
+    }
+  } else {
+    const decoded = decodeScreenJsonToRgba(frame);
+    if (decoded) {
+      canvas.hidden = false;
+      if (canvas.width !== decoded.width) canvas.width = decoded.width;
+      if (canvas.height !== decoded.height) canvas.height = decoded.height;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const img = new ImageData(decoded.rgba, decoded.width, decoded.height);
+        ctx.putImageData(img, 0, 0);
+        renderedFramebuffer = true;
+      }
+    }
+  }
+
+  if (!renderedFramebuffer && activeSystem) {
+    canvas.hidden = activeSystem.capabilities.display === "text-stream";
+    if (!canvas.hidden) {
+      const w = activeSystem.limits.width || 160;
+      const h = activeSystem.limits.height || 160;
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#0b1118";
+        ctx.fillRect(0, 0, w, h);
+      }
+    }
+  }
+
+  const textOutput =
+    activeAdapter && typeof activeAdapter.getTextOutput === "function"
+      ? activeAdapter.getTextOutput()
+      : frame && typeof frame.text === "string"
+        ? frame.text
+        : "";
+  if (textOutput) {
+    textEl.hidden = false;
+    textEl.textContent = textOutput;
+  } else {
+    textEl.hidden = true;
+    textEl.textContent = "";
+  }
+  lastRenderMs = performance.now() - t0;
+}
+
+function stopRunLoop() {
+  if (runningTimer !== null) {
+    clearInterval(runningTimer);
+    runningTimer = null;
+  }
+}
+
+function updateSwitcherSelection(systemId) {
+  const select = $("system-select");
+  if (select && select.value !== systemId) {
+    select.value = systemId;
+  }
+  const nav = document.querySelector("[data-system-switcher]");
+  if (!nav) return;
+  for (const a of nav.querySelectorAll("a[data-system-id]")) {
+    if (a.getAttribute("data-system-id") === systemId) {
+      a.setAttribute("aria-current", "page");
+    } else {
+      a.removeAttribute("aria-current");
+    }
+  }
+}
+
+function mountSwitcher(framingParams) {
+  const nav = document.querySelector("[data-system-switcher]");
+  const select = $("system-select");
+  if (!nav || !select) return;
+
+  const systems = defaultRegistry.list();
+  nav.replaceChildren();
+  select.replaceChildren();
+
+  for (const sys of systems) {
+    const href = appendFraming(buildSystemRoute(sys.systemId), framingParams);
+    const link = document.createElement("a");
+    link.className = "switcher-link";
+    link.setAttribute("href", href);
+    link.setAttribute("data-system-id", sys.systemId);
+    link.textContent = sys.displayName;
+    link.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+      ev.preventDefault();
+      history.pushState(null, "", href);
+      void activateSystem(sys.systemId, null, null, framingParams);
+    });
+    nav.appendChild(link);
+
+    const opt = document.createElement("option");
+    opt.value = sys.systemId;
+    opt.textContent = `${sys.displayName} (${sys.systemId})`;
+    select.appendChild(opt);
+  }
+
+  select.addEventListener("change", () => {
+    const targetId = select.value;
+    if (!defaultRegistry.has(targetId)) return;
+    const href = appendFraming(buildSystemRoute(targetId), framingParams);
+    history.pushState(null, "", href);
+    void activateSystem(targetId, null, null, framingParams);
+  });
+}
+
+async function importAdapterModule(sys) {
+  const rel = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../platforms/");
+  if (!adapterModuleCache.has(rel)) {
+    adapterModuleCache.set(rel, await import(rel));
+  }
+  return adapterModuleCache.get(rel);
+}
+
+async function fetchCoreBytes(systemId) {
+  const spec = CORE_WASM_PATHS[systemId];
+  if (!spec) return null;
+  if (!coreBytesCache.has(spec.url)) {
+    const resp = await fetch(spec.url);
+    if (!resp.ok) {
+      throw new Error(`core WASM ${spec.url} returned HTTP ${resp.status}`);
+    }
+    coreBytesCache.set(spec.url, new Uint8Array(await resp.arrayBuffer()));
+  }
+  const bytes = coreBytesCache.get(spec.url);
+  return { ...(spec.extra || {}), [spec.optionKey]: bytes };
+}
+
+function renderCartridgeList(sys, entries, framingParams, onLoadEntry) {
+  const listEl = $("cartridge-list");
+  if (!listEl) return;
+  listEl.replaceChildren();
+
+  if (!entries || entries.length === 0) {
+    const li = document.createElement("li");
+    li.className = "cart-item";
+    li.textContent = "No verified cartridges bundled for this console yet.";
+    listEl.appendChild(li);
+    return;
+  }
+
+  for (const entry of entries) {
+    const li = document.createElement("li");
+    li.className = "cart-item";
+
+    const label = document.createElement("span");
+    label.textContent = `${entry.title} (${entry.cartridgeId})`;
+    li.appendChild(label);
+
+    const actions = document.createElement("div");
+    actions.className = "cart-actions";
+
+    const slug = entry.slug || extractCartridgeSlug(entry.cartridgeId);
+    const shaPrefix = typeof entry.sha256 === "string" && entry.sha256.length >= 8
+      ? entry.sha256.slice(0, 12)
+      : null;
+    const deepLink = appendFraming(buildCartRoute(sys.systemId, slug, shaPrefix), framingParams);
+
+    const a = document.createElement("a");
+    a.className = "cart-link";
+    a.setAttribute("href", deepLink);
+    a.textContent = "Deep Link";
+    a.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+      ev.preventDefault();
+      history.pushState(null, "", deepLink);
+      if (onLoadEntry) void onLoadEntry(entry);
+    });
+    actions.appendChild(a);
+
+    if (onLoadEntry) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Load";
+      btn.addEventListener("click", () => {
+        history.pushState(null, "", deepLink);
+        void onLoadEntry(entry);
+      });
+      actions.appendChild(btn);
+    }
+
+    li.appendChild(actions);
+    listEl.appendChild(li);
+  }
+}
+
+async function tryInitChip8Host() {
+  try {
+    const resp = await fetch("/try/player/apps/chip8-web.wasm");
+    if (!resp.ok) {
+      return {
+        ok: false,
+        reason: `chip8-web.wasm unavailable (HTTP ${resp.status}) in static preview`,
+      };
+    }
+    const wasmBytes = new Uint8Array(await resp.arrayBuffer());
+    const runtimeMod = await import("/try/player/runtime.mjs");
+    const app = await runtimeMod.WebWasmApp.instantiate(wasmBytes, 1n);
+    const host = {
+      executionTier: "roc-wasm",
+      dispatch(cmd) {
+        app.update(1, cmd);
+        return app.records();
+      },
+      records: () => app.records(),
+      snapshot: () => app.snapshot(),
+      restore: (snap) => app.restore(snap),
+      view: () => app.view(),
+    };
+    return { ok: true, host };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : "chip8-web.wasm unavailable",
+    };
+  }
+}
+
+async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq) {
+  const tStart = performance.now();
+  const mod = await importAdapterModule(sys);
+  let allArchiveCarts = [];
+  try {
+    const resp = await fetch("/try/platforms/notices/chip8-archive.json");
+    if (resp.ok) {
+      const json = await resp.json();
+      if (Array.isArray(json.cartridges)) {
+        allArchiveCarts = json.cartridges.map((c) => ({
+          ...c,
+          slug: extractCartridgeSlug(c.cartridgeId),
+          url: resolveChip8RomUrl(c),
+        }));
+      }
+    }
+  } catch {
+    allArchiveCarts = [];
+  }
+
+  let smokeEntry = null;
+  try {
+    const mResp = await fetch("/try/platforms/fixtures/chip8/manifest.json");
+    if (mResp.ok) {
+      const parsed = await mResp.json();
+      if (Array.isArray(parsed)) {
+        const match = parsed.find((e) => e && e.systemId === sys.systemId);
+        if (match) {
+          smokeEntry = {
+            ...match,
+            slug: extractCartridgeSlug(match.cartridgeId),
+            url: resolveChip8RomUrl(match),
+          };
+        }
+      }
+    }
+  } catch {
+    smokeEntry = null;
+  }
+  if (!smokeEntry && CHIP8_SMOKE_FIXTURES[sys.systemId]) {
+    smokeEntry = { ...CHIP8_SMOKE_FIXTURES[sys.systemId] };
+  }
+
+  if (seq !== switchSeq) return;
+
+  const hostRes = await tryInitChip8Host();
+  if (seq !== switchSeq) return;
+
+  const profileSpec = CHIP8_PROFILES.find((p) => p.id === sys.profileId) || CHIP8_PROFILES[0];
+  const adapter = mod.createAdapter({
+    profileId: profileSpec.id,
+    host: hostRes.ok ? hostRes.host : null,
+    executionTier: hostRes.ok ? "roc-wasm" : "degraded-preview",
+  });
+  activeAdapter = adapter;
+
+  const allCatalogCarts = smokeEntry ? [smokeEntry, ...allArchiveCarts] : allArchiveCarts;
+  const { matched, displayedCarts, notFound } = selectChip8CatalogEntry(
+    allCatalogCarts,
+    requestedSlug,
+    12,
+  );
+
+  const loadChip8Cart = async (entry, expectedShaPrefix = null) => {
+    stopRunLoop();
+    const loadId = (activeLoadSeq += 1);
+    const loadStart = performance.now();
+
+    if (!hostRes.ok) {
+      activeCartEntry = entry;
+      activeCartDigest =
+        typeof entry?.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
+          ? entry.sha256.toLowerCase()
+          : null;
+      supportMode = "degraded";
+      degradedReason = hostRes.reason;
+      setStatus(
+        `Selected ${entry.title} (${entry.spdx}) — degraded preview (open /try/player/?app=chip8 for Roc debugger).`,
+        "degraded",
+      );
+      renderDiagnostics();
+      return;
+    }
+
+    const romUrl = resolveChip8RomUrl(entry);
+    if (!romUrl) {
+      supportMode = "degraded";
+      degradedReason = `no ROM path configured for '${entry.cartridgeId}'`;
+      setStatus(degradedReason, "degraded");
+      renderDiagnostics();
+      return;
+    }
+
+    const romResp = await fetch(romUrl);
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
+    if (!romResp.ok) {
+      supportMode = "degraded";
+      degradedReason = `fixture ${romUrl} returned HTTP ${romResp.status}`;
+      setStatus(`Failed to fetch CHIP-8 ROM ${entry.title}: HTTP ${romResp.status}`, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+
+    const romBytes = new Uint8Array(await romResp.arrayBuffer());
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
+
+    const val = adapter.validate(romBytes, {
+      cartId: entry.cartridgeId,
+      profileId: sys.profileId,
+    });
+    if (!val || val.ok === false) {
+      supportMode = "degraded";
+      degradedReason = `validate failed: ${val?.code || "invalid_rom"}`;
+      setStatus(`ROM validation failed: ${val?.reason || val?.code || "invalid_rom"}`, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+
+    const rawValDigest =
+      typeof val.digest === "string" && SHA256_RE.test(val.digest.toLowerCase())
+        ? val.digest.toLowerCase()
+        : null;
+    const bytesDigest = sha256Hex(romBytes);
+    const validatedDigest = rawValDigest
+      ? rawValDigest === bytesDigest
+        ? rawValDigest
+        : null
+      : bytesDigest;
+    const pinCheck = verifyPinnedEntrySha256(entry, validatedDigest, expectedShaPrefix);
+    if (!pinCheck.ok) {
+      supportMode = "degraded";
+      degradedReason = pinCheck.reason;
+      setStatus(degradedReason, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+
+    const loadRes = adapter.load(romBytes, {
+      cartId: entry.cartridgeId,
+      profileId: sys.profileId,
+    });
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
+    if (!loadRes || loadRes.ok === false) {
+      supportMode = "degraded";
+      degradedReason = `load failed: ${loadRes?.code || "load_failed"}`;
+      setStatus(`ROM load failed: ${loadRes?.reason || loadRes?.code || "load_failed"}`, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+
+    const tGuest0 = performance.now();
+    if (sys.systemId === "superchip" && romBytes.byteLength <= 128 && typeof adapter.step === "function") {
+      adapter.step(10);
+    } else {
+      adapter.runFrame({ force: true });
+    }
+    lastGuestMs = performance.now() - tGuest0;
+    lastColdLaunchMs = performance.now() - loadStart;
+
+    activeCartEntry = entry;
+    const loadedDigest =
+      typeof loadRes.digest === "string" && SHA256_RE.test(loadRes.digest.toLowerCase())
+        ? loadRes.digest.toLowerCase()
+        : null;
+    const manifestDigest =
+      typeof entry.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
+        ? entry.sha256.toLowerCase()
+        : null;
+    activeCartDigest = loadedDigest || validatedDigest || manifestDigest || null;
+    supportMode = "supported";
+    degradedReason = null;
+
+    renderFrameToDom();
+    lastFrameMs = (lastGuestMs || 0) + (lastRenderMs || 0);
+    setStatus(
+      `Loaded ${entry.title} (${entry.spdx}) on ${sys.displayName} (${profileSpec.width}x${profileSpec.height}).`,
+      "supported",
+    );
+    renderDiagnostics();
+  };
+
+  renderCartridgeList(sys, displayedCarts, framingParams, (entry) =>
+    loadChip8Cart(entry, entry?.sha256 || null),
+  );
+
+  if (notFound) {
+    activeCartEntry = null;
+    activeCartDigest = null;
+    supportMode = "degraded";
+    degradedReason = `unknown cartridge slug '${requestedSlug}' for '${sys.systemId}'`;
+    setStatus(degradedReason, "degraded");
+    renderFrameToDom();
+    renderDiagnostics();
+    return;
+  }
+
+  if (requestedShaPrefix) {
+    const shaCheck = verifyShaPrefix(matched?.sha256, requestedShaPrefix);
+    if (!shaCheck.ok) {
+      activeCartEntry = null;
+      activeCartDigest = null;
+      supportMode = "degraded";
+      degradedReason = matched?.cartridgeId
+        ? `deep-link sha256 '${requestedShaPrefix}' does not match '${matched.cartridgeId}'`
+        : shaCheck.reason;
+      setStatus(degradedReason, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+  }
+
+  if (!hostRes.ok) {
+    activeCartEntry = matched;
+    activeCartDigest =
+      typeof matched?.sha256 === "string" && SHA256_RE.test(matched.sha256.toLowerCase())
+        ? matched.sha256.toLowerCase()
+        : null;
+    supportMode = "degraded";
+    degradedReason = hostRes.reason;
+    setStatus(
+      `${sys.displayName} degraded preview (${hostRes.reason}). Catalog (${displayedCarts.length} shown of ${allArchiveCarts.length || 40} CC0-1.0 cartridges), switcher, diagnostics, and notices remain active.`,
+      "degraded",
+    );
+    renderFrameToDom();
+    renderDiagnostics();
+    return;
+  }
+
+  if (matched) {
+    await loadChip8Cart(matched, requestedShaPrefix);
+    if (seq !== switchSeq) return;
+    if (supportMode === "supported") {
+      lastColdLaunchMs = performance.now() - tStart;
+      renderDiagnostics();
+    }
+  } else {
+    supportMode = "degraded";
+    degradedReason = "no bundled CHIP-8 fixture configured";
+    setStatus(`${sys.displayName} ready (no default fixture configured).`, "degraded");
+    renderFrameToDom();
+    renderDiagnostics();
+  }
+}
+
+async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, framingParams, seq) {
+  const tStart = performance.now();
+  const dirName = sys.systemId === "gbc" ? "gb" : sys.systemId;
+  const fixtureSpecs = FIXTURE_FILES[sys.systemId] || [];
+
+  let manifestEntries = [];
+  try {
+    const mResp = await fetch(`/try/platforms/fixtures/${dirName}/manifest.json`);
+    if (mResp.ok) {
+      const parsed = await mResp.json();
+      if (Array.isArray(parsed)) {
+        manifestEntries = parsed.filter(
+          (e) => e && e.quirks?.negativeFixture !== true && e.systemId === sys.systemId,
+        );
+      }
+    }
+  } catch {
+    manifestEntries = [];
+  }
+
+  const cartEntries = fixtureSpecs.map((spec) => {
+    const match = manifestEntries.find((m) => m.cartridgeId === spec.cartridgeId);
+    return {
+      ...spec,
+      title: match?.title || spec.title,
+      sha256: match?.sha256 || null,
+      spdx: match?.spdx || sys.license.spdx,
+      url: `/try/platforms/fixtures/${dirName}/${spec.file}`,
+    };
+  });
+
+  if (seq !== switchSeq) return;
+
+  const mod = await importAdapterModule(sys);
+  const coreOpts = await fetchCoreBytes(sys.systemId);
+  if (seq !== switchSeq) return;
+
+  const adapter = coreOpts ? mod.createAdapter(coreOpts) : mod.createAdapter();
+  activeAdapter = adapter;
+
+  const loadCart = async (entry, expectedShaPrefix = null) => {
+    stopRunLoop();
+    const loadId = (activeLoadSeq += 1);
+    const loadStart = performance.now();
+    const romResp = await fetch(entry.url);
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
+    if (!romResp.ok) {
+      supportMode = "degraded";
+      degradedReason = `fixture ${entry.url} returned HTTP ${romResp.status}`;
+      setStatus(`Failed to fetch fixture ${entry.title}: HTTP ${romResp.status}`, "degraded");
+      renderDiagnostics();
+      return;
+    }
+    const romBytes = new Uint8Array(await romResp.arrayBuffer());
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
+    const val = adapter.validate(romBytes, { cartId: entry.cartridgeId, profileId: sys.profileId });
+    if (val && val.ok === false) {
+      supportMode = "degraded";
+      degradedReason = `validate failed: ${val.code}`;
+      setStatus(`Fixture validation failed: ${val.reason || val.code}`, "degraded");
+      renderDiagnostics();
+      return;
+    }
+    const rawValDigest =
+      typeof val?.digest === "string" && SHA256_RE.test(val.digest.toLowerCase())
+        ? val.digest.toLowerCase()
+        : null;
+    const bytesDigest = sha256Hex(romBytes);
+    const validatedDigest = rawValDigest
+      ? rawValDigest === bytesDigest
+        ? rawValDigest
+        : null
+      : bytesDigest;
+    const pinCheck = verifyPinnedEntrySha256(entry, validatedDigest, expectedShaPrefix);
+    if (!pinCheck.ok) {
+      supportMode = "degraded";
+      degradedReason = pinCheck.reason;
+      setStatus(degradedReason, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+    const loadRes = await adapter.load(romBytes, {
+      cartId: entry.cartridgeId,
+      profileId: sys.profileId,
+    });
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
+    if (loadRes && loadRes.ok === false) {
+      supportMode = "degraded";
+      degradedReason = `load failed: ${loadRes.code}`;
+      setStatus(`Fixture load failed: ${loadRes.reason || loadRes.code}`, "degraded");
+      renderDiagnostics();
+      return;
+    }
+
+    // Warm up cold-boot LCD-off frame on GB/GBC if Frame 0 reports completed === false.
+    const tGuest0 = performance.now();
+    let frameRes = adapter.runFrame();
+    if (frameRes && frameRes.ok === true && frameRes.completed === false) {
+      frameRes = adapter.runFrame();
+    }
+    lastGuestMs = performance.now() - tGuest0;
+    lastColdLaunchMs = performance.now() - loadStart;
+    lastFrameMs = lastGuestMs;
+    activeCartEntry = entry;
+    const loadedDigest =
+      typeof loadRes?.digest === "string" && SHA256_RE.test(loadRes.digest.toLowerCase())
+        ? loadRes.digest.toLowerCase()
+        : null;
+    const manifestDigest =
+      typeof entry?.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
+        ? entry.sha256.toLowerCase()
+        : null;
+    activeCartDigest = loadedDigest || validatedDigest || manifestDigest || null;
+    supportMode = "supported";
+    degradedReason = null;
+
+    renderFrameToDom();
+    lastFrameMs = (lastGuestMs || 0) + (lastRenderMs || 0);
+    setStatus(
+      `Loaded ${entry.title} on ${sys.displayName} (${sys.limits.width}x${sys.limits.height} · ${sys.capabilities.stepMode}).`,
+      "supported",
+    );
+    renderDiagnostics();
+  };
+
+  renderCartridgeList(sys, cartEntries, framingParams, (entry) =>
+    loadCart(entry, entry?.sha256 || null),
+  );
+
+  const { matched: initialCart, notFound } = selectStandardCartEntry(cartEntries, requestedSlug);
+  if (notFound) {
+    activeCartEntry = null;
+    activeCartDigest = null;
+    supportMode = "degraded";
+    degradedReason = `unknown cartridge slug '${requestedSlug}' for '${sys.systemId}'`;
+    setStatus(degradedReason, "degraded");
+    renderFrameToDom();
+    renderDiagnostics();
+    return;
+  }
+
+  if (initialCart) {
+    if (requestedShaPrefix) {
+      const manifestCheck = verifyShaPrefix(initialCart.sha256, requestedShaPrefix);
+      if (!manifestCheck.ok) {
+        supportMode = "degraded";
+        degradedReason = `deep-link sha256 '${requestedShaPrefix}' does not match '${initialCart.cartridgeId}'`;
+        setStatus(degradedReason, "degraded");
+        renderFrameToDom();
+        renderDiagnostics();
+        return;
+      }
+    }
+    await loadCart(initialCart, requestedShaPrefix);
+    if (seq !== switchSeq) return;
+    if (supportMode === "supported") {
+      lastColdLaunchMs = performance.now() - tStart;
+      renderDiagnostics();
+    }
+  } else {
+    supportMode = "degraded";
+    degradedReason = "no bundled fixture configured";
+    setStatus(`${sys.displayName} ready (no default fixture configured).`, "degraded");
+    renderFrameToDom();
+    renderDiagnostics();
+  }
+}
+
+async function activateSystem(systemId, requestedSlug, requestedShaPrefix, framingParams) {
+  stopRunLoop();
+  const seq = (switchSeq += 1);
+  const sys = defaultRegistry.get(systemId);
+  if (!sys) {
+    supportMode = "degraded";
+    degradedReason = `unknown system '${systemId}'`;
+    setStatus(`Unknown system console '${systemId}'. Select one of the 20 registered consoles above.`, "degraded");
+    renderDiagnostics();
+    return;
+  }
+
+  // Persist save for outgoing console before tearing down.
+  if (activeAdapter && activeSystem?.capabilities?.save) {
+    try {
+      const snap = activeAdapter.snapshot();
+      if (snap && snap.ok && snap.envelope) {
+        saveStore.put(snap.envelope);
+      }
+      activeAdapter.pause();
+      activeAdapter.eject();
+    } catch {
+      // Ignore teardown errors when switching consoles.
+    }
+  }
+
+  activeSystem = sys;
+  activeAdapter = null;
+  activeCartEntry = null;
+  activeCartDigest = null;
+  supportMode = "supported";
+  degradedReason = null;
+  lastColdLaunchMs = null;
+  lastFrameMs = null;
+  lastGuestMs = null;
+  lastRenderMs = null;
+
+  document.title = `${sys.displayName} — System Console`;
+  const heading = $("system-heading");
+  if (heading) heading.textContent = sys.displayName;
+  const sub = $("system-subtitle");
+  if (sub) {
+    sub.textContent = `${sys.systemId} · profile ${sys.profileId} · ${sys.status} · ${sys.capabilities.display} (${sys.capabilities.stepMode}) · ${sys.license.spdx}`;
+  }
+  const textForm = $("text-input-form");
+  if (textForm) {
+    textForm.hidden = sys.capabilities.stepMode !== "turn" || sys.capabilities.display !== "text-stream";
+  }
+
+  updateSwitcherSelection(sys.systemId);
+  setStatus(`Loading ${sys.displayName}…`, "supported");
+  renderDiagnostics();
+
+  try {
+    if (CHIP8_SYSTEMS.has(sys.systemId)) {
+      await activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq);
+    } else {
+      await activateStandardSystem(sys, requestedSlug, requestedShaPrefix, framingParams, seq);
+    }
+  } catch (err) {
+    if (seq !== switchSeq) return;
+    supportMode = "degraded";
+    degradedReason = err instanceof Error ? err.message : "console initialization error";
+    setStatus(`${sys.displayName} degraded mode: ${degradedReason}`, "degraded");
+    renderFrameToDom();
+    renderDiagnostics();
+  }
+}
+
+function stepOnce() {
+  if (!activeAdapter) return;
+  const t0 = performance.now();
+  const res =
+    activeSystem?.capabilities?.stepMode === "instruction" && typeof activeAdapter.step === "function"
+      ? activeAdapter.step()
+      : activeAdapter.runFrame();
+  lastGuestMs = performance.now() - t0;
+  renderFrameToDom();
+  lastFrameMs = lastGuestMs + (lastRenderMs || 0);
+  if (res && res.ok === false) {
+    setStatus(`Execution paused: ${res.reason || res.code || "halted"}`, "degraded");
+    stopRunLoop();
+  }
+  renderDiagnostics();
+}
+
+function wireControls() {
+  $("btn-run")?.addEventListener("click", () => {
+    if (!activeAdapter) return;
+    stopRunLoop();
+    if (typeof activeAdapter.resume === "function") {
+      const resumeRes = activeAdapter.resume();
+      if (resumeRes && resumeRes.ok === false) {
+        setStatus(
+          `Run refused: ${resumeRes.reason || resumeRes.code || "not loaded"}`,
+          "degraded",
+        );
+        renderDiagnostics();
+        return;
+      }
+    }
+    const hz = Math.max(1, Math.min(60, activeSystem?.limits?.targetHz || 60));
+    runningTimer = setInterval(() => {
+      if (!activeAdapter || document.hidden) return;
+      const t0 = performance.now();
+      const res = activeAdapter.runFrame();
+      lastGuestMs = performance.now() - t0;
+      renderFrameToDom();
+      lastFrameMs = lastGuestMs + (lastRenderMs || 0);
+      if (res && res.ok === false) {
+        stopRunLoop();
+        setStatus(`Execution paused: ${res.reason || res.code || "halted"}`, "degraded");
+      } else if (res && (res.halted === true || res.records?.halted === true)) {
+        stopRunLoop();
+        setStatus(`Execution halted on ${activeSystem?.displayName || "console"}.`, supportMode);
+      }
+      renderDiagnostics();
+    }, Math.round(1000 / hz));
+    setStatus(`Running ${activeSystem?.displayName || "console"} at ${hz} Hz.`, supportMode);
+  });
+
+  $("btn-pause")?.addEventListener("click", () => {
+    stopRunLoop();
+    if (activeAdapter && typeof activeAdapter.pause === "function") {
+      activeAdapter.pause();
+    }
+    setStatus(`Paused ${activeSystem?.displayName || "console"}.`, supportMode);
+    renderDiagnostics();
+  });
+
+  $("btn-step")?.addEventListener("click", () => {
+    stopRunLoop();
+    stepOnce();
+  });
+
+  $("btn-reset")?.addEventListener("click", () => {
+    stopRunLoop();
+    if (!activeAdapter || typeof activeAdapter.resetSameRom !== "function") return;
+    const res = activeAdapter.resetSameRom();
+    if (res && res.ok === false) {
+      setStatus(`Reset refused: ${res.reason || res.code}`, "degraded");
+    } else {
+      if (CHIP8_SYSTEMS.has(activeSystem?.systemId)) {
+        if (
+          activeSystem?.systemId === "superchip" &&
+          Number.isInteger(activeCartEntry?.sizeBytes) &&
+          activeCartEntry.sizeBytes <= 128 &&
+          typeof activeAdapter.step === "function"
+        ) {
+          activeAdapter.step(10);
+        } else {
+          activeAdapter.runFrame({ force: true });
+        }
+      } else {
+        activeAdapter.runFrame();
+      }
+      renderFrameToDom();
+      setStatus(`Reset ${activeCartEntry?.title || activeSystem?.displayName} (same ROM).`, supportMode);
+    }
+    renderDiagnostics();
+  });
+
+  $("btn-save")?.addEventListener("click", () => {
+    if (!activeAdapter || typeof activeAdapter.snapshot !== "function") return;
+    const t0 = performance.now();
+    const snap = activeAdapter.snapshot();
+    if (!snap || snap.ok === false || !snap.envelope) {
+      setStatus(`Snapshot unavailable: ${snap?.reason || snap?.code || "not loaded"}`, "degraded");
+      return;
+    }
+    if (
+      typeof snap.envelope.sha256 === "string" &&
+      SHA256_RE.test(snap.envelope.sha256.toLowerCase())
+    ) {
+      activeCartDigest = snap.envelope.sha256.toLowerCase();
+    }
+    const put = saveStore.put(snap.envelope);
+    lastSaveMs = performance.now() - t0;
+    if (put.ok) {
+      setStatus(`Saved state (${put.key}).`, supportMode);
+    } else {
+      setStatus(`Save rejected: ${put.reason || put.code}`, "degraded");
+    }
+    renderDiagnostics();
+  });
+
+  $("btn-restore")?.addEventListener("click", () => {
+    if (!activeAdapter || !activeSystem || typeof activeAdapter.restore !== "function") return;
+    const { systemId, profileId, sha256 } = resolveSaveLookupIdentity({
+      adapter: activeAdapter,
+      activeSystem,
+      activeCartDigest,
+      activeCartEntry,
+    });
+    if (!systemId || !profileId || !sha256) {
+      setStatus("No active cartridge digest to restore.", "degraded");
+      renderDiagnostics();
+      return;
+    }
+    let stored = null;
+    try {
+      stored = saveStore.get(systemId, profileId, sha256);
+    } catch {
+      setStatus("Invalid save key for active cartridge.", "degraded");
+      renderDiagnostics();
+      return;
+    }
+    if (!stored) {
+      setStatus("No saved state stored for this cartridge yet.", supportMode);
+      return;
+    }
+    const res = activeAdapter.restore(stored);
+    if (res && res.ok === false) {
+      setStatus(`Restore failed: ${res.reason || res.code}`, "degraded");
+    } else {
+      renderFrameToDom();
+      setStatus("Restored saved state.", supportMode);
+    }
+    renderDiagnostics();
+  });
+
+  $("btn-eject")?.addEventListener("click", () => {
+    stopRunLoop();
+    if (activeAdapter && typeof activeAdapter.eject === "function") {
+      activeAdapter.eject();
+    }
+    activeCartEntry = null;
+    activeCartDigest = null;
+    renderFrameToDom();
+    setStatus(`Ejected cartridge from ${activeSystem?.displayName || "console"}.`, supportMode);
+    renderDiagnostics();
+  });
+
+  $("text-input-form")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const input = $("text-command");
+    const cmd = input ? input.value.trim() : "";
+    if (!cmd || !activeAdapter || typeof activeAdapter.sendText !== "function") return;
+    const t0 = performance.now();
+    const res = activeAdapter.sendText(cmd);
+    lastGuestMs = performance.now() - t0;
+    if (input) input.value = "";
+    renderFrameToDom();
+    lastFrameMs = lastGuestMs + (lastRenderMs || 0);
+    if (res && res.ok === false) {
+      setStatus(`Command failed: ${res.reason || res.code}`, "degraded");
+    }
+    renderDiagnostics();
+  });
+}
+
+async function boot() {
+  const parsed = resolveRouteFromLocation();
+  mountSwitcher(parsed.framingParams);
+  wireControls();
+
+  // Render immediate privacy-safe diagnostics & fallback notices synchronously
+  // before async network fetches resolve.
+  renderDiagnostics();
+  const noticesMount = $("notices-mount");
+  if (noticesMount) {
+    noticesMount.replaceChildren(renderNoticesDom(buildRegistryFallbackNotices(), document));
+  }
+
+  const noticesPromise = loadNotices("/try/platforms/notices/").then((entries) => {
+    if (noticesMount) {
+      noticesMount.replaceChildren(renderNoticesDom(entries, document));
+    }
+  });
+
+  if (!parsed.ok) {
+    supportMode = "degraded";
+    degradedReason = parsed.reason;
+    setStatus(`Invalid console route: ${parsed.reason}`, "degraded");
+    renderDiagnostics();
+  } else {
+    await activateSystem(
+      parsed.value.systemId,
+      parsed.value.slug,
+      parsed.value.sha256Prefix,
+      parsed.framingParams,
+    );
+  }
+
+  await noticesPromise;
+  document.body.dataset.state = "ready";
+
+  window.addEventListener("popstate", () => {
+    const next = resolveRouteFromLocation();
+    if (next.ok) {
+      void activateSystem(
+        next.value.systemId,
+        next.value.slug,
+        next.value.sha256Prefix,
+        next.framingParams,
+      );
+    }
+  });
+}
+
+if (typeof document !== "undefined" && typeof window !== "undefined") {
+  void boot();
+}

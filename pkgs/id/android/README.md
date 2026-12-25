@@ -258,6 +258,13 @@ as a binary MessagePack frame, DEFLATE-compressed when that is smaller still,
 rather than JSON text. The bridge decodes it with id-core's `screen_codec`, and
 a frame that does not decode is handled like a patch that does not fit.
 
+"Share this world for a day" asks the world for a capability for a friend,
+named for them, to watch, to play, or to play and chat (#32141, `share.rs`). The
+world mints it from the session's own, so it can do no more, and only a session
+that may delegate can share; any other gets a notice and stays joined. The app
+opens the Android share sheet with the host, the world and the new capability,
+and keeps none of it.
+
 "Put a small file into this world" opens the system file picker and stores the
 chosen file, 4 KiB at most, in the joined world's private blob store (#32029,
 `blobs.rs`). The bridge sends the file's Iroh content hash with its bytes; the

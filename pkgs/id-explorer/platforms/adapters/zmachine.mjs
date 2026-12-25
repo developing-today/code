@@ -7,7 +7,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const ZM_SUPPORTED_VERSIONS = Object.freeze([3, 5, 8]);
 export const ZM_MAX_ROM_BYTES = 524_288;
@@ -301,11 +306,7 @@ function encodeZword(word, version) {
 }
 
 export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Z-machine system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "zmachine", "Z-machine");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(ZM_PREVIEW_WIDTH * ZM_PREVIEW_HEIGHT * 4);
 
@@ -1679,4 +1680,14 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
     getInputHistory: () => Object.freeze(state ? [...state.inputHistory] : []),
     isWaitingForInput: () => Boolean(state && state.waitingForInput),
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "zmachine",
+    "Z-machine",
+    ZMACHINE_SYSTEM_DESCRIPTOR,
+  );
+  return createZmachineAdapter(descriptor);
 }

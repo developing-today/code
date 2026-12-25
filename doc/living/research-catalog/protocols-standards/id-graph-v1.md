@@ -24,12 +24,12 @@ Measured local baselines achieve sub-millisecond warm lookups (`0.0085 ms` p95, 
 
 Comparable to RDF/quad stores, Datomic/DataScript, ATProto repositories, and Ceramic/IPFS. Strengths: cryptographic provenance and a unified local/hosted model.
 
-| Architectural Need               | Current `id-graph/v1` State        | Proven Pattern to Adopt                                                                                                     |
-| :------------------------------- | :--------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
-| **Tenant / Namespace Isolation** | Local `redb` `id-store` + D1/R2/DO | Subspace-prefix partitioning (FoundationDB Record Layer) or per-namespace SQLite Durable Objects                            |
+| Architectural Need               | Current `id-graph/v1` State          | Proven Pattern to Adopt                                                                                                     |
+| :------------------------------- | :----------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
+| **Tenant / Namespace Isolation** | Local `redb` `id-store` + D1/R2/DO   | Subspace-prefix partitioning (FoundationDB Record Layer) or per-namespace SQLite Durable Objects                            |
 | **Incremental Client Sync**      | Triple rebuild/verify + BLAKE3 blobs | Monotonic `(incarnation, version)` sync index (FDB Record Layer) or content-defined Prolly/MST roots                        |
-| **Permission-Safe Graph Reads**  | Signed namespace leases            | Causal freshness tokens (Zanzibar Zookie / SpiceDB `ZedToken` `at_least_as_fresh`) to avoid stale-ACL reads across replicas |
-| **Global Read Latency**          | Single-region D1 primary           | D1 Global Read Replication + edge-local DO SQLite read caching                                                              |
+| **Permission-Safe Graph Reads**  | Signed namespace leases              | Causal freshness tokens (Zanzibar Zookie / SpiceDB `ZedToken` `at_least_as_fresh`) to avoid stale-ACL reads across replicas |
+| **Global Read Latency**          | Single-region D1 primary             | D1 Global Read Replication + edge-local DO SQLite read caching                                                              |
 
 ## 4. Measured Performance & Open Gaps
 

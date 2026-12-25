@@ -1,7 +1,7 @@
 # RFC 9766: Extensions for Weak Cache Consistency in NFSv4.2's Flexible File Layout (Track A, A913-A915)
 
 - **Batch:** `21513-b689` (Track A: `A913`, `A914`, `A915`)
-- **Primary Source:** RFC 9766, *Extensions for Weak Cache Consistency in NFSv4.2's Flexible File Layout* (T. Haynes, T. Myklebust, IETF NFSV4 WG, April 2025, Proposed Standard; extends NFSv4.2 RFC 7862 / RFC 7863 and RFC 8435 per RFC 8178) - https://www.rfc-editor.org/info/rfc9766/
+- **Primary Source:** RFC 9766, _Extensions for Weak Cache Consistency in NFSv4.2's Flexible File Layout_ (T. Haynes, T. Myklebust, IETF NFSV4 WG, April 2025, Proposed Standard; extends NFSv4.2 RFC 7862 / RFC 7863 and RFC 8435 per RFC 8178) - https://www.rfc-editor.org/info/rfc9766/
 - **Issue References:** Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Motivation and Operation 77 (`LAYOUT_WCC`) Wire Contract (A913)
@@ -33,15 +33,15 @@ struct LAYOUT_WCC4res {
 `LAYOUT_WCC` MUST provide all 8 mapped attributes to the MDS (`uid` and `gid` are stringified into `owner` and `owner_group` so the MDS can reconcile permission mismatches on `NFS4ERR_ACCESS`):
 
 | NFSv3 WCC Attribute | NFSv4.2 `fattr4` Attribute |
-| :--- | :--- |
-| `size` | `size` |
-| `used` | `space_used` |
-| `mode` | `mode` |
-| `uid` | `owner` |
-| `gid` | `owner_group` |
-| `atime` | `time_access` |
-| `mtime` | `time_modify` |
-| `ctime` | `time_metadata` |
+| :------------------ | :------------------------- |
+| `size`              | `size`                     |
+| `used`              | `space_used`               |
+| `mode`              | `mode`                     |
+| `uid`               | `owner`                    |
+| `gid`               | `owner_group`              |
+| `atime`             | `time_access`              |
+| `mtime`             | `time_modify`              |
+| `ctime`             | `time_metadata`            |
 
 ### 2.2 Recommended Client Invocation Triggers (Section 3.4.1)
 

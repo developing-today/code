@@ -72,32 +72,35 @@ Wire stream:   [ Interleaved parent hash pairs + 16 KiB chunk groups for request
 
 ### 2.2 Side-by-Side Comparison Matrix
 
-| Dimension | DASL STAR (`.star`) | DASL-CAR / CARv1 (`.car`) | BAO-Tree (`iroh-blobs`) |
-|---|---|---|---|
-| **Primary Data Model** | Ordered flat `(key, value)` byte pairs | Unordered/DAG content-addressed blocks | Single arbitrary byte blob (range-addressable) |
-| **Per-Item Integrity** | None (delegated to profile / outer hash / `LtHash`) | 36-byte SHA-256 CID per block (optional at parser) | 16 KiB chunk-group BLAKE3 Merkle proof |
-| **Truncation Detection** | Explicit `0x00` terminal byte; no trailing bytes | None at format level (EOF ends stream silently) | Exact byte-length committed in BLAKE3 root |
-| **Ordering Semantics** | Explicitly significant & deterministic | Unspecified in CARv1 (ATProto pre-order is WIP) | Fixed byte-offset order; arbitrary range seeks |
-| **Per-Record Framing Overhead** | `1 + varint(k) + varint(v)` bytes (~3–5 B) | `varint(len) + 36` bytes (~38 B + MST nodes) | ~0.4% outboard overhead (64 B per 16 KiB) |
-| **Random Access / Partial Sync** | Sequential stream only | Sequential stream (CARv2 index rarely adopted) | Native verified byte-range & bitfield resume |
-| **Spec Maturity (Dec 2026)** | `Stabilising` (`dasl.ing/star.html`) | `Stable` (`dasl.ing/car.html`) | Production Rust crate (`bao-tree` / `iroh-blobs`) |
+| Dimension                        | DASL STAR (`.star`)                                 | DASL-CAR / CARv1 (`.car`)                          | BAO-Tree (`iroh-blobs`)                           |
+| -------------------------------- | --------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------- |
+| **Primary Data Model**           | Ordered flat `(key, value)` byte pairs              | Unordered/DAG content-addressed blocks             | Single arbitrary byte blob (range-addressable)    |
+| **Per-Item Integrity**           | None (delegated to profile / outer hash / `LtHash`) | 36-byte SHA-256 CID per block (optional at parser) | 16 KiB chunk-group BLAKE3 Merkle proof            |
+| **Truncation Detection**         | Explicit `0x00` terminal byte; no trailing bytes    | None at format level (EOF ends stream silently)    | Exact byte-length committed in BLAKE3 root        |
+| **Ordering Semantics**           | Explicitly significant & deterministic              | Unspecified in CARv1 (ATProto pre-order is WIP)    | Fixed byte-offset order; arbitrary range seeks    |
+| **Per-Record Framing Overhead**  | `1 + varint(k) + varint(v)` bytes (~3–5 B)          | `varint(len) + 36` bytes (~38 B + MST nodes)       | ~0.4% outboard overhead (64 B per 16 KiB)         |
+| **Random Access / Partial Sync** | Sequential stream only                              | Sequential stream (CARv2 index rarely adopted)     | Native verified byte-range & bitfield resume      |
+| **Spec Maturity (Dec 2026)**     | `Stabilising` (`dasl.ing/star.html`)                | `Stable` (`dasl.ing/car.html`)                     | Production Rust crate (`bao-tree` / `iroh-blobs`) |
 
 ---
 
 ## 3. Design Trade-Offs & Failure Modes
 
 ### 3.1 STAR Failure Modes & Security Guards
+
 - **Zero Per-Pair Integrity**: STAR intentionally omits per-pair hashes. If an application streams a `.star` file over untrusted peers or caches it in Cloudflare R2 without an application profile binding an outer digest, `LtHash`, or deterministic tree root, corruption or tampering is undetectable until full consumption (or never).
 - **Non-Strict Varint & CBOR Parser Bugs**: The STAR spec explicitly warns that many off-the-shelf LEB128 varint decoders accept overlong encodings (trailing `0x00` bytes or `> 9` bytes / `> 63` bits) and generic CBOR decoders accept non-DRISL types. Where deterministic archive hashing is relied upon (e.g., signing the `.star` bytes), non-strict parsing creates signature-malleability and consensus-split vulnerabilities.
 - **Fatal-on-Error & Unbounded Sizes**: Any parser error must abort the entire archive. Like CAR, STAR defines no format-level maximum on header, key, or value byte lengths—every production parser (especially in Cloudflare Workers or mobile clients) **must** enforce configurable hard caps to prevent OOM DoS.
 - **No Native Partial-Range Verification**: Unlike BAO-Tree, you cannot verify byte offset `50 MB..51 MB` of a `.star` file without either wrapping the `.star` blob itself in a BAO-Tree outboard or splitting snapshots into chunked archives.
 
 ### 3.2 CARv1 Failure Modes Documented in Production
+
 - **Silent Truncation**: Because CARv1 terminates on EOF with no end marker, a truncated HTTP response or dropped disk write can parse as a syntactically valid CAR missing tail blocks unless the consumer verifies full DAG reachability from `roots`.
 - **Unlinked & Unverified Blocks**: `dasl.ing/car.html` explicitly notes that roots need not cover the entire DAG, extra unlinked blocks may appear, and parsers often delegate CID verification—meaning naive consumers can ingest forged or garbage blocks.
 - **Incompressible Overhead**: Shipping 36-byte random-looking SHA-256 CIDs on every record plus internal MST nodes defeats zstd/gzip compression on small-record repositories.
 
 ### 3.3 BAO-Tree Trade-Offs
+
 - **Two-Artifact Storage Complexity**: Keeping raw data separate from the `.bao` outboard lets the OS read media/files directly without database overhead, but requires crash-consistent coordination (e.g., `redb` metadata + filesystem blobs in `iroh-blobs`) and does not natively express structured `(key, value)` collections without an archive layer inside the blob.
 
 ---
@@ -109,7 +112,7 @@ Wire stream:   [ Interleaved parent hash pairs + 16 KiB chunk groups for request
   - CARv1's lack of end-of-stream marker, 36-byte fixed DASL CID, exclusion of CARv2, and `Stable` status are directly verified in `https://dasl.ing/car.html` (2026-02-11).
   - BAO-Tree's 16 KiB chunk-group outboard granularity (detecting tampered bytes within at most 16 KiB) and `redb` + filesystem split are verified in `https://www.iroh.computer/blog/blob-store-design-challenges`.
 - **Maintainer / Community Operational Reports (Not Independently Benchmarked by Us)**:
-  - In DASL issue #21 (`https://tangled.org/dasl.ing/dasl.ing/issues/21`), Microcosm reported serving **260M `STAR-lite` archives vs. 6M CAR archives** from `hubble`, with repositories compressing to **"a bit under half the size compared to CARs"** (~2x smaller, also cited in the FOSDEM 2027 talk abstract). Importantly, the author explicitly caveats that this is *not* strictly apples-to-apples because `STAR-lite` omits the MST entirely (relying on deterministic client-side reconstruction from the sorted records).
+  - In DASL issue #21 (`https://tangled.org/dasl.ing/dasl.ing/issues/21`), Microcosm reported serving **260M `STAR-lite` archives vs. 6M CAR archives** from `hubble`, with repositories compressing to **"a bit under half the size compared to CARs"** (~2x smaller, also cited in the FOSDEM 2027 talk abstract). Importantly, the author explicitly caveats that this is _not_ strictly apples-to-apples because `STAR-lite` omits the MST entirely (relying on deterministic client-side reconstruction from the sorted records).
 - **Speculation / Open Questions**:
   - The `Application profiles` section of `dasl.ing/star.html` is still marked `TODO` as of December 11, 2026; exact profile conventions for ATProto Spaces (`LtHash` verification metadata) and lossless CAR-in-STAR framing are still being finalized.
 
@@ -124,28 +127,28 @@ Wire stream:   [ Interleaved parent hash pairs + 16 KiB chunk groups for request
   - IETF `draft-holmgren-at-repository-02` (June 2026, `https://datatracker.ietf.org/doc/draft-holmgren-at-repository/02/`), which still specifies CARv1/DRISL for ATProto MST repositories
 - **Cross-Platform, Wasm & Android**:
   - **Tiny Parser Footprint**: A compliant STAR streaming reader/writer needs only a strict 9-byte unsigned-varint codec and a DRISL header decoder (zero SHA-256 hashing in the framing loop), making it trivial to compile into a sub-20 KiB Rust `wasm32-unknown-unknown` module for Cloudflare Workers or browsers, and lightweight on Android/iOS (evidenced by early Rust, Go `cobalt/star`, and Objective-C implementations).
-  - **Composing STAR + BAO-Tree**: Because a `.star` file is a deterministic flat byte stream, it composes cleanly *inside* a BAO-Tree / `iroh-blobs` blob: STAR provides the structured `(key, value)` framing and ~2x compression friendliness, while BAO-Tree provides 16 KiB verified streaming and resumable P2P transfer on flaky Android mobile networks.
+  - **Composing STAR + BAO-Tree**: Because a `.star` file is a deterministic flat byte stream, it composes cleanly _inside_ a BAO-Tree / `iroh-blobs` blob: STAR provides the structured `(key, value)` framing and ~2x compression friendliness, while BAO-Tree provides 16 KiB verified streaming and resumable P2P transfer on flaky Android mobile networks.
 
 ---
 
 ## 6. Concrete Relevance to `developing-today/code`
 
-| Target System | Recommended Format | Rationale & Guardrails |
-|---|---|---|
-| **`id` (Permissioned Spaces & `LtHash` Snapshots)** | **STAR (`.star`) + `LtHash` / outer BLAKE3** | Flat key-value spaces have no DAG/MST for CAR to index. STAR cuts framing overhead and gives deterministic exports with explicit `0x00` truncation detection. Always bind an outer BLAKE3 hash or `LtHash` commitment in the `$type` profile. |
-| **`id` / `fleet` (Large Blobs, Media, Game Cartridges)** | **BAO-Tree (`iroh-blobs`)** | Requires 16 KiB verified streaming, resumable bitfield sync, and zero-copy filesystem playback on Android/desktop. |
-| **Cloudflare R2 & Workers (Cold Snapshots & Sync)** | **STAR (`.star`) for KV exports; BAO-Tree outboard for large objects** | Workers have strict CPU/memory budgets; STAR streams sequentially with minimal RAM and no per-block SHA-256 overhead, while strict length caps protect Workers from OOM. |
-| **Cloudflare Nix Binary Cache** | **Keep NAR + BLAKE3 / BAO-Tree** | Nix store paths are single-file/directory trees requiring verifiable random-access streaming; STAR adds no benefit over NAR + BAO-Tree here. |
-| **ATProto / IPLD External Interop** | **DASL-CAR (`.car`)** | Required when interoperating with existing ATProto MST relays or IPLD tools; validate all 36-byte CIDs and reject unlinked blocks on ingest. |
+| Target System                                            | Recommended Format                                                     | Rationale & Guardrails                                                                                                                                                                                                                        |
+| -------------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`id` (Permissioned Spaces & `LtHash` Snapshots)**      | **STAR (`.star`) + `LtHash` / outer BLAKE3**                           | Flat key-value spaces have no DAG/MST for CAR to index. STAR cuts framing overhead and gives deterministic exports with explicit `0x00` truncation detection. Always bind an outer BLAKE3 hash or `LtHash` commitment in the `$type` profile. |
+| **`id` / `fleet` (Large Blobs, Media, Game Cartridges)** | **BAO-Tree (`iroh-blobs`)**                                            | Requires 16 KiB verified streaming, resumable bitfield sync, and zero-copy filesystem playback on Android/desktop.                                                                                                                            |
+| **Cloudflare R2 & Workers (Cold Snapshots & Sync)**      | **STAR (`.star`) for KV exports; BAO-Tree outboard for large objects** | Workers have strict CPU/memory budgets; STAR streams sequentially with minimal RAM and no per-block SHA-256 overhead, while strict length caps protect Workers from OOM.                                                                      |
+| **Cloudflare Nix Binary Cache**                          | **Keep NAR + BLAKE3 / BAO-Tree**                                       | Nix store paths are single-file/directory trees requiring verifiable random-access streaming; STAR adds no benefit over NAR + BAO-Tree here.                                                                                                  |
+| **ATProto / IPLD External Interop**                      | **DASL-CAR (`.car`)**                                                  | Required when interoperating with existing ATProto MST relays or IPLD tools; validate all 36-byte CIDs and reject unlinked blocks on ingest.                                                                                                  |
 
 ---
 
 ## 7. Primary Sources
 
-1. Fig Schleihauf, *STAR — STreaming ARchives* (DASL, `Stabilising`, updated 2026-12-11): https://dasl.ing/star.html
-2. Robin Berjon & Juan Caballero, *CAR — Content-Addressable aRchives* (DASL, `Stable`, updated 2026-02-11): https://dasl.ing/car.html
-3. DASL Issue #21, *STAR: ordered key-value archive format* (Tangled, 2026-09-30): https://tangled.org/dasl.ing/dasl.ing/issues/21
-4. FOSDEM 2027 Schedule, *Get your spec adopted in 10 easy ~~steps~~ months!* (STAR stabilization & ATProto Spaces adoption): https://fosdem.org/2027/schedule/event/fosdem-2027-11680-get-your-spec-adopted-in-10-easy-steps-months/
-5. AT Protocol Specification, *Repository — CAR File Serialization*: https://atproto.com/specs/repository
-6. D. Holmgren & B. Newbold, *Authenticated Transfer Protocol: Repository* (`draft-holmgren-at-repository-02`, IETF Datatracker, 2026-06-04): https://datatracker.ietf.org/doc/draft-holmgren-at-repository/02/
-7. Iroh Blog, *Blob store design challenges* (BAO-Tree 16 KiB chunk groups, outboards & `redb`, 2025-03-12): https://www.iroh.computer/blog/blob-store-design-challenges
+1. Fig Schleihauf, _STAR — STreaming ARchives_ (DASL, `Stabilising`, updated 2026-12-11): https://dasl.ing/star.html
+2. Robin Berjon & Juan Caballero, _CAR — Content-Addressable aRchives_ (DASL, `Stable`, updated 2026-02-11): https://dasl.ing/car.html
+3. DASL Issue #21, _STAR: ordered key-value archive format_ (Tangled, 2026-09-30): https://tangled.org/dasl.ing/dasl.ing/issues/21
+4. FOSDEM 2027 Schedule, _Get your spec adopted in 10 easy ~~steps~~ months!_ (STAR stabilization & ATProto Spaces adoption): https://fosdem.org/2027/schedule/event/fosdem-2027-11680-get-your-spec-adopted-in-10-easy-steps-months/
+5. AT Protocol Specification, _Repository — CAR File Serialization_: https://atproto.com/specs/repository
+6. D. Holmgren & B. Newbold, _Authenticated Transfer Protocol: Repository_ (`draft-holmgren-at-repository-02`, IETF Datatracker, 2026-06-04): https://datatracker.ietf.org/doc/draft-holmgren-at-repository/02/
+7. Iroh Blog, _Blob store design challenges_ (BAO-Tree 16 KiB chunk groups, outboards & `redb`, 2025-03-12): https://www.iroh.computer/blog/blob-store-design-challenges

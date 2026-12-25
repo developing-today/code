@@ -9,7 +9,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const GLULX_MAX_ROM_BYTES = 2_097_152;
 export const GLULX_MAX_MEMORY_BYTES = 4_194_304;
@@ -338,11 +343,7 @@ export function validateGlulxStory(
 }
 
 export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Glulx system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "glulx", "Glulx");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const maxMem = descriptor.limits.maxMemoryBytes;
   const rgbaOut = new Uint8Array(GLULX_PREVIEW_WIDTH * GLULX_PREVIEW_HEIGHT * 4);
@@ -1547,4 +1548,14 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
           })
         : Object.freeze({ total: 0, bySelector: Object.freeze({}) }),
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "glulx",
+    "Glulx",
+    GLULX_SYSTEM_DESCRIPTOR,
+  );
+  return createGlulxAdapter(descriptor);
 }

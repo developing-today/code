@@ -193,7 +193,17 @@ pub(super) async fn send_delegation<I: SessionIo>(
             };
             send_json(meter, io, &ServerFrame::Invite(&delegated)).await
         }
-        Err(_) => send_error(meter, io, "delegation denied").await,
+        // Coded so a joined shell shows the refusal and keeps the
+        // session (#32141).
+        Err(_) => {
+            send_error_with_code(
+                meter,
+                io,
+                Some(DELEGATION_FAILED_CODE),
+                "delegation denied",
+            )
+            .await
+        }
     }
 }
 

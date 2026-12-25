@@ -38,8 +38,8 @@ fn check_true(condition: bool, message: &str) -> Result<(), String> {
 fn production_catalog_counts_and_legacy_catalog_view_match_spec() -> Result<(), String> {
     check_eq(
         &PRODUCTION_CATALOG_ENTRIES.len(),
-        &75usize,
-        "PRODUCTION_CATALOG_ENTRIES must contain exactly 75 entries per WANTS_PROTOCOL.md §4",
+        &90usize,
+        "PRODUCTION_CATALOG_ENTRIES must contain exactly 90 entries per WANTS_PROTOCOL.md §4",
     )?;
     check_eq(
         &CATALOG.len(),
@@ -193,8 +193,8 @@ fn runtime_provider_counts_default_ceilings_and_sensor_cap_invariants() -> Resul
         .count();
     check_eq(
         &runtime_count,
-        &62usize,
-        "PRODUCTION_CATALOG_ENTRIES must contain exactly 62 runtime providers per WANTS_PROTOCOL.md §4.1",
+        &77usize,
+        "PRODUCTION_CATALOG_ENTRIES must contain exactly 77 runtime providers per WANTS_PROTOCOL.md §4.1",
     )?;
 
     let included: BTreeSet<String> = PRODUCTION_CATALOG_ENTRIES
@@ -213,7 +213,7 @@ fn runtime_provider_counts_default_ceilings_and_sensor_cap_invariants() -> Resul
     )?;
     check_eq(
         &excluded_count,
-        &39usize,
+        &54usize,
         "Excluded production entries count",
     )?;
     check_eq(
