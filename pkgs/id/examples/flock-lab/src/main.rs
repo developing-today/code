@@ -157,10 +157,9 @@ fn run(opts: &Options, backend: Backend, rules: &[Rule]) -> Result<State> {
         if let Some((at, next)) = opts.switch
             && tick == at
         {
-                let start = Instant::now();
-                host = Host::new(next, host.snapshot());
-                switch_us = start.elapsed().as_micros();
-            }
+            let start = Instant::now();
+            host = Host::new(next, host.snapshot());
+            switch_us = start.elapsed().as_micros();
         }
         let start = Instant::now();
         host.tick(&mut grid, *rule);

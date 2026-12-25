@@ -1746,14 +1746,7 @@ mod serde_tests {
     #[test]
     fn raw_app_manifest_remains_open_for_unrelated_toml_sections() {
         let parsed: RawAppManifest = toml::from_str(
-            "[package]
-name = "demo"
-[app]
-purity = "pure"
-extra = true
-[platforms]
-permissions = ["layout.self"]
-",
+            "[package]\nname = \"demo\"\n[app]\npurity = \"pure\"\nextra = true\n[platforms]\npermissions = [\"layout.self\"]\n",
         )
         .unwrap();
         assert_eq!(

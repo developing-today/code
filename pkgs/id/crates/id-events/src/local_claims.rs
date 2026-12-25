@@ -219,8 +219,14 @@ impl Line {
     /// is the one its content derives.
     fn into_claim(self) -> Result<LocalClaim, String> {
         check_text("name", &self.name, 1, MAX_NAME_BYTES).map_err(|err| err.to_string())?;
+        if self.name.chars().any(char::is_control) {
+            return Err("the name contains a control character".to_owned());
+        }
         if let Some(text) = self.value.as_deref() {
             check_text("value", text, 0, MAX_VALUE_BYTES).map_err(|err| err.to_string())?;
+            if text.chars().any(char::is_control) {
+                return Err("the value contains a control character".to_owned());
+            }
         }
         let id = hash_from_hex(&self.id).map_err(|err| format!("id: {err}"))?;
         let author = author_from_hex(&self.author).map_err(|err| format!("author: {err}"))?;

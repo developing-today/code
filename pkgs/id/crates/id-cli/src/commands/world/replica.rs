@@ -1,6 +1,7 @@
 //! Replica follow, status, and serving commands for `id world`.
 
 use super::*;
+use id_worlds::world::SignedAdmissionLease;
 use id_worlds::world_store::ReplicaStatus;
 
 /// Lowercase hex for status output (source keys, chain digests).
