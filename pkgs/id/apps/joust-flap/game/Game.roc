@@ -34,7 +34,7 @@ Egg : { body : Body, t : U64 }
 Model : {
     seed : U64, rng : U64, tick : U64, wave : U64, lives : U64, score : U64,
     p : Body, flap : Bool, guard : U64, enemies : List(Body), eggs : List(Egg),
-    phase : Str, path : Str, event : Str,
+    phase : Str, path : Str, event : Str, paused : Bool, show_help : Bool,
 }
 
 Game := {}.{
@@ -132,7 +132,7 @@ start = |seed| {
     {
         seed: s, rng: Rng.initialize(s + 1), tick: 0, wave: 1, lives: 3, score: 0,
         p: home, flap: Bool.False, guard: 0, enemies: spawn(1), eggs: [],
-        phase: "in_progress", path: "", event: "",
+        phase: "in_progress", path: "", event: "", paused: Bool.False, show_help: Bool.False,
     }
 }
 
@@ -320,24 +320,29 @@ continue_run = |m| capped({
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if key == "reset" or key == "RESET" { init(m.seed) }
+    else if key == "help" or key == "Help" or key == "HELP" or key == "?" { { ..m, show_help: !m.show_help } }
     else if m.phase == "won" and (key == "c" or key == "continue") { continue_run(m) }
     else if m.phase != "in_progress" { m }
+    else if key == "p" or key == "P" { { ..m, paused: !m.paused } }
+    else if key == "pause" or key == "Pause" or key == "PAUSE" { { ..m, paused: Bool.True } }
+    else if key == "resume" or key == "Resume" or key == "RESUME" { { ..m, paused: Bool.False } }
+    else if m.paused { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
-    else if key == "a" or key == "A" or key == "left" { steer(m, -1, "a") }
-    else if key == "d" or key == "D" or key == "right" { steer(m, 1, "d") }
+    else if key == "a" or key == "A" or key == "left" { steer({ ..m, show_help: Bool.False }, -1, "a") }
+    else if key == "d" or key == "D" or key == "right" { steer({ ..m, show_help: Bool.False }, 1, "d") }
     else if key == "f" or key == "F" or key == "w" or key == "W" or key == " " or key == "up" {
-        capped({ ..m, flap: Bool.True, path: "${m.path}f" })
+        capped({ ..m, flap: Bool.True, show_help: Bool.False, path: "${m.path}f" })
     }
     else if key == "s" or key == "S" or key == "down" {
         # Brake: kill sideways drift and dive, so stopping is one key,
         # not an exact count of opposite taps.
-        capped({ ..m, p: { ..m.p, vx: 0, vy: high(m.p.vy, 2) }, flap: Bool.False, path: "${m.path}s" })
+        capped({ ..m, p: { ..m.p, vx: 0, vy: high(m.p.vy, 2) }, flap: Bool.False, show_help: Bool.False, path: "${m.path}s" })
     }
     else { m }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 150)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 150)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -375,6 +380,7 @@ notice = |m|
     if m.phase == "won" { "All three waves cleared! C continues into endless waves, reset to play again." }
     else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Reset to retry." }
     else if m.phase == "lost" { "${m.event} No lives left. Reset to retry." }
+    else if m.paused { "PAUSED  [Resume] P/resume  [Reset] reset  [Help] ?" }
     else if m.path == "" { "F flaps, A and D steer. Hit riders from above, then grab their eggs." }
     else if m.event != "" { m.event }
     else { if m.wave > last_wave { "Endless wave ${m.wave.to_str()}: eggs hatch in ${hatch_for_wave(m.wave).to_str()} beats. How deep can you go?" } else { "Wave ${m.wave.to_str()}: unseat every rider and collect the eggs." } }
@@ -382,9 +388,11 @@ notice = |m|
 view : Model -> Str
 view = |m| {
     wave_label = if m.wave > last_wave { "Wave ${m.wave.to_str()} (endless)" } else { "Wave ${m.wave.to_str()} of ${last_wave.to_str()}" }
-    head = "JOUST FLAP  ${wave_label}  Score ${m.score.to_str()}  Lives ${m.lives.to_str()}"
+    paused_note = if m.paused { "  PAUSED" } else { "" }
+    head = "JOUST FLAP  ${wave_label}  Score ${m.score.to_str()}  Lives ${m.lives.to_str()}${paused_note}"
     status = "Riders ${List.len(m.enemies).to_str()}  Eggs ${List.len(m.eggs).to_str()}  Beat ${m.tick.to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${status}\n${notice(m)}\nA left  D right  F/W/space flap  S brake+dive"
+    help_line = if m.show_help { "\nHelp: A/D steer, F/W/space flap, S brake+dive. Unseat E from above, grab eggs o, avoid lava ~; P pause; ? help; reset restarts." } else { "" }
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${status}\n${notice(m)}${help_line}\nControls: A/D steer  F/W/space flap  S brake  P pause  ? help  reset"
 }
 
 layout : Model, U64, U64 -> Str
@@ -396,9 +404,10 @@ quoted = |s| "\"${s}\""
 records : Model -> Str
 records = |m| {
     pts = m.score.to_str()
+    paused_json = if m.paused { "true" } else { "false" }
     result = "{\"app_id\":\"joust-flap\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Joust Flap ${m.phase} at wave ${m.wave.to_str()}, ${pts} points\"}"
     board = Str.join_with(List.map(board_rows(m), quoted), ",")
-    "{\"seat\":1,\"humans\":1,\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"wave\":${m.wave.to_str()},\"lives\":${m.lives.to_str()},\"riders\":${List.len(m.enemies).to_str()},\"eggs\":${List.len(m.eggs).to_str()},\"beat\":${m.tick.to_str()},\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":1,\"cpu\":false,\"paused\":${paused_json},\"score\":${pts},\"p1\":${pts},\"wave\":${m.wave.to_str()},\"lives\":${m.lives.to_str()},\"riders\":${List.len(m.enemies).to_str()},\"eggs\":${List.len(m.eggs).to_str()},\"beat\":${m.tick.to_str()},\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
 }
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -412,12 +421,20 @@ step_key : Model, Str -> Model
 step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input, so restore
-# rebuilds the whole fight.
+# rebuilds the whole fight. JF2 preserves paused state without altering path.
 snapshot : Model -> Str
-snapshot = |m| Tape.write_seed("JF1", m.seed, m.path)
+snapshot = |m| Tape.write_seed(if m.paused { "JF2" } else { "JF1" }, m.seed, m.path)
 
 restore : Str -> Model
-restore = |text| Tape.replay_seed(text, "JF1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
+restore = |text|
+    if Str.starts_with(text, "JF2") {
+        match Tape.replay_seed(text, "JF2", { seeds: seed_count, budget: max_path }, start, step_key, |m| Tape.write_seed("JF2", m.seed, m.path)) {
+            Ok(m) => if m.phase == "in_progress" { { ..m, paused: Bool.True } } else { init(0) }
+            Err(_) => init(0)
+        }
+    } else {
+        Tape.replay_seed(text, "JF1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
+    }
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -540,4 +557,45 @@ expect {
     and restore(snapshot(cont)) == cont
     and hatch_for_wave(3) == 40 and hatch_for_wave(4) == 32 and hatch_for_wave(9) == 16
     and troll_up(4, 45) and !troll_up(3, 45) and troll_up(6, 40)
+}
+
+# Oracle: pause freezes simulation and drops time.tick without consuming path,
+# round-trips via JF2 snapshot, rejects forged won JF2, and help shows cleanly.
+expect {
+    running = play(init(0), "fd.")
+    paused = update(running, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    helped = update(paused, 1, "help")
+    closed = update(helped, 1, "?")
+    out = play(init(2), route_two)
+    forged_won = Tape.write_seed("JF2", out.seed, out.path)
+    paused.paused
+        and paused.path == running.path
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 1, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "f") == paused
+        and update(paused, 1, "a") == paused
+        and !Str.contains(wants(paused), "time.tick")
+        and Str.contains(wants(running), "time.tick:150")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and Str.contains(view(paused), "Controls:")
+        and Str.contains(records(paused), "\"paused\":true")
+        and helped.paused and helped.show_help
+        and Str.contains(view(helped), "Help:")
+        and Str.contains(view(helped), "PAUSED")
+        and closed == paused
+        and restore(snapshot(paused)) == paused
+        and restore(forged_won) == init(0)
+        and restore("JF200z") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(out, 1, "pause") == out
+        and update(init(0), 1, "p").paused
+        and update(init(0), 1, "p").path == ""
+        and !Str.contains(wants(update(init(0), 1, "p")), "time.tick")
 }

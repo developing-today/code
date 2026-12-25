@@ -26,6 +26,7 @@ Model : {
     seed : U64, difficulty : U64, ring : U64, sector : U64, fuel : U64, hull : U64,
     satellites : List(Spot), debris : List(Spot), shot : Spot, life : U64,
     beats : U64, kills : U64, wrecks : U64, phase : Str, notice : Str, path : Str,
+    paused : Bool, show_help : Bool,
 }
 
 Game := {}.{
@@ -141,6 +142,7 @@ start = |seed, difficulty| {
         satellites: sky.satellites, debris: List.take_first(sky.debris, difficulty), shot: none, life: 0,
         beats: 0, kills: 0, wrecks: 0, phase: "in_progress",
         notice: "Destroy the six satellites (o). The clock starts on your first input.", path: "",
+        paused: Bool.False, show_help: Bool.False,
     }
 }
 
@@ -240,13 +242,18 @@ capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if Str.starts_with(key, "{") { button(m, key) }
-    else if key == "reset" { init(m.seed) }
+    if Str.starts_with(key, "{") { if m.paused { m } else { button(m, key) } }
+    else if key == "reset" or key == "RESET" { init(m.seed) }
+    else if key == "help" or key == "Help" or key == "HELP" or key == "?" { { ..m, show_help: !m.show_help } }
     else if m.phase != "in_progress" { m }
+    else if key == "p" or key == "P" { { ..m, paused: !m.paused } }
+    else if key == "pause" or key == "Pause" or key == "PAUSE" { { ..m, paused: Bool.True } }
+    else if key == "resume" or key == "Resume" or key == "RESUME" { { ..m, paused: Bool.False } }
+    else if m.paused { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "s" { capped(burn(m, key)) }
-    else if key == "x" { capped(fire(m)) }
+    else if key == "w" or key == "s" { capped(burn({ ..m, show_help: Bool.False }, key)) }
+    else if key == "x" { capped(fire({ ..m, show_help: Bool.False })) }
     else { m }
 
 # On-screen buttons (bottom row of the view): a click/tap sends the
@@ -278,7 +285,7 @@ score = |m| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 500)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -299,13 +306,16 @@ orbit_line = |m, ring| {
 view : Model -> Str
 view = |m| {
     rings = Str.join_with(List.map([3, 2, 1], |r| orbit_line(m, r)), "\n")
+    paused_note = if m.paused { "  PAUSED" } else { "" }
     status = "Satellites ${List.len(m.satellites).to_str()}  Hull ${m.hull.to_str()}  Fuel ${m.fuel.to_str()}  Beat ${m.beats.to_str()} of ${beat_limit.to_str()}"
-    hint = if m.path == "" { "W burn out  S burn in  X fire  V level before play" } else { "W burn out  S burn in  X fire" }
+    hint = if m.path == "" { "W burn out  S burn in  X fire  V level before play  P pause  ? help" } else { "W burn out  S burn in  X fire  P pause  ? help" }
+    notice_line = if m.paused { "PAUSED  [Resume] P/resume  [Reset] reset  [Help] ?" } else { m.notice }
+    help_line = if m.show_help { "\nHelp: W burns out, S burns in, X fires along ring, V picks level before play; destroy all 6 satellites (o) and avoid debris (*); P pause, ? help, reset restarts." } else { "" }
     nearest = match List.first(m.satellites) {
         Ok(t) => "Next satellite: ring ${t.ring.to_str()} sector ${t.sector.to_str()} (you: ring ${m.ring.to_str()} sector ${m.sector.to_str()})${if m.fuel <= 2 and m.phase == "in_progress" { "  LOW FUEL - kills salvage +1" } else { "" }}"
         Err(_) => "Sky clear."
     }
-    "GRAVITY GUNNER  ${level(m)}  ${score(m).to_str()} pts\n${rings}\n${status}\n${nearest}\n${m.notice}\n${hint}\n[burn out]  [burn in]  [FIRE]  [level]  [reset]"
+    "GRAVITY GUNNER  ${level(m)}  ${score(m).to_str()} pts${paused_note}\n${rings}\n${status}\n${nearest}\n${notice_line}${help_line}\n${hint}\n[burn out]  [burn in]  [FIRE]  [level]  [reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -329,11 +339,20 @@ tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, k
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore recomputes the sky, the orbits and the score.
+# OA2 preserves paused state without altering path.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("OA1", m.seed, m.difficulty, m.path)
+snapshot = |m| Tape.write(if m.paused { "OA2" } else { "OA1" }, m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "OA1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+restore = |text|
+    if Str.starts_with(text, "OA2") {
+        match Tape.replay(text, "OA2", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, |m| Tape.write("OA2", m.seed, m.difficulty, m.path)) {
+            Ok(m) => if m.phase == "in_progress" { { ..m, paused: Bool.True } } else { init(0) }
+            Err(_) => init(0)
+        }
+    } else {
+        Tape.replay(text, "OA1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+    }
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -405,3 +424,40 @@ expect update(init(0), 1, click_at("25", "8")) == play(init(0), "x")
 expect update(play(init(0), "w"), 1, click_at("43", "8")) == init(0)
 expect update(init(0), 1, click_at("3", "0")) == init(0)
 expect Str.contains(view(init(0)), "[FIRE]") and Str.contains(view(init(0)), "Next satellite: ring 1 sector 17")
+
+# Oracle: pause freezes ticks/burns/fire/buttons and drops time.tick without altering path,
+# round-trips via OA2 snapshot, rejects forged won OA2, and help shows cleanly.
+expect {
+    running = play(init(0), "w.")
+    paused = update(running, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    helped = update(paused, 1, "help")
+    closed = update(helped, 1, "?")
+    out = play(init(0), route_zero)
+    forged_won = Tape.write("OA2", out.seed, out.difficulty, out.path)
+    paused.paused
+        and paused.path == running.path
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 1, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "s") == paused
+        and update(paused, 1, "x") == paused
+        and update(paused, 1, click_at("25", "8")) == paused
+        and !Str.contains(wants(paused), "time.tick")
+        and Str.contains(wants(running), "time.tick:500")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and helped.paused and helped.show_help
+        and Str.contains(view(helped), "Help:")
+        and Str.contains(view(helped), "PAUSED")
+        and closed == paused
+        and restore(snapshot(paused)) == paused
+        and restore(forged_won) == init(0)
+        and restore("OA2102z") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(out, 1, "pause") == out
+}
