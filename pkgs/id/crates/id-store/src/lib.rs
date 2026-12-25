@@ -147,6 +147,7 @@ pub mod resolution_chain;
 pub mod search;
 pub mod session_checkpoint;
 pub mod session_replay;
+pub mod shared_blob_reachability;
 pub mod setup_custody;
 pub mod setup_journal;
 pub mod sidecar_migration;
