@@ -98,9 +98,9 @@ proptest! {
     ) {
         let pat = Pattern {
             graph,
-            subject: s.map(<[u8; 32]>::to_vec),
-            predicate: p.map(<[u8; 32]>::to_vec),
-            object: o.map(<[u8; 32]>::to_vec),
+            subject: s.map(|a| a.to_vec()),
+            predicate: p.map(|a| a.to_vec()),
+            object: o.map(|a| a.to_vec()),
         };
         let planned = plan(&pat);
         let planned_again = plan(&pat);

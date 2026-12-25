@@ -112,7 +112,7 @@ proptest! {
             private_fields: BTreeMap::from([("origin_digest".to_owned(), orig_hex.clone())]),
         };
         let authorised_view = src_ref.reader_view();
-        prop_assert_eq!(authorised_view.source_id, source_uri);
+        prop_assert_eq!(authorised_view.source_id.as_str(), source_uri.as_str());
         prop_assert_eq!(authorised_view.title.as_deref(), Some("source title"));
         prop_assert_eq!(
             authorised_view.private_fields.get("origin_digest"),
@@ -121,7 +121,7 @@ proptest! {
         let mut denied_ref = src_ref.clone();
         denied_ref.authorized = false;
         let denied_view = denied_ref.reader_view();
-        prop_assert_eq!(denied_view.source_id, source_uri);
+        prop_assert_eq!(denied_view.source_id.as_str(), source_uri.as_str());
         prop_assert_eq!(denied_view.title, None);
         prop_assert!(denied_view.private_fields.is_empty());
 

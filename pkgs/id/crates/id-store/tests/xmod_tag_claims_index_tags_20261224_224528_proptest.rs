@@ -324,8 +324,8 @@ proptest! {
                 let tv = TagValue::from_string(val.clone());
                 prop_assert!(tv.is_utf8());
                 prop_assert_eq!(tv.as_str(), Some(val.as_str()));
-                prop_assert_eq!(tv.display_lossy(), val);
-                prop_assert_eq!(tv.display_truncated(TAG_DISPLAY_MAX_BYTES), val);
+                prop_assert_eq!(tv.display_lossy(), val.as_str());
+                prop_assert_eq!(tv.display_truncated(TAG_DISPLAY_MAX_BYTES), val.as_str());
             }
         }
 

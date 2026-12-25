@@ -27,7 +27,10 @@ proptest! {
     /// permutation-invariant `chat::project` causal projection.
     #[test]
     fn prop_chat_message_links_rate_and_causal_projection(
-        text in "[a-zA-Z0-9 .,!?-]{1,64}",
+        text in "[a-zA-Z0-9 .,!?-]{1,64}".prop_filter(
+            "sanitized text stays non-empty",
+            |t| t.chars().any(|c| c.is_ascii_alphanumeric()),
+        ),
         blob_bytes in proptest::collection::vec(any::<u8>(), 1..=128),
         author in any::<[u8; 32]>(),
         hint in "[a-z0-9./_-]{1,32}",
@@ -292,14 +295,16 @@ proptest! {
 
         // Genesis + follow-up ChangelogEntry chain verification.
         let received_1 = authored_at.saturating_add(received_delta);
-        let genesis_draft = EntryDraft::genesis(object_id.clone(), ChangeKind::Edit, authored_at)
-            .with_op_log(OpLogRange::single(op_id));
+        // Only a session entry may name an op-log range in the current
+        // contract, so the genesis entry carries none and the follow-up
+        // session entry carries the range instead.
+        let genesis_draft = EntryDraft::genesis(object_id.clone(), ChangeKind::Edit, authored_at);
         let entry_1 = match SignedEntry::sign(genesis_draft, &signing_key) {
             Ok(s) => s.receive(received_1),
             Err(err) => return Err(TestCaseError::fail(format!("genesis SignedEntry failed: {err}"))),
         };
-        let entry_2_draft = match EntryDraft::after(&entry_1, ChangeKind::Edit, authored_at.saturating_add(1)) {
-            Ok(d) => d,
+        let entry_2_draft = match EntryDraft::after(&entry_1, ChangeKind::Session, authored_at.saturating_add(1)) {
+            Ok(d) => d.with_op_log(OpLogRange::single(op_id)),
             Err(err) => return Err(TestCaseError::fail(format!("EntryDraft::after failed: {err}"))),
         };
         let entry_2 = match SignedEntry::sign(entry_2_draft, &signing_key) {

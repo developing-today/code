@@ -103,9 +103,9 @@ proptest! {
         use_turso_first in any::<bool>(),
     ) {
         let (profile_a, profile_b) = if use_turso_first {
-            ("turso", "redb")
+            ("turso-libsql-http", "redb")
         } else {
-            ("redb", "turso")
+            ("redb", "turso-libsql-http")
         };
 
         let mut state = RegistryState::new(RegistryId::server("audit-srv-1").unwrap());
