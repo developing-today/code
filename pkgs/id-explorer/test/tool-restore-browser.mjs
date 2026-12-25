@@ -45,9 +45,9 @@ const root = await stagePlayer();
 const mime = { html: "text/html", mjs: "text/javascript", css: "text/css", wasm: "application/wasm", json: "application/json" };
 const assets = {
   async fetch(req) {
-    assert.ok(req.url.startsWith(base) || ["target", "portraits"].some(name =>
-      req.url === new URL("../community/" + name + ".mjs", base).href), req.url);
     const path = new URL(req.url).pathname;
+    assert.ok(path.startsWith("/try/player/") || path.startsWith("/try/community/") ||
+      path.startsWith("/try/store/") || path === "/try/runtime.mjs", req.url);
     const file = root + (path.endsWith("/") ? path + "index.html" : path);
     return new Response(await readFile(file), { headers: { "content-type": mime[file.split(".").pop()] } });
   },
