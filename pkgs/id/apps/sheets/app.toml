@@ -1,8 +1,8 @@
 [app]
 id = "sheets"
 name = "Sheets"
-version = "0.1.0"
-description = "Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, and sandbox enforcement."
+version = "0.2.0"
+description = "Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, sandbox enforcement, and a 7-round formula-puzzle challenge."
 primary_genre = "productivity"
 genres = ["productivity", "dev-tool"]
 

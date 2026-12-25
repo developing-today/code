@@ -1992,7 +1992,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # Live goal + score/progress readout, shown in every (non-records) view.
 goal_line : Model -> Str
@@ -2798,7 +2798,7 @@ expect {
     s = init(0)
     l = layout(s, 80, 24)
     w = wants(s)
-    l == view(s) and !has_escape_byte(l) and Str.contains(w, "\"subscribe\":[]")
+    l == view(s) and !has_escape_byte(l) and (w == "{}")
 }
 
 # 34. `reset` clears bloodline back to Gen 1 while keeping current seed.

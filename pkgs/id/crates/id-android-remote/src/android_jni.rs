@@ -31,6 +31,7 @@ use id_worlds::world_session::{AndroidGestures, TouchInput};
 use crate::chat::{ChatLine, ChatLog, chat_frame};
 use crate::documents::{DocumentText, DocumentsPage, document_text, documents_page};
 use crate::form::{ActiveForm, FormTracker, form_result_frame};
+use crate::provider::{NotifyProvider, needs_resync, offer_frame};
 use crate::records::{RecordsPage, records_page};
 use crate::styled::{StyledRun, styled_rows};
 use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
@@ -98,6 +99,9 @@ struct SessionControl {
     documents_request: Mutex<Option<(Option<String>, Option<String>)>>,
     /// The document the app asked to open (`nativeDocument`, #30953).
     document_request: Mutex<Option<String>>,
+    /// A change to whether the world may nudge the phone with
+    /// `client.notify` hints (`nativeSetNotify`, #31492).
+    notify_request: Mutex<Option<bool>>,
 }
 
 impl SessionControl {
@@ -196,6 +200,7 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
         records_request: Mutex::new(None),
         documents_request: Mutex::new(None),
         document_request: Mutex::new(None),
+        notify_request: Mutex::new(None),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
         return 0;
@@ -287,7 +292,10 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                                 Some(Ok((resumed_session, view))) => {
                                     session = resumed_session;
                                     if !session.resumed() {
-                                        kept = KeptState::default();
+                                        // The grant is the user's choice and stays; the
+                                        // rest starts afresh.
+                                        kept.forms = FormTracker::default();
+                                        kept.chat = ChatLog::default();
                                     }
                                     update(&session_control, "connected", Some(view), None);
                                     if let Ok(mut snapshot) = session_control.snapshot.lock() {
@@ -352,6 +360,9 @@ struct KeptState {
     /// The world's chat (#30232): the join's snapshot seeds it, events
     /// add to it, and a resumed rejoin's replayed events continue it.
     chat: ChatLog,
+    /// The user's `client.notify` grant and its rate bound (#31492). It
+    /// is the user's choice, so it outlives every rejoin, fresh or not.
+    provider: NotifyProvider,
 }
 
 async fn drive_session(
@@ -370,7 +381,16 @@ async fn drive_session(
     // of as a bare release. A resumed session starts a fresh
     // translator: a press open on the dropped stream died with it.
     let mut gestures = AndroidGestures::new();
-    let KeptState { forms, chat } = kept;
+    let KeptState {
+        forms,
+        chat,
+        provider,
+    } = kept;
+    // #31492: an offer belongs to one session, so every join that the
+    // user allows hints on offers again.
+    if provider.allowed() {
+        session.send_provider_frame(&offer_frame(true)?).await?;
+    }
     // The prefix of the records page last asked for (#30665).
     let mut records_prefix: Option<String> = None;
     // The prefix of the documents page last asked for (#30953).
@@ -431,6 +451,25 @@ async fn drive_session(
                                 snapshot.notice = Some(format!("records not asked: {error:#}"));
                             }
                         }
+                    }
+                }
+                let notify = control
+                    .notify_request
+                    .lock()
+                    .ok()
+                    .and_then(|mut request| request.take());
+                if let Some(allowed) = notify
+                    && allowed != provider.allowed()
+                {
+                    provider.set_allowed(allowed);
+                    session.send_provider_frame(&offer_frame(allowed)?).await?;
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        snapshot.notice = Some(if allowed {
+                            "this world may nudge you while the app is open"
+                        } else {
+                            "this world can no longer nudge you"
+                        }
+                        .to_owned());
                     }
                 }
                 let listing = control
@@ -518,6 +557,20 @@ async fn drive_session(
                                 snapshot.notice = Some(format!("document unreadable: {error:#}"));
                             }
                         }
+                    }
+                }
+                RemoteSessionUpdate::ProviderRequest(frame) => {
+                    let (reply, hint) = provider.answer(&frame, control.now_ms());
+                    session.send_provider_frame(&reply).await?;
+                    if let Some(hint) = hint
+                        && let Ok(mut snapshot) = control.snapshot.lock()
+                    {
+                        snapshot.notice = Some(if needs_resync(session.last_sequence(), hint.head) {
+                            "the world nudged you: news is on its way"
+                        } else {
+                            "the world nudged you"
+                        }
+                        .to_owned());
                     }
                 }
                 RemoteSessionUpdate::Event(frame) => {
@@ -996,6 +1049,31 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeDocument<'
             return 0;
         };
         *request = Some(name.trim().to_owned());
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// Let the joined world nudge the phone with `client.notify` re-sync
+/// hints, or stop it (#31492). Off until the user turns it on; the worker
+/// offers or withdraws the provider and answers the host's requests while
+/// the app is open. A hint carries no world content and never becomes a
+/// system notification.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSetNotify<'local>(
+    _env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    allowed: jboolean,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(control) = session_control(id) else {
+            return 0;
+        };
+        let Ok(mut request) = control.notify_request.lock() else {
+            return 0;
+        };
+        *request = Some(allowed != 0);
         1
     }))
     .unwrap_or(0)

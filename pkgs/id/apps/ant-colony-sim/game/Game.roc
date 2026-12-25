@@ -560,7 +560,7 @@ layout = |model, _width, _height| view(model)
 
 ## The ants move on the host's tick clock; "tick" and "step N" also work.
 wants : Model -> Str
-wants = |model| if over(model) or model.paused { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
+wants = |model| if over(model) or model.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())
@@ -813,7 +813,7 @@ expect {
     resumed = update(paused, 1, "p")
     paused.paused and host.ticks == 0 and host.outcome == "paused" and
         stepped.ticks == 1 and stepped.paused and !resumed.paused and
-        wants(paused) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}" and
+        wants(paused) == "{}" and
         Str.contains(view(paused), "[Pause] [Next Season]")
 }
 # Invalid input is loud and free: bad scent quadrant spends no charge,

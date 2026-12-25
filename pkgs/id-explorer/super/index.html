@@ -64,6 +64,7 @@
     <link rel="modulepreload" href="./theme-dag.mjs" />
     <link rel="modulepreload" href="./music-jukebox.mjs" />
     <link rel="modulepreload" href="./graph-sync.mjs" />
+    <link rel="modulepreload" href="./admin.mjs" />
     <script type="module" src="./main.mjs"></script>
   </head>
   <body>
@@ -85,6 +86,9 @@
         </div>
       </div>
       <button type="button" id="recover" hidden>Go back online</button>
+      <button type="button" id="admin" aria-label="Admin menu" title="Admin menu" hidden>
+        <span>Admin</span>
+      </button>
       <button
         id="profile"
         type="button"

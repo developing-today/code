@@ -100,9 +100,12 @@ function adaptOverrides(marks,themeId){
     uiChrome:active.uiChrome??{},
   }
 }
-export function skin(api) {
-  const pack=structuredClone(known(packs,state(api).theme))
-  const themeId=THEME_ID_MAP[pack.id]??'default'
+export function skin(api,themeOverride='') {
+  const override=typeof themeOverride==='string'?themeOverride.trim():''
+  const basePack=known(packs,override)??known(packs,state(api).theme)??packs[0]
+  const pack=structuredClone(basePack)
+  const presetIds=new Set(['default','winter_festival','spring_parade','harvest_moon','arcade_anniversary'])
+  const themeId=THEME_ID_MAP[override]??(presetIds.has(override)?override:(THEME_ID_MAP[pack.id]??'default'))
   return {...pack,themeId,overrides:adaptOverrides(api?.marks,themeId)}
 }
 export function visit(api,room) {
@@ -125,7 +128,8 @@ export function tailor(api,action,id) {
     if(!known(packs,id)||s.theme===id||!persist(api,{...s,theme:id}))return false
     api.log?.('settings',{key:'festival',value:id})
     api.marks?.setActiveTheme?.(THEME_ID_MAP[id]??'default')
-    api.applySkin?.(skin(api))
+    const activeOverride=api.read?.('adminFlags',null)?.themeOverride||''
+    api.applySkin?.(skin(api,activeOverride))
     return true
   }
   if(action==='sew') {

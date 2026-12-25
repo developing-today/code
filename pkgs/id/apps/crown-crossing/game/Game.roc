@@ -3,7 +3,9 @@
 # Solo arcade: you are A (moving up), the CPU plays B and replies
 # immediately. Three levels: the CPU first grabs crowns/captures,
 # then blocks your crown, then looks one reply ahead. Win a court
-# to unlock Next; Reset keeps the level you are on.
+# to unlock Next; Reset keeps the level you are on. Hints cost
+# score and are capped at three per court, so the hint oracle
+# cannot be farmed once the score floors at zero.
 import lib.RocText
 
 Model : {
@@ -73,7 +75,9 @@ pawns = |board, side| List.len(List.keep_if(board, |mark| mark == side))
 # 5/6/7 walk/take-left/take-right unavailable, 8 court edge,
 # 9 unknown command, 10 help, 11 hint (arg = move code), 12 level
 # banner (arg = level), 13 Next locked, 14 level usage, 15 match
-# over, 17 bad square, 18 A captured, 19 both sides captured.
+# over, 17 bad square, 18 A captured, 19 both sides captured,
+# 20 hints exhausted, 21 hint repeated (arg = move code, no
+# extra charge). Code 16 is unused and never restored.
 square_name : U64 -> Str
 square_name = |i| {
     file = if i % 4 == 0 { "a" } else if i % 4 == 1 { "b" } else if i % 4 == 2 { "c" } else { "d" }
@@ -97,10 +101,11 @@ note_for = |code, arg, level|
     else if code == 7 { "No rival to take on the right" }
     else if code == 8 { "Edge of the court" }
     else if code == 9 { "Unknown command - try help" }
-    else if code == 10 { "WASD select, Walk/Take L/Take R move, Hint advises (-15)" }
-    else if code == 11 {
+    else if code == 10 { "WASD select, Walk/Take L/Take R move, Hint (-15, max 3), Next/Reset, level 1-3" }
+    else if code == 11 or code == 21 {
         action = if arg / 16 == 0 { "Walk" } else if arg / 16 == 1 { "Take L" } else { "Take R" }
-        "Hint: pawn ${square_name(arg % 16)} - ${action}"
+        if code == 11 { "Hint: pawn ${square_name(arg % 16)} - ${action}" }
+        else { "Already hinted: pawn ${square_name(arg % 16)} - ${action} (no extra charge)" }
     }
     else if code == 12 and arg == 2 { "Level 2 - the CPU blocks your crown" }
     else if code == 12 and arg == 3 { "Level 3 - the CPU looks a reply ahead" }
@@ -113,6 +118,7 @@ note_for = |code, arg, level|
     else if code == 17 { "Select a square like b1 (files a-d, ranks 1-4)" }
     else if code == 18 { "A captured; B replied" }
     else if code == 19 { "Both sides captured a pawn" }
+    else if code == 20 { "No hints left this court (3 used) - Reset restores hints" }
     else { "Reach the far rank or block all" }
 
 with_notice : Model, U64, U64 -> Model
@@ -234,6 +240,23 @@ cpu_code = |m|
             }
         })).code
 
+# The CPU reply to a position where B is to play. The player's
+# cursor is preserved, and a capture by each side is reported
+# as one combined notice instead of hiding A's capture.
+cpu_reply : Model -> Model
+cpu_reply = |after| {
+    replied = { ..commit(after, cpu_code(after)), cursor: after.cursor }
+    if replied.outcome != "in_progress" {
+        replied
+    } else if after.notice == 3 and replied.notice == 3 {
+        with_notice(replied, 19, 0)
+    } else if after.notice == 3 {
+        with_notice(replied, 18, 0)
+    } else {
+        replied
+    }
+}
+
 # One player move plus the CPU reply. `commit` stays pure so
 # snapshot replay (which records both sides' moves) is unchanged.
 solo : Model, U64 -> Model
@@ -242,18 +265,17 @@ solo = |m, code| {
     if after.outcome != "in_progress" or turn(after) != "B" {
         after
     } else {
-        replied = { ..commit(after, cpu_code(after)), cursor: after.cursor }
-        if replied.outcome != "in_progress" {
-            replied
-        } else if after.notice == 3 and replied.notice == 3 {
-            with_notice(replied, 19, 0)
-        } else if after.notice == 3 {
-            with_notice(replied, 18, 0)
-        } else {
-            replied
-        }
+        cpu_reply(after)
     }
 }
+
+# A restored transcript that stops after A's move (an old save,
+# or a hand-forged one) is not a solo position: B is to play and
+# pressing Walk used to hand the CPU a free move. Complete the
+# turn with the CPU reply instead of trusting the parity.
+complete_turn : Model -> Model
+complete_turn = |m|
+    if m.outcome == "in_progress" and turn(m) == "B" { cpu_reply(m) } else { m }
 
 # Does B threaten to crown (kind 0) or capture (kind 1) next?
 b_threat : List(Str), U64 -> Bool
@@ -267,8 +289,11 @@ b_threat = |board, kind| {
     List.any(choices, |ok| ok)
 }
 
-# Greedy advice for A: a crown, then a capture, then blocking B's
-# crown, then advancing. Costs 15 score points per use.
+# Advice for A: a crown, then a capture, then blocking B's
+# crown, then advancing, judged after the CPU reply so the hint
+# does not walk into a capture or a CPU win. Costs 15 score
+# points per use, at most three uses per court. The 1000 offset
+# keeps scores positive under the CPU-win penalty.
 best_code : Model -> U64
 best_code = |m|
     List.fold(List.map_with_index(m.board, |_pawn, i| i), { code: 48, score: 0 }, |best, src|
@@ -279,10 +304,14 @@ best_code = |m|
             } else {
                 code = src + action * 16
                 after = commit(m, code)
+                replied = solo(m, code)
                 won = if after.outcome == "A" { 1000 } else { 0 }
                 took = if action > 0 { 40 } else { 0 }
                 blocked = if b_threat(m.board, 0) and !b_threat(after.board, 0) { 30 } else { 0 }
-                score = won + took + blocked + (12 - dst)
+                lost = if replied.outcome == "B" { 500 } else { 0 }
+                score = 1000 + won + took + blocked + (12 - dst)
+                    + progress(replied.board, 2) + pawns(replied.board, "A") * 15
+                    + (4 - pawns(replied.board, "B")) * 10 - lost
                 if score > acc.score { { code: code, score: score } } else { acc }
             }
         })).code
@@ -299,8 +328,11 @@ base_score = |m| {
     if earned > penalty { earned - penalty } else { 0 }
 }
 
+# The level bonus is paid only for winning the court: jumping
+# straight to level 3 used to bank 100 unearned points before a
+# single move was played.
 score : Model -> U64
-score = |m| base_score(m) + (m.level - 1) * 50
+score = |m| base_score(m) + (if m.outcome == "A" { (m.level - 1) * 50 } else { 0 })
 
 grade : Model -> Str
 grade = |m| {
@@ -320,9 +352,10 @@ grade = |m| {
 normalize : Str -> Str
 normalize = |key| {
     lowered = RocText.lowercase(RocText.trim(key))
-    unbracketed = RocText.drop_suffix(RocText.drop_prefix(lowered, "["), "]")
+    spaced = Str.join_with(Str.split_on(Str.join_with(Str.split_on(lowered, "_"), " "), "-"), " ")
+    unbracketed = RocText.drop_suffix(RocText.drop_prefix(spaced, "["), "]")
     parts = List.keep_if(Str.split_on(RocText.trim(unbracketed), " "), |tok| tok != "")
-    RocText.drop_suffix(Str.join_with(parts, " "), ".")
+    RocText.drop_suffix(RocText.drop_suffix(Str.join_with(parts, " "), "."), "!")
 }
 
 part : List(Str), U64 -> Str
@@ -399,15 +432,22 @@ attempt = |m, action|
     }
 
 hint_cmd : Model -> Model
-hint_cmd = |m| {
-    code = best_code(m)
-    if code >= 48 {
-        with_notice(m, 4, 0)
+hint_cmd = |m|
+    if m.notice == 11 or m.notice == 21 {
+        # Repeating the same hint (a double-tapped button) must
+        # not charge 15 points again for identical advice.
+        with_notice(m, 21, m.notice_arg)
+    } else if m.hints >= 3 {
+        with_notice(m, 20, 0)
     } else {
-        base = with_notice(m, 11, code)
-        { ..base, cursor: code % 16, hints: m.hints + 1 }
+        code = best_code(m)
+        if code >= 48 {
+            with_notice(m, 4, 0)
+        } else {
+            base = with_notice(m, 11, code)
+            { ..base, cursor: code % 16, hints: m.hints + 1 }
+        }
     }
-}
 
 next_cmd : Model -> Model
 next_cmd = |m|
@@ -426,6 +466,9 @@ level_cmd = |m, parts, cmd| {
     wanted = if cmd == "easy" { 1 }
         else if cmd == "normal" { 2 }
         else if cmd == "hard" { 3 }
+        else if cmd == "level1" or cmd == "lvl1" { 1 }
+        else if cmd == "level2" or cmd == "lvl2" { 2 }
+        else if cmd == "level3" or cmd == "lvl3" { 3 }
         else if part(parts, 1) == "1" { 1 }
         else if part(parts, 1) == "2" { 2 }
         else if part(parts, 1) == "3" { 3 }
@@ -441,13 +484,20 @@ update : Model, U64, Str -> Model
 update = |m, pid, key| {
     cmd = normalize(key)
     parts = List.keep_if(Str.split_on(cmd, " "), |tok| tok != "")
-    if pid == 0 or cmd == "" or cmd == "tick" {
+    if pid != 1 or cmd == "tick" {
+        # Only player 1 drives A; system ticks and any other
+        # seat must not move A's pawns or spend hints.
         m
+    } else if cmd == "" {
+        with_notice(m, 9, 0)
     } else if List.any(["reset", "restart", "rematch"], |o| o == cmd) {
-        fresh(m.level)
+        # Restart preserves the level setup, and says so above
+        # level 1 instead of silently dropping back a court.
+        if m.level > 1 { with_notice(fresh(m.level), 12, m.level) } else { fresh(1) }
     } else if List.any(["help", "?", "commands"], |o| o == cmd) {
         with_notice(m, 10, 0)
-    } else if List.any(["easy", "normal", "hard"], |o| o == cmd) or part(parts, 0) == "level" {
+    } else if List.any(["easy", "normal", "hard", "level1", "level2", "level3", "lvl1", "lvl2", "lvl3"], |o| o == cmd)
+        or part(parts, 0) == "level" or part(parts, 0) == "lvl" {
         level_cmd(m, parts, cmd)
     } else if List.any(["next", "continue"], |o| o == cmd) {
         next_cmd(m)
@@ -483,8 +533,10 @@ status = |m|
 legal_hint : Model -> Str
 legal_hint = |m| {
     side = turn(m)
-    if m.outcome != "in_progress" {
+    if m.outcome == "A" and m.level < 3 {
         "Next or Reset to play again"
+    } else if m.outcome != "in_progress" {
+        "Reset or pick a level to play again"
     } else if at(m.board, m.cursor) != side {
         "Move [] to a ${side} pawn"
     } else {
@@ -496,13 +548,38 @@ legal_hint = |m| {
     }
 }
 
+# Can B win on the very next move, by crowning or by blocking?
+b_wins_next : List(Str) -> Bool
+b_wins_next = |board| {
+    template = { ..init(0), board: board, moves: [0] }
+    choices = List.map_with_index(board, |_mark, src|
+        List.any([0, 1, 2], |action| commit(template, src + action * 16).outcome == "B"))
+    List.any(choices, |ok| ok)
+}
+
 danger : Model -> Str
 danger = |m|
     if m.outcome == "A" { "Court won - Next or Reset" }
     else if m.outcome == "B" { "Court lost - Reset for a rematch" }
     else if b_threat(m.board, 0) { "Danger: B crowns next unless blocked or taken" }
+    else if a_threat(m.board) { "Winning move available - crown A or block B now" }
+    else if b_wins_next(m.board) { "Danger: B can block A and win next" }
     else if b_threat(m.board, 1) { "Danger: B can capture a pawn" }
     else { "Goal: crown A on the top rank or block B" }
+
+# Declared button rows are state-aware: Next is offered only
+# when it actually advances, level buttons only between courts
+# (so a stray tap cannot reset a live court), and every label
+# works verbatim typed, brackets and all.
+buttons : Model -> Str
+buttons = |m|
+    if m.outcome == "A" and m.level < 3 {
+        "Buttons: [Next] [Reset] [Help]\nButtons: [Level 1] [Level 2] [Level 3]"
+    } else if m.outcome != "in_progress" {
+        "Buttons: [Reset] [Help]\nButtons: [Level 1] [Level 2] [Level 3]"
+    } else {
+        "Buttons: [Up] [Left] [Down] [Right]\nButtons: [Walk] [Take L] [Take R] [Hint] [Help] [Reset]"
+    }
 
 axis : List(U64)
 axis = [0, 1, 2, 3]
@@ -521,7 +598,8 @@ view = |m| {
     b = pawns(m.board, "B")
     level = m.level
     points = score(m)
-    "CROWN CROSSING vs CPU  ${status(m)}\nLevel ${level.to_str()}/3  Score ${points.to_str()}  Grade ${grade(m)}\nA up ${a.to_str()}   B down ${b.to_str()}   Moves ${List.len(m.moves).to_str()}${grid}\n${m.note}\n${danger(m)}\nWASD/arrows select []   L/R screen sides\n[Up] [Left] [Down] [Right]\n[Walk] [Take L] [Take R] [Hint] [Help] [Next] [Reset]\n${legal_hint(m)}"
+    hints = m.hints
+    "CROWN CROSSING vs CPU  ${status(m)}\nLevel ${level.to_str()}/3  Score ${points.to_str()}  Grade ${grade(m)}  Hints ${hints.to_str()}/3\nA up ${a.to_str()}   B down ${b.to_str()}   Moves ${List.len(m.moves).to_str()}${grid}\n${m.note}\n${danger(m)}\nWASD/arrows select []   L/R screen sides\n${buttons(m)}\n${legal_hint(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -537,7 +615,8 @@ records = |m| {
     level = m.level
     points = score(m)
     hints = m.hints
-    "{\"turns\":${List.len(m.moves).to_str()},\"a_pawns\":${a.to_str()},\"b_pawns\":${b.to_str()},\"level\":${level.to_str()},\"score\":${points.to_str()},\"grade\":\"${grade(m)}\",\"hints\":${hints.to_str()},\"app_result\":{\"app_id\":\"crown-crossing\",\"result_kind\":\"match\",\"players\":[\"A\",\"CPU\"],\"outcome\":\"${m.outcome}\",\"score\":${points.to_str()},\"summary\":\"${status(m)}\"}}"
+    hints_left = if m.hints >= 3 { 0 } else { 3 - m.hints }
+    "{\"turns\":${List.len(m.moves).to_str()},\"a_pawns\":${a.to_str()},\"b_pawns\":${b.to_str()},\"level\":${level.to_str()},\"score\":${points.to_str()},\"grade\":\"${grade(m)}\",\"hints\":${hints.to_str()},\"hints_left\":${hints_left.to_str()},\"app_result\":{\"app_id\":\"crown-crossing\",\"result_kind\":\"match\",\"players\":[\"A\",\"CPU\"],\"outcome\":\"${m.outcome}\",\"score\":${points.to_str()},\"summary\":\"${status(m)}\"}}"
 }
 
 # Two decimal digits per code. Plain level-1 play keeps the legacy
@@ -546,7 +625,11 @@ records = |m| {
 # replaying the moves would not reproduce - uses C2, which adds
 # level, notice code/argument and hint count to the header.
 # Replaying a canonical transcript also validates moves that depend
-# on earlier turns and rejects trailing data.
+# on earlier turns and rejects trailing data. Restore also checks
+# that the stored notice is one the position could actually show
+# (no forged crown banner mid-court, no hint pointing at an
+# illegal move), and completes a transcript that stops on B's
+# turn with the CPU reply (see complete_turn).
 moves_text : Model -> Str
 moves_text = |m| List.fold(m.moves, "", |s, n| "${s}${RocText.zero_pad(n, 2)}")
 
@@ -568,6 +651,38 @@ number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { sta
     Err(_) => 99
 }
 
+# Is this feedback notice reachable in this position? Mirrors
+# the update paths: terminal courts show only the result, help,
+# unknown/usage, match-over, or the Next verdict; a live court
+# never shows a crown/block result or match-over, a level banner
+# only on a fresh court, and a hint only for a legal move by the
+# pawn under the cursor with a hint actually spent.
+notice_ok : Model -> Bool
+notice_ok = |m| {
+    n = m.notice
+    arg = m.notice_arg
+    hint_ok = (n == 11 or n == 21) and arg < 48 and m.cursor == arg % 16
+        and m.hints >= 1 and target(m.board, "A", arg % 16, arg / 16) < 16
+    plain = arg == 0 and (n == 0 or n == 4 or n == 5 or n == 6 or n == 7 or n == 8
+        or n == 9 or n == 10 or n == 14 or n == 17)
+    if m.outcome == "A" {
+        ((n == 1 or n == 2) and arg == 0)
+            or (arg == 0 and (n == 9 or n == 10 or n == 14 or n == 15))
+            or (n == 13 and arg == 2 and m.level == 3)
+    } else if m.outcome == "B" {
+        ((n == 1 or n == 2) and arg == 1)
+            or (arg == 0 and (n == 9 or n == 10 or n == 14 or n == 15))
+            or (n == 13 and arg == 1)
+    } else {
+        turn(m) == "A" and (plain or hint_ok
+            or (n == 3 and arg == 1)
+            or (arg == 0 and (n == 18 or n == 19) and List.len(m.moves) >= 2)
+            or (n == 12 and arg == m.level and List.len(m.moves) == 0 and m.hints == 0)
+            or (n == 13 and arg == 0)
+            or (n == 20 and arg == 0 and m.hints >= 3))
+    }
+}
+
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
@@ -585,11 +700,12 @@ restore = |text| {
             replay = List.fold(actions, fresh(level), commit)
             base = { ..replay, cursor: cursor, notice: notice, notice_arg: notice_arg, hints: hints }
             candidate = { ..base, note: note_for(notice, notice_arg, level) }
-            if level < 1 or level > 3 or cursor >= 16 or notice > 19 or notice_arg > 47
-                or hints > 99 or snapshot(candidate) != text {
+            completed = complete_turn(candidate)
+            if level < 1 or level > 3 or cursor >= 16 or notice > 21 or notice_arg > 47
+                or hints > 99 or snapshot(candidate) != text or !notice_ok(completed) {
                 init(0)
             } else {
-                candidate
+                completed
             }
         }
     } else if size < 4 or size > 52 or size % 2 != 0 {
@@ -602,10 +718,11 @@ restore = |text| {
         # The encoded cursor is the player's, which after a CPU win
         # differs from the replay cursor; rejecting that mismatch
         # used to discard most lost courts on restore.
-        if cursor >= 16 or snapshot(candidate) != text {
+        completed = complete_turn(candidate)
+        if cursor >= 16 or snapshot(candidate) != text or !notice_ok(completed) {
             init(0)
         } else {
-            candidate
+            completed
         }
     }
 }
@@ -682,7 +799,7 @@ expect {
 expect play_from(update(init(0), 1, "level 2"), "xsdxsdfxx").outcome == "A"
 expect {
     hard_win = play_from(update(init(0), 1, "hard"), "ddxasxasfdfx")
-    hard_win.outcome == "A" and hard_win.level == 3 and grade(hard_win) == "S"
+    hard_win.outcome == "A" and hard_win.level == 3 and grade(hard_win) == "S" and score(hard_win) == 287
         and restore(snapshot(hard_win)) == hard_win
         and Str.contains(update(hard_win, 1, "next").note, "Champion")
 }
@@ -699,8 +816,11 @@ expect Str.contains(play("xsdxsdf").note, "A captured")
 
 # Declared button row works verbatim, brackets and all, and the
 # same words work from a text box with case/spacing slop.
-expect Str.contains(view(init(0)), "[Up] [Left] [Down] [Right]")
-expect Str.contains(view(init(0)), "[Walk] [Take L] [Take R] [Hint] [Help] [Next] [Reset]")
+expect Str.contains(view(init(0)), "Buttons: [Up] [Left] [Down] [Right]")
+expect Str.contains(view(init(0)), "Buttons: [Walk] [Take L] [Take R] [Hint] [Help] [Reset]")
+expect Str.contains(view(init(0)), "Hints 0/3") and !Str.contains(view(init(0)), "[Next]")
+expect Str.contains(view(win), "Buttons: [Next] [Reset] [Help]") and !Str.contains(view(win), "[Walk]")
+expect Str.contains(view(finish), "Buttons: [Reset] [Help]") and !Str.contains(view(finish), "[Next]")
 expect play_cmds(["Right", "Right", "Right", "Walk"]) == play("dddx")
 expect update(init(0), 1, "[Take L]") == update(init(0), 1, "z")
 expect update(init(0), 1, "  WALK ") == play("x")
@@ -721,11 +841,70 @@ expect {
     hinted.cursor == 12 and hinted.hints == 1 and score(hinted) == 5
         and Str.contains(hinted.note, "Hint: pawn a1 - Walk")
         and restore(snapshot(hinted)) == hinted
-        and update(play("x"), 1, "Hint").cursor == 8
+        and update(play("x"), 1, "Hint").cursor == 13
+        and Str.contains(update(play("x"), 1, "Hint").note, "pawn b1")
+}
+# Repeating a hint is free, and three hints exhaust the court:
+# the oracle cannot be farmed past the score floor.
+expect {
+    hinted = update(init(0), 1, "hint")
+    repeated = update(update(hinted, 1, "hint"), 1, "[Hint]")
+    repeated.hints == 1 and Str.contains(repeated.note, "no extra charge")
+        and restore(snapshot(repeated)) == repeated
+}
+expect {
+    spent = play_cmds(["hint", "x", "hint", "x", "hint", "d", "hint"])
+    spent.hints == 3 and spent.outcome == "in_progress"
+        and Str.contains(spent.note, "No hints left")
+        and restore(snapshot(spent)) == spent
+        and Str.contains(records(spent), "\"hints_left\":0")
 }
 # Danger warnings name the CPU threat before it lands.
 expect {
-    crowning = { ..init(0), board: [".", ".", ".", ".", ".", ".", ".", ".", ".", "B", ".", ".", "A", ".", ".", "."] }
-    capturing = { ..init(0), board: [".", ".", ".", ".", ".", "B", ".", ".", ".", ".", "A", ".", ".", ".", ".", "."] }
+    crowning = { ..init(0), board: ["B", ".", ".", ".", ".", ".", ".", ".", ".", "B", ".", ".", "A", ".", ".", "."] }
+    capturing = { ..init(0), board: ["B", ".", ".", ".", ".", "B", ".", ".", ".", ".", "A", ".", ".", ".", ".", "A"] }
+    blocking = { ..init(0), board: [".", ".", ".", "B", "B", ".", ".", ".", ".", ".", ".", ".", "A", ".", ".", "."] }
+    winning = { ..init(0), board: [".", ".", ".", "B", "A", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".", "."] }
     Str.contains(danger(crowning), "crowns next") and Str.contains(danger(capturing), "capture a pawn")
+        and Str.contains(danger(blocking), "block A and win")
+        and Str.contains(danger(winning), "Winning move available")
 }
+
+# Button labels alone play a whole court to a win and to a loss,
+# brackets and all, exactly as declared in the view.
+expect play_cmds(["Walk", "Down", "Right", "Walk", "Down", "Right", "Take R", "Walk", "Walk"]) == win
+expect {
+    button_lost = play_cmds(["[Walk]", "[Down]", "[Right]", "[Walk]", "[Walk]"])
+    button_lost.outcome == "B" and button_lost == play("xsdxx")
+        and update(button_lost, 1, "[Level 3]").level == 3
+        and update(win, 1, "[Next]").level == 2
+}
+
+# Only player 1 drives A, empty input explains itself, aliases
+# canonicalise, jumping levels banks no unearned bonus, and
+# Reset above level 1 announces the preserved setup.
+expect update(init(0), 2, "x") == init(0) and update(init(0), 2, "hint") == init(0)
+expect {
+    empty = update(init(0), 1, "")
+    empty.board == init(0).board and Str.contains(empty.note, "Unknown command")
+        and update(init(0), 1, "take_left") == update(init(0), 1, "z")
+        and update(init(0), 1, "capture-right") == update(init(0), 1, "f")
+        and update(init(0), 1, "walk!") == play("x")
+        and Str.contains(update(init(0), 1, "help").note, "level 1-3")
+}
+expect {
+    hard = update(init(0), 1, "level-3")
+    hard.level == 3 and score(hard) == 20 and grade(hard) == "-"
+        and update(init(0), 1, "lvl2").level == 2
+        and Str.contains(update(hard, 1, "reset").note, "Level 3")
+        and update(hard, 1, "reset").board == init(0).board
+        and restore(snapshot(update(hard, 1, "reset"))) == update(hard, 1, "reset")
+}
+
+# Snapshot hardening: a transcript stopping on B's turn is
+# completed by the CPU reply, a CPU-capture C1 save restores
+# byte-identical, and forged notices are rejected outright.
+expect restore("C10812") == play("x")
+expect snapshot(play("xx")) == "C10412030817" and restore("C10412030817") == play("xx")
+expect restore("C20112010000") == init(0) and restore("C20112160000") == init(0)
+expect restore("C20115114701") == init(0) and restore("C20112030000") == init(0)

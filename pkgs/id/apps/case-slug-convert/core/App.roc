@@ -89,7 +89,31 @@ view = |model| layout(model, 80, 24)
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: panel_lines(model), message: sanitize_ascii(model.message), ok: model.ok }
 
-button_row = "Buttons: [Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]"
+## State-aware Buttons row: only controls that are valid right now
+## are shown (no dead Play/Next mid-game, no Guess/Hint/Quit while
+## idle, no Hint once hints are spent, no Undo unless it would
+## actually step something back). Every label shown parses verbatim
+## as a typed command.
+button_row_for : Model -> Str
+button_row_for = |model| {
+    undoable_game = model.has_prev and model.prev_status == 1 and model.prev_level < model.game_level
+    workspace_undo = !List.is_empty(model.workspace.undo_stack)
+    parts = if model.game_status == 1 {
+        hint_part = if model.game_hints < 2 { ["[Hint]"] } else { [] }
+        undo_part = if undoable_game { ["[Undo]"] } else { [] }
+        List.concat(List.concat(["[Guess]"], hint_part), List.concat(undo_part, ["[Quit]", "[Reset]"]))
+    } else if model.game_status == 2 or model.game_status == 3 {
+        undo_part = if workspace_undo { ["[Undo]"] } else { [] }
+        List.concat(["[Next]", "[Play]"], List.concat(undo_part, ["[Reset]"]))
+    } else if model.game_level > 0 {
+        undo_part = if workspace_undo { ["[Undo]"] } else { [] }
+        List.concat(["[Play]", "[Next]"], List.concat(undo_part, ["[Reset]"]))
+    } else {
+        undo_part = if workspace_undo { ["[Undo]"] } else { [] }
+        List.concat(["[Play]"], List.concat(undo_part, ["[Reset]"]))
+    }
+    "Buttons: ${Str.join_with(parts, " ")}"
+}
 
 ## Panel = game section, then the tool's own lines, then buttons.
 ## While a game is playing the tool lines are hidden: a conversion
@@ -98,9 +122,9 @@ button_row = "Buttons: [Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]"
 panel_lines : Model -> List(Str)
 panel_lines = |model| {
     if model.game_status == 1 {
-        List.concat(game_lines(model), [button_row])
+        List.concat(game_lines(model), [button_row_for(model)])
     } else {
-        List.concat(game_lines(model), List.concat(lines(model), [button_row]))
+        List.concat(game_lines(model), List.concat(lines(model), [button_row_for(model)]))
     }
 }
 
@@ -125,11 +149,69 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
+## reset/help/example are intercepted here, before Commands.dispatch:
+## dispatch would call reset as init(seed), wiping the converter
+## setup and the phrase set, and would swallow extra arguments to
+## help/example silently. Routing them ourselves keeps case and
+## arity handling identical for the button labels and typed verbs.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, full_help, { reset: init, example: example_action, apply: route })
+update = |model, _pid, raw| {
+    words = simple_words(raw)
+    verb = if List.is_empty(words) { "" } else { lower_ascii(Commands.arg(words, 0)) }
+    if verb == "reset" or verb == "help" or verb == "example" {
+        route(model, words)
+    } else {
+        Commands.dispatch(model, raw, 160, full_help, { reset: init, example: example_action, apply: route })
+    }
+}
 
-## The example conversion is a tool command, so it is paused mid-game
-## (reset/help are handled by Commands.dispatch before route).
+## Whitespace tokenisation for the intercepted verbs only; every
+## other command keeps dispatch's own tokenisation and length cap.
+simple_words : Str -> List(Str)
+simple_words = |raw| {
+    spaced = Str.from_utf8_lossy(List.map(Str.to_utf8(raw), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b }))
+    List.fold(Str.split_on(spaced, " "), [], |acc, word| if word == "" { acc } else { List.append(acc, word) })
+}
+
+## Reset abandons the game but keeps the converter setup (input,
+## saved entries, workspace). If a phrase set was seen it rotates to
+## the next set, so reset-then-convert-then-play cannot oracle the
+## round just abandoned; the abandoned score is reported, not kept.
+reset_action : Model -> Model
+reset_action = |model| {
+    variant = if model.game_level == 0 { model.game_variant } else { (model.game_variant + 1) % 12 }
+    message = if model.game_level == 0 {
+        "Reset. Converter setup kept."
+    } else {
+        "Reset Case Challenge (score ${model.game_score.to_str()} cleared). Converter setup kept; next play uses a new phrase set."
+    }
+    {
+        ..model,
+        game_level: 0,
+        game_score: 0,
+        game_lives: 3,
+        game_tries: 3,
+        game_hints: 0,
+        game_streak: 0,
+        game_status: 0,
+        game_variant: variant,
+        game_mistakes: 0,
+        prev_level: 0,
+        prev_score: 0,
+        prev_lives: 3,
+        prev_tries: 3,
+        prev_hints: 0,
+        prev_streak: 0,
+        prev_status: 0,
+        prev_variant: variant,
+        prev_mistakes: 0,
+        has_prev: Bool.False,
+        ok: Bool.True,
+        message,
+    }
+}
+
+## The example conversion is a tool command, so it is paused mid-game.
 example_action : Model -> Model
 example_action = |model| {
     if model.game_status == 1 {
@@ -150,8 +232,8 @@ lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >=
 ## With no game playing, workspace commands behave exactly as before.
 ## The verb is lowercased so button labels (Play, Guess, ...) and typed
 ## capitals parse verbatim; payloads (guess answers, convert text,
-## preset names) keep their exact case. Capitalised Reset/Help/Example
-## reach here only if dispatch did not intercept them.
+## preset names) keep their exact case. Reset/Help/Example reach
+## here from update's interception, in any capitalisation.
 route : Model, List(Str) -> Model
 route = |model, words| {
     if List.is_empty(words) {
@@ -163,7 +245,7 @@ route = |model, words| {
             if List.len(norm) != 1 {
                 { ..model, ok: Bool.False, message: "Use ${verb} with no arguments." }
             } else if verb == "reset" {
-                init(model.game_variant)
+                reset_action(model)
             } else if verb == "help" {
                 { ..model, ok: Bool.True, message: full_help }
             } else {
@@ -184,11 +266,11 @@ route = |model, words| {
     }
 }
 
-## The seed picks one of three phrase sets (same format ladder), so
+## The seed picks one of twelve phrase sets (same format ladder), so
 ## seeded games differ; seed 0 is the original set.
 init : U64 -> Model
 init = |seed| {
-    variant = seed % 3
+    variant = seed % 12
     {
         input: "",
         saved: [],
@@ -279,11 +361,82 @@ game_rounds_v2 = [
     { prompt: "Velvet Thunder Crown", format: "slug", answer: "velvet-thunder-crown", hint1: "Slug: all lowercase, words joined by hyphens.", hint2: "Starts with \"vel\" and is 20 characters long." },
 ]
 
+## Sets 4-12 are generated from word banks on the same format
+## ladder (rounds 5-6 escalate to four words), so cycling quit/next
+## or reset does not return to a memorised set after three games
+## and the seed distinguishes twelve starting sets, not three.
+## Sets 1-3 above are byte-for-byte the originals, so snapshots
+## taken on them restore to the same rounds.
+bank_first : List(Str)
+bank_first = ["amber", "brisk", "copper", "daring", "ember", "frosty", "gentle", "ivory", "jolly"]
+
+bank_second : List(Str)
+bank_second = ["falcon", "garden", "harbor", "island", "jungle", "kitten", "lantern", "meadow", "nectar"]
+
+bank_third : List(Str)
+bank_third = ["voyage", "window", "yellow", "zephyr", "beacon", "cinder", "delta", "eclipse", "fjord"]
+
+bank_fourth : List(Str)
+bank_fourth = ["quest", "river", "summit", "temple", "umbrella", "valley", "willow", "yarn", "zenith"]
+
+format_hint : Str -> Str
+format_hint = |format| {
+    if format == "snake_case" {
+        "snake_case: all lowercase, words joined by underscores."
+    } else if format == "camelCase" {
+        "camelCase: first word lowercase, later words capitalized, no separators."
+    } else if format == "PascalCase" {
+        "PascalCase: every word capitalized, no separators."
+    } else if format == "SCREAMING_SNAKE" {
+        "SCREAMING_SNAKE: all uppercase, words joined by underscores."
+    } else {
+        "Slug: all lowercase, words joined by hyphens."
+    }
+}
+
+generated_round : U64, U64 -> { prompt : Str, format : Str, answer : Str, hint1 : Str, hint2 : Str }
+generated_round = |idx, variant| {
+    formats_ladder = ["slug", "snake_case", "camelCase", "PascalCase", "SCREAMING_SNAKE", "slug"]
+    format = List.get(formats_ladder, idx) ?? "slug"
+    first = List.get(bank_first, (variant + idx * 2) % 9) ?? "amber"
+    second = List.get(bank_second, (variant * 2 + idx * 3) % 9) ?? "falcon"
+    third = List.get(bank_third, (variant * 4 + idx) % 9) ?? "voyage"
+    fourth = List.get(bank_fourth, (variant * 5 + idx * 7) % 9) ?? "quest"
+    words = if idx >= 4 { [first, second, third, fourth] } else { [first, second, third] }
+    style = if idx == 1 {
+        AsciiWords.Style.Snake
+    } else if idx == 2 {
+        AsciiWords.Style.Camel
+    } else if idx == 3 {
+        AsciiWords.Style.Pascal
+    } else if idx == 4 {
+        AsciiWords.Style.Constant
+    } else {
+        AsciiWords.Style.Kebab
+    }
+    answer = AsciiWords.format_words(words, style)
+    prefix = Str.from_utf8_lossy(List.sublist(Str.to_utf8(answer), { start: 0, len: 3 }))
+    {
+        prompt: AsciiWords.format_words(words, AsciiWords.Style.Title),
+        format,
+        answer,
+        hint1: format_hint(format),
+        hint2: "Starts with \"${prefix}\" and is ${Str.count_utf8_bytes(answer).to_str()} characters long.",
+    }
+}
+
 game_round : U64, U64 -> { prompt : Str, format : Str, answer : Str, hint1 : Str, hint2 : Str }
 game_round = |level, variant| {
-    rounds = if variant == 1 { game_rounds_v1 } else if variant == 2 { game_rounds_v2 } else { game_rounds }
     idx = if level == 0 { 0 } else if level > 6 { 5 } else { level - 1 }
-    List.get(rounds, idx) ?? { prompt: "Hello World App", format: "slug", answer: "hello-world-app", hint1: "Slug: all lowercase, words joined by hyphens.", hint2: "Starts with \"hel\" and is 15 characters long." }
+    if variant == 1 {
+        List.get(game_rounds_v1, idx) ?? generated_round(idx, variant)
+    } else if variant == 2 {
+        List.get(game_rounds_v2, idx) ?? generated_round(idx, variant)
+    } else if variant == 0 {
+        List.get(game_rounds, idx) ?? generated_round(idx, variant)
+    } else {
+        generated_round(idx, variant)
+    }
 }
 
 ## Deterministic messages: play/advance/win/lose (and snapshot restore)
@@ -297,9 +450,13 @@ game_prompt_text = |level, variant| {
 game_advance_text : U64, U64, U64 -> Str
 game_advance_text = |level, score, variant| "Correct! Score: ${score.to_str()}. ${game_prompt_text(level, variant)}"
 
+## Grades span the reachable winning range: the cheapest possible
+## win (max hints and wrong-guess penalty every round) scores 1620
+## and a clean run 2200, so thresholds below 1600 made B/C/D
+## unreachable on a win.
 game_grade : U64 -> Str
 game_grade = |score| {
-    if score >= 2000 { "S" } else if score >= 1600 { "A" } else if score >= 1200 { "B" } else if score >= 800 { "C" } else { "D" }
+    if score >= 2100 { "S" } else if score >= 1950 { "A" } else if score >= 1850 { "B" } else if score >= 1750 { "C" } else { "D" }
 }
 
 game_win_text : U64 -> Str
@@ -367,7 +524,7 @@ game_start = |model| {
         base = with_prev(model)
         ## First game uses the seed's set; every later fresh game
         ## rotates to the next phrase set instead of repeating it.
-        variant = if model.game_level == 0 { model.game_variant } else { (model.game_variant + 1) % 3 }
+        variant = if model.game_level == 0 { model.game_variant } else { (model.game_variant + 1) % 12 }
         {
             ..base,
             game_level: 1,
@@ -397,7 +554,7 @@ game_score_text = |model| {
         "not playing"
     }
     set_num = model.game_variant + 1
-    "Case Challenge (${state}, set ${set_num.to_str()}/3): score ${model.game_score.to_str()} | lives ${model.game_lives.to_str()} | tries ${model.game_tries.to_str()} | streak ${model.game_streak.to_str()} | hints ${model.game_hints.to_str()}/2"
+    "Case Challenge (${state}, set ${set_num.to_str()}/12): score ${model.game_score.to_str()} | lives ${model.game_lives.to_str()} | tries ${model.game_tries.to_str()} | streak ${model.game_streak.to_str()} | hints ${model.game_hints.to_str()}/2"
 }
 
 game_quit : Model -> Model
@@ -430,14 +587,17 @@ game_hint = |model| {
 ## two, and kept across a lost life so failing a round cannot erase
 ## the penalty) and 15 per hint. A clean run scores
 ## 100+200+310+420+530+640 = 2200.
-game_award : Model -> U64
-game_award = |model| {
-    streak_bonus = if model.game_streak > 1 { 10 * (model.game_streak - 1) } else { 0 }
-    capped_mistakes = if model.game_mistakes > 2 { 2 } else { model.game_mistakes }
-    penalty = 25 * capped_mistakes + 15 * model.game_hints
-    gross = 100 * model.game_level + streak_bonus
+game_award_fields : U64, U64, U64, U64 -> U64
+game_award_fields = |level, streak, hints, mistakes| {
+    streak_bonus = if streak > 1 { 10 * (streak - 1) } else { 0 }
+    capped_mistakes = if mistakes > 2 { 2 } else { mistakes }
+    penalty = 25 * capped_mistakes + 15 * hints
+    gross = 100 * level + streak_bonus
     if gross > penalty { gross - penalty } else { 0 }
 }
+
+game_award : Model -> U64
+game_award = |model| game_award_fields(model.game_level, model.game_streak, model.game_hints, model.game_mistakes)
 
 game_guess : Model, List(Str) -> Model
 game_guess = |model, words| {
@@ -561,8 +721,8 @@ game_lines = |model| {
         }
         List.concat([
             "Round ${model.game_level.to_str()}/6 | Score: ${model.game_score.to_str()} | Lives: ${model.game_lives.to_str()} | Tries: ${model.game_tries.to_str()} | Streak: ${model.game_streak.to_str()} | Hints: ${model.game_hints.to_str()}/2",
-            "Convert \"${round.prompt}\" to ${round.format} (phrase set ${set_num.to_str()}/3)",
-            "Goal: exact case and separators matter. Guess with guess <answer>.",
+            "Convert \"${round.prompt}\" to ${round.format} (phrase set ${set_num.to_str()}/12)",
+            "GOAL: clear 6/6 rounds; 2100+ earns grade S. Exact case matters.",
         ], danger)
     } else if model.game_status == 2 {
         [
@@ -574,10 +734,13 @@ game_lines = |model| {
         [
             "Case Challenge over. Final score: ${model.game_score.to_str()}",
             "Answer was: ${game_round(model.game_level, model.game_variant).answer}",
-            "Rounds cleared: ${cleared.to_str()}/6 - type next for a new phrase set.",
+            "Rounds cleared: ${cleared.to_str()}/6 (GOAL was 6/6) - type next for a new phrase set.",
         ]
     } else if model.game_level == 0 {
-        ["Type play for the 6-round case challenge."]
+        [
+            "GOAL: clear 6 rounds, exact case and separators. Type play.",
+            "Scoring rises 100 to 600 a round; 2100+ earns grade S.",
+        ]
     } else {
         [
             "Case Challenge quit at round ${model.game_level.to_str()}/6. Score: ${model.game_score.to_str()}.",
@@ -1030,7 +1193,7 @@ restore_legacy = |text| {
     step = |model, line| {
         words = Str.split_on(line, " ")
         rest = join_tail(words, 1)
-        if Commands.arg(words, 0) == "saved" and rest != "" {
+        if Commands.arg(words, 0) == "saved" and rest != "" and !List.contains(model.saved, rest) {
             { ..model, saved: List.append(model.saved, rest) }
         } else if Commands.arg(words, 0) == "input" and rest != "" {
             { ..model, input: rest }
@@ -1102,15 +1265,51 @@ game_score_cap = |level, status| {
     }
 }
 
+## Cheapest score reachable with the rounds before this one cleared:
+## each cleared round awards at least 100*level - 80 (two hints and
+## the capped two-mistake penalty), so a win scores at least 1620.
+game_score_floor : U64, U64 -> U64
+game_score_floor = |level, status| {
+    if status == 2 {
+        1620
+    } else if level <= 1 {
+        0
+    } else if level == 2 {
+        20
+    } else if level == 3 {
+        140
+    } else if level == 4 {
+        360
+    } else if level == 5 {
+        680
+    } else {
+        1100
+    }
+}
+
 ## A restored game state must be one live play can reach: bounded
-## lives/tries/hints/streak/score/mistakes/variant and a status that
-## agrees with them. Tampered rows fail the whole snapshot instead of
-## crashing (huge streak/score) or granting extra lives/tries.
+## lives/tries/hints/streak/score/mistakes/variant, a status that
+## agrees with them, and the relations live play maintains between
+## them (tries are spent exactly by this round's mistakes, a mistake
+## zeroes the streak, losing lives this round caps lives left, and
+## the score is neither above the clean-run cap nor below the
+## cheapest-clear floor). Tampered rows fail the whole snapshot
+## instead of crashing (huge streak/score) or refunding tries.
 valid_game_state : U64, U64, U64, U64, U64, U64, U64, U64, U64 -> Bool
 valid_game_state = |level, score, lives, tries, hints, streak, status, variant, mistakes| {
-    bounded = level <= 6 and status <= 3 and variant <= 2 and mistakes <= 9 and
+    bounded = level <= 6 and status <= 3 and variant <= 11 and mistakes <= 9 and
         lives <= 3 and tries <= 3 and hints <= 2 and streak <= 6 and
-        score <= game_score_cap(level, status)
+        score <= game_score_cap(level, status) and score >= game_score_floor(level, status)
+    relations = (mistakes == 0 or streak == 0) and
+        (if status == 3 {
+            mistakes >= 3 and mistakes % 3 == 0 and tries == 0
+        } else if level == 0 {
+            tries == 3 and mistakes == 0
+        } else {
+            tries == 3 - (mistakes % 3)
+        }) and
+        (mistakes < 3 or status == 3 or lives <= 2) and
+        (mistakes < 6 or status == 3 or lives <= 1)
     consistent = if status == 0 {
         (level == 0 and score == 0 and lives == 3 and tries == 3 and hints == 0 and streak == 0 and mistakes == 0) or
             (level >= 1 and lives >= 1 and tries >= 1 and streak < level)
@@ -1121,7 +1320,47 @@ valid_game_state = |level, score, lives, tries, hints, streak, status, variant, 
     } else {
         level >= 1 and lives == 0 and tries == 0 and streak == 0
     }
-    bounded and consistent
+    bounded and relations and consistent
+}
+
+## For current-format (20-column) rows with a remembered previous
+## state, the pair must be one live transition apart: a fresh start,
+## a hint, a wrong guess (try or life spent), a correct guess (score
+## rises by exactly that round's award), quit, win, or loss. This
+## stops a forged prev_* from making undo jump to a state live play
+## never came from. Legacy 16-column rows skip this: their mistakes
+## count is derived, so an exact award check could reject a genuine
+## legacy game that had lost a life before advancing.
+valid_prev_transition : U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, Bool -> Bool
+valid_prev_transition = |level, score, lives, tries, hints, streak, status, variant, mistakes, p_level, p_score, p_lives, p_tries, p_hints, p_streak, p_status, p_variant, p_mistakes, has_prev| {
+    if !has_prev {
+        Bool.True
+    } else if p_status == 1 {
+        award = game_award_fields(p_level, p_streak, p_hints, p_mistakes)
+        variant == p_variant and (
+            (status == 1 and level == p_level and score == p_score and (
+                (hints == p_hints + 1 and lives == p_lives and tries == p_tries and streak == p_streak and mistakes == p_mistakes) or
+                (mistakes == p_mistakes + 1 and streak == 0 and hints == p_hints and (
+                    (p_tries > 1 and tries == p_tries - 1 and lives == p_lives) or
+                    (p_tries == 1 and tries == 3 and lives + 1 == p_lives and lives >= 1)
+                ))
+            )) or
+            (status == 1 and level == p_level + 1 and tries == 3 and hints == 0 and mistakes == 0 and
+                lives == p_lives and streak == p_streak + 1 and score == p_score + award) or
+            (status == 0 and level == p_level and score == p_score and lives == p_lives and
+                tries == p_tries and hints == p_hints and streak == p_streak and mistakes == p_mistakes) or
+            (status == 2 and level == 6 and p_level == 6 and tries == 3 and hints == 0 and mistakes == 0 and
+                lives == p_lives and streak == p_streak + 1 and score == p_score + award) or
+            (status == 3 and level == p_level and score == p_score and lives == 0 and tries == 0 and
+                streak == 0 and hints == p_hints and mistakes == p_mistakes + 1 and p_lives == 1 and p_tries == 1)
+        )
+    } else {
+        ## The %3 arm keeps pre-expansion snapshots restorable:
+        ## rotation used to wrap set 3 back to set 1.
+        status == 1 and level == 1 and score == 0 and lives == 3 and tries == 3 and
+            hints == 0 and streak == 0 and mistakes == 0 and
+            (if p_level == 0 { variant == p_variant } else { variant == (p_variant + 1) % 12 or (p_variant < 3 and variant == (p_variant + 1) % 3) })
+    }
 }
 
 unescape_or_empty : Str -> Try(Str, [BadEncoding])
@@ -1141,6 +1380,9 @@ decode_ws_snapshot = |text| {
             saw_state: Bool.False,
             saw_caps: Bool.False,
             saw_active: Bool.False,
+            saw_game: Bool.False,
+            saw_slot_a: Bool.False,
+            saw_slot_b: Bool.False,
             game_level: 0,
             game_score: 0,
             game_lives: 3,
@@ -1167,25 +1409,33 @@ decode_ws_snapshot = |text| {
             } else {
                 cols = Str.split_on(line, "\t")
                 tag = Commands.arg(cols, 0)
-                if tag == "state" and (List.len(cols) == 2 or List.len(cols) == 1) {
+                if tag == "state" and !acc.saw_state and (List.len(cols) == 2 or List.len(cols) == 1) {
                     match unescape_or_empty(Commands.arg(cols, 1)) {
                         Ok(inp) => { ..acc, input: inp, saw_state: Bool.True }
                         Err(_) => { ..acc, ok: Bool.False }
                     }
                 } else if tag == "saved" and List.len(cols) == 2 {
                     match RocText.unescape_line(Commands.arg(cols, 1)) {
-                        Ok(item) => { ..acc, saved: List.append(acc.saved, item) }
+                        Ok(item) => if item == "" or List.contains(acc.saved, item) {
+                            { ..acc, ok: Bool.False }
+                        } else {
+                            { ..acc, saved: List.append(acc.saved, item) }
+                        }
                         Err(_) => { ..acc, ok: Bool.False }
                     }
-                } else if tag == "caps" and List.len(cols) == 4 {
+                } else if tag == "caps" and !acc.saw_caps and List.len(cols) == 4 {
                     match (parse_u64(Commands.arg(cols, 1)), parse_u64(Commands.arg(cols, 2)), parse_u64(Commands.arg(cols, 3))) {
                         (Ok(hcap), Ok(ucap), Ok(nseq)) => {
-                            ws = acc.ws
-                            { ..acc, ws: { ..ws, history_cap: hcap, undo_cap: ucap, next_seq: nseq }, saw_caps: Bool.True }
+                            if hcap >= 1 and hcap <= 10000 and ucap >= 1 and ucap <= 10000 and nseq >= 1 and nseq <= 100000000 {
+                                ws = acc.ws
+                                { ..acc, ws: { ..ws, history_cap: hcap, undo_cap: ucap, next_seq: nseq }, saw_caps: Bool.True }
+                            } else {
+                                { ..acc, ok: Bool.False }
+                            }
                         }
                         _ => { ..acc, ok: Bool.False }
                     }
-                } else if tag == "active" and (List.len(cols) == 3 or List.len(cols) == 2 or List.len(cols) == 1) {
+                } else if tag == "active" and !acc.saw_active and (List.len(cols) == 3 or List.len(cols) == 2 or List.len(cols) == 1) {
                     match (unescape_or_empty(Commands.arg(cols, 1)), unescape_or_empty(Commands.arg(cols, 2))) {
                         (Ok(inp), Ok(sum)) => {
                             ws = acc.ws
@@ -1197,7 +1447,11 @@ decode_ws_snapshot = |text| {
                     match (RocText.unescape_line(Commands.arg(cols, 1)), RocText.unescape_line(Commands.arg(cols, 2)), RocText.unescape_line(Commands.arg(cols, 3))) {
                         (Ok(name), Ok(inp), Ok(sum)) => {
                             ws = acc.ws
-                            { ..acc, ws: { ..ws, presets: List.append(ws.presets, { name, input: inp, summary: sum }) } }
+                            if name == "" or List.any(ws.presets, |preset| preset.name == name) {
+                                { ..acc, ok: Bool.False }
+                            } else {
+                                { ..acc, ws: { ..ws, presets: List.append(ws.presets, { name, input: inp, summary: sum }) } }
+                            }
                         }
                         _ => { ..acc, ok: Bool.False }
                     }
@@ -1213,11 +1467,20 @@ decode_ws_snapshot = |text| {
                             } else {
                                 { ..ws, slot_b: Pinned(entry) }
                             }
-                            { ..acc, ws: next_ws }
+                            if (tag == "slot_a" and acc.saw_slot_a) or (tag == "slot_b" and acc.saw_slot_b) {
+                                { ..acc, ok: Bool.False }
+                            } else {
+                                {
+                                    ..acc,
+                                    ws: next_ws,
+                                    saw_slot_a: acc.saw_slot_a or tag == "slot_a",
+                                    saw_slot_b: acc.saw_slot_b or tag == "slot_b",
+                                }
+                            }
                         }
                         _ => { ..acc, ok: Bool.False }
                     }
-                } else if tag == "game" and (List.len(cols) == 16 or List.len(cols) == 20) {
+                } else if tag == "game" and !acc.saw_game and (List.len(cols) == 16 or List.len(cols) == 20) {
                     match (parse_u64(Commands.arg(cols, 1)), parse_u64(Commands.arg(cols, 2)), parse_u64(Commands.arg(cols, 3)), parse_u64(Commands.arg(cols, 4)), parse_u64(Commands.arg(cols, 5)), parse_u64(Commands.arg(cols, 6)), parse_u64(Commands.arg(cols, 7)), parse_u64(Commands.arg(cols, 8)), parse_u64(Commands.arg(cols, 9)), parse_u64(Commands.arg(cols, 10)), parse_u64(Commands.arg(cols, 11)), parse_u64(Commands.arg(cols, 12)), parse_u64(Commands.arg(cols, 13)), parse_u64(Commands.arg(cols, 14)), parse_u64(Commands.arg(cols, 15))) {
                         (Ok(g_level), Ok(g_score), Ok(g_lives), Ok(g_tries), Ok(g_hints), Ok(g_streak), Ok(g_status), Ok(p_level), Ok(p_score), Ok(p_lives), Ok(p_tries), Ok(p_hints), Ok(p_streak), Ok(p_status), Ok(has_prev_num)) => {
                             ## Legacy 16-column rows predate phrase sets and
@@ -1240,7 +1503,8 @@ decode_ws_snapshot = |text| {
                                 Ok(ex) => {
                                     if has_prev_num <= 1 and
                                         valid_game_state(g_level, g_score, g_lives, g_tries, g_hints, g_streak, g_status, ex.variant, ex.mistakes) and
-                                        valid_game_state(p_level, p_score, p_lives, p_tries, p_hints, p_streak, p_status, ex.prev_variant, ex.prev_mistakes) {
+                                        valid_game_state(p_level, p_score, p_lives, p_tries, p_hints, p_streak, p_status, ex.prev_variant, ex.prev_mistakes) and
+                                        (List.len(cols) == 16 or valid_prev_transition(g_level, g_score, g_lives, g_tries, g_hints, g_streak, g_status, ex.variant, ex.mistakes, p_level, p_score, p_lives, p_tries, p_hints, p_streak, p_status, ex.prev_variant, ex.prev_mistakes, has_prev_num == 1)) {
                                         {
                                             ..acc,
                                             game_level: g_level,
@@ -1262,6 +1526,7 @@ decode_ws_snapshot = |text| {
                                             prev_variant: ex.prev_variant,
                                             prev_mistakes: ex.prev_mistakes,
                                             has_prev: has_prev_num == 1,
+                                            saw_game: Bool.True,
                                         }
                                     } else {
                                         { ..acc, ok: Bool.False }
@@ -1291,7 +1556,18 @@ decode_ws_snapshot = |text| {
                 }
             }
         })
-        if !parsed.ok or !parsed.saw_state or !parsed.saw_caps or !parsed.saw_active {
+        history_seqs = List.map(parsed.ws.history, |entry| entry.seq)
+        seqs_ok = List.all(history_seqs, |seq| seq >= 1 and seq < parsed.ws.next_seq) and
+            List.len(history_seqs) == List.len(List.fold(history_seqs, [], |seen, seq| if List.contains(seen, seq) { seen } else { List.append(seen, seq) })) and
+            (match parsed.ws.slot_a {
+                Empty => Bool.True
+                Pinned(entry) => entry.seq < parsed.ws.next_seq
+            }) and
+            (match parsed.ws.slot_b {
+                Empty => Bool.True
+                Pinned(entry) => entry.seq < parsed.ws.next_seq
+            })
+        if !parsed.ok or !parsed.saw_state or !parsed.saw_caps or !parsed.saw_active or !seqs_ok {
             Err(BadSnapshot)
         } else {
             Ok({
@@ -1564,8 +1840,8 @@ expect {
     p.ok and p.game_status == 1 and p.game_level == 1 and p.game_lives == 3 and p.game_tries == 3
 }
 expect Str.contains(stdio_view(update(init(0), 1, "play")), "Convert \"Hello World App\" to slug")
-expect Str.contains(view(init(0)), "Buttons: [Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]")
-expect Str.contains(view(init(0)), "Type play for the 6-round case challenge.")
+expect Str.contains(view(init(0)), "Buttons: [Play] [Reset]")
+expect Str.contains(view(init(0)), "GOAL: clear 6 rounds")
 ## 22. A correct exact guess advances to round 2.
 expect {
     p = update(init(0), 1, "play")
@@ -1689,7 +1965,7 @@ expect {
     r = update(q, 1, "Reset")
     g = update(update(init(0), 1, "play"), 1, "Guess hello-world-app")
     c = update(init(0), 1, "Convert Hello World")
-    Str.contains(view(init(0)), button_row) and
+    Str.contains(view(init(0)), button_row_for(init(0))) and
         p.ok and p.game_status == 1 and h.ok and h.game_hints == 1 and
         !g0.ok and g0.game_tries == 3 and g0.game_hints == 1 and
         !u.ok and u.game_hints == 1 and !n.ok and n.game_level == 1 and
@@ -1746,7 +2022,7 @@ expect {
     rot2 = update(update(rot1, 1, "quit"), 1, "next")
     Str.contains(p1.message, "Purple Rocket Launch") and g1.ok and g1.game_level == 2 and g1.game_score == 100 and
         Str.contains(p2.message, "Cosmic Banana Parade") and
-        Str.contains(p3.message, "Hello World App") and
+        p3.game_variant == 3 and Str.contains(p3.message, "Daring Lantern Zephyr") and
         rot1.game_variant == 1 and Str.contains(rot1.message, "Purple Rocket Launch") and
         rot2.game_variant == 2 and Str.contains(rot2.message, "Cosmic Banana Parade") and
         restore(snapshot(init(1))) == init(1) and restore(snapshot(p1)) == p1
@@ -1836,4 +2112,120 @@ expect {
         wronged.game_tries == 2 and wronged.game_mistakes == 1 and
         restored_life.game_lives == 2 and restored_life.game_tries == 3 and restored_life.game_mistakes == 3 and
         restore(snapshot(won)) == won and restore(snapshot(lost)) == lost
+}
+## 43. The Buttons row is state-aware: no dead controls are shown
+## (no Play/Next mid-game, no Guess/Hint/Quit while idle, no Hint
+## once spent, Undo only when it would step something back).
+expect {
+    p = update(init(0), 1, "play")
+    g = update(p, 1, "guess hello-world-app")
+    hints_spent = update(update(p, 1, "hint"), 1, "hint")
+    answers = ["guess hello-world-app", "guess user_profile_page", "guess shoppingCartTotal", "guess GameOverScreen", "guess MAX_RETRY_COUNT", "guess quarter-arcade-champion"]
+    won = List.fold(answers, p, |m, cmd| update(m, 1, cmd))
+    converted = update(init(0), 1, "convert Hello World")
+    quit = update(p, 1, "quit")
+    button_row_for(init(0)) == "Buttons: [Play] [Reset]" and
+        button_row_for(p) == "Buttons: [Guess] [Hint] [Quit] [Reset]" and
+        Str.contains(button_row_for(g), "[Undo]") and !Str.contains(button_row_for(g), "[Next]") and
+        !Str.contains(button_row_for(hints_spent), "[Hint]") and
+        Str.contains(button_row_for(won), "[Next]") and !Str.contains(button_row_for(won), "[Guess]") and
+        !Str.contains(button_row_for(won), "[Quit]") and
+        Str.contains(button_row_for(converted), "[Undo]") and
+        Str.contains(button_row_for(quit), "[Play]") and !Str.contains(button_row_for(quit), "[Guess]")
+}
+## 44. Reset keeps the converter setup, rotates a seen phrase set
+## (no reset-convert-replay oracle), and reset/help/example reject
+## extra arguments in any capitalisation instead of swallowing them.
+expect {
+    m1 = update(update(init(0), 1, "convert Hello World App"), 1, "save")
+    p = update(m1, 1, "play")
+    g = update(p, 1, "guess hello-world-app")
+    r = update(g, 1, "reset")
+    replay = update(r, 1, "play")
+    capital = update(p, 1, "Reset")
+    extra = update(p, 1, "reset now")
+    help_extra = update(p, 1, "help foo")
+    example_extra = update(p, 1, "example foo")
+    help_upper = update(p, 1, "HELP")
+    pristine = update(init(5), 1, "reset")
+    r.ok and r.game_status == 0 and r.game_level == 0 and r.game_score == 0 and
+        r.input == "Hello World App" and r.saved == ["Hello World App"] and
+        List.len(Workspace.recent_entries(r.workspace)) == 1 and
+        r.game_variant == 1 and Str.contains(replay.message, "Purple Rocket Launch") and
+        capital.ok and capital.game_variant == 1 and capital.input == "Hello World App" and
+        !extra.ok and extra.game_status == 1 and extra.game_level == 1 and
+        !help_extra.ok and !example_extra.ok and example_extra.input == "Hello World App" and
+        help_upper.ok and help_upper.message == full_help and
+        pristine.ok and pristine.game_variant == 5
+}
+## 45. Generated phrase sets (4-12) play to a win and a loss, the
+## seed distinguishes twelve sets, and cycling quit/next three
+## times no longer returns to the memorised first set.
+expect {
+    answers_v3 = ["guess daring-lantern-zephyr", "guess frosty_falcon_beacon", "guess ivoryIslandCinder", "guess AmberLanternDelta", "guess COPPER_FALCON_ECLIPSE_YARN", "guess ember-island-fjord-valley"]
+    won_v3 = List.fold(answers_v3, update(init(3), 1, "play"), |m, cmd| update(m, 1, cmd))
+    wrongs = ["guess nope", "guess nope", "guess nope", "guess nope", "guess nope", "guess nope", "guess nope", "guess nope", "guess nope"]
+    lost_v3 = List.fold(wrongs, update(init(3), 1, "play"), |m, cmd| update(m, 1, cmd))
+    hinted_v3 = update(update(update(init(3), 1, "play"), 1, "hint"), 1, "hint")
+    cycle1 = update(update(update(init(0), 1, "play"), 1, "quit"), 1, "next")
+    cycle2 = update(update(cycle1, 1, "quit"), 1, "next")
+    cycle3 = update(update(cycle2, 1, "quit"), 1, "next")
+    won_v3.ok and won_v3.game_status == 2 and won_v3.game_score == 2200 and
+        Str.contains(won_v3.message, "Grade: S") and restore(snapshot(won_v3)) == won_v3 and
+        !lost_v3.ok and lost_v3.game_status == 3 and Str.contains(lost_v3.message, "daring-lantern-zephyr") and
+        Str.contains(hinted_v3.message, "dar") and Str.contains(hinted_v3.message, "21 characters") and
+        cycle3.game_variant == 3 and Str.contains(cycle3.message, "Daring Lantern Zephyr") and
+        init(11).game_variant == 11 and init(12).game_variant == 0 and
+        restore(snapshot(init(3))) == init(3)
+}
+## 46. Grades span the reachable winning range: the cheapest win
+## (both hints and two wrong guesses every round) scores the 1620
+## floor and grades D, a clean 2200 grades S.
+expect {
+    cheapest_cmds = ["hint", "hint", "guess nope", "guess nope", "guess hello-world-app",
+        "hint", "hint", "guess nope", "guess nope", "guess user_profile_page",
+        "hint", "hint", "guess nope", "guess nope", "guess shoppingCartTotal",
+        "hint", "hint", "guess nope", "guess nope", "guess GameOverScreen",
+        "hint", "hint", "guess nope", "guess nope", "guess MAX_RETRY_COUNT",
+        "hint", "hint", "guess nope", "guess nope", "guess quarter-arcade-champion"]
+    cheapest = List.fold(cheapest_cmds, update(init(0), 1, "play"), |m, cmd| update(m, 1, cmd))
+    cheapest.game_status == 2 and cheapest.game_score == 1620 and
+        Str.contains(cheapest.message, "Grade: D") and
+        game_grade(2200) == "S" and game_grade(2100) == "S" and game_grade(2099) == "A" and
+        game_grade(1950) == "A" and game_grade(1949) == "B" and game_grade(1850) == "B" and
+        game_grade(1849) == "C" and game_grade(1750) == "C" and game_grade(1749) == "D"
+}
+## 47. Forged snapshot relations are rejected whole: tries refunded
+## against the mistake count, streak kept through a mistake, score
+## below the cheapest-clear floor, an undo prev_* that is not one
+## live transition away, duplicate singleton rows, and absurd caps.
+## A pre-expansion restart row (set 3 wrapping to set 1) still loads.
+expect {
+    legit = "game\t2\t100\t3\t3\t0\t1\t1\t1\t0\t3\t3\t0\t0\t1\t1\t0\t0\t0\t0"
+    restore(snapshot_with_game_row(legit)).game_level == 2 and
+        restore(snapshot_with_game_row("game\t2\t90\t3\t3\t0\t1\t1\t1\t0\t3\t3\t0\t0\t1\t1\t0\t0\t0\t0")) == init(0) and
+        restore(snapshot_with_game_row("game\t1\t0\t3\t3\t0\t0\t1\t0\t0\t3\t3\t0\t0\t0\t1\t0\t2\t0\t0")) == init(0) and
+        restore(snapshot_with_game_row("game\t3\t300\t3\t2\t0\t2\t1\t0\t0\t3\t3\t0\t0\t0\t0\t0\t1\t0\t0")) == init(0) and
+        restore(snapshot_with_game_row("game\t6\t1000\t3\t3\t0\t0\t1\t0\t0\t3\t3\t0\t0\t0\t0\t0\t0\t0\t0")) == init(0) and
+        restore(snapshot_with_game_row("game\t6\t1000\t3\t3\t0\t1\t2\t0\t0\t3\t3\t0\t0\t0\t0\t0\t0\t0\t0")) == init(0) and
+        restore("${snapshot_with_game_row(legit)}\n${legit}") == init(0) and
+        restore("ws1\nstate\t\nstate\t\ncaps\t10\t10\t1\nactive\t\t") == init(0) and
+        restore("ws1\nstate\t\ncaps\t99999\t10\t1\nactive\t\t") == init(0) and
+        restore(snapshot_with_game_row("game\t1\t0\t3\t3\t0\t0\t1\t1\t0\t3\t3\t0\t0\t0\t1\t0\t0\t2\t0")).game_variant == 0 and
+        restore(snapshot_with_game_row("game\t1\t0\t3\t3\t0\t0\t1\t0\t0\t3\t3\t0\t0\t0\t1\t12\t0\t0\t0")) == init(0)
+}
+## 48. No oracle leaks mid-round through help, export, presets, or a
+## wrong guess: the answer form stays out of view, records, and
+## messages while the converter is paused.
+expect {
+    m1 = update(init(0), 1, "convert Hello World App")
+    p = update(m1, 1, "play")
+    h = update(p, 1, "help")
+    e = update(p, 1, "export csv")
+    pr = update(p, 1, "preset 1")
+    w = update(p, 1, "guess nope")
+    h.ok and h.game_status == 1 and !Str.contains(view(h), "hello-world-app") and
+        !e.ok and !pr.ok and pr.input == "Hello World App" and
+        !w.ok and !Str.contains(w.message, "hello-world-app") and
+        !Str.contains(records(w), "hello-world-app")
 }

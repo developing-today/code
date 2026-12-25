@@ -219,7 +219,7 @@ wants : Model -> Str
 wants = |m| if m.playing {
     "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}"
 } else {
-    "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    "{}"
 }
 
 open_asset : Model, Str -> Model

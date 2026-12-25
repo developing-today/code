@@ -31,11 +31,11 @@ App := {}.{
 ## `kind` is 0 before any lookup, 1 for a chord and 2 for a scale. The root is
 ## a letter (0 for C up to 6 for B) with an accidental from -1 (flat) to 1
 ## (sharp); `item` indexes `qualities` or `scales`.
-Model : { kind : U64, letter : U64, acc : I64, item : U64, message : Str, ok : Bool, gmode : U64, score : U64, lives : U64, streak : U64, round_no : U64, seed : U64, target : Str, prompt : Str, hinted : Bool }
+Model : { kind : U64, letter : U64, acc : I64, item : U64, message : Str, ok : Bool, gmode : U64, score : U64, lives : U64, streak : U64, round_no : U64, seed : U64, target : Str, prompt : Str, hinted : Bool, hint_debt : U64 }
 
 title = "Guitar Chord & Scale Finder"
 app_id = "chord-scale-finder"
-help = "Try chord C, chord F#m7, chord Bb maj7, scale A minor or scale D dorian. Or play the arcade challenge: challenge starts a seeded 9-round quiz (goal 600, 3 lives), answer <value> (or guess) answers, hint costs 25 points, next skips a round, restart retries the seed."
+help = "Try chord C, chord F#m7, chord Bb maj7, scale A minor or scale D dorian. Or play the arcade challenge: challenge starts a seeded 9-round quiz (goal 1200, 3 lives), answer <notes> (or guess) answers, hint costs 25 points, next skips a round, quit ends it, restart retries the seed once it ends. Chord/scale lookups pause during a round."
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -55,14 +55,24 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
+## The host seed is the pending challenge seed (0 means "use 1"), folded
+## into the 1..100000000 range challenge seeds and snapshots accept.
+normalize_seed : U64 -> U64
+normalize_seed = |seed| if seed == 0 { 0 } else { (seed - 1) % 100000000 + 1 }
+
+next_seed : U64 -> U64
+next_seed = |seed| if seed >= 100000000 { 1 } else { seed + 1 }
+
 init : U64 -> Model
-init = |_seed| { kind: 0, letter: 0, acc: 0, item: 0, message: help, ok: Bool.True, gmode: 0, score: 0, lives: 0, streak: 0, round_no: 0, seed: 0, target: "", prompt: "", hinted: Bool.False }
+init = |seed| { kind: 0, letter: 0, acc: 0, item: 0, message: help, ok: Bool.True, gmode: 0, score: 0, lives: 0, streak: 0, round_no: 0, seed: normalize_seed(seed), target: "", prompt: "", hinted: Bool.False, hint_debt: 0 }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "Chord qualities: ${quality_names}. Scales: ${scale_names}. ${help}", { reset: init, example, apply })
 
+## The example is a lookup, so it pauses mid-round like chord/scale:
+## showing a spelled chord during a round would leak answers.
 example : Model -> Model
-example = |model| apply(model, ["chord", "C"])
+example = |model| if model.gmode == 1 { fail_msg(model, "Lookups pause during a challenge round — answer, hint, next or quit first.") } else { apply(model, ["chord", "C"]) }
 
 ## Messages depend only on the state, so a restored snapshot reads the same.
 settle : Model -> Model
@@ -78,38 +88,59 @@ settle = |model| {
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     command = lower(Commands.arg(words, 0))
-    if command == "challenge" {
+    # reset/help/example may be intercepted by Commands.dispatch in exact
+    # lowercase; capitalised button labels reach here, so handle them (and
+    # their arity) instead of failing with generic help.
+    if command == "reset" {
+        if List.len(words) == 1 { init(model.seed) } else { fail_msg(model, "Use reset with no arguments.") }
+    } else if command == "help" {
+        if List.len(words) == 1 { { ..model, ok: Bool.True, message: help } } else { fail_msg(model, "Use help with no arguments.") }
+    } else if command == "example" {
+        if List.len(words) == 1 { example(model) } else { fail_msg(model, "Use example with no arguments.") }
+    } else if command == "challenge" {
         challenge_cmd(model, words)
     } else if command == "answer" or command == "guess" {
         answer_cmd(model, words)
-    } else if command == "hint" and List.len(words) == 1 {
-        hint_cmd(model)
-    } else if command == "next" and List.len(words) == 1 {
-        next_cmd(model)
-    } else if command == "restart" and List.len(words) == 1 {
-        restart_cmd(model)
+    } else if command == "hint" {
+        if List.len(words) == 1 { hint_cmd(model) } else { fail_msg(model, "Use hint with no arguments.") }
+    } else if command == "next" {
+        if List.len(words) == 1 { next_cmd(model) } else { fail_msg(model, "Use next with no arguments.") }
+    } else if command == "restart" {
+        if List.len(words) == 1 { restart_cmd(model) } else { fail_msg(model, "Use restart with no arguments.") }
+    } else if command == "quit" {
+        if List.len(words) == 1 { quit_cmd(model) } else { fail_msg(model, "Use quit with no arguments.") }
     } else if command == "challenge-state" {
-        restore_challenge(model, words)
+        # Snapshot state is restored by the host via restore, never typed:
+        # accepting it here would let anyone forge score/lives/a win.
+        fail_msg(model, "That snapshot is restored by the host, not typed as a command.")
     } else if command == "chord" and List.len(words) >= 2 {
-        parsed = parse_root(Str.join_with(List.drop_first(words, 1), ""))
-        index = quality_index(parsed.rest)
-        if !parsed.ok {
-            Commands.fail(model, "Start the chord with a root from A to G, with # or b if you like, such as chord F#m7.")
-        } else if index >= List.len(qualities) {
-            Commands.fail(model, "${parsed.rest} is not a chord quality here. Try one of: ${quality_names}.")
+        if model.gmode == 1 {
+            fail_msg(model, "Lookups pause during a challenge round — answer, hint, next or quit first.")
         } else {
-            settle({ ..model, kind: 1, letter: parsed.letter, acc: parsed.acc, item: index })
+            parsed = parse_root(Str.join_with(List.drop_first(words, 1), ""))
+            index = quality_index(parsed.rest)
+            if !parsed.ok {
+                Commands.fail(model, "Start the chord with a root from A to G, with # or b if you like, such as chord F#m7.")
+            } else if index >= List.len(qualities) {
+                Commands.fail(model, "${parsed.rest} is not a chord quality here. Try one of: ${quality_names}.")
+            } else {
+                settle({ ..model, kind: 1, letter: parsed.letter, acc: parsed.acc, item: index })
+            }
         }
     } else if command == "scale" and List.len(words) >= 2 {
-        parsed = parse_root(Commands.arg(words, 1))
-        mode = if List.len(words) > 2 { lower(Str.join_with(List.drop_first(words, 2), "-")) } else { "major" }
-        index = scale_index(mode)
-        if !parsed.ok or parsed.rest != "" {
-            Commands.fail(model, "Give the scale a root from A to G, with # or b if you like, such as scale Bb major.")
-        } else if index >= List.len(scales) {
-            Commands.fail(model, "That scale is not in this finder. Try one of: ${scale_names}.")
+        if model.gmode == 1 {
+            fail_msg(model, "Lookups pause during a challenge round — answer, hint, next or quit first.")
         } else {
-            settle({ ..model, kind: 2, letter: parsed.letter, acc: parsed.acc, item: index })
+            parsed = parse_root(Commands.arg(words, 1))
+            mode = if List.len(words) > 2 { lower(Str.join_with(List.drop_first(words, 2), "-")) } else { "major" }
+            index = scale_index(mode)
+            if !parsed.ok or parsed.rest != "" {
+                Commands.fail(model, "Give the scale a root from A to G, with # or b if you like, such as scale Bb major.")
+            } else if index >= List.len(scales) {
+                Commands.fail(model, "That scale is not in this finder. Try one of: ${scale_names}.")
+            } else {
+                settle({ ..model, kind: 2, letter: parsed.letter, acc: parsed.acc, item: index })
+            }
         }
     } else {
         Commands.fail(model, help)
@@ -568,14 +599,31 @@ hint_text = |model, prefix| {
 }
 
 ## Arcade-quarter challenge: 9 seeded rounds in 3 escalating levels,
-## 3 lives, goal 600. Correct answers pay 50 + 50/level plus a streak
-## bonus; hint costs 25 points once per round; next skips a round (or,
-## after the end, starts the next seed); restart retries the seed.
+## 3 lives, goal 1200 (perfect play scores 1650; answering every round
+## banks 1350 base, so 600 let players skip to the level-3 rounds and
+## win on 3 answers — 1200 needs most of the board). Correct answers
+## pay 50 + 50/level plus a streak bonus; hint costs 25 points once
+## per round (any unpaid part is owed from the next correct answer);
+## next skips a round without revealing it (or, after the end, starts
+## the next seed); restart retries the seed once the game has ended.
 challenge_rounds : U64
 challenge_rounds = 9
 
 challenge_goal : U64
-challenge_goal = 600
+challenge_goal = 1200
+
+streak_bonus : U64 -> U64
+streak_bonus = |streak| if streak > 5 { 50 } else { streak * 10 }
+
+round_points : U64, U64 -> U64
+round_points = |round_no, streak| 50 + challenge_level(round_no) * 50 + streak_bonus(streak)
+
+## Most points still winnable from a round, answering every round.
+max_from : U64, U64 -> U64
+max_from = |round_no, streak| if round_no > challenge_rounds { 0 } else { round_points(round_no, streak) + max_from(round_no + 1, streak + 1) }
+
+grade_for : U64 -> Str
+grade_for = |score| if score >= 1500 { "S" } else if score >= challenge_goal { "A" } else if score >= 900 { "B" } else if score >= 600 { "C" } else { "D" }
 
 challenge_level : U64 -> U64
 challenge_level = |round_no| if round_no <= 3 { 1 } else if round_no <= 6 { 2 } else { 3 }
@@ -584,8 +632,11 @@ challenge_level = |round_no| if round_no <= 3 { 1 } else if round_no <= 6 { 2 } 
 challenge_rng_steps : U64, U64 -> U64
 challenge_rng_steps = |value, steps| if steps == 0 { value } else { challenge_rng_steps((value * 1103515245 + 12345) % 2147483648, steps - 1) }
 
+## The full seed feeds the mix (seed <= 100000000, so the product stays
+## far under U64 overflow); folding seed % 1000003 first made seeds
+## 1000003 apart deal identical games. Seeds under 1000003 are unchanged.
 challenge_pick : U64, U64, U64, U64 -> U64
-challenge_pick = |seed, round_no, salt, span| challenge_rng_steps(((seed % 1000003) * 1000003 + round_no * 97 + 12345) % 2147483648, salt + 1) % span
+challenge_pick = |seed, round_no, salt, span| challenge_rng_steps((seed * 1000003 + round_no * 97 + 12345) % 2147483648, salt + 1) % span
 
 ## Plain natural number for seeds/snapshots; 999999999 means unparseable.
 parse_nat : Str -> U64
@@ -600,41 +651,62 @@ parse_nat = |text| {
     if parsed.ok and parsed.count > 0 { parsed.value } else { 999999999 }
 }
 
-## Challenge status under any normal result, plus the declared button row
-## hosts render as default controls / auto text box / Quake terminal keys.
+## Challenge status under any normal result, plus the declared button
+## row hosts render as default controls / auto text box / Quake terminal
+## keys. Buttons are state-aware and verbatim: every label lowercases to
+## a command that works in that state, and no dead buttons are shown.
 game_lines : Model -> List(Str)
 game_lines = |model| {
-    buttons = "[Challenge] [Hint] [Next] [Help]"
     if model.gmode == 0 {
-        [buttons]
+        ["[Challenge] [Example] [Help]"]
     } else {
+        buttons = if model.gmode == 1 { "[Hint] [Next] [Quit] [Help]" } else { "[Next] [Restart] [Example] [Help]" }
         status = "Score: ${model.score.to_str()} / Goal: ${challenge_goal.to_str()}  Streak: ${model.streak.to_str()}  Level: ${challenge_level(model.round_no).to_str()}  Round: ${model.round_no.to_str()}/${challenge_rounds.to_str()}  Lives: ${model.lives.to_str()}"
         headline = if model.gmode == 1 {
             model.prompt
         } else if model.gmode == 2 {
-            "🏆 You win! Final score ${model.score.to_str()}."
+            "🏆 You win! Final score ${model.score.to_str()} (grade ${grade_for(model.score)})."
         } else {
-            "Game over. Final score ${model.score.to_str()}."
+            "Game over. Final score ${model.score.to_str()} (grade ${grade_for(model.score)})."
         }
         base = [status, headline]
-        warned = if model.gmode == 1 and model.lives == 1 { List.append(base, "⚠ Danger: 1 life left!") } else { base }
+        life_warned = if model.gmode == 1 and model.lives == 1 { List.append(base, "⚠ Danger: 1 life left!") } else { base }
+        warned = if model.gmode == 1 and model.score + max_from(model.round_no, model.streak) < challenge_goal + model.hint_debt {
+            List.append(life_warned, "⚠ Danger: the goal is out of reach — play for the grade!")
+        } else {
+            life_warned
+        }
         List.append(warned, buttons)
     }
 }
 
+## Mid-round the previous lookup is hidden (it could spell the answer);
+## it is preserved in the model and reappears when the game ends.
 view_lines : Model -> List(Str)
-view_lines = |model| List.concat(lines(model), game_lines(model))
+view_lines = |model| if model.gmode == 1 { game_lines(model) } else { List.concat(lines(model), game_lines(model)) }
 
 start_challenge : Model, U64 -> Model
 start_challenge = |model, seed| {
     question = challenge_question(seed, 1)
-    { ..model, gmode: 1, score: 0, lives: 3, streak: 0, round_no: 1, seed, target: question.target, prompt: question.prompt, hinted: Bool.False, ok: Bool.True, message: "Challenge started (seed ${seed.to_str()})! ${question.prompt} Hint costs 25 points, next skips a round." }
+    { ..model, gmode: 1, score: 0, lives: 3, streak: 0, round_no: 1, seed, target: question.target, prompt: question.prompt, hinted: Bool.False, hint_debt: 0, ok: Bool.True, message: "Challenge started (seed ${seed.to_str()})! ${question.prompt} Hint costs 25 points, next skips a round." }
 }
+
+no_game_msg : Model -> Str
+no_game_msg = |model| if model.gmode == 0 { "No challenge is running. Type challenge to start one." } else { "That challenge has ended. Type restart to retry seed ${model.seed.to_str()}, or next for a new seed." }
 
 challenge_cmd : Model, List(Str) -> Model
 challenge_cmd = |model, words| {
-    if List.len(words) == 1 {
-        start_challenge(model, if model.seed == 0 { 1 } else { model.seed + 1 })
+    if model.gmode == 1 {
+        fail_msg(model, "A challenge is already running — answer, next or quit first; restart unlocks when it ends.")
+    } else if List.len(words) == 1 {
+        # Before any game the pending (host/init) seed deals; after a
+        # game, challenge deals the next seed, like next.
+        seed = if model.gmode == 0 {
+            if model.seed == 0 { 1 } else { model.seed }
+        } else {
+            next_seed(model.seed)
+        }
+        start_challenge(model, seed)
     } else if List.len(words) == 2 {
         seed = parse_nat(Commands.arg(words, 1))
         if seed == 0 or seed > 100000000 {
@@ -652,7 +724,7 @@ finish_challenge = |model, prefix| {
     won = model.score >= challenge_goal
     gmode = if won { 2 } else { 3 }
     verdict = if won { "You win! 🏆" } else { "Game over." }
-    { ..model, gmode, target: "", prompt: "", ok: Bool.True, message: "${prefix} ${verdict} Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()}. Type restart to retry seed ${model.seed.to_str()}, or next for a new seed." }
+    { ..model, gmode, target: "", prompt: "", ok: Bool.True, message: "${prefix} ${verdict} Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()} (grade ${grade_for(model.score)}). Type restart to retry seed ${model.seed.to_str()}, or next for a new seed." }
 }
 
 advance_challenge : Model, Str -> Model
@@ -662,7 +734,8 @@ advance_challenge = |model, prefix| {
     } else {
         round_no = model.round_no + 1
         question = challenge_question(model.seed, round_no)
-        { ..model, round_no, target: question.target, prompt: question.prompt, hinted: Bool.False, ok: Bool.True, message: "${prefix} Round ${round_no.to_str()} of ${challenge_rounds.to_str()} (level ${challenge_level(round_no).to_str()}): ${question.prompt}" }
+        level_note = if challenge_level(round_no) > challenge_level(model.round_no) { " Level up!" } else { "" }
+        { ..model, round_no, target: question.target, prompt: question.prompt, hinted: Bool.False, ok: Bool.True, message: "${prefix}${level_note} Round ${round_no.to_str()} of ${challenge_rounds.to_str()} (level ${challenge_level(round_no).to_str()}): ${question.prompt}" }
     }
 }
 
@@ -680,21 +753,27 @@ answer_text_of = |words| List.fold(words, { index: 0, text: "" }, |acc, word| {
 answer_cmd : Model, List(Str) -> Model
 answer_cmd = |model, words| {
     if model.gmode != 1 {
-        fail_msg(model, "No challenge is running. Type challenge to start one.")
+        fail_msg(model, no_game_msg(model))
     } else {
         verdict = check_answer(model, answer_text_of(words))
         if verdict == 0 {
             fail_msg(model, "Name the notes like answer C E G.")
         } else if verdict == 1 {
-            bonus = if model.streak > 5 { 50 } else { model.streak * 10 }
-            points = 50 + challenge_level(model.round_no) * 50 + bonus
-            scored = { ..model, score: model.score + points, streak: model.streak + 1 }
-            advance_challenge(scored, "Correct! +${points.to_str()} points (score ${scored.score.to_str()}).")
+            points = round_points(model.round_no, model.streak)
+            paid = if model.hint_debt < points { model.hint_debt } else { points }
+            net = points - paid
+            scored = { ..model, score: model.score + net, streak: model.streak + 1, hint_debt: model.hint_debt - paid }
+            note = if paid == 0 {
+                "Correct! +${net.to_str()} points (score ${scored.score.to_str()})."
+            } else {
+                "Correct! +${net.to_str()} points (${points.to_str()} - ${paid.to_str()} hint debt, score ${scored.score.to_str()})."
+            }
+            advance_challenge(scored, note)
         } else {
             lives = model.lives - 1
             hurt = { ..model, lives, streak: 0 }
             if lives == 0 {
-                { ..hurt, gmode: 3, target: "", prompt: "", ok: Bool.False, message: "Wrong — out of lives! The answer was ${answer_display(model)}. Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()}. Type restart to retry, or next for a new seed." }
+                { ..hurt, gmode: 3, target: "", prompt: "", ok: Bool.False, message: "Wrong — out of lives! The answer was ${answer_display(model)}. Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()} (grade ${grade_for(model.score)}). Type restart to retry, or next for a new seed." }
             } else {
                 life_word = if lives == 1 { "life" } else { "lives" }
                 warning = if lives == 1 { " ⚠ Danger: 1 life left!" } else { "" }
@@ -704,36 +783,72 @@ answer_cmd = |model, words| {
     }
 }
 
+## A hint always costs the full 25: what the score cannot pay now is
+## owed from the next correct answer, and the debt survives skips, so
+## hinting at score 0 (round 1) is never free and never refunded.
 hint_cmd : Model -> Model
 hint_cmd = |model| {
     if model.gmode != 1 {
-        fail_msg(model, "No challenge is running. Type challenge to start one.")
+        fail_msg(model, no_game_msg(model))
     } else if model.hinted {
-        { ..model, ok: Bool.True, message: hint_text(model, "Hint already paid for:") }
+        { ..model, ok: Bool.True, message: hint_text(model, "Hint already taken:") }
     } else {
-        score = if model.score >= 25 { model.score - 25 } else { 0 }
-        charged = { ..model, score, hinted: Bool.True }
-        { ..charged, ok: Bool.True, message: hint_text(charged, "Hint (-25 points, score ${score.to_str()}):") }
+        paid_now = if model.score < 25 { model.score } else { 25 }
+        score = model.score - paid_now
+        owed = 25 - paid_now
+        charged = { ..model, score, hinted: Bool.True, hint_debt: model.hint_debt + owed }
+        note = if owed == 0 {
+            "Hint (-25 points, score ${score.to_str()}):"
+        } else {
+            "Hint (-25 points, score ${score.to_str()}, ${charged.hint_debt.to_str()} owed from your next correct answer):"
+        }
+        { ..charged, ok: Bool.True, message: hint_text(charged, note) }
     }
 }
 
+## Skipping never reveals the answer: reveal-on-skip plus restart on
+## the same seed was a memorize-and-farm loop.
 next_cmd : Model -> Model
 next_cmd = |model| {
     if model.gmode == 1 {
-        advance_challenge({ ..model, streak: 0 }, "Skipped — the answer was ${answer_display(model)}.")
+        advance_challenge({ ..model, streak: 0 }, "Skipped.")
     } else if model.gmode == 2 or model.gmode == 3 {
-        start_challenge(model, model.seed + 1)
+        start_challenge(model, next_seed(model.seed))
     } else {
-        fail_msg(model, "No challenge is running. Type challenge to start one.")
+        fail_msg(model, no_game_msg(model))
     }
 }
 
+## Restart is a post-game retry, not a mid-game undo: during play it
+## would refund lives, score and hint costs on demand.
 restart_cmd : Model -> Model
-restart_cmd = |model| start_challenge(model, if model.seed == 0 { 1 } else { model.seed })
+restart_cmd = |model| {
+    if model.gmode == 1 {
+        fail_msg(model, "A challenge is already running — answer, next or quit first; restart unlocks when it ends.")
+    } else {
+        start_challenge(model, if model.seed == 0 { 1 } else { model.seed })
+    }
+}
+
+quit_cmd : Model -> Model
+quit_cmd = |model| {
+    if model.gmode != 1 {
+        fail_msg(model, no_game_msg(model))
+    } else {
+        { ..model, gmode: 3, target: "", prompt: "", ok: Bool.True, message: "Quit. Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()} (grade ${grade_for(model.score)}). Type restart to retry seed ${model.seed.to_str()}, or next for a new seed." }
+    }
+}
 
 ## Snapshot form for challenge state: numeric state, then the legacy
 ## snapshot text, replayed so the normal result matches. Prompt/target
-## are re-derived from seed+round_no, never stored.
+## are re-derived from seed+round_no, never stored. The last numeric
+## field packs hint state as hint_debt * 2 + hinted, so snapshots from
+## before hint debt existed (0 or 1) decode exactly as before. Only
+## reachable states validate: score is capped by what perfect play
+## could have banked by that round (1650 overall), a win needs round 9
+## with lives left, running games need lives and a streak shorter than
+## the round, and hint debt only exists at score 0. A pre-goal-change
+## win (score under today's 1200) still restores as a win.
 restore_challenge : Model, List(Str) -> Model
 restore_challenge = |model, words| {
     seed = parse_nat(Commands.arg(words, 1))
@@ -742,7 +857,7 @@ restore_challenge = |model, words| {
     lives = parse_nat(Commands.arg(words, 4))
     streak = parse_nat(Commands.arg(words, 5))
     gmode = parse_nat(Commands.arg(words, 6))
-    hinted = parse_nat(Commands.arg(words, 7))
+    hint_code = parse_nat(Commands.arg(words, 7))
     legacy = List.fold(words, { index: 0, text: "" }, |acc, word| {
         if acc.index < 8 {
             { index: acc.index + 1, text: "" }
@@ -752,7 +867,19 @@ restore_challenge = |model, words| {
             { index: acc.index + 1, text: "${acc.text} ${word}" }
         }
     }).text
-    valid = seed >= 1 and seed <= 100000000 and round_no >= 1 and round_no <= challenge_rounds and score <= 100000 and lives <= 3 and streak <= challenge_rounds and gmode >= 1 and gmode <= 3 and hinted <= 1 and (gmode != 1 or lives >= 1)
+    capped_round = if round_no >= 1 and round_no <= challenge_rounds { round_no } else { 1 }
+    score_cap = if gmode != 1 and capped_round == challenge_rounds { 1650 } else { 1650 - max_from(capped_round, capped_round - 1) }
+    arity = List.len(words)
+    valid = (arity == 8 or arity == 10 or arity == 11)
+        and seed >= 1 and seed <= 100000000
+        and round_no >= 1 and round_no <= challenge_rounds
+        and score <= score_cap and lives <= 3 and streak <= challenge_rounds
+        and gmode >= 1 and gmode <= 3 and hint_code <= 451
+        and (hint_code < 2 or score == 0)
+        and (gmode != 1 or (lives >= 1 and streak < round_no))
+        and (gmode != 2 or (round_no == challenge_rounds and lives >= 1))
+        and (gmode != 3 or lives > 0 or streak == 0)
+        and (gmode != 3 or round_no == challenge_rounds or streak < round_no)
     if !valid {
         fail_msg(model, "That challenge snapshot is not valid.")
     } else {
@@ -766,11 +893,11 @@ restore_challenge = |model, words| {
             message = if gmode == 1 {
                 "Challenge restored. ${question.prompt}"
             } else if gmode == 2 {
-                "Challenge restored: you won with ${score.to_str()} points! Type restart or next."
+                "Challenge restored: you won with ${score.to_str()} points (grade ${grade_for(score)})! Type restart or next."
             } else {
-                "Challenge restored: game over with ${score.to_str()} points. Type restart or next."
+                "Challenge restored: game over with ${score.to_str()} points (grade ${grade_for(score)}). Type restart or next."
             }
-            { ..base, gmode, score, lives, streak, round_no, seed, target, prompt, hinted: hinted == 1, ok: Bool.True, message }
+            { ..base, gmode, score, lives, streak, round_no, seed, target, prompt, hinted: hint_code % 2 == 1, hint_debt: hint_code / 2, ok: Bool.True, message }
         }
     }
 }
@@ -787,8 +914,8 @@ snapshot = |model| {
     if model.gmode == 0 {
         legacy_snapshot(model)
     } else {
-        hinted = if model.hinted { "1" } else { "0" }
-        state = "challenge-state ${model.seed.to_str()} ${model.round_no.to_str()} ${model.score.to_str()} ${model.lives.to_str()} ${model.streak.to_str()} ${model.gmode.to_str()} ${hinted}"
+        hint_code = model.hint_debt * 2 + (if model.hinted { 1 } else { 0 })
+        state = "challenge-state ${model.seed.to_str()} ${model.round_no.to_str()} ${model.score.to_str()} ${model.lives.to_str()} ${model.streak.to_str()} ${model.gmode.to_str()} ${hint_code.to_str()}"
         legacy = legacy_snapshot(model)
         if legacy == "" { state } else { "${state} ${legacy}" }
     }
@@ -897,8 +1024,8 @@ expect {
 ## restart after the end, and snapshot restore (legacy and challenge).
 expect update(init(0), 1, "challenge 1").gmode == 1 and update(init(0), 1, "challenge 1").lives == 3
 expect update(init(0), 1, "challenge 1").prompt == update(init(0), 1, "challenge 1").prompt
-expect Str.contains(view(update(init(0), 1, "challenge 1")), "[Challenge] [Hint] [Next] [Help]")
-expect Str.contains(view(update(init(0), 1, "challenge 1")), "Score: 0 / Goal: 600  Streak: 0  Level: 1  Round: 1/9  Lives: 3")
+expect Str.contains(view(update(init(0), 1, "challenge 1")), "[Hint] [Next] [Quit] [Help]")
+expect Str.contains(view(update(init(0), 1, "challenge 1")), "Score: 0 / Goal: 1200  Streak: 0  Level: 1  Round: 1/9  Lives: 3")
 expect update(update(init(0), 1, "challenge 1"), 1, Str.concat("guess ", update(init(0), 1, "challenge 1").target)).round_no == 2
 expect update(update(init(0), 1, "challenge 1"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)).score == 100
 expect update(update(update(init(0), 1, "challenge 1"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)), 1, "hint").score == 75
@@ -923,4 +1050,58 @@ expect restore(snapshot(update(update(init(0), 1, "challenge 1"), 1, Str.concat(
 expect !update(init(0), 1, "answer Z Z Z").ok and !update(init(0), 1, "hint").ok and !update(init(0), 1, "next").ok
 expect normalize_notes("C, Eb G") == "cebg" and normalize_notes("F# A C# E") == "f#ac#e"
 expect snapshot(example(init(0))) == "chord C" and restore("chord C") == example(init(0))
-expect restore(snapshot(update(update(update(init(0), 1, "challenge 1"), 1, "chord C"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)))).kind == 1
+expect restore(snapshot(update(update(init(0), 1, "chord C"), 1, "challenge 1"))).kind == 1
+
+## Arcade hardening: no oracle lookups mid-round, no mid-game restart or
+## re-deal, hint debt, state-aware buttons, seed handling, snapshot
+## forgery resistance, and a goal skipping cannot farm.
+expect init(42).seed == 42 and update(init(42), 1, "challenge").seed == 42 and init(100000001).seed == 1
+expect update(restore("challenge-state 100000000 9 1650 3 9 2 0"), 1, "next").seed == 1
+expect challenge_question(1, 1).prompt != challenge_question(1000004, 1).prompt
+expect max_from(1, 0) == 1650 and grade_for(1650) == "S" and grade_for(1200) == "A" and grade_for(1199) == "B" and grade_for(0) == "D"
+expect Str.contains(view(init(0)), "[Challenge] [Example] [Help]") and !Str.contains(view(update(init(0), 1, "challenge 1")), "[Challenge]")
+expect Str.contains(view(challenge_play_perfect(1)), "[Next] [Restart] [Example] [Help]")
+expect !update(update(init(0), 1, "challenge 1"), 1, "chord C").ok and update(update(init(0), 1, "challenge 1"), 1, "chord C").kind == 0
+expect !update(update(init(0), 1, "challenge 1"), 1, "scale C major").ok and !update(update(init(0), 1, "challenge 1"), 1, "Example").ok
+expect !Str.contains(view(update(update(init(0), 1, "chord C"), 1, "challenge 1")), "C major triad")
+expect Str.contains(view(update(update(update(init(0), 1, "chord C"), 1, "challenge 1"), 1, "quit")), "C major triad")
+expect update(update(update(init(0), 1, "challenge 1"), 1, "hint"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)).score == 75
+expect update(update(init(0), 1, "challenge 1"), 1, "hint").hint_debt == 25
+expect {
+    skipped = update(update(update(init(0), 1, "challenge 1"), 1, "hint"), 1, "next")
+    answered = update(skipped, 1, "answer ${skipped.target}")
+    skipped.hint_debt == 25 and !skipped.hinted and answered.score == 75 and answered.hint_debt == 0
+}
+expect snapshot(update(update(init(0), 1, "challenge 1"), 1, "hint")) == "challenge-state 1 1 0 3 0 1 51"
+expect restore("challenge-state 1 1 0 3 0 1 51").hint_debt == 25 and restore("challenge-state 1 1 0 3 0 1 51").hinted
+expect {
+    hurt = update(update(init(0), 1, "challenge 1"), 1, "answer Z Z Z")
+    !update(hurt, 1, "restart").ok and update(hurt, 1, "restart").lives == 2 and !update(hurt, 1, "challenge").ok and !update(hurt, 1, "challenge 99").ok and update(hurt, 1, "challenge 99").seed == 1
+}
+expect {
+    quit = update(update(init(0), 1, "challenge 1"), 1, "quit")
+    quit.ok and quit.gmode == 3 and !update(quit, 1, "answer C E G").ok and !update(quit, 1, "hint").ok and update(quit, 1, "next").seed == 2 and restore(snapshot(quit)).gmode == 3
+}
+expect !Str.contains(update(update(init(0), 1, "challenge 1"), 1, "next").message, "answer was")
+expect {
+    skipped = List.fold([1, 2, 3, 4, 5, 6], update(init(0), 1, "challenge 1"), |model, _round| update(model, 1, "next"))
+    finished = List.fold([1, 2, 3], skipped, |model, _round| update(model, 1, "answer ${perfect_answer(model)}"))
+    finished.gmode == 3 and finished.score == 630 and Str.contains(view(skipped), "goal is out of reach")
+}
+expect Str.contains(challenge_play_perfect(1).message, "grade S")
+expect Str.contains(List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], update(init(0), 1, "challenge 1"), |model, _round| update(model, 1, "next")).message, "grade D")
+expect Str.contains(List.fold([1, 2, 3], update(init(0), 1, "challenge 1"), |model, _round| update(model, 1, "next")).message, "Level up!")
+expect !update(update(init(0), 1, "challenge 1"), 1, "challenge-state 1 9 1650 3 9 2 0").ok
+expect update(update(init(0), 1, "challenge 1"), 1, "challenge-state 1 9 1650 3 9 2 0").score == 0
+expect restore("challenge-state 1 1 1650 3 0 2 0") == init(0) and restore("challenge-state 1 2 101 3 1 1 0") == init(0)
+expect restore("challenge-state 1 1 0 0 0 1 0") == init(0) and restore("challenge-state 1 2 100 3 2 1 0") == init(0)
+expect restore("challenge-state 1 1 0 3 0 1 999") == init(0) and restore("challenge-state 1 1 0 3 0 1 0 junk") == init(0)
+expect restore("challenge-state 1 9 700 3 9 2 0").gmode == 2 and restore("challenge-state 1 9 700 3 9 2 0").score == 700
+expect restore("challenge-state 1 2 100 3 1 1 1 chord C").hinted and restore("challenge-state 1 2 100 3 1 1 1 chord C").hint_debt == 0 and restore("challenge-state 1 2 100 3 1 1 1 chord C").kind == 1
+expect update(update(init(0), 1, "challenge 1"), 1, "HINT").hinted and !update(update(init(0), 1, "challenge 1"), 1, "Hint please").ok
+expect !update(update(init(0), 1, "challenge 1"), 1, "Hint please").hinted and update(update(init(0), 1, "challenge 1"), 1, "NEXT").round_no == 2
+expect !update(update(init(0), 1, "challenge 1"), 1, "Quit now").ok and update(update(init(0), 1, "challenge 1"), 1, "Quit now").gmode == 1
+expect update(init(0), 1, "Help").ok and !update(init(0), 1, "Help me").ok and update(init(0), 1, "Example").kind == 1
+expect update(update(init(42), 1, "challenge"), 1, "Reset").seed == 42 and update(update(init(42), 1, "challenge"), 1, "Reset").gmode == 0
+expect !update(update(init(0), 1, "challenge 1"), 1, "Reset now").ok and update(update(init(0), 1, "challenge 1"), 1, "Reset now").gmode == 1
+expect update(challenge_play_perfect(1), 1, "challenge").seed == 2 and update(challenge_play_perfect(1), 1, "chord C").kind == 1

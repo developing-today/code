@@ -495,7 +495,7 @@ expect {
 expect {
     up = tick({ ..init(0), xp: 4, gems: [{ x: 13, y: 6, v: 1 }] })
     up.level == 2 and up.xp == 0 and up.offer == ["whip", "wand", "heart"] and update(up, 1, "tick") == up
-    and Str.contains(wants(up), "\"subscribe\":[]") and Str.contains(view(up), "1 whip  2 wand  3 heart")
+    and (wants(up) == "{}") and Str.contains(view(up), "1 whip  2 wand  3 heart")
 }
 expect draw_offer({ ..init(0), wand: 5, whip: 5, garlic: 5 }).offer == ["heart", "magnet"]
 expect draw_offer({ ..init(0), wand: 5, whip: 5, garlic: 5, magnet: 6 }).offer == ["heart"]

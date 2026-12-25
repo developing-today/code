@@ -2355,7 +2355,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 build_timeline : Model -> Overlay.Timeline
 build_timeline = |m| {
@@ -2781,7 +2781,7 @@ expect {
     run = play_cmds(init(0), ["d", "d", "dash d", "step 4"])
     layout(run, 80, 24) == view(run) and
         Str.contains(view(run), "HORDE VANGUARD") and
-        Str.contains(wants(run), "subscribe") and
+        Str.starts_with(wants(run), "{") and
         run == play_cmds(init(0), ["d", "d", "dash d", "step 4"])
 }
 

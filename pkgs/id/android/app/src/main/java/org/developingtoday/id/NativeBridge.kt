@@ -165,6 +165,13 @@ class NativeBridge {
      */
     external fun nativeDocument(sessionId: Long, name: String): Boolean
 
+    /**
+     * Let the joined world nudge the phone with client.notify re-sync hints, or
+     * stop it (#31492). Off until turned on; hints carry no world content and
+     * are shown only while the app is open.
+     */
+    external fun nativeSetNotify(sessionId: Long, allowed: Boolean): Boolean
+
     /** Tell the host the surface's cell grid, measured in pixels. */
     external fun nativeResize(
         sessionId: Long,

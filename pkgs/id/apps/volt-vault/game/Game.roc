@@ -1312,7 +1312,7 @@ expect restore("${snapshot(finish)}x") == init(0)
 expect restore("VV104") == init(0) and restore("VV152?") == init(0)
 expect restore("VV102vv") == init(0) and restore("bad") == init(0)
 expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WIN")
-expect Str.contains(wants(init(0)), "\"subscribe\":[]")
+expect (wants(init(0)) == "{}")
 expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
 
@@ -1397,8 +1397,8 @@ expect {
     h_tick = update(h, 1, "tick")
     esc1 = update(h, 1, "Escape")
     esc2 = update(esc1, 1, "esc")
-    p.paused and p_tick.turns == started.turns and Str.contains(wants(p), "\"subscribe\":[]")
-    and h.show_help and h_tick.turns == started.turns and Str.contains(wants(h), "\"subscribe\":[]")
+    p.paused and p_tick.turns == started.turns and (wants(p) == "{}")
+    and h.show_help and h_tick.turns == started.turns and (wants(h) == "{}")
     and !esc1.show_help and !esc1.paused and esc2.paused
 }
 

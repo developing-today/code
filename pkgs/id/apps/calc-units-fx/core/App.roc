@@ -29,9 +29,13 @@ import lib.RocJson
 ## - `units`            list unit names
 ## - `clear`            clear the tape
 ## - `play`             6-round conversion challenge (guess/hint/undo/next/
-##                      quit/score; the calculator pauses during a round;
-##                      the seed picks the quantity variant, winning raises
-##                      the difficulty for the next campaign)
+##                      quit/score; the calculator and tape pause/hide during
+##                      a round; the seed picks one of eight quantity
+##                      variants, winning raises the difficulty for the
+##                      next campaign; add1/add10/add100/add1000 and the
+##                      matching sub* commands build a button guess that a
+##                      bare `guess` submits, so the declared Buttons row
+##                      alone can play a whole game)
 
 Dims : { l : I64, m : I64, t : I64, c : I64 }
 
@@ -61,6 +65,8 @@ Model : {
     seed : U64,
     game_campaign : U64,
     game_difficulty : U64,
+    game_misses : U64,
+    game_pending : U64,
     prev_level : U64,
     prev_score : U64,
     prev_lives : U64,
@@ -70,6 +76,7 @@ Model : {
     prev_status : U64,
     prev_campaign : U64,
     prev_difficulty : U64,
+    prev_misses : U64,
     has_prev : Bool,
 }
 
@@ -178,6 +185,8 @@ init = |seed| {
     seed,
     game_campaign: 0,
     game_difficulty: 0,
+    game_misses: 0,
+    game_pending: 0,
     prev_level: 0,
     prev_score: 0,
     prev_lives: 3,
@@ -187,14 +196,35 @@ init = |seed| {
     prev_status: 0,
     prev_campaign: 0,
     prev_difficulty: 0,
+    prev_misses: 0,
     has_prev: Bool.False,
 }
 
+## The declared Buttons row is state-aware: every label shown parses
+## verbatim as a command that is valid in that state. Idle offers no
+## guess/hint/quit, a live round offers the button-guess builders plus
+## guess (hint/undo only while they can still do something), and a
+## finished game offers next instead of the dead round commands.
 buttons_text : Str
-buttons_text = "Buttons: [play] [guess] [hint] [undo] [next] [quit] [score] [help] [reset]"
+buttons_text = "Buttons: [play] [score] [help] [reset] [rates] [units] [clear]"
+
+buttons_of : Model -> Str
+buttons_of = |model| {
+    if model.game_status == 1 {
+        hint_part = if model.game_hints < 2 { " [hint]" } else { "" }
+        undo_part = if model.has_prev { " [undo]" } else { "" }
+        "Buttons: [add1] [add10] [add100] [add1000] [sub1] [sub10] [sub100] [sub1000] [guess]${hint_part}${undo_part} [quit] [score] [help] [reset]"
+    } else if model.game_status == 2 or model.game_status == 3 {
+        "Buttons: [next] [score] [help] [reset] [rates] [units] [clear]"
+    } else if model.has_prev {
+        "Buttons: [play] [undo] [score] [help] [reset] [rates] [units] [clear]"
+    } else {
+        buttons_text
+    }
+}
 
 help_text : Str
-help_text = "COMMANDS: convert <expr> | <expr> | rates | pinned | units | rate <code> <per-eur> | clear | reset | help | usage | play | guess <n> | hint | undo | next | quit | score. ${buttons_text}"
+help_text = "COMMANDS: convert <expr> | <expr> | rates | pinned | units | rate <code> <per-eur> | clear | reset | help | usage | play | guess [<n>] | add1/add10/add100/add1000/sub1/sub10/sub100/sub1000 (build a button guess) | hint | undo | next | quit | score."
 
 ## Command verbs match case-insensitively, so a button label or a typed
 ## `Play`/`HINT`/`Reset` is never a dead command. Expressions and unit
@@ -204,6 +234,11 @@ lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >=
 
 upper_ascii : Str -> Str
 upper_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+
+## Tabs are whitespace too: a pasted `guess\t16` or `1 mi\tto\tkm` must
+## not be a dead/silent line just because it used tabs instead of spaces.
+tabs_to_spaces : Str -> Str
+tabs_to_spaces = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b == 9 { 32 } else { b }))
 
 min_u64 : U64, U64 -> U64
 min_u64 = |a, b| if a < b { a } else { b }
@@ -219,15 +254,23 @@ arity_msg = |model, usage| with_msg(model, "ERROR usage: ${usage} - nothing chan
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
-    line = Str.trim(Line.format_line(raw_ev))
+    line = Str.trim(tabs_to_spaces(Line.format_line(raw_ev)))
     words = List.keep_if(Str.split_on(line, " "), |w| w != "")
     verb = lower_ascii(List.get(words, 0) ?? "")
     arg = List.get(words, 1) ?? ""
     argc = List.len(words)
-    if verb == "play" or verb == "start" or verb == "begin" or verb == "next" or verb == "again" {
+    if verb == "" {
+        if model.game_status == 1 {
+            with_msg(model, prompt_text(model))
+        } else {
+            with_msg(model, "READY calc-units-fx - type help, play, or an expression like 1 mi to km. ${buttons_of(model)}")
+        }
+    } else if verb == "play" or verb == "start" or verb == "begin" or verb == "next" or verb == "again" {
         if argc == 1 { game_start(model) } else { arity_msg(model, "play") }
     } else if verb == "guess" {
-        if argc == 2 { game_guess(model, arg) } else { arity_msg(model, "guess <n>") }
+        if argc == 1 { game_guess_pending(model) } else if argc == 2 { game_guess(model, arg) } else { arity_msg(model, "guess [<n>]") }
+    } else if verb == "add1" or verb == "add10" or verb == "add100" or verb == "add1000" or verb == "sub1" or verb == "sub10" or verb == "sub100" or verb == "sub1000" {
+        if argc == 1 { game_adjust(model, verb) } else { arity_msg(model, "add1|add10|add100|add1000|sub1|sub10|sub100|sub1000") }
     } else if verb == "hint" or verb == "clue" {
         if argc == 1 { game_hint(model) } else { arity_msg(model, "hint") }
     } else if verb == "undo" {
@@ -262,23 +305,45 @@ update = |model, _pid, raw_ev| {
 ## Help during a round re-shows the prompt (and any paid-for hints) so
 ## asking for help never loses the round's revealed information.
 help_msg : Model -> Str
-help_msg = |model| if model.game_status == 1 { "${help_text} ${prompt_text(model)}" } else { help_text }
+help_msg = |model| if model.game_status == 1 { "${help_text} ${buttons_of(model)} ${prompt_text(model)}" } else { "${help_text} ${buttons_of(model)}" }
 
-## Reset clears the calculator (tape and supplied rates) and any game,
-## but never drops the seed, campaign rotation or earned difficulty:
-## resetting cannot farm the easy first variant again. A game that had
-## been started rotates the variant (and a won game raises difficulty),
-## exactly as starting the next campaign would.
+## Reset clears only the game. The tape and supplied rates are the
+## person's calculator setup and survive (`clear` and `pinned` remove
+## those explicitly); the seed, campaign rotation and earned difficulty
+## also survive, so resetting cannot farm the easy first variant again.
+## A game that had been started rotates the variant (and a won game
+## raises difficulty), exactly as starting the next campaign would.
 reset_model : Model -> Model
 reset_model = |model| {
     campaign = if model.game_level > 0 { min_u64(model.game_campaign + 1, 1000000) } else { model.game_campaign }
     difficulty = if model.game_status == 2 { min_u64(model.game_difficulty + 1, 1000000) } else { model.game_difficulty }
-    base = init(model.seed)
+    shown_campaign = campaign + 1
     {
-        ..base,
+        ..model,
+        game_level: 0,
+        game_score: 0,
+        game_lives: 3,
+        game_tries: 3,
+        game_hints: 0,
+        game_streak: 0,
+        game_status: 0,
         game_campaign: campaign,
         game_difficulty: difficulty,
-        last_msg: if campaign == 0 and difficulty == 0 { base.last_msg } else { "RESET calculator cleared; campaign ${U64.to_str(campaign + 1)}, difficulty ${difficulty.to_str()} kept - type play for the next challenge" },
+        game_misses: 0,
+        game_pending: 0,
+        prev_level: 0,
+        prev_score: 0,
+        prev_lives: 3,
+        prev_tries: 3,
+        prev_hints: 0,
+        prev_streak: 0,
+        prev_status: 0,
+        prev_campaign: campaign,
+        prev_difficulty: difficulty,
+        prev_misses: 0,
+        has_prev: Bool.False,
+        steps: model.steps + 1,
+        last_msg: "RESET game cleared; tape and supplied rates kept (clear/pinned remove those); campaign ${shown_campaign.to_str()}, difficulty ${difficulty.to_str()} kept - type play for the next challenge",
     }
 }
 
@@ -304,6 +369,8 @@ supply_rate = |model, raw_code, amount| {
             Ok(per_eur) => {
                 if per_eur <= 0.0 or per_eur > max_rate {
                     { ..with_msg(model, "ERROR rate must be above 0 and at most 10^9 units per EUR"), has_prev: Bool.False }
+                } else if !(List.any(model.supplied, |c| c == code)) and List.len(model.supplied) >= 64 {
+                    { ..with_msg(model, "ERROR at most 64 supplied rates - pinned clears them"), has_prev: Bool.False }
                 } else {
                     table = List.append(List.keep_if(model.table, |r| r.code != code), { code, per_eur })
                     supplied = List.append(List.keep_if(model.supplied, |c| c != code), code)
@@ -338,12 +405,15 @@ calculate = |model, input| match evaluate(input, model.table) {
 
 ## ---- conversion challenge --------------------------------------------------
 ##
-## `play` starts a 6-round arcade challenge: guess each conversion as a
-## whole number within the round's tolerance. 3 lives, 3 tries per life,
-## up to 2 hints per round (-15 each from the round award), and losing a
-## life costs 50 score. A correct guess awards
-## 100*level + 25*(tries-1) + 10*streak + 25*difficulty - 15*hints.
-## The seed picks one of four quantity variants per round, so a fresh
+## `play` starts a 6-round arcade challenge: GOAL clear all 6 rounds by
+## guessing each conversion as a whole number within the round's
+## tolerance. 3 lives, 3 tries per life, up to 2 hints per round (-15
+## each from the round award), and losing a life costs 50 score. A
+## correct guess awards 100*level + tries bonus (50/25/0 for 0/1/2+
+## misses this round, so a life-loss tries reset cannot re-earn it -
+## important when the -50 penalty floors at a score of 0) + 10*streak
+## + 25*difficulty - 15*hints. The seed picks one of eight quantity
+## variants per round, so a fresh
 ## seat does not replay the identical game; starting again after a game
 ## that was begun rotates the variant, and winning raises the difficulty
 ## (tolerances tighten, awards grow) for the next campaign. While a
@@ -359,7 +429,7 @@ calculate = |model, input| match evaluate(input, model.table) {
 
 ## Quantity variant for this campaign: seed and campaign both rotate it.
 variant_of : Model -> U64
-variant_of = |model| (model.seed % 4 + model.game_campaign % 4) % 4
+variant_of = |model| (model.seed % 8 + model.game_campaign % 8) % 8
 
 difficulty_step : Model -> U64
 difficulty_step = |model| min_u64(model.game_difficulty, 3)
@@ -370,36 +440,60 @@ round_of = |level, variant| match level {
         1 => { prompt: "Round 1/6: 20 mi to km - guess whole km", answer: 32, tol: 1, hint1: "1 mi is about 1.6 km, so multiply 20 by 1.6", hint2: "Between 30 and 34 km", reveal: "20 mi = 32.18688 km" }
         2 => { prompt: "Round 1/6: 5 mi to km - guess whole km", answer: 8, tol: 1, hint1: "1 mi is about 1.6 km, so multiply 5 by 1.6", hint2: "Between 6 and 10 km", reveal: "5 mi = 8.04672 km" }
         3 => { prompt: "Round 1/6: 30 mi to km - guess whole km", answer: 48, tol: 1, hint1: "1 mi is about 1.6 km, so multiply 30 by 1.6", hint2: "Between 46 and 50 km", reveal: "30 mi = 48.28032 km" }
+        4 => { prompt: "Round 1/6: 15 mi to km - guess whole km", answer: 24, tol: 1, hint1: "1 mi is about 1.6 km, so multiply 15 by 1.6", hint2: "Between 22 and 26 km", reveal: "15 mi = 24.14016 km" }
+        5 => { prompt: "Round 1/6: 25 mi to km - guess whole km", answer: 40, tol: 1, hint1: "1 mi is about 1.6 km, so multiply 25 by 1.6", hint2: "Between 38 and 42 km", reveal: "25 mi = 40.2336 km" }
+        6 => { prompt: "Round 1/6: 40 mi to km - guess whole km", answer: 64, tol: 1, hint1: "1 mi is about 1.6 km, so multiply 40 by 1.6", hint2: "Between 62 and 66 km", reveal: "40 mi = 64.37376 km" }
+        7 => { prompt: "Round 1/6: 50 mi to km - guess whole km", answer: 80, tol: 1, hint1: "1 mi is about 1.6 km, so multiply 50 by 1.6", hint2: "Between 78 and 82 km", reveal: "50 mi = 80.4672 km" }
         _ => { prompt: "Round 1/6: 10 mi to km - guess whole km", answer: 16, tol: 1, hint1: "1 mi is about 1.6 km, so multiply 10 by 1.6", hint2: "Between 14 and 18 km", reveal: "10 mi = 16.09344 km" }
     }
     2 => match variant {
         1 => { prompt: "Round 2/6: 50 degC to degF - guess whole degF", answer: 122, tol: 5, hint1: "degF = degC * 9/5 + 32", hint2: "Between 112 and 132 degF", reveal: "50 degC = 122 degF" }
         2 => { prompt: "Round 2/6: 0 degC to degF - guess whole degF", answer: 32, tol: 5, hint1: "degF = degC * 9/5 + 32", hint2: "Between 22 and 42 degF", reveal: "0 degC = 32 degF" }
         3 => { prompt: "Round 2/6: 20 degC to degF - guess whole degF", answer: 68, tol: 5, hint1: "degF = degC * 9/5 + 32", hint2: "Between 58 and 78 degF", reveal: "20 degC = 68 degF" }
+        4 => { prompt: "Round 2/6: 10 degC to degF - guess whole degF", answer: 50, tol: 5, hint1: "degF = degC * 9/5 + 32", hint2: "Between 40 and 60 degF", reveal: "10 degC = 50 degF" }
+        5 => { prompt: "Round 2/6: 30 degC to degF - guess whole degF", answer: 86, tol: 5, hint1: "degF = degC * 9/5 + 32", hint2: "Between 76 and 96 degF", reveal: "30 degC = 86 degF" }
+        6 => { prompt: "Round 2/6: 60 degC to degF - guess whole degF", answer: 140, tol: 5, hint1: "degF = degC * 9/5 + 32", hint2: "Between 130 and 150 degF", reveal: "60 degC = 140 degF" }
+        7 => { prompt: "Round 2/6: 80 degC to degF - guess whole degF", answer: 176, tol: 5, hint1: "degF = degC * 9/5 + 32", hint2: "Between 166 and 186 degF", reveal: "80 degC = 176 degF" }
         _ => { prompt: "Round 2/6: 100 degC to degF - guess whole degF", answer: 212, tol: 5, hint1: "degF = degC * 9/5 + 32", hint2: "Between 202 and 222 degF", reveal: "100 degC = 212 degF" }
     }
     3 => match variant {
         1 => { prompt: "Round 3/6: 6 ft to cm - guess whole cm", answer: 183, tol: 5, hint1: "1 ft = 30.48 cm exactly", hint2: "Between 173 and 193 cm", reveal: "6 ft = 182.88 cm" }
         2 => { prompt: "Round 3/6: 3 ft to cm - guess whole cm", answer: 91, tol: 5, hint1: "1 ft = 30.48 cm exactly", hint2: "Between 81 and 101 cm", reveal: "3 ft = 91.44 cm" }
         3 => { prompt: "Round 3/6: 10 ft to cm - guess whole cm", answer: 305, tol: 5, hint1: "1 ft = 30.48 cm exactly", hint2: "Between 295 and 315 cm", reveal: "10 ft = 304.8 cm" }
+        4 => { prompt: "Round 3/6: 4 ft to cm - guess whole cm", answer: 122, tol: 5, hint1: "1 ft = 30.48 cm exactly", hint2: "Between 112 and 132 cm", reveal: "4 ft = 121.92 cm" }
+        5 => { prompt: "Round 3/6: 7 ft to cm - guess whole cm", answer: 213, tol: 5, hint1: "1 ft = 30.48 cm exactly", hint2: "Between 203 and 223 cm", reveal: "7 ft = 213.36 cm" }
+        6 => { prompt: "Round 3/6: 8 ft to cm - guess whole cm", answer: 244, tol: 5, hint1: "1 ft = 30.48 cm exactly", hint2: "Between 234 and 254 cm", reveal: "8 ft = 243.84 cm" }
+        7 => { prompt: "Round 3/6: 12 ft to cm - guess whole cm", answer: 366, tol: 5, hint1: "1 ft = 30.48 cm exactly", hint2: "Between 356 and 376 cm", reveal: "12 ft = 365.76 cm" }
         _ => { prompt: "Round 3/6: 5 ft to cm - guess whole cm", answer: 152, tol: 5, hint1: "1 ft = 30.48 cm exactly", hint2: "Between 142 and 162 cm", reveal: "5 ft = 152.4 cm" }
     }
     4 => match variant {
         1 => { prompt: "Round 4/6: 50 USD to EUR (pinned rate) - guess whole EUR", answer: 46, tol: 3, hint1: "Pinned rate is 1.088 USD per EUR, so divide 50 by 1.088", hint2: "Between 40 and 52 EUR", reveal: "50 USD = 45.96 EUR at the pinned rate" }
         2 => { prompt: "Round 4/6: 200 USD to EUR (pinned rate) - guess whole EUR", answer: 184, tol: 3, hint1: "Pinned rate is 1.088 USD per EUR, so divide 200 by 1.088", hint2: "Between 178 and 190 EUR", reveal: "200 USD = 183.82 EUR at the pinned rate" }
         3 => { prompt: "Round 4/6: 25 USD to EUR (pinned rate) - guess whole EUR", answer: 23, tol: 3, hint1: "Pinned rate is 1.088 USD per EUR, so divide 25 by 1.088", hint2: "Between 17 and 29 EUR", reveal: "25 USD = 22.98 EUR at the pinned rate" }
+        4 => { prompt: "Round 4/6: 75 USD to EUR (pinned rate) - guess whole EUR", answer: 69, tol: 3, hint1: "Pinned rate is 1.088 USD per EUR, so divide 75 by 1.088", hint2: "Between 63 and 75 EUR", reveal: "75 USD = 68.93 EUR at the pinned rate" }
+        5 => { prompt: "Round 4/6: 150 USD to EUR (pinned rate) - guess whole EUR", answer: 138, tol: 3, hint1: "Pinned rate is 1.088 USD per EUR, so divide 150 by 1.088", hint2: "Between 132 and 144 EUR", reveal: "150 USD = 137.87 EUR at the pinned rate" }
+        6 => { prompt: "Round 4/6: 300 USD to EUR (pinned rate) - guess whole EUR", answer: 276, tol: 3, hint1: "Pinned rate is 1.088 USD per EUR, so divide 300 by 1.088", hint2: "Between 270 and 282 EUR", reveal: "300 USD = 275.74 EUR at the pinned rate" }
+        7 => { prompt: "Round 4/6: 500 USD to EUR (pinned rate) - guess whole EUR", answer: 460, tol: 3, hint1: "Pinned rate is 1.088 USD per EUR, so divide 500 by 1.088", hint2: "Between 454 and 466 EUR", reveal: "500 USD = 459.56 EUR at the pinned rate" }
         _ => { prompt: "Round 4/6: 100 USD to EUR (pinned rate) - guess whole EUR", answer: 92, tol: 3, hint1: "Pinned rate is 1.088 USD per EUR, so divide 100 by 1.088", hint2: "Between 86 and 98 EUR", reveal: "100 USD = 91.91 EUR at the pinned rate" }
     }
     5 => match variant {
         1 => { prompt: "Round 5/6: 30 mi/h to km/h - guess whole km/h", answer: 48, tol: 2, hint1: "Multiply mi/h by about 1.609 to get km/h", hint2: "Between 44 and 52 km/h", reveal: "30 mi/h = 48.28032 km/h" }
         2 => { prompt: "Round 5/6: 45 mi/h to km/h - guess whole km/h", answer: 72, tol: 2, hint1: "Multiply mi/h by about 1.609 to get km/h", hint2: "Between 68 and 76 km/h", reveal: "45 mi/h = 72.42048 km/h" }
         3 => { prompt: "Round 5/6: 70 mi/h to km/h - guess whole km/h", answer: 113, tol: 2, hint1: "Multiply mi/h by about 1.609 to get km/h", hint2: "Between 109 and 117 km/h", reveal: "70 mi/h = 112.65408 km/h" }
+        4 => { prompt: "Round 5/6: 20 mi/h to km/h - guess whole km/h", answer: 32, tol: 2, hint1: "Multiply mi/h by about 1.609 to get km/h", hint2: "Between 28 and 36 km/h", reveal: "20 mi/h = 32.18688 km/h" }
+        5 => { prompt: "Round 5/6: 40 mi/h to km/h - guess whole km/h", answer: 64, tol: 2, hint1: "Multiply mi/h by about 1.609 to get km/h", hint2: "Between 60 and 68 km/h", reveal: "40 mi/h = 64.37376 km/h" }
+        6 => { prompt: "Round 5/6: 55 mi/h to km/h - guess whole km/h", answer: 89, tol: 2, hint1: "Multiply mi/h by about 1.609 to get km/h", hint2: "Between 85 and 93 km/h", reveal: "55 mi/h = 88.51392 km/h" }
+        7 => { prompt: "Round 5/6: 65 mi/h to km/h - guess whole km/h", answer: 105, tol: 2, hint1: "Multiply mi/h by about 1.609 to get km/h", hint2: "Between 101 and 109 km/h", reveal: "65 mi/h = 104.60736 km/h" }
         _ => { prompt: "Round 5/6: 60 mi/h to km/h - guess whole km/h", answer: 97, tol: 2, hint1: "Multiply mi/h by about 1.609 to get km/h", hint2: "Between 93 and 101 km/h", reveal: "60 mi/h = 96.56064 km/h" }
     }
     _ => match variant {
         1 => { prompt: "Round 6/6: 1 kWh to kJ - guess whole kJ", answer: 3600, tol: 100, hint1: "1 kWh = 3600 kJ", hint2: "Between 3400 and 3800 kJ", reveal: "1 kWh = 3600 kJ" }
         2 => { prompt: "Round 6/6: 3 kWh to kJ - guess whole kJ", answer: 10800, tol: 100, hint1: "1 kWh = 3600 kJ", hint2: "Between 10600 and 11000 kJ", reveal: "3 kWh = 10800 kJ" }
         3 => { prompt: "Round 6/6: 5 kWh to kJ - guess whole kJ", answer: 18000, tol: 100, hint1: "1 kWh = 3600 kJ", hint2: "Between 17800 and 18200 kJ", reveal: "5 kWh = 18000 kJ" }
+        4 => { prompt: "Round 6/6: 4 kWh to kJ - guess whole kJ", answer: 14400, tol: 100, hint1: "1 kWh = 3600 kJ", hint2: "Between 14200 and 14600 kJ", reveal: "4 kWh = 14400 kJ" }
+        5 => { prompt: "Round 6/6: 6 kWh to kJ - guess whole kJ", answer: 21600, tol: 100, hint1: "1 kWh = 3600 kJ", hint2: "Between 21400 and 21800 kJ", reveal: "6 kWh = 21600 kJ" }
+        6 => { prompt: "Round 6/6: 8 kWh to kJ - guess whole kJ", answer: 28800, tol: 100, hint1: "1 kWh = 3600 kJ", hint2: "Between 28600 and 29000 kJ", reveal: "8 kWh = 28800 kJ" }
+        7 => { prompt: "Round 6/6: 10 kWh to kJ - guess whole kJ", answer: 36000, tol: 100, hint1: "1 kWh = 3600 kJ", hint2: "Between 35800 and 36200 kJ", reveal: "10 kWh = 36000 kJ" }
         _ => { prompt: "Round 6/6: 2 kWh to kJ - guess whole kJ", answer: 7200, tol: 100, hint1: "1 kWh = 3600 kJ", hint2: "Between 7000 and 7400 kJ", reveal: "2 kWh = 7200 kJ" }
     }
 }
@@ -430,7 +524,7 @@ prompt_text = |model| {
     tol = tol_of(model, round)
     danger = if model.game_lives <= 1 { " DANGER last life." } else if model.game_tries <= 1 { " DANGER last try on this life." } else { "" }
     revealed = hints_text(model, round)
-    "GAME ${round.prompt} (within +/-${tol.to_str()}). Tries ${model.game_tries.to_str()}, lives ${model.game_lives.to_str()}, score ${model.game_score.to_str()}. Guess a whole number (guess <n> or just <n>), hint, undo or quit.${danger}${revealed}"
+    "GAME GOAL clear all 6 rounds. ${round.prompt} (within +/-${tol.to_str()}). Tries ${model.game_tries.to_str()}, lives ${model.game_lives.to_str()}, score ${model.game_score.to_str()}, misses this round ${model.game_misses.to_str()}. Button guess ${model.game_pending.to_str()} (add1/add10/add100/add1000/sub1/sub10/sub100/sub1000, then guess), or guess <n> / just <n>, hint, undo or quit.${danger}${revealed}"
 }
 
 grade_text : Model -> Str
@@ -459,9 +553,9 @@ game_status_text = |model| {
         round = current_round(model)
         tol = tol_of(model, round)
         revealed = hints_text(model, round)
-        danger = if model.game_lives <= 1 { " DANGER last life." } else { "" }
+        danger = if model.game_lives <= 1 { " DANGER last life." } else if model.game_tries <= 1 { " DANGER last try on this life." } else { "" }
         campaign = model.game_campaign + 1
-        "GAME round ${model.game_level.to_str()}/6 campaign ${campaign.to_str()} difficulty ${model.game_difficulty.to_str()} score ${model.game_score.to_str()} lives ${model.game_lives.to_str()} tries ${model.game_tries.to_str()} streak ${model.game_streak.to_str()} hints ${model.game_hints.to_str()}/2 within +/-${tol.to_str()} - ${round.prompt}.${danger}${revealed}"
+        "GAME GOAL clear all 6 rounds. Round ${model.game_level.to_str()}/6 campaign ${campaign.to_str()} difficulty ${model.game_difficulty.to_str()} score ${model.game_score.to_str()} lives ${model.game_lives.to_str()} tries ${model.game_tries.to_str()} streak ${model.game_streak.to_str()} hints ${model.game_hints.to_str()}/2 misses ${model.game_misses.to_str()} button guess ${model.game_pending.to_str()} within +/-${tol.to_str()} - ${round.prompt}.${danger}${revealed}"
     } else if model.game_status == 2 {
         grade = grade_text(model)
         "GAME WON final score ${model.game_score.to_str()} lives ${model.game_lives.to_str()} streak ${model.game_streak.to_str()} grade ${grade} - type play or next for a harder campaign, or use the calculator"
@@ -488,6 +582,7 @@ save_prev = |model| {
     prev_status: model.game_status,
     prev_campaign: model.game_campaign,
     prev_difficulty: model.game_difficulty,
+    prev_misses: model.game_misses,
     has_prev: Bool.True,
 }
 
@@ -509,12 +604,14 @@ game_start = |model| {
             game_status: 1,
             game_campaign: campaign,
             game_difficulty: difficulty,
+            game_misses: 0,
+            game_pending: 0,
             steps: model.steps + 1,
             last_msg: "",
         }
         shown_campaign = campaign + 1
         escalation = if difficulty > model.game_difficulty {
-            "GAME campaign ${shown_campaign.to_str()}, difficulty up to ${difficulty.to_str()}: tighter tolerances, +25 award per difficulty step. "
+            "GAME campaign ${shown_campaign.to_str()}, difficulty up to ${difficulty.to_str()}: tighter tolerances, +25 award per difficulty step up to step 3. "
         } else if campaign > 0 {
             "GAME campaign ${shown_campaign.to_str()}, difficulty ${difficulty.to_str()}. "
         } else {
@@ -564,9 +661,49 @@ game_guess = |model, text| {
     }
 }
 
+## A bare `guess` (the Buttons label, verbatim) submits the button
+## guess built with add*/sub*; it starts at 0 each round, so pressing
+## it untouched is a real (usually wrong) guess of 0, never a dead
+## arity error. Building a guess is not a game move: it does not
+## overwrite the one-step undo, and undo clears the built guess.
+game_guess_pending : Model -> Model
+game_guess_pending = |model| {
+    if model.game_status != 1 {
+        with_msg(model, "GAME no round in progress - type play for the 6-round conversion challenge")
+    } else {
+        game_guess(model, model.game_pending.to_str())
+    }
+}
+
+game_adjust : Model, Str -> Model
+game_adjust = |model, verb| {
+    if model.game_status != 1 {
+        with_msg(model, "GAME no round in progress - type play for the 6-round conversion challenge")
+    } else {
+        amount = if verb == "add1" or verb == "sub1" {
+            1
+        } else if verb == "add10" or verb == "sub10" {
+            10
+        } else if verb == "add100" or verb == "sub100" {
+            100
+        } else {
+            1000
+        }
+        pending = if Str.starts_with(verb, "add") {
+            min_u64(model.game_pending + amount, 99999)
+        } else if model.game_pending >= amount {
+            model.game_pending - amount
+        } else {
+            0
+        }
+        next = { ..model, game_pending: pending, steps: model.steps + 1, last_msg: "" }
+        { ..next, last_msg: "GAME button guess ${pending.to_str()}. ${prompt_text(next)}" }
+    }
+}
+
 game_correct : Model, Round -> Model
 game_correct = |model, round| {
-    tries_bonus = if model.game_tries == 0 { 0 } else { 25 * (model.game_tries - 1) }
+    tries_bonus = if model.game_misses == 0 { 50 } else if model.game_misses == 1 { 25 } else { 0 }
     base = 100 * model.game_level + tries_bonus + 10 * model.game_streak + 25 * difficulty_step(model)
     penalty = 15 * model.game_hints
     award = if base > penalty { base - penalty } else { 0 }
@@ -577,6 +714,8 @@ game_correct = |model, round| {
             game_score: score,
             game_streak: model.game_streak + 1,
             game_status: 2,
+            game_misses: 0,
+            game_pending: 0,
             steps: model.steps + 1,
             last_msg: "",
         }
@@ -590,6 +729,8 @@ game_correct = |model, round| {
             game_tries: 3,
             game_hints: 0,
             game_streak: model.game_streak + 1,
+            game_misses: 0,
+            game_pending: 0,
             steps: model.steps + 1,
             last_msg: "",
         }
@@ -606,6 +747,8 @@ game_wrong = |model, round, too_low| {
             ..save_prev(model),
             game_tries: tries_left,
             game_streak: 0,
+            game_misses: model.game_misses + 1,
+            game_pending: 0,
             steps: model.steps + 1,
             last_msg: "",
         }
@@ -619,6 +762,8 @@ game_wrong = |model, round, too_low| {
                 game_tries: 0,
                 game_streak: 0,
                 game_status: 3,
+                game_misses: model.game_misses + 1,
+                game_pending: 0,
                 steps: model.steps + 1,
                 last_msg: "",
             }
@@ -632,6 +777,8 @@ game_wrong = |model, round, too_low| {
                 game_tries: 3,
                 game_score: score,
                 game_streak: 0,
+                game_misses: model.game_misses + 1,
+                game_pending: 0,
                 steps: model.steps + 1,
                 last_msg: "",
             }
@@ -685,6 +832,7 @@ game_undo = |model| {
         hints = if live { max_u64(model.prev_hints, model.game_hints) } else { model.prev_hints }
         score = if live { min_u64(model.prev_score, model.game_score) } else { model.prev_score }
         streak = if live { min_u64(model.prev_streak, model.game_streak) } else { model.prev_streak }
+        misses = if live { max_u64(model.prev_misses, model.game_misses) } else { model.prev_misses }
         next = {
             ..model,
             game_level: model.prev_level,
@@ -696,6 +844,8 @@ game_undo = |model| {
             game_status: model.prev_status,
             game_campaign: model.prev_campaign,
             game_difficulty: model.prev_difficulty,
+            game_misses: misses,
+            game_pending: 0,
             has_prev: Bool.False,
             steps: model.steps + 1,
             last_msg: "",
@@ -721,6 +871,7 @@ game_quit = |model| {
         {
             ..save_prev(model),
             game_status: 0,
+            game_pending: 0,
             steps: model.steps + 1,
             last_msg: "GAME LEFT round ${model.game_level.to_str()}/6 with score ${model.game_score.to_str()} - calculator ready. Type play to start again, or undo to resume this round.",
         }
@@ -891,11 +1042,14 @@ split_to = |bytes| match find_to(bytes, 0, List.len(bytes)) {
     Err(_) => { lhs: bytes, rhs: [], has_to: Bool.False }
 }
 
+## The `to` keyword folds case (`1 mi TO km` works); unit names do not.
 find_to : List(U8), U64, U64 -> Try(U64, Str)
 find_to = |bytes, idx, len| {
+    first = List.get(bytes, idx + 1) ?? 0
+    second = List.get(bytes, idx + 2) ?? 0
     if idx + 4 > len {
         Err("NONE")
-    } else if List.sublist(bytes, { start: idx, len: 4 }) == [32, 116, 111, 32] {
+    } else if (List.get(bytes, idx) ?? 0) == 32 and (first == 116 or first == 84) and (second == 111 or second == 79) and (List.get(bytes, idx + 3) ?? 0) == 32 {
         Ok(idx)
     } else {
         find_to(bytes, idx + 1, len)
@@ -1388,7 +1542,9 @@ view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| {
-    items = if List.is_empty(model.tape) {
+    items = if model.game_status == 1 {
+        [Ui.item_text("(tape hidden during the challenge)")]
+    } else if List.is_empty(model.tape) {
         [Ui.item_text("(no conversions yet)")]
     } else {
         List.map(model.tape, |e| Ui.item_text("${e.input} = ${e.result}"))
@@ -1398,36 +1554,78 @@ layout = |model, _w, _h| {
             Ui.heading(1, "Units and currency"),
             Ui.note("Rates: ${banner(model)}"),
             Ui.text(game_status_text(model)),
-            Ui.text(buttons_text),
+            Ui.text(buttons_of(model)),
             Ui.list("ordered", items),
             Ui.text("Status: ${model.last_msg}"),
         ]),
     ])
-    Ui.render_json(
-        Ui.doc("Units and currency", root, [
-            Ui.action("convert", "convert 1 mi to km", "Convert a quantity"),
-            Ui.action("fx", "convert 100 USD to EUR", "Convert currency"),
-            Ui.action("rates", "rates", "Show where the rates come from"),
-            Ui.action("units", "units", "List unit names"),
-            Ui.action("clear", "clear", "Clear the tape"),
-            Ui.action("play", "play", "Play the 6-round conversion challenge"),
-            Ui.action("guess", "guess", "Guess (add your whole number)"),
-            Ui.action("hint", "hint", "Hint (-15 from the round award)"),
-            Ui.action("undo", "undo", "Undo the last game move"),
-            Ui.action("next", "next", "Next challenge"),
-            Ui.action("quit", "quit", "Quit the challenge"),
-            Ui.action("score", "score", "Show challenge score"),
-            Ui.action("reset", "reset", "Reset calculator"),
-            Ui.action("help", "help", "Help"),
-        ]),
-    )
+    Ui.render_json(Ui.doc("Units and currency", root, actions_of(model)))
+}
+
+## Semantic actions mirror the Buttons row: no calculator actions
+## while a round is live (they would only be refused as paused), no
+## round actions when no round is live, and a bare `guess` action
+## that submits the button guess built with add*/sub*.
+actions_of = |model| {
+    if model.game_status == 1 {
+        List.concat(
+            [
+                Ui.action("add1", "add1", "Button guess +1"),
+                Ui.action("add10", "add10", "Button guess +10"),
+                Ui.action("add100", "add100", "Button guess +100"),
+                Ui.action("add1000", "add1000", "Button guess +1000"),
+                Ui.action("sub1", "sub1", "Button guess -1"),
+                Ui.action("sub10", "sub10", "Button guess -10"),
+                Ui.action("sub100", "sub100", "Button guess -100"),
+                Ui.action("sub1000", "sub1000", "Button guess -1000"),
+                Ui.action("guess", "guess", "Submit the button guess"),
+            ],
+            List.concat(
+                if model.game_hints < 2 { [Ui.action("hint", "hint", "Hint (-15 from the round award)")] } else { [] },
+                List.concat(
+                    if model.has_prev { [Ui.action("undo", "undo", "Undo the last game move")] } else { [] },
+                    [
+                        Ui.action("quit", "quit", "Quit the challenge"),
+                        Ui.action("score", "score", "Show challenge score"),
+                        Ui.action("help", "help", "Help"),
+                        Ui.action("reset", "reset", "Reset the game (tape and rates kept)"),
+                    ],
+                ),
+            ),
+        )
+    } else {
+        List.concat(
+            [
+                Ui.action("convert", "convert 1 mi to km", "Convert a quantity"),
+                Ui.action("fx", "convert 100 USD to EUR", "Convert currency"),
+                Ui.action("rates", "rates", "Show where the rates come from"),
+                Ui.action("units", "units", "List unit names"),
+                Ui.action("clear", "clear", "Clear the tape"),
+            ],
+            List.concat(
+                if model.game_status == 2 or model.game_status == 3 {
+                    [Ui.action("next", "next", "Next challenge")]
+                } else {
+                    [Ui.action("play", "play", "Play the 6-round conversion challenge")]
+                },
+                List.concat(
+                    if model.has_prev { [Ui.action("undo", "undo", "Resume the quit round")] } else { [] },
+                    [
+                        Ui.action("score", "score", "Show challenge score"),
+                        Ui.action("help", "help", "Help"),
+                        Ui.action("reset", "reset", "Reset the game (tape and rates kept)"),
+                    ],
+                ),
+            ),
+        )
+    }
 }
 
 stdio_view : Model -> Str
 stdio_view = |model| {
     header = "UNITS rates: ${banner(model)}"
-    lines = List.map(model.tape, |e| "${e.input} = ${e.result}")
-    Line.format_lines(List.concat(List.concat(game_lines(model), List.concat([header], lines)), [model.last_msg, buttons_text]))
+    lines = if model.game_status == 1 { [] } else { List.map(model.tape, |e| "${e.input} = ${e.result}") }
+    Line.format_lines(List.concat(List.concat(game_lines(model), List.concat([header], lines)), [model.last_msg, buttons_of(model)]))
 }
 
 game_lines : Model -> List(Str)
@@ -1467,10 +1665,16 @@ records = |model| encode_or_empty(
         { key: "rates_date", value: RocJson.String(pinned_date) },
         { key: "rates_mode", value: RocJson.String(rates_mode(model)) },
         { key: "supplied", value: supplied_json(model) },
-        { key: "tape", value: tape_json(model.tape) },
+        { key: "tape", value: tape_json(visible_tape(model)) },
         { key: "game", value: game_json(model) },
     ]),
 )
+
+## The tape can contain the very conversion a round is asking about,
+## so it is hidden from every player-facing surface (layout, stdio,
+## records) while a round is live; the snapshot still carries it.
+visible_tape : Model -> List(Entry)
+visible_tape = |model| if model.game_status == 1 { [] } else { model.tape }
 
 game_json : Model -> RocJson
 game_json = |model| RocJson.Object([
@@ -1483,6 +1687,8 @@ game_json = |model| RocJson.Object([
     { key: "hints", value: RocJson.Number(model.game_hints.to_str()) },
     { key: "campaign", value: RocJson.Number(model.game_campaign.to_str()) },
     { key: "difficulty", value: RocJson.Number(model.game_difficulty.to_str()) },
+    { key: "misses", value: RocJson.Number(model.game_misses.to_str()) },
+    { key: "pending", value: RocJson.Number(model.game_pending.to_str()) },
 ])
 
 rates_mode : Model -> Str
@@ -1518,32 +1724,82 @@ snapshot = |model| encode_or_empty(
         { key: "game_prev_campaign", value: RocJson.Number(model.prev_campaign.to_str()) },
         { key: "game_prev_difficulty", value: RocJson.Number(model.prev_difficulty.to_str()) },
         { key: "game_has_prev", value: RocJson.Number(if model.has_prev { "1" } else { "0" }) },
+        { key: "game_misses", value: RocJson.Number(model.game_misses.to_str()) },
+        { key: "game_pending", value: RocJson.Number(model.game_pending.to_str()) },
+        { key: "game_prev_misses", value: RocJson.Number(model.prev_misses.to_str()) },
     ]),
 )
 
 ## One game's fields, sanitized on restore: a tampered snapshot cannot
 ## mint lives/tries/score, resurrect an impossible state, or overflow
-## the award arithmetic. Legit snapshots pass through unchanged, and
-## legacy snapshots without game keys sanitize to the plain calculator.
-GameFields : { level : U64, score : U64, lives : U64, tries : U64, hints : U64, streak : U64, status : U64, campaign : U64, difficulty : U64 }
+## the award arithmetic. Score is capped at the best total actually
+## reachable with that many rounds completed at that difficulty (a
+## forged round-1 score of 9999 becomes 0, not 10000), streak at the
+## rounds completed, difficulty at the campaign count (difficulty only
+## ever rises together with the campaign), and a lost game's streak
+## at 0. Legit snapshots pass through unchanged, and legacy snapshots
+## without game keys sanitize to the plain calculator. A legacy
+## mid-round snapshot has no misses field: misses are then derived
+## from the tries left (the best a legacy state can be reconstructed;
+## a life already lost in that round is not visible in it).
+GameFields : { level : U64, score : U64, lives : U64, tries : U64, hints : U64, streak : U64, status : U64, campaign : U64, difficulty : U64, misses : U64 }
+
+## Best score with `completed` rounds cleared first-try, no hints, at
+## difficulty step `step`: sum of 110*i + 40 + 25*step for i in 1..n.
+max_completed_score : U64, U64 -> U64
+max_completed_score = |completed, step| 55 * completed * (completed + 1) + 40 * completed + 25 * step * completed
 
 sanitize_game : GameFields -> GameFields
 sanitize_game = |g| {
     status = if g.status > 3 { 0 } else { g.status }
     level = if status == 2 { 6 } else if status == 1 or status == 3 { clamp_u64(g.level, 1, 6) } else { clamp_u64(g.level, 0, 6) }
-    lives = if status == 3 { 0 } else if status == 1 or status == 2 { clamp_u64(g.lives, 1, 3) } else { clamp_u64(g.lives, 0, 3) }
-    tries = if status == 3 { 0 } else if status == 1 or status == 2 { clamp_u64(g.tries, 1, 3) } else { clamp_u64(g.tries, 0, 3) }
+    lives = if status == 3 { 0 } else if status == 1 or status == 2 { clamp_u64(g.lives, 1, 3) } else if level == 0 { 3 } else { clamp_u64(g.lives, 0, 3) }
+    tries = if status == 3 { 0 } else if status == 1 or status == 2 { clamp_u64(g.tries, 1, 3) } else if level == 0 { 3 } else { clamp_u64(g.tries, 0, 3) }
+    campaign = clamp_u64(g.campaign, 0, 1000000)
+    difficulty = min_u64(clamp_u64(g.difficulty, 0, 1000000), campaign)
+    completed = if status == 2 { 6 } else if level == 0 { 0 } else { level - 1 }
+    streak_cap = if status == 3 { 0 } else if status == 2 { 6 } else { completed }
+    misses = if level == 0 {
+        0
+    } else if g.misses > 9 {
+        if tries >= 3 { 0 } else { 3 - tries }
+    } else {
+        g.misses
+    }
     {
         level,
-        score: clamp_u64(g.score, 0, 10000),
+        score: min_u64(g.score, max_completed_score(completed, min_u64(difficulty, 3))),
         lives,
         tries,
-        hints: clamp_u64(g.hints, 0, 2),
-        streak: clamp_u64(g.streak, 0, 6),
+        hints: if level == 0 { 0 } else { clamp_u64(g.hints, 0, 2) },
+        streak: min_u64(g.streak, streak_cap),
         status,
-        campaign: clamp_u64(g.campaign, 0, 1000000),
-        difficulty: clamp_u64(g.difficulty, 0, 1000000),
+        campaign,
+        difficulty,
+        misses,
     }
+}
+
+## The undo state must be a plausible predecessor of the current state
+## (a move within the round, the previous round before a correct
+## guess, a quit, or the state before a campaign start), with campaign
+## and difficulty at most one step behind. A forged prev_* that would
+## resurrect a won game mid-round, or jump campaigns, drops the undo
+## instead of being honoured.
+prev_coherent : GameFields, GameFields -> Bool
+prev_coherent = |game, prev| {
+    campaign_ok = prev.campaign == game.campaign or prev.campaign + 1 == game.campaign
+    difficulty_ok = prev.difficulty == game.difficulty or prev.difficulty + 1 == game.difficulty
+    transition_ok = if prev.status == 1 and game.status == 1 {
+        prev.level == game.level or prev.level + 1 == game.level
+    } else if prev.status == 1 and (game.status == 0 or game.status == 2 or game.status == 3) {
+        game.level > 0 and prev.level == game.level
+    } else if prev.status != 1 and game.status == 1 {
+        game.level == 1
+    } else {
+        Bool.False
+    }
+    campaign_ok and difficulty_ok and transition_ok
 }
 
 restore : Str -> Model
@@ -1553,7 +1809,7 @@ restore = |text| match RocJson.decode(text) {
         tape = List.fold(List.take_last(RocJson.get_array_or(doc, "tape", []), 64), [], |acc, v| {
             input = str_field(v, "input")
             result = str_field(v, "result")
-            if input == "" or List.len(Str.to_utf8(input)) > 320 or List.len(Str.to_utf8(result)) > 320 { acc } else { List.append(acc, { input, result }) }
+            if input == "" or result == "" or List.len(Str.to_utf8(input)) > 320 or List.len(Str.to_utf8(result)) > 320 { acc } else { List.append(acc, { input, result }) }
         })
         game = sanitize_game({
             level: RocJson.get_number_u64_or(doc, "game_level", 0),
@@ -1565,6 +1821,7 @@ restore = |text| match RocJson.decode(text) {
             status: RocJson.get_number_u64_or(doc, "game_status", 0),
             campaign: RocJson.get_number_u64_or(doc, "game_campaign", 0),
             difficulty: RocJson.get_number_u64_or(doc, "game_difficulty", 0),
+            misses: RocJson.get_number_u64_or(doc, "game_misses", 999),
         })
         prev = sanitize_game({
             level: RocJson.get_number_u64_or(doc, "game_prev_level", 0),
@@ -1576,7 +1833,10 @@ restore = |text| match RocJson.decode(text) {
             status: RocJson.get_number_u64_or(doc, "game_prev_status", 0),
             campaign: RocJson.get_number_u64_or(doc, "game_prev_campaign", 0),
             difficulty: RocJson.get_number_u64_or(doc, "game_prev_difficulty", 0),
+            misses: RocJson.get_number_u64_or(doc, "game_prev_misses", 999),
         })
+        keep_prev = RocJson.get_number_u64_or(doc, "game_has_prev", 0) == 1 and prev_coherent(game, prev)
+        pending = if game.status == 1 { clamp_u64(RocJson.get_number_u64_or(doc, "game_pending", 0), 0, 99999) } else { 0 }
         start = {
             table: pinned_rates,
             supplied: [],
@@ -1593,6 +1853,8 @@ restore = |text| match RocJson.decode(text) {
             seed: RocJson.get_number_u64_or(doc, "seed", 0),
             game_campaign: game.campaign,
             game_difficulty: game.difficulty,
+            game_misses: game.misses,
+            game_pending: pending,
             prev_level: prev.level,
             prev_score: prev.score,
             prev_lives: prev.lives,
@@ -1602,7 +1864,8 @@ restore = |text| match RocJson.decode(text) {
             prev_status: prev.status,
             prev_campaign: prev.campaign,
             prev_difficulty: prev.difficulty,
-            has_prev: RocJson.get_number_u64_or(doc, "game_has_prev", 0) == 1,
+            prev_misses: prev.misses,
+            has_prev: keep_prev,
         }
         restored_msg = if start.game_status == 1 {
             prompt_text(start)
@@ -1699,7 +1962,9 @@ expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect !Line.has_escape(stdio_view(run(["1 m\u(001b)[31m to cm"])))
 expect Str.contains(records(run(["2 m to cm"])), "\"rates_mode\":\"pinned\"")
 
-# Interactive help/usage enumerate real commands, reset returns init(0), invalid input reports error.
+# Interactive help/usage enumerate real commands, reset clears only the
+# game (tape and supplied rates are setup and survive), invalid input
+# reports error. (Reset used to return init(0), wiping that setup.)
 expect {
     m = run(["rate GBP 0.9", "1 mi to km"])
     helped = update(m, 1, "help")
@@ -1712,7 +1977,9 @@ expect {
     and used.last_msg == helped.last_msg
     and helped.supplied == m.supplied
     and helped.tape == m.tape
-    and update(m, 1, "reset") == init(0)
+    and update(m, 1, "reset").supplied == m.supplied
+    and update(m, 1, "reset").tape == m.tape
+    and update(m, 1, "reset").game_status == 0
     and Str.starts_with(bad.last_msg, "ERROR")
     and Str.contains(view(init(0)), "\"help\"")
     and Str.contains(view(init(0)), "\"reset\"")
@@ -1743,10 +2010,13 @@ expect {
     m = run(["play", "guess 100"])
     m.game_tries == 2 and Str.contains(m.last_msg, "lower")
 }
-# Non-numeric guesses are refused without consuming a try.
+# Non-numeric guesses are refused without consuming a try. A bare
+# `guess` is the Buttons label verbatim: it submits the button guess
+# (0 until built up with add*/sub*), so it is a real wrong guess here,
+# not the old dead arity error.
 expect run(["play", "guess abc"]).game_tries == 3
 expect run(["play", "guess 16.5"]).game_tries == 3
-expect run(["play", "guess"]).game_tries == 3
+expect run(["play", "guess"]).game_tries == 2
 # Two wrong guesses (tries 1, no tries bonus), one hint (-15), then correct:
 # award is 100 - 15 = 85.
 expect {
@@ -1813,9 +2083,9 @@ expect {
 # Display: invite + button row in stdio, game actions/status in the layout,
 # game object in records.
 expect Str.contains(stdio_view(init(0)), "Type play for the 6-round conversion challenge.")
-expect Str.contains(stdio_view(init(0)), "Buttons: [play] [guess] [hint] [undo] [next] [quit] [score] [help] [reset]")
+expect Str.contains(stdio_view(init(0)), "Buttons: [play] [score] [help] [reset] [rates] [units] [clear]")
 expect Str.contains(stdio_view(run(["play"])), "Round 1/6")
-expect Str.contains(view(run(["play"])), "\"play\"") and Str.contains(view(run(["play"])), "round 1/6")
+expect Str.contains(view(run(["play"])), "\"guess\"") and Str.contains(view(run(["play"])), "Round 1/6")
 expect Str.contains(records(run(["play"])), "\"game\"") and Str.contains(records(run(["play"])), "\"level\":1")
 
 # --- arcade-quality regressions -------------------------------------------
@@ -1893,7 +2163,7 @@ expect {
     and run(["play", "QUIT"]).game_status == 0
     and run(["play", "hint", "undo", "score", "quit", "next"]).game_status == 1
     and Str.contains(result_of("Help"), "Buttons:")
-    and run(["Reset"]) == init(0)
+    and run(["Reset"]).game_status == 0 and run(["Reset"]).game_level == 0
     and List.is_empty(run(["1 m to cm", "Clear"]).tape)
     and result_of("Convert 1 mi to km") == "RESULT 1.609344 km"
     and run(["rate usd 1.25"]).supplied == ["USD"]
@@ -1916,8 +2186,9 @@ expect {
     and restore(snapshot(update(init(1), 1, "play"))).seed == 1
     and Str.contains(restore(snapshot(update(init(1), 1, "play"))).last_msg, "20 mi to km")
 }
-# Reset clears the calculator but keeps seed/campaign/difficulty, and a
-# begun game rotates on reset instead of farming the first variant.
+# Reset clears only the game: tape and supplied rates survive, as do
+# seed/campaign/difficulty, and a begun game rotates on reset instead
+# of farming the first variant.
 expect {
     won_reset = run(["play", "guess 16", "guess 212", "guess 152", "guess 92", "guess 97", "guess 7200", "reset"])
     replay = update(won_reset, 1, "play")
@@ -1925,24 +2196,31 @@ expect {
     won_reset.game_status == 0 and won_reset.game_level == 0
     and won_reset.game_campaign == 1 and won_reset.game_difficulty == 1
     and Str.contains(replay.last_msg, "20 mi to km") and replay.game_difficulty == 1
-    and mid.game_campaign == 1 and List.is_empty(mid.supplied) and Str.contains(mid.last_msg, "20 mi to km")
+    and mid.game_campaign == 1 and mid.supplied == ["USD"] and Str.contains(mid.last_msg, "20 mi to km")
 }
-# Tampered snapshots are clamped to a coherent, overflow-safe game.
+# Tampered snapshots are clamped to a coherent, overflow-safe game:
+# score at the best total reachable with 5 rounds completed at
+# difficulty step 3 (1850 + 375), streak at the rounds completed.
+# (The old clamp let a forged snapshot carry score 10000.)
 expect {
     r = restore("{\"steps\":9999999999,\"supplied\":[],\"tape\":[],\"seed\":0,\"game_level\":999,\"game_score\":999999,\"game_lives\":999,\"game_tries\":999,\"game_hints\":999,\"game_streak\":999,\"game_status\":1,\"game_campaign\":999999999,\"game_difficulty\":999999999}")
     done = update(r, 1, "guess 7200")
-    r.steps == 1000000000 and r.game_level == 6 and r.game_score == 10000
-    and r.game_lives == 3 and r.game_tries == 3 and r.game_hints == 2 and r.game_streak == 6
+    r.steps == 1000000000 and r.game_level == 6 and r.game_score == 2225
+    and r.game_lives == 3 and r.game_tries == 3 and r.game_hints == 2 and r.game_streak == 5
     and r.game_campaign == 1000000 and r.game_difficulty == 1000000
-    and done.game_status == 2 and done.game_score == 10755
+    and done.game_status == 2 and done.game_score == 2970
     and restore("{\"steps\":0,\"supplied\":[],\"tape\":[],\"game_status\":999,\"game_level\":999}").game_status == 0
 }
-# Tampered undo state is clamped too.
+# Tampered undo state is clamped too (here a quit at round 6 whose
+# prev_* is inflated), and an incoherent prev_* (a won game behind a
+# mid-round state) drops the undo instead of resurrecting the win.
 expect {
-    r = restore("{\"steps\":0,\"supplied\":[],\"tape\":[],\"game_has_prev\":1,\"game_prev_status\":1,\"game_prev_level\":999,\"game_prev_score\":999999,\"game_prev_lives\":999,\"game_prev_tries\":999,\"game_prev_hints\":999,\"game_prev_streak\":999}")
+    r = restore("{\"steps\":0,\"supplied\":[],\"tape\":[],\"game_level\":6,\"game_status\":0,\"game_has_prev\":1,\"game_prev_status\":1,\"game_prev_level\":999,\"game_prev_score\":999999,\"game_prev_lives\":999,\"game_prev_tries\":999,\"game_prev_hints\":999,\"game_prev_streak\":999}")
     undone = update(r, 1, "undo")
-    undone.game_status == 1 and undone.game_level == 6 and undone.game_score == 10000
-    and undone.game_lives == 3 and undone.game_tries == 3 and undone.game_hints == 2 and undone.game_streak == 6
+    forged = restore("{\"steps\":0,\"supplied\":[],\"tape\":[],\"game_level\":3,\"game_status\":1,\"game_has_prev\":1,\"game_prev_status\":2,\"game_prev_level\":6,\"game_prev_score\":2550}")
+    undone.game_status == 1 and undone.game_level == 6 and undone.game_score == 1850
+    and undone.game_lives == 3 and undone.game_tries == 3 and undone.game_hints == 2 and undone.game_streak == 5
+    and !(forged.has_prev) and update(forged, 1, "undo").game_level == 3
 }
 # Paid-for hints survive score, help and snapshot/restore.
 expect {
@@ -1956,4 +2234,107 @@ expect {
 expect {
     m = run(["play", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1"])
     m.game_lives == 1 and Str.contains(m.last_msg, "DANGER last life")
+}
+
+# --- second arcade pass regressions ---------------------------------------
+# Button-only win: every command below is a verbatim Buttons label in
+# the state it is pressed in (add*/sub* build the guess, guess submits
+# it). First-try button guesses score the perfect 2550.
+expect {
+    m = run(["play",
+        "add10", "add1", "add1", "add1", "add1", "add1", "add1", "guess",
+        "add100", "add100", "add10", "add1", "add1", "guess",
+        "add100", "add10", "add10", "add10", "add10", "add10", "add1", "add1", "guess",
+        "add100", "sub10", "add1", "add1", "guess",
+        "add100", "sub1", "sub1", "sub1", "guess",
+        "add1000", "add1000", "add1000", "add1000", "add1000", "add1000", "add1000", "add100", "add100", "guess"])
+    m.game_status == 2 and m.game_score == 2550 and Str.contains(m.last_msg, "grade S")
+    and Str.contains(m.last_msg, "GAME WON")
+    and restore(snapshot(m)).has_prev == m.has_prev and snapshot(restore(snapshot(m))) == snapshot(m)
+}
+# Button-only lose: pressing guess untouched submits 0 nine times.
+expect {
+    m = run(["play", "guess", "guess", "guess", "guess", "guess", "guess", "guess", "guess", "guess"])
+    m.game_status == 3 and m.game_lives == 0 and Str.contains(m.last_msg, "GAME OVER")
+    and Str.contains(m.last_msg, "grade F")
+}
+# The Buttons row is state-aware on both views: no dead labels idle,
+# mid-round, or after the game ends; hint/undo drop out when spent.
+expect {
+    idle = stdio_view(init(0))
+    live = run(["play"])
+    spent = run(["play", "hint", "hint", "undo"])
+    won = run(["play", "guess 16", "guess 212", "guess 152", "guess 92", "guess 97", "guess 7200"])
+    Str.contains(idle, "[play]") and !(Str.contains(idle, "[guess]")) and !(Str.contains(idle, "[hint]"))
+    and Str.contains(stdio_view(live), "[add1000]") and Str.contains(stdio_view(live), "[guess]")
+    and !(Str.contains(stdio_view(live), "[play]")) and !(Str.contains(stdio_view(live), "[next]"))
+    and !(Str.contains(buttons_of(spent), "[hint]")) and !(Str.contains(buttons_of(spent), "[undo]"))
+    and Str.contains(stdio_view(won), "[next]") and !(Str.contains(stdio_view(won), "[hint]"))
+    and Str.contains(view(live), buttons_of(live)) and Str.contains(view(won), buttons_of(won))
+    and Str.contains(live.last_msg, "GOAL clear all 6 rounds")
+}
+# Losing a life at score 0 cannot re-earn the tries bonus: the -50
+# floors at 0, tries reset to 3, but misses stay counted, so the
+# round still awards only its base 100. Undo keeps the misses too.
+expect {
+    m = run(["play", "guess 1", "guess 1", "guess 1"])
+    done = update(m, 1, "guess 16")
+    undone = run(["play", "guess 1", "guess 1", "guess 1", "undo", "guess 16"])
+    m.game_lives == 2 and m.game_tries == 3 and m.game_misses == 3 and m.game_score == 0
+    and done.game_level == 2 and done.game_score == 100
+    and undone.game_level == 2 and undone.game_score == 100 and undone.game_lives == 2
+}
+# The tape is an oracle if shown mid-round (it can hold the exact
+# conversion being asked), so every player-facing surface hides it
+# while a round is live and shows it again after quit; the snapshot
+# still carries it.
+expect {
+    m = run(["10 mi to km", "play"])
+    quit = update(m, 1, "quit")
+    !(Str.contains(stdio_view(m), "16.09344")) and !(Str.contains(view(m), "16.09344"))
+    and !(Str.contains(records(m), "16.09344"))
+    and Str.contains(stdio_view(quit), "16.09344")
+    and restore(snapshot(m)).tape == m.tape
+}
+# Eight quantity variants: seeds 4-7 ask new quantities, and a seed-4
+# perfect run wins (24, 50, 122, 69, 32, 14400).
+expect {
+    Str.contains(update(init(4), 1, "play").last_msg, "15 mi to km")
+    and Str.contains(update(init(7), 1, "play").last_msg, "50 mi to km")
+    and Str.contains(update(init(8), 1, "play").last_msg, "10 mi to km")
+    and List.fold(["play", "guess 24", "guess 50", "guess 122", "guess 69", "guess 32", "guess 14400"], init(4), |acc, line| update(acc, 1, line)).game_score == 2550
+}
+# Forged score/difficulty coherence: no score is reachable before
+# round 1 is cleared, and difficulty never exceeds the campaign.
+expect {
+    r = restore("{\"steps\":0,\"supplied\":[],\"tape\":[],\"game_level\":1,\"game_status\":1,\"game_lives\":3,\"game_tries\":3,\"game_score\":9999,\"game_streak\":6,\"game_campaign\":0,\"game_difficulty\":5}")
+    r.game_score == 0 and r.game_streak == 0 and r.game_difficulty == 0 and r.game_lives == 3
+}
+# The button guess and misses survive snapshot/restore; a legacy
+# mid-round snapshot without them derives misses from tries left.
+expect {
+    m = run(["play", "add10", "add1"])
+    r = restore(snapshot(m))
+    legacy = restore("{\"steps\":3,\"supplied\":[],\"tape\":[],\"game_level\":1,\"game_status\":1,\"game_lives\":3,\"game_tries\":2}")
+    r.game_pending == 11 and Str.contains(r.last_msg, "Button guess 11")
+    and update(r, 1, "add1").game_pending == 12
+    and update(update(r, 1, "add1"), 1, "add1").game_pending == 13
+    and legacy.game_misses == 1 and update(legacy, 1, "guess 16").game_score == 125
+}
+# Empty lines, tabs and a capitalised TO are never silent/dead input.
+expect {
+    Str.contains(run(["play", ""]).last_msg, "Round 1/6")
+    and run(["play", ""]).game_tries == 3
+    and Str.contains(run([""]).last_msg, "READY")
+    and result_of("1 mi TO km") == "RESULT 1.609344 km"
+    and run(["play", "guess\t16"]).game_level == 2
+    and run(["\tplay\t"]).game_status == 1
+    and result_of("1 mi\tto\tkm") == "RESULT 1.609344 km"
+}
+# Reset preserves the tape as well as supplied rates, mid-game too.
+expect {
+    m = run(["rate USD 1.25", "1 mi to km", "play", "guess 16", "reset"])
+    m.game_status == 0 and m.supplied == ["USD"] and List.len(m.tape) == 1
+    and Str.contains(m.last_msg, "tape and supplied rates kept")
+    and Str.contains(update(m, 1, "play").last_msg, "20 mi to km")
 }

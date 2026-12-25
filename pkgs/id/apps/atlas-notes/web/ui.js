@@ -626,99 +626,166 @@ openSession(reader.value).then(() => {
 });
 
 // Arcade challenge: mirrors challenge.py. Local only; no session or note access.
+// Button labels are the verbatim typed commands from the Buttons: row.
 const CHALLENGE_ROUNDS = [
-  ["Round 1: Which word finds both sample notes when you search?", ["orchard"], "It is in both sample sentences."],
-  ["Round 2: Which note can Reader A grant to Reader B? (note-a or note-b)", ["note-a", "a"], "Note B stays with Reader A."],
-  ["Round 3: After the grant, which revision of note-a can Reader B open? (like r2)", ["r2", "note-a@r2", "note-a r2"], "The current spring-grafts revision."],
-  ["Round 4: Reader B downloaded a copy, then Reader A revoked. Can revocation recall that copy? (yes or no)", ["no", "cannot", "can't", "never"], "Downloaded snapshots stay with recipients."],
+  ["Round 1: Which word finds both sample notes when you search?", ["orchard"], "It appears in both sample sentences."],
+  ["Round 2: Which note can Reader A grant to Reader B? (note-a or note-b)", ["note-a", "a"], "One note always stays with Reader A."],
+  ["Round 3: After the grant, which revision of note-a can Reader B open? (like r2)", ["r2", "note-a@r2", "note-a r2"], "Think of the current, granted revision."],
+  ["Round 4: Reader B downloaded a copy, then Reader A revoked. Can revocation recall that copy? (yes or no)", ["no", "cannot", "can't", "never"], "Copies and grants have different lifetimes."],
   ["Round 5: What selector type does a citation use to quote a passage?", ["textquoteselector", "text quote selector"], "From the Web Annotation model."],
-  ["Round 6: Revealing a Study Card rechecks what before showing the answer?", ["access", "current access", "permission", "grant"], "The reader, publication, revision, digest and selector are checked again."],
-  ["Round 7 DANGER: A copy-answer file holds the answer in plaintext. Does revoking the source remove that copy? (yes or no)", ["no", "cannot", "can't", "never"], "Anyone with the file can still read it."],
-  ["Round 8 DANGER: A note is replaced with identical words. Is an earlier card reference still available? (available or unavailable)", ["unavailable", "no", "not available"], "Replacement makes the earlier reference unavailable, even with identical words."],
+  ["Round 6: Revealing a Study Card rechecks what before showing the answer?", ["access", "current access", "permission", "grant"], "Several identifiers are checked again at reveal time."],
+  ["Round 7 DANGER: A copy-answer file holds the answer in plaintext. Does revoking the source remove that copy? (yes or no)", ["no", "cannot", "can't", "never"], "Plaintext files answer to whoever holds them."],
+  ["Round 8 DANGER: A note is replaced with identical words. Is an earlier card reference still available? (available or unavailable)", ["unavailable", "no", "not available"], "Identity is more than the words on the page."],
 ];
+const HINT_LIMIT = 3, HINT_COST = 25, MAX_LEVEL = 9;
 const challengeStatus = document.querySelector("#challenge-status");
 const challengeAnswer = document.querySelector("#challenge-answer");
 const challengeSnapshot = document.querySelector("#challenge-snapshot");
 let game = null;
-const challengeMax = () => CHALLENGE_ROUNDS.reduce((sum, _r, i) => sum + 100 + 75 * i, 0);
+const livesForLevel = level => Math.max(1, 3 - (level - 1));
+const challengeMax = level => level * CHALLENGE_ROUNDS.reduce((sum, _r, i) => sum + 100 + 75 * i, 0);
 const challengeGrade = () => {
-  const ratio = game.score / challengeMax();
+  const ratio = game.score / challengeMax(game.level);
   return ratio >= 0.9 ? "S" : ratio >= 0.75 ? "A" : ratio >= 0.55 ? "B"
     : ratio >= 0.35 ? "C" : ratio >= 0.15 ? "D" : "F";
 };
+const challengeButtons = () => game.phase === "playing"
+  ? "answer | hint | challenge-snapshot | restart"
+  : game.phase === "feedback" ? "next | challenge-snapshot | restart"
+  : "challenge | restart | challenge-snapshot";
 function showChallenge(extra) {
-  if (!game) { challengeStatus.textContent = "Press Start challenge. Goal: survive all eight rounds."; return; }
-  const head = "Score " + game.score + " · Streak " + game.streak + " · Lives " +
-    game.lives + " · Round " + Math.min(game.round + 1, 8) + "/8";
+  if (!game) {
+    challengeStatus.textContent = "GOAL: survive all 8 rounds. Type challenge to start.\nButtons: challenge";
+    return;
+  }
+  const head = "GOAL: survive all 8 rounds at level " + game.level + " (" +
+    livesForLevel(game.level) + " lives, points x" + game.level +
+    "); a wrong answer costs a life.\nScore " + game.score + " · Streak " +
+    game.streak + " · Lives " + game.lives + " · Round " +
+    Math.min(game.round + 1, 8) + "/8 · Hints " + game.hints_used + "/" + HINT_LIMIT +
+    (game.hint_debt ? " · Hint debt " + game.hint_debt : "");
   let body;
-  if (game.phase === "won") body = "You win! Grade " + challengeGrade() + ". Press Restart to play again.";
-  else if (game.phase === "lost") body = "Out of lives — you lose. Grade " + challengeGrade() + ". Press Restart to retry.";
-  else if (game.phase === "feedback") body = game.last + " Press Next to continue.";
-  else body = CHALLENGE_ROUNDS[game.round][0];
-  const danger = game.lives === 1 && game.phase !== "won" ? " DANGER: one life left!" : "";
-  challengeStatus.textContent = head + danger + " — " + (extra ? extra + " " : "") + body;
+  if (game.phase === "won") body = "You win! Grade " + challengeGrade() +
+    ". Type challenge for level " + Math.min(game.level + 1, MAX_LEVEL) +
+    ", or restart to replay this level.";
+  else if (game.phase === "lost") body = "Out of lives — you lose. Grade " +
+    challengeGrade() + ". Type challenge or restart to retry this level.";
+  else if (game.phase === "feedback") body = game.last + "\nType next to continue.";
+  else body = CHALLENGE_ROUNDS[game.round][0] + "\nAnswer with: answer TEXT";
+  const danger = game.lives === 1 && (game.phase === "playing" || game.phase === "feedback")
+    ? " DANGER: one life left — one more wrong answer loses!" : "";
+  challengeStatus.textContent = head + danger + "\n" + (extra ? extra + "\n" : "") +
+    body + "\nButtons: " + challengeButtons();
 }
-function startChallenge() {
-  game = { round: 0, score: 0, streak: 0, best_streak: 0, lives: 3,
-           correct: 0, phase: "playing", hint_used: false, last: "" };
+function startChallenge(level, debt) {
+  game = { round: 0, score: -debt, streak: 0, best_streak: 0,
+           lives: livesForLevel(level), correct: 0, phase: "playing",
+           hint_used: false, last: "", level, hints_used: 0, hint_debt: debt };
   challengeAnswer.value = "";
   showChallenge();
 }
 document.querySelector("#challenge-start").addEventListener("click", () => {
-  if (!game || game.phase === "won" || game.phase === "lost") startChallenge();
-  else showChallenge();
+  if (!game) startChallenge(1, 0);
+  else if (game.phase === "won") startChallenge(Math.min(game.level + 1, MAX_LEVEL), game.hint_debt);
+  else if (game.phase === "lost") startChallenge(game.level, game.hint_debt);
+  else showChallenge("A game is already running (restart replays this level).");
 });
-document.querySelector("#challenge-restart").addEventListener("click", startChallenge);
+document.querySelector("#challenge-restart").addEventListener("click", () => {
+  if (!game) { showChallenge(); return; }
+  startChallenge(game.level, game.hint_debt); // level and hint debt preserved
+});
 document.querySelector("#challenge-submit").addEventListener("click", () => {
   if (!game) { showChallenge(); return; }
-  if (game.phase !== "playing") { showChallenge(); return; }
-  const given = challengeAnswer.value.trim().toLowerCase().replace(/\s+/g, " ");
-  const accepted = CHALLENGE_ROUNDS[game.round][1];
-  if (accepted.includes(given)) {
-    let points = 100 + 50 * game.round + 25 * game.streak;
+  if (game.phase !== "playing") { showChallenge("No round is open — nothing was answered."); return; }
+  const given = challengeAnswer.value.trim().toLowerCase().replace(/’/g, "'")
+    .replace(/\s+/g, " ").replace(/\s*@\s*/g, "@").replace(/^[ .!?]+|[ .!?]+$/g, "");
+  if (!given) { showChallenge("Type an answer first. No life lost."); return; }
+  if (CHALLENGE_ROUNDS[game.round][1].includes(given)) {
+    let points = game.level * (100 + 50 * game.round + 25 * game.streak);
     if (game.hint_used) points = Math.floor(points / 2);
     game.score += points; game.streak += 1; game.correct += 1;
     game.best_streak = Math.max(game.best_streak, game.streak);
     game.last = "Correct! +" + points + " points.";
   } else {
     game.lives -= 1; game.streak = 0;
-    game.last = "Wrong — that costs a life. Accepted: " + accepted[0] + ".";
+    game.last = "Wrong — that costs a life."; // accepted answer never revealed
   }
   game.hint_used = false;
   challengeAnswer.value = "";
-  game.phase = game.lives <= 0 ? "lost" : "feedback";
+  if (game.lives <= 0) { game.phase = "lost"; game.last += " No lives remain."; }
+  else game.phase = "feedback";
   showChallenge();
 });
 document.querySelector("#challenge-hint").addEventListener("click", () => {
-  if (!game || game.phase !== "playing") { showChallenge(); return; }
-  game.hint_used = true;
-  showChallenge("Hint (this round is worth half): " + CHALLENGE_ROUNDS[game.round][2]);
+  if (!game) { showChallenge(); return; }
+  if (game.phase !== "playing") { showChallenge("No hint now — hints only work while a round is open."); return; }
+  if (game.hint_used) { showChallenge("Hint already shown for this round (not charged again)."); return; }
+  if (game.hints_used >= HINT_LIMIT) { showChallenge("No hints left: the limit is " + HINT_LIMIT + " per game."); return; }
+  game.hint_used = true; game.hints_used += 1;
+  game.hint_debt += HINT_COST; game.score -= HINT_COST;
+  showChallenge("Hint (-" + HINT_COST + " points, this round is worth half; " +
+    (HINT_LIMIT - game.hints_used) + " left): " + CHALLENGE_ROUNDS[game.round][2]);
 });
 document.querySelector("#challenge-next").addEventListener("click", () => {
   if (!game) { showChallenge(); return; }
-  if (game.phase !== "feedback") { showChallenge(game.phase === "playing" ? "Answer the current round first." : ""); return; }
+  if (game.phase === "won" || game.phase === "lost") {
+    showChallenge("The game is finished — type challenge or restart."); return;
+  }
+  if (game.phase !== "feedback") { showChallenge("Answer the current round first."); return; }
   game.round += 1; game.last = "";
   if (game.round >= 8) { game.round = 7; game.phase = "won"; } else game.phase = "playing";
   showChallenge();
 });
 document.querySelector("#challenge-save").addEventListener("click", () => {
   if (!game) { showChallenge(); return; }
-  challengeSnapshot.value = JSON.stringify({ format: "id.atlas-challenge.v2", ...game });
+  const snap = { format: "id.atlas-challenge.v2", round: game.round, score: game.score,
+    streak: game.streak, best_streak: game.best_streak, lives: game.lives,
+    correct: game.correct, phase: game.phase, hint_used: game.hint_used, last: game.last };
+  if (game.level !== 1) snap.level = game.level;
+  if (game.hints_used) snap.hints_used = game.hints_used;
+  if (game.hint_debt) snap.hint_debt = game.hint_debt;
+  challengeSnapshot.value = JSON.stringify(snap);
 });
 document.querySelector("#challenge-restore").addEventListener("click", () => {
+  // Mirror challenge.py restore(): repair into the reachable-state envelope.
   try {
     const data = JSON.parse(challengeSnapshot.value);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("bad snapshot");
-    const clamp = (v, d, lo, hi) => Number.isFinite(Number(v)) && v !== undefined && v !== ""
-      ? Math.max(lo, Math.min(hi, Math.trunc(Number(v)))) : d;
-    game = { round: clamp(data.round, 0, 0, 7), score: clamp(data.score, 0, 0, challengeMax()),
-      streak: clamp(data.streak, 0, 0, 8), best_streak: clamp(data.best_streak, 0, 0, 8),
-      lives: clamp(data.lives, 3, 0, 3), correct: clamp(data.correct, 0, 0, 8),
-      phase: ["playing", "feedback", "won", "lost"].includes(data.phase) ? data.phase : "playing",
-      hint_used: data.hint_used === true, last: typeof data.last === "string" ? data.last : "" };
-    if (game.lives === 0 && (game.phase === "playing" || game.phase === "feedback")) game.phase = "lost";
+    const int = (v, d, lo, hi) => Number.isInteger(v) ? Math.max(lo, Math.min(hi, v)) : d;
+    const level = int(data.level, 1, 1, MAX_LEVEL);
+    const startLives = livesForLevel(level);
+    const round = int(data.round, 0, 0, 7);
+    let phase = ["playing", "feedback", "won", "lost"].includes(data.phase) ? data.phase : "playing";
+    if (phase === "won" && round !== 7) phase = "feedback";
+    const answered = phase === "playing" ? round : round + 1;
+    let correct = int(data.correct, answered, 0, answered);
+    let wrong = answered - correct;
+    if (wrong >= startLives) { correct = answered - startLives; wrong = startLives;
+      if (phase !== "lost") phase = "lost"; }
+    const lives = startLives - wrong;
+    if (phase === "lost" && lives > 0) phase = answered ? "feedback" : "playing";
+    if (phase === "won" && (answered < 8 || lives <= 0)) phase = "feedback";
+    let hintsUsed = int(data.hints_used, 0, 0, HINT_LIMIT);
+    const hintUsed = data.hint_used === true && phase === "playing";
+    if (hintUsed) hintsUsed = Math.max(1, hintsUsed);
+    let debt = int(data.hint_debt, HINT_COST * hintsUsed, 0, HINT_COST * HINT_LIMIT * 10);
+    debt = Math.max(debt, HINT_COST * hintsUsed);
+    debt = Math.ceil(debt / HINT_COST) * HINT_COST;
+    const best = Array.from({ length: answered }, (_v, i) => 100 + 75 * i)
+      .sort((a, b) => b - a).slice(0, correct).reduce((s, v) => s + v, 0);
+    const cap = level * best - debt;
+    const streak = int(data.streak, 0, 0, correct);
+    game = { round, score: int(data.score, -debt, -debt, cap), streak,
+      best_streak: int(data.best_streak, streak, streak, correct), lives, correct,
+      phase, hint_used: hintUsed,
+      last: /^(Correct! \+\d+ points\.|Wrong — that costs a life\.( No lives remain\.)?)$/.test(data.last)
+        ? data.last : "",
+      level, hints_used: hintsUsed, hint_debt: debt };
     showChallenge("Snapshot restored.");
-  } catch { challengeStatus.textContent = "That snapshot is not valid challenge JSON."; }
+  } catch {
+    if (game) showChallenge("That snapshot is not valid challenge JSON — nothing changed.");
+    else challengeStatus.textContent = "That snapshot is not valid challenge JSON — nothing changed.";
+  }
 });
 challengeAnswer.addEventListener("keydown", event => {
   if (event.key === "Enter") document.querySelector("#challenge-submit").click();
