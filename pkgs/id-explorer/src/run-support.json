@@ -568,5 +568,72 @@
     "time_trial": [
       "stunt-bike-trials"
     ]
+  },
+  "lineModeOff": [
+    "ant-colony-sim",
+    "atlas-notes",
+    "bricks",
+    "defender-scroll",
+    "light-trails",
+    "meeting-planner",
+    "pacifism",
+    "paddle-ball",
+    "rhythm-lanes",
+    "space-invaders",
+    "trio-drop",
+    "twinstick-arena"
+  ],
+  "cliCommands": {
+    "atlas-notes": [
+      "reader",
+      "publish",
+      "grant",
+      "revoke",
+      "search",
+      "inspect",
+      "open",
+      "date",
+      "save-date",
+      "cancel-date",
+      "export",
+      "graph",
+      "cite",
+      "resolve",
+      "card",
+      "review",
+      "confirm",
+      "cancel",
+      "cards",
+      "reveal",
+      "deck",
+      "copy-answer",
+      "forget",
+      "remember",
+      "miss",
+      "day",
+      "progress",
+      "challenge",
+      "answer",
+      "hint",
+      "next",
+      "challenge-snapshot",
+      "challenge-restore"
+    ],
+    "codenames": [
+      "as",
+      "clue",
+      "guess",
+      "end",
+      "reveal"
+    ],
+    "meeting-planner": [
+      "plan",
+      "calendar",
+      "draft",
+      "portable",
+      "review",
+      "prune-expired",
+      "serve"
+    ]
   }
 }
