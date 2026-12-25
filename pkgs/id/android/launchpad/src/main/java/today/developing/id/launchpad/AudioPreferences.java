@@ -69,6 +69,10 @@ final class AudioPreferences {
         return Math.max(MIN_PERCENT, Math.min(MAX_PERCENT, value));
     }
 
+    private static int clampPercent(long value) {
+        return (int) Math.max(0L, Math.min(100L, value));
+    }
+
     private static boolean parseBool(JSONObject obj, String key, boolean fallback) {
         if (!obj.has(key)) return fallback;
         Object raw = obj.opt(key);
@@ -79,13 +83,13 @@ final class AudioPreferences {
         if (obj.has(pctKey)) {
             Object raw = obj.opt(pctKey);
             if (raw instanceof Number n && Double.isFinite(n.doubleValue())) {
-                return clampPercent((int) Math.round(n.doubleValue()));
+                return clampPercent(Math.round(n.doubleValue()));
             }
         }
         if (obj.has(floatKey)) {
             Object raw = obj.opt(floatKey);
             if (raw instanceof Number n && Double.isFinite(n.doubleValue())) {
-                return clampPercent((int) Math.round(n.doubleValue() * 100.0));
+                return clampPercent(Math.round(n.doubleValue() * 100.0));
             }
         }
         return fallback;
@@ -110,6 +114,11 @@ final class AudioPreferences {
         } catch (JSONException invalid) {
             return null;
         }
+    }
+
+    static AudioPreferences decodeOrDefault(String raw) {
+        AudioPreferences parsed = decode(raw);
+        return parsed != null ? parsed : DEFAULT;
     }
 
     String encode() {
@@ -160,6 +169,30 @@ final class AudioPreferences {
         return !isAudible();
     }
 
+    boolean isDefault() {
+        return equals(DEFAULT);
+    }
+
+    boolean isMusicSuppressedByReducedMotion() {
+        return !muted && music && musicPercent > 0 && reducedMotion;
+    }
+
+    AudioPreferences toggleMuted() {
+        return withMuted(!muted);
+    }
+
+    AudioPreferences adjustSfxPercent(int delta) {
+        long target = (long) sfxPercent + (long) delta;
+        int clamped = (int) Math.max(0L, Math.min(100L, target));
+        return withSfxPercent(clamped);
+    }
+
+    AudioPreferences adjustMusicPercent(int delta) {
+        long target = (long) musicPercent + (long) delta;
+        int clamped = (int) Math.max(0L, Math.min(100L, target));
+        return withMusicPercent(clamped);
+    }
+
     AudioPreferences withSfx(boolean enabled) {
         return new AudioPreferences(muted && !enabled, enabled, music,
                 sfxPercent, musicPercent, haptics, captions, reducedMotion);
@@ -175,6 +208,10 @@ final class AudioPreferences {
                 sfxPercent, musicPercent, haptics, captions, reducedMotion);
     }
 
+    AudioPreferences toggleMuted() {
+        return withMuted(!muted);
+    }
+
     AudioPreferences withSfxPercent(int value) {
         int next = clampPercent(value);
         return new AudioPreferences(muted && next == 0, next > 0, music,
@@ -185,6 +222,14 @@ final class AudioPreferences {
         int next = clampPercent(value);
         return new AudioPreferences(muted && next == 0, sfx, next > 0,
                 sfxPercent, next, haptics, captions, reducedMotion);
+    }
+
+    AudioPreferences withVolumes(int nextSfxPercent, int nextMusicPercent) {
+        int nextSfx = clampPercent(nextSfxPercent);
+        int nextMusic = clampPercent(nextMusicPercent);
+        boolean nextMuted = muted && nextSfx == 0 && nextMusic == 0;
+        return new AudioPreferences(nextMuted, nextSfx > 0, nextMusic > 0,
+                nextSfx, nextMusic, haptics, captions, reducedMotion);
     }
 
     AudioPreferences withHaptics(boolean value) {
