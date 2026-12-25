@@ -39,7 +39,7 @@ final class HostedLinks {
     private static final int MAX_ID = 4096;
     private static final Pattern COMPACT = Pattern.compile("id:[a-zA-Z0-9]");
     private static final Pattern UNSAFE = Pattern.compile(
-            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\\\@\\uFFFD]|"
+            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\\\@\\uFFFD]|//|"
             + "(?:^|[?&#;])(?:android|native-google|pair|cap|capability|secret|token|access_token|"
             + "password|auth|key|credential|session|invite)=", Pattern.CASE_INSENSITIVE);
     private HostedLinks() {}
@@ -54,6 +54,23 @@ final class HostedLinks {
                     || (id.getFragment() != null && UNSAFE.matcher(id.getFragment()).find())) return null;
             return OPEN + URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("*", "%2A");
         } catch (IOException | IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+    private static String compactPreview(String value) {
+        String safe = compact(value);
+        if (safe != null) return safe;
+        if (value == null || !value.startsWith("id:")) return null;
+        String rawQuery = queryOfRaw(value);
+        if (!hasCrossOriginRedirect(rawQuery) || !value.contains("https://")) return null;
+        // The preview transports this whole compact link as encoded fragment data. Permit
+        // an explicit HTTPS redirect marker there so it can be flagged for confirmation;
+        // the normal incoming-link path still rejects URI authorities in compact IDs.
+        String validationValue = value.replace("https://", "https:");
+        if (compact(validationValue) == null) return null;
+        try {
+            return OPEN + URLEncoder.encode(value, "UTF-8").replace("+", "%20").replace("*", "%2A");
+        } catch (IOException malformed) {
             return null;
         }
     }
@@ -527,7 +544,7 @@ final class HostedLinks {
             return invalidPreview(raw, "Invalid or unsupported link");
         }
         if (raw.startsWith("id:")) {
-            String storeUrl = compact(raw);
+            String storeUrl = compactPreview(raw);
             if (storeUrl == null) {
                 return invalidPreview(raw, "Invalid or unsafe id: link");
             }
