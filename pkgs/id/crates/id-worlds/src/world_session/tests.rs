@@ -3581,6 +3581,51 @@ mod tests {
         let reply = joined.next().await.unwrap();
         assert_eq!(reply["type"], "document");
         assert_eq!(reply["text"], "plain notes");
+
+        // A joined-session failure carries a stable code, keeps the shell's
+        // words, and leaves the session up (#30953).
+        joined
+            .say(serde_json::json!({"type":"document","capability": token.expose(),"name":"missing.md"}))
+            .await;
+        let reply = joined.next().await.unwrap();
+        assert_eq!(reply["type"], "error");
+        assert_eq!(reply["code"], "document_fetch_failed");
+        assert_eq!(reply["message"], "document not found");
+        joined
+            .say(serde_json::json!({"type":"document","capability": token.expose(),"name":"guide.md"}))
+            .await;
+        let reply = joined.next().await.unwrap();
+        assert_eq!(reply["type"], "document");
+        assert_eq!(reply["text"], "# guide\nhello");
+    }
+
+    #[tokio::test]
+    async fn a_joined_documents_listing_without_a_store_is_a_coded_refusal() {
+        // No blob store: the listing fails, coded, and the session stays up
+        // for the next frame (#30953).
+        let svc = service(None);
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let mut joined = Peer::connect(svc, SessionConfig::default());
+        joined
+            .say(serde_json::json!({"type":"join","capability": token.expose()}))
+            .await;
+        assert_eq!(joined.next().await.unwrap()["type"], "snapshot");
+        joined
+            .say(serde_json::json!({"type":"documents","capability": token.expose()}))
+            .await;
+        let reply = joined.next().await.unwrap();
+        assert_eq!(reply["type"], "error");
+        assert_eq!(reply["code"], "documents_fetch_failed");
+        assert_eq!(reply["message"], "documents unavailable");
+        joined
+            .say(serde_json::json!({"type":"documents","capability": token.expose(),"prefix":"a"}))
+            .await;
+        let again = joined.next().await.expect("the session is still up");
+        assert_eq!(again["code"], "documents_fetch_failed");
     }
 
     #[test]
