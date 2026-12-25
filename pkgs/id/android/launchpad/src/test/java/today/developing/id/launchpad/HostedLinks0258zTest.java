@@ -136,7 +136,7 @@ public class HostedLinks0258zTest {
         assertFalse(HostedLinks.embeddedImage(Catalog.STORE, validPng, false));
         assertFalse(HostedLinks.embeddedImage(HostedLinks.PAGES, "data:image/svg+xml;base64,PHN2Zz4=", false));
         // Unaligned base64 length (not divisible by 4).
-        assertFalse(HostedLinks.embeddedImage(HostedLinks.PAGES, "data:image/png;base64,iVBORw0KGgoA", false));
+        assertFalse(HostedLinks.embeddedImage(HostedLinks.PAGES, "data:image/png;base64,iVBORw0KGgo", false));
 
         // Exceeding 140 KiB decoded payload fails closed.
         StringBuilder oversized = new StringBuilder("data:image/png;base64,iVBORw0KGgo");

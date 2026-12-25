@@ -39,7 +39,7 @@ final class HostedLinks {
     private static final int MAX_ID = 4096;
     private static final Pattern COMPACT = Pattern.compile("id:[a-zA-Z0-9]");
     private static final Pattern UNSAFE = Pattern.compile(
-            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\\\@\\uFFFD]|//|"
+            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\\\@\\uFFFD]|"
             + "(?:^|[?&#;])(?:android|native-google|pair|cap|capability|secret|token|access_token|"
             + "password|auth|key|credential|session|invite)=", Pattern.CASE_INSENSITIVE);
     private HostedLinks() {}
