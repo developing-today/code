@@ -108,11 +108,6 @@ final class NotebookDocument {
         String mime = mimeForFormat(format);
         if (mime == null) throw new IOException("Unsupported export type.");
         Object rawName = fields.opt("name");
-        String stem = rawName instanceof String ? (String) rawName : "Notebook";
-        if (stem.toLowerCase(Locale.ROOT).endsWith("." + format)) {
-            stem = stem.substring(0, stem.length() - format.length() - 1);
-        }
-        if (!SAFE_STEM.matcher(stem).matches()) stem = "Notebook";
         String stem = sanitizeStem(rawName instanceof String ? (String) rawName : null, format);
         String text = fields.getString("text");
         if (text.length() > EXPORT_LIMIT) throw new IOException("Export exceeds 1 MiB.");
