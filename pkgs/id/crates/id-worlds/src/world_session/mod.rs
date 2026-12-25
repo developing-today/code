@@ -64,6 +64,10 @@ const DOCUMENTS_FETCH_FAILED_CODE: &str = "documents_fetch_failed";
 /// Identifies a failed `document` read in a joined session (#30953).
 const DOCUMENT_FETCH_FAILED_CODE: &str = "document_fetch_failed";
 
+/// Identifies a refused `blob_put` in a joined session (#32029): the
+/// session stays up, so a client shows the refusal and goes on.
+const BLOB_PUT_FAILED_CODE: &str = "blob_put_failed";
+
 /// Re-exported so `crate::world_session::MAX_FRAME_BYTES` keeps working: the
 /// limit now lives in [`crate::frames`] so the crate builds without the
 /// `world` feature.
@@ -1518,8 +1522,13 @@ async fn handle_client_frame<I: SessionIo>(
         }
         ClientFrame::BlobPut { hash, data_base64 } => {
             if data_base64.len() > 5464 {
-                return send_error(service.frame_meter(), io, "blob payload exceeds 4096 bytes")
-                    .await;
+                return send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some(BLOB_PUT_FAILED_CODE),
+                    "blob payload exceeds 4096 bytes",
+                )
+                .await;
             }
             match world
                 .blob_put_from_session(
@@ -1541,7 +1550,13 @@ async fn handle_client_frame<I: SessionIo>(
                 }
                 Err(error) => {
                     let message = format!("{error:#}");
-                    return send_error(service.frame_meter(), io, &message).await;
+                    return send_error_with_code(
+                        service.frame_meter(),
+                        io,
+                        Some(BLOB_PUT_FAILED_CODE),
+                        &message,
+                    )
+                    .await;
                 }
             }
         }
