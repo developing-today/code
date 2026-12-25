@@ -36,3 +36,5 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/program/build.
 nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/stdio/build.sh
 ```
+
+Buttons/arrows steer like WASD (`[^][<][v][>] [X break] [N step] [G burn] [Reset]`). Score is live (10/saved − 5/burnt); a win adds 1000 + 25 per unspent break. `reset` keeps the difficulty; `next` after a win deals a new forest.
