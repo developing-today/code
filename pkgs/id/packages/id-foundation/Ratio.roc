@@ -276,6 +276,49 @@ Ratio := {}.{
     ## Compute the ceiling percentage `ceil(100 * numerator / denominator)` without intermediate overflow.
     percent_ceil : Fraction -> Try(U64, [ZeroDenominator, Overflow])
     percent_ceil = |fraction| scale_ceil(fraction, 100)
+
+    ## Compute `nearest(numerator * factor / denominator)` (half-up) without overflowing intermediate products.
+    scale_nearest : Fraction, U64 -> Try(U64, [ZeroDenominator, Overflow])
+    scale_nearest = |fraction, factor| {
+        if fraction.denominator == 0 {
+            Err(ZeroDenominator)
+        } else {
+            q0 = fraction.numerator / fraction.denominator
+            r0 = fraction.numerator % fraction.denominator
+            if factor > 0 and q0 > 18446744073709551615 / factor {
+                Err(Overflow)
+            } else {
+                base_q = q0 * factor
+                rem = mul_div_rem_pair(fraction.denominator, factor, 0, r0, 0, 0)
+                if rem.q > 18446744073709551615 - base_q {
+                    Err(Overflow)
+                } else {
+                    floored = base_q + rem.q
+                    if rem.r >= fraction.denominator - rem.r {
+                        if floored == 18446744073709551615 {
+                            Err(Overflow)
+                        } else {
+                            Ok(floored + 1)
+                        }
+                    } else {
+                        Ok(floored)
+                    }
+                }
+            }
+        }
+    }
+
+    ## Compute the nearest percentage `nearest(100 * numerator / denominator)` without intermediate overflow.
+    percent_nearest : Fraction -> Try(U64, [ZeroDenominator, Overflow])
+    percent_nearest = |fraction| scale_nearest(fraction, 100)
+
+    ## Compute the ceiling permille `ceil(1000 * numerator / denominator)` without intermediate overflow.
+    permille_ceil : Fraction -> Try(U64, [ZeroDenominator, Overflow])
+    permille_ceil = |fraction| scale_ceil(fraction, 1000)
+
+    ## Compute the ceiling basis points `ceil(10_000 * numerator / denominator)` without intermediate overflow.
+    basis_points_ceil : Fraction -> Try(U64, [ZeroDenominator, Overflow])
+    basis_points_ceil = |fraction| scale_ceil(fraction, 10000)
 }
 
 gcd : U64, U64 -> U64
@@ -504,3 +547,19 @@ expect Ratio.scale_ceil({ numerator: 1, denominator: 0 }, 10) == Err(ZeroDenomin
 expect Ratio.percent_ceil({ numerator: 2, denominator: 3 }) == Ok(67)
 expect Ratio.percent_ceil({ numerator: 3, denominator: 4 }) == Ok(75)
 expect Ratio.percent_ceil({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)
+expect Ratio.scale_nearest({ numerator: 2, denominator: 3 }, 100) == Ok(67)
+expect Ratio.scale_nearest({ numerator: 1, denominator: 3 }, 100) == Ok(33)
+expect Ratio.scale_nearest({ numerator: 1, denominator: 2 }, 3) == Ok(2)
+expect Ratio.scale_nearest({ numerator: 1, denominator: 3 }, 0) == Ok(0)
+expect Ratio.scale_nearest({ numerator: 18446744073709551614, denominator: 18446744073709551615 }, 100) == Ok(100)
+expect Ratio.scale_nearest({ numerator: 18446744073709551615, denominator: 1 }, 2) == Err(Overflow)
+expect Ratio.scale_nearest({ numerator: 1, denominator: 0 }, 10) == Err(ZeroDenominator)
+expect Ratio.percent_nearest({ numerator: 2, denominator: 3 }) == Ok(67)
+expect Ratio.percent_nearest({ numerator: 1, denominator: 3 }) == Ok(33)
+expect Ratio.percent_nearest({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)
+expect Ratio.permille_ceil({ numerator: 2, denominator: 3 }) == Ok(667)
+expect Ratio.permille_ceil({ numerator: 3, denominator: 4 }) == Ok(750)
+expect Ratio.permille_ceil({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)
+expect Ratio.basis_points_ceil({ numerator: 2, denominator: 3 }) == Ok(6667)
+expect Ratio.basis_points_ceil({ numerator: 3, denominator: 4 }) == Ok(7500)
+expect Ratio.basis_points_ceil({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)

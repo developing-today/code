@@ -6,7 +6,13 @@ A deterministic single-player warehouse puzzle for `roc-world`,
 Push every crate onto a goal. Walls block, crates can only be pushed (never
 pulled), and only one crate moves at a time. Every step is a move; a step
 that shoves a crate is also a push. When every crate sits on a goal the
-episode is cleared and its best (fewest moves) is kept.
+episode is cleared, graded S/A/B/C/D by moves and pushes against the
+episode's par (the recorded solution), and its best (fewest moves) is kept.
+`give up` loses the episode instead. Either way `next` advances to the next
+episode, wrapping from the last back to the first. The view always shows a
+`GOAL:` line with par and a `DANGER:` line: a crate hugging a wall off its
+goal is flagged, and a crate cornered (or locked in a solid 2x2 block) off
+its goal is deadlocked and can never move again.
 
 ## Episodes and seeds
 
@@ -18,34 +24,52 @@ solution for each.
 
 ## Controls
 
+The view ends with a state-aware `Buttons: [...]` row — directions, Undo
+(once there is a step to take back), Reset, Hint and Give Up while playing;
+Undo/Reset/Give Up when deadlocked; Next/Reset after a clear or a loss.
+Every button label works exactly as typed, in any case, with or without
+its brackets (`[Give Up]`, `give up` and `GIVEUP` are the same command),
+so the d-pad deck, text and terminal all speak one command set. Aliases
+are canonicalised before they reach the history tape.
+
 | Surface     | Action                                                                                    |
 | ----------- | ----------------------------------------------------------------------------------------- |
-| stdio, text | `u`, `d`, `l`, `r` (or `up`, `down`, `left`, `right`); a run such as `uurd` steps in turn |
-| stdio, text | `undo` takes back the last step; `restart` lays the episode out again                     |
-| stdio, text | `episode <1-7>` switches episode; `new <seed>` starts over                                |
+| buttons     | `[Up]` `[Left]` `[Down]` `[Right]` `[Undo]` `[Reset]` `[Hint]` `[Give Up]` `[Next]` (state-aware) |
+| stdio, text | `u`/`d`/`l`/`r`, `up`/`down`/`left`/`right`, arrows (escape or `↑↓←→`), `^`/`<`/`v`/`>`; a run such as `uurd`, or direction words in a row, steps in turn |
+| stdio, text | WASD contributes `w`/`a`/`s` and vim `h`/`j`/`k`: legacy letters win their collisions, so `d` is down and `l` is left — use Right or `>` for right |
+| stdio, text | `undo` takes back the last step (one grade point each); `reset`/`restart` lays the same episode out again, keeping level, seed, best scores, hints and undos |
+| stdio, text | `hint` (max 3 per episode, three grade points each) names the next solution step while you are on the known solution line, and says so when you are off it |
+| stdio, text | `give up` loses the episode; `next` (after a clear or a loss) advances, wrapping after episode 7 |
+| stdio, text | `episode <1-7>` switches episode; `new <seed>` starts over; `help` lists commands |
 | stdio, text | `trace` toggles `id.replay-overlay/v1` JSON; `graph` toggles ID-graph op export           |
 | web, world  | Click a cell next to the player to step there. Pointer `x` is the column and `y` the row. |
 
-A run applies whole or not at all. Illegal commands (a step into a wall, a
-push against a wall or another crate, nothing to undo, or a step after the
-episode is cleared) leave the state unchanged. The view draws `#` walls,
-`.` goals, `$` crates, `*` crates on goals and `@` or `+` for the player,
-and warns when a crate is pressed into a corner off its goal, where it can
-never move again.
+A run applies whole or not at all. Every refused command is free — board,
+moves, pushes and history are unchanged — and the view's `Notice:` line
+says why: a wall or crate blocking the step (and which step of a run
+failed), nothing to undo, hints exhausted, Next still locked, extra words,
+an unknown command, a click too far away, or a step after the episode was
+cleared or lost. The view draws `#` walls, `.` goals, `$` crates, `*`
+crates on goals and `@` or `+` for the player.
 
 ## State and replay overlay export
 
-`app.toml` (`id = "sokoban"`, `version = "0.1.0"`, route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_model| "{}"` and contains 34 `expect` checks).
-`snapshot` holds the seed and the history of every step, undo, restart and
-episode change; `restore` replays it from the seed and restores a fresh
-seed-zero game if any command does not apply or the board disagrees.
-`records` shows the whole board, the counters, the deadlock flag, the
-best scores, and adds:
+`app.toml` (`id = "sokoban"`, `version = "0.1.0"`, route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_model| "{}"` and contains 56 `expect` checks).
+`snapshot` holds the seed and the canonical history of every step, undo,
+restart, hint, give-up, next and episode change; `restore` replays it from
+the seed and restores a fresh seed-zero game if any command does not apply
+or a checked field disagrees with the replay. `pushes`, `hints`, `undos`
+and `lost` are additive version-1 fields, so a legacy snapshot without them
+still restores, while one that carries them must agree with the replay. A
+refusal notice is not recorded, so restoring after a refused command drops
+the notice. `records` shows the whole board, the counters, par, grade,
+hints, undos, the deadlock and lost flags, the notice, the best scores,
+and adds:
 
 - `replay_trace`: `id.replay-overlay/v1` multi-attempt trace compatible with
-  `pkgs/id-explorer/player/replay-overlay.mjs` (splits attempts on `restart`
-  and `episode <k>`, recording `spawn`/`move`/`push`/`undo`/`deadlock`/`cleared`
-  frames and failure markers with `cause: "deadlock" | "restart" | "episode_change" | "in_progress"`).
+  `pkgs/id-explorer/player/replay-overlay.mjs` (splits attempts on `restart`,
+  `next` and `episode <k>`, recording `spawn`/`move`/`push`/`undo`/`hint`/`gave_up`/`deadlock`/`cleared`
+  frames and failure markers with `cause: "deadlock" | "giveup" | "restart" | "episode_change" | "in_progress"`).
 - `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`
   wrapping the trace document, metadata properties, and `produced_by` link.
 
@@ -63,4 +87,4 @@ node pkgs/id/apps/sokoban/test-web.mjs
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
-Buttons: [^] [<] [v] [>] [Undo] [Restart] [Next]. WASD/arrows/click work; text runs (uurd), episode/trace/graph/new stay available; ~ pops out the terminal.
+Buttons: [Up] [Left] [Down] [Right] [Reset] [Hint] [Give Up] (state-aware: Undo appears after a move, Next/Reset after a clear or loss). Labels work as typed; u/d/l/r runs, WASD W/A/S, vim H/J/K, arrows and click work; episode/trace/graph/new stay available; ~ pops out the terminal.
