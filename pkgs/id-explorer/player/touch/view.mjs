@@ -269,19 +269,41 @@ export function createTouch(id, { send, active = () => true }) {
   const getWin = view => getDoc()?.defaultView ?? view ?? (typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null));
 
   function bindHoldListener(target, type, fn, opts) {
-    if (!target || typeof target.addEventListener !== "function") return;
-    target.addEventListener(type, fn, opts);
-    holdBag.push([target, type, fn, opts]);
+    if (!target || typeof target.addEventListener !== "function") return true;
+    try {
+      if (opts !== undefined) target.addEventListener(type, fn, opts);
+      else target.addEventListener(type, fn);
+      holdBag.push([target, type, fn, opts]);
+      return true;
+    } catch {
+      if (opts !== undefined) {
+        try {
+          target.addEventListener(type, fn);
+          holdBag.push([target, type, fn, undefined]);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
   }
   function detachHoldGlobals() {
     if (holdAbort) {
-      holdAbort.abort();
+      const ac = holdAbort;
       holdAbort = null;
+      try { ac.abort(); } catch {}
     }
     while (holdBag.length) {
       const [target, type, fn, opts] = holdBag.pop();
       if (typeof target?.removeEventListener === "function") {
-        try { target.removeEventListener(type, fn, opts); } catch {}
+        try {
+          target.removeEventListener(type, fn, opts);
+        } catch {
+          if (opts !== undefined) {
+            try { target.removeEventListener(type, fn); } catch {}
+          }
+        }
       }
     }
   }
@@ -295,15 +317,27 @@ export function createTouch(id, { send, active = () => true }) {
   }
   function attachHoldGlobals(view) {
     detachHoldGlobals();
-    holdAbort = typeof AbortController === "function" ? new AbortController() : null;
-    const opts = holdAbort ? { signal: holdAbort.signal } : undefined;
+    let opts;
+    try {
+      holdAbort = typeof AbortController === "function" ? new AbortController() : null;
+      opts = holdAbort ? { signal: holdAbort.signal } : undefined;
+    } catch {
+      holdAbort = null;
+      opts = undefined;
+    }
     const doc = getDoc();
     const win = getWin(view);
-    bindHoldListener(win, "blur", release, opts);
-    bindHoldListener(win, "pagehide", release, opts);
-    bindHoldListener(win, "pointerup", onHoldPointerEnd, opts);
-    bindHoldListener(win, "pointercancel", onHoldPointerEnd, opts);
-    bindHoldListener(doc, "visibilitychange", onHoldVisibilityChange, opts);
+    const ok =
+      bindHoldListener(win, "blur", release, opts) &&
+      bindHoldListener(win, "pagehide", release, opts) &&
+      bindHoldListener(win, "pointerup", onHoldPointerEnd, opts) &&
+      bindHoldListener(win, "pointercancel", onHoldPointerEnd, opts) &&
+      bindHoldListener(doc, "visibilitychange", onHoldVisibilityChange, opts);
+    if (!ok) {
+      detachHoldGlobals();
+      return false;
+    }
+    return true;
   }
 
   function isUnderRoot(node) {
@@ -372,7 +406,7 @@ export function createTouch(id, { send, active = () => true }) {
       container: slot,
       mode: grp.stick,
       labels,
-      active: () => isActive() && !document.hidden,
+      active: () => isActive() && !getDoc()?.hidden,
       initialDelayMs: 260,
       repeatMs: () => (cfg.stickRelease ? 0 : cfg.repeat),
       onChange: cfg.stickRelease
@@ -401,8 +435,13 @@ export function createTouch(id, { send, active = () => true }) {
   function act(item) {
     if (!item || item.off || item.do === undefined) return;
     if (item.do && typeof item.do === "object" && !Array.isArray(item.do) && item.do.__togglePadStyle) {
+      const epoch = stopEpoch;
       release();
-      for (const entry of [...sticks.values()]) entry.ctrl.reset();
+      for (const entry of [...sticks.values()]) {
+        if (epoch !== stopEpoch) break;
+        entry.ctrl.reset();
+      }
+      if (epoch !== stopEpoch || root.isConnected === false || !last) return;
       padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
       redraw();
       return;
@@ -416,7 +455,17 @@ export function createTouch(id, { send, active = () => true }) {
     // Some games ignore a move they do not allow. Say so, or the button seems dead.
     clearTimeout(checking);
     checking = null;
-    if (epoch !== stopEpoch || root.isConnected === false) return;
+    if (epoch !== stopEpoch || root.isConnected === false) {
+      if (root.isConnected === false) refused = false;
+      return;
+    }
+    if (painted !== before) {
+      if (refused) {
+        refused = false;
+        redraw();
+      }
+      return;
+    }
     checking = setTimeout(() => {
       checking = null;
       if (epoch !== stopEpoch) return;
@@ -429,10 +478,13 @@ export function createTouch(id, { send, active = () => true }) {
     redraw();
     clearTimeout(checking);
     checking = null;
-    if (epoch !== stopEpoch || root.isConnected === false) return;
+    if (epoch !== stopEpoch || root.isConnected === false) {
+      if (root.isConnected === false) refused = false;
+      return;
+    }
     checking = setTimeout(() => {
       checking = null;
-      if (epoch !== stopEpoch) return;
+      if (epoch !== stopEpoch || !refused) return;
       refused = false;
       redraw();
     }, 2200);
@@ -444,7 +496,7 @@ export function createTouch(id, { send, active = () => true }) {
       stopLoop();
       looping = { command: item.do, timer: setInterval(() => {
         if (!root.isConnected) return stopLoop();
-        if (isActive() && (typeof document === "undefined" || !document.hidden)) send([item.do]);
+        if (isActive() && !getDoc()?.hidden) send([item.do]);
       }, item.loop) };
     }
     redraw();
@@ -460,23 +512,42 @@ export function createTouch(id, { send, active = () => true }) {
 
   root.addEventListener("pointerdown", event => {
     const item = itemOf(event);
-    if (!item?.repeat || item.off || event.button > 0) return;
+    if (!item?.repeat || item.off || event.button > 0 || getDoc()?.hidden) return;
     release();
     const epoch = holdEpoch;
     const pointerId = event.pointerId ?? 0;
+    const node = event.target.closest?.("button");
     act(item);
-    const node = event.target.closest("button");
-    if (epoch !== holdEpoch || !node?.isConnected) return;
-    held = { swallow: true, pointerId, timer: setTimeout(() => {
-      if (epoch !== holdEpoch || !held) return;
-      held.timer = setInterval(() => {
+    const now = live.get(node);
+    if (epoch !== holdEpoch || !node?.isConnected || !(now?.repeat > 0) || now.off || getDoc()?.hidden) return;
+    if (!attachHoldGlobals(event.view)) return;
+    try {
+      held = { swallow: true, pointerId, timer: setTimeout(() => {
         if (epoch !== holdEpoch || !held) return;
-        const now = live.get(node);
-        if (!node.isConnected || !now?.repeat || now.off) release();
-        else if (isActive() && !getDoc()?.hidden) act(now);
-      }, item.repeat);
-    }, 260) };
-    attachHoldGlobals(event.view);
+        const latest = live.get(node);
+        if (!node?.isConnected || !(latest?.repeat > 0) || latest.off || getDoc()?.hidden) {
+          release();
+          return;
+        }
+        held.timer = setInterval(() => {
+          if (epoch !== holdEpoch || !held) return;
+          const cur = live.get(node);
+          if (!node?.isConnected || !(cur?.repeat > 0) || cur.off) {
+            release();
+            return;
+          }
+          if (isActive() && !getDoc()?.hidden) {
+            act(cur);
+            if (epoch === holdEpoch && held) {
+              const after = live.get(node);
+              if (!node?.isConnected || !(after?.repeat > 0) || after.off) release();
+            }
+          }
+        }, latest.repeat);
+      }, 260) };
+    } catch {
+      release();
+    }
   });
   for (const name of ["pointerup", "pointercancel", "pointerleave"]) root.addEventListener(name, event => {
     if (name === "pointerleave" && event.target !== root) return;
@@ -593,6 +664,11 @@ export function createTouch(id, { send, active = () => true }) {
       last = { records, text };
       if (key === painted && screen) return true;
       painted = key;
+      if (refused) {
+        refused = false;
+        clearTimeout(checking);
+        checking = null;
+      }
       return draw(last);
     },
     /** Press the letter, digit, Enter or Backspace that a keyboard key stands for. False when this screen has none. */
@@ -611,6 +687,8 @@ export function createTouch(id, { send, active = () => true }) {
       checking = null;
       refused = false;
       painted = "";
+      last = null;
+      screen = null;
       for (const [slot, entry] of [...sticks.entries()]) destroyStick(slot, entry);
     },
     state,

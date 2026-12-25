@@ -1291,6 +1291,566 @@ test("oracle: D-pad hold repeat teardown (blur/pagehide/visibilitychange/off-roo
   }
 });
 
+test("oracle: touch/view hardening for re-entrant button reuse, refused-banner clearing, throwing hold globals, re-entrant stop in pad toggle, and ownerDocument.hidden consistency", async t => {
+  const { setPadStyle } = await import("../player/virtual-stick.mjs");
 
+  const makeTarget = ({ honorSignal = true, onAdd } = {}) => {
+    const listeners = new Map();
+    return {
+      addEventListener(type, fn, opts) {
+        if (onAdd) onAdd(type, fn, opts);
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        const set = listeners.get(type);
+        const entry = { fn };
+        set.add(entry);
+        if (honorSignal && opts?.signal) {
+          if (opts.signal.aborted) set.delete(entry);
+          else opts.signal.addEventListener("abort", () => set.delete(entry), { once: true });
+        }
+      },
+      removeEventListener(type, fn) {
+        const set = listeners.get(type);
+        if (!set) return;
+        for (const entry of [...set]) if (entry.fn === fn) set.delete(entry);
+      },
+      dispatchEvent(ev) {
+        const set = listeners.get(ev.type);
+        if (set) for (const entry of [...set]) entry.fn(ev);
+        return true;
+      },
+      listenerCount() {
+        let n = 0;
+        for (const set of listeners.values()) n += set.size;
+        return n;
+      },
+    };
+  };
 
+  let nextId = 1;
+  const timeouts = new Map();
+  const intervals = new Map();
+  const fakeSetTimeout = (fn, ms) => { const id = nextId++; timeouts.set(id, { fn, ms }); return id; };
+  const fakeClearTimeout = id => { timeouts.delete(id); };
+  const fakeSetInterval = (fn, ms) => { const id = nextId++; intervals.set(id, { fn, ms }); return id; };
+  const fakeClearInterval = id => { intervals.delete(id); };
+  const flushTimeouts = () => {
+    const batch = [...timeouts.entries()];
+    timeouts.clear();
+    for (const [, entry] of batch) entry.fn();
+  };
+  const tickIntervals = () => {
+    for (const entry of [...intervals.values()]) entry.fn();
+  };
 
+  const makeDom = ({ honorSignal = true, onWinAdd } = {}) => {
+    const win = {
+      ...makeTarget({ honorSignal, onAdd: onWinAdd }),
+      setTimeout: fakeSetTimeout,
+      clearTimeout: fakeClearTimeout,
+      setInterval: fakeSetInterval,
+      clearInterval: fakeClearInterval,
+    };
+    const doc = {
+      ...makeTarget({ honorSignal }),
+      hidden: false,
+      defaultView: win,
+      createElement(tag) {
+        const target = makeTarget({ honorSignal });
+        const attrs = new Map();
+        const classes = new Set();
+        let rect = { left: 0, top: 0, width: 100, height: 100 };
+        const ctx = new Proxy({}, { get: (o, k) => o[k] ?? (() => {}) });
+        const node = {
+          ...target,
+          tagName: tag.toUpperCase(),
+          nodeName: tag.toUpperCase(),
+          textContent: "",
+          dataset: {},
+          style: { setProperty() {}, removeProperty() {} },
+          childNodes: [],
+          parentNode: null,
+          ownerDocument: doc,
+          width: 360,
+          height: 200,
+          clientWidth: 360,
+          get isConnected() {
+            for (let cur = this; cur; cur = cur.parentNode) if (cur === body) return true;
+            return false;
+          },
+          get className() { return [...classes].join(" "); },
+          set className(val) {
+            classes.clear();
+            for (const part of String(val ?? "").split(/\s+/).filter(Boolean)) classes.add(part);
+          },
+          classList: {
+            toggle(c, force) {
+              const on = force === undefined ? !classes.has(c) : Boolean(force);
+              if (on) classes.add(c); else classes.delete(c);
+              return on;
+            },
+            contains: c => classes.has(c),
+          },
+          get lastChild() { return this.childNodes.at(-1) ?? null; },
+          setAttribute(k, v) { attrs.set(k, String(v)); },
+          getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+          removeAttribute(k) { attrs.delete(k); },
+          append(...kids) {
+            for (const k of kids) {
+              if (k.parentNode) k.remove();
+              k.parentNode = this;
+              this.childNodes.push(k);
+            }
+          },
+          replaceChildren(...kids) {
+            for (const c of [...this.childNodes]) c.parentNode = null;
+            this.childNodes.length = 0;
+            this.append(...kids);
+          },
+          replaceWith(fresh) {
+            const p = this.parentNode;
+            if (!p) return;
+            const idx = p.childNodes.indexOf(this);
+            if (idx >= 0) {
+              this.parentNode = null;
+              fresh.parentNode = p;
+              p.childNodes[idx] = fresh;
+            }
+          },
+          remove() {
+            if (!this.parentNode) return;
+            const idx = this.parentNode.childNodes.indexOf(this);
+            if (idx >= 0) this.parentNode.childNodes.splice(idx, 1);
+            this.parentNode = null;
+          },
+          contains(other) {
+            for (let cur = other; cur; cur = cur.parentNode) if (cur === this) return true;
+            return false;
+          },
+          closest(sel) {
+            const want = sel.toUpperCase();
+            for (let cur = this; cur; cur = cur.parentNode) if (cur.tagName === want) return cur;
+            return null;
+          },
+          querySelectorAll(sel) {
+            const wantClass = sel.startsWith(".") ? sel.slice(1) : null;
+            const wantTag = !wantClass ? sel.toUpperCase() : null;
+            const out = [];
+            const walk = n => {
+              for (const c of n.childNodes) {
+                if ((wantClass && c.classList.contains(wantClass)) || (wantTag && c.tagName === wantTag)) out.push(c);
+                walk(c);
+              }
+            };
+            walk(this);
+            return out;
+          },
+          setBoundingClientRect(r) { rect = r; },
+          getBoundingClientRect() { return rect; },
+          setPointerCapture() {},
+          releasePointerCapture() {},
+          getContext() { return ctx; },
+        };
+        return node;
+      },
+    };
+    const body = doc.createElement("body");
+    doc.body = body;
+    return { win, doc, body };
+  };
+
+  const savedGlobals = [
+    ["document", Object.getOwnPropertyDescriptor(globalThis, "document")],
+    ["window", Object.getOwnPropertyDescriptor(globalThis, "window")],
+    ["localStorage", Object.getOwnPropertyDescriptor(globalThis, "localStorage")],
+    ["setTimeout", Object.getOwnPropertyDescriptor(globalThis, "setTimeout")],
+    ["clearTimeout", Object.getOwnPropertyDescriptor(globalThis, "clearTimeout")],
+    ["setInterval", Object.getOwnPropertyDescriptor(globalThis, "setInterval")],
+    ["clearInterval", Object.getOwnPropertyDescriptor(globalThis, "clearInterval")],
+    ["AbortController", Object.getOwnPropertyDescriptor(globalThis, "AbortController")],
+  ];
+  const store = new Map();
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  const installDom = ({ win, doc }) => {
+    Object.defineProperty(globalThis, "document", { value: doc, configurable: true });
+    Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+    Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+    Object.defineProperty(globalThis, "setTimeout", { value: fakeSetTimeout, configurable: true });
+    Object.defineProperty(globalThis, "clearTimeout", { value: fakeClearTimeout, configurable: true });
+    Object.defineProperty(globalThis, "setInterval", { value: fakeSetInterval, configurable: true });
+    Object.defineProperty(globalThis, "clearInterval", { value: fakeClearInterval, configurable: true });
+  };
+  const restoreAbortController = () => {
+    const orig = savedGlobals.find(([k]) => k === "AbortController")[1];
+    if (orig) Object.defineProperty(globalThis, "AbortController", orig);
+    else delete globalThis.AbortController;
+  };
+  t.after(() => {
+    for (const [k, d] of savedGlobals) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
+  });
+
+  const ptr = (type, extra) => ({ type, button: 0, isPrimary: true, preventDefault() {}, ...extra });
+  const joustLive = { phase: "in_progress", wave: 1, lives: 3, score: 0 };
+  const joustOver = { phase: "lost", wave: 1, lives: 0, score: 100 };
+  const joustText = "Top\nP.\nRiders\nInfo";
+
+  // BUG-1a: Re-entrant paint() inside send() reusing <button> in-place for non-repeat "Play again" arms 0 timers & 0 globals
+  {
+    const dom = makeDom();
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const sent = [];
+    let touch;
+    touch = createTouch("joust-flap", {
+      send: c => {
+        sent.push(c);
+        touch.paint(surface, joustOver, joustText);
+      },
+      active: () => true,
+    });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const leftBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Left");
+    assert.ok(leftBtn);
+
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn, pointerId: 1 }));
+    assert.deepEqual(sent, [["a"]]);
+    assert.equal(leftBtn.isConnected, true, "patch() reused the same <button> node in-place");
+    assert.equal(timeouts.size, 0, "reused non-repeat <button> must not arm 260ms hold timer");
+    assert.equal(intervals.size, 0);
+    assert.equal(dom.win.listenerCount(), 0, "reused non-repeat <button> must not attach global window listeners");
+    assert.equal(dom.doc.listenerCount(), 0, "reused non-repeat <button> must not attach global document listeners");
+    touch.stop();
+    surface.remove();
+  }
+
+  // BUG-1b: Async paint() during 260ms hold delay reusing <button> for non-repeat releases before starting setInterval
+  {
+    const dom = makeDom();
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const sent = [];
+    const touch = createTouch("joust-flap", { send: c => sent.push(c), active: () => true });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const leftBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Left");
+
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn, pointerId: 1 }));
+    assert.ok(dom.win.listenerCount() > 0);
+    // Game ends asynchronously before 260ms initial delay expires
+    touch.paint(surface, joustOver, joustText);
+    flushTimeouts();
+    assert.equal(intervals.size, 0, "260ms callback must not arm setInterval after button became non-repeat");
+    assert.equal(dom.win.listenerCount(), 0, "260ms callback must detach window listeners on release");
+    assert.equal(dom.doc.listenerCount(), 0, "260ms callback must detach document listeners on release");
+    touch.stop();
+    surface.remove();
+  }
+
+  // BUG-1c: Repeat tick whose send() repaints Game Over reusing <button> releases immediately on that tick
+  {
+    const dom = makeDom();
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const sent = [];
+    let touch;
+    touch = createTouch("joust-flap", {
+      send: c => {
+        sent.push(c);
+        if (sent.length >= 2) touch.paint(surface, joustOver, joustText);
+      },
+      active: () => true,
+    });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const leftBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Left");
+
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn, pointerId: 1 }));
+    flushTimeouts();
+    assert.equal(intervals.size, 1);
+    tickIntervals();
+    assert.equal(sent.length, 2);
+    assert.equal(intervals.size, 0, "repeat tick must immediately release when button becomes non-repeat");
+    assert.equal(dom.win.listenerCount(), 0);
+    assert.equal(dom.doc.listenerCount(), 0);
+    touch.stop();
+    surface.remove();
+  }
+
+  // BUG-2: Valid move during 2200ms .touch-refused window clears .touch-refused immediately (both sync and async paint)
+  for (const asyncPaint of [false, true]) {
+    const dom = makeDom();
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    let moveNum = 0;
+    let touch;
+    const nextState = { ...joustLive, score: 42 };
+    touch = createTouch("joust-flap", {
+      send: () => {
+        moveNum += 1;
+        if (moveNum === 2 && !asyncPaint) touch.paint(surface, nextState, joustText);
+      },
+      active: () => true,
+    });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const flapBtn = surface.querySelectorAll("button").find(b => b.textContent.includes("Flap") || b.childNodes.some(c => c.textContent.includes("Flap")));
+    assert.ok(flapBtn);
+
+    timeouts.clear();
+    // Move 1 ignored -> 180ms timer triggers refuse() -> .touch-refused visible + 2200ms timer armed
+    root.dispatchEvent({ type: "click", detail: 1, target: flapBtn });
+    assert.equal(timeouts.size, 1);
+    flushTimeouts();
+    assert.equal(surface.querySelectorAll(".touch-refused").length, 1, "ignored move displays .touch-refused");
+    assert.equal(timeouts.size, 1, "2200ms auto-clear timer armed");
+
+    // Move 2 valid within 2200ms window
+    root.dispatchEvent({ type: "click", detail: 1, target: flapBtn });
+    if (asyncPaint) touch.paint(surface, nextState, joustText);
+    assert.equal(surface.querySelectorAll(".touch-refused").length, 0, `valid move (async=${asyncPaint}) must clear .touch-refused immediately`);
+    assert.equal(timeouts.size, 0, `valid move (async=${asyncPaint}) must leave zero stale checking/refuse timers`);
+    flushTimeouts();
+    assert.equal(surface.querySelectorAll(".touch-refused").length, 0, `.touch-refused must stay cleared (async=${asyncPaint})`);
+    touch.stop();
+    surface.remove();
+  }
+
+  // BUG-3a: Throwing AbortController constructor falls back cleanly to holdBag with 0 uncaught errors and 0 leaks
+  {
+    const dom = makeDom();
+    installDom(dom);
+    Object.defineProperty(globalThis, "AbortController", {
+      value: class BrokenAbortController { constructor() { throw new Error("ac-boom"); } },
+      configurable: true,
+    });
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const sent = [];
+    const touch = createTouch("joust-flap", { send: c => sent.push(c), active: () => true });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const rightBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Right");
+
+    timeouts.clear();
+    intervals.clear();
+    assert.doesNotThrow(() => root.dispatchEvent(ptr("pointerdown", { target: rightBtn, pointerId: 1 })));
+    flushTimeouts();
+    assert.equal(intervals.size, 1, "hold interval arms cleanly via holdBag fallback when AbortController throws");
+    tickIntervals();
+    assert.equal(sent.length, 2);
+    dom.win.dispatchEvent({ type: "blur" });
+    assert.equal(intervals.size, 0);
+    assert.equal(dom.win.listenerCount(), 0);
+    assert.equal(dom.doc.listenerCount(), 0);
+    touch.stop();
+    surface.remove();
+    restoreAbortController();
+  }
+
+  // BUG-3b: Throwing holdAbort.abort() during release() is caught and still removes all holdBag listeners
+  {
+    const dom = makeDom({ honorSignal: false });
+    installDom(dom);
+    Object.defineProperty(globalThis, "AbortController", {
+      value: class ThrowingAbort {
+        constructor() { this.signal = { aborted: false, addEventListener() {} }; }
+        abort() { throw new Error("abort-boom"); }
+      },
+      configurable: true,
+    });
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const touch = createTouch("joust-flap", { send() {}, active: () => true });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const rightBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Right");
+
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: rightBtn, pointerId: 1 }));
+    flushTimeouts();
+    assert.equal(intervals.size, 1);
+    assert.doesNotThrow(() => dom.win.dispatchEvent({ type: "blur" }));
+    assert.equal(intervals.size, 0);
+    assert.equal(dom.win.listenerCount(), 0);
+    assert.equal(dom.doc.listenerCount(), 0);
+    touch.stop();
+    surface.remove();
+    restoreAbortController();
+  }
+
+  // BUG-3c: Throwing win.addEventListener mid-attach ("pointerup") rolls back partial listeners and does not arm repeat timer
+  {
+    const dom = makeDom({
+      onWinAdd(type) {
+        if (type === "pointerup") throw new Error("add-boom");
+      },
+    });
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const sent = [];
+    let touch;
+    touch = createTouch("joust-flap", {
+      send: c => {
+        sent.push(c);
+        // Repaint valid state so no 180ms checking timer obscures repeat-timer assertions
+        touch.paint(surface, { ...joustLive, score: sent.length }, joustText);
+      },
+      active: () => true,
+    });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const rightBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Right");
+
+    timeouts.clear();
+    intervals.clear();
+    assert.doesNotThrow(() => root.dispatchEvent(ptr("pointerdown", { target: rightBtn, pointerId: 1 })));
+    assert.equal(timeouts.size, 0, "mid-attach throw must not arm repeat timeout");
+    assert.equal(intervals.size, 0, "mid-attach throw must not arm repeat interval");
+    assert.equal(dom.win.listenerCount(), 0, "mid-attach throw must roll back already-bound window listeners");
+    assert.equal(dom.doc.listenerCount(), 0, "mid-attach throw must leave zero document listeners");
+    touch.stop();
+    surface.remove();
+  }
+
+  // BUG-4: Re-entrant touch.stop() during __togglePadStyle stick reset must NOT resurrect virtual sticks
+  {
+    const dom = makeDom();
+    installDom(dom);
+    setPadStyle("stick");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const sent = [];
+    let touch;
+    touch = createTouch("twinstick-arena", {
+      send: c => {
+        sent.push(c);
+        if (c.includes("move stop")) touch.stop();
+      },
+      active: () => true,
+    });
+    const twinRecords = {
+      phase: "playing", wave: 1, waves: 5, lives: 3, score: 0, multiplier: 1,
+      enemies: 2, queued: 1, rescued: 0, hostages: 1, lost: 0,
+    };
+    const twinText = "#..................#\n#..@............E..#\n#..................#";
+    touch.paint(surface, twinRecords, twinText);
+    const root = surface.childNodes[0];
+    const sticks = surface.querySelectorAll(".virtual-stick");
+    const toggleBtn = surface.querySelectorAll(".touch-pad-toggle")[0];
+    assert.equal(sticks.length, 2);
+    assert.ok(toggleBtn);
+
+    sticks[0].setBoundingClientRect({ left: 0, top: 0, width: 100, height: 100 });
+    sticks[0].dispatchEvent(ptr("pointerdown", { pointerId: 1, clientX: 90, clientY: 50 }));
+    assert.deepEqual(sent, [["move e"]]);
+
+    // Toggle pad style -> resets stick -> sends "move stop" -> re-entrantly calls touch.stop()
+    root.dispatchEvent({ type: "click", detail: 0, target: toggleBtn });
+    assert.deepEqual(sent, [["move e"], ["move stop"]]);
+    assert.equal(surface.querySelectorAll(".virtual-stick").length, 0, "re-entrant stop() during __togglePadStyle must not resurrect virtual sticks");
+    assert.equal(dom.win.listenerCount(), 0);
+    assert.equal(dom.doc.listenerCount(), 0);
+    surface.remove();
+  }
+
+  // BUG-5a: pointerdown on repeat button while doc.hidden === true arms 0 timers/intervals/listeners
+  {
+    const dom = makeDom();
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const sent = [];
+    const touch = createTouch("joust-flap", { send: c => sent.push(c), active: () => true });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const rightBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Right");
+
+    timeouts.clear();
+    intervals.clear();
+    dom.doc.hidden = true;
+    root.dispatchEvent(ptr("pointerdown", { target: rightBtn, pointerId: 1 }));
+    flushTimeouts();
+    assert.equal(sent.length, 0, "hidden doc pointerdown must not emit repeat commands");
+    assert.equal(intervals.size, 0, "hidden doc pointerdown must not arm repeat interval");
+    assert.equal(dom.win.listenerCount(), 0);
+    assert.equal(dom.doc.listenerCount(), 0);
+    touch.stop();
+    surface.remove();
+  }
+
+  // BUG-5b: mountStick and toggleLoop honor root.ownerDocument.hidden when distinct from global document
+  {
+    const globalDom = makeDom();
+    const otherDom = makeDom();
+    globalDom.doc.hidden = false;
+    otherDom.doc.hidden = true;
+    installDom(globalDom);
+    setPadStyle("stick");
+
+    // mountStick (twinstick-arena)
+    const surface = globalDom.doc.createElement("div");
+    globalDom.body.append(surface);
+    const sent = [];
+    const touch = createTouch("twinstick-arena", { send: c => sent.push(c), active: () => true });
+    const twinRecords = {
+      phase: "playing", wave: 1, waves: 5, lives: 3, score: 0, multiplier: 1,
+      enemies: 2, queued: 1, rescued: 0, hostages: 1, lost: 0,
+    };
+    const twinText = "#..................#\n#..@............E..#\n#..................#";
+    touch.paint(surface, twinRecords, twinText);
+    const root = surface.childNodes[0];
+    root.ownerDocument = otherDom.doc;
+    const sticks = surface.querySelectorAll(".virtual-stick");
+    assert.equal(sticks.length, 2);
+    sticks[0].setBoundingClientRect({ left: 0, top: 0, width: 100, height: 100 });
+    sticks[0].dispatchEvent(ptr("pointerdown", { pointerId: 1, clientX: 90, clientY: 50 }));
+    assert.equal(sent.length, 0, "mountStick must honor root.ownerDocument.hidden even when global document.hidden is false");
+    touch.stop();
+    surface.remove();
+
+    // toggleLoop (sand-factory Run button)
+    const loopSurface = globalDom.doc.createElement("div");
+    globalDom.body.append(loopSurface);
+    const loopSent = [];
+    const loopTouch = createTouch("sand-factory", { send: c => loopSent.push(c), active: () => true });
+    loopTouch.paint(loopSurface, { mode: "sandbox", tick: 0, budget_left: 50 }, "#" + ".".repeat(22) + "#");
+    const loopRoot = loopSurface.childNodes[0];
+    loopRoot.ownerDocument = otherDom.doc;
+    const runBtn = loopSurface.querySelectorAll("button").find(b => b.textContent === "Run" || b.childNodes.some(c => c.textContent === "Run"));
+    assert.ok(runBtn);
+
+    intervals.clear();
+    loopRoot.dispatchEvent({ type: "click", detail: 1, target: runBtn });
+    assert.equal(intervals.size, 1);
+    tickIntervals();
+    assert.equal(loopSent.length, 0, "toggleLoop must honor root.ownerDocument.hidden when global document.hidden is false");
+    otherDom.doc.hidden = false;
+    tickIntervals();
+    assert.equal(loopSent.length, 1, "toggleLoop resumes once root.ownerDocument.hidden becomes false");
+    loopTouch.stop();
+    loopSurface.remove();
+  }
+});
