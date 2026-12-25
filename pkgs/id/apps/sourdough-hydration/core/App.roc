@@ -68,6 +68,8 @@ Model : {
     ch_won : Bool,
     ch_hinted : Bool,
     ch_correct : U64,
+    ch_variant : U64,
+    ch_debt : U64,
 }
 
 ChRound : {
@@ -91,7 +93,14 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: List.concat(lines(model), arcade_lines(model)), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example, challenge or help (presets, history, compare, undo/redo, export)")
+layout = |model, _w, _h|
+    if in_play(model) {
+        Panel.with_help(panel(model), "Type answer <water grams>, or hint, help or reset")
+    } else if model.ch_active and model.ch_done {
+        Panel.with_help(panel(model), "Type next to bank and continue, or example, help or reset")
+    } else {
+        Panel.with_help(panel(model), "Try an example, challenge or help (presets, history, compare, undo/redo, export)")
+    }
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -99,7 +108,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arcade_help = "${help} ${workspace_help} Arcade: challenge starts 5 rounds; answer <water grams> (within 5 g), hint (-25, needs 25 points), next after a win/lose banks the score; reset restarts the set, keeping banked score and your dough."
+arcade_help = "${help} ${workspace_help} Arcade: challenge starts 5 rounds; answer <water grams> (within 5 g), hint (25 points, or debt up to 75 if you cannot pay), next after a win/lose banks the score; reset restarts the set on a new variant, keeping banked score, hint debt and your dough."
+live_help = "Commands: answer <water grams>, hint (25 points or debt), reset, help. Calculator, example and workspace views are paused during a round."
 
 ## Intercept reset so restarting a challenge keeps the setup (banked
 ## score, dough, workspace); dispatch's reset step only sees a seed.
@@ -107,7 +117,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw|
     match Commands.read(raw, 160) {
         Reset => reset_model(model)
-        _ => Commands.dispatch(model, raw, 160, arcade_help, { reset: init, example, apply })
+        _ => Commands.dispatch(model, raw, 160, (if in_play(model) { live_help } else { arcade_help }), { reset: init, example, apply })
     }
 
 hundredths : U64 -> Str
@@ -116,8 +126,9 @@ hundredths = |n| {
     "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
+## Seed picks the challenge variant (seed % 4); seed 0 is the legacy table.
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     flour: 0,
     water: 0,
     starter: 0,
@@ -137,6 +148,8 @@ init = |_seed| {
     ch_won: Bool.False,
     ch_hinted: Bool.False,
     ch_correct: 0,
+    ch_variant: seed % 4,
+    ch_debt: 0,
 }
 
 in_play : Model -> Bool
@@ -157,16 +170,18 @@ example = |model|
         apply(model, ["dough", "500", "350", "100", "100", "1000"])
     }
 
-## Restart preserving setup: mid-challenge, reset replays the same set and
-## keeps banked score, dough and workspace (unbanked score is discarded);
-## idle, it is the legacy full clear.
+## Restart preserving setup: mid-challenge, reset replays the same set on
+## the next variant (so memorised answers and a paid hint cannot be farmed)
+## and keeps banked score, hint debt, dough and workspace (unbanked score
+## is discarded); idle, it is the legacy full clear, keeping seed variant
+## and any hint debt.
 reset_model : Model -> Model
 reset_model = |model|
     if model.ch_active {
-        restarted = ch_start(model, model.ch_set, model.ch_banked)
-        { ..restarted, message: "Restarted set ${model.ch_set.to_str()} (banked ${model.ch_banked.to_str()} kept; unbanked score discarded, type next after a win/lose to bank). ${ch_prompt(restarted)}" }
+        restarted = ch_start({ ..model, ch_variant: (model.ch_variant + 1) % 4 }, model.ch_set, model.ch_banked)
+        { ..restarted, message: "Restarted set ${model.ch_set.to_str()} on variant ${restarted.ch_variant.to_str()} (banked ${model.ch_banked.to_str()} kept, hint debt ${restarted.ch_debt.to_str()} carried; unbanked score discarded, type next after a win/lose to bank). ${ch_prompt(restarted)}" }
     } else {
-        init(0)
+        { ..init(model.ch_variant), ch_debt: model.ch_debt }
     }
 
 ## Commands are case-insensitive (button labels are capitalised); preset
@@ -187,6 +202,38 @@ is_known_command : Str -> Bool
 is_known_command = |cmd|
     cmd == "dough" or cmd == "preset" or cmd == "presets" or cmd == "history" or cmd == "pin" or cmd == "compare" or cmd == "undo" or cmd == "redo" or cmd == "export"
 
+## Exact argument shapes for calculator/workspace commands, checked before
+## delegating so junk arguments refuse instead of acting (e.g. undo extra).
+shape_ok : List(Str) -> Bool
+shape_ok = |words| {
+    cmd = Commands.arg(words, 0)
+    arg1 = Commands.arg(words, 1)
+    n = List.len(words)
+    if cmd == "dough" {
+        n == 6
+    } else if cmd == "presets" or cmd == "compare" or cmd == "undo" or cmd == "redo" {
+        n == 1
+    } else if cmd == "history" {
+        n == 1 or (n == 2 and arg1 == "clear")
+    } else if cmd == "pin" {
+        n == 2 and (arg1 == "a" or arg1 == "b")
+    } else if cmd == "export" {
+        n == 2 and (arg1 == "csv" or arg1 == "md" or arg1 == "json" or arg1 == "graph")
+    } else if cmd == "preset" {
+        n == 3 and (arg1 == "save" or arg1 == "load" or arg1 == "del")
+    } else {
+        Bool.True
+    }
+}
+
+## Workspace views that would reveal a stored dough (an oracle) or swap the
+## setup mid-round; preset save/del stay available.
+workspace_blocked_live : List(Str) -> Bool
+workspace_blocked_live = |words| {
+    cmd = Commands.arg(words, 0)
+    cmd == "presets" or cmd == "history" or cmd == "pin" or cmd == "compare" or cmd == "undo" or cmd == "redo" or cmd == "export" or (cmd == "preset" and Commands.arg(words, 1) == "load")
+}
+
 apply : Model, List(Str) -> Model
 apply = |model, raw_words| {
     words = normalize_words(raw_words)
@@ -198,6 +245,9 @@ apply = |model, raw_words| {
             reset_model(model)
         } else if cmd == "example" {
             example(model)
+        } else if in_play(model) {
+            # Full help quotes the worked example, a live round's answer.
+            { ..model, ok: Bool.True, message: live_help }
         } else {
             { ..model, ok: Bool.True, message: arcade_help }
         }
@@ -207,9 +257,13 @@ apply = |model, raw_words| {
         # The calculator would solve the round exactly; pause it mid-round.
         refuse(model, "Calculator is paused during a challenge round.")
     } else if List.is_empty(words) {
-        refuse(model, "Enter a command, e.g. dough 500 350 100 100 1000, challenge, or help.")
+        refuse(model, "Enter a command: answer <water grams>, challenge, example, or help.")
     } else if !is_known_command(cmd) {
         refuse(model, "Unknown command '${cmd}'. Type help for the command list.")
+    } else if in_play(model) and workspace_blocked_live(words) {
+        refuse(model, "Workspace views are paused during a challenge round.")
+    } else if !shape_ok(words) {
+        refuse(model, "Invalid arguments for '${cmd}'. Type help for the command list.")
     } else {
         match try_workspace(model, words) {
             Ok(next) => next
@@ -224,16 +278,20 @@ apply = |model, raw_words| {
 ## so water = pct% of (flour + starter) - starter. Later sets scale the
 ## flour up by 100 g per set (capped at +500 g so answers stay in range);
 ## escalation is monotonic, never cycling back to an easier set.
-ch_params : U64, U64 -> ChRound
-ch_params = |set, round| {
+ch_params : U64, U64, U64 -> ChRound
+ch_params = |set, round, variant| {
     off = if set <= 1 { 0 } else if set >= 6 { 500 } else { (set - 1) * 100 }
-    match round {
+    base = match round {
         0 => { flour: 400 + off, starter: 0, pct: 70 }
         1 => { flour: 500 + off, starter: 100, pct: 75 }
         2 => { flour: 600 + off, starter: 100, pct: 80 }
         3 => { flour: 450 + off, starter: 150, pct: 72 }
         _ => { flour: 800 + off, starter: 200, pct: 78 }
     }
+    # Variant 0 is the legacy table; other variants shift the target percent
+    # (flour + starter is always a multiple of 100, so answers stay whole).
+    pct = if variant == 1 { base.pct + 3 } else if variant == 2 { base.pct - 3 } else if variant == 3 { base.pct + 6 } else { base.pct }
+    { ..base, pct: pct }
 }
 
 ch_needed_total : ChRound -> U64
@@ -242,9 +300,10 @@ ch_needed_total = |r| (r.flour + r.starter) * r.pct / 100
 ch_answer_for : ChRound -> U64
 ch_answer_for = |r| ch_needed_total(r) - r.starter
 
+## Every grade is reachable: a win scores 375-750 (D-S), a loss can score 0 (F).
 ch_grade : U64 -> Str
 ch_grade = |score|
-    if score >= 700 { "S" } else if score >= 600 { "A" } else if score >= 500 { "B" } else { "C" }
+    if score >= 700 { "S" } else if score >= 600 { "A" } else if score >= 500 { "B" } else if score >= 400 { "C" } else if score >= 300 { "D" } else if score >= 150 { "E" } else { "F" }
 
 ch_next_word : Model -> Str
 ch_next_word = |m| if m.ch_set >= 6 { "another" } else { "a harder" }
@@ -254,9 +313,9 @@ ch_prompt = |m|
     if m.ch_done and m.ch_won {
         "YOU WIN! All 5 rounds cleared. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next for ${ch_next_word(m)} set (score banks)."
     } else if m.ch_done {
-        "GAME OVER - out of lives. Score: ${m.ch_score.to_str()}. Type next for ${ch_next_word(m)} set (score banks)."
+        "GAME OVER - out of lives. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next for ${ch_next_word(m)} set (score banks)."
     } else {
-        r = ch_params(m.ch_set, m.ch_round)
+        r = ch_params(m.ch_set, m.ch_round, m.ch_variant)
         "Round ${(m.ch_round + 1).to_str()}/5: flour ${r.flour.to_str()} g + starter ${r.starter.to_str()} g, target hydration ${r.pct.to_str()}%. Enter answer <water grams> (within 5 g)."
     }
 
@@ -266,22 +325,36 @@ ch_prompt_lines = |m|
     if m.ch_done and m.ch_won {
         ["YOU WIN! All 5 rounds cleared. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}.", "Type next for ${ch_next_word(m)} set (score banks)."]
     } else if m.ch_done {
-        ["GAME OVER - out of lives. Score: ${m.ch_score.to_str()}.", "Type next for ${ch_next_word(m)} set (score banks)."]
+        ["GAME OVER - out of lives. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}.", "Type next for ${ch_next_word(m)} set (score banks)."]
     } else {
-        r = ch_params(m.ch_set, m.ch_round)
+        r = ch_params(m.ch_set, m.ch_round, m.ch_variant)
         ["Round ${(m.ch_round + 1).to_str()}/5: flour ${r.flour.to_str()} g + starter ${r.starter.to_str()} g,", "target hydration ${r.pct.to_str()}%. Enter answer <water grams> (within 5 g)."]
+    }
+
+## State-aware buttons: every label is an exact typed command that works
+## right now (no dead or capitalised labels).
+buttons_line : Model -> Str
+buttons_line = |m|
+    if in_play(m) {
+        if !m.ch_hinted and m.ch_debt < 75 { "Buttons: [hint] [help] [reset]" } else { "Buttons: [help] [reset]" }
+    } else if m.ch_active and m.ch_done {
+        "Buttons: [next] [example] [help] [reset]"
+    } else {
+        "Buttons: [challenge] [example] [help] [reset]"
     }
 
 arcade_lines : Model -> List(Str)
 arcade_lines = |m| {
-    goal = ["Goal: clear 5 rounds - find the water grams for the target", "hydration (within 5 g). 3 lives; exact +50 bonus; hint -25."]
-    buttons = "[Challenge] [Hint] [Next] [Example] [Help] [Reset]"
+    goal = ["GOAL: clear 5 rounds - find the water grams for the target", "hydration (within 5 g). 3 lives; exact +50 bonus; hint 25 or debt."]
+    buttons = buttons_line(m)
+    debt = if m.ch_debt > 0 { ["Hint debt: ${m.ch_debt.to_str()} (next points pay it first; cap 75)."] } else { [] }
     if m.ch_active {
-        status = "Challenge set ${m.ch_set.to_str()} - Round ${(if m.ch_round >= 5 { 5 } else { m.ch_round + 1 }).to_str()}/5  Score: ${m.ch_score.to_str()}  Banked: ${m.ch_banked.to_str()}  Lives: ${m.ch_lives.to_str()}"
+        variant = if m.ch_variant > 0 { "  Variant: ${m.ch_variant.to_str()}" } else { "" }
+        status = "Challenge set ${m.ch_set.to_str()} - Round ${(if m.ch_round >= 5 { 5 } else { m.ch_round + 1 }).to_str()}/5  Score: ${m.ch_score.to_str()}  Banked: ${m.ch_banked.to_str()}  Lives: ${m.ch_lives.to_str()}${variant}"
         danger = if !m.ch_done and m.ch_lives == 1 { ["DANGER: 1 life left!"] } else { [] }
-        List.concat(goal, List.concat([status], List.concat(ch_prompt_lines(m), List.concat(danger, [buttons]))))
+        List.concat(goal, List.concat([status], List.concat(ch_prompt_lines(m), List.concat(danger, List.concat(debt, [buttons])))))
     } else {
-        List.concat(goal, [buttons])
+        List.concat(goal, List.concat(debt, [buttons]))
     }
 }
 
@@ -334,22 +407,28 @@ apply_challenge = |model, words| {
     }
 }
 
+## Hint costs 25 once per round: paid from score when possible, otherwise
+## as debt (capped at 75) that the next points pay first. Debt survives
+## reset and next, so a hint is never free and cannot be reset away.
 ch_hint : Model -> Model
 ch_hint = |model|
     if model.ch_hinted {
         { ..model, ok: Bool.True, message: "Hint already used this round (no extra charge). ${ch_prompt(model)}" }
-    } else if model.ch_score < 25 {
-        # No free hint at 0 points: it would hand over round 1's answer.
-        refuse(model, "Hint costs 25 points and you have ${model.ch_score.to_str()}; clear a round first.")
+    } else if model.ch_debt >= 75 {
+        refuse(model, "Hint debt is capped at 75; clear a round to pay it down.")
     } else {
-        r = ch_params(model.ch_set, model.ch_round)
-        score = model.ch_score - 25
+        r = ch_params(model.ch_set, model.ch_round, model.ch_variant)
+        paid = if model.ch_score >= 25 { 25 } else { model.ch_score }
+        score = model.ch_score - paid
+        debt = model.ch_debt + (25 - paid)
+        cost = if paid == 25 { "Hint (-25)" } else { "Hint (25 on debt, debt now ${debt.to_str()})" }
         {
             ..model,
             ok: Bool.True,
             ch_score: score,
+            ch_debt: debt,
             ch_hinted: Bool.True,
-            message: "Hint (-25): total flour basis is ${(r.flour + r.starter).to_str()} g, so water + starter should total ${ch_needed_total(r).to_str()} g. Score: ${score.to_str()}. ${ch_prompt(model)}",
+            message: "${cost}: total flour basis is ${(r.flour + r.starter).to_str()} g, so water + starter should total ${ch_needed_total(r).to_str()} g. Score: ${score.to_str()}. ${ch_prompt(model)}",
         }
     }
 
@@ -357,16 +436,19 @@ ch_answer : Model, List(Str) -> Model
 ch_answer = |model, words| {
     guess = Portions.amount(Commands.arg(words, 1), 0)
     if List.len(words) != 2 or guess == 0 or guess > 99999 {
-        { ..model, ok: Bool.False, message: "Enter answer <water grams>, e.g. answer 280. ${ch_prompt(model)}" }
+        { ..model, ok: Bool.False, message: "Enter answer <water grams>. ${ch_prompt(model)}" }
     } else {
-        r = ch_params(model.ch_set, model.ch_round)
+        r = ch_params(model.ch_set, model.ch_round, model.ch_variant)
         want = ch_answer_for(r)
         diff = if guess > want { guess - want } else { want - guess }
         if diff <= 5 {
             # A hinted round earns no exact bonus: the hint reveals the total.
             points = if guess == want and !model.ch_hinted { 150 } else { 100 }
-            score = model.ch_score + points
+            # Points pay hint debt first (debt is capped below the minimum
+            # award, so this never underflows).
+            score = model.ch_score + points - model.ch_debt
             bonus = if points == 150 { " (exact +50 bonus)" } else { "" }
+            debt_note = if model.ch_debt > 0 { " (${model.ch_debt.to_str()} paid hint debt)" } else { "" }
             if model.ch_round >= 4 {
                 won_model = {
                     ..model,
@@ -377,9 +459,10 @@ ch_answer = |model, words| {
                     ch_won: Bool.True,
                     ch_hinted: Bool.False,
                     ch_correct: model.ch_correct + 1,
+                    ch_debt: 0,
                     message: "",
                 }
-                { ..won_model, message: "Correct! +${points.to_str()} points${bonus}. ${ch_prompt(won_model)}" }
+                { ..won_model, message: "Correct! +${points.to_str()} points${bonus}${debt_note}. ${ch_prompt(won_model)}" }
             } else {
                 advanced = {
                     ..model,
@@ -388,9 +471,10 @@ ch_answer = |model, words| {
                     ch_score: score,
                     ch_hinted: Bool.False,
                     ch_correct: model.ch_correct + 1,
+                    ch_debt: 0,
                     message: "",
                 }
-                { ..advanced, message: "Correct! +${points.to_str()} points${bonus}. Score: ${score.to_str()}. ${ch_prompt(advanced)}" }
+                { ..advanced, message: "Correct! +${points.to_str()} points${bonus}${debt_note}. Score: ${score.to_str()}. ${ch_prompt(advanced)}" }
             }
         } else {
             lives = if model.ch_lives > 0 { model.ch_lives - 1 } else { 0 }
@@ -440,7 +524,7 @@ parse_dough = |words| {
 
 apply_calc : Model, List(Str) -> Model
 apply_calc = |model, words| match parse_dough(words) {
-    Err(msg) => { ..model, mode: Calc, ok: Bool.False, message: msg }
+    Err(msg) => refuse(model, msg)
     Ok(d) => {
         input = format_dough_cmd(d)
         summary = Str.join_with(calc_lines_for(d), " | ")
@@ -488,7 +572,15 @@ try_workspace : Model, List(Str) -> Try(Model, [NotWorkspace])
 try_workspace = |model, words| WorkspaceModes.apply(model, words, { preset: handle_preset, pin: handle_pin, restore: load_active_fields, presets_message })
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceModes.preset(model, words, "Run a dough calculation", load_active_fields)
+handle_preset = |model, words| {
+    result = WorkspaceModes.preset(model, words, "Run a dough calculation", load_active_fields)
+    # Mid-round only save/del reach here; keep any stored dough out of view.
+    if in_play(model) and result.ok {
+        { ..result, message: "Preset ${Commands.arg(words, 1)} done. ${ch_prompt(result)}" }
+    } else {
+        result
+    }
+}
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| WorkspaceModes.pin(model, words, "Run a dough calculation")
@@ -561,8 +653,13 @@ format_dough_cmd : DoughParams -> Str
 format_dough_cmd = |d|
     "dough ${d.flour.to_str()} ${d.water.to_str()} ${d.starter.to_str()} ${d.starter_hydration.to_str()} ${d.target.to_str()}"
 
+## Calculator/workspace lines are masked while a round is live: a stored
+## dough could otherwise solve it.
 lines : Model -> List(Str)
-lines = |m| match m.mode {
+lines = |m| if in_play(m) { [] } else { mode_lines(m) }
+
+mode_lines : Model -> List(Str)
+mode_lines = |m| match m.mode {
     Calc =>
         if m.flour == 0 or !m.ok {
             []
@@ -598,21 +695,29 @@ lines = |m| match m.mode {
 bool_num : Bool -> U64
 bool_num = |b| if b { 1 } else { 0 }
 
+## Legacy form is 10 words; variant/debt append two more words only when
+## nonzero, so variant-0 debt-free snapshots stay byte-identical.
 ch_snapshot : Model -> Str
-ch_snapshot = |m|
-    "ch1 ${m.ch_set.to_str()} ${m.ch_round.to_str()} ${m.ch_score.to_str()} ${m.ch_banked.to_str()} ${m.ch_lives.to_str()} ${bool_num(m.ch_done).to_str()} ${bool_num(m.ch_won).to_str()} ${bool_num(m.ch_hinted).to_str()} ${m.ch_correct.to_str()}"
+ch_snapshot = |m| {
+    base = "ch1 ${m.ch_set.to_str()} ${m.ch_round.to_str()} ${m.ch_score.to_str()} ${m.ch_banked.to_str()} ${m.ch_lives.to_str()} ${bool_num(m.ch_done).to_str()} ${bool_num(m.ch_won).to_str()} ${bool_num(m.ch_hinted).to_str()} ${m.ch_correct.to_str()}"
+    if m.ch_variant == 0 and m.ch_debt == 0 { base } else { "${base} ${m.ch_variant.to_str()} ${m.ch_debt.to_str()}" }
+}
+
+seed_snapshot : Model -> Str
+seed_snapshot = |m| "seed1 ${m.ch_variant.to_str()} ${m.ch_debt.to_str()}"
 
 snapshot : Model -> Str
 snapshot = |m| {
     legacy = if m.flour == 0 { "" } else {
         format_dough_cmd({ flour: m.flour, water: m.water, starter: m.starter, starter_hydration: m.starter_hydration, target: m.target })
     }
-    if !m.ch_active {
+    segment = if m.ch_active { ch_snapshot(m) } else if m.ch_variant > 0 or m.ch_debt > 0 { seed_snapshot(m) } else { "" }
+    if Str.is_empty(segment) {
         legacy
     } else if Str.is_empty(legacy) {
-        ch_snapshot(m)
+        segment
     } else {
-        "${legacy};${ch_snapshot(m)}"
+        "${legacy};${segment}"
     }
 }
 
@@ -628,26 +733,38 @@ apply_ch_snapshot = |base, text| {
     won_n = Portions.amount(Commands.arg(words, 7), 0)
     hinted_n = Portions.amount(Commands.arg(words, 8), 0)
     correct = Portions.amount(Commands.arg(words, 9), 0)
+    variant = if List.len(words) == 12 { Portions.amount(Commands.arg(words, 10), 0) } else { 0 }
+    debt = if List.len(words) == 12 { Portions.amount(Commands.arg(words, 11), 0) } else { 0 }
     # Only states the game itself can reach restore: a forged segment must
     # not create an unwinnable/unlosable round or an unearned score. Every
-    # correct answer advances the round, so correct == round always.
+    # correct answer advances the round, so correct == round always; scores
+    # and banked totals are multiples of 25, banked comes only from earlier
+    # sets (at most 750 each), a hinted round has already paid its 25, and
+    # debt only exists before the first correct answer of a set.
+    banked_cap = if set >= 1 { 750 * (set - 1) } else { 0 }
     state_ok =
         if done_n == 1 {
-            (won_n == 1 and round == 5 and lives >= 1 and hinted_n == 0) or
+            (won_n == 1 and round == 5 and lives >= 1 and hinted_n == 0 and debt == 0) or
             (won_n == 0 and round < 5 and lives == 0)
         } else {
             won_n == 0 and round < 5 and lives >= 1
         }
     valid =
         Commands.arg(words, 0) == "ch1" and
-        List.len(words) == 10 and
+        (List.len(words) == 10 or List.len(words) == 12) and
         set >= 1 and set <= 100000 and
         round <= 5 and
         correct == round and
+        score % 25 == 0 and
         score <= correct * 150 and
-        banked <= 100000000 and
+        (hinted_n == 0 or score == 0 or score + 25 <= correct * 150) and
+        banked % 25 == 0 and
+        banked <= banked_cap and
         lives <= 3 and
         done_n <= 1 and won_n <= 1 and hinted_n <= 1 and
+        variant <= 3 and
+        debt <= 75 and debt % 25 == 0 and
+        (debt == 0 or (score == 0 and correct == 0)) and
         state_ok
     if !valid {
         { ..base, ok: Bool.False, message: "Stored challenge snapshot was invalid; challenge not restored." }
@@ -666,9 +783,28 @@ apply_ch_snapshot = |base, text| {
             ch_won: won_n == 1,
             ch_hinted: hinted_n == 1,
             ch_correct: correct,
+            ch_variant: variant,
+            ch_debt: debt,
             message: "",
         }
         { ..restored, message: ch_prompt(restored) }
+    }
+}
+
+apply_seed_snapshot : Model, Str -> Model
+apply_seed_snapshot = |base, text| {
+    words = Str.split_on(text, " ")
+    variant = Portions.amount(Commands.arg(words, 1), 0)
+    debt = Portions.amount(Commands.arg(words, 2), 0)
+    valid =
+        Commands.arg(words, 0) == "seed1" and
+        List.len(words) == 3 and
+        variant <= 3 and
+        debt <= 75 and debt % 25 == 0
+    if !valid {
+        { ..base, ok: Bool.False, message: "Stored seed snapshot was invalid; seed not restored." }
+    } else {
+        { ..base, ok: Bool.True, ch_variant: variant, ch_debt: debt }
     }
 }
 
@@ -676,17 +812,27 @@ restore : Str -> Model
 restore = |text| {
     parts = Str.split_on(text, ";")
     first = List.get(parts, 0) ?? ""
+    second = List.get(parts, 1) ?? ""
     base = if Str.starts_with(first, "dough ") { update(init(0), 1, first) } else { init(0) }
     if List.len(parts) == 2 {
-        # The two-part form is only ever "<valid dough>;<ch1 ...>".
+        # The two-part form is only ever "<valid dough>;<ch1/seed1 ...>".
         match parse_dough(Str.split_on(first, " ")) {
-            Ok(_) => apply_ch_snapshot(base, List.get(parts, 1) ?? "")
+            Ok(_) =>
+                if Str.starts_with(second, "ch1 ") {
+                    apply_ch_snapshot(base, second)
+                } else if Str.starts_with(second, "seed1 ") {
+                    apply_seed_snapshot(base, second)
+                } else {
+                    { ..base, ok: Bool.False, message: "Stored snapshot could not be parsed." }
+                }
             Err(_) => { ..init(0), ok: Bool.False, message: "Stored snapshot could not be parsed." }
         }
     } else if List.len(parts) > 2 {
         { ..base, ok: Bool.False, message: "Stored snapshot could not be parsed." }
     } else if Str.starts_with(text, "ch1 ") {
         apply_ch_snapshot(init(0), text)
+    } else if Str.starts_with(text, "seed1 ") {
+        apply_seed_snapshot(init(0), text)
     } else {
         base
     }
@@ -809,9 +955,9 @@ expect {
         Str.contains(m.message, "Round 1/5") and
         Str.contains(m.message, "flour 400 g + starter 0 g") and
         Str.contains(m.message, "target hydration 70%") and
-        Str.contains(view(m), "Goal: clear 5 rounds") and
-        Str.contains(view(m), "[Challenge] [Hint] [Next] [Example] [Help] [Reset]") and
-        Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Example] [Help] [Reset]")
+        Str.contains(view(m), "GOAL: clear 5 rounds") and
+        Str.contains(view(m), "Buttons: [hint] [help] [reset]") and
+        Str.contains(view(init(0)), "Buttons: [challenge] [example] [help] [reset]")
 }
 
 ## Arcade oracle: exact answer earns +100 and the +50 exact bonus; an answer
@@ -942,9 +1088,9 @@ expect {
         !restore("dough 500 350 100 100 1000").ch_active
 }
 
-## Arcade oracle: challenge commands never touch workspace history, and
-## workspace paths keep working mid-challenge; the calculator itself is
-## paused mid-round so it cannot solve the round (see regression below).
+## Arcade oracle: challenge commands never touch workspace history, preset
+## save keeps working mid-challenge, and calculator/workspace views (undo
+## included) are paused mid-round so they cannot solve the round.
 expect {
     m1 = update(example(init(0)), 1, "challenge")
     m2 = update(m1, 1, "answer 280")
@@ -959,9 +1105,10 @@ expect {
         m5.ch_active and
         m5.ch_score == 125 and
         m5.flour == 500 and
-        m6.ok and
+        !m6.ok and
         m6.ch_active and
-        snapshot(m6) == "ch1 1 1 125 0 3 0 0 1 1"
+        m6.flour == 500 and
+        snapshot(m6) == "dough 500 350 100 100 1000;ch1 1 1 125 0 3 0 0 1 1"
 }
 
 ## Regression (second pass): capitalised button labels and typed commands
@@ -994,8 +1141,9 @@ expect {
         update(init(0), 1, "Example").flour == 500
 }
 
-## Regression: reset mid-challenge restarts the same set, keeping banked
-## score, dough and workspace; idle reset stays the legacy full clear.
+## Regression: reset mid-challenge restarts the same set on the next
+## variant, keeping banked score, dough and workspace; idle reset stays
+## the legacy full clear.
 expect {
     m1 = update(update(example(init(0)), 1, "challenge"), 1, "answer 280")
     m2 = update(m1, 1, "Reset")
@@ -1014,7 +1162,10 @@ expect {
         m2.ch_score == 0 and
         m2.ch_lives == 3 and
         m2.flour == 500 and
-        snapshot(m2) == "dough 500 350 100 100 1000;ch1 1 0 0 0 3 0 0 0 0" and
+        snapshot(m2) == "dough 500 350 100 100 1000;ch1 1 0 0 0 3 0 0 0 0 1 0" and
+        m2.ch_variant == 1 and
+        Str.contains(m2.message, "target hydration 73%") and
+        w8.ch_variant == 1 and
         w8.ch_set == 2 and
         w8.ch_banked == 750 and
         w8.ch_round == 0 and
@@ -1043,18 +1194,22 @@ expect {
         banked.ch_set == 2
 }
 
-## Regression: no free hint at 0 points, and a hinted exact answer earns
-## no exact bonus (150 - 25 hint + 100 = 225).
+## Regression: a hint at 0 points goes on debt (never free) and the next
+## award pays it; a hinted exact answer earns no exact bonus
+## (150 - 25 hint + 100 = 225).
 expect {
     m0 = update(init(0), 1, "challenge")
     free = update(m0, 1, "hint")
     m1 = update(m0, 1, "answer 280")
     m2 = update(m1, 1, "hint")
     m3 = update(m2, 1, "answer 350")
-    !free.ok and
-        !free.ch_hinted and
+    free.ok and
+        free.ch_hinted and
         free.ch_score == 0 and
-        Str.contains(free.message, "Hint costs 25") and
+        free.ch_debt == 25 and
+        Str.contains(free.message, "25 on debt") and
+        update(free, 1, "answer 280").ch_score == 75 and
+        update(free, 1, "answer 280").ch_debt == 0 and
         m3.ok and
         m3.ch_score == 225 and
         Str.contains(m3.message, "+100 points") and
@@ -1136,4 +1291,187 @@ expect {
         List.all(arcade_lines(m1), |l| Str.count_utf8_bytes(l) <= 78) and
         List.all(arcade_lines(danger), |l| Str.count_utf8_bytes(l) <= 78) and
         List.all(arcade_lines(l4), |l| Str.count_utf8_bytes(l) <= 78)
+}
+
+## Regression (lane YQ): buttons are state-aware and every label is an exact
+## typed command that works in that state; GOAL line always shows.
+expect {
+    play = update(init(0), 1, "challenge")
+    hinted = update(play, 1, "hint")
+    lost = update(update(update(play, 1, "answer 999"), 1, "answer 999"), 1, "answer 999")
+    buttons_line(init(0)) == "Buttons: [challenge] [example] [help] [reset]" and
+        buttons_line(play) == "Buttons: [hint] [help] [reset]" and
+        buttons_line(hinted) == "Buttons: [help] [reset]" and
+        buttons_line(lost) == "Buttons: [next] [example] [help] [reset]" and
+        Str.contains(view(play), "GOAL: clear 5 rounds") and
+        Str.contains(view(play), "Buttons: [hint] [help] [reset]") and
+        update(lost, 1, "next").ch_set == 2
+}
+
+## Regression: seed picks a challenge variant (seed 0 and multiples of 4 are
+## the legacy table), and variant/debt survive idle snapshots and reset.
+expect {
+    s1 = update(init(1), 1, "challenge")
+    s2 = update(init(2), 1, "challenge")
+    back1 = restore(snapshot(s1))
+    seeded = restore("seed1 2 25")
+    reset_seeded = update(seeded, 1, "reset")
+    Str.contains(s1.message, "target hydration 73%") and
+        update(s1, 1, "answer 292").ch_score == 150 and
+        Str.contains(s2.message, "target hydration 67%") and
+        update(s2, 1, "answer 268").ch_score == 150 and
+        Str.contains(update(init(4), 1, "challenge").message, "target hydration 70%") and
+        snapshot(init(4)) == "" and
+        snapshot(init(1)) == "seed1 1 0" and
+        snapshot(s1) == "ch1 1 0 0 0 3 0 0 0 0 1 0" and
+        back1.ch_variant == 1 and
+        Str.contains(back1.message, "target hydration 73%") and
+        snapshot(example(init(2))) == "dough 500 350 100 100 1000;seed1 2 0" and
+        restore(snapshot(example(init(2)))).ch_variant == 2 and
+        snapshot(reset_seeded) == "seed1 2 25" and
+        update(reset_seeded, 1, "challenge").ch_debt == 25
+}
+
+## Regression: hint debt is capped at 75, survives reset (which advances the
+## variant) and next, and the next award pays it first.
+expect {
+    h1 = update(update(init(0), 1, "challenge"), 1, "hint")
+    r1 = update(h1, 1, "reset")
+    h2 = update(r1, 1, "hint")
+    r2 = update(h2, 1, "reset")
+    h3 = update(r2, 1, "hint")
+    r3 = update(h3, 1, "reset")
+    capped = update(r3, 1, "hint")
+    paid = update(r3, 1, "answer 304")
+    lost = update(update(update(h1, 1, "answer 999"), 1, "answer 999"), 1, "answer 999")
+    nxt = update(lost, 1, "next")
+    h1.ch_debt == 25 and
+        r1.ch_variant == 1 and
+        r1.ch_debt == 25 and
+        r1.ch_score == 0 and
+        h2.ch_debt == 50 and
+        h3.ch_debt == 75 and
+        r3.ch_variant == 3 and
+        !capped.ok and
+        capped.ch_debt == 75 and
+        !capped.ch_hinted and
+        paid.ok and
+        paid.ch_score == 75 and
+        paid.ch_debt == 0 and
+        snapshot(r3) == "ch1 1 0 0 0 3 0 0 0 0 3 75" and
+        restore(snapshot(r3)).ch_debt == 75 and
+        lost.ch_debt == 25 and
+        nxt.ch_set == 2 and
+        nxt.ch_debt == 25 and
+        nxt.ch_banked == 0 and
+        List.all(arcade_lines(r3), |l| Str.count_utf8_bytes(l) <= 78)
+}
+
+## Regression: while a round is live, help is masked and calculator/workspace
+## views cannot reveal a stored dough; they work again after the set.
+expect {
+    m0 = update(example(init(0)), 1, "preset save boule")
+    m1 = update(m0, 1, "challenge")
+    help_live = update(m1, 1, "help")
+    lost = update(update(update(m1, 1, "answer 999"), 1, "answer 999"), 1, "answer 999")
+    lines(m1) == [] and
+        !Str.contains(view(m1), "75.0%") and
+        !Str.contains(view(m1), "350") and
+        help_live.ok and
+        !Str.contains(help_live.message, "350") and
+        !Str.contains(help_live.message, "500") and
+        !update(m1, 1, "history").ok and
+        !update(m1, 1, "presets").ok and
+        !update(m1, 1, "compare").ok and
+        !update(m1, 1, "export csv").ok and
+        !update(m1, 1, "undo").ok and
+        !update(m1, 1, "pin a").ok and
+        !update(m1, 1, "preset load boule").ok and
+        snapshot(update(m1, 1, "history")) == snapshot(m1) and
+        snapshot(update(m1, 1, "preset load boule")) == snapshot(m1) and
+        !Str.contains(update(m1, 1, "answer").message, "280") and
+        !Str.contains(update(m1, 1, "").message, "350") and
+        update(lost, 1, "history").ok and
+        update(lost, 1, "example").flour == 500
+}
+
+## Regression: every grade S-F is reachable; a hinted, inexact win scores
+## 400 (grade C) and grade boundaries are exact.
+expect {
+    w1 = update(init(0), 1, "challenge")
+    w2 = update(w1, 1, "answer 284")
+    w3 = update(update(w2, 1, "hint"), 1, "answer 354")
+    w4 = update(update(w3, 1, "hint"), 1, "answer 464")
+    w5 = update(update(w4, 1, "hint"), 1, "answer 286")
+    w6 = update(update(w5, 1, "hint"), 1, "answer 584")
+    ch_grade(750) == "S" and
+        ch_grade(699) == "A" and
+        ch_grade(599) == "B" and
+        ch_grade(499) == "C" and
+        ch_grade(399) == "D" and
+        ch_grade(299) == "E" and
+        ch_grade(149) == "F" and
+        w6.ch_won and
+        w6.ch_score == 400 and
+        Str.contains(w6.message, "Grade: C")
+}
+
+## Regression: losing at 0, 150 and 300 points grades F, E and D.
+expect {
+    f1 = update(init(0), 1, "challenge")
+    f4 = update(update(update(f1, 1, "answer 999"), 1, "answer 999"), 1, "answer 999")
+    e1 = update(f1, 1, "answer 280")
+    e4 = update(update(update(e1, 1, "answer 999"), 1, "answer 999"), 1, "answer 999")
+    d1 = update(e1, 1, "answer 350")
+    d4 = update(update(update(d1, 1, "answer 999"), 1, "answer 999"), 1, "answer 999")
+    f4.ch_done and
+        f4.ch_score == 0 and
+        Str.contains(f4.message, "Grade: F") and
+        e4.ch_score == 150 and
+        Str.contains(e4.message, "Grade: E") and
+        d4.ch_score == 300 and
+        Str.contains(d4.message, "Grade: D")
+}
+
+## Regression: junk arguments to calculator/workspace commands refuse with
+## a notice and change nothing (mode included).
+expect {
+    m0 = example(init(0))
+    m1 = update(m0, 1, "presets")
+    m2 = update(m0, 1, "dough 400 320 80 100 800")
+    junk_dough = update(m1, 1, "dough 1 2")
+    !junk_dough.ok and
+        junk_dough.mode == Presets and
+        lines(junk_dough) == lines(m1) and
+        !update(m2, 1, "undo extra").ok and
+        snapshot(update(m2, 1, "undo extra")) == snapshot(m2) and
+        !update(m0, 1, "history junk").ok and
+        !update(m0, 1, "export junk").ok and
+        !update(m0, 1, "pin c").ok and
+        !update(m0, 1, "preset save").ok and
+        !update(m0, 1, "presets extra").ok and
+        !update(m0, 1, "compare extra").ok and
+        snapshot(update(m0, 1, "history junk")) == snapshot(m0)
+}
+
+## Regression: forged variant/debt/banked/score snapshot fields do not
+## restore; reachable debt and banked states still do.
+expect {
+    valid_debt = restore("ch1 1 0 0 0 3 0 0 1 0 0 25")
+    valid_banked = restore("ch1 2 0 0 750 3 0 0 0 0")
+    !restore("ch1 1 1 150 750 3 0 0 0 1").ch_active and
+        !restore("ch1 2 0 0 740 3 0 0 0 0").ch_active and
+        !restore("ch1 1 1 149 0 3 0 0 0 1").ch_active and
+        !restore("ch1 1 1 150 0 3 0 0 1 1").ch_active and
+        !restore("ch1 1 0 0 0 3 0 0 0 0 4 0").ch_active and
+        !restore("ch1 1 0 0 0 3 0 0 0 0 0 100").ch_active and
+        !restore("ch1 1 1 0 0 3 0 0 0 1 0 25").ch_active and
+        !restore("seed1 4 0").ok and
+        !restore("seed1 1 30").ok and
+        valid_debt.ok and
+        valid_debt.ch_debt == 25 and
+        valid_debt.ch_hinted and
+        snapshot(valid_debt) == "ch1 1 0 0 0 3 0 0 1 0 0 25" and
+        valid_banked.ok and
+        valid_banked.ch_banked == 750
 }
