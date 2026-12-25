@@ -32,10 +32,15 @@ use crate::shared_blob_reachability::tier2_key;
 /// The calls an S3-compatible object store offers, by key.
 pub trait ObjectTier {
     /// The object's bytes, or `None` when there is no such key.
-    fn get(&self, key: &str) -> impl Future<Output = Result<Option<Vec<u8>>, anyhow::Error>> + Send;
+    fn get(&self, key: &str)
+    -> impl Future<Output = Result<Option<Vec<u8>>, anyhow::Error>> + Send;
 
     /// Store `bytes` under `key`.
-    fn put(&self, key: &str, bytes: Vec<u8>) -> impl Future<Output = Result<(), anyhow::Error>> + Send;
+    fn put(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> impl Future<Output = Result<(), anyhow::Error>> + Send;
 
     /// Whether `key` exists.
     fn exists(&self, key: &str) -> impl Future<Output = Result<bool, anyhow::Error>> + Send;
@@ -82,7 +87,7 @@ where
     R: ObjectTier + Sync,
 {
     /// Tier 1 `local` in front of tier 2 `remote`.
-    pub fn new(local: L, remote: R, policy: WritePolicy) -> Self {
+    pub const fn new(local: L, remote: R, policy: WritePolicy) -> Self {
         Self {
             local,
             remote,
@@ -107,7 +112,10 @@ where
 
     /// Hashes written to tier 1 that tier 2 does not have yet.
     pub fn pending(&self) -> Vec<Hash> {
-        self.pending_set().iter().map(|bytes| Hash::from_bytes(*bytes)).collect()
+        self.pending_set()
+            .iter()
+            .map(|bytes| Hash::from_bytes(*bytes))
+            .collect()
     }
 
     fn pending_set(&self) -> std::sync::MutexGuard<'_, BTreeSet<[u8; 32]>> {
@@ -259,7 +267,14 @@ mod tests {
         let hash = tiers.commit(b"photo".to_vec()).await.unwrap();
         assert!(tiers.local.has(hash).await.unwrap());
         assert_eq!(
-            tiers.remote.objects.lock().unwrap().keys().cloned().collect::<Vec<_>>(),
+            tiers
+                .remote
+                .objects
+                .lock()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
             vec![hex::encode(hash.as_bytes())]
         );
         assert_eq!(tiers.pending(), Vec::<Hash>::new());
@@ -326,6 +341,12 @@ mod tests {
         assert_eq!(tiers.pending(), vec![hash]);
         tiers.remote.down.store(false, Ordering::SeqCst);
         assert_eq!(tiers.flush().await.unwrap(), 1);
-        assert!(tiers.remote.exists(&tier2_key(hash.as_bytes())).await.unwrap());
+        assert!(
+            tiers
+                .remote
+                .exists(&tier2_key(hash.as_bytes()))
+                .await
+                .unwrap()
+        );
     }
 }

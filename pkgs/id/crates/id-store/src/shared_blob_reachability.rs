@@ -192,7 +192,9 @@ impl ReachabilityLedger {
     /// Whether any namespace's last report reaches `digest`.
     #[must_use]
     pub fn is_reachable(&self, digest: &Digest) -> bool {
-        self.reports.values().any(|report| report.roots.contains(digest))
+        self.reports
+            .values()
+            .any(|report| report.roots.contains(digest))
     }
 
     /// Plan a sweep of `stored` (the digests the store holds) at `now`
@@ -208,7 +210,8 @@ impl ReachabilityLedger {
         if !missing.is_empty() {
             return SweepPlan::Incomplete { missing };
         }
-        self.unreachable_since.retain(|digest, _| stored.contains(digest));
+        self.unreachable_since
+            .retain(|digest, _| stored.contains(digest));
         let mut collectable = Vec::new();
         let mut waiting = 0;
         let mut live = 0;
@@ -288,7 +291,7 @@ mod tests {
     #[test]
     fn a_blob_one_namespace_still_reaches_is_never_collected() {
         let mut ledger = ledger();
-        ledger.report("notes", 1, set(&[]) ).unwrap();
+        ledger.report("notes", 1, set(&[])).unwrap();
         ledger.report("photos", 1, set(&[7])).unwrap();
         let plan = ledger.sweep(&set(&[7]), 0);
         assert_eq!(
@@ -309,7 +312,14 @@ mod tests {
         let mut ledger = ledger();
         ledger.report("notes", 1, set(&[1])).unwrap();
         ledger.report("photos", 1, set(&[1])).unwrap();
-        assert!(matches!(ledger.sweep(&set(&[1, 2]), 100), SweepPlan::Ready { waiting: 1, live: 1, .. }));
+        assert!(matches!(
+            ledger.sweep(&set(&[1, 2]), 100),
+            SweepPlan::Ready {
+                waiting: 1,
+                live: 1,
+                ..
+            }
+        ));
         assert_eq!(
             ledger.sweep(&set(&[1, 2]), 100 + DAY),
             SweepPlan::Ready {
@@ -320,7 +330,10 @@ mod tests {
         );
         // Blob 2 is referenced again, then dropped: the wait starts over.
         ledger.report("notes", 2, set(&[1, 2])).unwrap();
-        assert!(matches!(ledger.sweep(&set(&[1, 2]), 200 + DAY), SweepPlan::Ready { live: 2, .. }));
+        assert!(matches!(
+            ledger.sweep(&set(&[1, 2]), 200 + DAY),
+            SweepPlan::Ready { live: 2, .. }
+        ));
         ledger.report("notes", 3, set(&[1])).unwrap();
         assert!(matches!(
             ledger.sweep(&set(&[1, 2]), 300 + DAY),
@@ -347,7 +360,9 @@ mod tests {
         );
         assert_eq!(
             ReachabilityLedger::new(["notes"], DAY - 1).unwrap_err(),
-            ReachabilityError::GraceTooShort { grace_secs: DAY - 1 }
+            ReachabilityError::GraceTooShort {
+                grace_secs: DAY - 1
+            }
         );
     }
 
