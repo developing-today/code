@@ -32,3 +32,14 @@
 1. **Always pair with a `file_storage` extension in production** so collector restarts resume from persisted byte offsets instead of re-ingesting or skipping spooled OTLP files.
 2. **Set `max_log_size_behavior: truncate` only if dropping oversized OTLP JSON lines is acceptable**, because `split` on a single JSON document produces malformed fragments that fail Protobuf JSON unmarshaling.
 3. **Enable `file_cache_advise: true` on Linux replay nodes** when scanning multi-gigabyte archived OTLP JSON exports to prevent evicting active workload pages from the kernel page cache.
+- **Primary Source**: OpenTelemetry Collector Contrib, *OTLP JSON File Receiver* (`receiver/otlpjsonfilereceiver/README.md`), https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/otlpjsonfilereceiver/README.md
+| Setting | Default | Semantics and Constraints |
+| --- | --- | --- |
+| `include` / `exclude` / `exclude_older_than` | -- | Glob selection with exclusion filters and mtime age cutoff. |
+| `fingerprint_size` | `>= 16` bytes | Leading bytes hashed to identify a file across renames; decreasing it triggers re-ingestion of files larger than the new fingerprint size. |
+| `initial_buffer_size` / `max_log_size` | `16KiB` / `1MiB` | Read buffer starting size and maximum single-record bound (`max_log_size_behavior`: `split` default, or `truncate`). |
+| `max_concurrent_files` / `max_batches` | `1024` / `0` (unlimited) | Caps simultaneous open file readers and limits batches processed per poll cycle when matched files exceed `max_concurrent_files`. |
+| `storage` | `none` | Storage extension ID (e.g., `file_storage`) for persisting file offsets across collector restarts; without it, offsets live only in memory. |
+| `compression` | `""` | Supports `""`, `gzip`, or `auto` (detects RFC 1952 gzip headers for mixed compressed/uncompressed directories). |
+| `on_truncate` | `ignore` | Handling for `copytruncate` rotation (same fingerprint, smaller size): `ignore`, `read_whole_file`, or `read_new`. |
+| `file_cache_advise` | `false` | Linux-only `posix_fadvise` hint to drop read pages from OS page cache on large sequential scans. |

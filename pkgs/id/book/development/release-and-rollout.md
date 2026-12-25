@@ -12,7 +12,7 @@ The server packages and native shell executables live in the `packages` set of `
 | ----------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
 | `id-web`          | `id`              | The primary product and the flake's `default` package. It builds the web assets and Roc platform Wasm host. |
 | `id-lib`          | `id`              | Library variant with no web UI, Bun, or `ssh`; see [Building and testing](building.md).                     |
-| `id-native-shell` | `id-native-shell` | Separate Linux Bevy shell package; not part of the default `id` package.                                    |
+| `id-native-shell` | `id-native-shell` | Separate Linux and Apple Silicon macOS (`aarch64-darwin`) Bevy shell package; not part of the default `id` package. |
 | `id-tui-shell`    | `id-tui-shell`    | Separate Linux terminal shell package; not part of the default `id` package.                                |
 
 Build either package from `pkgs/id/`:
@@ -26,7 +26,7 @@ From the repository root, the same packages are reachable through the root flake
 
 ## Shell snapshots
 
-The manual `.github/workflows/id-shell-release.yml` workflow calls `.github/scripts/id-shell-release.sh` for one app/platform pair and uploads a snapshot artifact. Each pair runs its shell-specific gate and the shared shell conformance suite before building and packaging. The current pairs are `id-native-shell/linux-x86_64`, `id-tui-shell/linux-x86_64`, `id-web-shell/web` (the `id-web` package that serves the browser shell), and `id-android-shell/android`. The workflow does not create tags or publish GitHub releases; those stay disabled under `.github/ci-policy.md`.
+The manual `.github/workflows/id-shell-release.yml` workflow calls `.github/scripts/id-shell-release.sh` for one app/platform pair and uploads a snapshot artifact. Each pair runs its shell-specific gate and the shared shell conformance suite before building and packaging. The current pairs are `id-native-shell/linux-x86_64`, `id-native-shell/macos-aarch64`, `id-tui-shell/linux-x86_64`, `id-web-shell/web` (the `id-web` package that serves the browser shell), and `id-android-shell/android`. The workflow does not create tags or publish GitHub releases; those stay disabled under `.github/ci-policy.md`.
 
 Both packages run their test phase under the `ci-check` profile, with the `serve_tests` tests skipped — those tests bind and listen on sockets, which the Nix sandbox forbids — and with a CA bundle file supplied for the check phase through `SSL_CERT_FILE`.
 
@@ -35,7 +35,7 @@ Both packages run their test phase under the `ci-check` profile, with the `serve
 Merges land on `main` first and are verified there. The workflow `.github/workflows/id-check.yml` (workflow name `id`) is the gate. It runs on its nightly schedule and on manual dispatch; the repository's CI policy (`.github/ci-policy.md`) has no push or pull-request triggers.
 
 - A guard job checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake first: a new flake check that is neither listed nor explicitly excluded fails the guard by name.
-- The full `nix flake check` for `pkgs/id` then runs: the complete check set in [Building and testing](building.md), in the Nix sandbox.
+- The workflow also runs the native arm64 snapshot determinism test (on scheduled runs), the no-world build, and the full `nix flake check` for `pkgs/id`: the complete check set in [Building and testing](building.md), in the Nix sandbox.
 - The Playwright browser tests and the NixOS VM tests run in `.github/workflows/id-e2e-nightly.yml`, nightly and on manual dispatch.
 
 A build that is red on `main` is not a release candidate. There is no second channel — no beta or stable branch — between `main` and a deployed node.

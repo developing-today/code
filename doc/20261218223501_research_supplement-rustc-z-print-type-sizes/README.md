@@ -29,3 +29,4 @@
   2. Verify boxing an oversized enum variant or large `async` sub-future measurably reduces the reported top-level type size and eliminates variant skew.
   3. Verify stable `const` assertions (`size_of::<T>()`) lock critical hot-path structs against accidental field-order or niche-loss regressions across toolchain upgrades.
   4. Verify `#[repr(C)]` types preserve declared field ordering (reflecting explicit padding) while default `#[repr(Rust)]` structs reorder fields to minimize total size.
+- **Primary Source**: The Cargo Book, *`cargo rustc` (`-Z print-type-sizes`)* -- https://doc.rust-lang.org/cargo/commands/cargo-rustc.html (see also The Rust Unstable Book, `#[rustc_dump_layout]` -- https://doc.rust-lang.org/beta/unstable-book/language-features/rustc-attrs.html)
