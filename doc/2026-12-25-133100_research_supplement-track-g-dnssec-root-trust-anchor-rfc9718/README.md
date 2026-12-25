@@ -2,7 +2,7 @@
 
 - **Batch**: 21513-b680 (Track G: G898-G900)
 - **Program Refs**: Refs #21513, Refs #18437, Refs #20785
-- **Primary Standard**: RFC 9718, *DNSSEC Trust Anchor Publication for the Root Zone* (January 2025, Informational, DNSOP WG / OPS Area)
+- **Primary Standard**: RFC 9718, _DNSSEC Trust Anchor Publication for the Root Zone_ (January 2025, Informational, DNSOP WG / OPS Area)
 - **Authors**: J. Abley, J. Schlyter, G. Bailey, P. Hoffman
 - **Obsoletes**: RFC 7958
 - **Source URL**: https://www.rfc-editor.org/info/rfc9718/

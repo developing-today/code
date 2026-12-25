@@ -20,39 +20,51 @@ class PackageModules(unittest.TestCase):
         return root
 
     def test_an_unexported_unimported_module_fails(self):
-        root = self.tree({
-            "packages/id-demo/package.roc": "# demo\npackage [Used] {}\n",
-            "packages/id-demo/Used.roc": "Used := {}.{}\n",
-            "packages/id-demo/Lost.roc": "Lost := {}.{}\n",
-        })
+        root = self.tree(
+            {
+                "packages/id-demo/package.roc": "# demo\npackage [Used] {}\n",
+                "packages/id-demo/Used.roc": "Used := {}.{}\n",
+                "packages/id-demo/Lost.roc": "Lost := {}.{}\n",
+            }
+        )
         self.assertEqual(guard.orphans(root), ["packages/id-demo/Lost.roc"])
         self.assertEqual(guard.main(["--root", str(root)]), 1)
 
     def test_named_files_limit_the_report(self):
-        root = self.tree({
-            "packages/id-demo/package.roc": "package [Used] {}\n",
-            "packages/id-demo/Used.roc": "Used := {}.{}\n",
-            "packages/id-demo/Lost.roc": "Lost := {}.{}\n",
-        })
-        self.assertEqual(guard.main(["--root", str(root), "pkgs/id/packages/id-demo/Used.roc"]), 0)
-        self.assertEqual(guard.main(["--root", str(root), "pkgs/id/packages/id-demo/Lost.roc"]), 1)
+        root = self.tree(
+            {
+                "packages/id-demo/package.roc": "package [Used] {}\n",
+                "packages/id-demo/Used.roc": "Used := {}.{}\n",
+                "packages/id-demo/Lost.roc": "Lost := {}.{}\n",
+            }
+        )
+        self.assertEqual(
+            guard.main(["--root", str(root), "pkgs/id/packages/id-demo/Used.roc"]), 0
+        )
+        self.assertEqual(
+            guard.main(["--root", str(root), "pkgs/id/packages/id-demo/Lost.roc"]), 1
+        )
 
     def test_a_module_imported_by_a_sibling_passes(self):
-        root = self.tree({
-            "packages/id-demo/package.roc": "package [Used] {}\n",
-            "packages/id-demo/Used.roc": "import Helper\nUsed := {}.{}\n",
-            "packages/id-demo/Helper.roc": "Helper := {}.{}\n",
-        })
+        root = self.tree(
+            {
+                "packages/id-demo/package.roc": "package [Used] {}\n",
+                "packages/id-demo/Used.roc": "import Helper\nUsed := {}.{}\n",
+                "packages/id-demo/Helper.roc": "Helper := {}.{}\n",
+            }
+        )
         self.assertEqual(guard.orphans(root), [])
         self.assertEqual(guard.main(["--root", str(root)]), 0)
 
     def test_platform_files_and_tests_are_skipped(self):
-        root = self.tree({
-            "examples/roc-demo/package.roc": "package [Used] {}\n",
-            "examples/roc-demo/Used.roc": "Used := {}.{}\n",
-            "examples/roc-demo/platform.roc": "# host\nplatform \"demo\"\n",
-            "examples/roc-demo/tests/Consumer.roc": "app [main] {}\n",
-        })
+        root = self.tree(
+            {
+                "examples/roc-demo/package.roc": "package [Used] {}\n",
+                "examples/roc-demo/Used.roc": "Used := {}.{}\n",
+                "examples/roc-demo/platform.roc": '# host\nplatform "demo"\n',
+                "examples/roc-demo/tests/Consumer.roc": "app [main] {}\n",
+            }
+        )
         self.assertEqual(guard.orphans(root), [])
 
     def test_the_repository_has_no_uncompiled_modules(self):

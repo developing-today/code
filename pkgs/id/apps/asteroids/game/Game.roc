@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Key
 import lib.RocJson
 import lib.Screen
@@ -121,16 +122,13 @@ jumps_for = |tier| if tier >= 2 { 2 } else if tier < 0 { 4 } else { jumps_per_wa
 lives_for : I64 -> U64
 lives_for = |tier| if tier < 0 { (3 - tier).to_u64_wrap() } else { 3 }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
 next_seed : U64 -> U64
 next_seed = |seed| if seed >= 9223372036854775807 { 1 } else { seed + 1 }
 
 ## Grade S-F from outcome, debt-adjusted score, wave and lives left.
 grade_of : Model -> Str
 grade_of = |model| {
-    eff = model.score - min_u64(model.score, model.debt)
+    eff = model.score - RocNum.min_u64(model.score, model.debt)
     if model.phase == "won" and eff >= 8000 and model.lives >= 2 {
         "S"
     } else if model.phase == "won" and eff >= 5500 {
@@ -714,7 +712,7 @@ spawn_wave_tier = |wave, tier, rng_in| {
     base_count = if wave >= 5 { 6 } else { wave + 1 }
     count =
         if tier > 0 {
-            base_count + min_u64(tier.to_u64_wrap(), 2)
+            base_count + RocNum.min_u64(tier.to_u64_wrap(), 2)
         } else if tier <= -2 and wave == 1 {
             1
         } else {
@@ -862,7 +860,7 @@ tick = |model|
         next_ticks = model.ticks + 1
         ufo_step = step_ufo(volley.ufo, model.ufo_shots, volley.rng, next_ticks, model.wave, model.ship_x, model.ship_y, model.tier)
         gain = volley.score - model.score
-        pay = min_u64(model.debt, gain)
+        pay = RocNum.min_u64(model.debt, gain)
         score1 = volley.score - pay
         debt1 = model.debt - pay
         life_check = award_extra_lives(score1, model.lives, model.next_extra_life)
@@ -897,7 +895,7 @@ tick = |model|
         if List.is_empty(moved) {
             wave = model.wave + 1
             wave_bonus = if model.wave >= 2 { model.wave * 100 } else { 0 }
-            pay2 = min_u64(next.debt, wave_bonus)
+            pay2 = RocNum.min_u64(next.debt, wave_bonus)
             bonus_score = next.score + wave_bonus - pay2
             bonus_debt = next.debt - pay2
             bonus_lives = award_extra_lives(bonus_score, next.lives, next.next_extra_life)
@@ -1394,7 +1392,7 @@ parse_ufo = |doc|
                 y: wrap_i64(i64_field(u, "y", 0), arena_h),
                 vx: clamp_i64(i64_field(u, "vx", 0), -48, 48),
                 vy: clamp_i64(i64_field(u, "vy", 0), -48, 48),
-                fire_cd: min_u64(u64_field(u, "fire_cd", 0), 48),
+                fire_cd: RocNum.min_u64(u64_field(u, "fire_cd", 0), 48),
             }
         }
     }
@@ -1465,7 +1463,7 @@ restore = |text|
                             Ok(s) => List.append(acc, s)
                             Err(_) => acc
                         })
-                    sc = min_u64(u64_field(doc, "score", 0), 9999999)
+                    sc = RocNum.min_u64(u64_field(doc, "score", 0), 9999999)
                     tier = clamp_i64(i64_field(doc, "tier", 0), -2, 5)
                     nel_raw = u64_field(doc, "next_extra_life", 10000)
                     # A threshold at/below the score would farm extra ships
@@ -1496,16 +1494,16 @@ restore = |text|
                         next_extra_life: nel,
                         lives: if phase == "lost" { 0 } else if raw_lives > 9 { 9 } else if raw_lives == 0 { 1 } else { raw_lives },
                         wave: if raw_wave == 0 { 1 } else if raw_wave > final_wave { final_wave } else { raw_wave },
-                        ticks: min_u64(u64_field(doc, "ticks", 0), 10000000),
+                        ticks: RocNum.min_u64(u64_field(doc, "ticks", 0), 10000000),
                         paused: phase == "playing" and RocJson.get_bool_or(doc, "paused", Bool.False),
                         next_tick_assisted: RocJson.get_bool_or(doc, "next_tick_assisted", Bool.False),
                         phase: phase,
-                        jumps: min_u64(raw_jumps, jumps_for(tier)),
+                        jumps: RocNum.min_u64(raw_jumps, jumps_for(tier)),
                         notice: if Str.count_utf8_bytes(raw_notice) > 160 { "" } else { raw_notice },
                         tier: tier,
-                        debt: min_u64(u64_field(doc, "debt", 0), 100000),
-                        hints: min_u64(u64_field(doc, "hints", 0), max_hints),
-                        steps: min_u64(u64_field(doc, "steps", 0), max_steps),
+                        debt: RocNum.min_u64(u64_field(doc, "debt", 0), 100000),
+                        hints: RocNum.min_u64(u64_field(doc, "hints", 0), max_hints),
+                        steps: RocNum.min_u64(u64_field(doc, "steps", 0), max_steps),
                     }
                     if u64_field(doc, "tag", 0) == snapshot_tag(restored) and u64_field(doc, "tag", 0) != 0 {
                         restored

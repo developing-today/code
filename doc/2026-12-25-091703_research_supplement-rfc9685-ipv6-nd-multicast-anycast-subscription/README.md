@@ -14,14 +14,15 @@ Classic IPv6 multicast listener discovery (MLDv2) relies on periodic link-wide m
 
 RFC 9685 introduces a 2-bit **P-Field** (Registered Address Type Indicator) across EARO (bits 2-3), EDAR flags (bits 0-1), and RPL Target Option RTO (bits 2-3):
 
-| P-Field Value | Meaning | Behavior |
-| --- | --- | --- |
-| `0` | Unicast | Existing RFC 8505 unicast registration semantics |
-| `1` | Multicast | Registers 6LN as a listener for the target IPv6 multicast group |
-| `2` | Anycast | Registers 6LN as a member of the target IPv6 anycast address |
-| `3` | Unassigned | Reserved for future prefix registration |
+| P-Field Value | Meaning    | Behavior                                                        |
+| ------------- | ---------- | --------------------------------------------------------------- |
+| `0`           | Unicast    | Existing RFC 8505 unicast registration semantics                |
+| `1`           | Multicast  | Registers 6LN as a listener for the target IPv6 multicast group |
+| `2`           | Anycast    | Registers 6LN as a member of the target IPv6 anycast address    |
+| `3`           | Unassigned | Reserved for future prefix registration                         |
 
 Additional wire-level allocations and extensions:
+
 - **6CIO Capability Bit 8 (`X` flag)**: Signals router support for RFC 9685 multicast/anycast registration extensions.
 - **ARO Status `11` (`Registration Refresh Request`)**: Sent by a router via multicast `NA(EARO)` to `ff02::1` (using lollipop TID values `252..255`) to prompt nodes to refresh registrations after state loss.
 - **ARO Status `12` (`Invalid Registration`)**: Rejects malformed or unauthorized multicast/anycast registrations.
@@ -29,6 +30,7 @@ Additional wire-level allocations and extensions:
 ## 3. RPL Integration (MOP 5) and Origin Merging
 
 RFC 9685 updates RPL (RFC 6550 / RFC 6553 / RFC 9010) to propagate multicast and anycast subscriptions across multi-hop LLNs:
+
 - **RPL MOP 5**: Defines Non-Storing Mode of Operation with Multicast support via ingress replication, where the RPL Root unicast-encapsulates packet copies down source-routed paths to each transit 6LR serving subscribed listeners.
 - **Anycast Routing**: Supported in both Storing and Non-Storing modes, plus an optional MOP 1 brownfield mixed-mode deployment.
 - **ROVR Tracking and Lifetime Merging**: The Registration Ownership Verifier (ROVR) MUST be carried in the RPL Target Option (RTO) so routers can distinguish distinct subscribers sharing a multicast/anycast address. When merging multiple subscriptions, a router advertises the longest remaining lifetime, and Transaction ID (TID) freshness checks apply strictly per identical ROVR.
@@ -39,4 +41,5 @@ RFC 9685 updates RPL (RFC 6550 / RFC 6553 / RFC 9010) to propagate multicast and
 - **Authorization via AP-ND (RFC 8928)**: Multicast and anycast registrations leverage Address-Protected Neighbor Discovery (AP-ND) with pre-provisioned shared key pairs and ROVRs so unauthorized nodes cannot hijack anycast delivery or flood multicast listener tables.
 
 ### Relevance to `developing-today/code`
+
 - Offers a compact reference design for low-power mesh and edge discovery protocols: replace polling queries with node-initiated unicast subscriptions, tag origin ownership per subscriber (`ROVR`) when merging shared group state, and include monotonic uptime/sequence markers (`CUO`) to detect silent peer restarts.

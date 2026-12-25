@@ -1,3 +1,5 @@
+import foundation.Ascii
+import foundation.JsonString
 ## Multi-channel chat, direct messages, thread replies, sliding-window rate limits,
 ## mute/block filtering, unread cursors, and bounded per-channel history retention.
 Chat := {}.{
@@ -134,8 +136,8 @@ Chat := {}.{
     ## Post a message or thread reply, enforcing DM privacy, blocks, rate limits, and bounded history.
     post : State, PostRequest -> Try({ state : State, message : Message }, PostError)
     post = |state, req| {
-        sender = trim_ascii_str(req.sender)
-        body = trim_ascii_str(req.body)
+        sender = Ascii.trim(req.sender)
+        body = Ascii.trim(req.body)
         channel = canonicalize_channel(req.channel)
         body_len = Str.count_utf8_bytes(body)
         if sender == "" {
@@ -300,9 +302,9 @@ Chat := {}.{
         }
         Str.join_with([
             "{\"id\":${U64.to_str(msg.id)}",
-            "\"channel\":${quote_json(channel_key(msg.channel))}",
-            "\"sender\":${quote_json(msg.sender)}",
-            "\"body\":${quote_json(msg.body)}",
+            "\"channel\":${JsonString.quote(channel_key(msg.channel))}",
+            "\"sender\":${JsonString.quote(msg.sender)}",
+            "\"body\":${JsonString.quote(msg.body)}",
             "\"timestamp_ms\":${U64.to_str(msg.timestamp_ms)}",
             "\"reply_to\":${reply_json}}",
         ], ",")
@@ -467,59 +469,3 @@ bytes_less_than = |a, b, idx| {
         else { bytes_less_than(a, b, idx + 1) }
     }
 }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-is_ws : U8 -> Bool
-is_ws = |b| b == 32 or b == 9 or b == 10 or b == 13
-
-trim_left_idx : List(U8), U64, U64 -> U64
-trim_left_idx = |bytes, pos, n|
-    if pos >= n { n }
-    else if is_ws(byte_at(bytes, pos)) { trim_left_idx(bytes, pos + 1, n) }
-    else { pos }
-
-trim_right_idx : List(U8), U64 -> U64
-trim_right_idx = |bytes, end|
-    if end == 0 { 0 }
-    else if is_ws(byte_at(bytes, end - 1)) { trim_right_idx(bytes, end - 1) }
-    else { end }
-
-trim_ascii_str : Str -> Str
-trim_ascii_str = |text| {
-    bytes = Str.to_utf8(text)
-    n = List.len(bytes)
-    start = trim_left_idx(bytes, 0, n)
-    end = trim_right_idx(bytes, n)
-    slice = if start >= end { [] } else { List.sublist(bytes, { start, len: end - start }) }
-    match Str.from_utf8(slice) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-quote_json : Str -> Str
-quote_json = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, hex_nibble(hi), hex_nibble(lo)])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
-hex_nibble : U8 -> U8
-hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }

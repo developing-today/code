@@ -233,7 +233,7 @@ On 2026-12-24 the dashboard had **35 page routes**. The manifest in `pages.ts` s
 
 - **What it is:** The preferences surface for every notification class: per-class toggles, quiet hours, and a per-class test send. Parent: `/alerts`. Recorded in `SUBROUTE_PARENTS`.
 - **Inputs:** Twin: `/api/alerts/preferences.json`. The page reads stored subscriptions through the `/api/push/subscriptions` upsert path (comment in `server.ts`).
-- **Defaults:** All eight preference classes default on for a new subscription; quiet hours default to 23:00–07:00 America/Chicago. The eight classes are `incident`, `needs-drew`, `quota-wall`, `quota-near-wall`, `section-risk`, `stack-health`, `blocked-age`, and `prompt`. D14: issue #8882's premise of six classes is stale; the code defines eight.
+- **Defaults:** All nine preference classes default on for a new subscription; quiet hours default to 23:00–07:00 America/Chicago. The nine classes are `incident`, `needs-user` (renamed from `needs-drew`), `quota-wall`, `quota-near-wall`, `section-risk`, `stack-health`, `trouble`, `blocked-age`, and `prompt`. D14: issue #8882's premise of six classes (and an earlier survey count of eight) is stale; `pm-stack/aggregator/src/notifications.ts` defines nine.
 - **Behaviour:** Toggles write the subscription's class map, which the engine reads on its next tick. Breakthrough classes ignore quiet hours: an incident is always immediate.
 - **Failure shapes:** None recorded in the survey.
 

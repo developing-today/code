@@ -16,12 +16,12 @@
 
 By November–December 2026, the self-hostable Google Zanzibar ReBAC ecosystem consolidated around **four actively shipping engines** ([Late-2026 Zanzibar Implementations Compared, Nov 14, 2026](https://dev.to/kanywst/zanzibar-implementations-compared-late-2026-spicedb-openfga-permify-keto-topaz-warrant-43nf); [Open Source Authorization 2026](https://startwithidentity.com/articles/top-7-open-source-authorization-tools/)):
 
-| Engine | Steward & Governance | Verified Late-2026 Release | Schema / Data Model Distinction |
-| --- | --- | --- | --- |
-| **SpiceDB** | AuthZed (`Apache-2.0`) | **`v1.57.1`** (Nov 10, 2026) | Strictly separates stored `relation` edges from computed `permission` rules (never written directly); ZedToken consistency; CEL caveats; Postgres, CockroachDB, Spanner, and MySQL datastores; **Postgres Foreign Data Wrapper (FDW)** with cursor support (`v1.52.0+`). |
-| **OpenFGA** | CNCF Incubating (Okta core maintainer; managed Auth0 FGA) | **`v1.22.1`** (Oct 28, 2026) | Unified `define` syntax where a relation is writable iff it declares a type restriction in brackets; high release cadence (31 releases in the 12 months through Sep 2026; [FAUN 2026 comparison](https://faun.dev/toolbox/openfga-vs-spicedb/)). |
-| **Permify** | **FusionAuth** (acquired Nov 20, 2025) | **`v1.7.6`** (Nov 5, 2026) | Zanzibar-inspired ReBAC with attribute-aware rules and multi-tenant schema tooling; commercial stewardship shifted under FusionAuth in late 2025. |
-| **Ory Keto** | Ory (`Apache-2.0`) | **`v26.2.0`** (Mar 20, 2026) | Zanzibar namespaces integrating natively with Ory Kratos & Ory Hydra; slower release cadence than SpiceDB/OpenFGA in 2026. |
+| Engine       | Steward & Governance                                      | Verified Late-2026 Release   | Schema / Data Model Distinction                                                                                                                                                                                                                                          |
+| ------------ | --------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **SpiceDB**  | AuthZed (`Apache-2.0`)                                    | **`v1.57.1`** (Nov 10, 2026) | Strictly separates stored `relation` edges from computed `permission` rules (never written directly); ZedToken consistency; CEL caveats; Postgres, CockroachDB, Spanner, and MySQL datastores; **Postgres Foreign Data Wrapper (FDW)** with cursor support (`v1.52.0+`). |
+| **OpenFGA**  | CNCF Incubating (Okta core maintainer; managed Auth0 FGA) | **`v1.22.1`** (Oct 28, 2026) | Unified `define` syntax where a relation is writable iff it declares a type restriction in brackets; high release cadence (31 releases in the 12 months through Sep 2026; [FAUN 2026 comparison](https://faun.dev/toolbox/openfga-vs-spicedb/)).                         |
+| **Permify**  | **FusionAuth** (acquired Nov 20, 2025)                    | **`v1.7.6`** (Nov 5, 2026)   | Zanzibar-inspired ReBAC with attribute-aware rules and multi-tenant schema tooling; commercial stewardship shifted under FusionAuth in late 2025.                                                                                                                        |
+| **Ory Keto** | Ory (`Apache-2.0`)                                        | **`v26.2.0`** (Mar 20, 2026) | Zanzibar namespaces integrating natively with Ory Kratos & Ory Hydra; slower release cadence than SpiceDB/OpenFGA in 2026.                                                                                                                                               |
 
 ## 1. Key Late-2026 Architectural Shifts in SpiceDB (`v1.52`–`v1.57.1`)
 
@@ -44,10 +44,10 @@ By November–December 2026, the self-hostable Google Zanzibar ReBAC ecosystem c
 
 ## References
 
-1. [DEV Community — *Zanzibar Implementations Compared (Late 2026): SpiceDB `v1.57.1`, OpenFGA `v1.22.1`, Permify `v1.7.6`, Ory Keto `v26.2.0`* (Nov 14, 2026)](https://dev.to/kanywst/zanzibar-implementations-compared-late-2026-spicedb-openfga-permify-keto-topaz-warrant-43nf)
-2. [AuthZed Changelog — *Feb–Sep 2026 Releases (Materialize GA, Postgres FDW, Composable Schemas, Embedded Checks, `v1.52`–`v1.56`)*](https://authzed.com/changelog)
-3. [OX.Radar — *`CVE-2026-40091`: SpiceDB `1.49.0`–`1.51.0` Plaintext Datastore DSN Leak*](https://www.ox.security/ox-radar/cve/CVE-2026-40091/)
+1. [DEV Community — _Zanzibar Implementations Compared (Late 2026): SpiceDB `v1.57.1`, OpenFGA `v1.22.1`, Permify `v1.7.6`, Ory Keto `v26.2.0`_ (Nov 14, 2026)](https://dev.to/kanywst/zanzibar-implementations-compared-late-2026-spicedb-openfga-permify-keto-topaz-warrant-43nf)
+2. [AuthZed Changelog — _Feb–Sep 2026 Releases (Materialize GA, Postgres FDW, Composable Schemas, Embedded Checks, `v1.52`–`v1.56`)_](https://authzed.com/changelog)
+3. [OX.Radar — _`CVE-2026-40091`: SpiceDB `1.49.0`–`1.51.0` Plaintext Datastore DSN Leak_](https://www.ox.security/ox-radar/cve/CVE-2026-40091/)
 4. [`authzed/spicedb-operator` Releases — EndpointSlices, PodDisruptionBudget, Explicit Secrets, CockroachDB Rangefeeds](https://github.com/authzed/spicedb-operator/releases)
-5. [AuthZed Docs — *Google Zanzibar Concepts, ZedTokens & MCP Tool-Call AuthZ*](https://authzed.com/docs/spicedb/concepts/zanzibar)
-6. [FAUN — *OpenFGA vs SpiceDB: Authorization Engines Comparison (2026)*](https://faun.dev/toolbox/openfga-vs-spicedb/)
-7. [StartWithIdentity — *Open Source Authorization: OpenFGA vs SpiceDB vs OPA (Dec 1, 2026)*](https://startwithidentity.com/articles/top-7-open-source-authorization-tools/)
+5. [AuthZed Docs — _Google Zanzibar Concepts, ZedTokens & MCP Tool-Call AuthZ_](https://authzed.com/docs/spicedb/concepts/zanzibar)
+6. [FAUN — _OpenFGA vs SpiceDB: Authorization Engines Comparison (2026)_](https://faun.dev/toolbox/openfga-vs-spicedb/)
+7. [StartWithIdentity — _Open Source Authorization: OpenFGA vs SpiceDB vs OPA (Dec 1, 2026)_](https://startwithidentity.com/articles/top-7-open-source-authorization-tools/)

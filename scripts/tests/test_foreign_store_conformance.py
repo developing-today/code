@@ -25,9 +25,10 @@ class StaleListingStore(MemoryStore):
         super().delete(key)
 
     def list(self, prefix):
-        return sorted(set(super().list(prefix)) | {
-            key for key in self.deleted if key.startswith(prefix)
-        })
+        return sorted(
+            set(super().list(prefix))
+            | {key for key in self.deleted if key.startswith(prefix)}
+        )
 
 
 class RepeatDeleteDamagesNeighborStore(MemoryStore):
@@ -54,13 +55,17 @@ class TestConformance(unittest.TestCase):
     def test_deleted_key_must_disappear_from_prefix_listing(self):
         row = run_conformance(StaleListingStore)
         self.assertFalse(row["admitted"])
-        self.assertEqual(row["checks"]["delete_absent"], "fail: delete updates prefix listing")
+        self.assertEqual(
+            row["checks"]["delete_absent"], "fail: delete updates prefix listing"
+        )
         self.assertEqual(row["checks"]["prefix_list_sorted"], "pass")
 
     def test_repeat_delete_must_preserve_neighboring_value(self):
         row = run_conformance(RepeatDeleteDamagesNeighborStore)
         self.assertFalse(row["admitted"])
-        self.assertEqual(row["checks"]["delete_absent"], "fail: delete preserves neighboring value")
+        self.assertEqual(
+            row["checks"]["delete_absent"], "fail: delete preserves neighboring value"
+        )
         self.assertEqual(row["checks"]["overwrite"], "pass")
 
     def test_partial_pass_recorded(self):

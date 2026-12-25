@@ -1,7 +1,7 @@
 # Research Supplement: RFC 9676 - LEX URN Namespace for Sources of Law
 
 - **Batch / Track**: 21513-b670 / Track E (E886-E888)
-- **Primary Source**: IETF RFC 9676, *LEX: A Uniform Resource Name (URN) Namespace for Sources of Law*, Informational (Independent Submission), May 2025
+- **Primary Source**: IETF RFC 9676, _LEX: A Uniform Resource Name (URN) Namespace for Sources of Law_, Informational (Independent Submission), May 2025
 - **Authors**: P. Spinosa, E. Francesconi, C. Lupo
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9676/ (DOI: 10.17487/RFC9676)
 - **References**: Refs #21513, Refs #18437, Refs #20785

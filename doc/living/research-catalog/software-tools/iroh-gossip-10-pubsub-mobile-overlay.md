@@ -43,12 +43,12 @@ Layered over [`iroh` QUIC endpoints](iroh-10-to-14-quic-multipath-blobs-security
 
 In n0's [`patchbay` network simulator](https://www.iroh.computer/blog/iroh-gossip-road-to-1-0) (10 gossip nodes with a subset constrained to slow `1 Mbit/s` links; publisher sending `1 KB` messages for `60 s`; median of 3 runs):
 
-| Metric | `iroh-gossip 0.101` | `iroh-gossip 0.102.0` | Operational Impact |
-| --- | --- | --- | --- |
-| Healthy-Node Delivery Latency | `12 s` | `20 ms` | Eliminates slow-peer head-of-line blocking across the swarm |
-| Publisher Send Rate Under Slow Peers | `30%–75%` of target | `~100%` (full rate) | Slow mobile/cellular peers no longer throttle desktop/server publishers |
-| Slow-Peer Message Count (Sampled Scenario) | `4092` | `3979` | Slow nodes still receive near-link-capacity volume without dragging down peers |
-| Idle Connection Teardown | Leaked open (`#155`) | `10 s` idle close (`0.102+` peers) | Directly reduces mobile socket/radio wakeups once peers upgrade off `0.101` |
+| Metric                                     | `iroh-gossip 0.101`  | `iroh-gossip 0.102.0`              | Operational Impact                                                             |
+| ------------------------------------------ | -------------------- | ---------------------------------- | ------------------------------------------------------------------------------ |
+| Healthy-Node Delivery Latency              | `12 s`               | `20 ms`                            | Eliminates slow-peer head-of-line blocking across the swarm                    |
+| Publisher Send Rate Under Slow Peers       | `30%–75%` of target  | `~100%` (full rate)                | Slow mobile/cellular peers no longer throttle desktop/server publishers        |
+| Slow-Peer Message Count (Sampled Scenario) | `4092`               | `3979`                             | Slow nodes still receive near-link-capacity volume without dragging down peers |
+| Idle Connection Teardown                   | Leaked open (`#155`) | `10 s` idle close (`0.102+` peers) | Directly reduces mobile socket/radio wakeups once peers upgrade off `0.101`    |
 
 ## Trade-Offs & Failure Modes
 
