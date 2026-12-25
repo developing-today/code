@@ -36,29 +36,86 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: display_lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| ensure_footer(model, Panel.with_help(panel(model), "Try example or challenge"))
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| ensure_footer(model, Panel.text(panel(model)))
 
 records : Model -> Str
-records = |model| Panel.records(panel(model))
+records = |model| ensure_footer(model, Panel.records(panel(model)))
+
+## The button row (and the challenge score/goal while a game is active)
+## ride in the panel lines; if a host surface trims those lines, append
+## them so every surface still shows them.
+ensure_footer : Model, Str -> Str
+ensure_footer = |model, text| {
+    if Str.contains(text, buttons) and (!model.ch_active or Str.contains(text, "Challenge Score:")) {
+        text
+    } else if model.ch_active {
+        "${text}\n${Str.join_with(challenge_lines(model), "\n")}\n${buttons}"
+    } else {
+        "${text}\n${buttons}"
+    }
+}
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Business days are Monday to Friday, minus your holidays. ${help}", { reset: init, example, apply })
+update = |model, _pid, raw| Commands.dispatch(model, lower(raw), 160, "Business days are Monday to Friday, minus your holidays. ${help}", { reset: init, example, apply })
+
+## Commands are case-insensitive; dates and numbers have no letters to fold.
+lower : Str -> Str
+lower = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 ## `mode` is 0 before any result, 1 for the span between dates `a` and `b`,
 ## and 2 for `a` moved by `n` days. A move goes back when `back` is true and
 ## counts only business days when `business` is true. Dates are day numbers
 ## counted from 0000-03-01. Holidays keep the order they were added in.
-Model : { mode : U64, a : U64, b : U64, n : U64, back : Bool, business : Bool, holidays : List(U64), message : Str, ok : Bool }
+## The `ch_` fields are the arcade challenge: `ch_status` is 1 while a round
+## is being played, 2 once it is won and 3 once it is lost; `ch_kind` picks
+## the question (0 business days between dates, 1 calendar span of adding
+## business days, 2 weekend days between dates) over `ch_start`/`ch_span`,
+## with `ch_answer` its exact answer. The `ch_prev_` fields remember the state
+## before the last guess so `undo` can take that guess back.
+Model : {
+    mode : U64,
+    a : U64,
+    b : U64,
+    n : U64,
+    back : Bool,
+    business : Bool,
+    holidays : List(U64),
+    message : Str,
+    ok : Bool,
+    ch_active : Bool,
+    ch_status : U64,
+    ch_round : U64,
+    ch_score : U64,
+    ch_streak : U64,
+    ch_tries : U64,
+    ch_seed : U64,
+    ch_kind : U64,
+    ch_start : U64,
+    ch_span : U64,
+    ch_answer : U64,
+    ch_has_undo : Bool,
+    ch_prev_score : U64,
+    ch_prev_streak : U64,
+    ch_prev_tries : U64,
+    ch_prev_round : U64,
+    ch_prev_status : U64,
+    ch_prev_kind : U64,
+    ch_prev_start : U64,
+    ch_prev_span : U64,
+    ch_prev_answer : U64,
+}
 
 title = "Date Difference & Business Days"
 app_id = "date-business-days"
-help = "Try between 2026-12-01 2026-12-15, add 2026-12-11 5 business, subtract 2026-12-11 10, holiday 2026-12-25, unholiday 2026-12-25 or holidays clear."
+help = "Try between 2026-12-01 2026-12-15, add 2026-12-11 5 business, subtract 2026-12-11 10, holiday 2026-12-25, unholiday 2026-12-25 or holidays clear. Arcade: challenge, answer a number, hint (-25), next, undo."
+buttons = "[Challenge] [Hint] [Next] [Undo] [Reset] [Help]"
+challenge_goal = 300
 
 ## 1900-01-01 and 9999-12-31 as day numbers from 0000-03-01.
 min_day : U64
@@ -78,7 +135,38 @@ max_holidays : U64
 max_holidays = 64
 
 init : U64 -> Model
-init = |_seed| { mode: 0, a: 0, b: 0, n: 0, back: Bool.False, business: Bool.False, holidays: [], message: help, ok: Bool.True }
+init = |_seed| {
+    mode: 0,
+    a: 0,
+    b: 0,
+    n: 0,
+    back: Bool.False,
+    business: Bool.False,
+    holidays: [],
+    message: help,
+    ok: Bool.True,
+    ch_active: Bool.False,
+    ch_status: 0,
+    ch_round: 0,
+    ch_score: 0,
+    ch_streak: 0,
+    ch_tries: 0,
+    ch_seed: 20261201,
+    ch_kind: 0,
+    ch_start: 0,
+    ch_span: 0,
+    ch_answer: 0,
+    ch_has_undo: Bool.False,
+    ch_prev_score: 0,
+    ch_prev_streak: 0,
+    ch_prev_tries: 0,
+    ch_prev_round: 0,
+    ch_prev_status: 0,
+    ch_prev_kind: 0,
+    ch_prev_start: 0,
+    ch_prev_span: 0,
+    ch_prev_answer: 0,
+}
 
 example : Model -> Model
 example = |model| apply(model, ["between", "2026-12-01", "2026-12-15"])
@@ -97,11 +185,173 @@ settle = |model| {
 
 bad_date = "Write dates as YYYY-MM-DD, from 1900-01-01 to 9999-12-31."
 
+## Arcade challenge. Questions are seeded and deterministic: the seed and
+## round pick a start date in 2026, a question kind in rotation and a span
+## that grows with the round, and the answer is this app's own business-day
+## arithmetic (holidays never count, so adding one cannot stale a round).
+## A round allows 3 tries; an exact answer scores 100 plus 10 per streak
+## round already won, a hint costs 25, and `next` banks the score into a
+## harder round (or skips the round in play, resetting the streak). The
+## score goal is 300. `reset` then `challenge` starts a fresh game.
+with_question : Model -> Model
+with_question = |model| {
+    hash = ((model.ch_seed % 9973) * 1103515245 + (model.ch_round % 100000) * 12345 + 6789) % 1000003
+    kind = (hash + model.ch_round + 1) % 3
+    capped = if model.ch_round < 24 { model.ch_round } else { 24 }
+    start = days_from_civil(2026, 1, 5) + hash % 240
+    span = if kind == 1 { 3 + capped * 2 + hash % 4 } else { 6 + capped * 4 + hash % 5 }
+    answer = match kind {
+        1 => advance(start, span, Bool.False, []) - start
+        2 => span - weekdays_between(start, start + span)
+        _ => business_between(start, start + span, [])
+    }
+    { ..model, ch_kind: kind, ch_start: start, ch_span: span, ch_answer: answer }
+}
+
+## Grade for a won round, by tries to spare; a lost game's grade comes
+## from the banked score instead.
+round_grade : U64 -> Str
+round_grade = |tries| if tries >= 3 { "S" } else if tries == 2 { "A" } else { "B" }
+
+grade : U64 -> Str
+grade = |score| if score >= 800 { "S" } else if score >= 500 { "A" } else if score >= 300 { "B" } else if score >= 100 { "C" } else { "D" }
+
+start_challenge : Model -> Model
+start_challenge = |model| {
+    if !model.ch_active {
+        fresh = with_question({ ..model, ch_active: Bool.True, ch_status: 1, ch_round: 1, ch_score: 0, ch_streak: 0, ch_tries: 3, ch_has_undo: Bool.False })
+        { ..fresh, ok: Bool.True, message: "Challenge round 1: answer with a plain number. 3 tries; exact scores 100 plus streak bonus, hint costs 25, goal ${challenge_goal.to_str()}." }
+    } else if model.ch_status == 1 {
+        { ..model, ok: Bool.True, message: "Challenge round ${model.ch_round.to_str()} in play: answer with a plain number. ${model.ch_tries.to_str()} tries left; hint costs 25." }
+    } else {
+        next_round(model)
+    }
+}
+
+## Bank the score and deal a harder round, keeping the streak unless the
+## caller resets it (a skip, or a loss which already zeroed it).
+advance_round : Model, U64 -> Model
+advance_round = |model, streak| with_question({ ..model, ch_status: 1, ch_round: model.ch_round + 1, ch_streak: streak, ch_tries: 3, ch_has_undo: Bool.False })
+
+save_undo : Model -> Model
+save_undo = |model| {
+    ..model,
+    ch_has_undo: Bool.True,
+    ch_prev_score: model.ch_score,
+    ch_prev_streak: model.ch_streak,
+    ch_prev_tries: model.ch_tries,
+    ch_prev_round: model.ch_round,
+    ch_prev_status: model.ch_status,
+    ch_prev_kind: model.ch_kind,
+    ch_prev_start: model.ch_start,
+    ch_prev_span: model.ch_span,
+    ch_prev_answer: model.ch_answer,
+}
+
+guess : Model, U64 -> Model
+guess = |model, value| {
+    saved = save_undo(model)
+    if value == model.ch_answer {
+        points = 100 + model.ch_streak * 10
+        score = model.ch_score + points
+        goal_note = if score >= challenge_goal { " Goal reached!" } else { "" }
+        won = { ..saved, ch_status: 2, ch_score: score, ch_streak: model.ch_streak + 1 }
+        { ..won, ok: Bool.True, message: "Exact! You win round ${model.ch_round.to_str()}: +${points.to_str()} points (100 + streak bonus), score ${score.to_str()}, grade ${round_grade(model.ch_tries)}.${goal_note} Type next for a harder round." }
+    } else {
+        tries = model.ch_tries - 1
+        direction = if value < model.ch_answer { "Too low" } else { "Too high" }
+        if tries == 0 {
+            { ..saved, ch_tries: 0, ch_status: 3, ch_streak: 0, ok: Bool.True, message: "${direction}. You lose - out of tries; the answer was ${model.ch_answer.to_str()}. Score ${model.ch_score.to_str()}, grade ${grade(model.ch_score)}. Type next for a harder round, or undo to retry." }
+        } else if tries == 1 {
+            { ..saved, ch_tries: tries, ok: Bool.True, message: "${direction}. Danger: last try!" }
+        } else {
+            { ..saved, ch_tries: tries, ok: Bool.True, message: "${direction}. ${tries.to_str()} tries left." }
+        }
+    }
+}
+
+hint : Model -> Model
+hint = |model| {
+    if !model.ch_active {
+        hint(start_challenge(model))
+    } else if model.ch_status != 1 {
+        Commands.fail(model, "Round over. Type next for a harder round.")
+    } else {
+        cost = if model.ch_score >= 25 { 25 } else { model.ch_score }
+        score = model.ch_score - cost
+        parity = if model.ch_answer % 2 == 0 { "even" } else { "odd" }
+        low = model.ch_answer / 10 * 10
+        tip = match model.ch_kind {
+            1 => "weekends stretch the span"
+            2 => "count Saturdays and Sundays"
+            _ => "count Monday to Friday only"
+        }
+        { ..model, ch_score: score, ok: Bool.True, message: "Hint (-${cost.to_str()}): the answer is ${parity}, from ${low.to_str()} to ${(low + 9).to_str()}; ${tip}. Score ${score.to_str()}." }
+    }
+}
+
+next_round : Model -> Model
+next_round = |model| {
+    if !model.ch_active {
+        start_challenge(model)
+    } else if model.ch_status == 1 {
+        advanced = advance_round(model, 0)
+        { ..advanced, ok: Bool.True, message: "Skipped round ${model.ch_round.to_str()} (answer was ${model.ch_answer.to_str()}); score ${advanced.ch_score.to_str()} banked, streak reset. Round ${advanced.ch_round.to_str()} is harder; 3 tries." }
+    } else {
+        advanced = advance_round(model, model.ch_streak)
+        { ..advanced, ok: Bool.True, message: "Score ${advanced.ch_score.to_str()} banked. Round ${advanced.ch_round.to_str()} is harder; 3 tries." }
+    }
+}
+
+undo_guess : Model -> Model
+undo_guess = |model| {
+    if !model.ch_has_undo {
+        Commands.fail(model, "Nothing to undo. Make a challenge guess first.")
+    } else {
+        restored = {
+            ..model,
+            ch_score: model.ch_prev_score,
+            ch_streak: model.ch_prev_streak,
+            ch_tries: model.ch_prev_tries,
+            ch_round: model.ch_prev_round,
+            ch_status: model.ch_prev_status,
+            ch_kind: model.ch_prev_kind,
+            ch_start: model.ch_prev_start,
+            ch_span: model.ch_prev_span,
+            ch_answer: model.ch_prev_answer,
+            ch_has_undo: Bool.False,
+        }
+        { ..restored, ok: Bool.True, message: "Undid last guess. Round ${restored.ch_round.to_str()}, score ${restored.ch_score.to_str()}, ${restored.ch_tries.to_str()} tries left." }
+    }
+}
+
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     command = Commands.arg(words, 0)
     count = List.len(words)
-    if command == "between" and count == 3 {
+    guess_number = digits(Str.to_utf8(command), 6)
+    if count == 1 and (command == "challenge" or command == "play" or command == "arcade" or command == "start") {
+        start_challenge(model)
+    } else if count == 1 and (command == "hint" or command == "clue") {
+        hint(model)
+    } else if count == 1 and (command == "next" or command == "skip") {
+        next_round(model)
+    } else if count == 1 and (command == "undo" or command == "back") {
+        undo_guess(model)
+    } else if count == 1 and (command == "help" or command == "?") {
+        { ..model, ok: Bool.True, message: help }
+    } else if count == 1 and (command == "reset" or command == "restart") {
+        init(0)
+    } else if count == 1 and model.ch_active and model.ch_status == 1 and guess_number.ok {
+        guess(model, guess_number.value)
+    } else if count == 2 and (command == "guess" or command == "answer") and model.ch_active and model.ch_status == 1 {
+        entered = digits(Str.to_utf8(Commands.arg(words, 1)), 6)
+        if entered.ok { guess(model, entered.value) } else { Commands.fail(model, "Answer with a plain whole number, or use hint, next or undo.") }
+    } else if count == 1 and model.ch_active and model.ch_status == 1 {
+        Commands.fail(model, "Answer with a plain whole number, or use hint, next or undo.")
+    } else if count == 1 and model.ch_active and guess_number.ok {
+        Commands.fail(model, "Round over. Type next for a harder round, or undo the last guess.")
+    } else if command == "between" and count == 3 {
         from = parse_date(Commands.arg(words, 1))
         to = parse_date(Commands.arg(words, 2))
         if from.ok and to.ok { settle({ ..model, mode: 1, a: from.value, b: to.value }) } else { Commands.fail(model, bad_date) }
@@ -328,6 +578,42 @@ lines = |model| {
     }
 }
 
+## What the panel shows: the calculator result, the challenge score and
+## goal while a game is active, and always the arcade button row. Keeping
+## this apart from `lines` leaves the calculator result lines untouched.
+display_lines : Model -> List(Str)
+display_lines = |model| List.append(List.concat(lines(model), challenge_lines(model)), buttons)
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    if !model.ch_active {
+        []
+    } else if model.ch_status == 3 {
+        [
+            "Challenge Score: ${model.ch_score.to_str()} (Goal: ${challenge_goal.to_str()}, Final, Grade ${grade(model.ch_score)})",
+            "Challenge Goal: round lost, answer was ${model.ch_answer.to_str()}; next for a harder round",
+        ]
+    } else if model.ch_status == 2 {
+        [
+            "Challenge Score: ${model.ch_score.to_str()} (Goal: ${challenge_goal.to_str()}, Round ${model.ch_round.to_str()}, Streak ${model.ch_streak.to_str()}, Tries ${model.ch_tries.to_str()})",
+            "Challenge Goal: round won, grade ${round_grade(model.ch_tries)}; next for a harder round",
+        ]
+    } else {
+        shown = [
+            "Challenge Score: ${model.ch_score.to_str()} (Goal: ${challenge_goal.to_str()}, Round ${model.ch_round.to_str()}, Streak ${model.ch_streak.to_str()}, Tries ${model.ch_tries.to_str()})",
+            goal_line(model),
+        ]
+        if model.ch_tries == 1 { List.append(shown, "Danger: last try!") } else { shown }
+    }
+}
+
+goal_line : Model -> Str
+goal_line = |model| match model.ch_kind {
+    1 => "Challenge Goal: calendar span, +${model.ch_span.to_str()} business days from ${dated(model.ch_start)}?"
+    2 => "Challenge Goal: weekend days ${dated(model.ch_start)} to ${dated(model.ch_start + model.ch_span)}?"
+    _ => "Challenge Goal: business days ${dated(model.ch_start)} to ${dated(model.ch_start + model.ch_span)}?"
+}
+
 span_lines : Model -> List(Str)
 span_lines = |model| {
     backwards = model.b < model.a
@@ -352,6 +638,11 @@ move_lines = |model| {
     ]
 }
 
+## A snapshot is the replayable calculator commands it always was, plus --
+## only while a challenge is active -- one `challenge-state` part carrying
+## the arcade fields in Model order (seed, round, score, streak, tries,
+## status, kind, start, span, answer, has-undo as 0/1, then the prev_
+## fields). Legacy snapshots without that part restore exactly as before.
 snapshot : Model -> Str
 snapshot = |m| {
     held = List.map(m.holidays, |h| "holiday ${date_text(h)}")
@@ -362,18 +653,92 @@ snapshot = |m| {
         2 => ["${verb} ${date_text(m.a)} ${m.n.to_str()}${kind}"]
         _ => []
     }
-    Str.join_with(List.concat(held, shown), "; ")
+    fields = [
+        m.ch_seed, m.ch_round, m.ch_score, m.ch_streak, m.ch_tries, m.ch_status,
+        m.ch_kind, m.ch_start, m.ch_span, m.ch_answer, if m.ch_has_undo { 1 } else { 0 },
+        m.ch_prev_score, m.ch_prev_streak, m.ch_prev_tries, m.ch_prev_round,
+        m.ch_prev_status, m.ch_prev_kind, m.ch_prev_start, m.ch_prev_span, m.ch_prev_answer,
+    ]
+    challenge = if m.ch_active {
+        ["challenge-state ${Str.join_with(List.map(fields, |field| field.to_str()), " ")}"]
+    } else {
+        []
+    }
+    Str.join_with(List.concat(List.concat(held, shown), challenge), "; ")
 }
 
 restore : Str -> Model
 restore = |text| {
     parts = if text == "" { [] } else { Str.split_on(text, "; ") }
     replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
-        known = Str.starts_with(part, "holiday ") or Str.starts_with(part, "between ") or Str.starts_with(part, "add ") or Str.starts_with(part, "subtract ")
-        next = update(acc.model, 1, part)
-        { model: next, good: acc.good and known and next.ok }
+        if Str.starts_with(part, "challenge-state ") {
+            restored = restore_challenge(acc.model, part)
+            { model: restored.model, good: acc.good and restored.ok }
+        } else {
+            known = Str.starts_with(part, "holiday ") or Str.starts_with(part, "between ") or Str.starts_with(part, "add ") or Str.starts_with(part, "subtract ")
+            next = update(acc.model, 1, part)
+            { model: next, good: acc.good and known and next.ok }
+        }
     })
     if replayed.good { replayed.model } else { init(0) }
+}
+
+restore_challenge : Model, Str -> { ok : Bool, model : Model }
+restore_challenge = |model, part| {
+    words = Str.split_on(part, " ")
+    numbers_ok = List.all(List.drop_first(words, 1), |word| digits(Str.to_utf8(word), 10).ok)
+    field = |index| digits(Str.to_utf8(Commands.arg(words, index)), 10).value
+    round = field(2)
+    tries = field(5)
+    status = field(6)
+    kind = field(7)
+    start = field(8)
+    span = field(9)
+    answer = field(10)
+    sane =
+        List.len(words) == 21 and numbers_ok
+        and round >= 1 and round <= 100000 and tries <= 3
+        and status >= 1 and status <= 3 and (status != 1 or tries >= 1) and (status != 3 or tries == 0)
+        and kind <= 2 and start >= min_day and start + span <= max_day and span <= 1000 and answer <= 1000
+        and field(11) <= 1 and field(14) <= 3 and field(15) <= 100000 and field(16) <= 3
+        and field(17) <= 2 and field(18) <= max_day and field(19) <= 1000 and field(20) <= 1000
+    if !sane {
+        { ok: Bool.False, model }
+    } else {
+        restored = {
+            ..model,
+            ch_active: Bool.True,
+            ch_seed: field(1),
+            ch_round: round,
+            ch_score: field(3),
+            ch_streak: field(4),
+            ch_tries: tries,
+            ch_status: status,
+            ch_kind: kind,
+            ch_start: start,
+            ch_span: span,
+            ch_answer: answer,
+            ch_has_undo: field(11) == 1,
+            ch_prev_score: field(12),
+            ch_prev_streak: field(13),
+            ch_prev_tries: field(14),
+            ch_prev_round: field(15),
+            ch_prev_status: field(16),
+            ch_prev_kind: field(17),
+            ch_prev_start: field(18),
+            ch_prev_span: field(19),
+            ch_prev_answer: field(20),
+            ok: Bool.True,
+        }
+        message = if status == 3 {
+            "You lose - out of tries; the answer was ${answer.to_str()}. Score ${restored.ch_score.to_str()}, grade ${grade(restored.ch_score)}. Type next for a harder round, or undo to retry."
+        } else if status == 2 {
+            "Exact! You win round ${round.to_str()}: score ${restored.ch_score.to_str()}, grade ${round_grade(tries)}. Type next for a harder round."
+        } else {
+            "Challenge round ${round.to_str()}: answer with a plain number. ${tries.to_str()} tries left; hint costs 25."
+        }
+        { ok: Bool.True, model: { ..restored, message } }
+    }
 }
 
 ## Golden fixture, checked by hand: 2026-12-01 (Tue) to 2026-12-15 (Tue) is
@@ -441,3 +806,61 @@ expect restore("between 2026-12-01 2026-12-32") == init(0) and restore("between 
 expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "Date Difference & Business Days") and Str.contains(records(example(init(0))), "Business days: 10")
 expect Str.contains(stdio_view(update(init(0), 1, "add 2026-12-11 5 business")), "Result: 2026-12-18 Fri")
+# Arcade challenge. Seeded round 1 asks business days Sat 2026-08-22 to
+# Sat 2026-09-05: two whole weeks, so 10. Round 2 adds 9 business days
+# from Thu 2026-04-09, spanning 13 calendar days to Wed 2026-04-22.
+game : Model
+game = update(init(0), 1, "challenge")
+expect game.ch_active and game.ch_status == 1 and game.ch_round == 1 and game.ch_score == 0 and game.ch_tries == 3 and game.ch_answer == 10
+expect goal_line(game) == "Challenge Goal: business days 2026-08-22 Sat to 2026-09-05 Sat?"
+expect Str.contains(view(game), "Challenge Score: 0") and Str.contains(view(game), "Challenge Goal:") and Str.contains(records(game), "Challenge Score: 0") and Str.contains(records(game), "Challenge Goal:")
+expect Str.contains(view(init(0)), buttons) and Str.contains(view(game), buttons) and Str.count_utf8_bytes(buttons) <= 78
+# An exact answer scores 100 and wins the round; next banks the score
+# into a harder round, where the streak adds its bonus to the next win.
+won : Model
+won = update(game, 1, "10")
+expect won.ch_score == 100 and won.ch_round == 1 and won.ch_status == 2 and won.ch_streak == 1 and won.ch_tries == 3
+expect Str.contains(won.message, "Exact!") and Str.contains(won.message, "You win round 1") and Str.contains(won.message, "grade S")
+round_two : Model
+round_two = update(won, 1, "next")
+expect round_two.ch_round == 2 and round_two.ch_score == 100 and round_two.ch_streak == 1 and round_two.ch_tries == 3 and round_two.ch_answer == 13
+expect goal_line(round_two) == "Challenge Goal: calendar span, +9 business days from 2026-04-09 Thu?"
+expect update(round_two, 1, "13").ch_score == 210 and update(round_two, 1, "13").ch_streak == 2
+# Wrong answers say too low/high, warn on the last try, then lose with a grade.
+low_guess : Model
+low_guess = update(game, 1, "9")
+expect low_guess.ch_tries == 2 and Str.contains(low_guess.message, "Too low")
+last_try : Model
+last_try = update(low_guess, 1, "11")
+expect last_try.ch_tries == 1 and Str.contains(last_try.message, "Too high") and Str.contains(last_try.message, "Danger: last try!")
+expect List.contains(display_lines(last_try), "Danger: last try!")
+lost : Model
+lost = update(last_try, 1, "11")
+expect lost.ch_status == 3 and lost.ch_tries == 0 and Str.contains(lost.message, "You lose") and Str.contains(lost.message, "answer was 10") and Str.contains(lost.message, "grade D")
+expect Str.contains(view(lost), "Challenge Score: 0 (Goal: 300, Final, Grade D)")
+expect update(lost, 1, "next").ch_round == 2 and update(lost, 1, "next").ch_status == 1 and update(lost, 1, "next").ch_score == 0 and update(lost, 1, "next").ch_tries == 3
+# Hint costs 25 (never below zero); next banks the score and skips a round.
+expect update(round_two, 1, "hint").ch_score == 75 and Str.contains(update(round_two, 1, "hint").message, "Hint (-25)")
+expect update(game, 1, "hint").ch_score == 0 and !update(won, 1, "hint").ok
+expect update(round_two, 1, "next").ch_round == 3 and update(round_two, 1, "next").ch_score == 100 and update(round_two, 1, "next").ch_streak == 0
+expect update(game, 1, "next").ch_round == 2 and update(game, 1, "next").ch_tries == 3
+# Undo takes back the last guess, whether it was wrong, exact or fatal.
+expect update(low_guess, 1, "undo").ch_tries == 3 and update(low_guess, 1, "undo").ch_round == 1
+expect update(won, 1, "undo").ch_score == 0 and update(won, 1, "undo").ch_round == 1 and update(won, 1, "undo").ch_answer == 10
+expect update(lost, 1, "undo").ch_status == 1 and update(lost, 1, "undo").ch_tries == 1
+expect !update(game, 1, "undo").ok and !update(init(0), 1, "10").ok and update(init(0), 1, "next") == game and update(init(0), 1, "hint").ch_active
+# Aliases are case-insensitive, calculator commands included.
+expect update(init(0), 1, "CHALLENGE") == game and update(init(0), 1, "Play") == game
+expect Str.contains(update(game, 1, "Hint").message, "Hint") and update(game, 1, "NEXT").ch_round == 2 and update(low_guess, 1, "Undo").ch_tries == 3
+expect update(game, 1, "HELP").ok and Str.contains(update(game, 1, "HELP").message, "challenge")
+expect !update(game, 1, "RESET").ch_active and snapshot(update(game, 1, "RESET")) == ""
+# The calculator still works mid-challenge and keeps the game alive.
+expect List.contains(lines(update(game, 1, "between 2026-12-01 2026-12-15")), "Business days: 10") and update(game, 1, "between 2026-12-01 2026-12-15").ch_active
+expect List.contains(lines(update(init(0), 1, "BETWEEN 2026-12-01 2026-12-15")), "Business days: 10")
+expect lines(example(init(0))) == ["From: 2026-12-01 Tue", "To: 2026-12-15 Tue", "Days: 14", "Business days: 10"]
+# Legacy snapshots restore exactly; challenge snapshots keep the game state.
+expect snapshot(restore("holiday 2026-12-25; between 2026-12-21 2027-01-04")) == "holiday 2026-12-25; between 2026-12-21 2027-01-04"
+expect List.contains(lines(restore("holiday 2026-12-25; between 2026-12-21 2027-01-04")), "Business days: 9")
+expect restore(snapshot(won)).ch_score == 100 and restore(snapshot(won)).ch_round == 1 and restore(snapshot(won)).ch_status == 2 and restore(snapshot(won)).ch_answer == 10
+expect display_lines(restore(snapshot(won))) == display_lines(won) and snapshot(restore(snapshot(won))) == snapshot(won)
+expect restore("challenge-state 1 2 3") == init(0)

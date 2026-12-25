@@ -39,8 +39,29 @@ ViewMode : [
     Presets,
     History,
     Compare,
+    Challenge,
     Export([Csv, Md, Json, Graph]),
 ]
+
+## Arcade challenge state. Status: 0 idle, 1 playing, 2 won, 3 lost.
+## Kind: 0 charge time (minutes), 1 charge cost (cents), 2 range added (km).
+## Score is kept as points minus debt so a hint can take the live score
+## below zero without signed arithmetic; prev is a stack of encoded states
+## (see encode_challenge) powering challenge undo.
+ChallengeState : {
+    status : U64,
+    round : U64,
+    score_points : U64,
+    score_debt : U64,
+    streak : U64,
+    tries : U64,
+    hint_used : Bool,
+    kind : U64,
+    scenario : U64,
+    answer : U64,
+    grade : Str,
+    prev : List(Str),
+}
 
 ChargeParams : {
     battery : U64,
@@ -58,12 +79,19 @@ Model : {
     mode : ViewMode,
     message : Str,
     ok : Bool,
+    seed : U64,
+    challenge : ChallengeState,
 }
 
 title = "EV Charging Time & Cost Planner"
 app_id = "ev-charging-planner"
 help = "Enter charge 60 20 80 7.4 30 5 for battery kWh, from and to percent, charger kW, tariff cents per kWh and efficiency in km per kWh."
 workspace_help = "Workspace: preset save/load/del/defaults, presets, history [clear], pin a|b [seq], pins clear, compare, undo, redo, ascii, need <min> <kw> [eff], charger <kwh> <min> [eff], export csv|md|json|graph."
+challenge_help = "Challenge (arcade): challenge/next/hint/undo/reset/help, case-insensitive; answer with a plain number. 3 tries/lives, correct +100 plus 10 per streak, hint -25, goal 300; next banks your score into a harder round."
+button_row = "[Challenge] [Hint] [Next] [Undo] [Reset] [Help]"
+
+challenge_goal : U64
+challenge_goal = 300
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -72,29 +100,193 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: panel_lines(model), message: model.message, ok: model.ok }
+
+## Lines plus the button row, so every surface (view, stdio, records)
+## shows it; with no challenge live the score/goal line is added too
+## (live challenge lines already carry it).
+panel_lines : Model -> List(Str)
+panel_lines = |model|
+    if model.challenge.status == 0 {
+        List.concat(lines(model), [challenge_status_line(model), button_row])
+    } else {
+        List.concat(lines(model), [button_row])
+    }
+
+## Guarantee the score/goal line and button row survive panel rendering.
+ensure_challenge_footer : Model, Str -> Str
+ensure_challenge_footer = |model, text|
+    if Str.contains(text, button_row) and Str.contains(text, "Challenge Score:") {
+        text
+    } else {
+        "${text}\n${challenge_status_line(model)}\n${button_row}"
+    }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example or help (presets, history, compare, undo/redo, ascii, export)")
+layout = |model, _w, _h| ensure_challenge_footer(model, Panel.with_help(panel(model), "Try an example, challenge, or help (presets, history, compare, undo/redo, ascii, export)"))
 
 stdio_view : Model -> Str
-stdio_view = |model| sanitize_ascii_lines(Panel.text(panel(model)), 78)
+stdio_view = |model| sanitize_ascii_lines(ensure_challenge_footer(model, Panel.text(panel(model))), 78)
 
 records : Model -> Str
-records = |model| Panel.records(panel(model))
+records = |model| ensure_challenge_footer(model, Panel.records(panel(model)))
+
+idle_challenge : ChallengeState
+idle_challenge = {
+    status: 0,
+    round: 0,
+    score_points: 0,
+    score_debt: 0,
+    streak: 0,
+    tries: 3,
+    hint_used: Bool.False,
+    kind: 0,
+    scenario: 0,
+    answer: 0,
+    grade: "-",
+    prev: [],
+}
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     params: Err(Empty),
     circuit_lines: [],
     workspace: Workspace.initial(Workspace.default_history_cap),
     mode: Calc,
-    message: help,
+    message: "${help} Type challenge for arcade mode.",
     ok: Bool.True,
+    seed,
+    challenge: idle_challenge,
 }
 
+help_text : Str
+help_text = "Use charge for a charging session. ${help} ${workspace_help} ${challenge_help}"
+
+## Challenge commands, their aliases, plain-number answers, and the
+## case-insensitive heads of existing commands are handled here; everything
+## else goes to Commands.dispatch exactly as before.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use charge for a charging session. ${help} ${workspace_help}", { reset: init, example, apply })
+update = |model, _pid, raw| {
+    words = tokenize(raw)
+    head = lower_ascii(Commands.arg(words, 0))
+    count = List.len(words)
+    playing = model.challenge.status == 1
+    if head == "challenge" or head == "play" or head == "game" or head == "arcade" or head == "start" or head == "quiz" or head == "race" {
+        if count == 1 or (count == 2 and lower_ascii(Commands.arg(words, 1)) == "start") {
+            challenge_start(model)
+        } else {
+            { ..model, ok: Bool.False, message: "Usage: challenge" }
+        }
+    } else if head == "next" or head == "skip" or head == "continue" {
+        if count == 1 { challenge_next(model) } else { { ..model, ok: Bool.False, message: "Usage: next" } }
+    } else if head == "hint" or head == "clue" {
+        if count == 1 { challenge_hint(model) } else { { ..model, ok: Bool.False, message: "Usage: hint" } }
+    } else if head == "undo" or head == "back" {
+        if count == 1 and !List.is_empty(model.challenge.prev) {
+            challenge_undo(model)
+        } else {
+            Commands.dispatch(model, canonical_command(words, head), 400, help_text, { reset: init, example, apply })
+        }
+    } else if head == "reset" or head == "restart" {
+        if count == 1 { init(model.seed) } else { { ..model, ok: Bool.False, message: "Usage: reset" } }
+    } else if head == "quit" or head == "exit" or head == "stop" {
+        if count == 1 { challenge_quit(model) } else { { ..model, ok: Bool.False, message: "Usage: quit" } }
+    } else if head == "help" or head == "?" or head == "h" or head == "commands" or head == "menu" {
+        if count == 1 {
+            { ..model, ok: Bool.True, message: help_text }
+        } else {
+            { ..model, ok: Bool.False, message: "Usage: help" }
+        }
+    } else if head == "guess" or head == "answer" {
+        if count != 2 {
+            { ..model, ok: Bool.False, message: "Usage: guess <plain number>" }
+        } else if playing {
+            challenge_guess(model, Commands.arg(words, 1))
+        } else if model.challenge.status == 0 {
+            { ..model, ok: Bool.False, message: "No challenge yet. Type challenge to start." }
+        } else {
+            { ..model, ok: Bool.False, message: "Round over. Type next for a harder round." }
+        }
+    } else if count == 1 and is_plain_number(Commands.arg(words, 0)) {
+        if playing {
+            challenge_guess(model, Commands.arg(words, 0))
+        } else if model.challenge.status == 2 or model.challenge.status == 3 {
+            { ..model, mode: Challenge, ok: Bool.True, message: "Round over. Type next for a harder round." }
+        } else {
+            Commands.dispatch(model, raw, 400, help_text, { reset: init, example, apply })
+        }
+    } else if count == 2 and playing and is_plain_number(Commands.arg(words, 0)) and is_unit_word(lower_ascii(Commands.arg(words, 1))) {
+        challenge_guess(model, Commands.arg(words, 0))
+    } else if is_known_head(head) {
+        Commands.dispatch(model, canonical_command(words, head), 400, help_text, { reset: init, example, apply })
+    } else if playing {
+        { ..model, mode: Challenge, ok: Bool.False, message: "Answer with a plain number (${challenge_unit(model.challenge.kind)}), or use hint/next/undo/help." }
+    } else {
+        Commands.dispatch(model, raw, 400, help_text, { reset: init, example, apply })
+    }
+}
+
+is_known_head : Str -> Bool
+is_known_head = |head|
+    head == "charge" or head == "need" or head == "charger" or head == "preset" or head == "presets" or head == "history" or head == "pin" or head == "pins" or head == "compare" or head == "undo" or head == "redo" or head == "ascii" or head == "export" or head == "example"
+
+is_unit_word : Str -> Bool
+is_unit_word = |word|
+    word == "min" or word == "mins" or word == "minute" or word == "minutes" or word == "cent" or word == "cents" or word == "km" or word == "kilometres" or word == "kilometers"
+
+## Lowercase the command head (and a known subcommand word) while preserving
+## argument case, e.g. preset names.
+canonical_command : List(Str), Str -> Str
+canonical_command = |words, head| {
+    subcommand_heads = head == "preset" or head == "history" or head == "pin" or head == "pins" or head == "export"
+    if subcommand_heads and List.len(words) >= 2 {
+        Str.join_with(List.concat([head, lower_ascii(Commands.arg(words, 1))], List.drop_first(words, 2)), " ")
+    } else {
+        Str.join_with(List.concat([head], List.drop_first(words, 1)), " ")
+    }
+}
+
+tokenize : Str -> List(Str)
+tokenize = |raw| {
+    bytes = List.map(Str.to_utf8(raw), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b })
+    parts = Str.split_on(Str.from_utf8_lossy(bytes), " ")
+    List.fold(parts, [], |acc, part| if Str.is_empty(part) { acc } else { List.append(acc, part) })
+}
+
+lower_ascii : Str -> Str
+lower_ascii = |text| {
+    bytes = List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    Str.from_utf8_lossy(bytes)
+}
+
+## Plain numbers: digits with at most one decimal point and one decimal
+## digit, e.g. 240 or 240.0 (an optional leading + is allowed).
+is_plain_number : Str -> Bool
+is_plain_number = |token| {
+    bytes = Str.to_utf8(token)
+    List.len(bytes) <= 18 and plain_number_bytes(bytes, 0, 0, 0, 0)
+}
+
+plain_number_bytes : List(U8), U64, U64, U64, U64 -> Bool
+plain_number_bytes = |bytes, idx, digits, dots, frac_digits|
+    if idx >= List.len(bytes) {
+        digits > 0 and (dots == 0 or frac_digits == 1)
+    } else {
+        b = List.get(bytes, idx) ?? 0
+        if idx == 0 and b == 43 {
+            plain_number_bytes(bytes, idx + 1, digits, dots, frac_digits)
+        } else if b >= 48 and b <= 57 {
+            if dots == 0 {
+                plain_number_bytes(bytes, idx + 1, digits + 1, dots, frac_digits)
+            } else {
+                plain_number_bytes(bytes, idx + 1, digits + 1, dots, frac_digits + 1)
+            }
+        } else if b == 46 and dots == 0 and digits > 0 {
+            plain_number_bytes(bytes, idx + 1, digits, 1, frac_digits)
+        } else {
+            Bool.False
+        }
+    }
 
 example : Model -> Model
 example = |model| apply(model, ["charge", "60", "20", "80", "7.4", "30", "5"])
@@ -154,6 +346,402 @@ apply_charge = |model, words| match parse_charge(words) {
             ok: Bool.True,
             message: "Charge plan computed.",
         }
+    }
+}
+
+## --- Arcade challenge mode -------------------------------------------------
+## Seeded, escalating rounds built from the calculator's own math: charge
+## time (minutes), charge cost (cents), and range added (km) rotate by seed
+## and round, while the scenario table gets less round-numbered each round.
+## Every scenario is exact in all three kinds, so a plain whole number is
+## always the right answer shape. 3 tries/lives per round; a correct answer
+## scores 100 plus 10 per current streak, a hint costs 25 from the live
+## score, and next banks the score into the next, harder round.
+
+scenario_params : U64 -> ChargeParams
+scenario_params = |idx|
+    if idx == 0 {
+        { battery: 600, from_pct: 20, to_pct: 80, kw: 90, tariff: 30, efficiency: 50 }
+    } else if idx == 1 {
+        { battery: 480, from_pct: 25, to_pct: 75, kw: 60, tariff: 29, efficiency: 65 }
+    } else if idx == 2 {
+        { battery: 750, from_pct: 10, to_pct: 70, kw: 90, tariff: 24, efficiency: 56 }
+    } else if idx == 3 {
+        { battery: 550, from_pct: 20, to_pct: 90, kw: 77, tariff: 18, efficiency: 60 }
+    } else if idx == 4 {
+        { battery: 640, from_pct: 15, to_pct: 85, kw: 112, tariff: 25, efficiency: 50 }
+    } else if idx == 5 {
+        { battery: 820, from_pct: 20, to_pct: 80, kw: 82, tariff: 35, efficiency: 50 }
+    } else if idx == 6 {
+        { battery: 720, from_pct: 10, to_pct: 85, kw: 108, tariff: 31, efficiency: 55 }
+    } else if idx == 7 {
+        { battery: 900, from_pct: 10, to_pct: 90, kw: 144, tariff: 42, efficiency: 45 }
+    } else if idx == 8 {
+        { battery: 880, from_pct: 15, to_pct: 90, kw: 132, tariff: 38, efficiency: 45 }
+    } else if idx == 9 {
+        { battery: 1000, from_pct: 5, to_pct: 85, kw: 160, tariff: 33, efficiency: 48 }
+    } else if idx == 10 {
+        { battery: 960, from_pct: 20, to_pct: 95, kw: 120, tariff: 45, efficiency: 50 }
+    } else {
+        { battery: 1100, from_pct: 10, to_pct: 80, kw: 154, tariff: 49, efficiency: 40 }
+    }
+
+challenge_kind_title : U64 -> Str
+challenge_kind_title = |kind|
+    if kind == 0 { "Charge Time" } else if kind == 1 { "Charge Cost" } else { "Range Added" }
+
+challenge_unit : U64 -> Str
+challenge_unit = |kind|
+    if kind == 0 { "minutes" } else if kind == 1 { "cents" } else { "km" }
+
+challenge_answer_for : ChargeParams, U64 -> U64
+challenge_answer_for = |p, kind| {
+    m = metrics_for(p)
+    if kind == 0 {
+        m.minutes
+    } else if kind == 1 {
+        m.cost_cents
+    } else {
+        m.energy_tenths * p.efficiency / 100
+    }
+}
+
+challenge_prompt_lines : ChallengeState -> List(Str)
+challenge_prompt_lines = |c| {
+    p = scenario_params(c.scenario)
+    window = "${p.from_pct.to_str()}% -> ${p.to_pct.to_str()}%"
+    if c.kind == 0 {
+        [
+            "Goal: A ${decimal1(p.battery)} kWh battery charges ${window} at ${decimal1(p.kw)} kW.",
+            "How many minutes to charge? Plain number (minutes).",
+        ]
+    } else if c.kind == 1 {
+        [
+            "Goal: A ${decimal1(p.battery)} kWh battery charges ${window} at ${p.tariff.to_str()}c/kWh.",
+            "What is the charge cost? Plain number (cents).",
+        ]
+    } else {
+        [
+            "Goal: A ${decimal1(p.battery)} kWh battery charges ${window}; car ${decimal1(p.efficiency)} km/kWh.",
+            "How much range is added? Plain number (km).",
+        ]
+    }
+}
+
+challenge_hint_text : ChallengeState -> Str
+challenge_hint_text = |c| {
+    p = scenario_params(c.scenario)
+    energy = decimal1(metrics_for(p).energy_tenths)
+    if c.kind == 0 {
+        "Hint (-25 pts): energy ${energy} kWh; minutes = kWh / kW x 60."
+    } else if c.kind == 1 {
+        "Hint (-25 pts): energy ${energy} kWh; cents = kWh x tariff."
+    } else {
+        "Hint (-25 pts): energy ${energy} kWh; km = kWh x km/kWh."
+    }
+}
+
+challenge_score_str : ChallengeState -> Str
+challenge_score_str = |c|
+    if c.score_points >= c.score_debt {
+        (c.score_points - c.score_debt).to_str()
+    } else {
+        "-${(c.score_debt - c.score_points).to_str()}"
+    }
+
+challenge_status_line : Model -> Str
+challenge_status_line = |model| {
+    c = model.challenge
+    round_str = if c.round == 0 { "-" } else { c.round.to_str() }
+    danger = if c.status == 1 and c.tries == 1 { " DANGER!" } else { "" }
+    "Challenge Score: ${challenge_score_str(c)} | Goal: ${challenge_goal.to_str()} | Round: ${round_str} | Lives: ${c.tries.to_str()} | Streak: ${c.streak.to_str()}${danger}"
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    c = model.challenge
+    if c.status == 0 {
+        ["No challenge yet. Type challenge to start a round."]
+    } else {
+        prompt = challenge_prompt_lines(c)
+        hint_line = if c.hint_used {
+            challenge_hint_text(c)
+        } else if c.status == 1 {
+            "Hint available: type hint (-25 pts). Win: +100 +10/streak."
+        } else {
+            "Type next for a harder round, or undo to retry this one."
+        }
+        danger_line = if c.status == 1 and c.tries == 1 {
+            ["DANGER: last try! One wrong answer loses the round."]
+        } else {
+            []
+        }
+        List.concat(
+            List.concat(
+                [
+                    "Challenge Round ${c.round.to_str()}: ${challenge_kind_title(c.kind)} | Tries/Lives: ${c.tries.to_str()} | Streak: ${c.streak.to_str()} | Grade: ${c.grade}",
+                ],
+                prompt,
+            ),
+            List.concat(danger_line, [challenge_status_line(model), hint_line]),
+        )
+    }
+}
+
+challenge_prompt_message : Model -> Str
+challenge_prompt_message = |model| {
+    c = model.challenge
+    prompt = challenge_prompt_lines(c)
+    "Round ${c.round.to_str()} (${challenge_kind_title(c.kind)}): ${Commands.arg(prompt, 0)} ${Commands.arg(prompt, 1)} Tries/Lives: ${c.tries.to_str()}. ${challenge_status_line(model)}"
+}
+
+## Start a round with the given banked score/streak, pushing the current
+## state onto the undo stack.
+challenge_begin_round : Model, U64, U64, U64, U64 -> Model
+challenge_begin_round = |model, round, streak, score_points, score_debt| {
+    scenario = (round - 1 + model.seed % 3) % 12
+    kind = (model.seed + round - 1) % 3
+    c = {
+        status: 1,
+        round,
+        score_points,
+        score_debt,
+        streak,
+        tries: 3,
+        hint_used: Bool.False,
+        kind,
+        scenario,
+        answer: challenge_answer_for(scenario_params(scenario), kind),
+        grade: "-",
+        prev: List.append(model.challenge.prev, encode_challenge(model)),
+    }
+    next = { ..model, challenge: c, mode: Challenge, ok: Bool.True, message: "" }
+    { ..next, message: challenge_prompt_message(next) }
+}
+
+## Challenge always starts a fresh game at round 1 (undo takes it back).
+challenge_start : Model -> Model
+challenge_start = |model| {
+    next = challenge_begin_round(model, 1, 0, 0, 0)
+    { ..next, message: "Challenge started! ${next.message} Hint costs 25." }
+}
+
+challenge_next : Model -> Model
+challenge_next = |model|
+    if model.challenge.status == 0 {
+        challenge_start(model)
+    } else if model.challenge.status == 1 {
+        skipped = model.challenge
+        next = challenge_begin_round(model, skipped.round + 1, 0, skipped.score_points, skipped.score_debt)
+        {
+            ..next,
+            message: "Skipped round ${skipped.round.to_str()} (answer was ${skipped.answer.to_str()} ${challenge_unit(skipped.kind)}); score banked, streak reset. ${next.message}",
+        }
+    } else {
+        c = model.challenge
+        next = challenge_begin_round(model, c.round + 1, c.streak, c.score_points, c.score_debt)
+        { ..next, message: "Score banked: ${challenge_score_str(c)}. ${next.message}" }
+    }
+
+challenge_quit : Model -> Model
+challenge_quit = |model|
+    if model.challenge.status == 0 {
+        { ..model, ok: Bool.True, message: "No challenge running. ${help}" }
+    } else {
+        c = model.challenge
+        {
+            ..model,
+            challenge: { ..idle_challenge, prev: List.append(c.prev, encode_challenge(model)) },
+            mode: Calc,
+            ok: Bool.True,
+            message: "Challenge over. Final score: ${challenge_score_str(c)} after round ${c.round.to_str()}. Calculator unchanged; type challenge to play again.",
+        }
+    }
+
+challenge_hint : Model -> Model
+challenge_hint = |model|
+    if model.challenge.status == 0 {
+        { ..model, ok: Bool.True, message: "No challenge yet - type challenge to start a round." }
+    } else if model.challenge.status != 1 {
+        { ..model, mode: Challenge, ok: Bool.True, message: "Round over. Type next for a harder round." }
+    } else if model.challenge.hint_used {
+        { ..model, mode: Challenge, ok: Bool.True, message: "${challenge_hint_text(model.challenge)} (already paid for) ${challenge_status_line(model)}" }
+    } else {
+        challenge_apply_hint(model)
+    }
+
+challenge_apply_hint : Model -> Model
+challenge_apply_hint = |model| {
+    c = model.challenge
+    prev = List.append(c.prev, encode_challenge(model))
+    next = {
+        ..model,
+        challenge: { ..c, hint_used: Bool.True, score_debt: c.score_debt + 25, prev },
+        mode: Challenge,
+        ok: Bool.True,
+        message: "",
+    }
+    { ..next, message: "${challenge_hint_text(c)} ${challenge_status_line(next)}" }
+}
+
+challenge_grade_for : U64, Bool -> Str
+challenge_grade_for = |tries_left, hint_used|
+    if tries_left >= 3 and !hint_used {
+        "S"
+    } else if tries_left >= 3 or (tries_left == 2 and !hint_used) {
+        "A"
+    } else if tries_left == 2 or (tries_left == 1 and !hint_used) {
+        "B"
+    } else {
+        "C"
+    }
+
+challenge_guess : Model, Str -> Model
+challenge_guess = |model, token|
+    if !is_plain_number(token) {
+        { ..model, mode: Challenge, ok: Bool.False, message: "Enter a plain number (${challenge_unit(model.challenge.kind)})." }
+    } else {
+        c = model.challenge
+        amount = Portions.amount(strip_plus(token), 1)
+        guess_tenths = if amount == Portions.invalid { 999999999 } else { amount }
+        answer_tenths = c.answer * 10
+        prev = List.append(c.prev, encode_challenge(model))
+        if guess_tenths == answer_tenths {
+            award = 100 + 10 * c.streak
+            grade = challenge_grade_for(c.tries, c.hint_used)
+            won = {
+                ..model,
+                challenge: {
+                    ..c,
+                    status: 2,
+                    score_points: c.score_points + award,
+                    streak: c.streak + 1,
+                    grade,
+                    prev,
+                },
+                mode: Challenge,
+                ok: Bool.True,
+                message: "",
+            }
+            goal_note = if won.challenge.score_points >= won.challenge.score_debt + challenge_goal {
+                " Goal reached!"
+            } else {
+                ""
+            }
+            {
+                ..won,
+                message: "Correct! +${award.to_str()} pts (100 + streak bonus). Grade: ${grade}.${goal_note} ${challenge_status_line(won)} Type next for a harder round.",
+            }
+        } else if c.tries <= 1 {
+            lost = {
+                ..model,
+                challenge: { ..c, status: 3, tries: 0, streak: 0, grade: "F", prev },
+                mode: Challenge,
+                ok: Bool.True,
+                message: "",
+            }
+            direction = if guess_tenths > answer_tenths { "Too high." } else { "Too low." }
+            {
+                ..lost,
+                message: "${direction} Out of tries - you lose round ${c.round.to_str()}. Answer was ${c.answer.to_str()} ${challenge_unit(c.kind)}. Grade: F. ${challenge_status_line(lost)} Type next to try a harder round, or undo to retry.",
+            }
+        } else {
+            tries = c.tries - 1
+            next = {
+                ..model,
+                challenge: { ..c, tries, streak: 0, prev },
+                mode: Challenge,
+                ok: Bool.True,
+                message: "",
+            }
+            direction = if guess_tenths > answer_tenths { "Too high." } else { "Too low." }
+            danger = if tries == 1 { " DANGER: last try!" } else { "" }
+            {
+                ..next,
+                message: "${direction} Tries/Lives left: ${tries.to_str()}.${danger} ${challenge_status_line(next)}",
+            }
+        }
+    }
+
+challenge_undo : Model -> Model
+challenge_undo = |model| {
+    prev = model.challenge.prev
+    encoded = List.get(prev, List.len(prev) - 1) ?? ""
+    match decode_challenge(encoded) {
+        Err(_) => { ..model, ok: Bool.False, message: "Nothing to undo." }
+        Ok(decoded) => {
+            restored = {
+                ..model,
+                seed: decoded.seed,
+                challenge: { ..decoded.challenge, prev: List.take_first(prev, List.len(prev) - 1) },
+                mode: if decoded.challenge.status == 0 { Calc } else { Challenge },
+                ok: Bool.True,
+                message: "",
+            }
+            detail = if decoded.challenge.status == 1 {
+                challenge_prompt_message(restored)
+            } else if decoded.challenge.status == 0 {
+                "Challenge cleared. ${challenge_status_line(restored)}"
+            } else {
+                challenge_status_line(restored)
+            }
+            { ..restored, message: "Undid last challenge move. ${detail}" }
+        }
+    }
+}
+
+strip_plus : Str -> Str
+strip_plus = |token|
+    if Str.starts_with(token, "+") {
+        Str.from_utf8_lossy(List.drop_first(Str.to_utf8(token), 1))
+    } else {
+        token
+    }
+
+encode_challenge : Model -> Str
+encode_challenge = |model| {
+    c = model.challenge
+    hint = if c.hint_used { "1" } else { "0" }
+    "${model.seed.to_str()},${c.status.to_str()},${c.round.to_str()},${c.score_points.to_str()},${c.score_debt.to_str()},${c.streak.to_str()},${c.tries.to_str()},${hint},${c.kind.to_str()},${c.scenario.to_str()},${c.answer.to_str()},${c.grade}"
+}
+
+decode_challenge : Str -> Try({ seed : U64, challenge : ChallengeState }, [Bad])
+decode_challenge = |text| {
+    fields = Str.split_on(text, ",")
+    seed = Portions.amount(Commands.arg(fields, 0), 0)
+    status = Portions.amount(Commands.arg(fields, 1), 0)
+    round = Portions.amount(Commands.arg(fields, 2), 0)
+    score_points = Portions.amount(Commands.arg(fields, 3), 0)
+    score_debt = Portions.amount(Commands.arg(fields, 4), 0)
+    streak = Portions.amount(Commands.arg(fields, 5), 0)
+    tries = Portions.amount(Commands.arg(fields, 6), 0)
+    hint = Portions.amount(Commands.arg(fields, 7), 0)
+    kind = Portions.amount(Commands.arg(fields, 8), 0)
+    scenario = Portions.amount(Commands.arg(fields, 9), 0)
+    answer = Portions.amount(Commands.arg(fields, 10), 0)
+    grade = Commands.arg(fields, 11)
+    valid_grade = grade == "-" or grade == "S" or grade == "A" or grade == "B" or grade == "C" or grade == "F"
+    invalid = seed == Portions.invalid or status == Portions.invalid or round == Portions.invalid or score_points == Portions.invalid or score_debt == Portions.invalid or streak == Portions.invalid or tries == Portions.invalid or hint == Portions.invalid or kind == Portions.invalid or scenario == Portions.invalid or answer == Portions.invalid
+    if List.len(fields) != 12 or invalid or status > 3 or round > 100000 or tries > 3 or hint > 1 or kind > 2 or scenario > 11 or !valid_grade {
+        Err(Bad)
+    } else {
+        Ok({
+            seed,
+            challenge: {
+                status,
+                round,
+                score_points,
+                score_debt,
+                streak,
+                tries,
+                hint_used: hint == 1,
+                kind,
+                scenario,
+                answer,
+                grade,
+                prev: [],
+            },
+        })
     }
 }
 
@@ -505,8 +1093,8 @@ build_soc_bar = |idx, width, start_cell, end_cell, acc|
 yesno : Bool -> Str
 yesno = |flag| if flag { "Y" } else { "N" }
 
-lines : Model -> List(Str)
-lines = |m| match m.mode {
+base_lines : Model -> List(Str)
+base_lines = |m| match m.mode {
     Calc => match m.params {
         Err(Empty) => []
         Ok(p) => charge_lines_for(p)
@@ -530,6 +1118,7 @@ lines = |m| match m.mode {
         }
     }
     Compare => compare_lines(m.workspace)
+    Challenge => challenge_lines(m)
     Export(Csv) => Str.split_on(Workspace.to_csv(m.workspace), "\n")
     Export(Md) => Str.split_on(Workspace.to_markdown(m.workspace), "\n")
     Export(Json) => [Workspace.to_json(m.workspace)]
@@ -539,6 +1128,20 @@ lines = |m| match m.mode {
     }
 }
 
+## While a challenge is live its score/goal lines ride above the
+## calculator/workspace lines, so using the calculator mid-round never
+## hides the round. With no challenge, lines are exactly as before.
+lines : Model -> List(Str)
+lines = |m|
+    if m.challenge.status != 0 and m.mode != Challenge {
+        List.concat(challenge_lines(m), base_lines(m))
+    } else {
+        base_lines(m)
+    }
+
+## Snapshots keep the legacy format exactly: the canonical charge command
+## (or empty). Challenge play is session-only and never disturbs the saved
+## calculation, so legacy snapshots restore exactly as before.
 snapshot : Model -> Str
 snapshot = |m| match m.params {
     Err(Empty) => ""
@@ -755,3 +1358,122 @@ expect {
         Str.contains(rendered, "SoC: [")
 }
 expect is_escape_free_ascii_within(Str.join_with(lines(update(init(0), 1, "ascii")), "\n"), 78)
+
+## Challenge oracle: seeded round 1 (seed 0) is charge time for the
+## 60 kWh 20% -> 80% scenario at 9.0 kW: 36.0 kWh / 9.0 kW = 240 minutes.
+## Buttons and score/goal show in view and records within 78 columns.
+expect {
+    m = update(init(0), 1, "challenge")
+    m.ok and
+        m.mode == Challenge and
+        m.challenge.round == 1 and
+        m.challenge.tries == 3 and
+        List.any(lines(m), |l| Str.contains(l, "How many minutes to charge?")) and
+        Str.contains(view(m), "[Challenge] [Hint] [Next] [Undo] [Reset] [Help]") and
+        Str.contains(records(m), "Challenge Score: 0") and
+        Str.contains(records(m), "Goal: 300") and
+        Str.count_utf8_bytes(button_row) <= 78 and
+        is_escape_free_ascii_within(stdio_view(m), 78)
+}
+
+## Challenge oracle: plain-number correct answer scores 100, grade S, and
+## next banks the score into a harder cost round (48 kWh 25% -> 75% is
+## 24.0 kWh at 29c = 696 cents); hint takes the live score down 25 and the
+## streak makes the next win worth 110.
+expect {
+    m1 = update(init(0), 1, "CHALLENGE")
+    m2 = update(m1, 1, "240")
+    m3 = update(m2, 1, "Next")
+    m4 = update(m3, 1, "HINT")
+    m5 = update(m4, 1, "696")
+    m2.ok and
+        Str.contains(m2.message, "Correct! +100 pts") and
+        Str.contains(m2.message, "Grade: S") and
+        m3.ok and
+        m3.challenge.round == 2 and
+        List.any(lines(m3), |l| Str.contains(l, "Plain number (cents)")) and
+        Str.contains(view(m3), "Challenge Score: 100") and
+        m4.ok and
+        Str.contains(view(m4), "Challenge Score: 75") and
+        Str.contains(m4.message, "Hint (-25 pts)") and
+        m5.ok and
+        Str.contains(m5.message, "Correct! +110 pts") and
+        Str.contains(view(m5), "Challenge Score: 185")
+}
+
+## Challenge oracle: too low / too high feedback, danger on the last try,
+## losing after 3 tries reveals the answer with grade F, and undo retries.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "100")
+    m3 = update(m2, 1, "999")
+    m4 = update(m3, 1, "100")
+    m5 = update(m4, 1, "undo")
+    m2.ok and
+        Str.contains(m2.message, "Too low.") and
+        m3.ok and
+        Str.contains(m3.message, "Too high.") and
+        Str.contains(m3.message, "DANGER: last try!") and
+        List.any(lines(m3), |l| Str.contains(l, "DANGER: last try!")) and
+        m4.ok and
+        m4.challenge.status == 3 and
+        Str.contains(m4.message, "you lose") and
+        Str.contains(m4.message, "Answer was 240 minutes") and
+        Str.contains(m4.message, "Grade: F") and
+        m5.ok and
+        m5.challenge.status == 1 and
+        m5.challenge.tries == 1
+}
+
+## Challenge oracle: undo takes back a hint (score restored) and then the
+## round start; reset/help aliases are case-insensitive.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "hint")
+    m3 = update(m2, 1, "Undo")
+    m4 = update(m3, 1, "undo")
+    m5 = update(m2, 1, "RESET")
+    m6 = update(m1, 1, "Help")
+    Str.contains(view(m2), "Challenge Score: -25") and
+        m3.ok and
+        Str.contains(view(m3), "Challenge Score: 0") and
+        !m3.challenge.hint_used and
+        m4.ok and
+        m4.challenge.status == 0 and
+        m5.ok and
+        m5.challenge.status == 0 and
+        snapshot(m5) == "" and
+        m6.ok and
+        Str.contains(m6.message, "challenge/next/hint/undo/reset/help")
+}
+
+## Challenge oracle: calculator commands still work mid-challenge and a
+## plain number afterwards still answers the round; range rounds rotate in.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "charge 60 20 80 7.4 30 5")
+    m3 = update(m2, 1, "240")
+    m4 = update(m3, 1, "next")
+    m5 = update(m4, 1, "696")
+    m6 = update(m5, 1, "next")
+    m2.ok and
+        List.any(lines(m2), |l| Str.contains(l, "Charge cost: $10.80")) and
+        m3.ok and
+        m3.challenge.status == 2 and
+        m6.challenge.round == 3 and
+        List.any(lines(m6), |l| Str.contains(l, "Plain number (km)"))
+}
+
+## Challenge snapshot oracle: snapshots keep the legacy format even
+## mid-challenge, and legacy snapshots restore unchanged with no challenge.
+expect {
+    legacy = restore("charge 60 20 80 7.4 30 5")
+    m1 = update(example(init(0)), 1, "challenge")
+    m2 = update(m1, 1, "hint")
+    restored = restore(snapshot(m2))
+    snapshot(legacy) == "charge 60.0 20 80 7.4 30 5.0" and
+        legacy.challenge.status == 0 and
+        snapshot(m2) == "charge 60.0 20 80 7.4 30 5.0" and
+        restored.challenge.status == 0 and
+        restore(snapshot(legacy)) == legacy
+}
