@@ -445,3 +445,114 @@ test("oracle: createTerminal re-clamps on resize, closes on Escape, restores foc
     globalThis.localStorage = prevStorage;
   }
 });
+
+test("oracle: M2-B2 cancellation clears handled so subsequent detail=1 click is not swallowed", () => {
+  const cancelPaths = [
+    ["pointercancel", m => m.pointer("ArrowUp", "pointercancel")],
+    ["pointerleave", m => m.pointer("ArrowUp", "pointerleave")],
+    ["blur", m => m.win.dispatchEvent(new Event("blur"))],
+    ["pagehide", m => m.win.dispatchEvent(new Event("pagehide"))],
+    ["visibilitychange", m => m.doc.dispatchEvent(new Event("visibilitychange"))],
+  ];
+  for (const [label, triggerCancel] of cancelPaths) {
+    const m = mockDefaultPad({ useClickHandlers: true });
+    installHold(m.padEl, "unmapped-text-game", key => m.events.push(`raw:${key}`), m.ready, { mode: "hold", defaultDeck: true });
+    m.buttons.ArrowUp.addEventListener("click", ev => {
+      if (!ev.defaultPrevented && ev.detail === 1) m.events.push("click1:ArrowUp");
+    });
+    m.attachClickListeners();
+
+    m.pointer("ArrowUp", "pointerdown");
+    triggerCancel(m);
+    const clickEv = Object.assign(new Event("click", { cancelable: true }), { button: 0, pointerId: 1, detail: 1 });
+    let stopped = false;
+    const origStop = clickEv.stopImmediatePropagation.bind(clickEv);
+    clickEv.stopImmediatePropagation = () => { stopped = true; origStop(); };
+    m.buttons.ArrowUp.dispatchEvent(clickEv);
+
+    assert.equal(stopped, false, `${label}: post-cancel detail=1 click must not be stopped`);
+    assert.deepEqual(m.events, ["click:ArrowUp", "click1:ArrowUp"], `${label}: expected initial hold + post-cancel click`);
+  }
+
+  // Contrast: normal pointerup still suppresses its trailing detail=1 click once.
+  const m = mockDefaultPad({ useClickHandlers: true });
+  installHold(m.padEl, "unmapped-text-game", key => m.events.push(`raw:${key}`), m.ready, { mode: "hold", defaultDeck: true });
+  m.buttons.ArrowUp.addEventListener("click", ev => {
+    if (!ev.defaultPrevented && ev.detail === 1) m.events.push("click1:ArrowUp");
+  });
+  m.attachClickListeners();
+  m.pointer("ArrowUp", "pointerdown");
+  m.pointer("ArrowUp", "pointerup");
+  const trailing = Object.assign(new Event("click", { cancelable: true }), { button: 0, pointerId: 1, detail: 1 });
+  let trailingStopped = false;
+  const origTrailingStop = trailing.stopImmediatePropagation.bind(trailing);
+  trailing.stopImmediatePropagation = () => { trailingStopped = true; origTrailingStop(); };
+  m.buttons.ArrowUp.dispatchEvent(trailing);
+  assert.equal(trailingStopped, true, "normal pointerup must still suppress its trailing detail=1 click");
+  assert.deepEqual(m.events, ["click:ArrowUp"]);
+
+  // Cave-copter thrust button also clears handled on pointercancel.
+  const win = Object.assign(new EventTarget(), { setTimeout() { return 1; }, clearTimeout() {} });
+  const doc = Object.assign(new EventTarget(), { defaultView: win, hidden: false });
+  const thrustBtn = Object.assign(new EventTarget(), { dataset: { key: "x" }, isConnected: true, setPointerCapture() {} });
+  const thrustEvents = [];
+  installHold({ ownerDocument: doc, querySelectorAll: () => [thrustBtn] }, "cave-copter", k => thrustEvents.push(k), () => true, { mode: "hold" });
+  thrustBtn.addEventListener("click", () => thrustEvents.push("click:x"));
+  thrustBtn.dispatchEvent(Object.assign(new Event("pointerdown"), { button: 0, pointerId: 1 }));
+  thrustBtn.dispatchEvent(Object.assign(new Event("pointercancel"), { button: 0, pointerId: 1 }));
+  const thrustClick = Object.assign(new Event("click", { cancelable: true }), { button: 0, pointerId: 1, detail: 1 });
+  let thrustStopped = false;
+  const origThrustStop = thrustClick.stopImmediatePropagation.bind(thrustClick);
+  thrustClick.stopImmediatePropagation = () => { thrustStopped = true; origThrustStop(); };
+  thrustBtn.dispatchEvent(thrustClick);
+  assert.equal(thrustStopped, false);
+  assert.deepEqual(thrustEvents, ["x", "x", "click:x"]);
+});
+
+test("oracle: M2-B3 Escape inside an unrelated open <dialog> does not hijack or close the terminal", () => {
+  const prevDoc = globalThis.document;
+  const prevStorage = globalThis.localStorage;
+  const dom = createFakeDom(1200, 800);
+  globalThis.document = dom.doc;
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  try {
+    const opener = dom.makeEl("button");
+    dom.body.append(opener);
+    const term = createTerminal({ send() {}, view: () => "ok", title: "Terminal", opener });
+    term.toggle(true);
+    assert.equal(term.open, true);
+
+    const dialog = dom.makeEl("dialog");
+    dialog.setAttribute("open", "");
+    dialog.closest = sel => (sel === "dialog[open]" ? dialog : null);
+    const insideBtn = dom.makeEl("button");
+    insideBtn.closest = sel => (sel === "dialog[open]" ? dialog : null);
+    dialog.append(insideBtn);
+    dom.body.append(dialog);
+
+    // Escape targeting the open dialog itself or a child inside it leaves the terminal open.
+    for (const target of [dialog, insideBtn]) {
+      const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+      Object.defineProperty(esc, "target", { value: target });
+      let stopped = false;
+      esc.stopPropagation = () => { stopped = true; };
+      dom.doc.dispatchEvent(esc);
+      assert.equal(term.open, true);
+      assert.equal(stopped, false);
+      assert.equal(esc.defaultPrevented, false);
+    }
+
+    // Escape targeting an element inside the terminal still closes it normally.
+    const escInTerm = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    Object.defineProperty(escInTerm, "target", { value: term.panel });
+    let stoppedInTerm = false;
+    escInTerm.stopPropagation = () => { stoppedInTerm = true; };
+    dom.doc.dispatchEvent(escInTerm);
+    assert.equal(term.open, false);
+    assert.equal(stoppedInTerm, true);
+    assert.equal(escInTerm.defaultPrevented, true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.localStorage = prevStorage;
+  }
+});

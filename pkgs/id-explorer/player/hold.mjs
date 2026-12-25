@@ -98,25 +98,27 @@ export function installHold(pad, id, send, active, options = {}) {
     send(key);
   }
 
-  function stop(lane) {
+  function stop(lane, clearHandled = false) {
     const entry = held.get(lane);
     if (!entry) return;
     win.clearTimeout(entry.timer);
+    if (clearHandled) entry.clearHandled?.();
     delete entry.button.dataset.held;
     held.delete(lane);
   }
-  function releaseThrust(key) {
+  function releaseThrust(key, clearHandled = false) {
     const entry = activeThrust.get(key);
     if (!entry) return;
     activeThrust.delete(key);
+    if (clearHandled) entry.clearHandled?.();
     delete entry.button.dataset.held;
     if (!doc.hidden && active() && entry.button.isConnected) {
       send(key);
     }
   }
   function cancel() {
-    for (const lane of [...held.keys()]) stop(lane);
-    for (const key of [...activeThrust.keys()]) releaseThrust(key);
+    for (const lane of [...held.keys()]) stop(lane, true);
+    for (const key of [...activeThrust.keys()]) releaseThrust(key, true);
   }
 
   for (const button of pad.querySelectorAll("button[data-key]")) {
@@ -137,14 +139,16 @@ export function installHold(pad, id, send, active, options = {}) {
         handled = true;
         event.preventDefault();
         if (activeThrust.has(key)) return;
-        activeThrust.set(key, {button, pointer:event.pointerId});
+        activeThrust.set(key, {button, pointer:event.pointerId, clearHandled: () => { handled = false; }});
         button.dataset.held = "";
         send(key);
       });
       for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
         button.addEventListener(type, event => {
           const entry = activeThrust.get(key);
-          if (entry?.button === button && entry.pointer === event.pointerId) releaseThrust(key);
+          if (entry?.button === button && entry.pointer === event.pointerId) {
+            releaseThrust(key, type === "pointercancel" || type === "pointerleave");
+          }
         });
       }
       button.addEventListener("click", event => {
@@ -167,17 +171,17 @@ export function installHold(pad, id, send, active, options = {}) {
       if (doc.hidden || !active()) return;
       try { button.setPointerCapture(event.pointerId); }
       catch { return; } // A UA without capture can still click normally.
-      handled = true;
-      event.preventDefault();
       // The most recent direction wins for this player. Player two can
       // steer independently with a second finger on the same screen.
-      stop(lane);
-      const entry = {button, pointer:event.pointerId};
+      stop(lane, true);
+      handled = true;
+      event.preventDefault();
+      const entry = {button, pointer:event.pointerId, clearHandled: () => { handled = false; }};
       held.set(lane, entry);
       button.dataset.held = "";
       function press(delay) {
         if (held.get(lane) !== entry) return;
-        if (resolveMode(modeOption) !== "hold" || doc.hidden || !active() || !button.isConnected) return stop(lane);
+        if (resolveMode(modeOption) !== "hold" || doc.hidden || !active() || !button.isConnected) return stop(lane, true);
         // Never catch up a backlog of orders after a slow frame.
         entry.timer = win.setTimeout(() => press(repeatDelay), delay);
         emit(key, button);
@@ -187,7 +191,9 @@ export function installHold(pad, id, send, active, options = {}) {
     for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
       button.addEventListener(type, event => {
         const entry = held.get(lane);
-        if (entry?.button === button && entry.pointer === event.pointerId) stop(lane);
+        if (entry?.button === button && entry.pointer === event.pointerId) {
+          stop(lane, type === "pointercancel" || type === "pointerleave");
+        }
       });
     }
     // A click may still follow a captured pointerup. Skip just that click.
@@ -214,9 +220,10 @@ export function installThrust(button, send, active, options = {}) {
   const listenerOptions = {signal:unsubscribe.signal};
   const modeOption = options?.mode ?? "hold";
   let pointer = null, handled = false;
-  function cancel() {
+  function cancel(clearHandled = false) {
     if (pointer === null) return;
     pointer = null;
+    if (clearHandled) handled = false;
     delete button.dataset.held;
     send("thrust-off");
   }
@@ -237,15 +244,18 @@ export function installThrust(button, send, active, options = {}) {
   }, listenerOptions);
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     button.addEventListener(type, event => {
-      if (event.pointerId === pointer) cancel();
+      if (event.pointerId === pointer) cancel(type === "pointercancel");
     }, listenerOptions);
   }
   button.addEventListener("click", event => {
-    if (handled && event.detail > 0) event.stopImmediatePropagation();
+    if (handled && event.detail > 0) {
+      handled = false;
+      event.stopImmediatePropagation();
+    }
   }, {...listenerOptions,capture:true});
-  for (const type of ["blur", "pagehide"]) win.addEventListener(type, cancel, {...listenerOptions,capture:true});
-  doc.addEventListener("visibilitychange", () => { if (doc.hidden) cancel(); }, {...listenerOptions,capture:true});
-  return {cancel,destroy() { cancel(); unsubscribe.abort(); }};
+  for (const type of ["blur", "pagehide"]) win.addEventListener(type, () => cancel(true), {...listenerOptions,capture:true});
+  doc.addEventListener("visibilitychange", () => { if (doc.hidden) cancel(true); }, {...listenerOptions,capture:true});
+  return {cancel: () => cancel(true),destroy() { cancel(true); unsubscribe.abort(); }};
 }
 
 // The Roc arena is 3000 × 2000. A full throw advances 36 world units per

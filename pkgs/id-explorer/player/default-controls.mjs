@@ -239,7 +239,11 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
     if (!panel.hidden) place(lastPos ?? parseTerminalPosition(store.get(TERMINAL_POSITION_KEY)));
   };
   const onKeydown = event => {
-    if (panel.hidden || event.key !== "Escape") return;
+    if (panel.hidden || event.key !== "Escape" || event.defaultPrevented) return;
+    const dlg = typeof event.target?.closest === "function"
+      ? event.target.closest("dialog[open]")
+      : null;
+    if (dlg && !panel.contains(dlg)) return;
     event.preventDefault();
     event.stopPropagation();
     toggle(false);

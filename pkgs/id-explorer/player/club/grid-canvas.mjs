@@ -419,41 +419,70 @@ export function computeGridLayout({
   const availW = Math.min(480, cw, vwCap);
   // When mobile soft keyboard shrinks viewportHeight (e.g. 390x420), scale height down proportionally.
   const vhCap = vh < 520 ? Math.max(120, Math.min(288, Math.floor(vh * 0.45))) : 288;
-  const frameW = Math.max(120, Math.min(480, Math.floor(availW)));
-  const frameH = Math.max(120, Math.min(288, Math.floor(vhCap)));
-  const pad = Math.min(padding, Math.max(6, Math.floor(frameW * 0.035)));
-  const hdr = Math.min(headerHeight, Math.max(22, Math.floor(frameH * 0.14)));
-  const maxW = Math.max(24, frameW - pad * 2);
-  const maxH = Math.max(24, frameH - hdr - Math.max(8, Math.floor(pad * 0.75)));
+  const baseFrameW = Math.max(120, Math.min(480, Math.floor(availW)));
+  const baseFrameH = Math.max(120, Math.min(288, Math.floor(vhCap)));
+  const safePad = Number.isFinite(padding) ? Math.max(0, padding) : 16;
+  const safeHdr = Number.isFinite(headerHeight) ? Math.max(0, headerHeight) : 32;
+  const pad = Math.min(safePad, Math.max(6, Math.floor(baseFrameW * 0.035)));
+  const hdr = Math.min(safeHdr, Math.max(22, Math.floor(baseFrameH * 0.14)));
+  const bottomPad = Math.max(8, Math.floor(pad * 0.75));
+  const maxW = Math.max(24, baseFrameW - pad * 2);
+  const maxH = Math.max(24, baseFrameH - hdr - bottomPad);
   const fitCell = Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount));
   // Never inflate cell size above maxW/maxH; only ensure at least 1px for extreme grids.
   const cell = Math.max(1, fitCell);
   const boardW = cell * colCount;
   const boardH = cell * rowCount;
-  const left = Math.round((frameW - boardW) / 2);
-  const top = Math.round(hdr + (frameH - hdr - Math.max(8, Math.floor(pad * 0.75)) - boardH) / 2);
-  return { frameW, frameH, maxW, maxH, cell, boardW, boardH, left, top, padding: pad, headerHeight: hdr };
+  const overflowX = boardW > maxW;
+  const overflowY = boardH > maxH;
+  const overflow = overflowX || overflowY;
+  // When even 1px cells exceed maxW/maxH, expand the canvas frame instead of
+  // positioning the board at negative left/top coordinates.
+  const topPad = overflowY ? Math.max(hdr, bottomPad) : hdr;
+  const frameW = overflowX ? boardW + pad * 2 : baseFrameW;
+  const frameH = overflowY ? boardH + topPad + bottomPad : baseFrameH;
+  const left = overflowX ? pad : Math.round((frameW - boardW) / 2);
+  const top = overflowY ? topPad : Math.round(hdr + (frameH - hdr - bottomPad - boardH) / 2);
+  return { frameW, frameH, maxW, maxH, cell, boardW, boardH, left, top, padding: pad, headerHeight: hdr, overflow, overflowX, overflowY };
 }
 
 export function computeExteriorVoid(rows) {
   const h = Array.isArray(rows) ? rows.length : 0;
-  const w = h > 0 && Array.isArray(rows[0]) ? rows[0].length : 0;
+  let maxW = 0;
+  for (let r = 0; r < h; r++) {
+    if (Array.isArray(rows[r]) && rows[r].length > maxW) maxW = rows[r].length;
+  }
   const voidSet = new Set();
-  if (!h || !w) return voidSet;
+  if (!h || !maxW) return voidSet;
+  const rowLen = r => (r >= 0 && r < h && Array.isArray(rows[r]) ? rows[r].length : 0);
   const isOpen = (r, c) => {
     const ch = String(rows[r]?.[c] ?? "").trim();
     return !ch;
   };
   const queue = [];
   const push = (r, c) => {
-    if (r < 0 || c < 0 || r >= h || c >= w) return;
-    const key = r * w + c;
+    if (r < 0 || r >= h) return;
+    const len = rowLen(r);
+    if (c < 0 || c >= len) return;
+    const key = r * maxW + c;
     if (voidSet.has(key) || !isOpen(r, c)) return;
     voidSet.add(key);
     queue.push([r, c]);
   };
-  for (let c = 0; c < w; c++) { push(0, c); push(h - 1, c); }
-  for (let r = 0; r < h; r++) { push(r, 0); push(r, w - 1); }
+  for (let r = 0; r < h; r++) {
+    const len = rowLen(r);
+    if (!len) continue;
+    if (r === 0 || r === h - 1) {
+      for (let c = 0; c < len; c++) push(r, c);
+    } else {
+      push(r, 0);
+      push(r, len - 1);
+      const prevLen = rowLen(r - 1);
+      const nextLen = rowLen(r + 1);
+      const minAdj = Math.min(prevLen, nextLen);
+      for (let c = minAdj; c < len; c++) push(r, c);
+    }
+  }
   for (let i = 0; i < queue.length; i++) {
     const [r, c] = queue[i];
     push(r - 1, c);
@@ -807,6 +836,10 @@ export function createGridCanvas(id, send) {
     frameW = layout ? layout.frameW : 480;
     frameH = layout ? layout.frameH : 288;
     applyCanvasStyle(frameW, frameH);
+    if (canvas.dataset) {
+      if (layout?.overflow) canvas.dataset.overflow = "true";
+      else delete canvas.dataset.overflow;
+    }
 
     const density = pre.isConnected
       ? Math.max(1, Math.min(3, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1))
