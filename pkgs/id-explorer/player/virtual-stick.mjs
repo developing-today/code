@@ -36,12 +36,8 @@ function zeroState() {
   return { x: 0, y: 0, magnitude: 0, sector: null, keys: [] };
 }
 
-export function quantizeStick(
-  dx,
-  dy,
-  radius,
-  { mode = "4way", deadzone = 0.22, diagonalRatio = 0.383 } = {},
-) {
+export function quantizeStick(dx, dy, radius, opts = {}) {
+  const { mode = "4way", deadzone = 0.22, diagonalRatio = 0.383 } = opts || {};
   if (
     !Number.isFinite(dx) ||
     !Number.isFinite(dy) ||
@@ -57,9 +53,27 @@ export function quantizeStick(
   const nx = dx / radius;
   const ny = dy / radius;
   const dist = Math.hypot(nx, ny);
-  const cx = dist > 1 ? nx / dist : nx;
-  const cy = dist > 1 ? ny / dist : ny;
-  const mag = Math.min(1, dist);
+  let cx;
+  let cy;
+  let mag;
+  if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(dist)) {
+    if (dx === 0) {
+      cx = 0;
+      cy = dy < 0 ? -1 : 1;
+    } else if (dy === 0) {
+      cx = dx < 0 ? -1 : 1;
+      cy = 0;
+    } else {
+      const angle = Math.atan2(dy, dx);
+      cx = clean(Math.cos(angle));
+      cy = clean(Math.sin(angle));
+    }
+    mag = 1;
+  } else {
+    cx = dist > 1 ? nx / dist : nx;
+    cy = dist > 1 ? ny / dist : ny;
+    mag = Math.min(1, dist);
+  }
 
   if (mode === "2way-x") {
     const ax = Math.abs(cx);
@@ -89,7 +103,7 @@ export function quantizeStick(
     };
   }
 
-  if (mag < dz || dist === 0) return zeroState();
+  if (mag < dz || mag === 0) return zeroState();
 
   const rescaled = Math.min(1, Math.max(0, (mag - dz) / (1 - dz)));
   const ux = cx / mag;
@@ -111,8 +125,8 @@ export function quantizeStick(
     const diag = Number.isFinite(diagonalRatio)
       ? Math.min(Math.max(diagonalRatio, 0), 0.707)
       : 0.383;
-    let vy = Math.abs(uy) >= diag ? (uy < 0 ? "n" : "s") : "";
-    let hx = Math.abs(ux) >= diag ? (ux > 0 ? "e" : "w") : "";
+    let vy = Math.abs(uy) > 0 && Math.abs(uy) >= diag ? (uy < 0 ? "n" : "s") : "";
+    let hx = Math.abs(ux) > 0 && Math.abs(ux) >= diag ? (ux > 0 ? "e" : "w") : "";
     if (!vy && !hx) {
       if (Math.abs(ux) >= Math.abs(uy)) hx = ux >= 0 ? "e" : "w";
       else vy = uy >= 0 ? "s" : "n";
@@ -421,14 +435,16 @@ export function createVirtualStick({
   function onPointerMove(e) {
     if (e === lastEvent) return;
     lastEvent = e;
-    if (pointerId === null || e.pointerId !== pointerId) return;
+    const pid = e.pointerId ?? 0;
+    if (pointerId === null || pid !== pointerId) return;
     evaluatePointer(e);
   }
 
   function onPointerEnd(e) {
     if (e === lastEvent) return;
     lastEvent = e;
-    if (pointerId === null || e.pointerId !== pointerId) return;
+    const pid = e.pointerId ?? 0;
+    if (pointerId === null || pid !== pointerId) return;
     reset();
   }
 

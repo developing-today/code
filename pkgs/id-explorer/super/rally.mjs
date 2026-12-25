@@ -575,8 +575,20 @@ export function rally(api,watch=false,deal) {
     dir+=stickDir
     input={direction:dir>0?1:dir<0?-1:0}
   }
+  function releaseSteerPointer(e) {
+    const pid=e?.pointerId??0
+    if (!steerButtons.has(pid)) return
+    steerButtons.delete(pid)
+    if (steerButtons.size===0) {
+      window.removeEventListener('pointerup',releaseSteerPointer)
+      window.removeEventListener('pointercancel',releaseSteerPointer)
+    }
+    if (playing()) syncSteer()
+  }
   function clearSteer() {
     steerButtons.clear()
+    window.removeEventListener('pointerup',releaseSteerPointer)
+    window.removeEventListener('pointercancel',releaseSteerPointer)
     stickDir=0
     steerStick?.reset()
   }
@@ -585,20 +597,19 @@ export function rally(api,watch=false,deal) {
     btn.oncontextmenu=e=>e.preventDefault()
     btn.onpointerdown=e=>{
       if (!playing() || (e.button!==undefined && e.button!==0)) return
-      try { btn.setPointerCapture?.(e.pointerId) } catch {}
+      const pid=e.pointerId??0
+      try { btn.setPointerCapture?.(pid) } catch {}
       e.preventDefault?.()
-      steerButtons.set(e.pointerId??0,dir)
+      if (steerButtons.size===0) {
+        window.addEventListener('pointerup',releaseSteerPointer)
+        window.addEventListener('pointercancel',releaseSteerPointer)
+      }
+      steerButtons.set(pid,dir)
       syncSteer()
     }
-    const releaseBtn=e=>{
-      const pid=e?.pointerId??0
-      if (!steerButtons.has(pid)) return
-      steerButtons.delete(pid)
-      if (playing()) syncSteer()
-    }
-    btn.onpointerup=releaseBtn
-    btn.onpointercancel=releaseBtn
-    btn.onlostpointercapture=releaseBtn
+    btn.onpointerup=releaseSteerPointer
+    btn.onpointercancel=releaseSteerPointer
+    btn.onlostpointercapture=releaseSteerPointer
   }
   bindSteerButton(steerLeft,-1)
   bindSteerButton(steerRight,1)
@@ -724,7 +735,7 @@ export function rally(api,watch=false,deal) {
     stopPointer()
     steerStick?.destroy()
     steerStick=null
-    steerButtons.clear()
+    clearSteer()
     cancelAnimationFrame(job)
     viewer?.close()
     finish('leave')

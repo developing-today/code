@@ -27,6 +27,7 @@ function validBalls(balls) {
 export function place(balls,n,x,y) {
   const p = [clamp(x,54,626),clamp(y,54,326)]
   if (holes.some(h=>dist(p,h)<17) || balls.some((b,i)=>b && i!==n && dist(p,b)<24)) return balls
+  if (balls[n] && balls[n][0]===p[0] && balls[n][1]===p[1]) return balls
   return balls.map((b,i)=>i===n ? p : b)
 }
 
@@ -348,9 +349,14 @@ function pool(root,api) {
   let balls=rack().balls
   const hostWindow=globalThis.window
   const extraButtons=[aimLeft,aimRight,fineButton,nudgeUp,nudgeLeft,nudgeDown,nudgeRight].filter(Boolean)
+  const onRepeatWindowEnd=e=>{
+    if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat()
+  }
   const stopRepeat=()=>{
     clearTimeout(repeatDelay); clearInterval(repeatTick)
     repeatDelay=null; repeatTick=null; repeatPointer=null
+    hostWindow?.removeEventListener?.('pointerup',onRepeatWindowEnd)
+    hostWindow?.removeEventListener?.('pointercancel',onRepeatWindowEnd)
   }
   const setRollingState=flag=>{
     rolling=flag
@@ -369,10 +375,10 @@ function pool(root,api) {
       draw()
     }
   })
-  const finishDrag=()=>{
+  const finishDrag=({keepRepeat=false}={})=>{
     drag=null
     activePointer=null
-    stopRepeat()
+    if (!keepRepeat) stopRepeat()
     hostWindow?.removeEventListener?.('pointerup',onWindowUp)
     hostWindow?.removeEventListener?.('pointercancel',onWindowCancel)
     hostWindow?.removeEventListener?.('blur',onWindowCancel)
@@ -405,10 +411,10 @@ function pool(root,api) {
     hostWindow?.removeEventListener?.('blur',stopRepeat)
     stopRepeat()
   })
-  const accept=(s,localFrames)=>{
+  const accept=(s,localFrames,{keepRepeat=false}={})=>{
     if (!validBalls(s?.balls) || s.id && last===s.id) return
     last=s.id
-    finishDrag()
+    finishDrag({keepRepeat:keepRepeat && !s.racked && !s.shot})
     animator.stop(false)
     let frames=localFrames || []
     if (!localFrames && validBalls(s.shot?.from)) frames=shoot(s.shot.from,s.shot.angle,s.shot.power)
@@ -428,9 +434,9 @@ function pool(root,api) {
   if (validBalls(saved?.balls)) { balls=saved.balls; last=saved.id }
   api.watch('pool',s=>accept(s??rack()))
   api.onClose(()=>{finishDrag();animator.stop(false)})
-  function save(s,frames) {
+  function save(s,frames,opts) {
     s.id=crypto.randomUUID()
-    accept(s,frames)
+    accept(s,frames,opts)
     if (api.write('pool',s)===false) accept(api.read('pool',rack()))
   }
   function strike() {
@@ -440,9 +446,9 @@ function pool(root,api) {
     const frames=shoot(balls,angle,power)
     save({balls:frames.at(-1),shot:{from:balls,angle,power}},frames)
   }
-  function relocate(x,y,commit) {
+  function relocate(x,y,commit,opts) {
     const next=place(balls,+select.value,x,y)
-    if (commit && next!==balls) save({balls:next})
+    if (commit && next!==balls) save({balls:next},undefined,opts)
     else draw(next)
   }
   function stepAim(dir) {
@@ -453,8 +459,8 @@ function pool(root,api) {
   function nudgeBall(dx,dy) {
     if (rolling || !edit) return
     const [x,y]=balls[+select.value] || tray(+select.value)
-    if (portrait.matches) relocate(x+dy*6,y-dx*6,true)
-    else relocate(x+dx*6,y+dy*6,true)
+    if (portrait.matches) relocate(x+dy*6,y-dx*6,true,{keepRepeat:true})
+    else relocate(x+dx*6,y+dy*6,true,{keepRepeat:true})
   }
   function bindHoldButton(btn,action,rate=90) {
     if (!btn) return
@@ -464,12 +470,24 @@ function pool(root,api) {
       if (rolling || (e.button!==undefined && e.button!==0)) return
       stopRepeat()
       pointerActed=true
-      repeatPointer=e.pointerId??0
-      try { btn.setPointerCapture?.(repeatPointer) } catch {}
+      const pid=e.pointerId??0
+      repeatPointer=pid
+      hostWindow?.addEventListener?.('pointerup',onRepeatWindowEnd)
+      hostWindow?.addEventListener?.('pointercancel',onRepeatWindowEnd)
+      try { btn.setPointerCapture?.(pid) } catch {}
       e.preventDefault?.()
       action()
+      if (repeatPointer!==pid || rolling) {
+        if (repeatPointer===pid) stopRepeat()
+        return
+      }
       repeatDelay=setTimeout(()=>{
-        repeatTick=setInterval(()=>{ if (rolling) stopRepeat(); else action() },rate)
+        repeatDelay=null
+        if (repeatPointer!==pid || rolling) { stopRepeat(); return }
+        repeatTick=setInterval(()=>{
+          if (repeatPointer!==pid || rolling) { stopRepeat(); return }
+          action()
+        },rate)
       },240)
     }
     const endHold=e=>{

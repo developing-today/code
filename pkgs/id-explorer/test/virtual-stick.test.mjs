@@ -342,3 +342,93 @@ test("oracle: two virtual sticks operate independently under simultaneous multi-
   moveStick.destroy();
   fireStick.destroy();
 });
+
+test("oracle: quantizeStick handles finite float overflow, diagonalRatio <= 0 cardinals, and null options", () => {
+  assert.doesNotThrow(() => quantizeStick(10, 0, 100, null));
+  const nullOpts = quantizeStick(50, 0, 50, null);
+  assert.equal(nullOpts.sector, "e");
+  assert.deepEqual(nullOpts.keys, ["e"]);
+
+  const overflowCases = [
+    { dx: 1e300, dy: 0, r: 1e-20, expected4: "e", expected8: "e", expectedX: "e", expectedY: null },
+    { dx: -1e300, dy: 0, r: 1e-20, expected4: "w", expected8: "w", expectedX: "w", expectedY: null },
+    { dx: 0, dy: -1e300, r: 1e-20, expected4: "n", expected8: "n", expectedX: null, expectedY: "n" },
+    { dx: 0, dy: 1e300, r: 1e-20, expected4: "s", expected8: "s", expectedX: null, expectedY: "s" },
+    { dx: Number.MAX_VALUE, dy: Number.MAX_VALUE, r: 1, expected4: "e", expected8: "se", expectedX: "e", expectedY: "s" },
+  ];
+  for (const c of overflowCases) {
+    for (const mode of ["4way", "8way", "2way-x", "2way-y", "analog"]) {
+      const out = quantizeStick(c.dx, c.dy, c.r, { mode });
+      assert.ok(Number.isFinite(out.x), `x finite for ${mode}`);
+      assert.ok(Number.isFinite(out.y), `y finite for ${mode}`);
+      assert.ok(Number.isFinite(out.magnitude), `magnitude finite for ${mode}`);
+      assert.equal(Object.is(out.x, -0), false, `no -0 x for ${mode}`);
+      assert.equal(Object.is(out.y, -0), false, `no -0 y for ${mode}`);
+      assert.ok(Math.hypot(out.x, out.y) <= 1 + 1e-9, `unit disc for ${mode}`);
+      assert.ok(out.magnitude >= 0 && out.magnitude <= 1 + 1e-9, `magnitude in [0,1] for ${mode}`);
+      if (mode === "4way") assert.equal(out.sector, c.expected4);
+      if (mode === "8way") assert.equal(out.sector, c.expected8);
+      if (mode === "2way-x") assert.equal(out.sector, c.expectedX);
+      if (mode === "2way-y") assert.equal(out.sector, c.expectedY);
+      if (mode === "analog") {
+        assert.equal(out.sector, null);
+        assert.deepEqual(out.keys, []);
+        assert.ok(Math.abs(Math.hypot(out.x, out.y) - 1) < 1e-9, "analog overflow lies on unit circle");
+      }
+    }
+  }
+
+  // 8way with diagonalRatio <= 0 must keep pure cardinal inputs strictly cardinal.
+  const cardinals = [
+    [100, 0, 100, "e"],
+    [-100, 0, 100, "w"],
+    [0, -100, 100, "n"],
+    [0, 100, 100, "s"],
+    [0, -1e300, 1e-20, "n"],
+    [1e300, 0, 1e-20, "e"],
+  ];
+  for (const diagonalRatio of [0, -1]) {
+    for (const [dx, dy, r, expected] of cardinals) {
+      const out = quantizeStick(dx, dy, r, { mode: "8way", diagonalRatio });
+      assert.equal(out.sector, expected, `cardinal (${dx},${dy}) with diagonalRatio=${diagonalRatio}`);
+      assert.deepEqual(out.keys, [expected]);
+    }
+    const diag = quantizeStick(100, 1, 100, { mode: "8way", diagonalRatio });
+    assert.equal(diag.sector, "se");
+    assert.deepEqual(diag.keys, ["s", "e"]);
+  }
+});
+
+test("oracle: createVirtualStick normalizes omitted pointerId to 0 across move and end", () => {
+  const { doc, win, makeNode } = makeFakeDom();
+  const container = makeNode("div");
+  const sectors = [];
+  const stick = createVirtualStick({
+    container,
+    mode: "4way",
+    onChange: st => sectors.push(st.sector),
+  });
+
+  // Omit pointerId on down, move, and up
+  stick.element.dispatch("pointerdown", { button: 0, clientX: 215, clientY: 260 });
+  assert.equal(stick.element.dataset.held, "");
+  assert.equal(sectors.at(-1), "e");
+
+  // Unrelated pointerId 2 must be ignored
+  stick.element.dispatch("pointermove", { pointerId: 2, clientX: 105, clientY: 260 });
+  assert.equal(sectors.at(-1), "e");
+
+  // Omitted pointerId on move updates sector
+  stick.element.dispatch("pointermove", { clientX: 160, clientY: 205 });
+  assert.equal(sectors.at(-1), "n");
+
+  // Omitted pointerId on pointerup releases cleanly
+  stick.element.dispatch("pointerup", {});
+  assert.equal("held" in stick.element.dataset, false);
+  assert.equal(sectors.at(-1), null);
+  assert.equal(win.listenerCount(), 0);
+  assert.equal(doc.listenerCount(), 0);
+  assert.equal(win.pendingTimers(), 0);
+
+  stick.destroy();
+});

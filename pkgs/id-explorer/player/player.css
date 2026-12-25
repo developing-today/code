@@ -2074,7 +2074,7 @@ body:has(#game-dialog[open]) {
 [data-midway="bricks"] #keys {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-[data-midway="paddle-ball"] #keys button:nth-child(n + 3) {
+[data-midway="paddle-ball"] #keys button:nth-of-type(n + 3) {
   color: #ffbfa5;
   border-color: #8d514b;
 }

@@ -292,7 +292,7 @@ export function createTouch(id, { send, active = () => true }) {
     const repeat = typeof grp.repeat === "number" ? grp.repeat : 0;
     const stickRelease = Boolean(grp.stickRelease);
     const existing = sticks.get(slot);
-    if (existing && existing.mode === grp.stick) {
+    if (existing && existing.mode === grp.stick && existing.stickRelease === stickRelease) {
       existing.cfg.map = map;
       existing.cfg.repeat = repeat;
       existing.cfg.stickRelease = stickRelease;
@@ -333,7 +333,7 @@ export function createTouch(id, { send, active = () => true }) {
             sendStickItem(cfg.map[sector]);
           },
     });
-    sticks.set(slot, { mode: grp.stick, ctrl, cfg });
+    sticks.set(slot, { mode: grp.stick, stickRelease, ctrl, cfg });
   }
 
   function redraw() { if (last) draw(last); }

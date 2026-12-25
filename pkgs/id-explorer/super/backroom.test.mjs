@@ -841,3 +841,151 @@ test('ORA-BR-POOL-CONTROLS • F20 pool exposes Shoot aim controls (coarse/fine)
   assert.match(poolSrc,/stopRepeat\(\)/)
 })
 
+test('ORA-BR-POOL-EDIT-DPAD • quick tap writes once with zero leaked timers, hold repeats and stops on off-button release or rolling lock',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldOpt=Object.getOwnPropertyDescriptor(globalThis,'Option')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const oldST=Object.getOwnPropertyDescriptor(globalThis,'setTimeout')
+  const oldCT=Object.getOwnPropertyDescriptor(globalThis,'clearTimeout')
+  const oldSI=Object.getOwnPropertyDescriptor(globalThis,'setInterval')
+  const oldCI=Object.getOwnPropertyDescriptor(globalThis,'clearInterval')
+  const winListeners=new Map()
+  const addWin=(ev,fn)=>{if(!winListeners.has(ev))winListeners.set(ev,new Set());winListeners.get(ev).add(fn)}
+  const rmWin=(ev,fn)=>{winListeners.get(ev)?.delete(fn)}
+  const fireWin=(ev,e)=>{for(const fn of [...(winListeners.get(ev)||[])])fn(e)}
+  let nextTimer=1,now=0
+  const timeouts=new Map(),intervals=new Map()
+  const advance=ms=>{
+    const end=now+ms
+    while(true){
+      let pick=null
+      for(const [id,item] of timeouts) if(item.at<=end && (!pick || item.at<pick.at)) pick={kind:'to',id,at:item.at,fn:item.fn}
+      for(const [id,item] of intervals) if(item.at<=end && (!pick || item.at<pick.at)) pick={kind:'iv',id,at:item.at,fn:item.fn,ms:item.ms}
+      if(!pick) break
+      now=pick.at
+      if(pick.kind==='to'){ timeouts.delete(pick.id); pick.fn() }
+      else { const iv=intervals.get(pick.id); if(iv){ iv.at=now+iv.ms; pick.fn() } }
+    }
+    now=end
+  }
+  const makeBtn=()=>({
+    disabled:false,hidden:false,textContent:'',
+    setAttribute(){},
+    setPointerCapture(){throw Error('NotFoundError')}
+  })
+  const ctx=new Proxy({canvas:{width:1360,height:848},createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})
+  const canvas={
+    width:1360,height:848,classList:{toggle(){}},
+    getContext:()=>ctx,
+    getBoundingClientRect:()=>({left:0,top:0,width:680,height:424}),
+    setPointerCapture(){throw Error('NotFoundError')}
+  }
+  const bySel={
+    canvas,
+    '[data-hit]':makeBtn(),
+    '[data-edit]':makeBtn(),
+    '[data-rack]':makeBtn(),
+    '[data-aim-controls]':{hidden:false},
+    '[data-aim="-1"]':makeBtn(),
+    '[data-aim="1"]':makeBtn(),
+    '[data-fine]':makeBtn(),
+    '[data-edit-pad]':{hidden:true},
+    '[data-nudge="up"]':makeBtn(),
+    '[data-nudge="left"]':makeBtn(),
+    '[data-nudge="down"]':makeBtn(),
+    '[data-nudge="right"]':makeBtn(),
+    input:{value:'85',parentNode:{hidden:false}},
+    select:{value:'0',hidden:true,add(){}}
+  }
+  const root={innerHTML:'',className:'',querySelector:s=>bySel[s]}
+  const closers=[],writes=[],rafQueue=[]
+  let watchPool=null
+  Object.defineProperty(globalThis,'document',{value:{createElement:tag=>tag==='div'?root:{textContent:''}},configurable:true})
+  Object.defineProperty(globalThis,'window',{value:{addEventListener:addWin,removeEventListener:rmWin},configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:false,addEventListener(){},removeEventListener(){}}),configurable:true})
+  Object.defineProperty(globalThis,'Option',{value:function(label,value){this.label=label;this.value=value},configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:cb=>{rafQueue.push(cb);return rafQueue.length},configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  Object.defineProperty(globalThis,'setTimeout',{value:(fn,ms=0)=>{const id=nextTimer++;timeouts.set(id,{fn,at:now+Math.max(0,ms)});return id},configurable:true})
+  Object.defineProperty(globalThis,'clearTimeout',{value:id=>{timeouts.delete(id)},configurable:true})
+  Object.defineProperty(globalThis,'setInterval',{value:(fn,ms=1)=>{const id=nextTimer++;intervals.set(id,{fn,ms:Math.max(1,ms),at:now+Math.max(1,ms)});return id},configurable:true})
+  Object.defineProperty(globalThis,'clearInterval',{value:id=>{intervals.delete(id)},configurable:true})
+  t.after(()=>{
+    for(const fn of closers)fn()
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['Option',oldOpt],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF],['setTimeout',oldST],['clearTimeout',oldCT],['setInterval',oldSI],['clearInterval',oldCI]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+  backroom('pool',{
+    panel:()=>({append(){}}),
+    read:()=>rack(),
+    write:(k,v)=>{writes.push([k,v]);return true},
+    watch:(k,fn)=>{if(k==='pool')watchPool=fn},
+    sound(){},
+    onClose:fn=>closers.push(fn)
+  })
+  bySel['[data-edit]'].onclick()
+  const nudgeRight=bySel['[data-nudge="right"]']
+  const nudgeLeft=bySel['[data-nudge="left"]']
+
+  // (a) Quick tap writes exactly once with zero leaked timers or ghost second nudges.
+  nudgeRight.onpointerdown({button:0,pointerId:1,preventDefault(){}})
+  nudgeRight.onpointerup({pointerId:1})
+  assert.equal(writes.length,1,'quick tap commits exactly one nudge')
+  assert.equal(timeouts.size,0,'quick tap clears repeat delay timeout')
+  assert.equal(intervals.size,0,'quick tap leaves zero intervals')
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'quick tap removes window pointerup fallback')
+  advance(1000)
+  assert.equal(writes.length,1,'no ghost second nudge fires after quick tap')
+
+  // (b) Continuous hold repeats multiple steps and stops cleanly on off-button window pointerup.
+  const startX=writes.at(-1)[1].balls[0][0]
+  nudgeRight.onpointerdown({button:0,pointerId:2,preventDefault(){}})
+  assert.equal(writes.length,2,'hold commits initial step immediately')
+  assert.equal(timeouts.size,1,'hold schedules repeat delay')
+  advance(240+110*3)
+  assert.equal(writes.length,5,'continuous hold repeats multiple nudge steps')
+  assert.ok(writes.at(-1)[1].balls[0][0]>startX+18,'ball advances across repeated steps')
+  // Unrelated pointer lifting must not stop hold.
+  fireWin('pointerup',{pointerId:99})
+  assert.equal(intervals.size,1,'unrelated pointerup does not stop active hold')
+  // Off-button release via window fallback stops hold cleanly even when setPointerCapture threw.
+  fireWin('pointerup',{pointerId:2})
+  assert.equal(timeouts.size,0)
+  assert.equal(intervals.size,0,'window pointerup fallback cancels repeat interval')
+  assert.equal(winListeners.get('pointerup')?.size??0,0)
+  advance(500)
+  assert.equal(writes.length,5,'no writes after off-button release')
+
+  // (c) Clamping at rail then releasing leaks zero intervals.
+  nudgeLeft.onpointerdown({button:0,pointerId:3,preventDefault(){}})
+  advance(240+110*40)
+  const writesAtRail=writes.length
+  advance(110*5)
+  assert.equal(writes.length,writesAtRail,'ball stops writing once clamped at left rail')
+  fireWin('pointerup',{pointerId:3})
+  assert.equal(intervals.size,0,'releasing while clamped at rail cleans up interval')
+
+  // (d) Incoming animated shot triggers rolling lock and cancels active repeat.
+  nudgeRight.onpointerdown({button:0,pointerId:4,preventDefault(){}})
+  advance(240+110)
+  assert.equal(intervals.size,1,'repeat active before rolling lock')
+  const beforeShot=writes.length
+  const r=rack()
+  const frames=shoot(r.balls,0,.7)
+  watchPool({id:'remote-shot',balls:frames.at(-1),shot:{from:r.balls,angle:0,power:.7}})
+  assert.equal(intervals.size,0,'rolling lock cancels repeat interval immediately')
+  assert.equal(nudgeRight.disabled,true,'nudge button disabled during rolling lock')
+  advance(500)
+  assert.equal(writes.length,beforeShot,'no repeat nudges fire while rolling')
+
+  // (e) Close cleans up all listeners and timers.
+  for(const fn of closers.splice(0)) fn()
+  assert.equal(timeouts.size,0)
+  assert.equal(intervals.size,0)
+  for(const set of winListeners.values()) assert.equal(set.size,0,'zero leaked window listeners after close')
+})
+
