@@ -199,5 +199,8 @@ fn b32_constants_and_path_labels_are_stable() {
     assert_eq!(ED25519_PUBLIC_KEY_LEN, 32);
     assert_eq!(ED25519_SIGNATURE_LEN, 64);
     let labels: Vec<&str> = IngressPath::ALL.iter().map(|p| p.as_str()).collect();
-    assert_eq!(labels, vec!["local", "loopback", "internal", "hosted", "remote"]);
+    assert_eq!(
+        labels,
+        vec!["local", "loopback", "internal", "hosted", "remote"]
+    );
 }

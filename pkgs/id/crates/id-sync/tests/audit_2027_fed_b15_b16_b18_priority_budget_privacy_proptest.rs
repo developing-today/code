@@ -14,11 +14,11 @@ use id_sync::federation::slices::b15_peer_priority::{
 use id_sync::federation::slices::b16_fanout_budget::{
     AllocError, BudgetError, ChildAllocator, Dimension, Grant, Scope, ScopedLedger, Vector,
 };
-use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b18_query_privacy::{
     Decision, Disclose, Field, Gate, GateError, MAX_RETENTION_SECS, PolicyError, PrivacyPolicy,
     Query, ReleaseError, ScopePolicy, Withheld, release,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b31_peer_classes::{Operation, PeerClass, PeerPolicy};
 use proptest::prelude::*;
 
