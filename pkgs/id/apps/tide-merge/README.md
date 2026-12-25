@@ -20,11 +20,12 @@ The seed changes the orientation of the charts, initial current and arriving she
 
 Declared in `app.toml`:
 
+- App: `id = "tide-merge"`, `name = "Tide Merge"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` (`source = "program/"`)
 - Route: `/tide-merge` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/tide-merge-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc` implements `wants = |_m| "{}"`)
 
 ## Tests and builds
 
