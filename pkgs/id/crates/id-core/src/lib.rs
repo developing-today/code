@@ -141,6 +141,7 @@ pub mod private_holders;
 pub mod reader_policy;
 pub mod recovery_codes;
 pub mod rejection;
+pub mod replication_scope;
 pub mod residency;
 pub mod residency_inventory;
 pub mod sanctions;
