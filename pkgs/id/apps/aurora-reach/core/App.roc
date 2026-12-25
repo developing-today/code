@@ -45,18 +45,64 @@ Play : [Free(Model), Mission(Rescue.State), Arcade(Surf.State)]
 begin : U64 -> Play
 begin = |seed| Free(init(seed))
 
+## Canonicalise capitalised, bracketed and button-label forms of the
+## known words. Anything else passes through unchanged and is then
+## rejected whole by the mode, so an unknown word can never fire a
+## destructive command by accident.
+word : Str -> Str
+word = |text|
+    if text == "rescue" or text == "Rescue" or text == "RESCUE"
+        or text == "[rescue]" or text == "[Rescue]" or text == "Last Rescue" { "rescue" }
+    else if text == "ocean" or text == "Ocean" or text == "OCEAN"
+        or text == "[ocean]" or text == "[Ocean]" or text == "Free sail"
+        or text == "free sail" or text == "Free Sail" { "ocean" }
+    else if text == "surf" or text == "Surf" or text == "SURF" { "surf" }
+    else if text == "sail" or text == "Sail" or text == "SAIL" { "sail" }
+    else if text == "reset" or text == "Reset" or text == "RESET"
+        or text == "[reset]" or text == "[Reset]" or text == "New voyage"
+        or text == "new voyage" or text == "restart" or text == "Restart" { "reset" }
+    else if text == "help" or text == "Help" or text == "HELP" or text == "[help]"
+        or text == "usage" or text == "Usage" or text == "USAGE" { "help" }
+    else if text == "go" or text == "Go" or text == "GO" or text == "[go]"
+        or text == "[Go]" or text == "auto" or text == "Auto" or text == "AUTO"
+        or text == "Sail to light" { "go" }
+    else if text == "north" or text == "North" or text == "NORTH" or text == "up"
+        or text == "Up" or text == "UP" or text == "^" or text == "[w]" { "w" }
+    else if text == "east" or text == "East" or text == "EAST" or text == "right"
+        or text == "Right" or text == "RIGHT" or text == ">" or text == "[d]" { "d" }
+    else if text == "south" or text == "South" or text == "SOUTH" or text == "down"
+        or text == "Down" or text == "DOWN" or text == "v" or text == "[s]" { "s" }
+    else if text == "west" or text == "West" or text == "WEST" or text == "left"
+        or text == "Left" or text == "LEFT" or text == "<" or text == "[a]" { "a" }
+    else { text }
+
+## Feedback for a rejected mode switch, in the current mode's voice.
+reject : Play -> Play
+reject = |m| match m {
+    Free(v) => Free({ ..v, ok: Bool.False, show_help: Bool.False })
+    Mission(v) => Mission(Rescue.step(v, "?"))
+    Arcade(v) => Arcade(Surf.step(v, "?"))
+}
+
 command : Play, U64, Str -> Play
 command = |m, pid, text| {
-    if Str.starts_with(text, "surf ") and Str.count_utf8_bytes(text) == 8 {
-        fields = Str.split_on(text, " ")
+    fields = Str.split_on(text, " ")
+    head = word(arg(fields, 0))
+    whole = word(text)
+    if head == "surf" and List.len(fields) == 3 {
         level = number(fields, 1)
         seed = number(fields, 2)
-        if level < 3 and seed < 6 { Arcade(Surf.new(level, seed)) } else { m }
-    } else if text == "rescue" { Mission(Rescue.new(0)) }
-    else if Str.starts_with(text, "rescue ") and Str.count_utf8_bytes(text) == 8 {
-        seed = number(Str.split_on(text, " "), 1)
-        if seed < 6 { Mission(Rescue.new(seed)) } else { m }
-    } else if text == "ocean" { begin(0) }
+        if level < 3 and seed < 6 { Arcade(Surf.new(level, seed)) } else { reject(m) }
+    } else if whole == "rescue" or (head == "rescue" and List.len(fields) == 1) {
+        # Restarting a rescue keeps its chart; from elsewhere, chart 0.
+        match m {
+            Mission(v) => Mission(Rescue.step(v, "restart"))
+            _ => Mission(Rescue.new(0))
+        }
+    } else if head == "rescue" and List.len(fields) == 2 {
+        seed = number(fields, 1)
+        if seed < 6 { Mission(Rescue.new(seed)) } else { reject(m) }
+    } else if whole == "ocean" or (head == "ocean" and List.len(fields) == 1) { begin(0) }
     else {
         match m {
             Free(v) => Free(update(v, pid, text))
@@ -239,7 +285,8 @@ advance = |m, h| {
     if distance(next) == 0 { arrival(next) } else { next }
 }
 
-## Relocation starts a fresh leg with a minimum sailing distance.
+## Relocation starts a fresh leg of at least 16 cells, a full normal
+## crossing, so travelling next to a light cannot farm short legs.
 ## It never calls arrival, even when landing directly on the old goal.
 relocate : Model, U64, U64 -> Model
 relocate = |m, x, y| {
@@ -247,15 +294,18 @@ relocate = |m, x, y| {
         ..m, x: x, y: y, tx: (x / 16) * 16 + 8, ty: (y / 16) * 16 + 8,
         steps: 0, streak: 0, ok: Bool.True, show_help: Bool.False,
     }
-    next = if distance(target) < 4 { { ..target, tx: (target.tx + 16) % 4096 } } else { target }
+    next = push(target)
     { ..next, par: distance(next) }
 }
+
+push : Model -> Model
+push = |m| if distance(m) < 16 { push({ ..m, tx: (m.tx + 16) % 4096 }) } else { m }
 
 arg : List(Str), U64 -> Str
 arg = |words, i| List.get(words, i) ?? ""
 
 help_text : Str
-help_text = "COMMANDS: w a s d / north south east west / up down left right | go | sail <x> <y> | reset | rescue [seed] | surf <level> <seed> | ocean | help"
+help_text = "COMMANDS: w a s d / north south east west / up down left right | go | sail <x> <y> | reset | rescue [seed] | surf <level> <seed> | ocean | help (capitals and [brackets] ok)"
 
 # One step on the shortest wrapped course to the light, longer axis
 # first. It spends a normal step, so par and the chain still judge it.
@@ -272,19 +322,20 @@ go = |m| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, text| {
-    if text == "reset" { init(0) }
-    else if text == "help" or text == "usage" { { ..m, ok: Bool.True, show_help: Bool.True } }
-    else if text == "go" or text == "auto" { go(m) }
-    else if text == "w" or text == "W" or text == "north" or text == "up" or text == "^" { advance(m, 0) }
-    else if text == "d" or text == "D" or text == "east" or text == "right" or text == ">" { advance(m, 1) }
-    else if text == "s" or text == "S" or text == "south" or text == "down" or text == "v" { advance(m, 2) }
-    else if text == "a" or text == "A" or text == "west" or text == "left" or text == "<" { advance(m, 3) }
+    cmd = word(text)
+    if cmd == "reset" { init(0) }
+    else if cmd == "help" { { ..m, ok: Bool.True, show_help: Bool.True } }
+    else if cmd == "go" { go(m) }
+    else if cmd == "w" or text == "W" { advance(m, 0) }
+    else if cmd == "d" or text == "D" { advance(m, 1) }
+    else if cmd == "s" or text == "S" { advance(m, 2) }
+    else if cmd == "a" or text == "A" { advance(m, 3) }
     else if Str.count_utf8_bytes(text) > 24 { { ..m, ok: Bool.False, show_help: Bool.False } }
     else {
         words = Str.split_on(text, " ")
         x = Portions.amount(arg(words, 1), 0)
         y = Portions.amount(arg(words, 2), 0)
-        if List.len(words) == 3 and arg(words, 0) == "sail" and x < 4096 and y < 4096 {
+        if List.len(words) == 3 and word(arg(words, 0)) == "sail" and x < 4096 and y < 4096 {
             relocate(m, x, y)
         } else { { ..m, ok: Bool.False, show_help: Bool.False } }
     }
@@ -323,8 +374,8 @@ lines = |m| {
         "Score ${m.score.to_str()}   Lights ${m.visits.to_str()}   Bonus in ${(8 - m.visits % 8).to_str()}",
         "Recent ports   ${port_text(m.last)}   ${port_text(m.second)}   ${port_text(m.third)}",
         notice(m),
-        "Goal reach the light in par ${m.par.to_str()}   Distance ${distance(m).to_str()}   Grade ${if m.streak >= 4 { "S" } else if m.streak >= 2 { "A" } else if m.visits > 0 { "B" } else { "-" }}",
-        "[^ w] [< a] [v s] [> d] [Go go] [Reset reset] [Rescue rescue]",
+        "GOAL: reach the light in par ${m.par.to_str()}   Distance ${distance(m).to_str()}   Grade ${if m.streak >= 4 { "S" } else if m.streak >= 2 { "A" } else if m.visits > 0 { "B" } else { "-" }}",
+        "Buttons: [w] [a] [s] [d] [go] [reset] [rescue] [help]",
     ]
 }
 
@@ -361,15 +412,25 @@ number = |words, i| match U64.from_str(arg(words, i)) {
     Err(_) => 999999999999
 }
 
+## Reachable pars: the 4-cell tutorial, a relocated leg (16 to 31,
+## or a legacy 4 to 19), a straight or diagonal arrival (16 or 32),
+## and a long diagonal (64). Reachable scores: each delivery pays
+## 100, plus 25 per chain step (chains run 1, 2, 3, 4, 4, ... at
+## best, 0 at worst), plus 100 on every eighth delivery.
 valid : Model -> Bool
 valid = |m| {
+    chain_best = if m.visits < 4 { m.visits * (m.visits + 1) / 2 }
+        else { 10 + 4 * (m.visits - 4) }
+    score_lo = m.visits * 100 + (m.visits / 8) * 100
+    score_hi = score_lo + chain_best * 25
     if m.x > 4095 or m.y > 4095 or m.h > 3 or m.tx > 4095 or m.ty > 4095 { Bool.False }
-    else if m.visits > 1000000000 or m.steps > 1000000000 or m.par < 4 or m.par > 64 { Bool.False }
+    else if m.visits > 1000000000 or m.steps > 1000000000 { Bool.False }
+    else if m.par < 4 or (m.par > 32 and m.par != 64) { Bool.False }
     else if m.streak > 4 or m.streak > m.visits or bit(m.tx, m.ty) == 16 { Bool.False }
     else if m.last > 65536 or m.second > 65536 or m.third > 65536 { Bool.False }
     else {
         (m.last == 0) == (m.visits == 0) and (m.second == 0) == (m.visits < 2) and (m.third == 0) == (m.visits < 3)
-        and m.score >= m.visits * 100 and m.score <= m.visits * 300 and m.score % 25 == 0
+        and m.score >= score_lo and m.score <= score_hi and m.score % 25 == 0
         and distance(m) > 0 and distance(m) + m.steps >= m.par and distance(m) <= m.par + m.steps
     }
 }
@@ -469,7 +530,42 @@ expect {
     and update(start, 1, "W") == update(start, 1, "w")
     and update(start, 1, ">") == update(start, 1, "d")
     and delivered.visits == 1 and delivered.score == 125
-    and Str.contains(stdio_view(start), "[Go go]")
-    and Str.contains(stdio_view(start), "Goal reach the light")
+    and Str.contains(stdio_view(start), "Buttons: [w]")
+    and Str.contains(stdio_view(start), "GOAL: reach the light")
     and restore(snapshot(delivered)) == delivered
+}
+
+# Second pass: capitalised/bracketed/label commands canonicalise,
+# rescue restart keeps its chart, unknown words never reset.
+expect {
+    chart = command(command(begin(0), 1, "rescue 3"), 1, "a")
+    moved = update(init(0), 1, "d")
+    bad = update(moved, 1, "reset!")
+    checkpoint(command(begin(0), 1, "Rescue")) == "LR1 0"
+    and checkpoint(command(begin(0), 1, "Last Rescue")) == "LR1 0"
+    and checkpoint(command(chart, 1, "rescue")) == "LR1 3"
+    and checkpoint(command(chart, 1, "[ocean]")) == snapshot(init(0))
+    and checkpoint(command(chart, 1, "Free sail")) == snapshot(init(0))
+    and update(init(0), 1, "North") == update(init(0), 1, "w")
+    and update(init(0), 1, "[go]") == update(init(0), 1, "go")
+    and update(init(0), 1, "Sail 72 72") == update(init(0), 1, "sail 72 72")
+    and update(moved, 1, "RESET") == init(0)
+    and !bad.ok and snapshot(bad) == snapshot(moved)
+    and (match command(begin(0), 1, "surf 9 0") {
+        Free(v) => !v.ok
+        _ => Bool.False
+    })
+}
+
+# Travelling beside a light starts a full leg, and forged scores
+# outside the reachable prize band are rejected.
+expect {
+    near = update(init(0), 1, "sail 4 8")
+    east = update(init(0), 1, "sail 16 8")
+    near.tx == 24 and near.ty == 8 and near.par == 20
+    and east.tx == 40 and east.par == 24
+    and restore(snapshot(near)) == near and restore(snapshot(east)) == east
+    and restore("AR1 4 8 1 8 8 8 2400 0 4 4 1 1 1") == init(0)
+    and restore("AR1 4 8 1 8 8 8 800 0 4 4 1 1 1") == init(0)
+    and restore("AR1 4 8 1 8 8 8 1550 0 4 4 1 1 1").score == 1550
 }
