@@ -15,10 +15,11 @@ use id_sync::federation::slices::b05_signer_binding::{
     verify_signature_presence,
 };
 use id_sync::federation::slices::b08_sync_scope::{
-    Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion, plan_exchange,
-    within_capacity,
+    Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion, plan_exchange, within_capacity,
 };
-use id_sync::federation::slices::b31_peer_classes::{GateEvidence, Operation, PeerClass, PeerPolicy};
+use id_sync::federation::slices::b31_peer_classes::{
+    GateEvidence, Operation, PeerClass, PeerPolicy,
+};
 use proptest::prelude::*;
 
 fn make_key(seed: [u8; 32]) -> (SigningKey, [u8; 32]) {

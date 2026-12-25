@@ -48,8 +48,7 @@ fn make_announcement(
         seq,
         facts_hash: None,
     };
-    SignedAnnouncement::sign(world_key, ann)
-        .map_err(failed("valid signed announcement"))
+    SignedAnnouncement::sign(world_key, ann).map_err(failed("valid signed announcement"))
 }
 
 proptest! {
