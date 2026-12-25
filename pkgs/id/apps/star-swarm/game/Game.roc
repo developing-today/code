@@ -178,6 +178,36 @@ max_pickups = 4
 max_sparks : U64
 max_sparks = 16
 
+max_wave : U64
+max_wave = 9999
+
+max_counter : U64
+max_counter = 999999999
+
+max_enemy_hp : U64
+max_enemy_hp = 1000
+
+max_boss_hp : U64
+max_boss_hp = 10000
+
+max_wave_total : U64
+max_wave_total = 200
+
+max_enemies_cap : U64
+max_enemies_cap = 48
+
+max_bullets_cap : U64
+max_bullets_cap = 32
+
+max_pickups_cap : U64
+max_pickups_cap = 8
+
+max_cues_cap : U64
+max_cues_cap = 8
+
+max_banner_bytes : U64
+max_banner_bytes = 96
+
 # Enemy kinds
 kind_drone : U64
 kind_drone = 0
@@ -479,7 +509,7 @@ init = |seed| {
         kills: 0,
         wave_kills: 0,
         wave_total: List.len(enemies),
-        boss_phase: 1,
+        boss_phase: 0,
         boss_max_hp: 0,
         form_ox: 2,
         form_dir: 1,
@@ -514,12 +544,13 @@ start_wave = |model, wave, start_cues| {
         show_help: Bool.False,
         wave: wave,
         player_x: clamp(model.player_x, player_min_x(model.dual_fighter), player_max_x(model.dual_fighter)),
+        captured_active: Bool.False,
         invuln_ticks: 10,
         emp_charges: next_emp,
         emp_flash: 0,
         wave_kills: 0,
         wave_total: List.len(enemies),
-        boss_phase: 1,
+        boss_phase: if kind == "boss" { 1 } else { 0 },
         boss_max_hp: if kind == "boss" { boss_hp_for_wave(wave) } else { 0 },
         form_ox: 2,
         form_dir: 1,
@@ -616,7 +647,7 @@ apply_key = |model, key|
                 model
             }
         _ =>
-            if model.phase == "playing" and !model.paused {
+            if model.phase == "playing" and !model.paused and !model.show_help {
                 match key {
                     Left | Char("a") | Char("A") => move_player(model, 0)
                     Right | Char("d") | Char("D") => move_player(model, 1)
@@ -671,7 +702,7 @@ count_player_bullets = |bullets|
 
 fire : Model -> Model
 fire = |model|
-    if model.phase != "playing" or model.paused {
+    if model.phase != "playing" or model.paused or model.show_help {
         model
     } else {
         active = count_player_bullets(model.bullets)
@@ -695,14 +726,20 @@ fire = |model|
                 bullets: List.concat(model.bullets, shots),
                 cues: add_cue(model.cues, "shoot"),
             }
-            resolve_player_collisions(with_shots)
+            check_wave_end(check_boss_phase(resolve_player_collisions(with_shots)))
         }
     }
 
 trigger_emp : Model -> Model
 trigger_emp = |model|
-    if model.phase != "playing" or model.paused or model.emp_charges == 0 {
+    if model.phase != "playing" or model.paused or model.show_help or model.emp_charges == 0 {
         model
+    } else if model.stage_kind == "challenge" {
+        {
+            ..model,
+            banner: "NO EMP IN BONUS!",
+            banner_ticks: 14,
+        }
     } else {
         # Keep only player bullets, clear every enemy orb & tractor beam.
         kept_bullets = List.keep_if(model.bullets, |b| !b.from_enemy)
@@ -723,7 +760,7 @@ damage_swoopers_emp = |model| {
     result = List.fold(model.enemies, { state: model, kept: [] }, |acc, enemy| {
         if enemy.state == st_beam {
             { state: acc.state, kept: List.append(acc.kept, { ..enemy, state: st_return, phase_tick: 0 }) }
-        } else if enemy.state == st_dive or enemy.state == st_challenge or enemy.kind == kind_queen {
+        } else if enemy.state == st_dive or enemy.kind == kind_queen {
             dmg = if enemy.kind == kind_queen { 2 } else { 1 }
             if enemy.hp <= dmg {
                 scored = award_enemy_kill(acc.state, enemy, Bool.True)
@@ -743,7 +780,7 @@ damage_swoopers_emp = |model| {
 
 tick : Model -> Model
 tick = |model|
-    if model.phase != "playing" or model.paused {
+    if model.phase != "playing" or model.paused or model.show_help {
         model
     } else {
         s1 = decrement_timers({ ..model, ticks: model.ticks + 1 })
@@ -910,6 +947,11 @@ award_enemy_kill = |model, enemy, via_emp| {
     next_score = model.score + dual_scaled + rescue_bonus + boss_bonus
     next_best = max_u64(model.best_score, next_score)
     next_dual = if rescued { Bool.True } else { model.dual_fighter }
+    next_player_x = if rescued {
+        clamp(model.player_x, player_min_x(next_dual), player_max_x(next_dual))
+    } else {
+        model.player_x
+    }
     next_captured = if rescued { Bool.False } else { model.captured_active }
     next_banner = if rescued {
         "DUAL FIGHTER RESCUED! +${rescue_bonus.to_str()}"
@@ -927,6 +969,7 @@ award_enemy_kill = |model, enemy, via_emp| {
             ..model,
             score: next_score,
             best_score: next_best,
+            player_x: next_player_x,
             dual_fighter: next_dual,
             captured_active: next_captured,
             combo: next_combo,
@@ -1147,20 +1190,20 @@ step_one_enemy = |model, enemy|
         done = nx == target_x and ny == enemy.home_y
         { state: model, enemy: Ok({ ..enemy, x: nx, y: ny, state: if done { st_formation } else { st_return }, phase_tick: 0 }) }
     } else {
-        # st_challenge: non-lethal curved fly-by that exits past field bounds
+        # st_challenge: non-lethal curved fly-by that exits past field bounds (~4.0-5.8s)
         next_pt = enemy.phase_tick + 1
-        ny = shift_clamped(enemy.home_y + next_pt / 3, sine_delta(next_pt), 1, player_row - 2)
+        ny = shift_clamped(enemy.home_y + next_pt / 4, sine_delta(next_pt), 1, player_row - 2)
         if enemy.dive_dir == 1 {
-            if enemy.x + 2 >= field_width {
+            if enemy.x + 1 >= field_width {
                 { state: model, enemy: Err({}) }
             } else {
-                { state: model, enemy: Ok({ ..enemy, x: enemy.x + 2, y: ny, phase_tick: next_pt }) }
+                { state: model, enemy: Ok({ ..enemy, x: enemy.x + 1, y: ny, phase_tick: next_pt }) }
             }
         } else {
-            if enemy.x <= 1 {
+            if enemy.x == 0 {
                 { state: model, enemy: Err({}) }
             } else {
-                { state: model, enemy: Ok({ ..enemy, x: enemy.x - 2, y: ny, phase_tick: next_pt }) }
+                { state: model, enemy: Ok({ ..enemy, x: enemy.x - 1, y: ny, phase_tick: next_pt }) }
             }
         }
     }
@@ -1313,7 +1356,7 @@ resolve_tractor_beam = |model|
             match acc {
                 Ok(_) => acc
                 Err(_) =>
-                    if e.state == st_beam and abs_diff(e.x, model.player_x) <= 1 {
+                    if e.state == st_beam and e.phase_tick >= 2 and abs_diff(e.x, model.player_x) <= 1 {
                         Ok(e.id)
                     } else {
                         Err({})
@@ -1449,14 +1492,14 @@ check_wave_end = |model|
         model
     } else {
         bonus = if model.stage_kind == "challenge" {
-            perfect = if model.wave_kills >= model.wave_total { 1000 } else { 0 }
+            perfect = if model.wave_total > 0 and model.wave_kills >= model.wave_total { 1000 } else { 0 }
             model.wave_kills * 50 + perfect
         } else {
             200 * model.wave
         }
         next_score = model.score + bonus
         next_lives = if model.stage_kind != "challenge" and model.lives < max_lives { model.lives + 1 } else { model.lives }
-        banner = if model.stage_kind == "challenge" and model.wave_kills >= model.wave_total {
+        banner = if model.stage_kind == "challenge" and model.wave_total > 0 and model.wave_kills >= model.wave_total {
             "PERFECT CHALLENGE! +${bonus.to_str()} - ENTER NEXT"
         } else if model.stage_kind == "challenge" {
             "CHALLENGE DONE! +${bonus.to_str()} - ENTER NEXT"
@@ -1556,15 +1599,15 @@ build_status_line = |model|
         model.banner
     } else {
         flags = Str.concat(
-            if model.dual_fighter { "[DUAL] " } else { "" },
+            if model.dual_fighter { "DUAL " } else { "" },
             Str.concat(
-                if model.rapid_ticks > 0 { "[RAPID:${model.rapid_ticks.to_str()}] " } else { "" },
-                if model.shield_ticks > 0 { "[SHLD:${model.shield_ticks.to_str()}] " } else { "" },
+                if model.rapid_ticks > 0 { "R:${model.rapid_ticks.to_str()} " } else { "" },
+                if model.shield_ticks > 0 { "S:${model.shield_ticks.to_str()} " } else { "" },
             ),
         )
         mode = if model.stage_kind == "boss" {
             match find_queen(model.enemies) {
-                Ok(q) => "BOSS QUEEN HP ${q.hp.to_str()}/${model.boss_max_hp.to_str()} P${model.boss_phase.to_str()}"
+                Ok(q) => "QUEEN ${q.hp.to_str()}/${model.boss_max_hp.to_str()} P${model.boss_phase.to_str()}"
                 Err(_) => "BOSS STAGE"
             }
         } else if model.stage_kind == "challenge" {
@@ -1676,7 +1719,7 @@ draw_help_overlay = |scr| {
     c = { fg: 231, bg: 0, bold: Bool.False }
     h = { fg: 226, bg: 0, bold: Bool.True }
     b1 = Screen.put_text(b, 5, 6, "Controls: A/D or Arrows = Move Ship", h)
-    b2 = Screen.put_text(b1, 5, 7, "Space/Up/J/Z = Fire  | X/K = EMP Bomb", c)
+    b2 = Screen.put_text(b1, 5, 7, "Spc/Up/J/Z/F = Fire | X/K = EMP Bomb", c)
     b3 = Screen.put_text(b2, 5, 8, "P = Pause | H/? = Help | R = Restart", c)
     b4 = Screen.put_text(b3, 5, 10, "<o> Drone (50) [=] Shield Drone (2HP)", { fg: 46, bg: 0, bold: Bool.False })
     b5 = Screen.put_text(b4, 5, 11, "\\W/ Wasp (80)  {V} Flagship (150)", { fg: 208, bg: 0, bold: Bool.False })
@@ -1771,7 +1814,7 @@ records = |model| {
 
 wants : Model -> Str
 wants = |model|
-    if model.phase == "playing" and !model.paused {
+    if model.phase == "playing" and !model.paused and !model.show_help {
         encode_or_crash(
             RocJson.Object([
                 { key: "v", value: RocJson.Number("1") },
@@ -1883,7 +1926,17 @@ restore = |text|
             } else {
                 fresh = init(0)
                 phase_raw = string_field(doc, "phase", "playing")
-                phase = if phase_raw == "won" or phase_raw == "lost" or phase_raw == "paused" { phase_raw } else { "playing" }
+                phase_norm = if phase_raw == "won" or phase_raw == "lost" or phase_raw == "paused" { phase_raw } else { "playing" }
+                paused_raw = phase_norm == "paused" or bool_field(doc, "paused", Bool.False)
+                lives = clamp(num_field(doc, "lives", 3), 0, max_lives)
+                phase = if paused_raw and phase_norm == "playing" {
+                    "paused"
+                } else if phase_norm == "playing" and lives == 0 {
+                    "lost"
+                } else {
+                    phase_norm
+                }
+                paused = phase == "paused"
                 sk_raw = string_field(doc, "stage_kind", "formation")
                 stage_kind = if sk_raw == "boss" or sk_raw == "challenge" { sk_raw } else { "formation" }
                 dual = bool_field(doc, "dual_fighter", Bool.False)
@@ -1891,14 +1944,14 @@ restore = |text|
                 {
                     phase: phase,
                     stage_kind: stage_kind,
-                    paused: phase == "paused" or bool_field(doc, "paused", Bool.False),
+                    paused: paused,
                     show_help: bool_field(doc, "show_help", Bool.False),
-                    score: num_field(doc, "score", 0),
-                    best_score: num_field(doc, "best_score", 0),
-                    lives: clamp(num_field(doc, "lives", 3), 0, max_lives),
-                    wave: max_u64(1, num_field(doc, "wave", 1)),
+                    score: clamp(num_field(doc, "score", 0), 0, max_counter),
+                    best_score: clamp(num_field(doc, "best_score", 0), 0, max_counter),
+                    lives: lives,
+                    wave: clamp(num_field(doc, "wave", 1), 1, max_wave),
                     seed: num_field(doc, "seed", 0),
-                    ticks: num_field(doc, "ticks", 0),
+                    ticks: clamp(num_field(doc, "ticks", 0), 0, max_counter),
                     rng: if raw_rng == 0 { default_rng_seed } else { raw_rng },
                     player_x: clamp(num_field(doc, "player_x", 24), player_min_x(dual), player_max_x(dual)),
                     dual_fighter: dual,
@@ -1910,14 +1963,14 @@ restore = |text|
                     emp_flash: clamp(num_field(doc, "emp_flash", 0), 0, 20),
                     combo: clamp(num_field(doc, "combo", 0), 0, max_combo),
                     combo_timer: clamp(num_field(doc, "combo_timer", 0), 0, combo_window),
-                    kills: num_field(doc, "kills", 0),
-                    wave_kills: num_field(doc, "wave_kills", 0),
-                    wave_total: num_field(doc, "wave_total", 18),
-                    boss_phase: clamp(num_field(doc, "boss_phase", 1), 1, 2),
-                    boss_max_hp: num_field(doc, "boss_max_hp", 0),
+                    kills: clamp(num_field(doc, "kills", 0), 0, max_counter),
+                    wave_kills: clamp(num_field(doc, "wave_kills", 0), 0, max_counter),
+                    wave_total: clamp(num_field(doc, "wave_total", 18), 0, max_wave_total),
+                    boss_phase: if stage_kind == "boss" { clamp(num_field(doc, "boss_phase", 1), 1, 2) } else { 0 },
+                    boss_max_hp: clamp(num_field(doc, "boss_max_hp", 0), 0, max_boss_hp),
                     form_ox: clamp(num_field(doc, "form_ox", 2), 0, 6),
                     form_dir: if num_field(doc, "form_dir", 1) == 1 { 1 } else { 0 },
-                    banner: string_field(doc, "banner", ""),
+                    banner: truncate_utf8(string_field(doc, "banner", ""), max_banner_bytes),
                     banner_ticks: clamp(num_field(doc, "banner_ticks", 0), 0, 999),
                     enemies: decode_enemies(doc),
                     bullets: decode_bullets(doc),
@@ -1937,29 +1990,33 @@ decode_enemies = |doc|
                 Err(_) => []
                 Ok(items) =>
                     List.fold(items, [], |acc, item| {
-                        match RocJson.as_array(item) {
-                            Err(_) => acc
-                            Ok(arr) =>
-                                if List.len(arr) != 11 {
-                                    acc
-                                } else {
-                                    List.append(
-                                        acc,
-                                        {
-                                            id: arr_num(arr, 0, 0),
-                                            kind: clamp(arr_num(arr, 1, 0), 0, 3),
-                                            hp: max_u64(1, arr_num(arr, 2, 1)),
-                                            home_x: clamp(arr_num(arr, 3, 24), 0, field_width - 1),
-                                            home_y: clamp(arr_num(arr, 4, 2), 0, field_rows - 1),
-                                            x: clamp(arr_num(arr, 5, 24), 0, field_width - 1),
-                                            y: clamp(arr_num(arr, 6, 2), 0, field_rows - 1),
-                                            state: clamp(arr_num(arr, 7, 0), 0, 4),
-                                            phase_tick: arr_num(arr, 8, 0),
-                                            has_captured: arr_bool(arr, 9, Bool.False),
-                                            dive_dir: if arr_num(arr, 10, 0) == 1 { 1 } else { 0 },
-                                        },
-                                    )
-                                }
+                        if List.len(acc) >= max_enemies_cap {
+                            acc
+                        } else {
+                            match RocJson.as_array(item) {
+                                Err(_) => acc
+                                Ok(arr) =>
+                                    if List.len(arr) != 11 {
+                                        acc
+                                    } else {
+                                        List.append(
+                                            acc,
+                                            {
+                                                id: arr_num(arr, 0, 0),
+                                                kind: clamp(arr_num(arr, 1, 0), 0, 3),
+                                                hp: clamp(arr_num(arr, 2, 1), 1, max_enemy_hp),
+                                                home_x: clamp(arr_num(arr, 3, 24), 0, field_width - 1),
+                                                home_y: clamp(arr_num(arr, 4, 2), 0, field_rows - 1),
+                                                x: clamp(arr_num(arr, 5, 24), 0, field_width - 1),
+                                                y: clamp(arr_num(arr, 6, 2), 0, field_rows - 1),
+                                                state: clamp(arr_num(arr, 7, 0), 0, 4),
+                                                phase_tick: clamp(arr_num(arr, 8, 0), 0, max_counter),
+                                                has_captured: arr_bool(arr, 9, Bool.False),
+                                                dive_dir: if arr_num(arr, 10, 0) == 1 { 1 } else { 0 },
+                                            },
+                                        )
+                                    }
+                            }
                         }
                     })
             }
@@ -1974,22 +2031,26 @@ decode_bullets = |doc|
                 Err(_) => []
                 Ok(items) =>
                     List.fold(items, [], |acc, item| {
-                        match RocJson.as_array(item) {
-                            Err(_) => acc
-                            Ok(arr) =>
-                                if List.len(arr) != 4 {
-                                    acc
-                                } else {
-                                    List.append(
-                                        acc,
-                                        {
-                                            x: clamp(arr_num(arr, 0, 0), 0, field_width - 1),
-                                            y: clamp(arr_num(arr, 1, 0), 0, field_rows - 1),
-                                            vx: clamp(arr_num(arr, 2, vx_straight), 0, 2),
-                                            from_enemy: arr_bool(arr, 3, Bool.False),
-                                        },
-                                    )
-                                }
+                        if List.len(acc) >= max_bullets_cap {
+                            acc
+                        } else {
+                            match RocJson.as_array(item) {
+                                Err(_) => acc
+                                Ok(arr) =>
+                                    if List.len(arr) != 4 {
+                                        acc
+                                    } else {
+                                        List.append(
+                                            acc,
+                                            {
+                                                x: clamp(arr_num(arr, 0, 0), 0, field_width - 1),
+                                                y: clamp(arr_num(arr, 1, 0), 0, field_rows - 1),
+                                                vx: clamp(arr_num(arr, 2, vx_straight), 0, 2),
+                                                from_enemy: arr_bool(arr, 3, Bool.False),
+                                            },
+                                        )
+                                    }
+                            }
                         }
                     })
             }
@@ -2004,21 +2065,25 @@ decode_pickups = |doc|
                 Err(_) => []
                 Ok(items) =>
                     List.fold(items, [], |acc, item| {
-                        match RocJson.as_array(item) {
-                            Err(_) => acc
-                            Ok(arr) =>
-                                if List.len(arr) != 3 {
-                                    acc
-                                } else {
-                                    List.append(
-                                        acc,
-                                        {
-                                            x: clamp(arr_num(arr, 0, 0), 0, field_width - 1),
-                                            y: clamp(arr_num(arr, 1, 0), 0, field_rows - 1),
-                                            kind: clamp(arr_num(arr, 2, 0), 0, 2),
-                                        },
-                                    )
-                                }
+                        if List.len(acc) >= max_pickups_cap {
+                            acc
+                        } else {
+                            match RocJson.as_array(item) {
+                                Err(_) => acc
+                                Ok(arr) =>
+                                    if List.len(arr) != 3 {
+                                        acc
+                                    } else {
+                                        List.append(
+                                            acc,
+                                            {
+                                                x: clamp(arr_num(arr, 0, 0), 0, field_width - 1),
+                                                y: clamp(arr_num(arr, 1, 0), 0, field_rows - 1),
+                                                kind: clamp(arr_num(arr, 2, 0), 0, 2),
+                                            },
+                                        )
+                                    }
+                            }
                         }
                     })
             }
@@ -2033,22 +2098,26 @@ decode_sparks = |doc|
                 Err(_) => []
                 Ok(items) =>
                     List.fold(items, [], |acc, item| {
-                        match RocJson.as_array(item) {
-                            Err(_) => acc
-                            Ok(arr) =>
-                                if List.len(arr) != 4 {
-                                    acc
-                                } else {
-                                    List.append(
-                                        acc,
-                                        {
-                                            x: clamp(arr_num(arr, 0, 0), 0, field_width - 1),
-                                            y: clamp(arr_num(arr, 1, 0), 0, field_rows - 1),
-                                            ttl: clamp(arr_num(arr, 2, 1), 0, 10),
-                                            color: clamp_u8(arr_num(arr, 3, 208)),
-                                        },
-                                    )
-                                }
+                        if List.len(acc) >= max_sparks {
+                            acc
+                        } else {
+                            match RocJson.as_array(item) {
+                                Err(_) => acc
+                                Ok(arr) =>
+                                    if List.len(arr) != 4 {
+                                        acc
+                                    } else {
+                                        List.append(
+                                            acc,
+                                            {
+                                                x: clamp(arr_num(arr, 0, 0), 0, field_width - 1),
+                                                y: clamp(arr_num(arr, 1, 0), 0, field_rows - 1),
+                                                ttl: clamp(arr_num(arr, 2, 1), 0, 10),
+                                                color: clamp_u8(arr_num(arr, 3, 208)),
+                                            },
+                                        )
+                                    }
+                            }
                         }
                     })
             }
@@ -2063,13 +2132,55 @@ decode_strings = |doc, key|
                 Err(_) => []
                 Ok(items) =>
                     List.fold(items, [], |acc, item| {
-                        match RocJson.as_string(item) {
-                            Ok(s) => List.append(acc, s)
-                            Err(_) => acc
+                        if List.len(acc) >= max_cues_cap {
+                            acc
+                        } else {
+                            match RocJson.as_string(item) {
+                                Ok(s) => List.append(acc, s)
+                                Err(_) => acc
+                            }
                         }
                     })
             }
     }
+
+truncate_utf8 : Str, U64 -> Str
+truncate_utf8 = |text, max_bytes| {
+    bytes = Str.to_utf8(text)
+    if List.len(bytes) <= max_bytes {
+        text
+    } else {
+        try_prefix = |n| Str.from_utf8(List.sublist(bytes, { start: 0, len: n }))
+        match try_prefix(max_bytes) {
+            Ok(s) => s
+            Err(_) =>
+                if max_bytes >= 1 {
+                    match try_prefix(max_bytes - 1) {
+                        Ok(s) => s
+                        Err(_) =>
+                            if max_bytes >= 2 {
+                                match try_prefix(max_bytes - 2) {
+                                    Ok(s) => s
+                                    Err(_) =>
+                                        if max_bytes >= 3 {
+                                            match try_prefix(max_bytes - 3) {
+                                                Ok(s) => s
+                                                Err(_) => ""
+                                            }
+                                        } else {
+                                            ""
+                                        }
+                                }
+                            } else {
+                                ""
+                            }
+                    }
+                } else {
+                    ""
+                }
+        }
+    }
+}
 
 # --- small pure helpers ------------------------------------------------------
 
@@ -2317,8 +2428,21 @@ expect {
 
 # Oracle 16: Formation sway stays bounded within [0, 6] and reverses direction at edges.
 expect {
-    swayed = List.fold(List.repeat(0, 20), { ..init(0), enemies: [] }, |m, _| sway_formation({ ..m, ticks: m.ticks + 1 }))
-    swayed.form_ox <= 6
+    run_sway = |m0, steps| List.fold(List.repeat(0, steps), m0, |m, _| sway_formation({ ..m, ticks: m.ticks + 1 }))
+    base = { ..init(0), enemies: [] }
+    mid = run_sway(base, 6)
+    right_rev = run_sway(base, 10)
+    at_left = run_sway(base, 20)
+    left_rev = run_sway(base, 22)
+    mid.form_ox > 2
+    and mid.form_ox <= 6
+    and mid.form_dir == 1
+    and right_rev.form_ox == 5
+    and right_rev.form_dir == 0
+    and at_left.form_ox == 0
+    and at_left.form_dir == 0
+    and left_rev.form_ox == 1
+    and left_rev.form_dir == 1
 }
 
 # Oracle 17: Bullet hitting a Drone awards points, increments combo, spawns spark, emits explosion cue.
@@ -2338,21 +2462,31 @@ expect {
     List.len(shielded) == 5 and List.len(remaining) == 1 and List.contains(hit1.cues, "hit")
 }
 
-# Oracle 19: Flagship dives, activates Tractor Beam at beam_row, captures reserve ship, and marks captor.
+# Oracle 19: Flagship Tractor Beam telegraphs for 2 ticks (phase_tick < 2 safe), then captures at phase_tick >= 2.
 expect {
-    flag = make_enemy(1, kind_flagship, 2, 24, beam_row, st_beam, 0)
-    m = { ..init(0), lives: 3, player_x: 24, enemies: [flag], invuln_ticks: 0 }
-    after = resolve_tractor_beam(m)
+    flag0 = { ..make_enemy(1, kind_flagship, 2, 24, beam_row, st_beam, 0), phase_tick: 0 }
+    flag1 = { ..flag0, phase_tick: 1 }
+    flag2 = { ..flag0, phase_tick: 2 }
+    base = { ..init(0), lives: 3, player_x: 24, invuln_ticks: 0 }
+    safe0 = resolve_tractor_beam({ ..base, enemies: [flag0] })
+    safe1 = resolve_tractor_beam({ ..base, enemies: [flag1] })
+    after = resolve_tractor_beam({ ..base, enemies: [flag2] })
     captor = List.first(after.enemies)
-    after.lives == 2 and after.captured_active and match captor {
+    safe0.lives == 3
+    and !safe0.captured_active
+    and safe1.lives == 3
+    and !safe1.captured_active
+    and after.lives == 2
+    and after.captured_active
+    and match captor {
         Ok(e) => e.has_captured and e.state == st_return
         Err(_) => Bool.False
     }
 }
 
-# Oracle 20: Shield blocks Tractor Beam capture without consuming a life.
+# Oracle 20: Shield blocks an active Tractor Beam capture (phase_tick >= 2) without consuming a life.
 expect {
-    flag = make_enemy(1, kind_flagship, 2, 24, beam_row, st_beam, 0)
+    flag = { ..make_enemy(1, kind_flagship, 2, 24, beam_row, st_beam, 0), phase_tick: 2 }
     m = { ..init(0), lives: 3, player_x: 24, shield_ticks: 10, enemies: [flag], invuln_ticks: 0 }
     after = resolve_tractor_beam(m)
     after.lives == 3 and !after.captured_active and after.shield_ticks == 0
@@ -2470,4 +2604,180 @@ expect {
     launched = launch_wing(m0, leader)
     divers = List.keep_if(launched.enemies, |e| e.state == st_dive)
     List.len(divers) == 3
+}
+
+# Oracle 33: Restore clamps U64::MAX snapshot fields so tick, kill, check_boss_phase, and wave advance never overflow.
+expect {
+    u64_max_str = "18446744073709551615"
+    snap = "{\"v\":1,\"stage_kind\":\"boss\",\"score\":${u64_max_str},\"best_score\":${u64_max_str},\"wave\":${u64_max_str},\"ticks\":${u64_max_str},\"kills\":${u64_max_str},\"wave_kills\":${u64_max_str},\"wave_total\":${u64_max_str},\"boss_max_hp\":${u64_max_str},\"enemies\":[[200,3,${u64_max_str},22,3,22,3,0,${u64_max_str},false,1]]}"
+    r = restore(snap)
+    ticked = tick(r)
+    q = List.first(r.enemies)
+    q_hp = match q {
+        Ok(e) => e.hp
+        Err(_) => 0
+    }
+    q_pt = match q {
+        Ok(e) => e.phase_tick
+        Err(_) => 0
+    }
+    killed = award_enemy_kill(r, make_enemy(200, kind_queen, 1, 22, 3, st_formation, 1), Bool.False)
+    phased = check_boss_phase(r)
+    adv_max = advance_after_end({ ..r, phase: "won" })
+    adv_boss = advance_after_end({ ..restore("{\"v\":1,\"phase\":\"won\",\"wave\":18446744073709551611}"), phase: "won" })
+    r.wave == max_wave
+    and r.score == max_counter
+    and r.best_score == max_counter
+    and r.ticks == max_counter
+    and r.kills == max_counter
+    and r.wave_kills == max_counter
+    and r.wave_total == max_wave_total
+    and r.boss_max_hp == max_boss_hp
+    and q_hp == max_enemy_hp
+    and q_pt == max_counter
+    and ticked.ticks == max_counter + 1
+    and killed.kills == max_counter + 1
+    and killed.score > max_counter
+    and phased.boss_phase == 2
+    and adv_max.wave == max_wave + 1
+    and adv_boss.wave == max_wave + 1
+}
+
+# Oracle 34: Restore caps decoded list lengths (enemies<=48, bullets<=32, pickups<=8, sparks<=16, cues<=8) and banner bytes (<=96).
+expect {
+    enemy_item = "[1,0,1,10,5,10,5,0,0,false,0]"
+    bullet_item = "[10,5,1,false]"
+    pickup_item = "[10,5,0]"
+    spark_item = "[10,5,2,208]"
+    cue_item = "\"hit\""
+    enemies_json = Str.join_with(List.repeat(enemy_item, 60), ",")
+    bullets_json = Str.join_with(List.repeat(bullet_item, 45), ",")
+    pickups_json = Str.join_with(List.repeat(pickup_item, 15), ",")
+    sparks_json = Str.join_with(List.repeat(spark_item, 25), ",")
+    cues_json = Str.join_with(List.repeat(cue_item, 15), ",")
+    long_banner = Str.join_with(List.repeat("ABCDEFGH", 20), "")
+    snap = "{\"v\":1,\"banner\":\"${long_banner}\",\"enemies\":[${enemies_json}],\"bullets\":[${bullets_json}],\"pickups\":[${pickups_json}],\"sparks\":[${sparks_json}],\"cues\":[${cues_json}]}"
+    r = restore(snap)
+    utf8_banner = Str.join_with(List.repeat("é", 60), "")
+    r_utf8 = restore("{\"v\":1,\"banner\":\"${utf8_banner}\"}")
+    List.len(r.enemies) == max_enemies_cap
+    and List.len(r.bullets) == max_bullets_cap
+    and List.len(r.pickups) == max_pickups_cap
+    and List.len(r.sparks) == max_sparks
+    and List.len(r.cues) == max_cues_cap
+    and List.len(Str.to_utf8(r.banner)) == max_banner_bytes
+    and List.len(Str.to_utf8(r_utf8.banner)) <= max_banner_bytes
+    and !Str.is_empty(r_utf8.banner)
+}
+
+# Oracle 35: Restore normalizes paused/lives invariants and blocks free PERFECT when wave_total == 0.
+expect {
+    rp = restore("{\"v\":1,\"phase\":\"playing\",\"paused\":true}")
+    unpaused = update(rp, 0, "p")
+    rl = restore("{\"v\":1,\"phase\":\"playing\",\"lives\":0}")
+    rc = restore("{\"v\":1,\"stage_kind\":\"challenge\",\"wave\":3,\"wave_total\":0,\"enemies\":[]}")
+    ended = check_wave_end(rc)
+    rp.phase == "paused"
+    and rp.paused
+    and unpaused.phase == "playing"
+    and !unpaused.paused
+    and rl.phase == "lost"
+    and !rl.paused
+    and ended.phase == "won"
+    and ended.score == 0
+    and !Str.contains(ended.banner, "PERFECT")
+}
+
+# Oracle 36: Help overlay pauses ticks, drops time.tick in wants, keeps explicit paused independent, and lists F fire alias.
+expect {
+    h_open = update(init(0), 0, "h")
+    h_ticked = update(h_open, 0, tick_ev)
+    h_moved = update(update(update(h_open, 0, "a"), 0, "fire"), 0, "emp")
+    h_closed = update(h_open, 0, "h")
+    p_help = update(update(init(0), 0, "p"), 0, "h")
+    p_help_closed = update(p_help, 0, "h")
+    help_text = Term.paint_primary_full(frame(h_open))
+    h_open.show_help
+    and !h_open.paused
+    and h_ticked.ticks == 0
+    and h_moved.player_x == h_open.player_x
+    and List.is_empty(h_moved.bullets)
+    and h_moved.emp_charges == h_open.emp_charges
+    and !Str.contains(wants(h_open), "time.tick")
+    and !h_closed.show_help
+    and !h_closed.paused
+    and Str.contains(wants(h_closed), "time.tick:120")
+    and p_help_closed.paused
+    and p_help_closed.phase == "paused"
+    and Str.contains(help_text, "J/Z/F")
+}
+
+# Oracle 37: Challenge stage blocks EMP without spending charges and gives a ~4-6s fly-by window (> 30 ticks).
+expect {
+    c0 = start_wave(init(0), 3, [])
+    emp_try = trigger_emp({ ..c0, emp_charges: 2 })
+    at_30 = List.fold(List.repeat(0, 30), c0, |m, _| advance_enemies({ ..m, ticks: m.ticks + 1 }))
+    at_49 = List.fold(List.repeat(0, 49), c0, |m, _| advance_enemies({ ..m, ticks: m.ticks + 1 }))
+    emp_try.emp_charges == 2
+    and List.len(emp_try.enemies) == 12
+    and emp_try.emp_flash == 0
+    and Str.contains(emp_try.banner, "NO EMP IN BONUS!")
+    and !List.is_empty(at_30.enemies)
+    and List.is_empty(at_49.enemies)
+}
+
+# Oracle 38: Dual-Fighter rescue clamps player_x into [3, 44] from edge positions 2 and 45.
+expect {
+    captor = { ..make_enemy(1, kind_flagship, 1, 24, 12, st_dive, 0), has_captured: Bool.True }
+    left_rescue = award_enemy_kill({ ..init(0), player_x: 2, captured_active: Bool.True, dual_fighter: Bool.False }, captor, Bool.False)
+    right_rescue = award_enemy_kill({ ..init(0), player_x: 45, captured_active: Bool.True, dual_fighter: Bool.False }, captor, Bool.False)
+    left_rescue.dual_fighter and left_rescue.player_x == 3 and right_rescue.dual_fighter and right_rescue.player_x == field_width - 4
+}
+
+# Oracle 39: start_wave resets stale captured_active and sets boss_phase to 0 for non-boss waves.
+expect {
+    stale = { ..init(0), captured_active: Bool.True, boss_phase: 2 }
+    w2 = start_wave(stale, 2, [])
+    w3 = start_wave(stale, 3, [])
+    w4 = start_wave(stale, 4, [])
+    !w2.captured_active and w2.boss_phase == 0 and !w3.captured_active and w3.boss_phase == 0 and !w4.captured_active and w4.boss_phase == 1
+}
+
+# Oracle 40: fire() killing last enemy transitions to won immediately; hitting boss to <=50% transitions boss_phase immediately.
+expect {
+    last_e = make_enemy(99, kind_drone, 1, 24, player_row - 1, st_dive, 0)
+    m_win = { ..init(0), player_x: 24, enemies: [last_e] }
+    after_win = fire(m_win)
+    b0 = start_wave(init(0), 4, [])
+    half_plus_one = b0.boss_max_hp / 2 + 1
+    q = make_enemy(200, kind_queen, half_plus_one, 24, player_row - 1, st_formation, 1)
+    after_p2 = fire({ ..b0, player_x: 24, enemies: [q] })
+    after_win.phase == "won" and List.is_empty(after_win.enemies) and after_p2.boss_phase == 2
+}
+
+# Oracle 41: Combined boss status line stays <= 48 columns even with all flags active and large HP.
+expect {
+    q = make_enemy(200, kind_queen, 1000, 22, 3, st_formation, 1)
+    m = {
+        ..start_wave(init(0), 4, []),
+        banner: "",
+        dual_fighter: Bool.True,
+        rapid_ticks: 120,
+        shield_ticks: 120,
+        boss_phase: 2,
+        boss_max_hp: 10000,
+        enemies: [q],
+    }
+    line = build_status_line(m)
+    List.len(Str.to_utf8(line)) <= field_width and Str.contains(line, "DUAL") and Str.contains(line, "P2")
+}
+
+# Oracle 42: records() emits boss_phase:0 on non-boss waves (formation & challenge) and 1/2 on boss waves.
+expect {
+    r1 = records(init(0))
+    r3 = records(start_wave(init(0), 3, []))
+    r4 = records(start_wave(init(0), 4, []))
+    Str.contains(r1, "\"boss_phase\":0")
+    and Str.contains(r3, "\"boss_phase\":0")
+    and Str.contains(r4, "\"boss_phase\":1")
 }
