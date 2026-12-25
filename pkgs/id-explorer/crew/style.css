@@ -211,10 +211,12 @@ button {
   color: var(--frost);
   border-color: #8daaa9;
 }
-button:hover:enabled {
-  color: var(--ink);
-  background: #ffce92;
-  border-color: #e7a55e;
+@media (hover: hover) {
+  button:hover:enabled {
+    color: var(--ink);
+    background: #ffce92;
+    border-color: #e7a55e;
+  }
 }
 button:disabled {
   opacity: 0.44;
@@ -392,4 +394,37 @@ legend {
     font-size: 0.88rem;
     padding: 0.4rem;
   }
+}
+
+/* Keep Crew Calls' light card surface, dark navy hero band, and links readable when
+   community/appearance.css is injected after style.css with any Launchpad theme. */
+html[data-id-theme][data-id-theme] {
+  color-scheme: light;
+  --ink: #122940;
+  --teal: #106258;
+  --frost: #aaf2d3;
+  --rule: #cbdedc;
+  background-color: #e7f1ed;
+  color: #122940;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #e7f1ed;
+  color: #122940;
+}
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home) {
+  color: #106258;
+}
+html[data-id-theme][data-id-theme] body header a:not(.button, .logo, .brand, .primary, .home) {
+  color: #f9fff9;
+}
+html[data-id-theme][data-id-theme] body button.primary,
+html[data-id-theme][data-id-theme] body button.primary:hover {
+  background: #106258;
+  border-color: #106258;
+  color: #ffffff;
+}
+html[data-id-theme][data-id-theme] body :focus-visible,
+html[data-id-theme][data-id-theme] body .choices input:focus-visible + span {
+  outline: 0.2rem solid #dc6528;
+  outline-offset: 0.13rem;
 }
