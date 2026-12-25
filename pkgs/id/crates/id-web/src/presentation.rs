@@ -241,7 +241,7 @@ fn read_asset_with_limit(
 ///
 /// Fails when an asset cannot be read.
 pub fn manifest_document(manifest: &RunManifest) -> std::io::Result<serde_json::Value> {
-    let mut document = serde_json::to_value(manifest).map_err(std::io::Error::other)?;
+    let document = serde_json::to_value(manifest).map_err(std::io::Error::other)?;
     // A manifest with no app folder (one built in code) serves no files.
     if manifest.root.is_none() {
         return Ok(document);
@@ -1092,17 +1092,12 @@ mod tests {
 
         manifest.client_side = vec!["small-a".to_owned(), "small-b".to_owned()];
         let mut read_count = 0;
-        let assets = read_assets_with_limits_and(
-            &manifest,
-            2,
-            8,
-            8,
-            |manifest, path, max_bytes| {
+        let assets =
+            read_assets_with_limits_and(&manifest, 2, 8, 8, |manifest, path, max_bytes| {
                 read_count += 1;
                 read_asset_with_limit(manifest, path, max_bytes)
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         assert_eq!(read_count, 2);
         assert_eq!(assets.len(), 2);
 
