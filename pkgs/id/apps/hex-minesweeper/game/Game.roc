@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.Pointer
 import lib.RocList
@@ -139,13 +140,10 @@ index_of = |cells, radius, a, b| {
 }
 
 row_len : U64, U64 -> U64
-row_len = |radius, b| 2 * radius + 1 - distance(b, radius)
+row_len = |radius, b| 2 * radius + 1 - RocNum.abs_diff(b, radius)
 
 row_start : U64, U64 -> U64
 row_start = |radius, b| if b < radius { radius - b } else { 0 }
-
-distance : U64, U64 -> U64
-distance = |x, y| if x >= y { x - y } else { y - x }
 
 ## The six axial directions, as offsets applied with wrap-around guards.
 neighbour_indices : List({ a : U64, b : U64 }), U64, { a : U64, b : U64 } -> List(U64)
@@ -547,7 +545,7 @@ danger_line = |model| {
 view : Model -> Str
 view = |model| {
     lines = List.map_with_index(row_chars(model), |chars, b| {
-        indent = Str.join_with(List.repeat(" ", distance(b, model.radius)), "")
+        indent = Str.join_with(List.repeat(" ", RocNum.abs_diff(b, model.radius)), "")
         "${RocText.pad_left((b + 1).to_str(), 2)} ${indent}${Str.join_with(chars, " ")}"
     })
     title = "HEX MINESWEEPER radius=${model.radius.to_str()} seed=${model.seed.to_str()} mines=${mine_total(model).to_str()}"

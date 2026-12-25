@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -322,27 +323,24 @@ apply_stock = |model, words| {
 ## water (doubled on hard). Lose by running out of moves/water; retry
 ## replays the level at its starting score, next advances after a win.
 
-game_min : U64, U64 -> U64
-game_min = |a, b| if a < b { a } else { b }
-
 game_tank_cL : U64 -> U64
 game_tank_cL = |level| (40 + 20 * level) * 100
 
 game_start_tenths : U64 -> U64
-game_start_tenths = |level| 350 + 50 * game_min(level, 4)
+game_start_tenths = |level| 350 + 50 * RocNum.min_u64(level, 4)
 
 game_target_tenths : U64
 game_target_tenths = 200
 
 game_source_tenths : U64 -> U64
-game_source_tenths = |level| if level == 0 { 0 } else { game_min((level - 1) * 20, 100) }
+game_source_tenths = |level| if level == 0 { 0 } else { RocNum.min_u64((level - 1) * 20, 100) }
 
 game_moves_total : U64 -> U64
 game_moves_total = |difficulty| if difficulty == 0 { 4 } else if difficulty == 2 { 2 } else { 3 }
 
 game_budget_cL : U64, U64 -> U64
 game_budget_cL = |level, difficulty| {
-    pct = 130 - 3 * game_min(level, 10)
+    pct = 130 - 3 * RocNum.min_u64(level, 10)
     base = game_tank_cL(level) * pct / 100
     if difficulty == 0 {
         base * 125 / 100

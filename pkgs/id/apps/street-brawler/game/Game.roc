@@ -5,6 +5,7 @@
 # 1v1 best-of-3 duels, run history & KO ghosts via rogue.RunHistory, and simultaneous
 # replay traces via replay.Overlay.
 
+import lib.RocNum
 import lib.RocText
 import rpg.Health
 import rpg.Inventory
@@ -317,12 +318,6 @@ bat_def = {
 
 sat_sub : U64, U64 -> U64
 sat_sub = |a, b| if a < b { 0 } else { a - b }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a > b { a - b } else { b - a }
 
 clamp_u64 : U64, U64, U64 -> U64
 clamp_u64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
@@ -797,10 +792,10 @@ find_front_target = |enemies, lane, col, facing_right, reach|
             if !in_front {
                 best
             } else {
-                dist = abs_diff(e.col, col)
+                dist = RocNum.abs_diff(e.col, col)
                 match best {
                     Err(_) => Ok(e)
-                    Ok(prev) => if dist < abs_diff(prev.col, col) { Ok(e) } else { best }
+                    Ok(prev) => if dist < RocNum.abs_diff(prev.col, col) { Ok(e) } else { best }
                 }
             }
         }
@@ -818,7 +813,7 @@ apply_knockback = |enemies, target_id, push_right, steps|
             Err(_) => { enemies, bowling_hits: 0 }
             Ok(target) => {
                 dest_col = if push_right {
-                    min_u64(target.col + steps, grid_cols - 1)
+                    RocNum.min_u64(target.col + steps, grid_cols - 1)
                 } else {
                     sat_sub(target.col, steps)
                 }
@@ -843,7 +838,7 @@ apply_knockback = |enemies, target_id, push_right, steps|
                             { enemies: moved, bowling_hits: 0 }
                         }
                         Ok(bystander) => {
-                            stop_col = if push_right { sat_sub(bystander.col, 1) } else { min_u64(bystander.col + 1, grid_cols - 1) }
+                            stop_col = if push_right { sat_sub(bystander.col, 1) } else { RocNum.min_u64(bystander.col + 1, grid_cols - 1) }
                             bowled = List.map(enemies, |e| {
                                 if e.id == target.id {
                                     { ..e, col: stop_col, hp: sat_sub(e.hp, 6), intent: Dizzy(1) }
@@ -874,7 +869,7 @@ sync_boss_hp : Model, U64 -> Model
 sync_boss_hp = |m, new_hp| match m.boss_fight {
     None => m
     Active(bf) => {
-        b_hp = { ..bf.boss.health, hp: min_u64(new_hp, bf.boss.health.max_hp), alive: new_hp > 0 }
+        b_hp = { ..bf.boss.health, hp: RocNum.min_u64(new_hp, bf.boss.health.max_hp), alive: new_hp > 0 }
         { ..m, boss_fight: Active({ ..bf, boss: { ..bf.boss, health: b_hp } }) }
     }
 }
@@ -924,7 +919,7 @@ collect_pickup = |m, pk, allow_weapon| {
             { ..m, player: p, pickups: remaining, notice: "Ramen! +${U64.to_str(healed.restored)} HP." }
         }
         Token => {
-            next_meter = min_u64(m.player.meter + 25, m.player.max_meter)
+            next_meter = RocNum.min_u64(m.player.meter + 25, m.player.max_meter)
             p = { ..m.player, meter: next_meter, style_points: m.player.style_points + 10 }
             { ..m, player: p, pickups: remaining, score: m.score + 150, notice: "Gold Token! +150 pts +25 meter." }
         }
@@ -964,9 +959,9 @@ do_move = |m, dir| {
     p = m.player
     next_pos =
         if dir == "w" { { lane: sat_sub(p.lane, 1), col: p.col, right: p.facing_right } }
-        else if dir == "s" { { lane: min_u64(p.lane + 1, grid_lanes - 1), col: p.col, right: p.facing_right } }
+        else if dir == "s" { { lane: RocNum.min_u64(p.lane + 1, grid_lanes - 1), col: p.col, right: p.facing_right } }
         else if dir == "a" { { lane: p.lane, col: sat_sub(p.col, 1), right: Bool.False } }
-        else { { lane: p.lane, col: min_u64(p.col + 1, grid_cols - 1), right: Bool.True } }
+        else { { lane: p.lane, col: RocNum.min_u64(p.col + 1, grid_cols - 1), right: Bool.True } }
     if next_pos.lane == p.lane and next_pos.col == p.col {
         { ..m, notice: "Edge of arena!" }
     } else if enemy_occupied(m.enemies, next_pos.lane, next_pos.col) {
@@ -1032,7 +1027,7 @@ apply_hit_to_enemy = |m, target, base_dmg, breaks_guard, launches, knockback, ne
     mult = style_multiplier(new_style)
     hit_pts = (final_dmg * 3 + kos_now * 100 + kb_res.bowling_hits * 60) * mult
     meter_gain = if next_chain == 4 { 0 } else { 10 + (if counter_bonus > 0 { 10 } else { 0 }) }
-    next_meter = min_u64(m.player.meter + meter_gain, m.player.max_meter)
+    next_meter = RocNum.min_u64(m.player.meter + meter_gain, m.player.max_meter)
     next_p = {
         ..m.player,
         inventory: w_res.inv,
@@ -1131,7 +1126,7 @@ do_special = |m| {
         m0 = { ..m, player: spent_p }
         if spec.special_aoe {
             in_range = List.keep_if(m0.enemies, |e|
-                abs_diff(e.lane, m0.player.lane) <= 1 and abs_diff(e.col, m0.player.col) <= 2
+                RocNum.abs_diff(e.lane, m0.player.lane) <= 1 and RocNum.abs_diff(e.col, m0.player.col) <= 2
             )
             if List.len(in_range) == 0 {
                 { ..m0, notice: "${spec.special_name}! (No foes nearby)" }
@@ -1174,8 +1169,8 @@ do_roll = |m| {
         Ok(h_spent) => {
             h_inv = Health.grant_invuln(h_spent, 1)
             dir_right = m.player.facing_right
-            step1 = if dir_right { min_u64(m.player.col + 1, grid_cols - 1) } else { sat_sub(m.player.col, 1) }
-            step2 = if dir_right { min_u64(m.player.col + 2, grid_cols - 1) } else { sat_sub(m.player.col, 2) }
+            step1 = if dir_right { RocNum.min_u64(m.player.col + 1, grid_cols - 1) } else { sat_sub(m.player.col, 1) }
+            step2 = if dir_right { RocNum.min_u64(m.player.col + 2, grid_cols - 1) } else { sat_sub(m.player.col, 2) }
             dest = if !enemy_occupied(m.enemies, m.player.lane, step2) { step2 }
                 else if !enemy_occupied(m.enemies, m.player.lane, step1) { step1 }
                 else { m.player.col }
@@ -1214,7 +1209,7 @@ do_pickup = |m| match pickup_on_cell(m.pickups, m.player.lane, m.player.col) {
 do_wait : Model -> Model
 do_wait = |m| {
     h_rest = Health.restore_stamina(m.player.health, 15)
-    next_meter = min_u64(m.player.meter + 5, m.player.max_meter)
+    next_meter = RocNum.min_u64(m.player.meter + 5, m.player.max_meter)
     p = { ..m.player, health: h_rest, meter: next_meter, stance: "READY" }
     { ..m, player: p, notice: "Caught breath (+15 stam, +5 meter)." }
 }
@@ -1228,7 +1223,7 @@ hurt_player = |m, attacker, raw_dmg, move_label| {
     spec = fighter_spec(m.fighter)
     if m.player.parry_ready {
         bonus_meter = if m.fighter == Vex { 30 } else { 20 }
-        next_meter = min_u64(m.player.meter + bonus_meter, m.player.max_meter)
+        next_meter = RocNum.min_u64(m.player.meter + bonus_meter, m.player.max_meter)
         stunned_enemies = List.map(m.enemies, |e|
             if e.id == attacker.id { { ..e, intent: Dizzy(2), cooldown: 2 } } else { e }
         )
@@ -1286,12 +1281,12 @@ step_enemy_toward = |enemies, e, target_lane, target_col, max_step| {
             { lane: e.lane, col: e.col }
         }
     } else {
-        dist = abs_diff(e.col, target_col)
+        dist = RocNum.abs_diff(e.col, target_col)
         if dist <= 1 {
             { lane: e.lane, col: e.col }
         } else {
-            step = min_u64(max_step, sat_sub(dist, 1))
-            next_col = if e.col > target_col { sat_sub(e.col, step) } else { min_u64(e.col + step, grid_cols - 1) }
+            step = RocNum.min_u64(max_step, sat_sub(dist, 1))
+            next_col = if e.col > target_col { sat_sub(e.col, step) } else { RocNum.min_u64(e.col + step, grid_cols - 1) }
             if !enemy_occupied(enemies, e.lane, next_col) and !(next_col == target_col and e.lane == target_lane) {
                 { lane: e.lane, col: next_col }
             } else {
@@ -1322,10 +1317,10 @@ tick_single_enemy = |m, e|
                     # Execute telegraphed strike!
                     same_lane = e.lane == m.player.lane
                     reach = if e.kind == Biker { 4 } else if e.kind == Boss { 2 } else { 1 }
-                    in_range = same_lane and abs_diff(e.col, m.player.col) <= reach
+                    in_range = same_lane and RocNum.abs_diff(e.col, m.player.col) <= reach
                     reset_i = if e.kind == Guard { Guarding } else { Idle }
                     moved_col = if e.kind == Biker {
-                        if e.facing_left { sat_sub(e.col, 3) } else { min_u64(e.col + 3, grid_cols - 1) }
+                        if e.facing_left { sat_sub(e.col, 3) } else { RocNum.min_u64(e.col + 3, grid_cols - 1) }
                     } else {
                         e.col
                     }
@@ -1344,12 +1339,12 @@ tick_single_enemy = |m, e|
                     }
                 }
             GrabReady => {
-                in_grab = e.lane == m.player.lane and abs_diff(e.col, m.player.col) <= 1
+                in_grab = e.lane == m.player.lane and RocNum.abs_diff(e.col, m.player.col) <= 1
                 m_updated = { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, intent: Idle, cooldown: 2 } } else { x }) }
                 if in_grab { hurt_player(m_updated, e, e.attack + 3, "Suplex") } else { m_updated }
             }
             Guarding => {
-                dist_x = abs_diff(e.col, m.player.col)
+                dist_x = RocNum.abs_diff(e.col, m.player.col)
                 if e.lane == m.player.lane and dist_x <= 1 {
                     { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, intent: Windup(1) } } else { x }) }
                 } else {
@@ -1358,7 +1353,7 @@ tick_single_enemy = |m, e|
                 }
             }
             Idle => {
-                dist_x = abs_diff(e.col, m.player.col)
+                dist_x = RocNum.abs_diff(e.col, m.player.col)
                 same_lane = e.lane == m.player.lane
                 if e.cooldown > 0 {
                     { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, cooldown: e.cooldown - 1 } } else { x }) }
@@ -1532,12 +1527,12 @@ hint_text : Model -> Str
 hint_text = |m| {
     spec = fighter_spec(m.fighter)
     winding = List.any(m.enemies, |e| match e.intent { Windup(_) => Bool.True, GrabReady => Bool.True, _ => Bool.False })
-    guarding = List.any(m.enemies, |e| e.intent == Guarding and e.lane == m.player.lane and abs_diff(e.col, m.player.col) <= 2)
+    guarding = List.any(m.enemies, |e| e.intent == Guarding and e.lane == m.player.lane and RocNum.abs_diff(e.col, m.player.col) <= 2)
     on_gear = match pickup_on_cell(m.pickups, m.player.lane, m.player.col) {
         Ok(pk) => pk.kind == Pipe or pk.kind == Bat
         Err(_) => Bool.False
     }
-    foe_close = List.any(m.enemies, |e| e.lane == m.player.lane and abs_diff(e.col, m.player.col) <= 1)
+    foe_close = List.any(m.enemies, |e| e.lane == m.player.lane and RocNum.abs_diff(e.col, m.player.col) <= 1)
     if m.phase != "in_progress" {
         "Hint: run ${m.phase} at ${U64.to_str(m.score)} pts. [Next] starts seed ${U64.to_str((m.seed + 1) % (max_seed + 1))}, [Reset] replays this seed."
     } else if winding {

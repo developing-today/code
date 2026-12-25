@@ -1,3 +1,4 @@
+import lib.RocNum
 import roguelike.RunHistory
 import roguelike.Progression
 import graph.Graph
@@ -211,11 +212,8 @@ target = |m, key|
 occupied : List(Foe), U64 -> Bool
 occupied = |foes, pos| List.any(foes, |f| f.pos == pos)
 
-delta : U64, U64 -> U64
-delta = |a, b| if a > b { a - b } else { b - a }
-
 distance : U64, U64 -> U64
-distance = |a, b| delta(a % 13, b % 13) + delta(a / 13, b / 13)
+distance = |a, b| RocNum.abs_diff(a % 13, b % 13) + RocNum.abs_diff(a / 13, b / 13)
 
 # Simultaneous patrols. Reject both original positions and new reservations,
 # so two enemies can never share a cell or move through one another.

@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import lib.RocText
 import kit.Record
@@ -14,7 +15,6 @@ Model : {
     opened : List(Bool), chimes : U64, ore : U64, rings : U64,
     frozen : U64, turns : U64, phase : Str, path : Str, msg : Str,
 }
-
 
 Game := {}.{
     State : Model
@@ -154,7 +154,6 @@ restore = |text| {
     }
 }
 
-
 init : U64 -> Model
 init = |seed| {
     seed: seed % 6, difficulty: 2, pos: 0, shade: 49,
@@ -188,11 +187,8 @@ dug = |m, p| match List.get(m.opened, p) {
     Err(_) => Bool.False
 }
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a > b { a - b } else { b - a }
-
 distance : U64, U64 -> U64
-distance = |a, b| abs_diff(a % 11, b % 11) + abs_diff(a // 11, b // 11)
+distance = |a, b| RocNum.abs_diff(a % 11, b % 11) + RocNum.abs_diff(a // 11, b // 11)
 
 ## Straight-line directions to a target cell, e.g. "8 east and
 ## 3 south" - bedrock may force a detour, the hint says so.

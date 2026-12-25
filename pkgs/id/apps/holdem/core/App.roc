@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import rng.Rng
@@ -428,9 +429,6 @@ do_act = |model, seat, action, amount| {
 # to a CPU message, so a spectator or rival viewer learns only the action
 # every player at the table would see anyway.
 
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
-
 ## Rough strength, 0 to 100, of `seat`'s own hand: preflop from its two
 ## cards, later from its made category (discounted when only the board
 ## plays) plus flush and straight draws.
@@ -440,15 +438,15 @@ strength = |model, seat| {
     cards = board(model)
     first = List.first(mine) ?? 0
     second = List.get(mine, 1) ?? 0
-    hi = max_u64(rank(first), rank(second))
-    lo = min_u64(rank(first), rank(second))
+    hi = RocNum.max_u64(rank(first), rank(second))
+    lo = RocNum.min_u64(rank(first), rank(second))
     pocket = rank(first) == rank(second)
     if List.is_empty(cards) {
         base = if pocket { 55 + hi * 3 } else { hi * 3 + lo }
         suited = if suit(first) == suit(second) { 4 } else { 0 }
         linked = if !pocket and hi - lo == 1 { 3 } else if !pocket and hi - lo == 2 { 1 } else { 0 }
         broadway = if lo >= 8 { 6 } else { 0 }
-        min_u64(100, base + suited + linked + broadway)
+        RocNum.min_u64(100, base + suited + linked + broadway)
     } else {
         category = best_score(List.concat(mine, cards)) / category_base
         made = if category == 0 {
@@ -472,7 +470,7 @@ strength = |model, seat| {
         }
         plays = pocket or List.any(mine, |c| List.any(cards, |b| rank(b) == rank(c)))
         discounted = if !plays and category >= 1 and category <= 3 { 28 } else if !plays and category >= 4 { 48 } else { made }
-        min_u64(100, discounted + draw_bonus(mine, cards, category))
+        RocNum.min_u64(100, discounted + draw_bonus(mine, cards, category))
     }
 }
 
@@ -500,8 +498,8 @@ cpu_choice = |model| {
     if owed == 0 {
         # Nothing to call: bet into an unopened pot, or raise when a bet is
         # already matched (the big blind's option before the flop).
-        size = max_u64(big_blind, pot(model) / 2)
-        raise_target = model.current_bet + max_u64(model.min_raise, pot(model) / 2)
+        size = RocNum.max_u64(big_blind, pot(model) / 2)
+        raise_target = model.current_bet + RocNum.max_u64(model.min_raise, pot(model) / 2)
         if eff >= 78 and stack > 0 and model.current_bet == 0 {
             if size >= stack { { action: "allin", amount: 0 } } else { { action: "bet", amount: size } }
         } else if eff >= 78 and may_raise(model, seat) and stack > 0 {
@@ -518,7 +516,7 @@ cpu_choice = |model| {
             { action: "check", amount: 0 }
         }
     } else if eff >= 84 and may_raise(model, seat) and stack > owed {
-        target = model.current_bet + max_u64(model.min_raise, pot(model) / 2)
+        target = model.current_bet + RocNum.max_u64(model.min_raise, pot(model) / 2)
         if target >= at(model.bets, seat) + stack {
             { action: "allin", amount: 0 }
         } else {
@@ -653,7 +651,7 @@ layers : Model -> List(Layer)
 layers = |model| {
     levels = List.fold(model.contrib, [], |acc, c| if c == 0 or List.contains(acc, c) { acc } else { insert_sorted(acc, c) })
     built = List.fold(levels, { prev: 0, out: [] }, |acc, level| {
-        amount = List.fold(model.contrib, 0, |sum, c| sum + min_u64(c, level) - min_u64(c, acc.prev))
+        amount = List.fold(model.contrib, 0, |sum, c| sum + RocNum.min_u64(c, level) - RocNum.min_u64(c, acc.prev))
         eligible = List.keep_if(seats(model), |s| contending(model, s) and at(model.contrib, s) >= level)
         { prev: level, out: List.append(acc.out, { amount: amount, eligible: eligible }) }
     })
@@ -666,9 +664,6 @@ insert_sorted = |list, x| {
     after = List.keep_if(list, |y| y > x)
     List.concat(List.append(before, x), after)
 }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 ## Seats in order starting left of the button, for the odd chip.
 from_button : Model -> List(U64)
@@ -855,7 +850,7 @@ options = |model, s| {
     } else if model.current_bet == 0 {
         " | bet ${U64.to_str(big_blind)}-${U64.to_str(stack)}"
     } else {
-        " | raise ${U64.to_str(min_u64(model.current_bet + model.min_raise, at(model.bets, s) + stack))}-${U64.to_str(at(model.bets, s) + stack)}"
+        " | raise ${U64.to_str(RocNum.min_u64(model.current_bet + model.min_raise, at(model.bets, s) + stack))}-${U64.to_str(at(model.bets, s) + stack)}"
     }
     shove = if stack > owed and !may_raise(model, s) { "" } else { " | allin" }
     "fold | ${main}${more}${shove}"
