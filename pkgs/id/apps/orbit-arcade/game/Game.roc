@@ -242,7 +242,7 @@ capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if Str.starts_with(key, "{") { if m.paused { m } else { button(m, key) } }
+    if Str.starts_with(key, "{") { button(m, key) }
     else if key == "reset" or key == "RESET" { init(m.seed) }
     else if key == "help" or key == "Help" or key == "HELP" or key == "?" { { ..m, show_help: !m.show_help } }
     else if m.phase != "in_progress" { m }
@@ -459,5 +459,24 @@ expect {
         and restore(forged_won) == init(0)
         and restore("OA2102z") == init(0)
         and update(paused, 1, "reset") == init(0)
+        and update(paused, 1, click_at("43", "8")) == init(0)
         and update(out, 1, "pause") == out
+}
+
+# Oracle: paused on-screen [reset] resets to init(seed) with paused == Bool.False,
+# while mapped gameplay action buttons ([burn out], [burn in], [FIRE], [level]) stay blocked.
+expect {
+    running = play(init(0), "w.")
+    paused = update(running, 1, "pause")
+    reset_from_click = update(paused, 1, click_at("43", "8"))
+    fresh_paused = update(init(0), 1, "pause")
+    paused.paused
+        and reset_from_click == init(0)
+        and !reset_from_click.paused
+        and update(paused, 1, click_at("3", "8")) == paused
+        and update(paused, 1, click_at("15", "8")) == paused
+        and update(paused, 1, click_at("25", "8")) == paused
+        and update(paused, 1, click_at("35", "8")) == paused
+        and fresh_paused.paused
+        and update(fresh_paused, 1, click_at("35", "8")) == fresh_paused
 }
