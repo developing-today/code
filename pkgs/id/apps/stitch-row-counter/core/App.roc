@@ -57,7 +57,8 @@ Model : {
 title = "Stitch & Row Counter"
 app_id = "stitch-row-counter"
 success_message = "This gauge and counter are saved on this device."
-help = "Gauge: gauge <sts> <rows> <swatch-mm> <panel-width-mm> <panel-height-mm>. Counter: counter <repeat-rows>, then row, stitch or repeat. Example: 20 stitches per 100 mm gives 100 stitches across a 500 mm panel."
+button_row = "[Challenge] [Row] [Stitch] [Hint] [Next] [Example] [Help] [Reset]"
+help = "Gauge: gauge <sts> <rows> <swatch-mm> <panel-width-mm> <panel-height-mm>. Counter: counter <repeat-rows>, then row, stitch or repeat. Example: 20 stitches per 100 mm gives 100 stitches across a 500 mm panel. Type a button word (challenge, row, stitch, hint, next, example, help, reset) to use it; again restarts the challenge."
 
 init : U64 -> Model
 init = |_seed| {
@@ -89,7 +90,7 @@ panel : Model -> Panel.Data
 panel = |model| {
     app_id,
     title,
-    lines: lines(model),
+    lines: List.concat(lines(model), [button_row]),
     message: model.message,
     ok: model.ok,
 }
@@ -140,7 +141,7 @@ update = |model, _pid, raw| match Commands.read(raw, 160) {
     Example => example(model)
     Submit(words) => {
         verb = arg(words, 0)
-        if words == ["challenge"] {
+        if words == ["challenge"] or words == ["again"] {
             start_quest(model)
         } else if words == ["hint"] {
             quest_hint(model)
@@ -792,3 +793,19 @@ expect lines(init(0)) == []
 expect snapshot(update(counter_fixture, 1, "help")) == "state 20 10 100 500 500 8 24 0"
 expect Str.contains(view(fixture), "Add row")
 expect Str.contains(view(fixture), "Challenge")
+
+## Oracle: the declared button row (65 columns) shows in the view with and
+## without a challenge running, again restarts the quest at round 1 with
+## the banked score cleared, and every button word is accepted as a
+## command in the state where it applies.
+expect Str.contains(view(init(0)), "[Challenge] [Row] [Stitch] [Hint] [Next] [Example] [Help] [Reset]")
+expect Str.contains(view(quest_start), "[Challenge] [Row] [Stitch] [Hint] [Next] [Example] [Help] [Reset]")
+expect update(quest_round_two, 1, "again").quest_round == 1 and snapshot(update(quest_round_two, 1, "again")) == snapshot(quest_start)
+expect update(init(0), 1, "challenge").ok
+expect update(init(0), 1, "row").ok
+expect update(init(0), 1, "stitch").ok
+expect update(quest_start, 1, "hint").ok
+expect update(quest_win, 1, "next").ok
+expect update(init(0), 1, "example").ok
+expect update(init(0), 1, "help").ok
+expect update(quest_start, 1, "reset").ok
