@@ -48,6 +48,7 @@ Model : {
     notice : Str,
     panel : Str,
     solo : Bool,
+    paused : Bool,
 }
 
 Game := {}.{
@@ -182,6 +183,7 @@ init_mode = |mode, undos, retries| {
         notice: "",
         panel: "",
         solo: Bool.False,
+        paused: Bool.False,
     }
 }
 
@@ -410,6 +412,7 @@ resolve_beat = |m| {
         notice,
         panel: "",
         solo: m.solo,
+        paused: m.paused,
     }
 }
 
@@ -550,6 +553,14 @@ update = |m, _pid, raw_key|
             else if timed_out(m) { { ..init_mode(m.mode, m.undos, m.retries + 1), solo: m.solo } }
             else { m }
         } else if over(m) {
+            m
+        } else if key == "pause" {
+            { ..m, paused: Bool.True, panel: "" }
+        } else if key == "resume" {
+            { ..m, paused: Bool.False, panel: "" }
+        } else if key == "p" or key == "P" {
+            { ..m, paused: !m.paused, panel: "" }
+        } else if m.paused {
             m
         } else if is_amber_cmd(key) {
             queued = { ..m, a: key, notice: "", panel: "" }
@@ -710,6 +721,8 @@ status_tip = |m| {
         "VICTORY! Rank ${rank_label(m)} | Score ${total_score(m).to_str()} | retry/reset"
     } else if timed_out(m) {
         "TIME UP! undo last beat, retry mode, or reset"
+    } else if m.paused {
+        "PAUSED - P/pause resume, retry/reset restart"
     } else if m.notice != "" {
         m.notice
     } else if idle(m) {
@@ -731,7 +744,8 @@ view = |m| {
     left_beats = if spec.max_beats >= m.beats { spec.max_beats - m.beats } else { 0 }
     all_done = won(m)
 
-    title_line = "CRANK CASTLE [${spec.label}]   Floor ${m.floors.to_str()}/${spec.total_floors.to_str()}: ${fspec.name}"
+    paused_tag = if m.paused { " PAUSED" } else { "" }
+    title_line = "CRANK CASTLE [${spec.label}]${paused_tag} F${m.floors.to_str()}/${spec.total_floors.to_str()}: ${fspec.name}"
     stats_line = "Beats ${m.beats.to_str()}/${spec.max_beats.to_str()} (${left_beats.to_str()} left)  Hooks ${hooks(m).to_str()}/${total_hooks(m).to_str()}  Coil ${m.charges.to_str()}/${max_charges.to_str()}  x${m.combo.to_str()}"
     score_line = "Score ${total_score(m).to_str()}  Rank ${rank_label(m)}  Par ${spec.par_beats.to_str()}  A[${m.a}] B[${m.b}]"
     mod_line = modifier_label(fspec)
@@ -756,7 +770,8 @@ view = |m| {
         idx_row,
         border_split,
         box_row(status_tip(m)),
-        box_row(if !over(m) and left_beats <= 5 { "DANGER: only ${left_beats.to_str()} beats left!" } else { "[left][brake][right][hook][coil][solo][hint][undo][next]" }),
+        box_row("Controls: A/S/D/X/W J/K/L/M/I P pause ? hint help"),
+        box_row(if m.paused { "[resume][help][hint][undo][retry][reset]" } else if !over(m) and left_beats <= 5 { "DANGER: only ${left_beats.to_str()} beats left!" } else { "[left][brake][right][hook][coil][solo][hint][undo][next]" }),
     ]
     extra = panel_lines(m)
     footer = [border_heavy]
@@ -768,7 +783,7 @@ layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
 wants = |m|
-    if idle(m) or over(m) {
+    if idle(m) or over(m) or m.paused {
         "{}"
     } else {
         "{\"v\":1,\"subscribe\":[\"time.tick:1200\"],\"requests\":[]}"
@@ -778,26 +793,29 @@ records : Model -> Str
 records = |m| {
     spec = current_spec(m)
     outcome = if won(m) { "won" } else if timed_out(m) { "lost" } else { "in_progress" }
+    paused_json = if m.paused { "true" } else { "false" }
     caught = hooks(m).to_str()
     cap = total_hooks(m).to_str()
     sc = total_score(m).to_str()
     bon = bonus_score(m).to_str()
     rk = rank_label(m)
     summary = "${caught} of ${cap} rings caught (${spec.key}, score ${sc}, rank ${rk})"
-    "{\"floors\":${m.floors.to_str()},\"hooks\":${caught},\"beats\":${m.beats.to_str()},\"gear\":${m.gear.to_str()},\"mode\":\"${spec.key}\",\"score\":${sc},\"bonus\":${bon},\"combo\":${m.combo.to_str()},\"best_combo\":${m.best_combo.to_str()},\"syncs\":${m.syncs.to_str()},\"sprockets\":${m.sprockets.to_str()},\"misses\":${m.misses.to_str()},\"charges\":${m.charges.to_str()},\"par_beats\":${spec.par_beats.to_str()},\"rank\":\"${rk}\",\"undos\":${m.undos.to_str()},\"retries\":${m.retries.to_str()},\"app_result\":{\"app_id\":\"crank-castle\",\"result_kind\":\"completion\",\"players\":[\"Amber\",\"Blue\"],\"score\":${sc},\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}}"
+    "{\"floors\":${m.floors.to_str()},\"hooks\":${caught},\"beats\":${m.beats.to_str()},\"gear\":${m.gear.to_str()},\"mode\":\"${spec.key}\",\"paused\":${paused_json},\"score\":${sc},\"bonus\":${bon},\"combo\":${m.combo.to_str()},\"best_combo\":${m.best_combo.to_str()},\"syncs\":${m.syncs.to_str()},\"sprockets\":${m.sprockets.to_str()},\"misses\":${m.misses.to_str()},\"charges\":${m.charges.to_str()},\"par_beats\":${spec.par_beats.to_str()},\"rank\":\"${rk}\",\"undos\":${m.undos.to_str()},\"retries\":${m.retries.to_str()},\"app_result\":{\"app_id\":\"crank-castle\",\"result_kind\":\"completion\",\"players\":[\"Amber\",\"Blue\"],\"score\":${sc},\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}}"
 }
 
 # --- Canonical snapshot & strict malformed-safe restore ---
-# CC2 format: "CC2<mode>:<undos>:<retries>:<tape><a><b>"
+# CC2 format: "CC2<mode>:<undos>:<retries>:<tape><a><b>[P]"
 # Legacy CC1 format is also accepted strictly in Classic mode for compatibility.
 
 snapshot : Model -> Str
-snapshot = |m|
+snapshot = |m| {
+    suffix = if m.paused { "P" } else { "" }
     if m.solo {
-        "CC3${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:1:${m.tape}${m.a}${m.b}"
+        "CC3${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:1:${m.tape}${m.a}${m.b}${suffix}"
     } else {
-        "CC2${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:${m.tape}${m.a}${m.b}"
+        "CC2${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:${m.tape}${m.a}${m.b}${suffix}"
     }
+}
 
 legacy_cc1 : Model -> Str
 legacy_cc1 = |m| "CC1${m.tape}${m.a}${m.b}"
@@ -994,6 +1012,24 @@ restore_cc3 = |text, bytes| {
     }
 }
 
+restore_with_pause : Str, List(U8), (Str, List(U8) -> Model), U64 -> Model
+restore_with_pause = |text, bytes, decode, min_paused_len| {
+    size = List.len(bytes)
+    is_paused = size >= min_paused_len and (List.get(bytes, size - 1) ?? 0) == 80
+    body_bytes = if is_paused { List.drop_last(bytes, 1) } else { bytes }
+    body_text = if is_paused {
+        match Str.from_utf8(body_bytes) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+    } else {
+        text
+    }
+    base = decode(body_text, body_bytes)
+    resumed = if is_paused and !over(base) { { ..base, paused: Bool.True } } else { base }
+    if snapshot(resumed) == text { resumed } else { init(0) }
+}
+
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
@@ -1001,9 +1037,9 @@ restore = |text| {
     if prefix == Str.to_utf8("CC1") {
         restore_cc1(text, bytes)
     } else if prefix == Str.to_utf8("CC2") {
-        restore_cc2(text, bytes)
+        restore_with_pause(text, bytes, restore_cc2, 11)
     } else if prefix == Str.to_utf8("CC3") {
-        restore_cc3(text, bytes)
+        restore_with_pause(text, bytes, restore_cc3, 13)
     } else {
         init(0)
     }
@@ -1254,4 +1290,39 @@ expect {
     and update(init(0), 1, "next") == init(0)
     and str_contains(view(danger), "DANGER")
     and str_contains(view(init(0)), "[next]")
+}
+
+# Oracle: pause freezes ticks and orders, drops time.tick subscription,
+# resumes cleanly, persists CC2/CC3 trailing P suffix, and rejects double-P/won-P.
+expect {
+    paused = update(pending, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    solo_paused = update(play(update(init(0), 1, "solo"), "a."), 1, "p")
+    near_end = { ..pending, beats: current_spec(pending).max_beats - 3 }
+    near_end_paused = update(near_end, 1, "pause")
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 0, "tick") == paused
+        and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "a") == paused
+        and wants(paused) == "{}"
+        and wants(pending) != "{}"
+        and str_contains(view(paused), "PAUSED")
+        and str_contains(view(near_end_paused), "PAUSED")
+        and str_contains(view(near_end_paused), "[resume]")
+        and all_ascii_and_narrow(view(near_end_paused))
+        and str_contains(view(init(0)), "Controls: A/S/D/X/W J/K/L/M/I P pause ? hint help")
+        and all_ascii_and_narrow(view(paused))
+        and all_ascii_and_narrow(view(init(0)))
+        and str_contains(records(paused), "\"paused\":true")
+        and restore(snapshot(paused)) == paused
+        and restore(snapshot(solo_paused)) == solo_paused
+        and restore("${snapshot(paused)}P") == init(0)
+        and restore("${snapshot(chimes)}P") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(chimes, 1, "pause") == chimes
 }

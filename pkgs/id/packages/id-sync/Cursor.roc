@@ -173,6 +173,33 @@ Cursor := {}.{
             window
         }
     }
+
+    ## True when `(pruned_through, head)` forms a valid non-inverted retention interval.
+    is_valid_bounds : U64, U64 -> Bool
+    is_valid_bounds = |pruned_through, head| pruned_through <= head
+
+    ## True when resuming from `committed` can replay retained events without a snapshot.
+    can_replay : U64, U64, U64 -> Bool
+    can_replay = |committed, pruned_through, head| match resume(committed, pruned_through, head) {
+        ReplayFrom(_) => Bool.True
+        _ => Bool.False
+    }
+
+    ## True when an inclusive replay window contains zero sequence IDs.
+    is_window_empty : { first : U64, last : U64 } -> Bool
+    is_window_empty = |window| window.last < window.first
+
+    ## Shift a non-empty inclusive window forward by `delta` with U64 saturation; empty stays empty.
+    shift_window : { first : U64, last : U64 }, U64 -> { first : U64, last : U64 }
+    shift_window = |window, delta| {
+        if window.last < window.first {
+            window
+        } else {
+            next_first = if window.first > 18446744073709551615 - delta { 18446744073709551615 } else { window.first + delta }
+            next_last = if window.last > 18446744073709551615 - delta { 18446744073709551615 } else { window.last + delta }
+            { first: next_first, last: next_last }
+        }
+    }
 }
 
 expect Cursor.lag(3, 10) == 7
@@ -228,4 +255,22 @@ expect {
     clamped.first == 4 and clamped.last == 6
         and unchanged.first == 4 and unchanged.last == 10
         and Cursor.window_len(empty) == 0
+}
+
+expect Cursor.is_valid_bounds(5, 10)
+expect Cursor.is_valid_bounds(10, 10)
+expect !Cursor.is_valid_bounds(11, 10)
+expect Cursor.can_replay(5, 5, 10)
+expect !Cursor.can_replay(2, 5, 10)
+expect !Cursor.can_replay(10, 5, 10)
+expect !Cursor.can_replay(5, 12, 10)
+expect Cursor.is_window_empty({ first: 5, last: 4 })
+expect !Cursor.is_window_empty({ first: 5, last: 5 })
+expect {
+    shifted = Cursor.shift_window({ first: 4, last: 7 }, 3)
+    empty = Cursor.shift_window({ first: 8, last: 4 }, 3)
+    sat = Cursor.shift_window({ first: 18446744073709551610, last: 18446744073709551612 }, 10)
+    shifted.first == 7 and shifted.last == 10
+        and Cursor.is_window_empty(empty)
+        and sat.first == 18446744073709551615 and sat.last == 18446744073709551615
 }

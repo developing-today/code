@@ -360,6 +360,10 @@ export class IndexedRangeParty {
 export interface AsyncRangeIndexSource {
   readonly async: true;
   rangeBuckets(): Promise<RangeBucket[]>;
+  /** As `RangeIndexSource.rangeBucketsWithin` (#31321). */
+  rangeBucketsWithin?(from: string | null, to: string | null): Promise<RangeBucket[]>;
+  /** As `RangeIndexSource.rangeTotal` (#31321). */
+  rangeTotal?(): Promise<{ count: number; fp: readonly number[] }>;
   /** Keys of many buckets at once, keyed `author/bucket`. */
   bucketKeysMany(pairs: readonly { author: string; bucket: number }[]): Promise<Map<string, SyncKey[]>>;
 }
@@ -388,12 +392,35 @@ export class AsyncIndexedRangeParty {
   }
 
   async fullRange(): Promise<RangeEntry> {
+    if (this.source.rangeTotal) {
+      const total = await this.source.rangeTotal();
+      return { upper: null, mode: { t: "fp", fp: fpBytes(total.fp), count: total.count } };
+    }
     const buckets = await this.source.rangeBuckets();
     return new IndexedRangeParty({ rangeBuckets: () => buckets, bucketKeys: () => [] }, this.loadLimit).fullRange();
   }
 
   async respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): Promise<RangeEntry[]> {
-    const buckets = await this.source.rangeBuckets();
+    // #31321: an in-sync open is answered from the kept total, and any
+    // other flight reads only the buckets of the spans it compares.
+    const only = msg.length === 1 ? msg[0] : undefined;
+    if (only !== undefined && only.upper === null && only.mode.t === "fp" && this.source.rangeTotal) {
+      const total = await this.source.rangeTotal();
+      const theirs = only.mode;
+      const fp = fpBytes(total.fp);
+      if (total.count === theirs.count && fp.every((v, i) => v === theirs.fp[i])) {
+        this.#lastStats = { passes: 0, bucketsTotal: 0, bucketsFetched: 0, cacheHits: 0, cacheMisses: 0 };
+        return [{ upper: null, mode: { t: "skip" } }];
+      }
+    }
+    const within = this.source.rangeBucketsWithin?.bind(this.source);
+    let buckets: RangeBucket[];
+    if (within === undefined) {
+      buckets = await this.source.rangeBuckets();
+    } else {
+      buckets = [];
+      for (const span of flightAuthorSpans(msg)) buckets.push(...(await within(span.from, span.to)));
+    }
     const cache = new Map<string, SyncKey[]>();
     let bucketsFetched = 0;
     let cacheHits = 0;

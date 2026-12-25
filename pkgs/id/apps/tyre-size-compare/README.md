@@ -4,6 +4,10 @@ Enter `compare` followed by width, aspect ratio and rim diameter for the current
 
 Widths 100 to 400 mm, aspect ratios 20 to 90, rims 10 to 30 inches, speeds 1 to 300 km/h. All arithmetic is integer tenths of a millimetre. Single-line commands are bounded to 300 UTF-8 bytes (`core/App.roc`), and invalid entries leave the previous comparison intact.
 
+## Challenge
+
+Type `challenge` for a six-round arcade mode built on the same diameter/sidewall/speedometer math: each round asks which tyre is taller overall, which has the taller sidewall, or whether actual speed beats the indicated speed after a swap — answer `a` or `b` (bare, or `answer a|b`). Margins shrink every round. Correct answers earn 100–350 pts plus a streak bonus; wrong answers cost 50 pts and one of three lives (with a DANGER warning on the last life); `hint` costs 30 pts once per round and gives the formula plus size ranges. `next` advances after answering, and after game over it starts a harder level with tighter margins and bigger points; finishing with at least four wins and a life to spare is a WIN, graded S/A/B/C/D/F by wins. The goal/score line and a `[Challenge] [Answer A] [Answer B] [Hint] [Next] [Help] [Reset]` button row are always in the view, and the calculator keeps working during a game. Snapshots taken mid-challenge wrap the plain `compare` snapshot in a `ts2` envelope carrying the game state; older plain snapshots restore exactly as before, with no challenge.
+
 ## Platforms and capabilities
 
 Declared in `app.toml`:
@@ -22,7 +26,7 @@ Use `example` to try it, `help` for usage, and `reset` to start over. `core/App.
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory (`pkgs/id/apps/tyre-size-compare/`):
 
 ```sh
-roc test core/main.roc        # 20 expect checks in core/App.roc
+roc test core/main.roc        # 30 expect checks in core/App.roc
 bash program/build.sh         # builds program/tyre-size-compare.wasm
 bash web/build.sh             # builds web/tyre-size-compare-web.wasm
 bash stdio/build.sh           # builds stdio/tyre-size-compare-stdio

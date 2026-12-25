@@ -256,14 +256,49 @@ arrow = |key|
     if key == "up" { "w" } else if key == "down" { "s" }
     else if key == "left" { "a" } else if key == "right" { "d" } else { key }
 
+## Hint parks the cursor on the legal break square nearest the flames
+## (highest fuel first): the ring a crew would cut first. Tape token h,
+## so a replay parks on the same square.
+hint_cell : Model -> U64
+hint_cell = |m| {
+    w = width(m.difficulty)
+    dist = |c| List.fold(RocList.indices(List.len(m.state)), 999, |best, q| {
+        qx = q % w
+        qy = q / w
+        cx = c % w
+        cy = c / w
+        dx = if qx > cx { qx - cx } else { cx - qx }
+        dy = if qy > cy { qy - cy } else { cy - qy }
+        d = if dx > dy { dx } else { dy }
+        if burning(state_at(m, q)) and d < best { d } else { best }
+    })
+    List.fold(RocList.indices(List.len(m.state)), missing, |best, c| {
+        legal = state_at(m, c) == 0 and fuel_at(m.land, c) > 0 and !too_close(m, c)
+        if !legal { best }
+        else if best == missing { c }
+        else if dist(c) < dist(best) { c }
+        else if dist(c) == dist(best) and fuel_at(m.land, c) > fuel_at(m.land, best) { c }
+        else { best }
+    })
+}
+
+grade : Model -> Str
+grade = |m|
+    if m.phase != "won" { "F" }
+    else if saved(m) >= target(m) * 2 { "S" }
+    else if saved(m) * 2 >= target(m) * 3 { "A" }
+    else if saved(m) * 4 >= target(m) * 5 { "B" }
+    else { "C" }
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    key = arrow(raw)
+    key = arrow(if raw == "break" { "x" } else if raw == "step" { "n" } else if raw == "burn" { "g" } else if raw == "level" { "v" } else if raw == "hint" { "h" } else { raw })
     if key == "reset" { start(m.seed, m.difficulty) }
-    else if key == "next" and m.phase == "won" { start(m.seed + 1, m.difficulty) }
+    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
     else if key == "n" { settle(tick({ ..m, path: "${m.path}n" })) }
     else if key == "g" { settle(burn_out({ ..m, path: "${m.path}g" })) }
+    else if key == "h" and m.breaks > 0 and hint_cell(m) != missing { { ..m, cursor: hint_cell(m), path: "${m.path}h" } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "x" { clear(m) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
@@ -322,8 +357,9 @@ wind_text = |m| {
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "The fire is out and you saved ${saved(m).to_str()} squares!" }
-    else if m.phase == "lost" { "The fire is out, but only ${saved(m).to_str()} squares were saved. Reset to retry." }
+    if m.phase == "won" { "The fire is out and you saved ${saved(m).to_str()} squares! Grade ${grade(m)}. Next for a new forest." }
+    else if m.phase == "lost" { "The fire is out, but only ${saved(m).to_str()} squares were saved (grade F). Next for a new forest, Reset to retry." }
+    else if saved(m) < target(m) + 10 { "DANGER: saved squares are near the target ${target(m).to_str()} — every break counts." }
     else if too_close(m, m.cursor) { "Too close to the flames: crews won't clear here." }
     else if m.breaks == 0 { "Out of breaks. N steps a tick, G lets it burn out." }
     else if m.clock == 0 { "Place firebreaks, then N steps a tick or G lets it burn." }
@@ -333,7 +369,7 @@ view : Model -> Str
 view = |m| {
     status = "Breaks left ${m.breaks.to_str()}  Saved ${saved(m).to_str()} of ${burnable(m).to_str()}  Target ${target(m).to_str()}  Burnt ${burnt(m).to_str()}"
     hint = if m.phase == "won" { "Next for a new forest  Reset to retry" } else if m.phase != "in_progress" { "Reset to retry" } else if m.path == "" { "WASD/arrows move  X break  N step  G burn  V level" } else { "WASD/arrows move  X break  N step  G burn" }
-    buttons = "[^] [<] [v] [>]  [X break]  [N step]  [G burn]  [Reset]"
+    buttons = "[^] [<] [v] [>]  [Break]  [Step]  [Burn]  [Hint]  [Next]  [Reset]"
     "WILDFIRE  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${wind_text(m)}\n${board(m)}\n${status}\n${notice(m)}\n${buttons}\n${hint}"
 }
 
@@ -394,7 +430,7 @@ expect {
     burnt(five) == 8 and saved(five) == 122 and Str.contains(view(five), "\n \" T T \" , , T o>* * * , o . , T\n")
 }
 expect Str.contains(view(init(0)), "WILDFIRE  Normal  tick 0  1420 pts\nWind light, blowing south\n o \" o o \" T , \" \" T , , \" \" \" ,\n")
-expect Str.contains(view(init(0)), "\nBreaks left 12  Saved 142 of 144  Target 44  Burnt 0\nPlace firebreaks, then N steps a tick or G lets it burn.\n[^] [<] [v] [>]  [X break]  [N step]  [G burn]  [Reset]\nWASD/arrows move  X break  N step  G burn  V level")
+expect Str.contains(view(init(0)), "\nBreaks left 12  Saved 142 of 144  Target 44  Burnt 0\nPlace firebreaks, then N steps a tick or G lets it burn.\n[^] [<] [v] [>]  [Break]  [Step]  [Burn]  [Hint]  [Next]  [Reset]\nWASD/arrows move  X break  N step  G burn  V level")
 expect Str.contains(view(play(init(0), route_zero)), "The fire is out and you saved 59 squares!") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1640")
 expect play(init(0), "v").difficulty == 3 and play(init(0), "dv").difficulty == 2 and play(init(0), "vvv") == init(0)
 expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero) and init(95) == init(5)
@@ -411,3 +447,23 @@ expect {
     nxt.seed == 1 and nxt.phase == "in_progress" and update(init(0), 1, "next") == init(0)
 }
 expect points(play(init(0), "nnnnn")) > 0 and points(init(0)) == 1420
+
+# Lane UB: word/button aliases, hint ring, next after a loss, grade.
+expect update(init(0), 1, "break") == update(init(0), 1, "x")
+    and update(init(0), 1, "step") == update(init(0), 1, "n")
+    and update(init(0), 1, "burn") == update(init(0), 1, "g")
+    and update(init(0), 1, "level").difficulty == 3
+expect {
+    hinted = update(init(0), 1, "hint")
+    hinted.path == "h" and !too_close(hinted, hinted.cursor)
+        and state_at(hinted, hinted.cursor) == 0 and fuel_at(hinted.land, hinted.cursor) > 0
+        and restore(snapshot(hinted)) == hinted
+        and update(hinted, 1, "break").breaks == 11
+}
+expect {
+    lost = play(init(0), "g")
+    lost.phase == "lost" and update(lost, 1, "next").seed == 1
+        and update(lost, 1, "next").phase == "in_progress"
+        and Str.contains(view(lost), "Next for a new forest")
+        and grade(play(init(0), route_zero)) == "B"
+}

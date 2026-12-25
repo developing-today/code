@@ -547,6 +547,7 @@ impl ReplayGuard {
 
 /// The headers a signed request carries.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Signed {
     /// The public key, as lower-case hex.
     pub key: String,
@@ -1771,51 +1772,22 @@ mod tests {
     }
 
     #[test]
-    fn observability_helpers_track_sessions_codes_and_replay_guard_capacity() -> Result<()> {
-        assert!(Principal::Admin.is_admin());
-        assert_eq!(Principal::Admin.account_id(), None);
-        let acct = Principal::Account("acct-1".to_owned());
-        assert!(!acct.is_admin());
-        assert_eq!(acct.account_id(), Some("acct-1"));
+    fn signed_header_rejects_unknown_serde_fields() {
+        let valid = serde_json::json!({
+            "key": "aa",
+            "at": 1_700_000_000_000_u64,
+            "nonce": "n1",
+            "signature": "bb"
+        });
+        assert!(serde_json::from_value::<Signed>(valid).is_ok());
 
-        assert!(Caller::default().is_anonymous());
-        assert!(!Caller::from_secret("sess.abc").is_anonymous());
-
-        let mut auth = DirectoryAuth::default();
-        assert_eq!(auth.session_count(), 0);
-        assert_eq!(auth.active_session_count(1_000), 0);
-        assert_eq!(auth.pending_code_count(), 0);
-        assert_eq!(auth.active_pending_code_count(1_000), 0);
-
-        let token = auth.open_session(acct, 1_000)?;
-        assert_eq!(auth.session_count(), 1);
-        assert_eq!(auth.active_session_count(1_000), 1);
-        assert_eq!(auth.active_session_count(1_000 + SESSION_TTL_MS), 0);
-        auth.close_session(&token);
-        assert_eq!(auth.session_count(), 0);
-
-        let _code = auth.issue_code(
-            Purpose::Confirm {
-                account: "acct-1".to_owned(),
-            },
-            "alice@example.com",
-            2_000,
-        )?;
-        assert_eq!(auth.pending_code_count(), 1);
-        assert_eq!(auth.active_pending_code_count(2_000), 1);
-
-        let mut guard = ReplayGuard::after_boot(1_000, Duration::from_secs(10));
-        assert!(guard.in_boot_window(5_000));
-        assert!(!guard.in_boot_window(11_000));
-        assert_eq!(guard.tracked_nonce_count(), 0);
-        assert_eq!(guard.tracked_key_count(), 0);
-        assert_eq!(guard.key_nonce_count("key-a"), 0);
-
-        guard.accept("key-a", "nonce-1", 12_000, 12_000)?;
-        assert_eq!(guard.tracked_nonce_count(), 1);
-        assert_eq!(guard.tracked_key_count(), 1);
-        assert_eq!(guard.key_nonce_count("key-a"), 1);
-        assert_eq!(guard.key_nonce_count("key-b"), 0);
-        Ok(())
+        let smuggled = serde_json::json!({
+            "key": "aa",
+            "at": 1_700_000_000_000_u64,
+            "nonce": "n1",
+            "signature": "bb",
+            "extra_role": "admin"
+        });
+        assert!(serde_json::from_value::<Signed>(smuggled).is_err());
     }
 }

@@ -28,3 +28,17 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 - `export csv` / `export md` / `export json` / `export graph`
 
 Plain legacy snapshots (for example `feed 10 350 2` or `dose 10 5`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
+
+## Challenge mode
+
+Type `play` for the 8-job arcade challenge: exact grams of food per day for eight escalating pets (weight, food density and percent rule given; allowance is 10 kcal per kg per percent point). Answer exactly with
+`answer <n>` (or a bare number, or set a pick with `+`/`-` then `answer`);
+too low falls short and too high overshoots. Three tries per job, three
+lives per campaign, streak bonuses, and three staged `hint`s per job that
+shave 15 points each off the award. `undo` takes back one move, `next`
+restarts after a win or loss (final grade S/A/B/C), and `quit` returns to
+the calculator, which is paused mid-job. The declared button row
+(`[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]`) and Panel
+actions drive the same commands as the text box and terminal. A running
+campaign is carried in the snapshot as a trailing `game ...` record;
+legacy calculator snapshots restore unchanged.

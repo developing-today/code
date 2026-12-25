@@ -17,11 +17,11 @@ Declared in [`app.toml`](app.toml):
 
 ## Commands and host contract
 
-- **Gameplay**: `a` (aim `<`), `d` (aim `>`), `s` (brake `|`), `x` or `w` (launch when `frame == 0`), `tick` (advance one 320 ms step), `reset` (reinitialize to `init(0)`). The game also accepts JSON capability events `{"cap":"time.tick",...}` up to 512 UTF-8 bytes.
+- **Gameplay**: `a` (aim `<`), `d` (aim `>`), `s` (brake `|`), `x` or `w` (launch when `frame == 0`), `p`/`pause`/`resume` (toggle pause), `help`/`?` (toggle controls help), `tick` (advance one 320 ms step), `reset` (reinitialize to `init(0)`). The game also accepts JSON capability events `{"cap":"time.tick",...}` up to 512 UTF-8 bytes.
 - **Stdio inspection**: `records` in `stdio/main.roc` switches the view to `Game.program.records` JSON until the next input line.
-- **Capabilities (`wants`)**: Returns `{"v":1,"subscribe":["time.tick:320"],"requests":[]}` while a run is active, and `{}` once won (`bells == 5`) or lost (`lives == 0`).
-- **Records (`records`)**: Emits JSON with `bells`, `lives`, and `app_result` (`app_id: "bellhop-peak"`, `result_kind: "completion"`, `players: ["courier"]`, `score`, `outcome` in `in_progress` | `won` | `lost`, and `summary`).
-- **Snapshots (`snapshot` / `restore`)**: Serializes `{"v":1,"x":...,"y":...,"aim":...,"frame":...,"bells":...,"lives":...}` (at most 96 UTF-8 bytes). `restore` validates bounds and canonical round-trip equality against `snapshot`, falling back to `init(0)` on invalid input.
+- **Capabilities (`wants`)**: Returns `{"v":1,"subscribe":["time.tick:..."],"requests":[]}` while a run is active and unpaused, and `{}` when paused, won (`bells == 5`), or lost (`lives == 0`).
+- **Records (`records`)**: Emits JSON with `bells`, `lives`, `paused`, and `app_result` (`app_id: "bellhop-peak"`, `result_kind: "completion"`, `players: ["courier"]`, `score`, `outcome` in `in_progress` | `won` | `lost`, and `summary`).
+- **Snapshots (`snapshot` / `restore`)**: Serializes `v:2` JSON (with `"paused":true` when paused, at most 260 UTF-8 bytes) and still restores legacy `v:1` snapshots. `restore` strictly validates boolean `"paused"`, bounds, and canonical round-trip equality against `snapshot`, falling back to `init(0)` on invalid input.
 
 ## Build and test
 

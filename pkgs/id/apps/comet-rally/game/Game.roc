@@ -13,7 +13,7 @@ Pilot : { lane : U64, row : U64, gates : U64, hits : U64, power : U64 }
 Model : {
     seed : U64, difficulty : U64, driver : Pilot, amber : Pilot, blue : Pilot,
     turns : U64, phase : Str, path : Str,
-    attempts : List(Overlay.Attempt), inspect : Str,
+    attempts : List(Overlay.Attempt), inspect : Str, paused : Bool,
 }
 
 
@@ -39,24 +39,47 @@ layout = |m, _width, _height| view(m)
 wants : Model -> Str
 wants = |m| {
     ms = if m.difficulty == 1 { 720 } else if m.difficulty == 3 { 420 } else { 540 }
-    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)
+    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)
 }
 
 level : Model -> Str
 level = |m| Record.level_name(m.difficulty)
 
+## Word/button aliases canonicalise to the tape keys, so the declared
+## [Go] [Brake] [Boost] [Shift L/R] buttons and arrow keys actually drive.
+alias : Str -> Str
+alias = |key|
+    if key == "go" or key == "up" { "w" }
+    else if key == "brake" or key == "down" { "s" }
+    else if key == "boost" { "x" }
+    else if key == "shift l" or key == "left" { "q" }
+    else if key == "shift r" or key == "right" { "e" }
+    else if key == "steer l" { "a" }
+    else if key == "steer r" { "d" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = alias(raw)
+    if key == "reset" { { ..init(m.seed), difficulty: m.difficulty } }
+    else if key == "next" and m.phase != "in_progress" {
+        { ..init(m.seed + 1), difficulty: m.difficulty, attempts: m.attempts }
+    }
     else if key == "retry" { retry_run(m) }
     else if key == "trace" { { ..m, inspect: if m.inspect == "trace" { "" } else { "trace" } } }
     else if key == "graph" { { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } } }
+    else if key == "help" or key == "?" { { ..m, inspect: if m.inspect == "help" { "" } else { "help" } } }
     else if m.phase != "in_progress" { m }
+    else if key == "pause" { { ..m, paused: Bool.True, inspect: "" } }
+    else if key == "resume" { { ..m, paused: Bool.False, inspect: "" } }
+    else if key == "p" or key == "P" { { ..m, paused: !m.paused, inspect: "" } }
+    else if m.paused { m }
     else if m.turns > 0 and RocCap.is_beat(key) { { ..step(m, "w"), inspect: "" } }
     else if key == "v" and m.path == "" {
         { ..m, difficulty: 1 + m.difficulty % 3, inspect: "" }
     }
     else { { ..step(m, key), inspect: "" } }
+}
 
 pilot_frame : U64, Pilot, Str -> Overlay.Frame
 pilot_frame = |turn, p, state| {
@@ -203,9 +226,10 @@ retry_run = |m| {
 records : Model -> Str
 records = |m| {
     points = score(m).to_str()
+    paused_json = if m.paused { "true" } else { "false" }
     summary = "Comet Rally ${m.phase} on ${level(m)}, ${points} points"
     result = "{\"app_id\":\"comet-rally\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"paused\":${paused_json},\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
@@ -213,8 +237,12 @@ play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # Only accepted turns enter the replay. A fixed header stores the seed
 # and initial difficulty independently of how often V was pressed.
+# A trailing 'P' marks an in-progress paused race.
 snapshot : Model -> Str
-snapshot = |m| "CR1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| {
+    suffix = if m.paused { "P" } else { "" }
+    "CR1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}${suffix}"
+}
 
 digit : List(U8), U64 -> U64
 digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: offset, len: 1 }))) {
@@ -224,7 +252,10 @@ digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, {
 
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
+    raw_bytes = Str.to_utf8(text)
+    raw_len = List.len(raw_bytes)
+    is_paused = raw_len >= 6 and (List.get(raw_bytes, raw_len - 1) ?? 0) == 80
+    bytes = if is_paused { List.drop_last(raw_bytes, 1) } else { raw_bytes }
     if List.len(bytes) < 5 or List.len(bytes) > 53 {
         init(0)
     } else {
@@ -234,7 +265,8 @@ restore = |text| {
             init(0)
         } else {
             replay = play({ ..start, difficulty: difficulty }, RocText.text_of(List.drop_first(bytes, 5)))
-            if snapshot(replay) == text { replay } else { init(0) }
+            resumed = if is_paused and replay.phase == "in_progress" { { ..replay, paused: Bool.True } } else { replay }
+            if snapshot(resumed) == text { resumed } else { init(0) }
         }
     }
 }
@@ -247,7 +279,7 @@ init : U64 -> Model
 init = |seed| {
     seed: seed % 2, difficulty: 2, driver: car(2), amber: car(1), blue: car(3),
     turns: 0, phase: "in_progress", path: "",
-    attempts: [], inspect: "",
+    attempts: [], inspect: "", paused: Bool.False,
 }
 
 gate : U64, U64 -> U64
@@ -357,6 +389,8 @@ view = |m| {
         replay_trace_json(m)
     } else if m.inspect == "graph" {
         graph_records_json(m)
+    } else if m.inspect == "help" {
+        "COMET RALLY  HELP\nControls: Q/E shift lane (free)  A/D steer+go  W go  S brake  X boost\nP/pause freezes race clock. V cycles skill before play.\nRetry records your ghost trace; Reset restarts this seed.\nSend ? or help again, or take any action, to resume view."
     } else {
         # Camera clamps at the finish: near row 48 the view stops scrolling
         # past the line instead of filling with blank rows beyond it.
@@ -368,12 +402,21 @@ view = |m| {
             "|${road}|"
         })
         board = Str.join_with(rows, "\n")
+        paused_tag = if m.paused { "  PAUSED" } else { "" }
         hint =
-            if m.phase == "won" { "WIN! First over the line." }
-            else if m.driver.hits == 3 { "Hull cracked. Reset to retry." }
-            else if m.phase == "lost" { "Outpaced. Reset to retry." }
-            else { "* gate  + charge  # impact" }
-        "COMET RALLY  ${level(m)}  ${score(m).to_str()} pts\n${board}\nYou ${m.driver.row.to_str()}/48  A ${m.amber.row.to_str()}  B ${m.blue.row.to_str()}\nPower ${m.driver.power.to_str()}  Hull ${(3 - m.driver.hits).to_str()}  Gates ${m.driver.gates.to_str()}/6\n${hint}\nQ/E shift  A/D steer+go  W go  S brake  X boost\nV skill before play  retry  trace  graph"
+            if m.phase == "won" { "WIN! First over the line. Next for the mirror track." }
+            else if m.driver.hits == 3 { "Hull cracked. Use Retry or Reset below." }
+            else if m.phase == "lost" { "Outpaced. Next for the mirror track, Retry or Reset below." }
+            else if m.paused { "PAUSED — P/pause resume, Retry/Reset restart." }
+            else if m.driver.hits == 2 { "DANGER: hull critical — one more impact ends the race. Next gate lane ${gate(m.seed, m.driver.row).to_str()}." }
+            else if m.amber.row > m.driver.row + 6 or m.blue.row > m.driver.row + 6 { "DANGER: a rival is pulling away — boost through the next gate (lane ${gate(m.seed, m.driver.row).to_str()})." }
+            else { "Goal: row 48 first. Next gate lane ${gate(m.seed, m.driver.row).to_str()}  * gate  + charge  # impact" }
+        controls = "Controls: Q/E shift  A/D steer+go  W go  S brake  X boost  V skill  P pause  ? help"
+        buttons =
+            if m.phase != "in_progress" { "[Next] [Retry] [Reset] [Trace] [Graph] [Help]" }
+            else if m.paused { "[P resume] [Retry] [Reset] [Help]" }
+            else { "[Shift L] [Shift R] [Go] [Brake] [Boost] [P pause] [Help] [Retry] [Reset] [Trace] [Graph]" }
+        "COMET RALLY  ${level(m)}  ${score(m).to_str()} pts${paused_tag}\n${board}\nYou ${m.driver.row.to_str()}/48  A ${m.amber.row.to_str()}  B ${m.blue.row.to_str()}\nPower ${m.driver.power.to_str()}  Hull ${(3 - m.driver.hits).to_str()}  Gates ${m.driver.gates.to_str()}/6\n${hint}\n${controls}\n${buttons}"
     }
 }
 
@@ -412,7 +455,7 @@ expect {
 # Oracles: UI and records reflect the same state, the difficulty ring
 # has three entries, and the snapshot is a canonical replay.
 expect level(init(0)) == "Normal" and level(play(init(0), "v")) == "Hard" and level(play(init(0), "vv")) == "Easy"
-expect play(init(0), "vvv?") == init(0)
+expect play(init(0), "vvvz") == init(0)
 expect update(init(0), 0, "tick") == init(0)
 expect update(finish, 1, "reset") == init(0)
 expect play(finish, "vwasdx") == finish
@@ -446,3 +489,65 @@ expect {
 }
 expect JsonText.quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
 
+# Oracle: pause freezes ticks and steps, drops time.tick subscription,
+# resumes cleanly, round-trips paused snapshots, and rejects double-P.
+expect {
+    racing = play(init(0), "aw")
+    paused = update(racing, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "w") == paused
+        and Str.contains(wants(paused), "\"subscribe\":[]")
+        and Str.contains(wants(racing), "time.tick")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[P resume]")
+        and Str.contains(records(paused), "\"paused\":true")
+        and restore(snapshot(paused)) == paused
+        and restore("${snapshot(paused)}P") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(finish, 1, "pause") == finish
+}
+
+# Oracle: help toggles without mutating race state, clears on next move, and
+# crashed view exposes visible [Retry] and [Reset] buttons (Doc #3 #41).
+expect {
+    racing = play(init(0), "aw")
+    helped = update(racing, 1, "help")
+    closed = update(helped, 1, "?")
+    acted = update(helped, 1, "w")
+    wreck = play(init(0), "aaaaaaaaaaaaaaaa")
+    helped.inspect == "help"
+        and helped.turns == racing.turns
+        and closed == racing
+        and acted.inspect == ""
+        and acted.turns == racing.turns + 1
+        and Str.contains(view(helped), "COMET RALLY  HELP")
+        and Str.contains(view(init(0)), "Controls: Q/E shift")
+        and Str.contains(view(wreck), "[Retry] [Reset]")
+        and Str.contains(view(wreck), "Hull cracked. Use Retry or Reset below.")
+}
+
+
+# Lane UB: button/word aliases drive, next mirror track, reset keeps skill.
+expect update(init(0), 1, "go") == update(init(0), 1, "w")
+    and update(init(0), 1, "brake") == update(init(0), 1, "s")
+    and update(init(0), 1, "boost") == update(init(0), 1, "x")
+    and update(init(0), 1, "shift l") == update(init(0), 1, "q")
+    and update(init(0), 1, "right") == update(init(0), 1, "e")
+    and play(init(0), "go") == init(0)
+expect {
+    nxt = update(finish, 1, "next")
+    nxt.seed == 1 and nxt.phase == "in_progress" and nxt.turns == 0
+        and update(init(0), 1, "next") == init(0)
+        and Str.contains(view(finish), "[Next]")
+}
+expect update(play(init(0), "v"), 1, "reset").difficulty == 3
+    and update(play(init(0), "v"), 1, "reset").seed == 0
+expect Str.contains(view(init(0)), "Goal: row 48 first. Next gate lane")

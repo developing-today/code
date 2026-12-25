@@ -4,6 +4,10 @@ Enter `calc` followed by the total rise in millimetres, the step count and the g
 
 The total rise must divide evenly by the step count so every step is identical. Total rise 100 to 10,000 mm, steps 2 to 100, going 100 to 600 mm. Invalid entries leave the previous plan intact.
 
+## Challenge
+
+Type `challenge` to start a six-round arcade game drawn from the calculator's own math, escalating from riser height and step/tread counts through the 2R+G comfort rule and total run to an exact stringer length. Answer each round with a bare number or `answer <n>` (an exact integer, in millimetres where the prompt says so), then type `next` to advance — skipping an unanswered round is not allowed. Correct answers earn 100–350 points by round plus a streak bonus of 25 points per consecutive win; a wrong answer costs 50 points and one of three lives, with a `DANGER` warning on the last life. `hint` costs 30 points once per round (repeat hints are free) and gives the formula plus a range containing the answer. Finishing with at least four wins is a `WIN`, anything else a `LOSE`, with a grade from S (six wins) to F. After game over, `next` starts a harder run at the next level — larger dimensions and 25 extra points per round — while `challenge` retries at level 1. The view shows a goal/score line and a `[Challenge] [Hint] [Next] [Help] [Reset]` button row; the calculator and workspace keep working during and after a game, and snapshots round-trip an in-progress challenge while legacy `calc ...` snapshots restore exactly as before.
+
 ## Workspace & ASCII Diagram
 
 This `featured` utility includes `id-utility-kit` workspace support:
@@ -17,7 +21,7 @@ This `featured` utility includes `id-utility-kit` workspace support:
 
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. Declared in `app.toml` (`id = "stair-stringer"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/stair-stringer`, `wasm_bundle = "web/stair-stringer-web.wasm"`): `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`; 25 inline `expect` checks). A host can save the canonical snapshot string, which restores strictly and falls back to the initial state on malformed input.
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. Declared in `app.toml` (`id = "stair-stringer"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/stair-stringer`, `wasm_bundle = "web/stair-stringer-web.wasm"`): `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`; 34 inline `expect` checks). A host can save the canonical snapshot string, which restores strictly and falls back to the initial state on malformed input.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 

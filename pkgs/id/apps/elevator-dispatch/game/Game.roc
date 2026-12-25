@@ -299,14 +299,59 @@ normalize = |key|
     else if key == "left" { "a" } else if key == "right" { "d" }
     else if key == "step" { "n" } else if key == "run" { "g" }
     else if key == "edit" { "e" } else if key == "level" { "v" }
+    else if key == "hint" { "h" } else if key == "[help]" { "help" }
     else { key }
+
+help_text : Str
+help_text = "Help (?/help): W/S/up/down pick policy row | A/D/left/right adjust | H/hint best nudge | N/step 1 tick | G/run whole day | E/edit rewind after end | V/level cycle difficulty before stepping | undo | next (after end) | reset"
+
+# Hint simulates the whole day for every one-step policy change and
+# applies the best improving nudge through the normal tape keys.
+hint_step : Model -> Model
+hint_step = |m| {
+    wait_for = |policy| {
+        sim = run_out(policy, m.difficulty, fresh_sim(m.seed, m.difficulty))
+        total_wait(sim.riders, sim.clock)
+    }
+    current = wait_for(m.policy)
+    best = List.fold([0, 1, 2, 3, 4, 5, 6, 7], { row: 9, key: "d", wait: current }, |acc, i| {
+        row = i / 2
+        key = if i % 2 == 0 { "a" } else { "d" }
+        v = policy_value(m.policy, row)
+        changed = if key == "d" and v < limit(m, row) { v + 1 } else if key == "a" and v > 0 { v - 1 } else { v }
+        if changed == v {
+            acc
+        } else {
+            wait = wait_for(with_value(m.policy, row, changed))
+            if wait < acc.wait { { row, key, wait } } else { acc }
+        }
+    })
+    if best.row == 9 {
+        m
+    } else {
+        moved = List.fold([0, 1, 2, 3], m, |state, _|
+            if state.cursor < best.row { pick_row(state, "s") }
+            else if state.cursor > best.row { pick_row(state, "w") }
+            else { state })
+        nudge(moved, best.key)
+    }
+}
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key| step(m, normalize(key))
 
 step : Model, Str -> Model
 step = |m, key|
-    if key == "reset" { init(m.seed) }
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "help" or key == "?" { m }
+    else if key == "next" { if m.phase == "in_progress" { m } else { start(m.seed + 1, m.difficulty) } }
+    else if key == "undo" {
+        if m.path == "" { m }
+        else {
+            kept = match Str.from_utf8(List.drop_last(Str.to_utf8(m.path), 1)) { Ok(t) => t Err(_) => "" }
+            play(start(m.seed, m.difficulty), kept)
+        }
+    }
     else if Str.count_utf8_bytes(m.path) >= max_path { m }
     else if m.phase != "in_progress" {
         if key == "e" { { ..rewind(m), path: "${m.path}e" } } else { m }
@@ -315,6 +360,7 @@ step = |m, key|
     else if key == "g" { settle({ ..m, path: "${m.path}g" }, run_out(m.policy, m.difficulty, as_sim(m))) }
     else if m.clock != 0 { m }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
+    else if key == "h" { hint_step(m) }
     else if key == "w" or key == "s" { pick_row(m, key) }
     else if key == "a" or key == "d" { nudge(m, key) }
     else { m }
@@ -386,11 +432,13 @@ view = |m| {
     rules = Str.join_with(List.map(RocList.indices(4), |row| policy_line(m, row)), "\n")
     status = "Delivered ${delivered(m).to_str()} of ${List.len(m.riders).to_str()}  Wait ${my_wait(m).to_str()}  Longest ${longest_wait(m.riders, m.clock).to_str()}  Baseline ${m.baseline.to_str()}  Goal beat ${m.baseline.to_str()}"
     hint =
-        if m.phase != "in_progress" { "E edit policy" }
-        else if m.clock != 0 { "N step  G run" }
-        else if m.path == "" { "W/S pick  A/D change  N step  G run  V level" }
-        else { "W/S pick  A/D change  N step  G run" }
-    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${tower}\n${rules}\n${status}\n${notice(m)}\n${hint}\n[Up] [Down] [Left] [Right] [Step] [Run] [Edit] [Level]"
+        if m.phase != "in_progress" { "E edit policy  next for a new day" }
+        else if m.clock != 0 { "N step  G run  undo" }
+        else if m.path == "" { "W/S pick  A/D change  H hint  N step  G run  V level" }
+        else { "W/S pick  A/D change  H hint  N step  G run" }
+    grade = if m.phase != "won" { "" } else if m.baseline - my_wait(m) >= 50 { " grade S" } else if m.baseline - my_wait(m) >= 25 { " grade A" } else if m.baseline - my_wait(m) >= 10 { " grade B" } else { " grade C" }
+    danger = if m.phase == "in_progress" and longest_wait(m.riders, m.clock) >= 20 { "\nDANGER: a rider has waited ${longest_wait(m.riders, m.clock).to_str()} ticks!" } else { "" }
+    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts${grade}\n${tower}\n${rules}\n${status}\n${notice(m)}${danger}\n${hint}\n[Up] [Down] [Left] [Right] [Hint] [Step] [Run] [Edit] [Undo] [Next] [Level] [Help]\n${help_text}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -472,3 +520,35 @@ expect update(init(0), 1, "run") == update(init(0), 1, "g")
     and update(init(0), 1, "down") == update(init(0), 1, "s")
     and restore(snapshot(update(init(0), 1, "run"))) == update(init(0), 1, "g")
     and Str.contains(view(init(0)), "[Step] [Run]")
+
+# Lane SM: hint applies a simulated improving nudge, undo/next/grade.
+expect {
+    hinted = update(init(0), 1, "hint")
+    hinted.policy != init(0).policy and restore(snapshot(hinted)) == hinted
+    and update(hinted, 1, "undo").policy == init(0).policy
+    and Str.contains(view(init(0)), "[Hint]")
+    and update(init(0), 1, "next") == init(0)
+    and update(play(init(0), route_zero), 1, "next") == start(1, 2)
+    and Str.contains(view(play(init(0), route_zero)), "grade S")
+    and update(play(start(3, 1), "g"), 1, "reset") == start(3, 1)
+}
+
+# Oracle: help, ?, and [help] are non-mutating across tuning, mid-day, and
+# finished states (never touching path/snapshot) and appear in view.
+expect {
+    m0 = init(0)
+    mid = play(m0, "sdnn")
+    done = play(m0, route_zero)
+    v = view(m0)
+    update(m0, 1, "help") == m0
+    and update(m0, 1, "?") == m0
+    and update(m0, 1, "[help]") == m0
+    and update(mid, 1, "help") == mid
+    and update(mid, 1, "?") == mid
+    and update(done, 1, "help") == done
+    and snapshot(update(mid, 1, "help")) == snapshot(mid)
+    and update(mid, 1, "help").path == "sdnn"
+    and Str.contains(v, "[Help]")
+    and Str.contains(v, "Help (?/help):")
+    and Str.contains(v, "H/hint best nudge")
+}

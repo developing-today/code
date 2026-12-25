@@ -40,3 +40,5 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/elevator-dispatch/stdio/build.
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`; 20 `expect` tests in `game/Game.roc`)
 
 Word/button controls (`up/down/left/right/step/run/edit/level`) mirror WASD/N/G/E/V and replay as the same tape keys.
+
+`hint` simulates the day for every one-step policy change and applies the best improving nudge; `undo` replays the tape without its last key; `next` after a day deals the next seed at the same level; wins carry a grade and long waits raise a DANGER line.

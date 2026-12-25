@@ -1399,6 +1399,202 @@ handle_pass = |m| {
     }
 }
 
+# ---------------------------------------------------------------------------
+# Hint & CPU Autoplay for East (public information only)
+#
+# Everything below reads ONLY East's own hand plus public table state:
+# all discard rivers, all open melds, riichi flags, points, and the dora
+# indicator. It never reads the other seats' closed hands or the wall,
+# so hints and CPU moves cannot leak hidden information (see expects).
+# ---------------------------------------------------------------------------
+
+## Tiles any player at the table can account for: East's hand, every
+## discard river, every open meld, and the dora indicator.
+public_seen_counts : Model -> List(U64)
+public_seen_counts = |m| {
+    east = get_seat(m, 0)
+    discards = List.join(List.map(m.seats, |s| s.discards))
+    meld_tiles = List.join(List.map(m.seats, |s| List.join(List.map(s.melds, open_meld_tiles))))
+    tile_counts(List.join([east.hand, discards, meld_tiles, [m.dora_indicator]]))
+}
+
+## Opponents who have declared riichi (public), as seat indices.
+riichi_opponents : Model -> List(U64)
+riichi_opponents = |m| {
+    List.keep_if([1.U64, 2.U64, 3.U64], |i| get_seat(m, i).riichi)
+}
+
+## A discard is dangerous if some riichi opponent has not discarded it
+## themselves (not genbutsu against them). Public discards only.
+discard_is_danger : Model, U64 -> Bool
+discard_is_danger = |m, tile| {
+    List.any(riichi_opponents(m), |i| !List.contains(get_seat(m, i).discards, tile))
+}
+
+## East tiles that are genbutsu (safe) against every riichi opponent.
+safe_tiles_in_hand : Model -> List(U64)
+safe_tiles_in_hand = |m| {
+    east = get_seat(m, 0)
+    List.keep_if(east.hand, |t| !discard_is_danger(m, t))
+}
+
+## Rough hand-shape score for a closed hand after a discard: melds and
+## pairs first, then two-tile shapes, keeping dora / yakuhai honors.
+## This is a tiebreak heuristic only; exact tenpai/ukeire outrank it.
+hand_shape_score : List(U64), U64, U64 -> U64
+hand_shape_score = |tiles, seat_wind, dora_tile| {
+    counts = tile_counts(tiles)
+    List.fold(range_u64(34), 0.U64, |acc, t| {
+        c = get_u64(counts, t)
+        base = if c >= 3 { 30.U64 } else if c == 2 { 18.U64 } else { 0.U64 }
+        adj = if t < 27 and (t % 9) < 8 and c > 0 and get_u64(counts, t + 1) > 0 { 12.U64 } else { 0.U64 }
+        kan = if t < 27 and (t % 9) < 7 and c > 0 and get_u64(counts, t + 1) == 0 and get_u64(counts, t + 2) > 0 { 6.U64 } else { 0.U64 }
+        dora_bonus = if t == dora_tile { c * 4 } else { 0.U64 }
+        yakuhai = if is_yakuhai_tile(t, seat_wind) and c >= 2 { 8.U64 } else { 0.U64 }
+        acc + base + adj + kan + dora_bonus + yakuhai
+    })
+}
+
+## Best discard for East right now. Ranking: exact tenpai after the
+## discard, then ukeire (unseen copies of the waits, from public
+## counts), then hand shape and tile isolation; discards that are
+## dangerous against a riichi opponent are heavily penalized unless
+## they are the tenpai-making discard.
+choose_hint_discard : Model -> { idx : U64, tile : U64, tenpai : Bool, waits : List(U64), ukeire : U64, danger : Bool, score : I64 }
+choose_hint_discard = |m| {
+    east = get_seat(m, 0)
+    seen = public_seen_counts(m)
+    dora_tile = dora_from_indicator(m.dora_indicator)
+    hand_counts = tile_counts(east.hand)
+    List.fold_with_index(east.hand, { idx: 0.U64, tile: List.get(east.hand, 0) ?? 0, tenpai: Bool.False, waits: [], ukeire: 0.U64, danger: Bool.False, score: -1000000.I64 }, |acc, t, i| {
+        rest = remove_at_u64(east.hand, i)
+        waits = tenpai_waits(rest, List.len(east.melds))
+        tenpai = List.len(waits) > 0
+        ukeire = List.fold(waits, 0.U64, |u, w| {
+            s = get_u64(seen, w)
+            if s < 4 { u + (4 - s) } else { u }
+        })
+        danger = discard_is_danger(m, t)
+        shape = hand_shape_score(rest, east.wind, dora_tile)
+        iso = ai_discard_priority(hand_counts, t)
+        score = (if tenpai { 100000.I64 } else { 0.I64 }) +
+            U64.to_i64_wrap(ukeire) * 1000 +
+            U64.to_i64_wrap(shape) * 2 +
+            U64.to_i64_wrap(iso) -
+            (if danger and tenpai { 200.I64 } else if danger { 5000.I64 } else { 0.I64 })
+        if score > acc.score {
+            { idx: i, tile: t, tenpai, waits, ukeire, danger, score }
+        } else {
+            acc
+        }
+    })
+}
+
+handle_riichi_hint : Model -> Model
+handle_riichi_hint = |m| {
+    east = get_seat(m, 0)
+    notice = match m.stage {
+        NeedDraw => {
+            waits = tenpai_waits(east.hand, List.len(east.melds))
+            if List.len(waits) > 0 {
+                "Hint: draw. Tenpai waits: ${Str.join_with(List.map(waits, tile_code), " ")}."
+            } else {
+                "Hint: draw, then 'hint' again for a discard."
+            }
+        }
+        NeedDiscard => {
+            if m.last_draw != no_tile and can_tsumo_seat(m, 0, m.last_draw) {
+                "Hint: tsumo now - winning hand!"
+            } else if east.riichi {
+                "Hint: in riichi, discard the drawn ${tile_code(m.last_draw)}."
+            } else {
+                h = choose_hint_discard(m)
+                danger_note = if h.danger { " DANGER vs riichi!" } else { "" }
+                if h.tenpai {
+                    "Hint: discard ${tile_code(h.tile)} (#${(h.idx + 1).to_str()}) -> TENPAI waits ${Str.join_with(List.map(h.waits, tile_code), " ")} (ukeire ${h.ukeire.to_str()}).${danger_note}"
+                } else {
+                    "Hint: discard ${tile_code(h.tile)} (#${(h.idx + 1).to_str()}) - best shape/safety.${danger_note}"
+                }
+            }
+        }
+        ClaimOffer(info) => {
+            if info.can_ron {
+                "Hint: ron ${tile_code(info.tile)} now - winning claim!"
+            } else if info.can_pon or info.can_chi {
+                "Hint: pon/chi opens your hand; pass keeps it closed."
+            } else {
+                "Hint: pass - no winning claim on ${tile_code(info.tile)}."
+            }
+        }
+        RoundOver => "Hint: 'next' deals a rematch; 'verify' checks the wall."
+    }
+    { ..m, inspect: "", notice }
+}
+
+## CPU plays East's current decision, one step, through the same
+## handlers a human command uses (so AI turns, claims, and riichi
+## constraints all behave identically). Claims: ron if possible,
+## otherwise pass (never opens the hand blindly).
+handle_cpu : Model -> Model
+handle_cpu = |m| {
+    if m.mode == Shanghai {
+        match shanghai_find_hint(m.shanghai_tiles) {
+            Ok(p) => handle_shanghai_pair({ ..m, inspect: "" }, p.a.to_str(), p.b.to_str())
+            Err(_) => { ..m, notice: "CPU: no free matching pair; use 'undo' or 'reset'." }
+        }
+    } else {
+        east = get_seat(m, 0)
+        match m.stage {
+            NeedDraw => {
+                drawn = handle_riichi_draw(m)
+                if Str.count_utf8_bytes(drawn.notice) <= 71 {
+                    { ..drawn, notice: "CPU: ${drawn.notice}" }
+                } else {
+                    drawn
+                }
+            }
+            NeedDiscard => {
+                if m.last_draw != no_tile and can_tsumo_seat(m, 0, m.last_draw) {
+                    handle_tsumo(m)
+                } else {
+                    idx = if east.riichi {
+                        match resolve_discard_arg(east.hand, tile_code_lower(m.last_draw)) {
+                            Ok(i) => i
+                            Err(_) => 0
+                        }
+                    } else {
+                        choose_hint_discard(m).idx
+                    }
+                    tile = List.get(east.hand, idx) ?? 0
+                    after = handle_riichi_discard(m, (idx + 1).to_str())
+                    prefix = "CPU discarded ${tile_code(tile)}. "
+                    if Str.count_utf8_bytes(prefix) + Str.count_utf8_bytes(after.notice) <= 76 {
+                        { ..after, notice: "${prefix}${after.notice}" }
+                    } else {
+                        after
+                    }
+                }
+            }
+            ClaimOffer(info) => {
+                if info.can_ron {
+                    handle_ron(m)
+                } else {
+                    handle_pass(m)
+                }
+            }
+            RoundOver => { ..m, notice: "CPU: round over - 'next' for a rematch." }
+        }
+    }
+}
+
+## Current points leader (public): seat index and points, first max wins.
+leader_of : Model -> { seat : U64, points : I64 }
+leader_of = |m| {
+    List.fold_with_index(m.points, { seat: 0.U64, points: get_i64(m.points, 0) }, |acc, p, i| {
+        if p > acc.points { { seat: i, points: p } } else { acc }
+    })
+}
+
 ## The board numbers its tiles 00 to 35, so accept "05" as well as "5".
 shanghai_id : Str -> Try(U64, [BadNumber])
 shanghai_id = |text| {
@@ -1542,8 +1738,8 @@ dispatch = |m, raw_cmd| {
                 handle_pass(m)
             }
         }
-        "next" | "round" => {
-            deal_round(
+        "next" | "round" | "rematch" => {
+            dealt = deal_round(
                 m.seed,
                 m.rng,
                 m.round + 1,
@@ -1558,9 +1754,21 @@ dispatch = |m, raw_cmd| {
                 m.shanghai_hint,
                 m.command_log,
             )
+            if m.stage == RoundOver {
+                dealt
+            } else {
+                { ..dealt, notice: "Left round ${m.round.to_str()}; round ${dealt.round.to_str()} dealt. Type 'draw'." }
+            }
         }
         "pair" => handle_shanghai_pair({ ..m, mode: Shanghai, inspect: "" }, arg1, arg2)
-        "hint" => handle_shanghai_hint({ ..m, mode: Shanghai, inspect: "" })
+        "hint" => {
+            if m.mode == Shanghai {
+                handle_shanghai_hint({ ..m, inspect: "" })
+            } else {
+                handle_riichi_hint(m)
+            }
+        }
+        "cpu" | "auto" => handle_cpu(m)
         "undo" => handle_shanghai_undo({ ..m, mode: Shanghai, inspect: "" })
         _ => { ..m, notice: "Unknown command '${verb}'. Type 'help' for commands." }
     }
@@ -1688,15 +1896,42 @@ view_riichi_main = |m| {
         "+------------------------------------------------------------------+",
         "Stage: ${stage_str}",
     ]
+    leader = leader_of(m)
+    east_pts = get_i64(m.points, 0)
+    leader_line = "Goal: top pts | Leader: ${seat_name(leader.seat)} ${leader.points.to_str()} | You: ${east_pts.to_str()} (gap ${(leader.points - east_pts).to_str()})"
+    danger_seats = riichi_opponents(m)
+    danger_line = if List.len(danger_seats) == 0 {
+        []
+    } else {
+        safe = List.take_first(safe_tiles_in_hand(m), 6)
+        safe_str = if List.len(safe) == 0 { "none" } else { Str.join_with(List.map(safe, tile_code), " ") }
+        ["Danger: ${Str.join_with(List.map(danger_seats, seat_name), "+")} in RIICHI | safe: ${safe_str}"]
+    }
+    buttons = match m.stage {
+        NeedDraw => "[Buttons: Draw | Hint | CPU | Hand | Discards | Help]"
+        NeedDiscard => "[Buttons: Discard | Hint | CPU | Riichi | Tsumo | Help]"
+        ClaimOffer(info) => {
+            claims = List.join([
+                if info.can_ron { ["Ron"] } else { [] },
+                if info.can_pon { ["Pon"] } else { [] },
+                if info.can_chi { ["Chi"] } else { [] },
+                ["Pass", "Hint", "CPU", "Help"],
+            ])
+            "[Buttons: ${Str.join_with(claims, " | ")}]"
+        }
+        RoundOver => "[Buttons: Next/Rematch | Verify | Hint | Help]"
+    }
     all_lines = List.join([
         header_lines(m),
         table_lines,
+        [leader_line],
+        danger_line,
         hand_lines,
         wait_line,
         [
             "> ${m.notice}",
-            "Cmd: draw|discard|pon|chi|riichi|tsumo|ron|pass|hand|discards|wall",
-            "     verify | next | mode shanghai | seed <n> | reset | help",
+            buttons,
+            "Cmd: discard <n|code> | mode shanghai | seed <n> | reset",
         ],
     ])
     Str.join_with(all_lines, "\n")
@@ -1831,7 +2066,8 @@ view_shanghai = |m| {
         hint_line,
         [
             "> ${m.notice}",
-            "Cmd: pair <id1> <id2> | hint | undo | mode riichi | reset | help",
+            "[Buttons: Pair | Hint | CPU | Undo | Mode Riichi | Help]",
+            "Cmd: pair <id1> <id2> | hint | cpu | undo | mode riichi | reset",
         ],
     ])
     Str.join_with(lines, "\n")
@@ -1850,11 +2086,13 @@ view_help = |_m| {
         "  pass | p              Pass claim offer and continue AI turns",
         "  hand | discards       Show detailed hand or all 4 discard rivers",
         "  wall | verify         Inspect 136-tile wall & SHA-256 commit",
-        "  next                  Deal next round (keeps conserved points)",
+        "  hint                  Best discard (tenpai/ukeire/riichi safety)",
+        "  cpu | auto            CPU plays East's move (public info only)",
+        "  next | rematch        Deal next round (keeps conserved points)",
         "Shanghai Solitaire mode:",
         "  mode shanghai         Switch to 3-layer solvable turtle board",
         "  pair <id1> <id2>      Remove a matching free pair",
-        "  hint | undo           Show a free pair or undo last removal",
+        "  hint | cpu | undo     Free pair, CPU pair, or undo last removal",
         "General:",
         "  mode riichi | seed <n> | reset | board | help | records",
     ], "\n")
@@ -1988,7 +2226,7 @@ clear_all_shanghai = |start| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (34 tests)
+# Unit & Property Expect Tests (34 numbered + hint/cpu/button tests)
 # ---------------------------------------------------------------------------
 
 # 1. Canonical deck has exactly 136 tiles: 4 copies of every tile ID 0..33.
@@ -2397,4 +2635,145 @@ expect {
         { cleared: m.shanghai_cleared, notice: m.notice }
     }
     List.len(free) > 0 and List.all(free, |a| List.all(free, |b| outcome(two(a.id), two(b.id)) == outcome(a.id.to_str(), b.id.to_str()))) and shanghai_id("007") == Err(BadNumber) and shanghai_id("0") == Ok(0) and shanghai_id("00") == Ok(0)
+}
+
+# 35. Riichi 'hint' stays in Riichi mode and finds the tenpai discard
+# (discard 9s, waits 1p/4p) without changing hand, stage, or points.
+expect {
+    m0 = init(0)
+    east = get_seat(m0, 0)
+    clean_hand = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 22, 22, 26]
+    m1 = { ..set_seat(m0, 0, { ..east, hand: clean_hand }), stage: NeedDiscard, last_draw: 26 }
+    h = choose_hint_discard(m1)
+    m2 = update(m1, 1, "hint")
+    h.tile == 26 and
+        h.tenpai and
+        h.waits == [9, 12] and
+        h.ukeire > 0 and
+        m2.mode == Riichi and
+        m2.stage == NeedDiscard and
+        get_seat(m2, 0).hand == clean_hand and
+        m2.points == m1.points and
+        Str.contains(m2.notice, "TENPAI") and
+        Str.contains(m2.notice, "9s")
+}
+
+# 36. Hint covers draw / claim / round-over stages with legal advice.
+expect {
+    m0 = init(0)
+    east = get_seat(m0, 0)
+    tenpai_hand = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 22, 22]
+    draw_hint = update({ ..set_seat(m0, 0, { ..east, hand: tenpai_hand }), stage: NeedDraw }, 1, "hint")
+    ron_hint = update({ ..m0, stage: ClaimOffer({ tile: 3, from_seat: 2, can_ron: Bool.True, can_pon: Bool.False, can_chi: Bool.False, next_seat: 3 }) }, 1, "hint")
+    over_hint = update({ ..m0, stage: RoundOver }, 1, "hint")
+    Str.contains(draw_hint.notice, "Tenpai waits: 1p 4p") and
+        Str.contains(ron_hint.notice, "ron 4m") and
+        Str.contains(over_hint.notice, "next") and
+        draw_hint.mode == Riichi and
+        ron_hint.mode == Riichi
+}
+
+# 37. CPU autoplay: draws, discards the hinted tenpai tile (AI turns then
+# run), rons a winning claim, passes a non-winning claim, and clears a
+# Shanghai pair. All through the normal handlers.
+expect {
+    m_draw = update(init(0), 1, "cpu")
+    m_disc = update(m_draw, 1, "cpu")
+    east0 = get_seat(init(0), 0)
+    clean_hand = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 22, 22, 26]
+    staged = { ..set_seat(init(0), 0, { ..east0, hand: clean_hand }), stage: NeedDiscard, last_draw: 26 }
+    m_cpu = update(staged, 1, "cpu")
+    ron_hand = [1, 2, 4, 5, 6, 10, 11, 12, 22, 23, 24, 11, 11]
+    ron_staged = {
+        ..set_seat(init(13), 0, { ..get_seat(init(13), 0), hand: ron_hand }),
+        stage: ClaimOffer({ tile: 3, from_seat: 2, can_ron: Bool.True, can_pon: Bool.False, can_chi: Bool.False, next_seat: 3 }),
+    }
+    m_ron = update(ron_staged, 1, "auto")
+    pass_staged = { ..init(13), stage: ClaimOffer({ tile: 3, from_seat: 3, can_ron: Bool.False, can_pon: Bool.True, can_chi: Bool.False, next_seat: 0 }) }
+    m_pass = update(pass_staged, 1, "cpu")
+    m_sh = update(update(init(21), 1, "mode shanghai"), 1, "cpu")
+    List.len(get_seat(m_draw, 0).hand) == 14 and
+        m_draw.stage == NeedDiscard and
+        List.len(get_seat(m_disc, 0).hand) == 13 and
+        List.len(get_seat(m_disc, 0).discards) == 1 and
+        List.contains(get_seat(m_cpu, 0).discards, 26) and
+        List.len(get_seat(m_cpu, 0).hand) == 13 and
+        points_conserved(m_cpu) and
+        m_ron.stage == RoundOver and
+        m_ron.wins == 1 and
+        m_pass.stage == NeedDraw and
+        m_sh.shanghai_cleared == 1
+}
+
+# 38. Hidden information cannot leak: changing South's closed hand and
+# the undealt wall (same public table) changes neither the hint, the
+# chosen discard, nor the rendered view.
+expect {
+    m0 = init(0)
+    east = get_seat(m0, 0)
+    clean_hand = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 22, 22, 26]
+    m_a = { ..set_seat(m0, 0, { ..east, hand: clean_hand }), stage: NeedDiscard, last_draw: 26 }
+    south = get_seat(m_a, 1)
+    m_b1 = set_seat(m_a, 1, { ..south, hand: [33, 33, 33, 32, 32, 32, 31, 31, 31, 30, 30, 30, 29] })
+    m_b = { ..m_b1, wall_full: List.map(m_b1.wall_full, |t| (t + 1) % 34) }
+    hint_a = update(m_a, 1, "hint")
+    hint_b = update(m_b, 1, "hint")
+    pick_a = choose_hint_discard(m_a)
+    pick_b = choose_hint_discard(m_b)
+    hint_a.notice == hint_b.notice and
+        view(m_a) == view(m_b) and
+        pick_a.idx == pick_b.idx and
+        pick_a.tile == pick_b.tile and
+        pick_a.waits == pick_b.waits and
+        pick_a.ukeire == pick_b.ukeire
+}
+
+# 39. View declares a stage-sensitive button row, a goal/leader line,
+# and a danger line naming riichi opponents and genbutsu-safe tiles.
+expect {
+    m0 = init(0)
+    v_draw = view(m0)
+    v_discard = view(update(m0, 1, "draw"))
+    v_claim = view({ ..m0, stage: ClaimOffer({ tile: 3, from_seat: 2, can_ron: Bool.True, can_pon: Bool.False, can_chi: Bool.False, next_seat: 3 }) })
+    v_over = view({ ..m0, stage: RoundOver })
+    leader_m = { ..m0, points: [20000, 30000, 25000, 25000] }
+    east = get_seat(m0, 0)
+    south = get_seat(m0, 1)
+    clean_hand = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 22, 22, 26]
+    danger_m = set_seat(
+        set_seat(m0, 0, { ..east, hand: clean_hand }),
+        1,
+        { ..south, riichi: Bool.True, discards: [0] },
+    )
+    v_danger = view({ ..danger_m, stage: NeedDiscard, last_draw: 26 })
+    hint_danger = update({ ..danger_m, stage: NeedDiscard, last_draw: 26 }, 1, "hint")
+    Str.contains(v_draw, "[Buttons: Draw | Hint | CPU") and
+        Str.contains(v_discard, "[Buttons: Discard | Hint | CPU") and
+        Str.contains(v_claim, "[Buttons: Ron | Pass | Hint | CPU") and
+        Str.contains(v_over, "[Buttons: Next/Rematch") and
+        Str.contains(v_draw, "Leader: East 25000") and
+        Str.contains(view(leader_m), "Leader: South 30000") and
+        Str.contains(view(leader_m), "(gap 10000)") and
+        Str.contains(v_danger, "Danger: South in RIICHI") and
+        Str.contains(v_danger, "safe: 1m") and
+        Str.contains(hint_danger.notice, "DANGER vs riichi") and
+        List.all([v_draw, v_discard, v_claim, v_over, v_danger], |v| !has_escape(v) and max_line_len(v) <= 78)
+}
+
+# 40. 'rematch' after round over deals the next round keeping points;
+# 'next' mid-round says the round was left. Snapshot replay of the new
+# hint/cpu verbs round-trips under the unchanged RM1 format.
+expect {
+    m0 = { ..init(7), stage: RoundOver, points: [30000, 20000, 25000, 25000] }
+    m1 = update(m0, 1, "rematch")
+    m_left = update(init(7), 1, "next")
+    played = play(init(42), ["hint", "cpu", "hint", "cpu", "hint", "cpu"])
+    m1.round == 2 and
+        m1.stage == NeedDraw and
+        m1.mode == Riichi and
+        m1.points == [30000, 20000, 25000, 25000] and
+        points_conserved(m1) and
+        Str.contains(m_left.notice, "Left round 1") and
+        Str.starts_with(snapshot(played), "RM1:") and
+        same_model(restore(snapshot(played)), played)
 }

@@ -17,7 +17,7 @@ Declared in `app.toml` (`id = "compass-flip"`, `version = "0.1.0"`, `primary_gen
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/compass-flip-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
-- **Tests:** 7 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
+- **Tests:** 8 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

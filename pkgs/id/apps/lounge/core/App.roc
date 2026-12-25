@@ -18,6 +18,15 @@ Model : {
     workspace_view : ViewMode,
     message : Str,
     ok : Bool,
+    game_round : U64,
+    game_total : U64,
+    game_score : U64,
+    game_streak : U64,
+    game_best : U64,
+    game_served : U64,
+    game_patience : U64,
+    game_seed : U64,
+    game_hint : Bool,
 }
 
 App := {}.{
@@ -50,7 +59,7 @@ App := {}.{
 app_id = "lounge"
 history_cap = 32
 max_ascii_cols = 78
-ws_help = "Lounge workspace: status, example, reset, preset save|load|del <name>, preset defaults, presets, history [clear], pin a|b [seq], pin clear, compare, undo, redo, export csv|md|json|graph."
+ws_help = "Lounge: [play] host-the-shift game ([greet] [serve] [music] [quiet] [hint]), status, example, reset, preset save|load|del <name>, preset defaults, presets, history [clear], pin a|b [seq], pin clear, compare, undo, redo, export csv|md|json|graph."
 
 init : U64 -> Model
 init = |_seed| {
@@ -62,6 +71,15 @@ init = |_seed| {
     workspace_view: Status,
     message: "",
     ok: Bool.True,
+    game_round: 0,
+    game_total: 0,
+    game_score: 0,
+    game_streak: 0,
+    game_best: 0,
+    game_served: 0,
+    game_patience: 0,
+    game_seed: 0,
+    game_hint: Bool.False,
 }
 
 status_input : U64, U64, Str -> Str
@@ -150,6 +168,103 @@ handle_json_event = |model, ev| {
     }
 }
 
+
+## Host-the-shift game: 10 guests arrive one at a time, each wanting one
+## of greet / serve / music / quiet (clued by their line). Match it for
+## 100 + streak bonus; a miss costs patience (3 misses end the shift
+## early). [hint] names the want for 25. Score 600+ wins; [next] is a
+## busier 12-guest shift.
+guest_names : List(Str)
+guest_names = ["Ada", "Bo", "Cy", "Dee", "Eli", "Fay", "Gil", "Hal", "Ida", "Jay", "Kim", "Lou"]
+
+guest_clues : List(Str)
+guest_clues = [
+    "hovers by the door, hoping someone says hello",
+    "keeps glancing at the empty snack table",
+    "taps a foot, listening for a tune",
+    "winces at every loud laugh, book in hand",
+]
+
+want_names : List(Str)
+want_names = ["greet", "serve", "music", "quiet"]
+
+game_active : Model -> Bool
+game_active = |m| m.game_round >= 1 and m.game_round <= m.game_total
+
+guest_want : Model -> U64
+guest_want = |m| (m.game_seed * 31 + m.game_round * 17 + m.game_round * m.game_round * 7) % 4
+
+guest_name : Model -> Str
+guest_name = |m| List.get(guest_names, (m.game_seed + m.game_round * 5) % List.len(guest_names)) ?? "Guest"
+
+game_grade : U64 -> Str
+game_grade = |score| if score >= 1200 { "S" } else if score >= 900 { "A" } else if score >= 600 { "B" } else if score >= 350 { "C" } else { "D" }
+
+game_prompt : Model -> Str
+game_prompt = |m| {
+    clue = List.get(guest_clues, guest_want(m)) ?? ""
+    hint = if m.game_hint { " Hint: they want ${List.get(want_names, guest_want(m)) ?? ""}." } else { "" }
+    danger = if m.game_patience == 1 { " DANGER: one more miss ends the shift." } else { "" }
+    "SHIFT guest ${m.game_round.to_str()}/${m.game_total.to_str()} score ${m.game_score.to_str()} streak ${m.game_streak.to_str()} patience ${m.game_patience.to_str()} (600 wins).\n${guest_name(m)} ${clue}.${hint}${danger}\n[greet] [serve] [music] [quiet] [hint]"
+}
+
+start_game : Model -> Model
+start_game = |model| {
+    busier = model.game_total >= 10 and model.game_round > model.game_total
+    total = if busier { 12 } else { 10 }
+    seed = model.game_seed + model.joins + model.game_score + 3
+    ready = { ..model, game_round: 1, game_total: total, game_score: 0, game_streak: 0, game_best: 0, game_served: 0, game_patience: 3, game_seed: seed, game_hint: Bool.False, ok: Bool.True }
+    { ..ready, workspace_view: Lines([game_prompt(ready)]), message: "Shift started: read each guest and pick what they want." }
+}
+
+game_hint_cmd : Model -> Model
+game_hint_cmd = |model| {
+    if !game_active(model) {
+        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter play to start a shift first." }
+    } else if model.game_hint {
+        { ..model, workspace_view: Lines([game_prompt(model)]), ok: Bool.True, message: "" }
+    } else {
+        next = { ..model, game_hint: Bool.True, game_score: if model.game_score >= 25 { model.game_score - 25 } else { 0 } }
+        { ..next, workspace_view: Lines([game_prompt(next)]), ok: Bool.True, message: "Hint (-25)." }
+    }
+}
+
+serve_guest : Model, U64 -> Model
+serve_guest = |model, action| {
+    if !game_active(model) {
+        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter play to start a shift first." }
+    } else {
+        want = guest_want(model)
+        hit = action == want
+        streak = if hit { model.game_streak + 1 } else { 0 }
+        points = if hit { 100 + model.game_streak * 25 } else { 0 }
+        patience = if hit { model.game_patience } else if model.game_patience > 0 { model.game_patience - 1 } else { 0 }
+        verdict = if hit {
+            "${guest_name(model)} is delighted (+${points.to_str()})."
+        } else {
+            "${guest_name(model)} wanted ${List.get(want_names, want) ?? ""}; patience drops to ${patience.to_str()}."
+        }
+        advanced = {
+            ..model,
+            game_score: model.game_score + points,
+            game_streak: streak,
+            game_best: if streak > model.game_best { streak } else { model.game_best },
+            game_served: model.game_served + (if hit { 1 } else { 0 }),
+            game_patience: patience,
+            game_hint: Bool.False,
+            ok: Bool.True,
+        }
+        if patience == 0 or model.game_round >= model.game_total {
+            done = { ..advanced, game_round: model.game_total + 1 }
+            result = if done.game_score >= 600 { "SHIFT WON" } else { "SHIFT LOST" }
+            { ..done, workspace_view: Lines([verdict, "${result}: score ${done.game_score.to_str()} grade ${game_grade(done.game_score)}, ${done.game_served.to_str()} delighted, best streak ${done.game_best.to_str()}.", "[next] busier shift [play] new shift"]), message: "" }
+        } else {
+            ready = { ..advanced, game_round: model.game_round + 1 }
+            { ..ready, workspace_view: Lines(["${verdict}", game_prompt(ready)]), message: "" }
+        }
+    }
+}
+
 handle_text_command : Model, Str -> Model
 handle_text_command = |model, trimmed| {
     if Str.count_utf8_bytes(trimmed) > 512 {
@@ -159,6 +274,14 @@ handle_text_command = |model, trimmed| {
     } else {
         words = List.drop_if(Str.split_on(trimmed, " "), |w| w == "")
         match words {
+            ["play"] => start_game(model)
+            ["game"] => start_game(model)
+            ["greet"] => serve_guest(model, 0)
+            ["serve"] => serve_guest(model, 1)
+            ["music"] => serve_guest(model, 2)
+            ["quiet"] => serve_guest(model, 3)
+            ["hint"] => game_hint_cmd(model)
+            ["next"] => if model.game_round > model.game_total and model.game_total > 0 { start_game(model) } else { { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Finish the shift first, or enter play to start one." } }
             ["help"] => { ..model, workspace_view: Lines([ws_help]), ok: Bool.True, message: "JSON events: players/joined, time.tick, result." }
             ["status"] => { ..model, workspace_view: Status, ok: Bool.True, message: "" }
             ["reset"] => init(0)
@@ -186,7 +309,7 @@ handle_text_command = |model, trimmed| {
             ["export", "json"] => export_workspace(model, Json)
             ["export", "graph"] => export_workspace(model, Graph)
             ["export", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: export csv | export md | export json | export graph" }
-            _ => model
+            _ => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Unknown command. Use help, or play to host a shift." }
         }
     }
 }
@@ -445,6 +568,9 @@ records = |model| encode_or_crash(
         { key: "joins", value: RocJson.Number(model.joins.to_str()) },
         { key: "denied", value: RocJson.Number(model.denied.to_str()) },
         { key: "last_now", value: RocJson.Number(num_of(model.last_now).to_str()) },
+        { key: "game_score", value: RocJson.Number(model.game_score.to_str()) },
+        { key: "game_served", value: RocJson.Number(model.game_served.to_str()) },
+        { key: "game_round", value: RocJson.Number(model.game_round.to_str()) },
     ]),
 )
 
@@ -498,6 +624,15 @@ snapshot = |model| encode_or_crash(
                     ])),
             ),
         },
+        { key: "game_round", value: RocJson.Number(model.game_round.to_str()) },
+        { key: "game_total", value: RocJson.Number(model.game_total.to_str()) },
+        { key: "game_score", value: RocJson.Number(model.game_score.to_str()) },
+        { key: "game_streak", value: RocJson.Number(model.game_streak.to_str()) },
+        { key: "game_best", value: RocJson.Number(model.game_best.to_str()) },
+        { key: "game_served", value: RocJson.Number(model.game_served.to_str()) },
+        { key: "game_patience", value: RocJson.Number(model.game_patience.to_str()) },
+        { key: "game_seed", value: RocJson.Number(model.game_seed.to_str()) },
+        { key: "game_hint", value: RocJson.Bool(model.game_hint) },
         { key: "slot_a", value: encode_slot_json(model.workspace.slot_a) },
         { key: "slot_b", value: encode_slot_json(model.workspace.slot_b) },
     ]),
@@ -561,6 +696,15 @@ restore = |text| match RocJson.decode(text) {
                 workspace_view: Status,
                 message: "",
                 ok: Bool.True,
+                game_round: num_of(number_field(doc, "game_round")),
+                game_total: num_of(number_field(doc, "game_total")),
+                game_score: num_of(number_field(doc, "game_score")),
+                game_streak: num_of(number_field(doc, "game_streak")),
+                game_best: num_of(number_field(doc, "game_best")),
+                game_served: num_of(number_field(doc, "game_served")),
+                game_patience: num_of(number_field(doc, "game_patience")),
+                game_seed: num_of(number_field(doc, "game_seed")),
+                game_hint: bool_field(doc, "game_hint"),
             }
         }
         _ => init(0)
@@ -809,4 +953,33 @@ expect {
     and is_escape_free_ascii_78(view(json))
     and is_escape_free_ascii_78(view(update(m2, 1, "help")))
     and !Str.contains(view(json), "\u(001b)")
+}
+
+## Host-the-shift game: play to completion, patience, hint, snapshot.
+expect {
+    m1 = update(init(0), 1, "play")
+    game_active(m1) and m1.game_total == 10 and m1.game_patience == 3
+    and Str.contains(view(m1), "[greet]")
+    and Str.contains(view(m1), "SHIFT guest 1/10")
+    and !update(init(0), 1, "greet").ok
+    and !update(init(0), 1, "bogus-command").ok
+}
+expect {
+    done = List.fold(List.repeat(0, 10), update(init(0), 1, "play"), |m, _x| serve_guest(m, guest_want(m)))
+    done.game_served == 10
+    and done.game_score >= 600
+    and Str.contains(view(done), "SHIFT WON")
+    and Str.contains(view(done), "grade")
+    and !game_active(done)
+    and update(done, 1, "next").game_total == 12
+    and restore(snapshot(done)).game_score == done.game_score
+}
+expect {
+    # Three misses exhaust patience and end the shift early.
+    miss = |m| serve_guest(m, (guest_want(m) + 1) % 4)
+    done = miss(miss(miss(update(init(0), 1, "play"))))
+    done.game_patience == 0
+    and !game_active(done)
+    and Str.contains(view(done), "SHIFT LOST")
+    and update(update(init(0), 1, "play"), 1, "hint").game_hint
 }

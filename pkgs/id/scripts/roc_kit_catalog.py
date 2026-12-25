@@ -426,9 +426,13 @@ def _inspect_roc_support(app_dir, program):
         or "apply_settings" in blob
         or "pacifism.start" in blob
     )
+    code = uncomment_manifest(blob)
     has_pause_next_tick = bool(
-        "TickLoop." in blob
-        or ("next_tick" in blob and ("paused" in blob or "pause" in blob))
+        re.search(r"\bTickLoop\.", code)
+        or (
+            re.search(r'(?<!\\)"next_tick"', code)
+            and re.search(r"\bpaused?\b", code)
+        )
     )
     has_snapshot_restore = bool(
         ("snapshot :" in blob and "restore :" in blob)
