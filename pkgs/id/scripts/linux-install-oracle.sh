@@ -248,7 +248,7 @@ is_store_path "$m_store" || {
   exit 1
 }
 
-for tool in sha256sum mktemp date od tr sleep grep head tail wc dirname; do
+for tool in sha256sum mktemp date od tr sleep grep head tail wc dirname ls; do
   command -v "$tool" >/dev/null 2>&1 || {
     verdict FAIL tools "missing-$tool"
     exit 1
@@ -438,10 +438,15 @@ printf 'records: %s bytes\n' "$(wc -c <"$run_dir/records.out" | tr -d ' ')"
 kill "$serve_pid" 2>/dev/null || true
 wait "$serve_pid" 2>/dev/null || true
 serve_pid=""
-shopt -s globstar nullglob
-journals=("$run_dir"/**/journal.jsonl "$run_dir"/.id-worlds/**/journal.jsonl)
-shopt -u globstar nullglob
-[ "${#journals[@]}" -gt 0 ] || fail journal "none-written" "$serve_log"
+# World directories are hidden (.id-worlds), so the search includes dot
+# directories wherever serve put them.
+shopt -s globstar nullglob dotglob
+journals=("$run_dir"/**/journal.jsonl)
+shopt -u globstar nullglob dotglob
+if [ "${#journals[@]}" -eq 0 ]; then
+  ls -laR "$run_dir" | head -n 80 >"$run_dir/tree.txt" 2>&1 || true
+  fail journal "none-written" "$run_dir/tree.txt"
+fi
 inputs=0
 for journal in "${journals[@]}"; do
   dir="$(dirname "$journal")"
