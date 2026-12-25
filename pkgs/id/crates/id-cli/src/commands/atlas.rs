@@ -132,7 +132,10 @@ impl AtlasClient {
                 method: "POST".to_string(),
                 url: format!("{}/v1/search", self.base_url),
                 headers: vec![
-                    ("Authorization".to_string(), format!("Bearer {}", self.token)),
+                    (
+                        "Authorization".to_string(),
+                        format!("Bearer {}", self.token),
+                    ),
                     ("Content-Type".to_string(), "application/json".to_string()),
                 ],
                 body: serde_json::to_vec(&body).context("atlas request body")?,
@@ -140,10 +143,7 @@ impl AtlasClient {
             .await
             .context("atlas search request")?;
         if response.status != 200 {
-            bail!(
-                "atlas search refused: {}",
-                worker_error(&response.body)
-            );
+            bail!("atlas search refused: {}", worker_error(&response.body));
         }
         let payload: Json =
             serde_json::from_slice(&response.body).context("atlas search answer is not JSON")?;
@@ -272,10 +272,7 @@ fn render_text(query: &str, answer: &AtlasAnswer) -> String {
         };
         out.push_str(&format!("\n## {heading}\n"));
         for hit in &group.hits {
-            let score = hit
-                .score
-                .map(|s| format!("[{s:.2}] "))
-                .unwrap_or_default();
+            let score = hit.score.map(|s| format!("[{s:.2}] ")).unwrap_or_default();
             out.push_str(&format!("{score}{}\n", excerpt(&hit.text)));
         }
     }
@@ -322,8 +319,9 @@ pub async fn cmd_atlas(json: bool, command: AtlasCommand) -> Result<()> {
         } => {
             let client = AtlasClient::new(&target)?;
             let query = query.join(" ");
-            let mut http = ReqwestHttp::with_bounds(ATLAS_REQUEST_TIMEOUT, ATLAS_MAX_RESPONSE_BYTES)
-                .context("atlas http client")?;
+            let mut http =
+                ReqwestHttp::with_bounds(ATLAS_REQUEST_TIMEOUT, ATLAS_MAX_RESPONSE_BYTES)
+                    .context("atlas http client")?;
             let answer = client
                 .search(&mut http, &query, limit, no_cache, realtime)
                 .await?;
@@ -434,7 +432,8 @@ mod tests {
         // when set, and no user is ever stated (operator scope).
         let client = AtlasClient::new(&target()).unwrap();
         let mut http = MockHttp::serving(done_payload());
-        client.search(&mut http, "provider quota registry", 10, false, false)
+        client
+            .search(&mut http, "provider quota registry", 10, false, false)
             .await
             .unwrap();
         assert_eq!(http.requests.len(), 1);
@@ -492,7 +491,10 @@ mod tests {
         let rendered_json: Json =
             serde_json::from_str(&render_json("provider quota registry", &answer).unwrap())
                 .unwrap();
-        assert_eq!(rendered_json["groups"][0]["results"][0]["text"], json!("the quota registry lives here"));
+        assert_eq!(
+            rendered_json["groups"][0]["results"][0]["text"],
+            json!("the quota registry lives here")
+        );
     }
 
     #[tokio::test]

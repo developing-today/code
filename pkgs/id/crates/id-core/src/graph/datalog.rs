@@ -349,20 +349,22 @@ fn validate(program: &Program) -> Result<(), DatalogError> {
         }
         for arg in [&rule.head_subject, &rule.head_object] {
             if let Some(name) = arg_var(arg)
-                && !positive_vars.contains(name) {
-                    return Err(DatalogError::InvalidProgram(
-                        "head variable not bound by a positive body literal",
-                    ));
-                }
+                && !positive_vars.contains(name)
+            {
+                return Err(DatalogError::InvalidProgram(
+                    "head variable not bound by a positive body literal",
+                ));
+            }
         }
         for literal in rule.body.iter().filter(|l| l.negated) {
             for arg in [&literal.subject, &literal.object] {
                 if let Some(name) = arg_var(arg)
-                    && !positive_vars.contains(name) {
-                        return Err(DatalogError::InvalidProgram(
-                            "negated variable not bound by a positive body literal",
-                        ));
-                    }
+                    && !positive_vars.contains(name)
+                {
+                    return Err(DatalogError::InvalidProgram(
+                        "negated variable not bound by a positive body literal",
+                    ));
+                }
             }
         }
     }
@@ -391,10 +393,11 @@ fn stratify(program: &Program) -> Result<BTreeMap<Vec<u8>, u32>, DatalogError> {
                 if let Some(&body_stratum) = strata.get(&pred) {
                     let need = body_stratum + u32::from(literal.negated);
                     if let Some(entry) = strata.get_mut(&head)
-                        && *entry < need {
-                            *entry = need;
-                            changed = true;
-                        }
+                        && *entry < need
+                    {
+                        *entry = need;
+                        changed = true;
+                    }
                 }
             }
         }

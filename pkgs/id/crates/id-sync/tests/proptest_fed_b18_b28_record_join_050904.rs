@@ -3,8 +3,8 @@
 //! `federation::slices::b28_takeover_response`, and `federation::record_join`.
 //! Refs #4406, #20785.
 
-use std::collections::{BTreeMap, BTreeSet};
 use id_sync::federation::slices::b20_request_identity::RequestId;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
 use id_core::graph::record::GraphRecord;

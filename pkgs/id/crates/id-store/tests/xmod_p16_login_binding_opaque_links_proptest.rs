@@ -22,7 +22,12 @@ use tempfile::tempdir;
 struct DenyRecovery;
 
 impl RecoveryThreshold for DenyRecovery {
-    fn authorises(&self, _account: &AuthAccount, _statement_hash: &[u8; 32], _proof: &[u8]) -> bool {
+    fn authorises(
+        &self,
+        _account: &AuthAccount,
+        _statement_hash: &[u8; 32],
+        _proof: &[u8],
+    ) -> bool {
         false
     }
 }
