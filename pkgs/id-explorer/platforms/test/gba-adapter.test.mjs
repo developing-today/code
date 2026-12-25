@@ -3284,3 +3284,360 @@ test("Regression R5-1 (R4-1-F1..F3 + R4-2-F1..F2 + O1/O2): Pure-JSON schema guar
   assert.equal(adapter.getDiagnostics().lastErrorCode, null);
 });
 
+// ---------- 12. Round 6 Adversarial Hardening Regression Test (Test 33) ----------
+
+function makeStatefulRollbackCoreWasmR6(caseId) {
+  const wasmHdr = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  const STATE_PTR = 0x00000;
+  const SRAM_PTR = 0x10000;
+  const FB_PTR = 0x20000;
+  const ROM_PTR = 0x50000;
+  const ROM_CAP = 0x20000;
+
+  // Type 0: () -> i32; Type 1: (i32) -> i32; Type 2: () -> i64
+  const typeSection = makeWasmSection(1, [
+    3,
+    0x60, 0, 1, 0x7f,
+    0x60, 1, 0x7f, 1, 0x7f,
+    0x60, 0, 1, 0x7e,
+  ]);
+
+  // Globals:
+  // g0 = $pc (init 0x080000c0)
+  // g1 = $input (init 0)
+  // g2 = $fbPtrCalls (init 0)
+  // g3 = $lastErrCalls (init 0)
+  // g4 = $loadStateCalls (init 0)
+  const globalsSection = makeWasmSection(6, [
+    5,
+    0x7f, 0x01, 0x41, ...encodeSlebI32(0x080000c0), 0x0b,
+    0x7f, 0x01, 0x41, 0x00, 0x0b,
+    0x7f, 0x01, 0x41, 0x00, 0x0b,
+    0x7f, 0x01, 0x41, 0x00, 0x0b,
+    0x7f, 0x01, 0x41, 0x00, 0x0b,
+  ]);
+
+  const constBody = (v) => [0, 0x41, ...encodeSlebI32(v), 0x0b];
+  const clobberStateBufOps = [
+    0x41, ...encodeSlebI32(STATE_PTR),
+    0x41, ...encodeSlebI32(0x11223344),
+    0x36, 0x02, 0x00, // state_buf[0..4] = 0x11223344
+  ];
+
+  let saveStateType = 0;
+  let saveStateBody;
+  if (caseId === "4F-save-trap+fb_oob" || caseId === "4F-save-trap+last_err_trap") {
+    saveStateBody = [0, ...clobberStateBufOps, 0x00, 0x0b];
+  } else if (caseId === "4F-save-badlen+fb_oob") {
+    saveStateBody = [0, ...clobberStateBufOps, 0x41, ...encodeSlebI32(1234), 0x0b];
+  } else if (caseId === "4F-save-i64+fb_oob") {
+    saveStateType = 2;
+    saveStateBody = [0, ...clobberStateBufOps, 0x42, ...encodeSlebI32(65536), 0x0b];
+  } else {
+    // Normal stateful save: $pc -> state_buf[0..4], sram[0..4] -> [4..8], fb[0..4] -> [8..12]
+    saveStateBody = [
+      0,
+      0x41, ...encodeSlebI32(STATE_PTR),
+      0x23, 0x00,
+      0x36, 0x02, 0x00,
+      0x41, ...encodeSlebI32(STATE_PTR + 4),
+      0x41, ...encodeSlebI32(SRAM_PTR),
+      0x28, 0x02, 0x00,
+      0x36, 0x02, 0x00,
+      0x41, ...encodeSlebI32(STATE_PTR + 8),
+      0x41, ...encodeSlebI32(FB_PTR),
+      0x28, 0x02, 0x00,
+      0x36, 0x02, 0x00,
+      0x41, ...encodeSlebI32(65536),
+      0x0b,
+    ];
+  }
+
+  // gba_load_state(len): increments g4 ($loadStateCalls), loads $pc, sram[0..4], fb[0..4] from state_buf.
+  // In 4A-mut, call #1 also mutates $input=0x1ff then traps (call #2 succeeds to heal live state).
+  // In 4A-mut-nonzero, call #1 also mutates $input=0x1ff then returns -8 (call #2 succeeds).
+  const loadStateCommon = [
+    0,
+    0x23, 0x04, 0x41, 0x01, 0x6a, 0x24, 0x04, // g4 += 1
+    0x41, ...encodeSlebI32(STATE_PTR),
+    0x28, 0x02, 0x00,
+    0x24, 0x00, // global.set $pc
+    0x41, ...encodeSlebI32(SRAM_PTR),
+    0x41, ...encodeSlebI32(STATE_PTR + 4),
+    0x28, 0x02, 0x00,
+    0x36, 0x02, 0x00,
+    0x41, ...encodeSlebI32(FB_PTR),
+    0x41, ...encodeSlebI32(STATE_PTR + 8),
+    0x28, 0x02, 0x00,
+    0x36, 0x02, 0x00,
+  ];
+  let loadStateBody;
+  if (caseId === "4A-mut") {
+    loadStateBody = [
+      ...loadStateCommon,
+      0x23, 0x04, 0x41, 0x01, 0x46, // g4 == 1
+      0x04, 0x40,
+      0x41, ...encodeSlebI32(0x1ff), 0x24, 0x01, // mutate $input
+      0x00, // unreachable on call #1
+      0x0b,
+      0x41, 0x00,
+      0x0b,
+    ];
+  } else if (caseId === "4A-mut-nonzero") {
+    loadStateBody = [
+      ...loadStateCommon,
+      0x23, 0x04, 0x41, 0x01, 0x46, // g4 == 1
+      0x04, 0x7f,
+      0x41, ...encodeSlebI32(0x1ff), 0x24, 0x01, // mutate $input
+      0x41, ...encodeSlebI32(-8),
+      0x05,
+      0x41, 0x00,
+      0x0b,
+      0x0b,
+    ];
+  } else {
+    loadStateBody = [...loadStateCommon, 0x41, 0x00, 0x0b];
+  }
+
+  const setInputBody = [0, 0x20, 0x00, 0x24, 0x01, 0x41, 0x00, 0x0b];
+
+  const hasFbOob = caseId.endsWith("+fb_oob");
+  const getFbPtrBody = [
+    0,
+    0x23, 0x02, 0x41, 0x01, 0x6a, 0x24, 0x02, // g2 += 1
+    ...(hasFbOob
+      ? [
+          0x23, 0x02, 0x41, 0x03, 0x46, // g2 == 3
+          0x04, 0x7f,
+          0x41, ...encodeSlebI32(0xfffffff0 | 0),
+          0x05,
+          0x41, ...encodeSlebI32(FB_PTR),
+          0x0b,
+        ]
+      : [0x41, ...encodeSlebI32(FB_PTR)]),
+    0x0b,
+  ];
+
+  const hasLastErrTrap = caseId === "4F-save-trap+last_err_trap";
+  const getLastErrorBody = [
+    0,
+    0x23, 0x03, 0x41, 0x01, 0x6a, 0x24, 0x03, // g3 += 1
+    ...(hasLastErrTrap
+      ? [0x23, 0x03, 0x41, 0x02, 0x4f, 0x04, 0x40, 0x00, 0x0b] // if (g3 >= 2) unreachable
+      : []),
+    0x41, 0x00,
+    0x0b,
+  ];
+
+  const funcs = [
+    ["plaza_abi_version", 0, constBody(1)],
+    ["gba_reset", 0, constBody(0)],
+    ["gba_load_rom", 1, constBody(0)],
+    ["gba_step_instruction", 0, constBody(1)],
+    ["gba_run_frame", 1, constBody(1)],
+    ["gba_set_input", 1, setInputBody],
+    ["gba_get_fb_ptr", 0, getFbPtrBody],
+    ["gba_get_fb_len", 0, constBody(GBA_FB_BYTES)],
+    ["gba_get_sram_ptr", 0, constBody(SRAM_PTR)],
+    ["gba_get_sram_len", 0, constBody(65536)],
+    ["gba_get_rom_ptr", 0, constBody(ROM_PTR)],
+    ["gba_get_rom_cap", 0, constBody(ROM_CAP)],
+    ["gba_get_state_ptr", 0, constBody(STATE_PTR)],
+    ["gba_get_state_len", 0, constBody(65536)],
+    ["gba_save_state", saveStateType, saveStateBody],
+    ["gba_load_state", 1, loadStateBody],
+    ["gba_get_pc", 0, [0, 0x23, 0x00, 0x0b]],
+    ["gba_get_cpsr", 0, constBody(0x1f)],
+    // Expose state_buf[0..4] sentinel via gba_get_cycles.
+    ["gba_get_cycles", 0, [0, 0x41, ...encodeSlebI32(STATE_PTR), 0x28, 0x02, 0x00, 0x0b]],
+    ["gba_get_frame_count", 0, constBody(1)],
+    ["gba_get_halted", 0, constBody(0)],
+    ["gba_get_last_error", 0, getLastErrorBody],
+    // Expose live $input via gba_get_fuel_used.
+    ["gba_get_fuel_used", 0, [0, 0x23, 0x01, 0x0b]],
+    // Expose live fb[0..4] via gba_get_vcount.
+    ["gba_get_vcount", 0, [0, 0x41, ...encodeSlebI32(FB_PTR), 0x28, 0x02, 0x00, 0x0b]],
+    // Expose $loadStateCalls via gba_get_budget_misses.
+    ["gba_get_budget_misses", 0, [0, 0x23, 0x04, 0x0b]],
+  ];
+
+  const fnTypeIndices = funcs.map(([, typeIdx]) => typeIdx);
+  const exportsBody = [
+    ...encodeLebU32(funcs.length + 1),
+    ...makeWasmString("memory"),
+    0x02,
+    0,
+  ];
+  const codeBody = [...encodeLebU32(funcs.length)];
+  funcs.forEach(([name, , body], idx) => {
+    exportsBody.push(...makeWasmString(name), 0x00, ...encodeLebU32(idx));
+    codeBody.push(...encodeLebU32(body.length), ...body);
+  });
+
+  const dataSection = makeWasmSection(11, [
+    3,
+    // Segment 0: state_buf[0..4] sentinel = 0xdeadbeef LE
+    0, 0x41, ...encodeSlebI32(STATE_PTR), 0x0b, 4, 0xef, 0xbe, 0xad, 0xde,
+    // Segment 1: sram[0..4] = [0xaa, 0xbb, 0xcc, 0xdd]
+    0, 0x41, ...encodeSlebI32(SRAM_PTR), 0x0b, 4, 0xaa, 0xbb, 0xcc, 0xdd,
+    // Segment 2: fb[0..4] = [0x10, 0x20, 0x30, 0xff] (0xff302010 LE)
+    0, 0x41, ...encodeSlebI32(FB_PTR), 0x0b, 4, 0x10, 0x20, 0x30, 0xff,
+  ]);
+
+  return new Uint8Array([
+    ...wasmHdr,
+    ...typeSection,
+    ...makeWasmSection(3, [...encodeLebU32(fnTypeIndices.length), ...fnTypeIndices]),
+    ...makeWasmSection(5, [1, 1, 10, 10]), // 10 pages = 640 KiB
+    ...globalsSection,
+    ...makeWasmSection(7, exportsBody),
+    ...makeWasmSection(10, codeBody),
+    ...dataSection,
+  ]);
+}
+
+test("Regression R6-1 (R5-1-F1 + R5-1-O1): Pre-restore gba_save_state fail-closed guard, 4A-mut partial-mutation rollback, and non-string meta.cartId validation", () => {
+  // Oracle:
+  // 1. R5-1-F1 (4F cases): When gba_save_state() traps, returns a mismatched length (1234 != 65536),
+  //    or returns an i64 BigInt (65536n), restore() MUST fail closed BEFORE calling gba_load_state()
+  //    (loadStateCalls === 0), restore state_buf sentinel (0xdeadbeef), and leave live WASM PC, SRAM,
+  //    FB (0xff302010), $input, and JS rgbaOut/paused/inputMask/lastErrorCode 100% intact.
+  // 2. R5-1-F1 (4A-mut & 4A-mut-nonzero): When gba_load_state() partially mutates live PC/SRAM/FB/$input
+  //    and then traps or returns non-zero on call #1, rollbackRestore(true) MUST heal live WASM PC,
+  //    SRAM, FB, $input, and state_buf sentinel via call #2 + gba_set_input + prevStateBuf copy-back,
+  //    leaving all JS state intact.
+  // 3. R5-1-O1: Non-string non-nullish meta.cartId (Symbol, null-proto/null-toString object, number)
+  //    returns { ok: false, code: "invalid_input" } with live state untouched when loaded (and sets
+  //    lastErrorCode="invalid_input" when unloaded), while meta=null and cartId=null/undefined still
+  //    succeed and default cartId to "gba/custom".
+  const r6Cases = [
+    ["4F-save-trap+fb_oob", "wasm_trap", 0],
+    ["4F-save-trap+last_err_trap", "wasm_trap", 0],
+    ["4F-save-badlen+fb_oob", "abi_bounds_error", 0],
+    ["4F-save-i64+fb_oob", "wasm_trap", 0],
+    ["4A-mut", "wasm_trap", 2],
+    ["4A-mut-nonzero", "bad_state_header", 2],
+  ];
+
+  for (const [caseId, expectedCode, expectedLoadCalls] of r6Cases) {
+    const hostileCore = makeStatefulRollbackCoreWasmR6(caseId);
+    const a = createGbaAdapter({ coreWasmBytes: hostileCore });
+    assert.equal(a.load(homebrewBytes, { cartId: `gba/r6-${caseId}` }).ok, true);
+    a.setInput({ buttons: GBA_BUTTON.A });
+    assert.equal(a.runFrame().ok, true);
+
+    // Verify preconditions before restore()
+    assert.equal(a.getDiagnostics().pc, 0x080000c0, `${caseId}: pre PC`);
+    assert.equal(a.getDiagnostics().cycles, 0xdeadbeef, `${caseId}: pre state_buf sentinel`);
+    assert.equal(a.getDiagnostics().fuelUsed, GBA_BUTTON.A, `${caseId}: pre live $input`);
+    assert.equal(a.getDiagnostics().timers, 0xff302010, `${caseId}: pre live WASM FB`);
+    assert.equal(a.getDiagnostics().budgetMisses, 0, `${caseId}: pre loadStateCalls`);
+    assert.deepEqual(Array.from(a.getSramBytes().subarray(0, 4)), [0xaa, 0xbb, 0xcc, 0xdd]);
+    assert.deepEqual(Array.from(a.getFrame().rgba.subarray(0, 4)), [0x10, 0x20, 0x30, 0xff]);
+
+    const newRawState = new Uint8Array(65536);
+    const dv = new DataView(newRawState.buffer);
+    dv.setUint32(0, 0x44332211, true);
+    newRawState.set([0x11, 0x22, 0x33, 0x44], 4);
+    dv.setUint32(8, 0xffbadcfe, true);
+
+    const helperAdapter = createGbaAdapter({ coreWasmBytes: makeStatefulRollbackCoreWasmR6("none") });
+    assert.equal(helperAdapter.load(homebrewBytes, { cartId: `gba/r6-${caseId}` }).ok, true);
+    const baseEnv = helperAdapter.snapshot().envelope;
+    const envToRestore = createSaveEnvelope({
+      systemId: baseEnv.systemId,
+      profileId: baseEnv.profileId,
+      cartId: baseEnv.cartId,
+      sha256: baseEnv.sha256,
+      stateVersion: 1,
+      payload: {
+        stateBase64: Buffer.from(newRawState).toString("base64"),
+        sramSha256: sha256Hex(newRawState),
+        paused: true,
+        inputMask: GBA_BUTTON.B,
+      },
+    });
+
+    const rst = a.restore(envToRestore);
+    assert.equal(rst.ok, false, `${caseId}: restore must fail`);
+    assert.equal(rst.code, expectedCode, `${caseId}: expected ${expectedCode}, got ${rst.code}`);
+
+    const postDiag = a.getDiagnostics();
+    assert.equal(postDiag.budgetMisses, expectedLoadCalls, `${caseId}: gba_load_state call count`);
+    assert.equal(postDiag.pc, 0x080000c0, `${caseId}: live PC must remain 0x080000c0`);
+    assert.deepEqual(
+      Array.from(a.getSramBytes().subarray(0, 4)),
+      [0xaa, 0xbb, 0xcc, 0xdd],
+      `${caseId}: live SRAM must remain [0xaa,0xbb,0xcc,0xdd]`
+    );
+    assert.equal(postDiag.timers, 0xff302010, `${caseId}: live WASM FB must remain 0xff302010`);
+    assert.equal(postDiag.fuelUsed, GBA_BUTTON.A, `${caseId}: live WASM $input must remain GBA_BUTTON.A`);
+    assert.equal(postDiag.cycles, 0xdeadbeef, `${caseId}: state_buf sentinel must remain 0xdeadbeef`);
+    assert.deepEqual(
+      Array.from(a.getFrame().rgba.subarray(0, 4)),
+      [0x10, 0x20, 0x30, 0xff],
+      `${caseId}: JS rgbaOut must remain untouched`
+    );
+    assert.equal(postDiag.paused, false, `${caseId}: JS paused must remain false`);
+    assert.equal(postDiag.lastErrorCode, null, `${caseId}: JS lastErrorCode must remain null`);
+
+    if (caseId.startsWith("4A-")) {
+      assert.equal(
+        a.snapshot().envelope.payload.inputMask,
+        GBA_BUTTON.A,
+        `${caseId}: JS inputMask must remain GBA_BUTTON.A`
+      );
+    } else {
+      // Pressing B ("x") ORs into JS inputMask: proves JS inputMask remained A (not torn to B).
+      assert.equal(a.keyDown("x"), true, `${caseId}: keyDown("x") succeeds`);
+      assert.equal(
+        a.getDiagnostics().fuelUsed,
+        GBA_BUTTON.A | GBA_BUTTON.B,
+        `${caseId}: JS inputMask must have remained GBA_BUTTON.A`
+      );
+    }
+  }
+
+  // --- R5-1-O1: Non-string meta.cartId fails closed cleanly while null/undefined still default ---
+  const unloadedAdapter = createGbaAdapter({ coreWasmBytes });
+  const badUnloaded = unloadedAdapter.load(homebrewBytes, { cartId: 12345 });
+  assert.equal(badUnloaded.ok, false);
+  assert.equal(badUnloaded.code, "invalid_input");
+  assert.equal(unloadedAdapter.getDiagnostics().loaded, false);
+  assert.equal(unloadedAdapter.getDiagnostics().lastErrorCode, "invalid_input");
+
+  const adapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(adapter.load(homebrewBytes, { cartId: "gba/r6-cart-id" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  assert.equal(adapter.keyDown("ArrowRight"), true);
+
+  const diagBefore = adapter.getDiagnostics();
+  const frameBefore = adapter.getFrame().rgba;
+  const sramBefore = adapter.getSramBytes();
+
+  for (const [label, badCartId] of [
+    ["Symbol", Symbol("x")],
+    ["null-toString object", { toString: null, valueOf: null }],
+    ["number", 12345],
+  ]) {
+    const res = adapter.load(homebrewBytes, { cartId: badCartId });
+    assert.equal(res.ok, false, `load({ cartId: ${label} }) must fail`);
+    assert.equal(res.code, "invalid_input", `load({ cartId: ${label} }) code mismatch`);
+  }
+
+  // Live state, diagnostics, frame, SRAM & cartId must remain 100% untouched.
+  assert.equal(adapter.getDiagnostics().loaded, true);
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null);
+  assert.equal(adapter.getDiagnostics().frameCount, diagBefore.frameCount);
+  assert.deepEqual(adapter.getFrame().rgba, frameBefore);
+  assert.deepEqual(adapter.getSramBytes(), sramBefore);
+  assert.equal(adapter.snapshot().envelope.cartId, "gba/r6-cart-id");
+
+  // meta=null, cartId=null, and cartId=undefined still succeed and default to "gba/custom".
+  assert.equal(adapter.load(homebrewBytes, null).ok, true);
+  assert.equal(adapter.snapshot().envelope.cartId, "gba/custom");
+  assert.equal(adapter.load(homebrewBytes, { cartId: null }).ok, true);
+  assert.equal(adapter.snapshot().envelope.cartId, "gba/custom");
+  assert.equal(adapter.load(homebrewBytes, { cartId: undefined }).ok, true);
+  assert.equal(adapter.snapshot().envelope.cartId, "gba/custom");
+});

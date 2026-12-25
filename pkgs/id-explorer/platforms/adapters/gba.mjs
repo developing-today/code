@@ -1098,8 +1098,18 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
     try {
       if (meta !== null && meta !== undefined && typeof meta === "object") {
         const rawCartId = meta.cartId;
-        if (typeof rawCartId === "string" && rawCartId.trim()) {
-          nextCartId = rawCartId.trim();
+        if (rawCartId !== undefined && rawCartId !== null) {
+          if (typeof rawCartId !== "string") {
+            if (!loaded) lastErrorCode = "invalid_input";
+            return {
+              ok: false,
+              code: "invalid_input",
+              reason: "meta.cartId must be a string",
+            };
+          }
+          if (rawCartId.trim()) {
+            nextCartId = rawCartId.trim();
+          }
         }
         overrideCoreBytes = meta.coreWasmBytes;
       }
@@ -1772,21 +1782,53 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       // before mutating state_buf so any failure rolls back 100% atomically.
       const prevStateBuf = new Uint8Array(memView);
       const prevInputMask = inputMask;
-      let prevLiveState = null;
-      try {
-        const savedPrevLen = core.exports.gba_save_state() >>> 0;
-        if (savedPrevLen === expectedLen) {
-          const savedView = sliceWasmBytes(core, ptr, expectedLen);
-          if (savedView !== null) {
-            prevLiveState = new Uint8Array(savedView);
+
+      const restorePrevStateBuf = () => {
+        try {
+          const rbBufView = sliceWasmBytes(core, ptr, expectedLen);
+          if (rbBufView !== null) {
+            rbBufView.set(prevStateBuf);
           }
+        } catch {
+          // Best-effort state_buf rollback.
         }
-      } catch {
-        prevLiveState = null;
+      };
+
+      let rawSavedPrevLen;
+      let savedPrevLen;
+      try {
+        rawSavedPrevLen = core.exports.gba_save_state();
+        savedPrevLen = rawSavedPrevLen >>> 0;
+      } catch (err) {
+        restorePrevStateBuf();
+        return {
+          ok: false,
+          code: "wasm_trap",
+          reason: `GBA WASM gba_save_state trapped before restore: ${safeErrorMessage(err)}`,
+        };
       }
+      if (rawSavedPrevLen !== expectedLen || savedPrevLen !== expectedLen) {
+        restorePrevStateBuf();
+        const reportedLen = typeof rawSavedPrevLen === "number" ? rawSavedPrevLen : savedPrevLen;
+        return {
+          ok: false,
+          code: "abi_bounds_error",
+          reason: `GBA WASM gba_save_state returned invalid length ${reportedLen} (expected ${expectedLen})`,
+        };
+      }
+      const savedView = sliceWasmBytes(core, ptr, expectedLen);
+      if (savedView === null) {
+        restorePrevStateBuf();
+        return {
+          ok: false,
+          code: "abi_bounds_error",
+          reason: "GBA WASM state buffer out of bounds after gba_save_state",
+        };
+      }
+      const prevLiveState = new Uint8Array(savedView);
 
       const rollbackRestore = (committedCoreState) => {
-        if (committedCoreState && prevLiveState !== null) {
+        if (committedCoreState) {
           try {
             const rbLiveView = sliceWasmBytes(core, ptr, expectedLen);
             if (rbLiveView !== null) {
@@ -1802,20 +1844,13 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
             // Best-effort input mask rollback.
           }
         }
-        try {
-          const rbBufView = sliceWasmBytes(core, ptr, expectedLen);
-          if (rbBufView !== null) {
-            rbBufView.set(prevStateBuf);
-          }
-        } catch {
-          // Best-effort state_buf rollback.
-        }
+        restorePrevStateBuf();
       };
 
       // Re-slice state_buf after gba_save_state() in case WASM memory grew.
       memView = sliceWasmBytes(core, ptr, expectedLen);
       if (!memView) {
-        rollbackRestore(false);
+        restorePrevStateBuf();
         return {
           ok: false,
           code: "abi_bounds_error",
@@ -1828,7 +1863,7 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         memView.set(rawState);
         rc = core.exports.gba_load_state(rawState.length);
       } catch (err) {
-        rollbackRestore(false);
+        rollbackRestore(true);
         return {
           ok: false,
           code: "wasm_trap",
@@ -1836,7 +1871,7 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         };
       }
       if (rc !== 0) {
-        rollbackRestore(false);
+        rollbackRestore(true);
         const errIdx = typeof rc === "number" && Number.isInteger(rc) ? -rc : -1;
         const code = CORE_ERROR_CODES[errIdx] || "bad_state_header";
         return { ok: false, code, reason: `GBA core rejected save state (error ${errIdx})` };
