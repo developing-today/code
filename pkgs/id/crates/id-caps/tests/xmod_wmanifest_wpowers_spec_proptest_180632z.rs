@@ -151,7 +151,10 @@ proptest! {
 
         let offered = BTreeSet::from([cap_name]);
         let ok_eval = evaluate_specializations(&manifest, "roc-world", &offered);
-        prop_assert!(ok_eval.passes());
+        // passes() also requires the absence of a blocking interstitial,
+        // so with the capability offered it passes exactly when the
+        // entry is not rules-divergent.
+        prop_assert_eq!(ok_eval.passes(), !divergent);
         prop_assert_eq!(ok_eval.active_here.len(), 1);
         prop_assert!(ok_eval.other_platforms.is_empty());
     }
