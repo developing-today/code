@@ -1,3 +1,4 @@
+import kit.Campaign
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -161,7 +162,7 @@ dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "less" => adjust_pick(model, Bool.False)
     "s" => adjust_pick(model, Bool.False)
     "a" => adjust_pick(model, Bool.False)
-    "score" => { ..model, ok: Bool.True, extra_lines: [], message: score_text(model) }
+    "score" => { ..model, ok: Bool.True, extra_lines: [], message: Campaign.score_text(model) }
     "quit" => quit_game(model)
     "stop" => quit_game(model)
     _ => if model.game_status == 1 and List.len(words) == 1 and is_pick_word(Commands.arg(words, 0)) {
@@ -315,47 +316,10 @@ job_boxes = |level| {
     (job_needed(level) + per_box - 1) / per_box
 }
 
-score_text : Model -> Str
-score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}"
-} else if m.game_status == 2 {
-    "YOU WIN! Final score: ${m.game_score.to_str()}. Type next to play again."
-} else if m.game_status == 3 {
-    "GAME OVER. Final score: ${m.game_score.to_str()}. Type next to retry."
-} else {
-    "No game running. Type play to start the 8-job challenge."
-}
-
-save_prev : Model -> Model
-save_prev = |m| { ..m,
-    prev_level: m.game_level,
-    prev_score: m.game_score,
-    prev_lives: m.game_lives,
-    prev_tries: m.game_tries,
-    prev_pick: m.game_pick,
-    prev_hints: m.game_hints,
-    prev_streak: m.game_streak,
-    prev_status: m.game_status,
-    has_prev: Bool.True,
-}
-
 game_undo : Model -> Model
 game_undo = |m| {
-    back = { ..m,
-        game_level: m.prev_level,
-        game_score: m.prev_score,
-        game_lives: m.prev_lives,
-        game_tries: m.prev_tries,
-        game_pick: m.prev_pick,
-        game_hints: m.prev_hints,
-        game_streak: m.prev_streak,
-        game_status: m.prev_status,
-        has_prev: Bool.False,
-        ok: Bool.True,
-        extra_lines: [],
-        message: "Undid the last move.",
-    }
-    { ..back, message: "Undid the last move. ${score_text(back)}" }
+    back = Campaign.undone(m)
+    { ..back, ok: Bool.True, extra_lines: [], message: "Undid the last move. ${Campaign.score_text(back)}" }
 }
 
 start_campaign : Model -> Model
@@ -430,7 +394,7 @@ adjust_pick = |model, up| {
             cost = pick * job_price(model.game_level)
             budget = job_budget(model.game_level)
             warning = if cost > budget { " Warning: that is over the $${hundredths(budget)} budget." } else { "" }
-            base = save_prev(model)
+            base = Campaign.save_prev(model)
             { ..base,
                 game_pick: pick,
                 ok: Bool.True,
@@ -464,7 +428,7 @@ handle_hint = |model, words| {
         { ..model, ok: Bool.True, extra_lines: [], message: "${hint_text(model, 3)} No hints left on this job." }
     } else {
         hints = model.game_hints + 1
-        base = save_prev(model)
+        base = Campaign.save_prev(model)
         { ..base,
             game_hints: hints,
             ok: Bool.True,
@@ -485,7 +449,7 @@ handle_buy = |model, words| {
         if pick < 1 or pick > 99 {
             { ..model, ok: Bool.False, extra_lines: [], message: "Buy 1 to 99 boxes: buy <n>, or + / - then buy. That try was not used." }
         } else {
-            settle_buy(save_prev(model), pick)
+            settle_buy(Campaign.save_prev(model), pick)
         }
     }
 }
@@ -663,16 +627,6 @@ lines = |m| {
     }
 }
 
-## Legacy snapshots stay exactly "floor ..." (or "" with no calculation).
-## A running/finished campaign appends one "game ..." record carrying the
-## score, lives, tries, pick, hints, streak, status and the one-step undo
-## state, so host saves and workspace presets restore the whole game.
-game_text : Model -> Str
-game_text = |m| {
-    prev_flag = if m.has_prev { "1" } else { "0" }
-    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag}"
-}
-
 game_valid : List(Str), U64 -> Bool
 game_valid = |words, start| {
     level = Portions.amount(Commands.arg(words, start + 1), 0)
@@ -726,7 +680,7 @@ with_game = |m, words, start| {
         ok: Bool.True,
         extra_lines: [],
     }
-    { ..applied, message: score_text(applied) }
+    { ..applied, message: Campaign.score_text(applied) }
 }
 
 snapshot : Model -> Str
@@ -737,9 +691,9 @@ snapshot = |m| {
     if m.game_status == 0 {
         base
     } else if base == "" {
-        game_text(m)
+        Campaign.text(m)
     } else {
-        "${base} ${game_text(m)}"
+        "${base} ${Campaign.text(m)}"
     }
 }
 
