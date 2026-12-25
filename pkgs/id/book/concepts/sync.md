@@ -87,6 +87,10 @@ The [local-first sync research](https://github.com/developing-today/code/issues/
 
 For an interrupted [field form submission](https://github.com/developing-today/code/issues/22589), test the missing boundary: commit on the receiving host, hold back the acknowledgment, then restart the client and resubmit the **same** operation. Check that the draft was still available before retry, the host returns the original receipt, and there is exactly one durable submission. Repeat on a second host before treating that result as portable. Keep read subscription and write retry evidence separate; seeing a replicated row is not proof that a pending local operation was acknowledged.
 
+## Hybrid logical clocks and drift quarantine
+
+`crates/id-core/src/hlc.rs` (#22897, #32152) provides hybrid logical clock ordering (`Hlc`, `HlcClock`) with a max-offset drift bound (`max_offset_ms`) so a fast peer clock cannot drag a local host into the future. A remote timestamp ahead of the local wall clock by more than `max_offset_ms` is refused with `Drift` (`HlcError`) without mutating local clock state; `admit` and `Quarantine<T>` (`Held`, `Admitted`) hold such future-stamped envelopes and release them in timestamp order once the local wall clock catches up.
+
 ## Membership vs consensus: the SWIM/Raft boundary
 
 Two planes, kept separate by rule (issue #24058):

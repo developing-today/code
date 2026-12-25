@@ -30,13 +30,13 @@ In parallel, **Rust `1.100.0`** promoted **`wasm32-wasip3` to Tier 2** (`rust-la
 
 Following the one-off WASI Subgroup ratification vote for **WASI 0.3.0** (`2026-06-11`), which rebased WASI onto native Component Model `future<T>`, `stream<T>`, and `async func` primitives (retiring WASI 0.2's `wasi:io/poll` `pollable` machinery), the subgroup adopted a predictable bi-monthly release train on the second Tuesday of every even month (`https://github.com/WebAssembly/WASI/blob/main/docs/Release.md`):
 
-| Release | Date | Status / Highlights |
-|---|---|---|
-| **WASI 0.3.0** | `2026-06-11` | One-off vote; native Component Model async (`future<T>`, `stream<u8>`), unified socket `error-code`, `wasi:http/service` & `wasi:http/middleware` |
-| **WASI 0.3.1** | `2026-08-11` | Component Model `implements` and `map<K, V>` WIT expressivity |
-| **WASI 0.3.2** | `2026-10-13` | Bi-monthly point release (note: WASI roadmap page briefly lagged GitHub Releases as "Planned") |
-| **WASI 0.3.3** | `2026-12-08` | **Cooperative threading (`🧵`) required for 0.3.3+ compliance**; experimental `wasi:http/filter` world |
-| **WASI 0.3.4–0.3.6** | `2027-02-09`, `04-13`, `06-08` | Scheduled bi-monthly train releases |
+| Release              | Date                           | Status / Highlights                                                                                                                               |
+| -------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **WASI 0.3.0**       | `2026-06-11`                   | One-off vote; native Component Model async (`future<T>`, `stream<u8>`), unified socket `error-code`, `wasi:http/service` & `wasi:http/middleware` |
+| **WASI 0.3.1**       | `2026-08-11`                   | Component Model `implements` and `map<K, V>` WIT expressivity                                                                                     |
+| **WASI 0.3.2**       | `2026-10-13`                   | Bi-monthly point release (note: WASI roadmap page briefly lagged GitHub Releases as "Planned")                                                    |
+| **WASI 0.3.3**       | `2026-12-08`                   | **Cooperative threading (`🧵`) required for 0.3.3+ compliance**; experimental `wasi:http/filter` world                                            |
+| **WASI 0.3.4–0.3.6** | `2027-02-09`, `04-13`, `06-08` | Scheduled bi-monthly train releases                                                                                                               |
 
 WASI `0.3` is now officially designated **Stable, current**, with `0.2` marked **Stable, superseded by 0.3** and `0.1` (`wasip1`) marked **Legacy**.
 
@@ -46,15 +46,15 @@ WASI `0.3` is now officially designated **Stable, current**, with `0.2` marked *
 
 ### 2.1 Cooperative Threading (`🧵`) vs. Shared-Memory Threads (`🧵②`)
 
-| Dimension | WASI 0.3.3 Cooperative Threading (`🧵`) | Parallel Hardware Threads (`🧵②`, Deferred) |
-|---|---|---|
-| **Execution Model** | Multiple cooperative threads inside one component instance; strictly one runs at a time | True concurrent OS/hardware threads executing simultaneously |
-| **Core Wasm Prerequisites** | **None** — works on standard linear memory without `shared-memory` or `atomics` | Requires core Wasm threads, shared linear memory, and atomic instructions |
-| **WIT / Interface Impact** | Zero WIT syntax changes; exposed via Component Model canonical built-ins | Requires cross-thread synchronization/sharing semantics |
-| **Language Unlocks** | `pthread_*` in `wasi-libc` (`#799`) -> Rust `std::thread`, Go goroutines, Python threading | CPU-bound multi-core parallelism inside a single guest |
-| **Host Determinism & Fuel** | Preserves deterministic single-threaded fuel accounting and simpler sandboxing | Complex scheduling, non-deterministic interleavings, Spectre/timing mitigations |
+| Dimension                   | WASI 0.3.3 Cooperative Threading (`🧵`)                                                    | Parallel Hardware Threads (`🧵②`, Deferred)                                     |
+| --------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| **Execution Model**         | Multiple cooperative threads inside one component instance; strictly one runs at a time    | True concurrent OS/hardware threads executing simultaneously                    |
+| **Core Wasm Prerequisites** | **None** — works on standard linear memory without `shared-memory` or `atomics`            | Requires core Wasm threads, shared linear memory, and atomic instructions       |
+| **WIT / Interface Impact**  | Zero WIT syntax changes; exposed via Component Model canonical built-ins                   | Requires cross-thread synchronization/sharing semantics                         |
+| **Language Unlocks**        | `pthread_*` in `wasi-libc` (`#799`) -> Rust `std::thread`, Go goroutines, Python threading | CPU-bound multi-core parallelism inside a single guest                          |
+| **Host Determinism & Fuel** | Preserves deterministic single-threaded fuel accounting and simpler sandboxing             | Complex scheduling, non-deterministic interleavings, Spectre/timing mitigations |
 
-**Key Trade-Off**: Cooperative threading (`🧵`) solves the *API compatibility* problem (letting unmodified Rust/Python/Go libraries that call `std::thread` or `pthread_create` run inside a Wasm Component without rewriting them to `async`/Futures) while avoiding the *security and runtime complexity* of shared-memory atomics. It does **not** accelerate CPU-bound compute across multiple cores—compute parallelism still belongs to host-managed multi-instance pools (or native Rust/Zig/OpenBLAS libraries outside Wasm).
+**Key Trade-Off**: Cooperative threading (`🧵`) solves the _API compatibility_ problem (letting unmodified Rust/Python/Go libraries that call `std::thread` or `pthread_create` run inside a Wasm Component without rewriting them to `async`/Futures) while avoiding the _security and runtime complexity_ of shared-memory atomics. It does **not** accelerate CPU-bound compute across multiple cores—compute parallelism still belongs to host-managed multi-instance pools (or native Rust/Zig/OpenBLAS libraries outside Wasm).
 
 ### 2.2 `wasi:http/filter` vs. `service` and `middleware`
 
@@ -63,6 +63,7 @@ WASI 0.3.0 split HTTP into `wasi:http/service` (leaf handlers) and `wasi:http/mi
 ### 2.3 Rust `wasm32-wasip3` Tier 2 Toolchain Stack
 
 Verified from `https://doc.rust-lang.org/beta/rustc/platform-support/wasm32-wasip3.html` and `https://github.com/rust-lang/goals/issues/656`:
+
 - **Tier & Version**: Promoted to **Tier 2** in **Rust `1.100.0`** (`rust-lang/rust#161940`), maintained by `@alexcrichton` and `@yoshuawuyts`.
 - **Hard Toolchain Floor**: Requires **LLVM 23**, **`wasi-sdk-34` or later** (`WASI_SDK_PATH`), and LLVM's **`wasm-ld`** driver (LLD).
 - **Conditional Compilation**: `#[cfg(all(target_os = "wasi", target_env = "p3"))]`.
@@ -75,7 +76,7 @@ Verified from `https://doc.rust-lang.org/beta/rustc/platform-support/wasm32-wasi
 1. **Silent Runtime Incompatibility at `0.3.3`**: Because `🧵` has no WIT syntax, a component compiled against WASI `0.3.3` with `wasi-libc` cooperative threads will look identical at the WIT level to a `0.3.2` component, yet **will fail to instantiate** on any Wasmtime/Jco/edge runtime that has not implemented the `🧵` canonical built-ins.
 2. **Cooperative Starvation (Yield-Loop DoS)**: Because only one cooperative thread runs at a time inside an instance, a guest thread spinning in a tight CPU loop without yielding starves sibling cooperative threads (and blocks async I/O progress) unless the host enforces **Wasmtime fuel or epoch interruption** at the instance level.
 3. **Rust `std::thread` Lag Behind Spec**: While WASI `0.3.3` standardized `🧵` on Dec 8, 2026, the `rustc` book explicitly warns that `wasm32-wasip3` is **not yet tested in Rust CI** and `std::thread::spawn` continues to return an error until `wasi-libc#799` integration lands in Rust's `std` (targeted for Rust `1.101+` / early 2027).
-4. **Host Isolation Is Never Automatic**: As documented in the November 20, 2026 WASI security boundary audit (`https://hidekazu-konishi.com/entry/webassembly_outside_the_browser.html`), WASI grants zero default host access, *but* enforcing the capability boundary at the world level is 100% the host's responsibility (highlighted by Wasmtime's October 29, 2026 host permission-check advisory). Furthermore, Wasmtime's 24-month LTS (versions divisible by 12) does not freeze internal Rust APIs, and Docker Desktop Wasm support is deprecated.
+4. **Host Isolation Is Never Automatic**: As documented in the November 20, 2026 WASI security boundary audit (`https://hidekazu-konishi.com/entry/webassembly_outside_the_browser.html`), WASI grants zero default host access, _but_ enforcing the capability boundary at the world level is 100% the host's responsibility (highlighted by Wasmtime's October 29, 2026 host permission-check advisory). Furthermore, Wasmtime's 24-month LTS (versions divisible by 12) does not freeze internal Rust APIs, and Docker Desktop Wasm support is deprecated.
 
 ---
 
@@ -102,20 +103,20 @@ Verified from `https://doc.rust-lang.org/beta/rustc/platform-support/wasm32-wasi
 
 ## 6. Concrete Relevance to `developing-today/code`
 
-| Project / Surface | Decision / Action | Rationale |
-|---|---|---|
-| **`fleet` & `super` Plugin Hosts** | **Target WASI `0.3.3` (`wasm32-wasip3`) for 2027; gate on Wasmtime `🧵` support + fuel/epoch caps** | Eliminates `wasi:io/poll` boilerplate via native async and lets guest libraries use cooperative `std::thread` without exposing shared memory or atomics. |
-| **`id` Embedded / Android Plugins** | **Prefer `wasm32-none-component` (`no_std`) for tiny pure logic; `wasm32-wasip3` for std-heavy plugins** | Avoids `wasi-libc` overhead where unnecessary while keeping Android WebView/16 KiB compatibility intact. |
-| **Edge HTTP Filtering (`super` / `fleet`)** | **Track `wasi:http/filter` (experimental in `0.3.3`)** | Purpose-built for resource-constrained HTTP filter pipelines; wait for flag removal before stabilizing public plugin contracts. |
-| **Nix CI / Build Flake** | **Pin `wasi-sdk-34` + LLVM 23 alongside Rust `1.100+` when enabling `wasm32-wasip3`** | Hard prerequisite documented in the `rustc` platform-support book; run local `wasmtime` UI tests since upstream Rust CI does not yet test `wasm32-wasip3`. |
+| Project / Surface                           | Decision / Action                                                                                        | Rationale                                                                                                                                                  |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`fleet` & `super` Plugin Hosts**          | **Target WASI `0.3.3` (`wasm32-wasip3`) for 2027; gate on Wasmtime `🧵` support + fuel/epoch caps**      | Eliminates `wasi:io/poll` boilerplate via native async and lets guest libraries use cooperative `std::thread` without exposing shared memory or atomics.   |
+| **`id` Embedded / Android Plugins**         | **Prefer `wasm32-none-component` (`no_std`) for tiny pure logic; `wasm32-wasip3` for std-heavy plugins** | Avoids `wasi-libc` overhead where unnecessary while keeping Android WebView/16 KiB compatibility intact.                                                   |
+| **Edge HTTP Filtering (`super` / `fleet`)** | **Track `wasi:http/filter` (experimental in `0.3.3`)**                                                   | Purpose-built for resource-constrained HTTP filter pipelines; wait for flag removal before stabilizing public plugin contracts.                            |
+| **Nix CI / Build Flake**                    | **Pin `wasi-sdk-34` + LLVM 23 alongside Rust `1.100+` when enabling `wasm32-wasip3`**                    | Hard prerequisite documented in the `rustc` platform-support book; run local `wasmtime` UI tests since upstream Rust CI does not yet test `wasm32-wasip3`. |
 
 ---
 
 ## 7. Primary Sources
 
-1. WebAssembly WASI Subgroup, *WASI Releases (`v0.3.0`–`v0.3.3`, Dec 8, 2026)*: https://github.com/WebAssembly/WASI/releases
-2. WebAssembly WASI Subgroup, *Release Schedule & Release Train (`docs/Release.md`)*: https://github.com/WebAssembly/WASI/blob/main/docs/Release.md
-3. WebAssembly WASI Issue #971, *Adopt Component Model cooperative threading (`🧵`) for WASI 0.3.3* (2026-12-02): https://github.com/WebAssembly/WASI/issues/971
-4. Rust Project Goals #656, *Wasm Components 2026 Tracking (`wasm32-wasip3` Tier 2 in Rust 1.100.0, `wasm32-none-component`, `wasm32-webp2`)*: https://github.com/rust-lang/goals/issues/656
-5. The `rustc` Book, *Platform Support: `wasm32-wasip3` (Tier 2, LLVM 23, `wasi-sdk-34`)*: https://doc.rust-lang.org/beta/rustc/platform-support/wasm32-wasip3.html
-6. Hidekazu Konishi, *WebAssembly Outside the Browser — What the Host Grants, Where It Runs, and Security Boundaries* (2026-11-20): https://hidekazu-konishi.com/entry/webassembly_outside_the_browser.html
+1. WebAssembly WASI Subgroup, _WASI Releases (`v0.3.0`–`v0.3.3`, Dec 8, 2026)_: https://github.com/WebAssembly/WASI/releases
+2. WebAssembly WASI Subgroup, _Release Schedule & Release Train (`docs/Release.md`)_: https://github.com/WebAssembly/WASI/blob/main/docs/Release.md
+3. WebAssembly WASI Issue #971, _Adopt Component Model cooperative threading (`🧵`) for WASI 0.3.3_ (2026-12-02): https://github.com/WebAssembly/WASI/issues/971
+4. Rust Project Goals #656, _Wasm Components 2026 Tracking (`wasm32-wasip3` Tier 2 in Rust 1.100.0, `wasm32-none-component`, `wasm32-webp2`)_: https://github.com/rust-lang/goals/issues/656
+5. The `rustc` Book, _Platform Support: `wasm32-wasip3` (Tier 2, LLVM 23, `wasi-sdk-34`)_: https://doc.rust-lang.org/beta/rustc/platform-support/wasm32-wasip3.html
+6. Hidekazu Konishi, _WebAssembly Outside the Browser — What the Host Grants, Where It Runs, and Security Boundaries_ (2026-11-20): https://hidekazu-konishi.com/entry/webassembly_outside_the_browser.html

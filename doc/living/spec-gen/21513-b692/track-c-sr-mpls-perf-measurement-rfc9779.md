@@ -2,7 +2,7 @@
 
 - Batch: `21513-b692` (Track C: `C916-C918`)
 - Issues: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- Primary Source: [RFC 9779](https://www.rfc-editor.org/info/rfc9779/) -- *Performance Measurement for Segment Routing Networks with the MPLS Data Plane* (R. Gandhi, Ed., C. Filsfils, D. Voyer, S. Salsano, M. Chen, IETF MPLS WG, May 2025, Proposed Standard)
+- Primary Source: [RFC 9779](https://www.rfc-editor.org/info/rfc9779/) -- _Performance Measurement for Segment Routing Networks with the MPLS Data Plane_ (R. Gandhi, Ed., C. Filsfils, D. Voyer, S. Salsano, M. Chen, IETF MPLS WG, May 2025, Proposed Standard)
 
 ## 1. Scope and Architectural Model
 
@@ -15,13 +15,13 @@ RFC 9779 specifies packet loss measurement (LM) and packet delay measurement (DM
 - **ECMP Path Coverage**: Entropy Labels (RFC 6790) are used to steer PM probes across specific ECMP paths without altering the Segment Routing label stack.
 - **Destination Validation**: Carrying the Destination Address TLV (Type `129`) enables the responder to verify node identity and return control code `0x1` (Success) or `0x15` (Invalid Destination Node Identifier).
 
-| G-ACh Channel Type | Measurement Function |
-|---|---|
-| `0x000A` | Direct Packet Loss Measurement (LM) |
-| `0x000B` | Inferred Packet Loss Measurement (LM) |
-| `0x000C` | Packet Delay Measurement (DM) |
-| `0x000D` | Combined Direct LM + DM |
-| `0x000E` | Combined Inferred LM + DM |
+| G-ACh Channel Type | Measurement Function                  |
+| ------------------ | ------------------------------------- |
+| `0x000A`           | Direct Packet Loss Measurement (LM)   |
+| `0x000B`           | Inferred Packet Loss Measurement (LM) |
+| `0x000C`           | Packet Delay Measurement (DM)         |
+| `0x000D`           | Combined Direct LM + DM               |
+| `0x000E`           | Combined Inferred LM + DM             |
 
 ## 3. Measurement Modes
 

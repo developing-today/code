@@ -29,10 +29,25 @@ pg_controldata [ option ] [ [ -D | --pgdata ] datadir ]
 
 When a PostgreSQL instance is online and accepting SQL connections, PostgreSQL also exposes control-file state through built-in system information functions (Section 9.28):
 
-- `pg_control_system() -> record`: Returns current control-file system state (cluster state, system identifier, catalog/control versions).
-- `pg_control_init() -> record`: Returns `initdb`-initialized cluster parameters (block size, WAL segment size, data checksums version, alignment/encoding invariants).
+- `pg_control_system() -> record`: Returns the control version, catalog version, system identifier, and last-modified time. It does **not** return the `pg_controldata` cluster-state text.
+- `pg_control_init() -> record`: Returns `initdb`-initialized parameters, including data and WAL block/segment sizes, alignment, and the data-checksum version.
+- `pg_control_checkpoint() -> record`: Returns selected checkpoint, WAL, timeline, transaction-ID, and checkpoint-time fields.
+- `pg_control_recovery() -> record`: Returns selected recovery and backup fields, including the minimum recovery LSN/timeline and backup start/end state.
 
-## 4. Operational & Spec-Gen Takeaways
+## 4. Pre-Recovery Inspection Order & Parity
 
-- **Offline recovery diagnostics**: Use `pg_controldata` before running invasive recovery tools (`pg_rewind`, `pg_resetwal`, or base-backup verification) to verify cluster state, catalog version, and checkpoint/WAL alignment on a stopped cluster.
-- **Online monitoring parity**: Automated health checks running over SQL should prefer `pg_control_system()` and `pg_control_init()` instead of shelling out to `pg_controldata`, avoiding direct filesystem access to `$PGDATA`.
+For a recovery investigation, capture the offline view before starting or restarting the cluster for SQL access:
+
+1. **While the cluster is stopped**, run `pg_controldata -D "$PGDATA"` as the cluster-owning OS user and retain the output with the recovery record. This reads the data directory directly, so it works without a running server and is the first inspection step for a stopped cluster. Review the reported cluster state, catalog/control versions, and checkpoint/WAL information before choosing a recovery action; the output is diagnostic evidence, not authorization to run a destructive tool.
+2. **Only after the server is running and accepting SQL connections**, collect the SQL view with `pg_control_system()`, `pg_control_init()`, `pg_control_checkpoint()`, and `pg_control_recovery()`. These are online probes: they cannot replace the first step when the server is stopped or cannot accept connections. Record that this second snapshot is taken after startup, since it may describe later control-file state.
+
+The interfaces overlap but are not interchangeable. PostgreSQL documents that the SQL functions provide **most** of the same information, from the same control-file source, as `pg_controldata`; the SQL surface divides the data into four records (system, initialization, checkpoint, and recovery). In particular, `pg_control_system()` exposes the control and catalog version numbers, system identifier, and last-modified timestamp, but not the offline utility's cluster-state text. The SQL functions expose selected fields, not a byte-for-byte or field-for-field copy of the utility output. Use the offline utility for stopped-cluster state and the online functions for a connected server's structured probes.
+
+Access differs as well: `pg_controldata` needs OS-level read access to the cluster data directory (and can be run only by the user who initialized the cluster); the SQL functions need a working connection to the PostgreSQL server and the caller's function privileges. SQL access avoids giving a monitoring process direct filesystem access to `$PGDATA`, but it necessarily depends on the server being available.
+
+## 5. Operational & Spec-Gen Takeaways
+
+- **Offline recovery diagnostics**: Before recovery work on a stopped cluster, capture `pg_controldata` output first. Use it to inspect the state and checkpoint/WAL metadata; do not infer that any recovery command is safe from this output alone.
+- **Online monitoring parity**: For a running, connectable cluster, use the four SQL control-data functions as structured, cluster-wide probes. Keep the offline capture and online sample clearly distinguished in recovery records.
+
+Sources: [PostgreSQL `pg_controldata`](https://www.postgresql.org/docs/current/app-pgcontroldata.html); [PostgreSQL control data functions](https://www.postgresql.org/docs/current/functions-info.html#FUNCTIONS-INFO-CONTROLDATA).

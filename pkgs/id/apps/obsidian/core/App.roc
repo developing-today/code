@@ -24,6 +24,13 @@ import lib.RocText
 ##   valid in the current phase. Idle records/snapshot are byte-identical
 ##   to the pre-arcade form; challenge state rides additive snapshot fields
 ##   only while non-idle, and restore validates reachable states.
+##
+## ABI boundary note: pure Roc application core exposing `App.program`
+## (8-callback `init`/`update`/`view`/`layout`/`records`/`wants`/`snapshot`/`restore`
+## contract for `pkgs/id/examples/roc-world/ABI.md` and
+## `pkgs/id/examples/roc-web-wasm/ABI.md`) and `App.stdio_program`
+## (3-callback `init`/`update`/`view` contract for
+## `pkgs/id/examples/roc-stdio/platform.roc`); defines no direct host FFI exports.
 
 Note : {
     name : Str,
