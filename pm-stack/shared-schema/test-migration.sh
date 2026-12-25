@@ -314,6 +314,17 @@ if [[ $raw_json_seen != '{"confidence":"unknown","asserted":false}|{"identity":"
 fi
 echo "ok - raw JSON serializations preserved alongside jsonb"
 
+# Roll back the final force-RLS migration before testing individual
+# table-creation rollback paths below. Those tests intentionally remove
+# base tables, but this down migration targets the complete shared schema.
+psql_test <"$down12"
+rls_force_rollback="$(psql_test -Atc "SELECT count(*) FILTER (WHERE c.relforcerowsecurity)::text || ':' || count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relrowsecurity")"
+if [[ $rls_force_rollback != "0:23" ]]; then
+  echo "force-RLS down migration did not restore owner bypass: $rls_force_rollback" >&2
+  exit 1
+fi
+echo "ok - force-RLS rollback preserves enabled RLS and restores owner bypass"
+
 if psql_test <"$down" >/dev/null 2>&1; then
   echo "down migration should refuse populated tables" >&2
   exit 1
@@ -869,14 +880,6 @@ if [[ $id_remaining != true ]]; then
   exit 1
 fi
 echo "ok - agg_identity_sessions created and removed by the paired migrations"
-
-psql_test <"$down12"
-rls_force_rollback="$(psql_test -Atc "SELECT count(*) FILTER (WHERE c.relforcerowsecurity)::text || ':' || count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relrowsecurity")"
-if [[ $rls_force_rollback != "0:23" ]]; then
-  echo "force-RLS down migration did not restore owner bypass: $rls_force_rollback" >&2
-  exit 1
-fi
-echo "ok - force-RLS rollback preserves enabled RLS and restores owner bypass"
 
 # Roll back the orchestration shape migrations in reverse order after
 # force-RLS has restored ordinary table-owner access.
