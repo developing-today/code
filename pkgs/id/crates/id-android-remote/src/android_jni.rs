@@ -34,6 +34,7 @@ use crate::documents::{DocumentText, DocumentsPage, document_text, documents_pag
 use crate::form::{ActiveForm, FormTracker, form_result_frame};
 use crate::provider::{NotifyProvider, needs_resync, offer_frame};
 use crate::records::{RecordsPage, records_page};
+use crate::share::{ShareKind, SharedCapability, share_frame};
 use crate::styled::{StyledRun, styled_rows};
 use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
 use crate::{
@@ -100,6 +101,10 @@ struct SessionSnapshot {
     /// The last blob the world stored for the app (#32029), or `None`
     /// before the first receipt.
     blob: Option<BlobReceipt>,
+    /// The last capability the world minted for a share (#32141), for the
+    /// app's share sheet; `None` before the first. A secret, kept in memory
+    /// only.
+    shared: Option<SharedCapability>,
 }
 
 struct SessionControl {
@@ -219,6 +224,7 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             documents: None,
             document: None,
             blob: None,
+            shared: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
@@ -553,6 +559,12 @@ async fn drive_session(
                         snapshot.form = form;
                     }
                 }
+                RemoteSessionUpdate::Shared(shared) => {
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        snapshot.notice = Some(format!("a capability for {} is ready to share", shared.display_name));
+                        snapshot.shared = Some(shared);
+                    }
+                }
                 RemoteSessionUpdate::BlobStored(receipt) => {
                     if let Ok(mut snapshot) = control.snapshot.lock() {
                         snapshot.notice = Some(format!("file put into the world ({} bytes)", receipt.size));
@@ -627,6 +639,7 @@ async fn drive_session(
                             "documents" => format!("documents not listed: {}", refusal.reason),
                             "document" => format!("document not opened: {}", refusal.reason),
                             "blob_put" => format!("file not put: {}", refusal.reason),
+                            "share" => format!("not shared: {}", refusal.reason),
                             _ => refusal.to_string(),
                         });
                     }
@@ -695,6 +708,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 documents: None,
                 document: None,
                 blob: None,
+                shared: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -959,6 +973,39 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeDirectoryR
             .unwrap_or(std::ptr::null_mut())
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// Share the joined world with a friend (#32141): mint a narrower
+/// capability from the session's own, of kind `kind` (0 watch, 1 play,
+/// 2 play and chat), named `name`, lasting `hours`. The new capability
+/// lands in the snapshot's `shared`; a refusal, local or the host's, in its
+/// `notice`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeShare<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    kind: jint,
+    name: JString<'local>,
+    hours: jint,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(name) = java_string(&mut env, &name) else {
+            return 0;
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        let frame = ShareKind::from_code(kind)
+            .ok_or_else(|| anyhow::anyhow!("unknown share kind {kind}"))
+            .and_then(|kind| {
+                let hours = u64::try_from(hours).unwrap_or(0);
+                share_frame(kind, &name, hours, now_ms)
+            });
+        queue_outgoing(id, frame)
+    }))
+    .unwrap_or(0)
 }
 
 /// Put a small file the user picked into the joined world's blob store
