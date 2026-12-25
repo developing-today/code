@@ -15,7 +15,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -379,9 +379,6 @@ digits = |bytes, most| {
     }
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
-
 number_at : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 number_at = |bytes, start, len| {
     if start + len > List.len(bytes) { { ok: Bool.False, value: 0 } } else { digits(List.sublist(bytes, { start, len }), len) }
@@ -393,11 +390,11 @@ parse_zone = |text| {
     if text == "Z" or text == "z" or text == "UTC" or text == "utc" {
         { ok: Bool.True, east: Bool.True, offset: 0 }
     } else {
-        sign = byte_at(bytes, 0)
+        sign = RocText.byte_at(bytes, 0)
         hours = number_at(bytes, 1, 2)
         minutes = number_at(bytes, 4, 2)
         offset = hours.value * 60 + minutes.value
-        if List.len(bytes) != 6 or (sign != 43 and sign != 45) or byte_at(bytes, 3) != 58 or !hours.ok or !minutes.ok or minutes.value > 59 or offset > max_offset {
+        if List.len(bytes) != 6 or (sign != 43 and sign != 45) or RocText.byte_at(bytes, 3) != 58 or !hours.ok or !minutes.ok or minutes.value > 59 or offset > max_offset {
             { ok: Bool.False, east: Bool.True, offset: 0 }
         } else {
             { ok: Bool.True, east: sign == 43 or offset == 0, offset }
@@ -474,8 +471,8 @@ parse_iso = |text| {
     hour = number_at(bytes, 11, 2)
     minute = number_at(bytes, 14, 2)
     second = number_at(bytes, 17, 2)
-    t = byte_at(bytes, 10)
-    has_fraction = byte_at(bytes, 19) == 46
+    t = RocText.byte_at(bytes, 10)
+    has_fraction = RocText.byte_at(bytes, 19) == 46
     places = if has_fraction { fraction_digits(List.drop_first(bytes, 20)) } else { 0 }
     fraction = number_at(bytes, 20, places)
     zone_start = if has_fraction { 20 + places } else { 19 }
@@ -486,7 +483,7 @@ parse_iso = |text| {
         3 => fraction.value
         _ => 0
     }
-    shaped = List.len(bytes) >= 20 and byte_at(bytes, 4) == 45 and byte_at(bytes, 7) == 45 and (t == 84 or t == 116) and byte_at(bytes, 13) == 58 and byte_at(bytes, 16) == 58
+    shaped = List.len(bytes) >= 20 and RocText.byte_at(bytes, 4) == 45 and RocText.byte_at(bytes, 7) == 45 and (t == 84 or t == 116) and RocText.byte_at(bytes, 13) == 58 and RocText.byte_at(bytes, 16) == 58
     fields = year.ok and month.ok and date.ok and hour.ok and minute.ok and second.ok and (!has_fraction or (places >= 1 and places <= 3 and fraction.ok))
     if !shaped or !fields or !zone.ok {
         { ok: Bool.False, value: 0, why: "Write a time like 2024-02-29T12:30:00Z or 2024-02-29T12:30:00.250+05:30." }
@@ -607,24 +604,8 @@ instant_lines = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     zone = if m.offset == 0 { [] } else { ["zone ${zone_text(m.east, m.offset)}"] }
     shown = match m.mode {
         1 => ["millis ${m.value.to_str()}"]
@@ -636,8 +617,8 @@ snapshot_body = |m| {
     Str.join_with(List.concat(List.concat(zone, shown), arcade), "; ")
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     parts = if text == "" { [] } else { Str.split_on(text, "; ") }
     replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
         known = Str.starts_with(part, "zone ") or Str.starts_with(part, "millis ") or Str.starts_with(part, "duration ") or Str.starts_with(part, "game ")
@@ -699,14 +680,14 @@ expect !update(init(0), 1, "convert 0").ok
 expect lines(update(example(init(0)), 1, "epoch nope")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot_body(example(init(0))) == "millis 0"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect snapshot_body(update(update(init(0), 1, "zone +05:30"), 1, "duration 61")) == "zone +05:30; duration 61"
-expect restore_body("zone +05:30; duration 61") == update(update(init(0), 1, "zone +05:30"), 1, "duration 61")
-expect restore_body(snapshot_body(update(init(0), 1, "zone -08:00"))) == update(init(0), 1, "zone -08:00")
-expect restore_body("") == init(0) and snapshot_body(init(0)) == ""
-expect restore_body("epoch 0") == init(0) and restore_body("millis 0; nope 1") == init(0) and restore_body("millis -1") == init(0)
-expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
+expect snapshot(example(init(0))) == "millis 0"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect snapshot(update(update(init(0), 1, "zone +05:30"), 1, "duration 61")) == "zone +05:30; duration 61"
+expect restore("zone +05:30; duration 61") == update(update(init(0), 1, "zone +05:30"), 1, "duration 61")
+expect restore(snapshot(update(init(0), 1, "zone -08:00"))) == update(init(0), 1, "zone -08:00")
+expect restore("") == init(0) and snapshot(init(0)) == ""
+expect restore("epoch 0") == init(0) and restore("millis 0; nope 1") == init(0) and restore("millis -1") == init(0)
+expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "Epoch & Duration Converter") and Str.contains(records(example(init(0))), "UTC: 1970-01-01T00:00:00Z")
 expect Str.contains(stdio_view(update(init(0), 1, "duration 90061")), "Duration: 1d 1h 1m 1s")
 # Arcade challenge: start, wrong, correct, hint, danger and next.
@@ -737,7 +718,7 @@ expect List.contains(lines(List.fold(["challenge", "lab", "challenge"], init(0),
 expect List.fold(["challenge", "lab", "challenge", "answer 1709164800", "next", "answer September", "next", "answer ns"], init(0), |m, c| update(m, 1, c)).message == "WIN! 330 pts in 3 rounds: grade S. Enter challenge to play again, or lab to exit."
 # Exiting, invalid arcade commands and converting mid-game.
 expect update(update(init(0), 1, "challenge"), 1, "challenge off").game == 0 and lines(update(update(init(0), 1, "challenge"), 1, "lab")) == []
-expect snapshot_body(update(update(init(0), 1, "challenge"), 1, "lab")) == "game 0 0 10000 0 0 0 0 1"
+expect snapshot(update(update(init(0), 1, "challenge"), 1, "lab")) == "game 0 0 10000 0 0 0 0 1"
 expect !update(init(0), 1, "answer tuesday").ok and !update(init(0), 1, "hint").ok and !update(init(0), 1, "next").ok
 expect !update(update(init(0), 1, "challenge"), 1, "next").ok
 expect List.first(lines(update(update(init(0), 1, "challenge"), 1, "epoch 0"))) == Ok("UTC: 1970-01-01T00:00:00Z")
@@ -745,10 +726,10 @@ expect update(update(init(0), 1, "challenge"), 1, "epoch 0").game == 1
 expect Str.contains(view(init(0)), "[Example] [Challenge] [Hint] [Next] [Help] [Reset]")
 expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Challenge: goal 300 | score 0 | round 1/5 | streak 0")
 # Arcade snapshots round-trip exactly; legacy snapshots restore arcade-off.
-expect snapshot_body(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))) == "game 1 1 9975 0 2 1 0 1"
-expect restore_body(snapshot_body(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c)))) == List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))
-expect snapshot_body(List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c))) == "zone +05:30; millis 0; game 2 1 10100 1 3 0 0 1"
-expect restore_body(snapshot_body(List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c)))) == List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c))
-expect restore_body(snapshot_body(update(update(init(0), 1, "challenge"), 1, "lab"))) == update(update(init(0), 1, "challenge"), 1, "lab")
-expect restore_body("millis 0").game == 0 and restore_body("zone +05:30; duration 61").game == 0 and restore_body("").plays == 0
-expect restore_body("game 9 1 10000 0 3 0 0 1") == init(0) and restore_body("game 1 1 10000 0 3 0 0") == init(0)
+expect snapshot(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))) == "game 1 1 9975 0 2 1 0 1"
+expect restore(snapshot(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c)))) == List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))
+expect snapshot(List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c))) == "zone +05:30; millis 0; game 2 1 10100 1 3 0 0 1"
+expect restore(snapshot(List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c)))) == List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c))
+expect restore(snapshot(update(update(init(0), 1, "challenge"), 1, "lab"))) == update(update(init(0), 1, "challenge"), 1, "lab")
+expect restore("millis 0").game == 0 and restore("zone +05:30; duration 61").game == 0 and restore("").plays == 0
+expect restore("game 9 1 10000 0 3 0 0 1") == init(0) and restore("game 1 1 10000 0 3 0 0") == init(0)

@@ -20,7 +20,10 @@ fn oversize_byte_refusal_is_atomic_and_preserves_frame_tokens() {
     let err = charge_frame(&mut abuse, endpoint, true, 9, 0).unwrap_err();
     assert_eq!(err.0.reason, RefusalReason::RequestTooLarge);
     assert_eq!(err.0.retry_after_ms, None);
-    assert_eq!(abuse.counters().snapshot(), [] as [(([u8; 32], [u8; 32]), id_core::abuse::Counters); 0]);
+    assert_eq!(
+        abuse.counters().snapshot(),
+        [] as [(([u8; 32], [u8; 32]), id_core::abuse::Counters); 0]
+    );
 
     // The single frame token is still available for a within-budget frame.
     charge_frame(&mut abuse, endpoint, true, 8, 0).unwrap();

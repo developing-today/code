@@ -296,7 +296,7 @@ impl ProviderTable {
             .and_then(|m| m.get(hash))
             .map(|hm| {
                 let mut v: Vec<HolderEntry> = hm.values().cloned().collect();
-                v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+                v.sort_by_key(|a| std::cmp::Reverse(a.last_seen));
                 v
             })
             .unwrap_or_default()
@@ -306,7 +306,11 @@ impl ProviderTable {
     pub fn hash_count(&self, world: Option<&str>) -> usize {
         let guard = self.read_entries();
         let world_key = world.map(std::borrow::ToOwned::to_owned);
-        guard.worlds.get(&world_key).map(std::collections::HashMap::len).unwrap_or(0)
+        guard
+            .worlds
+            .get(&world_key)
+            .map(std::collections::HashMap::len)
+            .unwrap_or(0)
     }
 
     /// Remove entries older than `max_age`. Returns the number removed.
@@ -314,7 +318,7 @@ impl ProviderTable {
         let mut guard = self.write_entries();
         let mut removed = 0usize;
         let mut pruned: Vec<(Option<String>, EndpointId, Hash)> = Vec::new();
-        for (world, world_map) in guard.worlds.iter_mut() {
+        for (world, world_map) in &mut guard.worlds {
             for (hash, hash_map) in world_map.iter_mut() {
                 let before = hash_map.len();
                 let doomed: Vec<EndpointId> = hash_map
@@ -352,7 +356,11 @@ impl ProviderTable {
         guard
             .worlds
             .values()
-            .map(|wm| wm.values().map(std::collections::HashMap::len).sum::<usize>())
+            .map(|wm| {
+                wm.values()
+                    .map(std::collections::HashMap::len)
+                    .sum::<usize>()
+            })
             .sum()
     }
 

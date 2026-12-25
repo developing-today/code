@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -679,29 +679,13 @@ challenge_lines = |ch| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## Snapshots stay additive: the legacy calculator snapshot (empty,
 ## a dose command, or a ws1 workspace block) is written exactly as
 ## before, and Pool Rescue state rides along as one extra final line
 ## only when there is something to remember. Legacy snapshots with
 ## no such line restore exactly as they always did.
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot : Model -> Str
+snapshot = |m| {
     legacy = legacy_snapshot(m)
     base = if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
@@ -824,8 +808,8 @@ decode_challenge_line = |line| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     parts = Str.split_on(text, "\n")
     match List.last(parts) {
         Ok(last_line) if Str.starts_with(last_line, "pool-rescue-v1\t") => match decode_challenge_line(last_line) {
@@ -954,7 +938,7 @@ expect lines(example(init(0))) == ["Free chlorine to add: 2.0 ppm", "Calcium hyp
 expect lines(update(init(0), 1, "dose 10000 20 20")) == ["Free chlorine to add: 0.0 ppm", "Calcium hypochlorite (65%): 0 g", "No dose needed: the current level already meets the target.", "Safety: never mix chlorine products; add chemicals to water, never water to chemicals."]
 expect !update(init(0), 1, "dose 99 10 30").ok
 expect !update(init(0), 1, "dose 30000 10 101").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(records(example(init(0))), "92 g")
 expect Str.contains(view(example(init(0))), "Pool Chemistry Calculator")
 
@@ -962,8 +946,8 @@ expect Str.contains(view(example(init(0))), "Pool Chemistry Calculator")
 expect !update(init(0), 1, "dose 1000001 10 30").ok
 expect !update(init(0), 1, "dose 30000 10").ok
 expect lines(update(init(0), 1, "dose 15000 30 10")) == ["Free chlorine to add: 0.0 ppm", "Calcium hypochlorite (65%): 0 g", "No dose needed: the current level already meets the target.", "Safety: never mix chlorine products; add chemicals to water, never water to chemicals."]
-expect snapshot_body(example(init(0))) == "dose 30000 10 30"
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect snapshot(example(init(0))) == "dose 30000 10 30"
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save backyard")
@@ -1028,17 +1012,17 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "dose 10000 10 20")
     m5 = update(m4, 1, "pin b")
-    restored = restore_body(snapshot_body(m5))
-    Str.starts_with(snapshot_body(m5), "ws1\n") and
+    restored = restore(snapshot(m5))
+    Str.starts_with(snapshot(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }
 expect {
-    restore_body("ws1\nbad") == init(0) and
-        restore_body("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore_body("ws1\nstate\tdose 5 10 30\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore_body("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
-        restore_body("unknown") == init(0)
+    restore("ws1\nbad") == init(0) and
+        restore("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore("ws1\nstate\tdose 5 10 30\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
+        restore("unknown") == init(0)
 }
 expect {
     m0 = init(0)
@@ -1133,23 +1117,23 @@ expect {
         harder.challenge.score == 0
 }
 expect {
-    restored = restore_body("dose 30000 10 30")
+    restored = restore("dose 30000 10 30")
     restored == example(init(0)) and restored.challenge.phase == Idle and
-        restore_body("") == init(0) and snapshot_body(example(init(0))) == "dose 30000 10 30"
+        restore("") == init(0) and snapshot(example(init(0))) == "dose 30000 10 30"
 }
 expect {
     with_dose = answer_exact(update(update(init(0), 1, "dose 30000 10 30"), 1, "challenge"))
     hinted = update(update(init(0), 1, "challenge"), 1, "hint")
-    Str.starts_with(snapshot_body(with_dose), "dose 30000 10 30\npool-rescue-v1\t") and
-        restore_body(snapshot_body(with_dose)) == with_dose and
-        restore_body(snapshot_body(hinted)) == hinted
+    Str.starts_with(snapshot(with_dose), "dose 30000 10 30\npool-rescue-v1\t") and
+        restore(snapshot(with_dose)) == with_dose and
+        restore(snapshot(hinted)) == hinted
 }
 expect {
     quit = update(update(init(0), 1, "challenge"), 1, "quit")
     dosed = update(quit, 1, "dose 10000 10 20")
     quit.challenge.phase == Idle and dosed.ok and
         lines(dosed) == ["Free chlorine to add: 1.0 ppm", "Calcium hypochlorite (65%): 15 g", "Dissolve in a bucket of pool water and spread around the deep end with the pump running.", "Safety: never mix chlorine products; add chemicals to water, never water to chemicals."] and
-        snapshot_body(dosed) == "dose 10000 10 20"
+        snapshot(dosed) == "dose 10000 10 20"
 }
 expect {
     start = update(init(0), 1, "challenge")
@@ -1191,7 +1175,7 @@ expect {
 expect {
     won = play_correct(update(init(0), 1, "challenge"), 8)
     quit = update(update(won, 1, "next"), 1, "quit challenge")
-    restored = restore_body(snapshot_body(quit))
+    restored = restore(snapshot(quit))
     quit.challenge.phase == Idle and quit.challenge.level == 2 and
         quit.challenge.best_score == 1550 and restored.challenge == quit.challenge
 }
@@ -1204,9 +1188,9 @@ expect {
 expect {
     m1 = update(example(init(0)), 1, "preset save backyard")
     m2 = answer_exact(update(m1, 1, "challenge"))
-    restored = restore_body(snapshot_body(m2))
-    Str.starts_with(snapshot_body(m2), "ws1\n") and
-        Str.contains(snapshot_body(m2), "\npool-rescue-v1\t") and
+    restored = restore(snapshot(m2))
+    Str.starts_with(snapshot(m2), "ws1\n") and
+        Str.contains(snapshot(m2), "\npool-rescue-v1\t") and
         restored.challenge == m2.challenge and
         restored.workspace == m2.workspace and
         lines(restored) == lines(m2)

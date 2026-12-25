@@ -16,7 +16,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -1024,7 +1024,7 @@ workspace_export_json = |model| {
 
 graph_proposal_str : Model -> Str
 graph_proposal_str = |model|
-    Graph.workspace_proposal({ app_id, snapshot: snapshot_body(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 records : Model -> Str
 records = |model| {
@@ -1046,24 +1046,8 @@ records = |model| {
 
 ## ---- Dual-Mode Snapshot / Restore -------------------------------------------
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     if !has_workspace_state(model) and !model.game.on {
         model.command
     } else {
@@ -1279,8 +1263,8 @@ restore_json = |text| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if text == "" or Str.count_utf8_bytes(text) > 65536 {
         init(0)
     } else if Str.starts_with(text, "{") {
@@ -1320,8 +1304,8 @@ expect !update(init(0), 1, "decode %ff").ok
 expect !update(init(0), 1, "parse x.test/p").ok
 expect !update(init(0), 1, "parse https:///p").ok
 expect update(example(init(0)), 1, "decode a%2").result == ["Encoded: a%20b%26c"]
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "parse https://x.test/p?q=1#f"))) == update(init(0), 1, "parse https://x.test/p?q=1#f")
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "parse https://x.test/p?q=1#f"))) == update(init(0), 1, "parse https://x.test/p?q=1#f")
 expect Str.contains(records(example(init(0))), "a%20b%26c")
 expect Str.contains(view(example(init(0))), "URL and Percent-Encoding Workbench")
 expect Str.contains(stdio_view(update(init(0), 1, "parse https://x.test/p?q=1#f")), "Fragment: f")
@@ -1363,10 +1347,10 @@ expect {
     m2 = update(m1, 1, "pin")
     m3 = update(m2, 1, "parse https://x.test/p?q=1")
     m4 = update(m3, 1, "load demo")
-    snap = snapshot_body(m2)
-    restored = restore_body(snap)
+    snap = snapshot(m2)
+    restored = restore(snap)
     rec = records(m2)
-    snapshot_body(m0) == "encode a b&c"
+    snapshot(m0) == "encode a b&c"
     and Str.starts_with(snap, "{")
     and restored.presets == m2.presets
     and restored.pinned == Bool.True
@@ -1377,14 +1361,14 @@ expect {
     and Str.contains(rec, "\"graph_proposal\":")
     and Str.contains(records(init(0)), "\"persistence_hint\":\"ephemeral\"")
     and Str.contains(records(m0), "\"persistence_hint\":\"auto_saved\"")
-    and restore_body("{bad json") == init(0)
+    and restore("{bad json") == init(0)
 }
 
 # Regression (F1): direct recursive preset and mutually recursive presets fail cleanly without stack overflow.
 expect {
-    direct = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"loop\",\"command\":\"load loop\"}],\"history\":[]}")
+    direct = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"loop\",\"command\":\"load loop\"}],\"history\":[]}")
     r_direct = update(direct, 1, "load loop")
-    mutual = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"a\",\"command\":\"load b\"},{\"name\":\"b\",\"command\":\"load a\"}],\"history\":[]}")
+    mutual = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"a\",\"command\":\"load b\"},{\"name\":\"b\",\"command\":\"load a\"}],\"history\":[]}")
     r_mutual = update(mutual, 1, "load a")
     !r_direct.ok
     and r_direct.message == "Nested load is not allowed."
@@ -1394,7 +1378,7 @@ expect {
 
 # Regression (F5): U64::MAX ws_rev snapshot restores cleanly and pin does not overflow.
 expect {
-    m = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
+    m = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
     after = update(m, 1, "pin")
     after.ok and after.pinned
 }
@@ -1484,7 +1468,7 @@ expect {
     and m3.game.won
     and Str.contains(m3.message, "WIN!")
     and Str.contains(m3.message, "Grade S")
-    and restore_body(snapshot_body(m3)) == m3
+    and restore(snapshot(m3)) == m3
 }
 
 # Lose: failing all 5 rounds ends below goal with the lose banner.
@@ -1509,13 +1493,13 @@ expect {
     m0 = update(example(init(0)), 1, "challenge")
     m1 = update(m0, 1, "answer nope")
     m2 = update(m1, 1, "hint")
-    snap = snapshot_body(m2)
-    legacy_plain = restore_body("encode a b&c")
-    legacy_json = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"encode a b&c\",\"active_url\":\"\",\"pinned\":true,\"ws_rev\":2,\"presets\":[],\"history\":[]}")
+    snap = snapshot(m2)
+    legacy_plain = restore("encode a b&c")
+    legacy_json = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"encode a b&c\",\"active_url\":\"\",\"pinned\":true,\"ws_rev\":2,\"presets\":[],\"history\":[]}")
     Str.starts_with(snap, "{")
     and Str.contains(snap, "\"challenge\"")
-    and restore_body(snap) == m2
-    and snapshot_body(example(init(0))) == "encode a b&c"
+    and restore(snap) == m2
+    and snapshot(example(init(0))) == "encode a b&c"
     and !legacy_plain.game.on
     and legacy_plain == example(init(0))
     and !legacy_json.game.on

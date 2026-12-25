@@ -17,7 +17,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -786,22 +786,6 @@ challenge_lines = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## Snapshot: the legacy form is exactly "pace <time> <km>" (or empty).
 ## A live or finished Pace Call run appends an additive positional
 ## suffix after " | ": challenge <seed> <difficulty> <round> <cleared>
@@ -809,8 +793,8 @@ restore = |snap_text| {
 ## With no calculation the suffix stands alone. Legacy snapshots have
 ## no suffix and restore exactly as before; quitting a run returns
 ## the snapshot to the legacy form.
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot : Model -> Str
+snapshot = |model| {
     base = if model.km == 0 { "" } else { "pace ${fmt(model.secs)} ${model.km.to_str()}" }
     if model.challenge.phase == Idle {
         base
@@ -832,8 +816,8 @@ phase_word = |phase| match phase {
 restore_calc : Str -> Model
 restore_calc = |text| if Str.starts_with(text, "pace ") { update(init(0), 1, text) } else { init(0) }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     parts = Str.split_on(text, " | ")
     if List.len(parts) == 2 {
         base_model = restore_calc(List.get(parts, 0) ?? "")
@@ -937,7 +921,7 @@ expect !update(init(0), 1, "pace ten 10").ok
 expect !update(init(0), 1, "pace 50:00 0").ok
 expect !update(init(0), 1, "pace 50:99 10").ok
 expect !update(init(0), 1, "stroll 50:00 10").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(records(example(init(0))), "Km 10: 50:00")
 expect Str.contains(view(example(init(0))), "Race Pace & Split Calculator")
 
@@ -997,8 +981,8 @@ expect {
     m4 = update(m3, 1, "redo")
     m3.ok and
         m4.ok and
-        snapshot_body(m3) == "pace 50:00 10" and
-        snapshot_body(m4) == "pace 20:00 5" and
+        snapshot(m3) == "pace 50:00 10" and
+        snapshot(m4) == "pace 20:00 5" and
         List.len(Workspace.recent_entries(m4.workspace)) == 2 and
         !update(init(0), 1, "undo").ok and
         !update(m1, 1, "redo").ok
@@ -1021,7 +1005,7 @@ expect {
 
 ## Workspace oracle: legacy snapshot round-trip.
 expect {
-    legacy = restore_body("pace 50:00 10")
+    legacy = restore("pace 50:00 10")
     legacy.ok and legacy == example(init(0))
 }
 
@@ -1121,20 +1105,20 @@ expect {
 ## suffix alongside the calculation, and quitting returns the
 ## snapshot to the exact legacy form.
 expect {
-    legacy = restore_body("pace 50:00 10")
+    legacy = restore("pace 50:00 10")
     m1 = update(example(init(0)), 1, "challenge")
     m2 = update(m1, 1, "answer ${fmt(challenge_pace_secs(m1.challenge))}")
-    restored = restore_body(snapshot_body(m2))
+    restored = restore(snapshot(m2))
     quit = update(m2, 1, "quit")
     legacy.challenge.phase == Idle and
         legacy.secs == 3000 and
         legacy.km == 10 and
-        Str.contains(snapshot_body(m2), "pace 50:00 10 | challenge ") and
+        Str.contains(snapshot(m2), "pace 50:00 10 | challenge ") and
         restored.challenge == m2.challenge and
         restored.secs == 3000 and
         restored.km == 10 and
         restored.mode == Challenge and
-        snapshot_body(quit) == "pace 50:00 10"
+        snapshot(quit) == "pace 50:00 10"
 }
 
 ## Pace Call oracle: a bare pace answers a live round but is an

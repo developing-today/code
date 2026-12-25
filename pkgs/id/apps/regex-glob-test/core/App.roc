@@ -17,7 +17,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -1481,31 +1481,15 @@ workspace_export_str = |model| {
 
 graph_proposal_str : Model -> Str
 graph_proposal_str = |model|
-    Graph.workspace_proposal({ app_id, snapshot: snapshot_body(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 records : Model -> Str
 records = |model| {
     "{\"app_id\":${Line.json_quote(app_id)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"lines\":${json_str_list(model.lines)},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${workspace_export_str(model)},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))}}"
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     if !has_ws(model) {
         model.command
     } else {
@@ -1612,8 +1596,8 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if text == "" or Str.count_utf8_bytes(text) > 65536 {
         init(0)
     } else if Str.starts_with(text, "{") {
@@ -1730,12 +1714,12 @@ expect !update(init(0), 1, "find a b").ok
 expect lines(update(example(init(0)), 1, "match ( x")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot_body(example(init(0))) == "match ^(\\w+)@(\\w+)\\.com$ sam@mail.com"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("glob *.roc main.roc main.rs") == update(init(0), 1, "glob *.roc main.roc main.rs")
-expect restore_body("explain a+") == update(init(0), 1, "explain a+")
-expect restore_body("") == init(0) and restore_body("find a") == init(0) and snapshot_body(init(0)) == ""
-expect view(restore_body("match a+ banana")) == view(update(init(0), 1, "match a+ banana"))
+expect snapshot(example(init(0))) == "match ^(\\w+)@(\\w+)\\.com$ sam@mail.com"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("glob *.roc main.roc main.rs") == update(init(0), 1, "glob *.roc main.roc main.rs")
+expect restore("explain a+") == update(init(0), 1, "explain a+")
+expect restore("") == init(0) and restore("find a") == init(0) and snapshot(init(0)) == ""
+expect view(restore("match a+ banana")) == view(update(init(0), 1, "match a+ banana"))
 expect Str.contains(view(example(init(0))), "Regex & Glob Tester") and Str.contains(records(example(init(0))), "Group 2 at 4-8")
 
 # M4 Hardened Oracles: 160 B pattern cap (test-web.mjs:275) + long subject, workbench, replace, suite, Graph.plan, Dual-Mode snapshot.
@@ -1758,8 +1742,8 @@ expect {
     m4 = update(m3, 1, "run-suite")
     m5 = update(m4, 1, "save digits")
     m6 = update(m5, 1, "pin")
-    snap = snapshot_body(m6)
-    restored = restore_body(snap)
+    snap = snapshot(m6)
+    restored = restore(snap)
     rec = records(m6)
     m4.ok
     and List.contains(lines(m4), "Suite: 2/2 passed")
@@ -1769,12 +1753,12 @@ expect {
     and Str.contains(rec, "\"persistence_hint\":\"pinned_permanent\"")
     and Str.contains(rec, "\"graph_proposal\":")
     and Str.contains(records(init(0)), "\"persistence_hint\":\"ephemeral\"")
-    and restore_body("{broken") == init(0)
+    and restore("{broken") == init(0)
 }
 
 # Regression (F5): U64::MAX ws_rev snapshot restores cleanly and pin does not overflow.
 expect {
-    m = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"regex-glob-test\",\"command\":\"\",\"lines\":[],\"message\":\"\",\"ok\":true,\"wb_kind\":\"none\",\"wb_pattern\":\"\",\"wb_text\":\"\",\"suite\":[],\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
+    m = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"regex-glob-test\",\"command\":\"\",\"lines\":[],\"message\":\"\",\"ok\":true,\"wb_kind\":\"none\",\"wb_pattern\":\"\",\"wb_text\":\"\",\"suite\":[],\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
     after = update(m, 1, "pin")
     after.ok and after.pinned
 }
@@ -1792,6 +1776,6 @@ expect {
         Str.contains(c2.message, "Challenge 2/3") and
         Str.contains(c3.message, "Challenge 3/3") and
         Str.contains(view(c1), "[Challenge]") and
-        restore_body(snapshot_body(c1)).wb_pattern == c1.wb_pattern and
-        List.len(restore_body(snapshot_body(c1)).suite) == 4
+        restore(snapshot(c1)).wb_pattern == c1.wb_pattern and
+        List.len(restore(snapshot(c1)).suite) == 4
 }

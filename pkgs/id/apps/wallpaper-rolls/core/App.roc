@@ -34,7 +34,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -477,24 +477,8 @@ ch_snapshot : Model -> Str
 ch_snapshot = |m|
     "ch1 ${m.ch_set.to_str()} ${m.ch_round.to_str()} ${m.ch_score.to_str()} ${m.ch_banked.to_str()} ${m.ch_lives.to_str()} ${bool_num(m.ch_done).to_str()} ${bool_num(m.ch_won).to_str()} ${bool_num(m.ch_hinted).to_str()} ${m.ch_correct.to_str()}"
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     legacy = if m.width == 0 { "" } else {
         "roll ${hundredths(m.length)} ${hundredths(m.height)} ${hundredths(m.width)} ${hundredths(m.roll)} ${hundredths(m.repeat)} ${hundredths(m.openings)}"
     }
@@ -559,8 +543,8 @@ apply_ch_snapshot = |base, text| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     parts = Str.split_on(text, ";")
     first = List.get(parts, 0) ?? ""
     base = if Str.starts_with(first, "roll ") { update(init(0), 1, first) } else { init(0) }
@@ -590,7 +574,7 @@ expect lines(example(init(0))) == [
 ]
 ## Unpatterned, unbroken wall: 20 drops of 2.40 m are 48.00 m of strip,
 ## 5 rolls by strip and ceil(25.44 / 5.3265) = 5 by area.
-expect lines(restore_body("roll 10.6 2.4 0.53 10.05 0 0")) == [
+expect lines(restore("roll 10.6 2.4 0.53 10.05 0 0")) == [
     "Buy 5 rolls",
     "Drops: 20 at 2.40 m",
     "Covered area: 25.44 sq m",
@@ -598,7 +582,7 @@ expect lines(restore_body("roll 10.6 2.4 0.53 10.05 0 0")) == [
     "Left over: 1.19 sq m",
 ]
 ## The same wall with one 0.53 m repeat: 27 drops of 2.93 m, 6 rolls.
-expect lines(restore_body("roll 10.6 2.4 0.53 10.05 0.53 0")) == [
+expect lines(restore("roll 10.6 2.4 0.53 10.05 0.53 0")) == [
     "Buy 6 rolls",
     "Drops: 20 at 2.93 m",
     "Covered area: 25.44 sq m",
@@ -606,7 +590,7 @@ expect lines(restore_body("roll 10.6 2.4 0.53 10.05 0.53 0")) == [
     "Left over: 6.52 sq m",
 ]
 ## Deductions can only lower the area reading; strips still fix 2 rolls.
-expect lines(restore_body("roll 2 3 0.53 10.05 0 4")) == [
+expect lines(restore("roll 2 3 0.53 10.05 0 4")) == [
     "Buy 2 rolls",
     "Drops: 4 at 3.00 m",
     "Covered area: 2.00 sq m",
@@ -614,7 +598,7 @@ expect lines(restore_body("roll 2 3 0.53 10.05 0 4")) == [
     "Left over: 8.65 sq m",
 ]
 ## The smallest accepted measurements still buy one roll.
-expect lines(restore_body("roll 0.01 0.01 0.01 0.01 0 0.00")) == [
+expect lines(restore("roll 0.01 0.01 0.01 0.01 0 0.00")) == [
     "Buy 1 roll",
     "Drops: 1 at 0.01 m",
     "Covered area: 0.00 sq m",
@@ -622,23 +606,23 @@ expect lines(restore_body("roll 0.01 0.01 0.01 0.01 0 0.00")) == [
     "Left over: 0.00 sq m",
 ]
 ## No wall area is left when deductions cover the wall.
-expect !restore_body("roll 14 2.4 0.53 10.05 0.53 33.6").ok
-expect !restore_body("roll 0 2.4 0.53 10.05 0.53 0").ok
-expect !restore_body("roll 14 0 0.53 10.05 0.53 0").ok
-expect !restore_body("roll 14 2.4 0 10.05 0.53 0").ok
-expect !restore_body("roll 14 2.4 0.53 0 0.53 0").ok
-expect !restore_body("roll 14 2.4 0.53 10.05 x 0").ok
-expect !restore_body("roll 14 2.4 0.53 10.05 0.53").ok
+expect !restore("roll 14 2.4 0.53 10.05 0.53 33.6").ok
+expect !restore("roll 0 2.4 0.53 10.05 0.53 0").ok
+expect !restore("roll 14 0 0.53 10.05 0.53 0").ok
+expect !restore("roll 14 2.4 0 10.05 0.53 0").ok
+expect !restore("roll 14 2.4 0.53 0 0.53 0").ok
+expect !restore("roll 14 2.4 0.53 10.05 x 0").ok
+expect !restore("roll 14 2.4 0.53 10.05 0.53").ok
 expect !update(init(0), 1, "paint 14 2.4 0.53 10.05 0.53 1.5").ok
 ## A foreign snapshot restores a fresh empty plan rather than a wrong one.
-expect snapshot_body(restore_body("paint 14 2.4 0.53 10.05 0.53 1.5")) == ""
-expect !restore_body("roll 14.001 2.4 0.53 10.05 0.53 0").ok
-expect !restore_body("roll 10000 2.4 0.53 10.05 0.53 0").ok
+expect snapshot(restore("paint 14 2.4 0.53 10.05 0.53 1.5")) == ""
+expect !restore("roll 14.001 2.4 0.53 10.05 0.53 0").ok
+expect !restore("roll 10000 2.4 0.53 10.05 0.53 0").ok
 ## A hundredth-of-a-metre roll cannot cover a ten-kilometre wall.
-expect lines(restore_body("roll 9999.99 9999.99 0.01 0.01 0 0")) == ["This plan needs more than a million rolls; check the roll size."]
-expect snapshot_body(restore_body("roll 1.5 2.4 0.53 10.05 0.53 0.25")) == "roll 1.50 2.40 0.53 10.05 0.53 0.25"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect lines(restore("roll 9999.99 9999.99 0.01 0.01 0 0")) == ["This plan needs more than a million rolls; check the roll size."]
+expect snapshot(restore("roll 1.5 2.4 0.53 10.05 0.53 0.25")) == "roll 1.50 2.40 0.53 10.05 0.53 0.25"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Wallpaper Rolls")
 expect Str.contains(stdio_view(example(init(0))), "Buy 8 rolls")
 
@@ -793,29 +777,29 @@ expect {
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer 5")
     m2 = update(m1, 1, "hint")
-    back = restore_body(snapshot_body(m2))
+    back = restore(snapshot(m2))
     with_calc = update(update(example(init(0)), 1, "challenge"), 1, "answer 5")
-    back2 = restore_body(snapshot_body(with_calc))
+    back2 = restore(snapshot(with_calc))
     calc_mid_game = update(m1, 1, "roll 14 2.4 0.53 10.05 0.53 1.5")
-    snapshot_body(m2) == "ch1 1 1 75 0 3 0 0 1 1" and
+    snapshot(m2) == "ch1 1 1 75 0 3 0 0 1 1" and
         back.ch_active and
         back.ch_round == 1 and
         back.ch_score == 75 and
         back.ch_hinted and
-        snapshot_body(back) == snapshot_body(m2) and
+        snapshot(back) == snapshot(m2) and
         Str.contains(view(back), "Room 2/5") and
-        snapshot_body(with_calc) == "roll 14.00 2.40 0.53 10.05 0.53 1.50;ch1 1 1 100 0 3 0 0 0 1" and
+        snapshot(with_calc) == "roll 14.00 2.40 0.53 10.05 0.53 1.50;ch1 1 1 100 0 3 0 0 0 1" and
         back2.length == 1400 and
         back2.ch_score == 100 and
-        snapshot_body(back2) == snapshot_body(with_calc) and
+        snapshot(back2) == snapshot(with_calc) and
         lines(calc_mid_game) == lines(example(init(0))) and
         calc_mid_game.ch_active and
         calc_mid_game.ch_score == 100 and
-        snapshot_body(example(init(0))) == "roll 14.00 2.40 0.53 10.05 0.53 1.50" and
-        snapshot_body(init(0)) == "" and
-        !restore_body("roll 14.00 2.40 0.53 10.05 0.53 1.50").ch_active and
-        restore_body(snapshot_body(example(init(0)))) == example(init(0)) and
-        snapshot_body(update(m2, 1, "reset")) == ""
+        snapshot(example(init(0))) == "roll 14.00 2.40 0.53 10.05 0.53 1.50" and
+        snapshot(init(0)) == "" and
+        !restore("roll 14.00 2.40 0.53 10.05 0.53 1.50").ch_active and
+        restore(snapshot(example(init(0)))) == example(init(0)) and
+        snapshot(update(m2, 1, "reset")) == ""
 }
 
 ## Arcade oracle: a bare number during a room answers it (room 1 needs

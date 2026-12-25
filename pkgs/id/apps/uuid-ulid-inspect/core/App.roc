@@ -14,7 +14,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -623,40 +623,24 @@ lines = |model| {
     List.concat(result, saved_lines(model))
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## The commands that rebuild the state, joined by semicolons. A challenge
 ## replays from its seed and canonical hist (wrong answers as "answer zzz");
 ## snapshots without a challenge part restore with the challenge off.
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot : Model -> Str
+snapshot = |m| {
     kept = List.map(m.saved, |id| "inspect ${canonical(id)};save")
     current = if m.mode == "" { [] } else { ["${m.mode} ${Str.join_with(List.map(m.ids, canonical), " ")}"] }
     game = if m.chal { List.concat(["challenge ${m.base.to_str()}"], m.hist) } else { [] }
     Str.join_with(List.concat(List.concat(kept, current), game), ";")
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     steps = Str.split_on(text, ";")
     if text == "" or Str.count_utf8_bytes(text) > 1200 or List.len(steps) > 2 * max_saved + 32 { init(0) }
     else {
         rebuilt = List.fold(steps, init(0), |m, step| update(m, 1, step))
-        if rebuilt.ok and snapshot_body(rebuilt) == text { rebuilt } else { init(0) }
+        if rebuilt.ok and snapshot(rebuilt) == text { rebuilt } else { init(0) }
     }
 }
 
@@ -726,14 +710,14 @@ expect {
     List.len(full.saved) == 8 and !full.ok and full.message == "Up to 8 identifiers can be saved. Enter forget to clear them."
 }
 # Snapshots are the commands that rebuild the state.
-expect snapshot_body(two_saved) == "inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8"
-expect restore_body(snapshot_body(two_saved)).saved == two_saved.saved and lines(restore_body(snapshot_body(two_saved))) == lines(two_saved)
+expect snapshot(two_saved) == "inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8"
+expect restore(snapshot(two_saved)).saved == two_saved.saved and lines(restore(snapshot(two_saved))) == lines(two_saved)
 expect {
     sorted = update(init(0), 1, "sort 919108F752D143209BACF847DB4148A8 01an4z07by79ka1307sr9x4mv3")
-    snapshot_body(sorted) == "sort 919108f7-52d1-4320-9bac-f847db4148a8 01AN4Z07BY79KA1307SR9X4MV3" and lines(restore_body(snapshot_body(sorted))) == lines(sorted)
+    snapshot(sorted) == "sort 919108f7-52d1-4320-9bac-f847db4148a8 01AN4Z07BY79KA1307SR9X4MV3" and lines(restore(snapshot(sorted))) == lines(sorted)
 }
-expect snapshot_body(init(0)) == "" and restore_body("") == init(0) and restore_body("inspect nope") == init(0) and restore_body("inspect 919108F7-52D1-4320-9BAC-F847DB4148A8") == init(0)
-expect restore_body("forget;inspect 01AN4Z07BY79KA1307SR9X4MV3") == init(0)
+expect snapshot(init(0)) == "" and restore("") == init(0) and restore("inspect nope") == init(0) and restore("inspect 919108F7-52D1-4320-9BAC-F847DB4148A8") == init(0)
+expect restore("forget;inspect 01AN4Z07BY79KA1307SR9X4MV3") == init(0)
 # Arcade challenge: start, answers, hint, next, win and lose.
 game1 = update(init(0), 1, "challenge")
 expect game1.chal and game1.round_no == 1 and game1.score == 0 and List.first(lines(game1)) == Ok("CHALLENGE Round 1/5  Score 0/300  Streak 0") and List.get(lines(game1), 3) == Ok("919108f7-52d1-4320-9bac-f847db4148a8") and List.first(panel(game1).lines) == Ok(button_row) and Str.count_utf8_bytes(button_row) <= 78
@@ -776,13 +760,13 @@ expect !update(game1, 1, "inspect 01AN4Z07BY79KA1307SR9X4MV3").ok and update(gam
 # Challenge snapshots replay exactly; legacy snapshots restore challenge-off.
 expect {
     mid = List.fold(["challenge 1", "answer zzz", "hint", "answer first"], init(0), |m, cmd| update(m, 1, cmd))
-    snapshot_body(mid) == "challenge 1;answer zzz;hint;answer first" and restore_body(snapshot_body(mid)) == mid
+    snapshot(mid) == "challenge 1;answer zzz;hint;answer first" and restore(snapshot(mid)) == mid
 }
 expect {
     kept_game = List.fold(["inspect 01AN4Z07BY79KA1307SR9X4MV3", "save", "challenge", "answer v4"], init(0), |m, cmd| update(m, 1, cmd))
-    snapshot_body(kept_game) == "inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 01AN4Z07BY79KA1307SR9X4MV3;challenge 0;answer v4" and restore_body(snapshot_body(kept_game)) == kept_game
+    snapshot(kept_game) == "inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 01AN4Z07BY79KA1307SR9X4MV3;challenge 0;answer v4" and restore(snapshot(kept_game)) == kept_game
 }
 expect {
-    legacy = restore_body("inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8")
-    !legacy.chal and legacy.score == 0 and List.len(legacy.saved) == 1 and !update(game1, 1, "lab").chal and !update(game1, 1, "challenge off").chal and snapshot_body(update(game1, 1, "lab")) == ""
+    legacy = restore("inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8")
+    !legacy.chal and legacy.score == 0 and List.len(legacy.saved) == 1 and !update(game1, 1, "lab").chal and !update(game1, 1, "challenge off").chal and snapshot(update(game1, 1, "lab")) == ""
 }

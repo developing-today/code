@@ -17,7 +17,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -262,24 +262,8 @@ legacy_snapshot = |m| if m.px == 0 { "" } else {
     "print ${m.px.to_str()} ${m.py.to_str()} ${fixed(m.width)} ${fixed(m.height)}"
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     inner = legacy_snapshot(m)
     if m.challenge == no_challenge {
         inner
@@ -293,14 +277,14 @@ snapshot_body = |m| {
 ## no challenge. A challenge wraps that same inner snapshot in a "pf2"
 ## envelope carrying the challenge record, the ok flag and the one-line
 ## message, so a game survives a round trip.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "pf2\n") {
         parts = Str.split_on(text, "\n")
         inner = Str.join_with(List.drop_first(parts, 3), "\n")
         match decode_challenge(Commands.arg(parts, 1)) {
             Ok(saved) => {
-                base = restore_body(inner)
+                base = restore(inner)
                 stored = Commands.arg(parts, 2)
                 message = if Str.starts_with(stored, "msg\t") {
                     Str.from_utf8_lossy(List.drop_first(Str.to_utf8(stored), 4))
@@ -573,31 +557,31 @@ expect lines(example(init(0))) == [
     "Fill the paper at 10.00 by 8.00 in", "Fill resolution is 300 ppi",
     "Filling trims 16.67% of the image width",
 ]
-expect lines(restore_body("print 2400 3600 8 10")) == [
+expect lines(restore("print 2400 3600 8 10")) == [
     "Fit the full photo at 6.67 by 10.00 in", "Fit resolution is 360 ppi",
     "Fill the paper at 8.00 by 10.00 in", "Fill resolution is 300 ppi",
     "Filling trims 16.67% of the image height",
 ]
-expect Commands.arg(lines(restore_body("print 1200 1800 4 6")), 4) == "No cropping needed"
-expect Commands.arg(lines(restore_body("print 999999 1 0.01 9999.99")), 4) == "Filling trims over 99.99% of the image width"
-expect Commands.arg(lines(restore_body("print 999999 999998 1 1")), 4) == "Filling trims under 0.01% of the image width"
+expect Commands.arg(lines(restore("print 1200 1800 4 6")), 4) == "No cropping needed"
+expect Commands.arg(lines(restore("print 999999 1 0.01 9999.99")), 4) == "Filling trims over 99.99% of the image width"
+expect Commands.arg(lines(restore("print 999999 999998 1 1")), 4) == "Filling trims under 0.01% of the image width"
 expect ppi(1, 200) == "under 1 ppi" and ppi(100, 300) == "33 ppi" and size_text(0) == "under 0.01"
-expect snapshot_body(restore_body("print 1680 1050 8.5 11")) == "print 1680 1050 8.50 11.00"
-expect List.all(["print 0 1200 8 10", "print 1200 0 8 10", "print 20.5 20 8 10", "print 1000000 1 1 1", "print 60 50 0.001 2", "print 60 50 0 2", "print 60 50 2 10000", "print 1 1 1"], |text| !restore_body(text).ok)
+expect snapshot(restore("print 1680 1050 8.5 11")) == "print 1680 1050 8.50 11.00"
+expect List.all(["print 0 1200 8 10", "print 1200 0 8 10", "print 20.5 20 8 10", "print 1000000 1 1 1", "print 60 50 0.001 2", "print 60 50 0 2", "print 60 50 2 10000", "print 1 1 1"], |text| !restore(text).ok)
 ## Pixel input is a whole-number token. Exercise decimal normalization
 ## only in the two fields that take fractional inches.
 expect List.all(["1", "13", "157", "999999"], |side| {
-    m = restore_body("print ${side} ${side} 3.5 3.50")
-    m.ok and snapshot_body(m) == "print ${side} ${side} 3.50 3.50" and
-        Commands.arg(lines(m), 4) == "No cropping needed" and restore_body(snapshot_body(m)) == m
+    m = restore("print ${side} ${side} 3.5 3.50")
+    m.ok and snapshot(m) == "print ${side} ${side} 3.50 3.50" and
+        Commands.arg(lines(m), 4) == "No cropping needed" and restore(snapshot(m)) == m
 })
 
 ## Host contract: rejected inputs do not overwrite the last good save.
 expect {
     m = update(init(4), 1, "example")
     rejected = update(m, 1, "bad")
-    !rejected.ok and lines(rejected) == [] and snapshot_body(rejected) == snapshot_body(m)
-    and restore_body(snapshot_body(m)) == m and snapshot_body(update(m, 1, "reset")) == ""
+    !rejected.ok and lines(rejected) == [] and snapshot(rejected) == snapshot(m)
+    and restore(snapshot(m)) == m and snapshot(update(m, 1, "reset")) == ""
     and Str.contains(records(m), app_id) and Str.contains(stdio_view(m), title)
     and Str.contains(view(m), title) and wants(m) == "{}"
 }
@@ -611,12 +595,12 @@ expect {
     m5 = update(m4, 1, "preset load portrait")
     m6 = update(m5, 1, "preset del portrait")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot_body(m5) == "print 2400 3600 8.00 10.00"
+    m2.ok and m5.ok and snapshot(m5) == "print 2400 3600 8.00 10.00"
         and List.any(lines(m4), |l| Str.contains(l, "portrait:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
         and !update(m6, 1, "preset load portrait").ok
-        and restore_body("print 3600 2400 10 8") == example(init(0))
+        and restore("print 3600 2400 10 8") == example(init(0))
 }
 
 ## Workspace oracle: history newest-first, clear, A/B pin and compare.
@@ -644,11 +628,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot_body(u1) == "print 2400 3600 8.00 10.00"
-        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
+    u1.ok and snapshot(u1) == "print 2400 3600 8.00 10.00"
+        and u2.ok and snapshot(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot_body(r1) == "print 2400 3600 8.00 10.00"
-        and r2.ok and snapshot_body(r2) == "print 3600 2400 10.00 8.00"
+        and r1.ok and snapshot(r1) == "print 2400 3600 8.00 10.00"
+        and r2.ok and snapshot(r2) == "print 3600 2400 10.00 8.00"
         and !update(r2, 1, "redo").ok
 }
 
@@ -691,7 +675,7 @@ expect {
     r6 = update(update(r5, 1, "next"), 1, "answer 456")
     r6.challenge.done and r6.challenge.wins == 6 and r6.challenge.score == 1725 and
         Str.contains(r6.message, "You win!") and Str.contains(r6.message, "Grade S") and
-        restore_body(snapshot_body(r6)) == r6
+        restore(snapshot(r6)) == r6
 }
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "answer 1")
@@ -731,14 +715,14 @@ expect {
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer 360")
     m2 = update(m1, 1, "next")
-    restore_body(snapshot_body(m2)) == m2 and Str.starts_with(snapshot_body(m2), "pf2\n")
+    restore(snapshot(m2)) == m2 and Str.starts_with(snapshot(m2), "pf2\n")
 }
 expect {
     m1 = update(example(init(0)), 1, "challenge")
     m2 = update(m1, 1, "answer 360")
-    restore_body(snapshot_body(m2)) == m2 and lines(restore_body(snapshot_body(m2))) == lines(m2)
+    restore(snapshot(m2)) == m2 and lines(restore(snapshot(m2))) == lines(m2)
 }
-expect snapshot_body(init(0)) == "" and snapshot_body(example(init(0))) == "print 3600 2400 10.00 8.00" and restore_body("print 3600 2400 10 8").challenge.stage == 0 and restore_body("print 3600 2400 10 8") == example(init(0))
+expect snapshot(init(0)) == "" and snapshot(example(init(0))) == "print 3600 2400 10.00 8.00" and restore("print 3600 2400 10 8").challenge.stage == 0 and restore("print 3600 2400 10 8") == example(init(0))
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer 360")
     m2 = update(m1, 1, "print 2400 3600 8 10")
@@ -746,5 +730,5 @@ expect {
     u1 = update(m3, 1, "undo")
     m2.ok and m2.challenge.stage == 1 and m2.challenge.score == 100 and
         Commands.arg(lines(m2), 0) == "Fit the full photo at 6.67 by 10.00 in" and
-        u1.ok and Str.contains(snapshot_body(u1), "print 2400 3600 8.00 10.00") and u1.challenge == m1.challenge
+        u1.ok and Str.contains(snapshot(u1), "print 2400 3600 8.00 10.00") and u1.challenge == m1.challenge
 }

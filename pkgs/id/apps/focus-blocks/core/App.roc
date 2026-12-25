@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -234,7 +234,7 @@ apply = |model, words| {
 ## The committed input is the canonical snapshot, never the alias typed.
 commit : Model, Model -> Model
 commit = |model, next| {
-    cmd = snapshot_body(next)
+    cmd = snapshot(next)
     summary = summary_line(next)
     committed = Workspace.commit(model.workspace, { input: cmd, summary })
     next_ws = Workspace.record_entry(committed, cmd, cmd, summary)
@@ -454,7 +454,7 @@ game_lines = |m| {
 }
 
 handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
-handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot: snapshot_body, summary: summary_line, entry: current_entry, restore: apply_snapshot })
+handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
 
 summary_line : Model -> Str
 summary_line = |model| Commands.arg(calc_lines(model), 0)
@@ -522,24 +522,8 @@ lines = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     if m.blocks == 0 {
         ""
     } else if m.done == 0 and m.energy == 100 and m.score == 0 and m.banked == 0 and m.level == 1 and m.recovers == 0 {
@@ -549,8 +533,8 @@ snapshot_body = |m| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| if Str.starts_with(text, "focus ") { update(init(0), 1, text) } else { init(0) }
+restore : Str -> Model
+restore = |text| if Str.starts_with(text, "focus ") { update(init(0), 1, text) } else { init(0) }
 
 ## Oracle: four sessions have three breaks, with no rest after the last.
 expect lines(example(init(0))) == [
@@ -559,27 +543,27 @@ expect lines(example(init(0))) == [
     "Block 1 from 09:00 to 09:25", "Block 2 from 09:30 to 09:55",
     "Block 3 from 10:00 to 10:25", "Block 4 from 10:30 to 10:55",
 ]
-expect lines(restore_body("focus 23:50 10 5 2")) == [
+expect lines(restore("focus 23:50 10 5 2")) == [
     "Finish at 00:15 (+1 day)", "Focus for 20 min and rest for 5 min",
     "Block 1 from 23:50 to 00:00 (+1 day)", "Block 2 from 00:05 (+1 day) to 00:15 (+1 day)",
 ]
-expect lines(restore_body("focus 00:00 1 120 1")) == [
+expect lines(restore("focus 00:00 1 120 1")) == [
     "Finish at 00:01", "Focus for 1 min and rest for 0 min", "Block 1 from 00:00 to 00:01",
 ]
 expect stamp(4919) == "09:59 (+3 days)"
-expect Commands.arg(lines(restore_body("focus 23:59 180 120 12")), 0) == "Finish at 09:59 (+3 days)"
-expect List.all(["focus 1:30 1 0 1", "focus 24:00 1 0 1", "focus 00:60 1 0 1", "focus 00:00 181 0 1", "focus 00:00 1 121 1", "focus 00:00 1 0 13", "focus 00:00 0 0 1", "focus 00:00 1 0 0", "focus 00:00 1 0 3 x"], |text| !restore_body(text).ok)
+expect Commands.arg(lines(restore("focus 23:59 180 120 12")), 0) == "Finish at 09:59 (+3 days)"
+expect List.all(["focus 1:30 1 0 1", "focus 24:00 1 0 1", "focus 00:60 1 0 1", "focus 00:00 181 0 1", "focus 00:00 1 121 1", "focus 00:00 1 0 13", "focus 00:00 0 0 1", "focus 00:00 1 0 0", "focus 00:00 1 0 3 x"], |text| !restore(text).ok)
 expect List.all([1, 2, 3, 6, 12], |n| {
-    m = restore_body("focus 07:30 25 0 ${n.to_str()}")
-    List.len(lines(m)) == n + 2 and restore_body(snapshot_body(m)) == m
+    m = restore("focus 07:30 25 0 ${n.to_str()}")
+    List.len(lines(m)) == n + 2 and restore(snapshot(m)) == m
 })
 
 ## Host contract: rejected inputs do not overwrite the last good save.
 expect {
     m = update(init(4), 1, "example")
     rejected = update(m, 1, "bad")
-    !rejected.ok and lines(rejected) == [] and snapshot_body(rejected) == snapshot_body(m)
-    and restore_body(snapshot_body(m)) == m and snapshot_body(update(m, 1, "reset")) == ""
+    !rejected.ok and lines(rejected) == [] and snapshot(rejected) == snapshot(m)
+    and restore(snapshot(m)) == m and snapshot(update(m, 1, "reset")) == ""
     and Str.contains(records(m), app_id) and Str.contains(stdio_view(m), title)
     and Str.contains(view(m), title) and wants(m) == "{}"
 }
@@ -643,7 +627,7 @@ expect {
     r3 = update(r2, 1, "redo")
     lines(u1) == lines(m1)
     and lines(u2) == []
-    and snapshot_body(u2) == ""
+    and snapshot(u2) == ""
     and !u3.ok
     and lines(r1) == lines(m1)
     and lines(r2) == lines(m2)
@@ -659,13 +643,13 @@ expect {
     md = update(m3, 1, "export md")
     json = update(m3, 1, "export json")
     graph = update(m3, 1, "export graph")
-    legacy = restore_body("focus 09:00 25 5 4")
+    legacy = restore("focus 09:00 25 5 4")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
     and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:focus-blocks:preset:base")
     and Commands.arg(lines(legacy), 0) == "Finish at 10:55"
-    and snapshot_body(legacy) == "focus 09:00 25 5 4"
+    and snapshot(legacy) == "focus 09:00 25 5 4"
 }
 
 ## Game: steady playthrough of the example wins, next escalates, restart
@@ -684,11 +668,11 @@ expect {
     and m3.energy == 73 and m3.score == 825
     and is_won(won) and won.energy == 55 and won.score == 1525
     and Str.contains(view(won), "YOU WIN! Level 1 clear: 4/4 blocks, grade S, score 1525.")
-    and snapshot_body(level2) == "focus 09:00 25 5 5 game 0 100 1525 1525 2 0"
+    and snapshot(level2) == "focus 09:00 25 5 5 game 0 100 1525 1525 2 0"
     and Str.contains(view(level2), "Level 2  Blocks 0/5 done")
     and moved.score > 1525
     and restarted.done == 0 and restarted.energy == 100 and restarted.score == 1525
-    and snapshot_body(restarted) == snapshot_body(level2)
+    and snapshot(restarted) == snapshot(level2)
 }
 
 ## Game: arrow/WASD aliases canonicalise; sprint scores more, recover buys
@@ -703,9 +687,9 @@ expect {
     m1.done == 1 and m1.energy == 96 and m1.score == 250
     and m2.done == 2 and m2.energy == 81 and m2.score == 700
     and m3.done == 2 and m3.energy == 98 and m3.score == 660 and m3.recovers == 1
-    and snapshot_body(m3) == "focus 09:00 25 5 4 game 2 98 660 0 1 1"
-    and snapshot_body(undone) == snapshot_body(m2)
-    and snapshot_body(redone) == snapshot_body(m3)
+    and snapshot(m3) == "focus 09:00 25 5 4 game 2 98 660 0 1 1"
+    and snapshot(undone) == snapshot(m2)
+    and snapshot(redone) == snapshot(m3)
 }
 
 ## Game: an unsustainable plan burns out (lose), hint warns first, further
@@ -722,9 +706,9 @@ expect {
     and Str.contains(hinted.message, "Recover first")
     and is_lost(lost) and lost.done == 3 and lost.energy == 0
     and Str.contains(view(lost), "BURNED OUT after 3 of 12 blocks")
-    and !rejected.ok and snapshot_body(rejected) == snapshot_body(lost)
+    and !rejected.ok and snapshot(rejected) == snapshot(lost)
     and restarted.done == 0 and restarted.energy == 100 and restarted.score == 0
-    and snapshot_body(restarted) == "focus 09:00 180 0 12"
+    and snapshot(restarted) == "focus 09:00 180 0 12"
 }
 
 ## Game: mid-game snapshot roundtrips, legacy snapshot stays pristine,
@@ -732,14 +716,14 @@ expect {
 expect {
     m0 = update(init(0), 1, "example")
     m1 = update(update(m0, 1, "steady"), 1, "steady")
-    restored = restore_body(snapshot_body(m1))
-    snapshot_body(m1) == "focus 09:00 25 5 4 game 2 89 525 0 1 0"
-    and snapshot_body(restored) == snapshot_body(m1)
+    restored = restore(snapshot(m1))
+    snapshot(m1) == "focus 09:00 25 5 4 game 2 89 525 0 1 0"
+    and snapshot(restored) == snapshot(m1)
     and restored.done == 2 and restored.energy == 89 and restored.score == 525
     and Str.contains(view(restored), "Blocks 2/4 done")
-    and snapshot_body(restore_body("focus 09:00 25 5 4")) == "focus 09:00 25 5 4"
-    and !restore_body("focus 09:00 25 5 4 game 9 100 0 0 1 0").ok
-    and !restore_body("focus 09:00 25 5 4 game 1 101 0 0 1 0").ok
+    and snapshot(restore("focus 09:00 25 5 4")) == "focus 09:00 25 5 4"
+    and !restore("focus 09:00 25 5 4 game 9 100 0 0 1 0").ok
+    and !restore("focus 09:00 25 5 4 game 1 101 0 0 1 0").ok
     and Str.contains(view(m1), "[steady] [sprint] [recover] [hint] [next] [restart] [undo] [example] [reset]")
     and Str.count_utf8_bytes(button_row) <= 78
     and Str.contains(stdio_view(m1), button_row)
@@ -755,9 +739,9 @@ expect {
     full = update(m0, 1, "recover")
     !idle.ok and Str.contains(idle.message, "No schedule yet")
     and hinted.ok and Str.contains(hinted.message, "Sprint block 1")
-    and snapshot_body(hinted) == snapshot_body(m0)
+    and snapshot(hinted) == snapshot(m0)
     and !locked.ok and Str.contains(locked.message, "unlocks after a win")
-    and snapshot_body(locked) == snapshot_body(m0)
+    and snapshot(locked) == snapshot(m0)
     and !full.ok and Str.contains(full.message, "already full")
-    and snapshot_body(full) == snapshot_body(m0)
+    and snapshot(full) == snapshot(m0)
 }

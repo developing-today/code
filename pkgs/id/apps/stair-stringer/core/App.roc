@@ -17,7 +17,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -243,41 +243,7 @@ active_entry : Model, Str, Str -> Workspace.Entry
 active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| {
-    slot = Commands.arg(words, 1)
-    if List.len(words) == 2 and slot == "clear" {
-        workspace = Workspace.clear_slots(model.workspace)
-        { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
-    } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(Commands.arg(words, 2), 0)
-        if seq == Portions.invalid or seq == 0 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Enter a valid positive history sequence number." }
-        } else {
-            side = if slot == "a" { SlotA } else { SlotB }
-            label = if slot == "a" { "A" } else { "B" }
-            match Workspace.pin_recent(model.workspace, side, seq) {
-                Err(HistoryEntryNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "History entry #${U64.to_str(seq)} not found." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned #${U64.to_str(seq)} to slot ${label}." }
-            }
-        }
-    } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a <seq>, pin b <seq>, or pin clear." }
-    } else {
-        current = legacy_snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
-        } else {
-            entry = active_entry(model, current, summary_text(model.calc))
-            if slot == "a" {
-                workspace = Workspace.pin_slot_a(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
-            } else {
-                workspace = Workspace.pin_slot_b(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
-            }
-        }
-    }
-}
+handle_pin = |model, words| WorkspaceCommands.pin_history(model, words, legacy_snapshot(model), |current| active_entry(model, current, summary_text(model.calc)))
 
 format_slot : Str, Workspace.Slot -> Str
 format_slot = |label, slot| Workspace.format_slot(label, slot)
@@ -495,24 +461,8 @@ legacy_snapshot = |model| match model.calc {
     Stair(s) => "calc ${s.total_rise.to_str()} ${s.steps.to_str()} ${s.going.to_str()}"
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     if model.challenge == no_challenge {
         legacy_snapshot(model)
     } else {
@@ -525,15 +475,15 @@ snapshot_body = |model| {
 ## no challenge. A challenge wraps that same inner snapshot in an "ss2"
 ## envelope carrying the challenge record, the ok flag and the one-line
 ## message, so a game survives a round trip exactly.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "ss2\n") {
         parts = Str.split_on(text, "\n")
         inner = Str.join_with(List.drop_first(parts, 3), "\n")
         inner_ok = inner == "" or (Str.starts_with(inner, "calc ") and update(init(0), 1, inner).ok and update(init(0), 1, inner).calc != Empty)
         match decode_challenge(Commands.arg(parts, 1)) {
             Ok(saved) => if List.len(parts) >= 3 and inner_ok {
-                base = restore_body(inner)
+                base = restore(inner)
                 stored = Commands.arg(parts, 2)
                 message = if Str.starts_with(stored, "msg\t") {
                     Str.from_utf8_lossy(List.drop_first(Str.to_utf8(stored), 4))
@@ -787,12 +737,12 @@ expect !update(init(0), 1, "calc 2600 13 601").ok
 expect !update(init(0), 1, "calc 10001 10 250").ok
 expect !update(init(0), 1, "calc 90 3 250").ok
 expect !update(init(0), 1, "unknown 1 2 3").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("garbage") == init(0)
-expect restore_body("calc 2601 13 250") == init(0)
-expect restore_body("calc 2600 1 250") == init(0)
-expect restore_body("calc 2600 13") == init(0)
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("garbage") == init(0)
+expect restore("calc 2601 13 250") == init(0)
+expect restore("calc 2600 1 250") == init(0)
+expect restore("calc 2600 13") == init(0)
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(records(example(init(0))), "3970 mm")
 expect Str.contains(view(example(init(0))), "Stair Stringer Calculator")
 
@@ -801,7 +751,7 @@ expect {
     tlist = update(init(0), 1, "templates")
     loaded = update(tlist, 1, "template deck")
     tlist.ok and List.len(lines(tlist)) == 6
-        and loaded.ok and snapshot_body(loaded) == "calc 1800 9 250"
+        and loaded.ok and snapshot(loaded) == "calc 1800 9 250"
         and !update(loaded, 1, "template spiral").ok
 }
 
@@ -814,7 +764,7 @@ expect {
     m5 = update(m4, 1, "preset load porch")
     m6 = update(m5, 1, "preset del porch")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot_body(m5) == "calc 1800 9 250"
+    m2.ok and m5.ok and snapshot(m5) == "calc 1800 9 250"
         and List.any(lines(m4), |l| Str.contains(l, "porch:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
@@ -848,11 +798,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot_body(u1) == "calc 1800 9 250"
-        and u2.ok and snapshot_body(u2) == ""
+    u1.ok and snapshot(u1) == "calc 1800 9 250"
+        and u2.ok and snapshot(u2) == ""
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot_body(r1) == "calc 1800 9 250"
-        and r2.ok and snapshot_body(r2) == "calc 2600 13 250"
+        and r1.ok and snapshot(r1) == "calc 1800 9 250"
+        and r2.ok and snapshot(r2) == "calc 2600 13 250"
         and !update(r2, 1, "redo").ok
 }
 
@@ -951,13 +901,13 @@ expect {
     m2 = update(m1, 1, "next")
     m3 = update(example(init(0)), 1, "challenge")
     m4 = update(m3, 1, "answer 200")
-    restore_body(snapshot_body(m2)) == m2 and Str.starts_with(snapshot_body(m2), "ss2\n")
-        and restore_body(snapshot_body(m4)) == m4 and lines(restore_body(snapshot_body(m4))) == lines(m4)
+    restore(snapshot(m2)) == m2 and Str.starts_with(snapshot(m2), "ss2\n")
+        and restore(snapshot(m4)) == m4 and lines(restore(snapshot(m4))) == lines(m4)
 }
-expect snapshot_body(init(0)) == "" and snapshot_body(example(init(0))) == "calc 2600 13 250"
-    and restore_body("").challenge == no_challenge
-    and restore_body("calc 2600 13 250").challenge == no_challenge
-    and restore_body("calc 2600 13 250") == example(init(0))
+expect snapshot(init(0)) == "" and snapshot(example(init(0))) == "calc 2600 13 250"
+    and restore("").challenge == no_challenge
+    and restore("calc 2600 13 250").challenge == no_challenge
+    and restore("calc 2600 13 250") == example(init(0))
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "1")
     r2 = update(update(r1, 1, "next"), 1, "1")

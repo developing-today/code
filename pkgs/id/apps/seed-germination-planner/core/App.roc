@@ -15,7 +15,7 @@ App := {}. {
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -461,24 +461,8 @@ challenge_suffix = |model| {
     "challenge ${model.challenge_round.to_str()} ${model.challenge_score.to_str()} ${model.challenge_attempts.to_str()} ${model.challenge_round_attempts.to_str()} ${done_text}"
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     if model.challenge_round == 0 {
         if !model.planned { "" } else {
             "plan ${format_date(model.last_frost)} ${model.indoor_weeks.to_str()} ${model.germination_days.to_str()} ${model.maturity_days.to_str()} ${model.seed_count.to_str()} ${model.viability_percent.to_str()} ${model.age_years.to_str()}"
@@ -513,22 +497,22 @@ with_challenge_fields = |base, words, offset| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     words = Str.split_on(text, " ")
     if text == "" {
         init(0)
     } else if Str.starts_with(text, "plan ") and List.len(words) == 8 {
         restored = update(init(0), 1, text)
-        if restored.ok and snapshot_body(restored) == text { { ..restored, message: "Plan restored." } } else { init(0) }
+        if restored.ok and snapshot(restored) == text { { ..restored, message: "Plan restored." } } else { init(0) }
     } else if Str.starts_with(text, "plan ") and List.len(words) == 14 and Commands.arg(words, 8) == "challenge" {
         plan_text = "plan ${Commands.arg(words, 1)} ${Commands.arg(words, 2)} ${Commands.arg(words, 3)} ${Commands.arg(words, 4)} ${Commands.arg(words, 5)} ${Commands.arg(words, 6)} ${Commands.arg(words, 7)}"
         planned_model = update(init(0), 1, plan_text)
         restored = with_challenge_fields(planned_model, words, 8)
-        if planned_model.ok and snapshot_body(restored) == text { restored } else { init(0) }
+        if planned_model.ok and snapshot(restored) == text { restored } else { init(0) }
     } else if Str.starts_with(text, "challenge ") and List.len(words) == 6 {
         restored = with_challenge_fields(init(0), words, 0)
-        if snapshot_body(restored) == text { restored } else { init(0) }
+        if snapshot(restored) == text { restored } else { init(0) }
     } else {
         init(0)
     }
@@ -548,8 +532,8 @@ fixture = update(init(0), 1, "plan 2026-04-15 8 7 65 50 85 2")
 expect expected_seedlings(fixture) == 43
 expect Str.contains(stdio_view(fixture), "Expected seedlings: 43 of 50")
 expect Str.contains(view(fixture), "Seed Germination Planner")
-expect snapshot_body(restore_body(snapshot_body(fixture))) == snapshot_body(fixture)
-expect lines(restore_body(snapshot_body(fixture))) == lines(fixture)
+expect snapshot(restore(snapshot(fixture))) == snapshot(fixture)
+expect lines(restore(snapshot(fixture))) == lines(fixture)
 
 ## Boundary and calendar oracles: zero offsets, leap-day crossing and malformed fields.
 expect format_date(next_day({ year: 2028, month: 2, day: 28 }).value) == "2028-02-29"
@@ -567,8 +551,8 @@ expect !update(init(0), 1, "plan 2026-02-29 8 7 65 50 85 2").ok
 expect !update(init(0), 1, "plan 2026-04-15 8 7 65 50 eighty-five 2").ok
 expect !update(init(0), 1, "plan 2026-04-15 53 7 65 50 85 2").ok
 expect !update(init(0), 1, "plan 2026-04-15 8 7 65 50 101 2").ok
-expect snapshot_body(update(fixture, 1, "plan 2026-02-29 8 7 65 50 85 2")) == snapshot_body(fixture)
-expect snapshot_body(update(fixture, 1, "reset")) == ""
+expect snapshot(update(fixture, 1, "plan 2026-02-29 8 7 65 50 85 2")) == snapshot(fixture)
+expect snapshot(update(fixture, 1, "reset")) == ""
 
 ## Challenge loop: start, hint, known-good escalating sequence, grade, restore.
 challenge_start = update(init(0), 1, "challenge")
@@ -597,11 +581,11 @@ expect challenge_won.challenge_score == 450
 expect grade_text(challenge_won.challenge_score) == "S"
 expect Str.contains(stdio_view(challenge_won), "Challenge complete: score 450 pts, grade S")
 expect Str.contains(challenge_won.message, "You win!")
-expect snapshot_body(restore_body(snapshot_body(round2_plan))) == snapshot_body(round2_plan)
-expect restore_body(snapshot_body(round2_plan)).challenge_score == 100
-expect snapshot_body(restore_body(snapshot_body(challenge_start))) == snapshot_body(challenge_start)
-expect snapshot_body(restore_body("plan 2026-04-15 8 7 65 50 85 2")) == "plan 2026-04-15 8 7 65 50 85 2"
-expect lines(restore_body("plan 2026-04-15 8 7 65 50 85 2")) == lines(fixture)
+expect snapshot(restore(snapshot(round2_plan))) == snapshot(round2_plan)
+expect restore(snapshot(round2_plan)).challenge_score == 100
+expect snapshot(restore(snapshot(challenge_start))) == snapshot(challenge_start)
+expect snapshot(restore("plan 2026-04-15 8 7 65 50 85 2")) == "plan 2026-04-15 8 7 65 50 85 2"
+expect lines(restore("plan 2026-04-15 8 7 65 50 85 2")) == lines(fixture)
 weak_plan = update(challenge_start, 1, "plan 2026-04-15 2 7 65 10 40 5")
 expect !target_met(weak_plan)
 expect Str.contains(weak_plan.message, "Danger:")

@@ -11,8 +11,13 @@ import kit.Commands
 ## - Strict MIME allowlist (`image/png`, `image/jpeg`, `image/gif`, `image/webp`)
 ##   and 256 MiB max payload size check (rejecting spoofed HTML/scripts & oversize).
 ## - Captions, likes, and comments with UTF-8 preservation.
+## - Arcade challenge mode: deterministic escalating upload-gate rounds
+##   (MIME allowlist, 256 MiB cap, likes/comments counting), 3 lives,
+##   streak scoring, hints at a score cost, win/lose grades.
 ## - Semantic JSON v1 (`Ui.render_json`) and escape-free `roc-stdio` line CLI
-##   (`caption`, `album`, `like`, `comment`, `list`, `quit`).
+##   (`caption`, `album`, `like`, `comment`, `list`, `help`, `quit`, plus
+##   arcade `challenge`/`play`, `answer <n>` or bare `1`-`4`, `hint`,
+##   `next`, and `quit`/`lab` to leave the arcade).
 
 Comment : {
     author : Str,
@@ -36,6 +41,27 @@ Album : {
     title : Str,
 }
 
+Arcade : {
+    phase : Str,
+    round : U64,
+    score : U64,
+    lives : U64,
+    streak : U64,
+    hint_used : Bool,
+    last_win : Bool,
+}
+
+Quest : {
+    prompt : Str,
+    c1 : Str,
+    c2 : Str,
+    c3 : Str,
+    c4 : Str,
+    correct : U64,
+    hint_text : Str,
+    why : Str,
+}
+
 Model : {
     albums : List(Album),
     media : List(MediaItem),
@@ -44,7 +70,22 @@ Model : {
     last_payload : Str,
     outcome : Str,
     stdio_reply : Str,
+    arcade : Arcade,
 }
+
+idle_arcade : Arcade
+idle_arcade = {
+    phase: "idle",
+    round: 0,
+    score: 0,
+    lives: 3,
+    streak: 0,
+    hint_used: Bool.False,
+    last_win: Bool.False,
+}
+
+buttons_text : Str
+buttons_text = "[Challenge] [Hint] [Next] [Help]"
 
 App := {}.{
     State : Model
@@ -81,6 +122,7 @@ init = |_seed| {
     last_payload: "",
     outcome: "init",
     stdio_reply: "READY instagram media=0",
+    arcade: idle_arcade,
 }
 
 stdio_init : U64 -> Model
@@ -93,25 +135,25 @@ update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_jso
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "upload" or kind == "media" {
         add_media(
             model,
-            str_field(doc, "id"),
-            str_field(doc, "album"),
-            str_field(doc, "blake3"),
-            str_field(doc, "mime"),
+            RocJson.get_string_or(doc, "id", ""),
+            RocJson.get_string_or(doc, "album", ""),
+            RocJson.get_string_or(doc, "blake3", ""),
+            RocJson.get_string_or(doc, "mime", ""),
             RocJson.get_number_u64_or(doc, "size", 0),
-            str_field(doc, "caption"),
+            RocJson.get_string_or(doc, "caption", ""),
         )
     } else if kind == "album" {
-        add_album(model, str_field(doc, "id"), str_field(doc, "title"))
+        add_album(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "title", ""))
     } else if kind == "like" {
-        like_media(model, str_field(doc, "id"))
+        like_media(model, RocJson.get_string_or(doc, "id", ""))
     } else if kind == "comment" {
-        comment_media(model, str_field(doc, "id"), str_field(doc, "author"), str_field(doc, "text"))
+        comment_media(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "author", ""), RocJson.get_string_or(doc, "text", ""))
     } else if kind == "caption" {
-        add_caption_item(model, str_field(doc, "text"))
+        add_caption_item(model, RocJson.get_string_or(doc, "text", ""))
     } else {
         model
     }
@@ -131,7 +173,22 @@ apply_line_cmd = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
     match cmd.command {
         "" => model
-        "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
+        "quit" =>
+            if model.arcade.phase == "idle" {
+                { ..model, outcome: "quit", stdio_reply: "BYE" }
+            } else {
+                exit_challenge(model)
+            }
+        "lab" => exit_challenge(model)
+        "challenge" => start_challenge(model)
+        "play" => start_challenge(model)
+        "answer" => answer_pick(model, parse_pick(Line.arg(cmd, 0) ?? ""), Bool.False)
+        "1" => answer_pick(model, 1, Bool.True)
+        "2" => answer_pick(model, 2, Bool.True)
+        "3" => answer_pick(model, 3, Bool.True)
+        "4" => answer_pick(model, 4, Bool.True)
+        "hint" => hint_cmd(model)
+        "next" => next_cmd(model)
         "caption" => {
             cap = tail_after_first_space(cmd.raw)
             if cap == "" {
@@ -167,7 +224,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "help" => {
             ..model,
-            stdio_reply: "COMMANDS: caption <text> | album <title> | like <id> | comment <id> <text> | list | quit",
+            stdio_reply: "COMMANDS: caption <text> | album <title> | like <id> | comment <id> <text> | list | challenge (or play) | answer <1-4> or bare 1-4 | hint (-30 score) | next | quit/lab exits arcade, quit when idle exits | help | ${buttons_text}",
         }
         _ => { ..model, outcome: "unknown", stdio_reply: "ERR: unknown_command" }
     }
@@ -255,6 +312,266 @@ comment_media = |model, id, author, text| {
     }
 }
 
+# --- Arcade challenge mode -------------------------------------------------
+# Deterministic 8-round escalation over the upload gate and feed counters.
+# Correct: 100 + 25*(round-1) + 10*streak-before-this-answer points.
+# Wrong: lose a life and the streak; `next` retries the same round.
+# Hint: -30 score (floored at 0), charged once per attempt.
+# Win: clear round 8. Lose: lives reach 0. Grades: win S/A/B/C by score,
+# lose D (score >= 600) or F.
+
+hud_text : Model -> Str
+hud_text = |model| {
+    a = model.arcade
+    base = "GOAL: clear 8 upload-gate rounds | SCORE ${U64.to_str(a.score)} | ROUND ${U64.to_str(a.round)}/8 | LIVES ${U64.to_str(a.lives)} | STREAK ${U64.to_str(a.streak)}"
+    if a.lives == 1 and (a.phase == "ask" or a.phase == "feedback") {
+        "${base} | DANGER: last life!"
+    } else {
+        base
+    }
+}
+
+grade_text : Model -> Str
+grade_text = |model| {
+    a = model.arcade
+    if a.phase == "won" {
+        if a.score >= 1500 { "S" } else if a.score >= 1200 { "A" } else if a.score >= 900 { "B" } else { "C" }
+    } else if a.phase == "lost" {
+        if a.score >= 600 { "D" } else { "F" }
+    } else {
+        "-"
+    }
+}
+
+question_for : U64 -> Quest
+question_for = |rnd|
+    if rnd == 1 {
+        {
+            prompt: "Which MIME type is on the upload allowlist?",
+            c1: "text/html",
+            c2: "image/png",
+            c3: "application/x-sh",
+            c4: "image/svg+xml",
+            correct: 2,
+            hint_text: "Only png, jpeg, gif and webp images pass; svg is not listed.",
+            why: "image/png is allowed; html, scripts and svg are refused-mime.",
+        }
+    } else if rnd == 2 {
+        {
+            prompt: "An image/png upload is 268435457 bytes. What happens?",
+            c1: "Allowed, png always passes",
+            c2: "Refused: bad MIME",
+            c3: "Refused: oversize",
+            c4: "Held until an album is picked",
+            correct: 3,
+            hint_text: "The cap is 256 MiB = 268435456 bytes; count the extra byte.",
+            why: "268435457 > 268435456, so it is refused-oversize.",
+        }
+    } else if rnd == 3 {
+        {
+            prompt: "Which small upload is refused for its MIME type?",
+            c1: "text/html page renamed .png",
+            c2: "image/jpeg photo",
+            c3: "image/gif animation",
+            c4: "image/webp photo",
+            correct: 1,
+            hint_text: "Renaming a file does not change its declared type.",
+            why: "text/html is spoofed content and is refused-mime; jpeg/gif/webp pass.",
+        }
+    } else if rnd == 4 {
+        {
+            prompt: "A photo has 7 likes and 3 comments. It gets 2 likes and 1 comment. Counts now?",
+            c1: "8 likes, 4 comments",
+            c2: "9 likes, 3 comments",
+            c3: "7 likes, 4 comments",
+            c4: "9 likes, 4 comments",
+            correct: 4,
+            hint_text: "Add each event to its own counter only.",
+            why: "7+2=9 likes and 3+1=4 comments.",
+        }
+    } else if rnd == 5 {
+        {
+            prompt: "An image/webp upload is exactly 268435456 bytes. What happens?",
+            c1: "Refused: oversize",
+            c2: "Refused: only png may be that big",
+            c3: "Allowed: exactly at the 256 MiB cap",
+            c4: "Allowed only into the default album",
+            correct: 3,
+            hint_text: "The gate refuses size > cap, not size == cap.",
+            why: "Exactly 256 MiB is not over the cap, and webp is allowed.",
+        }
+    } else if rnd == 6 {
+        {
+            prompt: "A text/html upload is 300 MiB: bad MIME and oversize. Which refusal fires?",
+            c1: "refused-mime, type is checked first",
+            c2: "refused-oversize, size is checked first",
+            c3: "Allowed, the faults cancel out",
+            c4: "refused-album",
+            correct: 2,
+            hint_text: "Think about the order of the two gate checks in add_media.",
+            why: "Size is checked before MIME, so the outcome is refused-oversize.",
+        }
+    } else if rnd == 7 {
+        {
+            prompt: "Photo A: 12 likes, 5 comments. A gets 3 likes and 2 comments; photo B gets 1 like. A now?",
+            c1: "15 likes, 7 comments",
+            c2: "16 likes, 7 comments",
+            c3: "15 likes, 5 comments",
+            c4: "12 likes, 7 comments",
+            correct: 1,
+            hint_text: "Likes on B never touch A; count only A's events.",
+            why: "12+3=15 likes and 5+2=7 comments on A; B's like is separate.",
+        }
+    } else {
+        {
+            prompt: "FINAL GATE: which single upload is accepted?",
+            c1: "image/jpeg, 268435457 bytes",
+            c2: "image/svg+xml, 4000 bytes",
+            c3: "text/html, 4000 bytes",
+            c4: "image/png, exactly 268435456 bytes",
+            correct: 4,
+            hint_text: "It must pass both gates: allowed MIME and size <= cap.",
+            why: "Only the png at exactly the cap passes both the MIME and size gates.",
+        }
+    }
+
+question_text : Model -> Str
+question_text = |model| {
+    q = question_for(model.arcade.round)
+    "${q.prompt} 1) ${q.c1} 2) ${q.c2} 3) ${q.c3} 4) ${q.c4} | answer <n> or bare 1-4, hint (-30), next, quit/lab"
+}
+
+parse_pick : Str -> U64
+parse_pick = |s|
+    if s == "1" { 1 } else if s == "2" { 2 } else if s == "3" { 3 } else if s == "4" { 4 } else { 0 }
+
+start_challenge : Model -> Model
+start_challenge = |model| {
+    a = { phase: "ask", round: 1, score: 0, lives: 3, streak: 0, hint_used: Bool.False, last_win: Bool.False }
+    m1 = { ..model, arcade: a, outcome: "challenge" }
+    { ..m1, stdio_reply: "CHALLENGE ${hud_text(m1)} | ${question_text(m1)} | ${buttons_text}" }
+}
+
+exit_challenge : Model -> Model
+exit_challenge = |model|
+    if model.arcade.phase == "idle" {
+        { ..model, outcome: "unknown", stdio_reply: "ERR: not_in_challenge (challenge to play) | ${buttons_text}" }
+    } else {
+        a = model.arcade
+        m1 = { ..model, arcade: idle_arcade, outcome: "challenge-exit" }
+        {
+            ..m1,
+            stdio_reply: "ARCADE_EXIT score=${U64.to_str(a.score)} round=${U64.to_str(a.round)}/8 grade=${grade_text(model)} back to feed | ${hud_text(m1)} | ${buttons_text}",
+        }
+    }
+
+hint_cmd : Model -> Model
+hint_cmd = |model| {
+    a = model.arcade
+    if a.phase != "ask" {
+        { ..model, outcome: "challenge-error", stdio_reply: "ERR: no_open_question (challenge to play, next after answering) | ${hud_text(model)} | ${buttons_text}" }
+    } else if a.hint_used {
+        q = question_for(a.round)
+        { ..model, outcome: "challenge-hint", stdio_reply: "HINT (already paid) ${q.hint_text} | ${hud_text(model)} | ${buttons_text}" }
+    } else {
+        q = question_for(a.round)
+        paid = if a.score >= 30 { a.score - 30 } else { 0 }
+        m1 = { ..model, arcade: { ..a, score: paid, hint_used: Bool.True }, outcome: "challenge-hint" }
+        { ..m1, stdio_reply: "HINT (-30 score) ${q.hint_text} | ${hud_text(m1)} | ${question_text(m1)} | ${buttons_text}" }
+    }
+}
+
+next_cmd : Model -> Model
+next_cmd = |model| {
+    a = model.arcade
+    if a.phase == "feedback" and a.last_win {
+        m1 = {
+            ..model,
+            arcade: { ..a, phase: "ask", round: a.round + 1, hint_used: Bool.False },
+            outcome: "challenge-next",
+        }
+        { ..m1, stdio_reply: "NEXT harder round ${U64.to_str(m1.arcade.round)}/8 | ${hud_text(m1)} | ${question_text(m1)} | ${buttons_text}" }
+    } else if a.phase == "feedback" {
+        m1 = { ..model, arcade: { ..a, phase: "ask", hint_used: Bool.False }, outcome: "challenge-next" }
+        { ..m1, stdio_reply: "RETRY round ${U64.to_str(a.round)}/8 | ${hud_text(m1)} | ${question_text(m1)} | ${buttons_text}" }
+    } else if a.phase == "ask" {
+        { ..model, outcome: "challenge-error", stdio_reply: "ERR: answer_first (answer <n> or bare 1-4, hint for help) | ${hud_text(model)} | ${buttons_text}" }
+    } else if a.phase == "won" or a.phase == "lost" {
+        { ..model, outcome: "challenge-error", stdio_reply: "ERR: game_over grade=${grade_text(model)} (challenge to replay, quit/lab to exit) | ${hud_text(model)} | ${buttons_text}" }
+    } else {
+        { ..model, outcome: "challenge-error", stdio_reply: "ERR: not_in_challenge (challenge to play) | ${hud_text(model)} | ${buttons_text}" }
+    }
+}
+
+answer_pick : Model, U64, Bool -> Model
+answer_pick = |model, pick, from_bare| {
+    a = model.arcade
+    if a.phase == "idle" and from_bare {
+        # Bare digits outside the arcade keep the legacy unknown-command reply.
+        { ..model, outcome: "unknown", stdio_reply: "ERR: unknown_command" }
+    } else if a.phase != "ask" {
+        { ..model, outcome: "challenge-error", stdio_reply: "ERR: no_open_question (challenge to play, next after answering) | ${hud_text(model)} | ${buttons_text}" }
+    } else if pick < 1 or pick > 4 {
+        { ..model, outcome: "challenge-error", stdio_reply: "ERR: invalid_answer use answer <1-4> or bare 1-4 | ${hud_text(model)} | ${buttons_text}" }
+    } else {
+        q = question_for(a.round)
+        if pick == q.correct {
+            points = 100 + (a.round - 1) * 25 + a.streak * 10
+            won_game = a.round >= 8
+            m1 = {
+                ..model,
+                arcade: {
+                    ..a,
+                    phase: if won_game { "won" } else { "feedback" },
+                    score: a.score + points,
+                    streak: a.streak + 1,
+                    last_win: Bool.True,
+                },
+                outcome: if won_game { "challenge-won" } else { "challenge-correct" },
+            }
+            if won_game {
+                { ..m1, stdio_reply: "CORRECT +${U64.to_str(points)} ${q.why} | WIN! GRADE ${grade_text(m1)} | ${hud_text(m1)} | challenge to replay, quit/lab to exit | ${buttons_text}" }
+            } else {
+                { ..m1, stdio_reply: "CORRECT +${U64.to_str(points)} ${q.why} | next for a harder round | ${hud_text(m1)} | ${buttons_text}" }
+            }
+        } else {
+            lives_left = if a.lives >= 1 { a.lives - 1 } else { 0 }
+            lost_game = lives_left == 0
+            m1 = {
+                ..model,
+                arcade: {
+                    ..a,
+                    phase: if lost_game { "lost" } else { "feedback" },
+                    lives: lives_left,
+                    streak: 0,
+                    last_win: Bool.False,
+                },
+                outcome: if lost_game { "challenge-lost" } else { "challenge-wrong" },
+            }
+            if lost_game {
+                { ..m1, stdio_reply: "WRONG correct was ${U64.to_str(q.correct)}) ${q.why} | LOSE GRADE ${grade_text(m1)} | ${hud_text(m1)} | challenge to replay, quit/lab to exit | ${buttons_text}" }
+            } else {
+                { ..m1, stdio_reply: "WRONG correct was ${U64.to_str(q.correct)}) ${q.why} | next to retry this round | ${hud_text(m1)} | ${buttons_text}" }
+            }
+        }
+    }
+}
+
+arcade_nodes = |model| {
+    a = model.arcade
+    if a.phase == "ask" {
+        [Ui.text(hud_text(model)), Ui.text(buttons_text), Ui.text(question_text(model))]
+    } else if a.phase == "feedback" {
+        verdict = if a.last_win { "Correct - press Next for a harder round." } else { "Wrong - press Next to retry this round." }
+        [Ui.text(hud_text(model)), Ui.text(buttons_text), Ui.text(verdict), Ui.text(question_text(model))]
+    } else if a.phase == "won" or a.phase == "lost" {
+        verdict = if a.phase == "won" { "WIN!" } else { "LOSE" }
+        [Ui.text(hud_text(model)), Ui.text(buttons_text), Ui.text("${verdict} GRADE ${grade_text(model)} - challenge to replay, quit/lab to exit.")]
+    } else {
+        [Ui.text(hud_text(model)), Ui.text(buttons_text), Ui.note("Type challenge (or play) for 8 escalating upload-gate rounds; 3 lives, hint costs 30 score.")]
+    }
+}
+
 # --- Semantic UI view ------------------------------------------------------
 
 view : Model -> Str
@@ -280,6 +597,7 @@ view = |model| {
         "Photo Feed",
         Ui.document([
             Ui.page("Photo Feed", [
+                Ui.section("Arcade Challenge", arcade_nodes(model)),
                 Ui.section("Media Gallery", cards),
                 Ui.form("add_caption", [
                     Ui.field("text", "Caption", "caption", ""),
@@ -328,44 +646,89 @@ snapshot : Model -> Str
 snapshot = |model| {
     a_j = Str.join_with(List.map(model.albums, encode_album), ",")
     m_j = Str.join_with(List.map(model.media, encode_media), ",")
-    "{\"v\":\"IG1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"albums\":[${a_j}],\"media\":[${m_j}]}"
+    "{\"v\":\"IG1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"albums\":[${a_j}],\"media\":[${m_j}],\"arcade\":${Line.json_quote(encode_arcade(model.arcade))}}"
 }
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "IG1" {
+        if RocJson.get_string_or(doc, "v", "") != "IG1" {
             init(0)
         } else {
-            albums = List.map(RocJson.get_array_or(doc, "albums", []), |i| { id: str_field(i, "id"), title: str_field(i, "title") })
+            albums = List.map(RocJson.get_array_or(doc, "albums", []), |i| { id: RocJson.get_string_or(i, "id", ""), title: RocJson.get_string_or(i, "title", "") })
             media = List.map(RocJson.get_array_or(doc, "media", []), |i| {
-                id: str_field(i, "id"),
-                album: str_field(i, "album"),
-                blake3: str_field(i, "blake3"),
-                mime: str_field(i, "mime"),
+                id: RocJson.get_string_or(i, "id", ""),
+                album: RocJson.get_string_or(i, "album", ""),
+                blake3: RocJson.get_string_or(i, "blake3", ""),
+                mime: RocJson.get_string_or(i, "mime", ""),
                 mime_valid: RocJson.get_bool_or(i, "mime_valid", Bool.False),
                 size: RocJson.get_number_u64_or(i, "size", 0),
-                caption: str_field(i, "caption"),
+                caption: RocJson.get_string_or(i, "caption", ""),
                 likes: RocJson.get_number_u64_or(i, "likes", 0),
-                comments: List.map(RocJson.get_array_or(i, "comments", []), |c| { author: str_field(c, "author"), text: str_field(c, "text") }),
+                comments: List.map(RocJson.get_array_or(i, "comments", []), |c| { author: RocJson.get_string_or(c, "author", ""), text: RocJson.get_string_or(c, "text", "") }),
             })
             {
                 albums: if List.is_empty(albums) { init(0).albums } else { albums },
                 media: media,
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
-                outcome: str_field(doc, "outcome"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY instagram",
+                arcade: parse_arcade(RocJson.get_string_or(doc, "arcade", "")),
             }
         }
 }
 
-# --- Shared helpers --------------------------------------------------------
+# Arcade snapshot codec: one additive IG1 string field
+# "phase_code:round:score:lives:streak:hint_used:last_win".
+# Legacy IG1 snapshots have no such field and restore to idle.
+encode_arcade : Arcade -> Str
+encode_arcade = |a| {
+    code = if a.phase == "ask" { 1 } else if a.phase == "feedback" { 2 } else if a.phase == "won" { 3 } else if a.phase == "lost" { 4 } else { 0 }
+    hint_flag = if a.hint_used { 1 } else { 0 }
+    win_flag = if a.last_win { 1 } else { 0 }
+    "${U64.to_str(code)}:${U64.to_str(a.round)}:${U64.to_str(a.score)}:${U64.to_str(a.lives)}:${U64.to_str(a.streak)}:${U64.to_str(hint_flag)}:${U64.to_str(win_flag)}"
+}
 
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
+parse_arcade : Str -> Arcade
+parse_arcade = |text| {
+    nums = parse_nums(Str.to_utf8(text), 0, 0, [])
+    if text == "" or List.len(nums) < 7 {
+        idle_arcade
+    } else {
+        code = List.get(nums, 0) ?? 0
+        {
+            phase: if code == 1 { "ask" } else if code == 2 { "feedback" } else if code == 3 { "won" } else if code == 4 { "lost" } else { "idle" },
+            round: List.get(nums, 1) ?? 0,
+            score: List.get(nums, 2) ?? 0,
+            lives: List.get(nums, 3) ?? 3,
+            streak: List.get(nums, 4) ?? 0,
+            hint_used: (List.get(nums, 5) ?? 0) == 1,
+            last_win: (List.get(nums, 6) ?? 0) == 1,
+        }
+    }
+}
+
+parse_nums : List(U8), U64, U64, List(U64) -> List(U64)
+parse_nums = |bytes, idx, cur, acc|
+    if idx >= List.len(bytes) {
+        List.append(acc, cur)
+    } else {
+        b = RocText.byte_at(bytes, idx)
+        if b == 58 {
+            parse_nums(bytes, idx + 1, 0, List.append(acc, cur))
+        } else {
+            parse_nums(bytes, idx + 1, cur * 10 + digit_value(b), acc)
+        }
+    }
+
+digit_value : U8 -> U64
+digit_value = |b|
+    if b == 49 { 1 } else if b == 50 { 2 } else if b == 51 { 3 } else if b == 52 { 4 } else if b == 53 { 5 } else if b == 54 { 6 } else if b == 55 { 7 } else if b == 56 { 8 } else if b == 57 { 9 } else { 0 }
+
+# --- Shared helpers --------------------------------------------------------
 
 tail_after_first_space : Str -> Str
 tail_after_first_space = |s| {
@@ -379,14 +742,11 @@ tail_after_first_space = |s| {
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 skip_non_spaces : List(U8), U64, U64 -> U64
 skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -415,4 +775,116 @@ expect {
     List.len(restored.media) == 1 and restore("bad").events == 0
     and Str.contains(view(restored), "Beach")
     and !(Str.contains(view(restored), "/api/instagram/media/"))
+}
+
+expect {
+    # Win playthrough: answers 2,3,1,4,3,2,1,4, next between rounds.
+    w0 = stdio_update(stdio_init(0), "play")
+    w1 = stdio_update(w0, "answer 2")
+    w2 = stdio_update(w1, "next")
+    w3 = stdio_update(w2, "3")
+    w4 = stdio_update(w3, "next")
+    w5 = stdio_update(w4, "answer 1")
+    w6 = stdio_update(w5, "next")
+    w7 = stdio_update(w6, "4")
+    w8 = stdio_update(w7, "next")
+    w9 = stdio_update(w8, "answer 3")
+    w10 = stdio_update(w9, "next")
+    w11 = stdio_update(w10, "2")
+    w12 = stdio_update(w11, "next")
+    w13 = stdio_update(w12, "answer 1")
+    w14 = stdio_update(w13, "next")
+    w15 = stdio_update(w14, "4")
+    Str.contains(stdio_view(w0), "GOAL: clear 8")
+    and Str.contains(stdio_view(w0), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(view(w0), "SCORE 0")
+    and Str.contains(view(w0), "ROUND 1/8")
+    and Str.contains(view(w0), "[Challenge] [Hint] [Next] [Help]")
+    and w15.arcade.phase == "won"
+    and w15.arcade.score == 1780
+    and w15.arcade.lives == 3
+    and w15.arcade.streak == 8
+    and Str.contains(stdio_view(w15), "WIN! GRADE S")
+    and Str.contains(view(w15), "SCORE 1780")
+}
+
+expect {
+    # Lose playthrough: wrong on round 1 three times, retrying via next.
+    l0 = stdio_update(stdio_init(0), "challenge")
+    l1 = stdio_update(l0, "answer 1")
+    l2 = stdio_update(l1, "next")
+    l3 = stdio_update(l2, "1")
+    l4 = stdio_update(l3, "next")
+    l5 = stdio_update(l4, "answer 1")
+    l6 = stdio_update(l5, "next")
+    l7 = stdio_update(l6, "quit")
+    l8 = stdio_update(l7, "quit")
+    l1.arcade.lives == 2 and l1.arcade.phase == "feedback"
+    and l2.arcade.round == 1 and l2.arcade.phase == "ask"
+    and l3.arcade.lives == 1
+    and Str.contains(stdio_view(l3), "DANGER: last life!")
+    and Str.contains(view(l3), "DANGER: last life!")
+    and l5.arcade.phase == "lost" and l5.arcade.lives == 0
+    and Str.contains(stdio_view(l5), "LOSE GRADE F")
+    and Str.contains(stdio_view(l6), "game_over")
+    and l7.arcade.phase == "idle" and Str.contains(stdio_view(l7), "ARCADE_EXIT")
+    and stdio_view(l8) == "BYE"
+}
+
+expect {
+    # Hint costs 30 once per attempt; next is refused before answering,
+    # advances harder after a win; lab exits and the feed still works.
+    h0 = stdio_update(stdio_init(0), "challenge")
+    h1 = stdio_update(h0, "next")
+    h2 = stdio_update(h1, "answer 2")
+    h3 = stdio_update(h2, "next")
+    h4 = stdio_update(h3, "hint")
+    h5 = stdio_update(h4, "hint")
+    h6 = stdio_update(h5, "3")
+    h7 = stdio_update(h6, "next")
+    h8 = stdio_update(h7, "lab")
+    h9 = stdio_update(h8, "caption Back to feed")
+    Str.contains(stdio_view(h1), "answer_first") and h1.arcade.round == 1
+    and h2.arcade.score == 100
+    and h3.arcade.round == 2 and Str.contains(stdio_view(h3), "harder round 2/8")
+    and h4.arcade.score == 70 and Str.contains(stdio_view(h4), "HINT (-30 score)")
+    and h5.arcade.score == 70
+    and h6.arcade.score == 205
+    and h7.arcade.round == 3
+    and h8.arcade.phase == "idle"
+    and Str.contains(stdio_view(h9), "CAPTION_OK count=1")
+}
+
+expect {
+    # Snapshot round-trip mid-challenge, legacy IG1 without the additive
+    # arcade field, and records unchanged (no arcade key) when idle.
+    s0 = stdio_update(stdio_init(0), "caption Beach")
+    s1 = stdio_update(s0, "challenge")
+    s2 = stdio_update(s1, "answer 2")
+    s3 = stdio_update(s2, "next")
+    s4 = stdio_update(s3, "hint")
+    restored = restore(snapshot(s4))
+    legacy = restore("{\"v\":\"IG1\",\"events\":5,\"lp\":0,\"pl\":\"\",\"outcome\":\"caption-ok\",\"albums\":[{\"id\":\"default\",\"title\":\"Camera Roll\"}],\"media\":[]}")
+    restored.arcade.phase == "ask"
+    and restored.arcade.round == 2
+    and restored.arcade.score == 70
+    and restored.arcade.lives == 3
+    and restored.arcade.streak == 1
+    and restored.arcade.hint_used
+    and List.len(restored.media) == 1
+    and Str.contains(snapshot(s4), "\"arcade\":\"1:2:70:3:1:1:1\"")
+    and legacy.events == 5 and legacy.arcade.phase == "idle"
+    and !(Str.contains(records(s0), "arcade"))
+}
+
+expect {
+    # Idle preservation: bare digits stay unknown, help/HUD/buttons show.
+    i0 = stdio_init(0)
+    i1 = stdio_update(i0, "2")
+    i2 = stdio_update(i0, "help")
+    stdio_view(i1) == "ERR: unknown_command"
+    and Str.contains(stdio_view(i2), "challenge")
+    and Str.contains(stdio_view(i2), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(view(i0), "GOAL: clear 8")
+    and Str.contains(view(i0), "[Challenge] [Hint] [Next] [Help]")
 }

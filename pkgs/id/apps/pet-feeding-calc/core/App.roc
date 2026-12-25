@@ -1,3 +1,4 @@
+import kit.Campaign
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -18,7 +19,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -681,19 +682,6 @@ score_text = |m| if m.game_status == 1 {
     "No game running. Type play to start the 8-job challenge."
 }
 
-save_prev : Model -> Model
-save_prev = |m| { ..m,
-    prev_level: m.game_level,
-    prev_score: m.game_score,
-    prev_lives: m.game_lives,
-    prev_tries: m.game_tries,
-    prev_pick: m.game_pick,
-    prev_hints: m.game_hints,
-    prev_streak: m.game_streak,
-    prev_status: m.game_status,
-    has_prev: Bool.True,
-}
-
 game_undo : Model -> Model
 game_undo = |m| {
     back = { ..m,
@@ -821,7 +809,7 @@ adjust_pick = |model, up| {
         if pick == model.game_pick or pick > 99999 {
             { ..model, ok: Bool.False, message: "Pick stays at ${model.game_pick.to_str()}; the pick range is 1 to 99999." }
         } else {
-            base = save_prev(model)
+            base = Campaign.save_prev(model)
             { ..base,
                 game_pick: pick,
                 ok: Bool.True,
@@ -841,7 +829,7 @@ handle_hint = |model, words| {
         { ..model, ok: Bool.True, message: "Hint 3/3: ${job_hint(model.game_level, model.game_set, 3)} No hints left on this job." }
     } else {
         hints = model.game_hints + 1
-        base = save_prev(model)
+        base = Campaign.save_prev(model)
         { ..base,
             game_hints: hints,
             ok: Bool.True,
@@ -861,7 +849,7 @@ handle_answer = |model, words| {
         if pick < 1 or pick > 99999 {
             { ..model, ok: Bool.False, message: "Answer 1 to 99999: answer <n>, or + / - then answer. That try was not used." }
         } else {
-            settle_answer(save_prev(model), pick)
+            settle_answer(Campaign.save_prev(model), pick)
         }
     }
 }
@@ -1051,39 +1039,8 @@ with_game = |m, words| {
     { ..restored, message: score_text(restored) }
 }
 
-split_game : Str -> { base : Str, game_words : List(Str) }
-split_game = |text| {
-    nl_parts = Str.split_on(text, "\ngame ")
-    sp_parts = Str.split_on(text, " game ")
-    if List.len(nl_parts) == 2 {
-        { base: Commands.arg(nl_parts, 0), game_words: Str.split_on("game ${Commands.arg(nl_parts, 1)}", " ") }
-    } else if Str.starts_with(text, "game ") {
-        { base: "", game_words: Str.split_on(text, " ") }
-    } else if List.len(sp_parts) == 2 {
-        { base: Commands.arg(sp_parts, 0), game_words: Str.split_on("game ${Commands.arg(sp_parts, 1)}", " ") }
-    } else {
-        { base: text, game_words: [] }
-    }
-}
-
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     base = snapshot_base(model)
     if model.game_status == 0 {
         base
@@ -1096,9 +1053,9 @@ snapshot_body = |model| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
-    parts = split_game(text)
+restore : Str -> Model
+restore = |text| {
+    parts = Campaign.split(text)
     if List.is_empty(parts.game_words) {
         restore_base(parts.base)
     } else if game_valid(parts.game_words) {
@@ -1122,14 +1079,14 @@ expect !update(init(0), 1, "feed 10 0 2").ok
 expect !update(init(0), 1, "feed 10 350 11").ok
 expect !update(init(0), 1, "dose 10 0").ok
 expect !update(init(0), 1, "dose ten 5").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "dose 10 5"))) == update(init(0), 1, "dose 10 5")
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "dose 10 5"))) == update(init(0), 1, "dose 10 5")
 expect Str.contains(records(update(init(0), 1, "feed 10 350 2")), "Food amount: 57 g per day")
 expect Str.contains(view(example(init(0))), "Pet Feeding & Dose Calculator")
 
 ## Workspace oracles: presets, history ring, A/B compare, undo/redo, exports, ws1 snapshot, ASCII view.
-expect snapshot_body(example(init(0))) == "feed 10 350 2"
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect snapshot(example(init(0))) == "feed 10 350 2"
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save beagle")
@@ -1194,17 +1151,17 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "dose 10 5")
     m5 = update(m4, 1, "pin b")
-    restored = restore_body(snapshot_body(m5))
-    Str.starts_with(snapshot_body(m5), "ws1\n") and
+    restored = restore(snapshot(m5))
+    Str.starts_with(snapshot(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }
 expect {
-    restore_body("ws1\nbad") == init(0) and
-        restore_body("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore_body("ws1\nstate\tfeed 0 350 2\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore_body("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
-        restore_body("garbage") == init(0)
+    restore("ws1\nbad") == init(0) and
+        restore("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore("ws1\nstate\tfeed 0 350 2\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
+        restore("garbage") == init(0)
 }
 expect {
     m0 = init(0)
@@ -1233,7 +1190,7 @@ expect {
     won.game_status == 2 and won.game_level == 8 and won.game_score > 0
         and Str.contains(view(won), "YOU WIN")
         and update(won, 1, "next").game_status == 1
-        and snapshot_body(restore_body(snapshot_body(won))) == snapshot_body(won)
+        and snapshot(restore(snapshot(won))) == snapshot(won)
 }
 expect {
     m1 = update(init(0), 1, "play")
@@ -1243,7 +1200,7 @@ expect {
     m1.game_status == 1 and m2.game_tries == 2 and m3.game_hints == 1
         and m4.game_hints == 0 and m4.game_tries == 2
         and Str.contains(view(m1), "[Answer]")
-        and snapshot_body(restore_body(snapshot_body(m2))) == snapshot_body(m2)
+        and snapshot(restore(snapshot(m2))) == snapshot(m2)
         and update(m1, 1, "quit").game_status == 0
         and !update(m1, 1, "feed 10 350 2").ok
 }
@@ -1261,16 +1218,16 @@ expect {
 expect {
     m1 = update(init(0), 1, "challenge")
     m2 = update(m1, 1, "57")
-    legacy = restore_body("feed 10 350 2")
+    legacy = restore("feed 10 350 2")
     m1.game_status == 1 and m1.game_level == 1
         and m2.game_level == 2 and m2.game_score == 125
         and update(m1, 1, "off").game_status == 0
         and update(m1, 1, "challenge off").game_status == 0
         and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
         and Str.contains(view(init(0)), "Goal: clear 8 challenge jobs")
-        and legacy.game_status == 0 and snapshot_body(legacy) == "feed 10 350 2"
-        and restore_body("dose 10 5").game_status == 0
-        and snapshot_body(init(0)) == "" and snapshot_body(example(init(0))) == "feed 10 350 2"
+        and legacy.game_status == 0 and snapshot(legacy) == "feed 10 350 2"
+        and restore("dose 10 5").game_status == 0
+        and snapshot(init(0)) == "" and snapshot(example(init(0))) == "feed 10 350 2"
 }
 
 ## Arcade: a hint costs 15 points off the job award (125 - 15 = 110);
@@ -1298,7 +1255,7 @@ expect {
         and harder.game_level == 1 and harder.game_lives == 3
         and Str.contains(view(harder), "12.5 kg pet, food 370 kcal/100g")
         and advanced.game_level == 2 and advanced.game_score == 2105
-        and snapshot_body(restore_body(snapshot_body(harder))) == snapshot_body(harder)
+        and snapshot(restore(snapshot(harder))) == snapshot(harder)
 }
 
 ## Arcade: nine misses (3 tries x 3 lives) lose the campaign; DANGER on
@@ -1319,8 +1276,8 @@ expect {
         and Str.contains(view(m7), "DANGER: last life")
         and lost.game_status == 3 and lost.game_lives == 0 and lost.game_score == 0
         and Str.contains(view(lost), "GAME OVER")
-        and snapshot_body(lost) == "game 1 0 0 0 1 0 0 3 1 0 1 1 1 0 0 1 1 0 0"
-        and snapshot_body(restore_body(snapshot_body(lost))) == snapshot_body(lost)
+        and snapshot(lost) == "game 1 0 0 0 1 0 0 3 1 0 1 1 1 0 0 1 1 0 0"
+        and snapshot(restore(snapshot(lost))) == snapshot(lost)
         and retried.game_status == 1 and retried.game_level == 1
         and retried.game_lives == 3 and retried.game_score == 0 and retried.game_set == 0
 }
@@ -1331,10 +1288,10 @@ expect {
 expect {
     m1 = update(init(0), 1, "challenge")
     m2 = update(m1, 1, "answer 57")
-    restored = restore_body(snapshot_body(m2))
-    old = restore_body("game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1")
-    snapshot_body(m2) == "game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0"
+    restored = restore(snapshot(m2))
+    old = restore("game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1")
+    snapshot(m2) == "game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0"
         and restored.game_level == 2 and restored.game_score == 125
-        and snapshot_body(restored) == snapshot_body(m2)
+        and snapshot(restored) == snapshot(m2)
         and old.game_status == 1 and old.game_level == 2 and old.game_set == 0
 }

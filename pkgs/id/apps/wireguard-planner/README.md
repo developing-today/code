@@ -44,6 +44,35 @@ its own tunnel address.
 The planner never makes or stores keys. The config shows `<…>` placeholders;
 make each key on its own device with `wg genkey` and `wg pubkey`. IPv4 only.
 
+## Arcade challenge
+
+Type `play` (or tap **Play**) to start an 8-job campaign over the same
+arithmetic the planner uses: peer addresses in a `/24`, total addresses in a
+`/25`, usable hosts in a `/30`, the next free peer address, the winning
+AllowedIPs prefix, usable hosts in a `/28`, the default ListenPort, and
+usable hosts in a `/16`. Answers are exact — too low leaves an address
+uncounted, too high invents one.
+
+- Answer with `answer <n>` (aliases `guess`, `submit`), a bare number, or
+  `+` / `-` (arrows and `wasd` work too) to set your pick, then `answer`
+  (aliases `enter`, `go`) to commit it. Picks run from 1 to 99999.
+- Each job allows 3 tries and the campaign 3 lives; three misses cost a life
+  and retry the job, with a `DANGER` warning on the last try or last life.
+  A miss costs 10 points.
+- `hint` (alias `clue`) gives up to 3 staged hints per job; each takes 15
+  points off that job's award. A correct answer scores
+  `50 + 25×level + 25×(tries left − 1) + 10×streak − 15×hints`, so a clean
+  run through all 8 jobs scores 1980.
+- `undo` takes back one move, `score` reports the campaign, `quit` (alias
+  `stop`) leaves it, and `next` (aliases `play`, `start`, `begin`, `again`)
+  restarts after a win or loss. The button row —
+  `[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]` — drives the
+  same commands.
+- The planner is paused mid-job so a stale plan can't answer for you; quit
+  first. Using the planner after a win or loss clears the campaign. A
+  running or finished campaign rides along in snapshots as a trailing
+  `game …` line; idle snapshots are unchanged.
+
 ## Platforms, build, and test
 
 Per `app.toml` (`id = "wireguard-planner"`, `version = "0.1.0"`, `[program]
@@ -55,7 +84,7 @@ adapter route `/wireguard-planner`) targets `roc-world`, `roc-web-wasm`,
 `roc-ssh` from the shared `core/App.roc` package (`wants = |_model| "{}"`):
 
 ```sh
-roc test core/main.roc        # 30 in-source expect checks
+roc test core/main.roc        # 33 in-source expect checks
 bash program/build.sh         # builds program/wireguard-planner.wasm (roc-world)
 bash web/build.sh             # builds web/wireguard-planner-web.wasm (roc-web-wasm)
 bash stdio/build.sh           # builds stdio/wireguard-planner-stdio (roc-stdio)

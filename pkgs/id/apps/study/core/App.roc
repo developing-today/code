@@ -793,13 +793,10 @@ trim_text = |raw| {
 }
 
 trim_start : List(U8), U64 -> U64
-trim_start = |bytes, idx| if idx >= List.len(bytes) { idx } else if is_space(byte_at(bytes, idx)) { trim_start(bytes, idx + 1) } else { idx }
+trim_start = |bytes, idx| if idx >= List.len(bytes) { idx } else if RocText.is_space(byte_at(bytes, idx)) { trim_start(bytes, idx + 1) } else { idx }
 
 trim_end : List(U8), U64 -> U64
-trim_end = |bytes, end| if end == 0 { 0 } else if is_space(byte_at(bytes, end - 1)) { trim_end(bytes, end - 1) } else { end }
-
-is_space : U8 -> Bool
-is_space = |b| b == 32 or b == 9 or b == 10 or b == 13
+trim_end = |bytes, end| if end == 0 { 0 } else if RocText.is_space(byte_at(bytes, end - 1)) { trim_end(bytes, end - 1) } else { end }
 
 text_bytes : Str -> U64
 text_bytes = |s| List.len(Str.to_utf8(s))

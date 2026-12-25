@@ -700,10 +700,8 @@ mod tests {
         assert!(!refreshing.is_blob_indexed(&blob(8)));
 
         let next_projection = fold_group_events(&events).expect("the log folds");
-        let next_index = build_reference_index(
-            [(blob(7), world.clone()), (blob(8), world)],
-            |_| Vec::new(),
-        );
+        let next_index =
+            build_reference_index([(blob(7), world.clone()), (blob(8), world)], |_| Vec::new());
         refreshing.refresh(FoldedWorlds::from_group_projection(
             next_projection,
             next_index,

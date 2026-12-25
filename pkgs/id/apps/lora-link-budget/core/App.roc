@@ -28,7 +28,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -390,24 +390,8 @@ lines = |m| {
 
 ## ---- snapshot and restore ------------------------------------------------------
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     suffix = challenge_suffix(m)
     base = if !m.set {
         ""
@@ -419,11 +403,11 @@ snapshot_body = |m| {
     if suffix == "" { base } else if base == "" { Str.drop_prefix(suffix, "; ") } else { "${base}${suffix}" }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     commands = Str.split_on(text, "; ")
     replayed = List.fold(commands, init(0), |m, c| if m.ok { update(m, 1, c) } else { m })
-    if text != "" and replayed.ok and (Str.starts_with(text, "link ") or Str.starts_with(text, "game ")) and (snapshot_body(replayed) == text or challenge_legacy_game(text, replayed)) { replayed } else { init(0) }
+    if text != "" and replayed.ok and (Str.starts_with(text, "link ") or Str.starts_with(text, "game ")) and (snapshot(replayed) == text or challenge_legacy_game(text, replayed)) { replayed } else { init(0) }
 }
 
 ## ---- oracles: hand calculation ----------------------------------------------------
@@ -481,18 +465,18 @@ expect List.all([
 ], |command| {
     good = List.fold(["link 14 2 2 -137 915", "distance 10"], init(0), |m, c| update(m, 1, c))
     m = update(good, 1, command)
-    !m.ok and lines(m) == lines(good) and snapshot_body(m) == snapshot_body(good)
+    !m.ok and lines(m) == lines(good) and snapshot(m) == snapshot(good)
 })
 expect !update(init(0), 1, "distance 10").ok and lines(init(0)) == [] and init(0).ok
 
 ## Save and restore.
 expect {
     m = List.fold(["link 14 2 2 -137 915", "distance 2.5", "loss 1.5", "fade 10"], init(0), |s, c| update(s, 1, c))
-    text = snapshot_body(m)
-    r = restore_body(text)
-    text == "link 14.0 2.0 2.0 -137.0 915.000; distance 2.500; loss 1.5; fade 10.0" and lines(r) == lines(m) and snapshot_body(r) == text
+    text = snapshot(m)
+    r = restore(text)
+    text == "link 14.0 2.0 2.0 -137.0 915.000; distance 2.500; loss 1.5; fade 10.0" and lines(r) == lines(m) and snapshot(r) == text
 }
-expect restore_body("") == init(0) and restore_body("help") == init(0) and restore_body("link 99 2 2 -137 915") == init(0) and restore_body("distance 5") == init(0)
+expect restore("") == init(0) and restore("help") == init(0) and restore("link 99 2 2 -137 915") == init(0) and restore("distance 5") == init(0)
 expect Str.contains(view(update(init(0), 1, "example")), "Free-space range: 1,466.2 km")
 
 ## --- Challenge campaign (lane UH, tranche DD; jobs from lane TY) -----------
@@ -637,7 +621,7 @@ challenge_legacy_game : Str, Model -> Bool
 challenge_legacy_game = |text, replayed| {
     parts = Str.split_on(text, "game ")
     game_words = if List.len(parts) == 2 { Str.split_on(List.get(parts, 1) ?? "", " ") } else { [] }
-    List.len(game_words) == 8 and Str.starts_with(snapshot_body(replayed), "${text} ")
+    List.len(game_words) == 8 and Str.starts_with(snapshot(replayed), "${text} ")
 }
 
 challenge_restore_cmd : Model, List(Str) -> Model
@@ -718,7 +702,7 @@ expect challenge_play(init(0), ["play", "hint"]).game_hints == 1
 expect challenge_play(challenge_play(init(0), ["play", "guess 155"]), ["quit"]).game_status == 0
 expect {
     mid = challenge_play(init(0), ["play", "guess 155", "hint"])
-    snapshot_body(restore_body(snapshot_body(mid))) == snapshot_body(mid) and restore_body(snapshot_body(mid)).game_status == 1 and restore_body(snapshot_body(mid)).game_level == 2
+    snapshot(restore(snapshot(mid))) == snapshot(mid) and restore(snapshot(mid)).game_status == 1 and restore(snapshot(mid)).game_level == 2
 }
 expect Str.contains(view(challenge_play(init(0), ["play"])), "GOAL round 1/8")
 
@@ -753,18 +737,18 @@ expect {
     m2 = update(m1, 1, "answer 1")
     over = challenge_play(init(0), List.concat(["play"], List.repeat("answer 1", 9)))
     mid = challenge_play(init(0), ["play", "answer 155", "hint"])
-    restored = restore_body(snapshot_body(mid))
+    restored = restore(snapshot(mid))
     Str.contains(view(m1), "DANGER: last try") and m2.game_lives == 2 and m2.game_tries == 3 and m2.game_streak == 0
         and over.game_status == 3 and over.game_lives == 0 and over.game_score == 0
         and Str.contains(view(challenge_play(over, ["next", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1"])), "DANGER: last life")
         and update(m2, 1, "quit").game_status == 0
-        and snapshot_body(restored) == snapshot_body(mid) and update(restored, 1, "undo").game_hints == 0
+        and snapshot(restored) == snapshot(mid) and update(restored, 1, "undo").game_hints == 0
 }
 ## Legacy snapshots: calculator-only and the older 8-field game suffix
 ## restore; crafted 0-tries/0-lives playing states are rejected.
 expect {
-    restore_body("link 14.0 2.0 2.0 -137.0 915.000; distance 2.500; loss 1.5; fade 10.0").game_status == 0
-        and restore_body("game 2 125 3 3 1 0 1 1").game_level == 2
-        and restore_body("game 2 125 3 0 1 0 1 1") == init(0)
-        and restore_body("game 2 125 0 3 1 0 1 1") == init(0)
+    restore("link 14.0 2.0 2.0 -137.0 915.000; distance 2.500; loss 1.5; fade 10.0").game_status == 0
+        and restore("game 2 125 3 3 1 0 1 1").game_level == 2
+        and restore("game 2 125 3 0 1 0 1 1") == init(0)
+        and restore("game 2 125 0 3 1 0 1 1") == init(0)
 }

@@ -14,7 +14,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -602,29 +602,13 @@ lines = |model| {
 bool_digit : Bool -> Str
 bool_digit = |flag| if flag { "1" } else { "0" }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## Idle snapshots keep the legacy plain-command form exactly. A challenge
 ## snapshot carries the whole run - seed, phase, progress, score, strikes,
 ## hint, question, ok, and the message as the trailing remainder - so it
 ## restores the exact model. (Starting a run clears the decoder, and
 ## decoding clears a finished run, so the two never coexist.)
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot : Model -> Str
+snapshot = |model| {
     if model.phase != "idle" {
         "challenge ${model.seed.to_str()} ${model.phase} ${model.cleared.to_str()} ${model.score.to_str()} ${model.strikes.to_str()} ${bool_digit(model.hinted)} ${model.q_code} ${bool_digit(model.q_ind)} ${bool_digit(model.ok)} ${model.message}"
     } else if !model.has_value {
@@ -682,8 +666,8 @@ restore_challenge = |text| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "challenge ") {
         restore_challenge(text)
     } else if Str.starts_with(text, "cap ") or Str.starts_with(text, "ind ") {
@@ -732,8 +716,8 @@ expect !update(init(0), 1, "cap 10A").ok
 expect !update(init(0), 1, "cap abc").ok
 expect !update(init(0), 1, "ind 2211").ok
 expect update(example(init(0)), 1, "cap 99").base == 100000
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "ind 221"))) == update(init(0), 1, "ind 221")
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "ind 221"))) == update(init(0), 1, "ind 221")
 expect Str.contains(records(example(init(0))), "100 nF")
 expect Str.contains(view(example(init(0))), "Capacitor and Inductor Code Decoder")
 expect Str.contains(stdio_view(update(init(0), 1, "ind 221")), "Inductance: 220 uH")
@@ -814,7 +798,7 @@ expect {
     m6.q_code == "121M" and m6.q_ind and won.phase == "won" and won.cleared == 8
         and won.score == 2700 and Str.contains(won.message, "YOU WIN")
         and Str.contains(view(won), "YOU WIN! Cleared 8/8 rounds")
-        and restore_body(snapshot_body(won)) == won
+        and restore(snapshot(won)) == won
         and update(won, 1, "next").seed == 1
         and update(won, 1, "next").q_code == "121"
         and update(won, 1, "next").score == 0
@@ -832,7 +816,7 @@ expect {
         and lost.phase == "lost" and lost.strikes == 3
         and Str.contains(lost.message, "GAME OVER! It was 100 pF")
         and Str.contains(view(lost), "GAME OVER: 3 strikes in round 1")
-        and restore_body(snapshot_body(lost)) == lost
+        and restore(snapshot(lost)) == lost
         and update(lost, 1, "next").seed == 1
         and update(lost, 1, "next").strikes == 0
         and !update(m1, 1, "next").ok
@@ -845,17 +829,17 @@ expect {
     m3 = update(m2, 1, "hint")
     m4 = update(m3, 1, "answer 1")
     blocked = update(m4, 1, "cap 274")
-    restore_body(snapshot_body(m4)) == m4 and m4.score == 70 and m4.strikes == 1
+    restore(snapshot(m4)) == m4 and m4.score == 70 and m4.strikes == 1
         and !blocked.ok and blocked.q_code == "274" and blocked.score == 70
-        and restore_body(snapshot_body(blocked)) == blocked
+        and restore(snapshot(blocked)) == blocked
 }
 expect {
     ## Legacy snapshots restore exactly as before.
-    restore_body("cap 104K") == update(init(0), 1, "cap 104K")
-        and restore_body("ind 221") == update(init(0), 1, "ind 221")
-        and snapshot_body(restore_body("cap 104K")) == "cap 104K"
-        and snapshot_body(restore_body("ind 221")) == "ind 221"
-        and snapshot_body(init(0)) == ""
+    restore("cap 104K") == update(init(0), 1, "cap 104K")
+        and restore("ind 221") == update(init(0), 1, "ind 221")
+        and snapshot(restore("cap 104K")) == "cap 104K"
+        and snapshot(restore("ind 221")) == "ind 221"
+        and snapshot(init(0)) == ""
 }
 expect Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
     and Str.contains(stdio_view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")

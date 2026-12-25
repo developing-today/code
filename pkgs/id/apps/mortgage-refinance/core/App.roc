@@ -14,7 +14,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -775,26 +775,10 @@ best_text = |level| {
 lines : Model -> List(Str)
 lines = |model| model.lines
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## A lone calculator command snapshots exactly as before, so legacy
 ## snapshots restore unchanged; anything else is versioned history.
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot : Model -> Str
+snapshot = |model| {
     joined = Str.join_with(model.history, ";")
     if List.is_empty(model.history) {
         ""
@@ -805,8 +789,8 @@ snapshot_body = |model| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "v2;") {
         replay_history(text)
     } else if Str.starts_with(text, "refi ") {
@@ -865,11 +849,11 @@ expect !update(init(0), 1, "").ok
 expect lines(update(example(init(0)), 1, "refi 0 7 6 6000")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot_body(example(init(0))) == "refi 300000 7 6 6000"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "refi 300000 7 6 6000 25 30"))) == update(init(0), 1, "refi 300000 7 6 6000 25 30")
-expect restore_body("") == init(0) and restore_body("loan 1") == init(0) and snapshot_body(init(0)) == ""
-expect view(restore_body("refi 450000 6.875 5.99 8500 28 30")) == view(update(init(0), 1, "refi 450000 6.875 5.99 8500 28 30"))
+expect snapshot(example(init(0))) == "refi 300000 7 6 6000"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "refi 300000 7 6 6000 25 30"))) == update(init(0), 1, "refi 300000 7 6 6000 25 30")
+expect restore("") == init(0) and restore("loan 1") == init(0) and snapshot(init(0)) == ""
+expect view(restore("refi 450000 6.875 5.99 8500 28 30")) == view(update(init(0), 1, "refi 450000 6.875 5.99 8500 28 30"))
 expect Str.contains(view(example(init(0))), "Mortgage Refinance") and Str.contains(records(example(init(0))), "Saves $197.26 a month")
 
 # Challenge mode, hand-traced from the level formulas. Level 1: $240,000
@@ -904,7 +888,7 @@ expect run_cmds(["challenge", "hint", "pick 1"]).phase == 2 and run_cmds(["chall
 # Undo refunds the trap pick, then the challenge itself.
 expect run_cmds(["challenge", "pick 2", "undo"]).score == 100 and run_cmds(["challenge", "pick 2", "undo"]).moves == 3 and run_cmds(["challenge", "pick 2", "undo"]).phase == 1
 expect run_cmds(["challenge", "pick 2", "undo", "undo"]).level == 0 and run_cmds(["challenge", "pick 2", "undo", "undo"]).score == 0
-expect restore_body(snapshot_body(run_cmds(["challenge", "pick 2", "undo"]))) == run_cmds(["challenge", "pick 2", "undo"])
+expect restore(snapshot(run_cmds(["challenge", "pick 2", "undo"]))) == run_cmds(["challenge", "pick 2", "undo"])
 # Illegal moves explain themselves and cost nothing.
 expect !run_cmds(["pick 1"]).ok and !run_cmds(["hint"]).ok and !run_cmds(["next"]).ok and !run_cmds(["undo"]).ok
 expect !run_cmds(["challenge", "pick 9"]).ok and run_cmds(["challenge", "pick 9"]).moves == 3 and run_cmds(["challenge", "pick 9"]).score == 100
@@ -920,11 +904,11 @@ expect run_cmds(["challenge", "1"]).phase == 2 and run_cmds(["challenge", "a"]).
 expect run_cmds(["challenge", "pick 1", "next", "pick 3", "next", "pick 2", "next", "keep"]).level == 4 and run_cmds(["challenge", "pick 1", "next", "pick 3", "next", "pick 2", "next", "keep"]).phase == 2 and run_cmds(["challenge", "pick 1", "next", "pick 3", "next", "pick 2", "next", "keep"]).score == 955
 # Game snapshots are versioned history and restore exactly; legacy
 # calculator snapshots still restore and re-snapshot identically.
-expect snapshot_body(run_cmds(["challenge", "pick 1"])) == "v2;challenge;pick 1"
-expect restore_body(snapshot_body(run_cmds(["challenge", "pick 1"]))) == run_cmds(["challenge", "pick 1"])
-expect restore_body(snapshot_body(run_cmds(["challenge", "pick 2", "pick 3", "pick 4"]))) == run_cmds(["challenge", "pick 2", "pick 3", "pick 4"])
-expect snapshot_body(restore_body("refi 300000 7 6 6000 25 30")) == "refi 300000 7 6 6000 25 30"
-expect lines(restore_body("refi 300000 7 6 6000")) == lines(example(init(0)))
+expect snapshot(run_cmds(["challenge", "pick 1"])) == "v2;challenge;pick 1"
+expect restore(snapshot(run_cmds(["challenge", "pick 1"]))) == run_cmds(["challenge", "pick 1"])
+expect restore(snapshot(run_cmds(["challenge", "pick 2", "pick 3", "pick 4"]))) == run_cmds(["challenge", "pick 2", "pick 3", "pick 4"])
+expect snapshot(restore("refi 300000 7 6 6000 25 30")) == "refi 300000 7 6 6000 25 30"
+expect lines(restore("refi 300000 7 6 6000")) == lines(example(init(0)))
 # The calculator still works mid-game without disturbing the score.
 expect lines(run_cmds(["challenge", "refi 300000 7 6 6000"])) == lines(example(init(0)))
 expect run_cmds(["challenge", "refi 300000 7 6 6000"]).score == 100 and run_cmds(["challenge", "refi 300000 7 6 6000"]).level == 1

@@ -751,8 +751,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -764,16 +765,17 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -968,8 +970,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -981,16 +984,17 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -1866,8 +1870,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -1879,16 +1883,16 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -3294,8 +3298,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -3307,16 +3311,16 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -5985,8 +5989,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "platform"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -5998,16 +6003,17 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "platform",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -6981,8 +6987,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "simulation"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -6994,16 +7000,16 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
+      "simulation",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -10854,7 +10860,7 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -10867,13 +10873,13 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
       "strategy",
@@ -10959,7 +10965,7 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -10972,13 +10978,13 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1-4",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "live-multiplayer",
       "multiplayer",
       "strategy",
@@ -11271,6 +11277,42 @@
     ],
     "title": "Star Sector BBS"
   },
+  "star-swarm": {
+    "cabinetIcon": "/try/store/cabinet-icons/star-swarm.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "shooter"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "star-swarm",
+    "mechanics": [
+      "boss-waves",
+      "high-score",
+      "power-ups",
+      "waves"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "shooter",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "title": "Star Swarm"
+  },
   "sticky-didit": {
     "cabinetIcon": "/try/store/cabinet-icons/sticky-didit.svg",
     "category": "tool",
@@ -11454,8 +11496,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "simulation"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -11467,16 +11509,16 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
+      "simulation",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -11727,8 +11769,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -11740,15 +11782,15 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -12294,8 +12336,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -12307,17 +12350,18 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "seeded",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -12787,8 +12831,9 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "platform",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -12800,17 +12845,18 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "platform",
       "real-time",
       "seeded",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"

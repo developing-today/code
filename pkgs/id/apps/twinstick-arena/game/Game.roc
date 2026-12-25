@@ -11,17 +11,29 @@ import rng.Rng
 # and fires along a second direction from a pool of six projectiles,
 # each flying two cells a tick. Chasers step toward the player every
 # third tick, spinners bounce diagonally every second tick, and spawners
-# sit still and release a chaser every 30 ticks. Kills and rescues score
-# times the multiplier; each rescue raises it, up to five, and a death
-# resets it. On a death the chasers and spinners fall back through the
+# sit still and release a chaser every 30 ticks, at most twelve each.
+# Kills and rescues score times the multiplier; each rescue raises it,
+# up to five, and a death resets it. On a death the chasers and spinners fall back through the
 # doors and the player returns to the centre, shielded for 20 ticks.
 #
 # Everything follows the tick count and the seed in a fixed order, so the
 # same seed and the same commands on the same ticks always replay alike.
+#
+# Goal: clear all five waves (then optionally continue into endless
+# generated waves) without spending all five lives. The view always
+# shows the goal, both stick directions, danger warnings, the last
+# event, and a Buttons row whose labels are themselves commands:
+# typing or tapping "Move Up", "[Fire Left]", "Hint", "Pause",
+# "Retry" or "Help" (any case) drives the same path as the single
+# keys. Word directions (up/down/left/right, north/south/east/west
+# and the diagonals) work bare, after "move"/"go", and after
+# "fire"/"shoot"/"aim". Pause freezes the host clock; it is logged
+# in the snapshot like a steer, so a paused game restores paused.
 
 Bullet : { on : Bool, x : I64, y : I64, dx : I64, dy : I64 }
 
 ## `kind` is 0 for a chaser, 1 for a spinner and 2 for a spawner.
+## For a spawner, `dx` counts how many chasers it has bred (max 12).
 Enemy : { kind : U64, x : I64, y : I64, dx : I64, dy : I64, hp : U64 }
 
 Cell : { x : I64, y : I64 }
@@ -51,6 +63,8 @@ Model : {
     lost : U64,
     log : List(Str),
     outcome : Str,
+    paused : Bool,
+    notice : Str,
 }
 
 Game := {}.{
@@ -173,6 +187,40 @@ iabs = |a| if a < 0 { 0 - a } else { a }
 finished : Model -> Bool
 finished = |model| model.phase == "won" or model.phase == "over"
 
+## Score grade. The five wave bonuses alone pay 15000, so a bare win
+## plus unmultiplied kills is a C; rescues kept at a high
+## multiplier are what earn an S.
+grade : Model -> Str
+grade = |model|
+    if model.score >= 45000 {
+        "S"
+    } else if model.score >= 36000 {
+        "A"
+    } else if model.score >= 28000 {
+        "B"
+    } else if model.score >= 20000 {
+        "C"
+    } else if model.score >= 10000 {
+        "D"
+    } else if model.score >= 4000 {
+        "E"
+    } else {
+        "F"
+    }
+
+dir_word : Str -> Str
+dir_word = |name| match name {
+    "n" => "up (north)"
+    "ne" => "up-right (north-east)"
+    "e" => "right (east)"
+    "se" => "down-right (south-east)"
+    "s" => "down (south)"
+    "sw" => "down-left (south-west)"
+    "w" => "left (west)"
+    "nw" => "up-left (north-west)"
+    _ => "stopped"
+}
+
 ## Park-Miller MINSTD with rejection, so every index is equally likely.
 sample : U64, U64 -> { rng : U64, index : U64 }
 sample = |rng, range| {
@@ -255,6 +303,8 @@ init = |seed| setup({
     lost: 0,
     log: [],
     outcome: "",
+    paused: Bool.False,
+    notice: "Wave 1: enemies enter through the + doors. Rescue H, shoot c/s/S, clear 5 waves.",
 })
 
 ## Bullet `i` hits the first live enemy on its cell, in spawn order.
@@ -348,9 +398,12 @@ move_enemies = |model| {
             }
             { ..acc, moved: List.append(acc.moved, next) }
         } else {
-            spawns = model.ticks % 30 == 0 and alive + List.len(acc.born) < spawn_cap
+            # A spawner's dx counts its births: at most twelve, so
+            # farming one spawner cannot stall a wave or inflate the
+            # score forever - eventually it must be killed to clear.
+            spawns = model.ticks % 30 == 0 and e.dx < 12 and alive + List.len(acc.born) < spawn_cap
             born = if spawns { List.append(acc.born, { kind: 0, x: e.x, y: e.y, dx: 0, dy: 0, hp: 1 }) } else { acc.born }
-            { moved: List.append(acc.moved, e), born }
+            { moved: List.append(acc.moved, if spawns { { ..e, dx: e.dx + 1 } } else { e }), born }
         }
     })
     { ..model, enemies: List.concat(stepped.moved, stepped.born) }
@@ -394,7 +447,7 @@ die = |model| {
 
 tick : Model -> Model
 tick = |start| {
-    if finished(start) {
+    if finished(start) or start.paused {
         start
     } else {
         counted = { ..start, ticks: start.ticks + 1 }
@@ -421,16 +474,42 @@ tick = |start| {
         touched = guarded.invuln == 0 and List.any(guarded.enemies, |e| e.hp > 0 and e.x == guarded.px and e.y == guarded.py)
         after = if touched { die(guarded) } else { guarded }
         cleared = { ..after, enemies: List.keep_if(after.enemies, |e| e.hp > 0) }
-        if cleared.phase == "playing" and List.is_empty(cleared.queue) and List.is_empty(cleared.enemies) {
-            bonus = cleared.score + 1000 * cleared.wave
-            if cleared.wave == wave_count {
-                { ..cleared, score: bonus, phase: "won" }
+        result =
+            if cleared.phase == "playing" and List.is_empty(cleared.queue) and List.is_empty(cleared.enemies) {
+                bonus = cleared.score + 1000 * cleared.wave
+                if cleared.wave == wave_count {
+                    { ..cleared, score: bonus, phase: "won" }
+                } else {
+                    { ..cleared, score: bonus, phase: "intermission", pause: intermission_ticks }
+                }
             } else {
-                { ..cleared, score: bonus, phase: "intermission", pause: intermission_ticks }
+                cleared
             }
-        } else {
-            cleared
-        }
+        # Feedback: name the most important thing this tick did, and
+        # keep it on screen until the next event replaces it. Every
+        # branch is a pure function of the tick, so snapshot replay
+        # reproduces the same notice.
+        notice =
+            if result.phase == "won" and start.phase != "won" {
+                "Wave ${wave_count.to_str()} cleared (+${(1000 * wave_count).to_str()}) - you win! Grade ${grade(result)}."
+            } else if result.phase == "over" and start.phase != "over" {
+                "Caught with no lives left - game over on wave ${result.wave.to_str()}. Grade ${grade(result)}. Retry restarts this seed."
+            } else if result.phase == "intermission" and start.phase == "playing" {
+                "Wave ${result.wave.to_str()} cleared (+${(1000 * result.wave).to_str()})! Next wave in ${intermission_ticks.to_str()} ticks - Next skips the wait."
+            } else if result.phase == "playing" and start.phase == "intermission" {
+                "Wave ${result.wave.to_str()} - enemies incoming through the + doors!"
+            } else if result.lives < start.lives {
+                "Caught! Life lost (${result.lives.to_str()} left), multiplier reset to x1, shielded for ${shield_ticks.to_str()} ticks at the centre."
+            } else if result.lost > start.lost {
+                "A hostage was taken! Rescue H before a chaser or spinner reaches it."
+            } else if result.rescued > start.rescued {
+                "Hostage rescued! Multiplier now x${result.mult.to_str()} - kills and rescues pay x${result.mult.to_str()}."
+            } else if result.kills > start.kills {
+                "Kill! Score ${result.score.to_str()} (x${result.mult.to_str()}). ${List.len(result.enemies).to_str()} in the room, ${List.len(result.queue).to_str()} queued."
+            } else {
+                start.notice
+            }
+        { ..result, notice }
     }
 }
 
@@ -482,22 +561,82 @@ shortcut = |key| match key {
     _ => { kind: "", dir: "" }
 }
 
+## Command text is case-insensitive and button labels parse verbatim:
+## brackets are stripped, hyphens/underscores become spaces, and runs
+## of spaces collapse, so "[Move Up]", "MOVE-UP" and "move  up" are
+## the same command. JSON host events bypass this (see update).
+normalize : Str -> Str
+normalize = |text| {
+    lowered = RocText.lowercase(RocText.trim(text))
+    bytes = List.keep_if(List.map(Str.to_utf8(lowered), |b| if b == 45 or b == 95 { 32 } else { b }), |b| b != 91 and b != 93)
+    plain = match Str.from_utf8(bytes) {
+        Ok(out) => out
+        Err(_) => lowered
+    }
+    Str.join_with(List.keep_if(Str.split_on(plain, " "), |word| word != ""), " ")
+}
+
+## Word directions, joined without spaces so "north east",
+## "north-east" and "northeast" all land here as "northeast".
+## Returns "" for anything that is not a direction.
+dir_alias : Str -> Str
+dir_alias = |word|
+    if word == "n" or word == "north" or word == "up" or word == "u" {
+        "n"
+    } else if word == "ne" or word == "northeast" or word == "upright" {
+        "ne"
+    } else if word == "e" or word == "east" or word == "right" {
+        "e"
+    } else if word == "se" or word == "southeast" or word == "downright" {
+        "se"
+    } else if word == "s" or word == "south" or word == "down" {
+        "s"
+    } else if word == "sw" or word == "southwest" or word == "downleft" {
+        "sw"
+    } else if word == "w" or word == "west" or word == "left" {
+        "w"
+    } else if word == "nw" or word == "northwest" or word == "upleft" {
+        "nw"
+    } else if word == "stop" or word == "halt" or word == "stay" or word == "still" or word == "hold" {
+        "stop"
+    } else {
+        ""
+    }
+
 parse_steer : Str -> { kind : Str, dir : Str }
 parse_steer = |text| {
     key = shortcut(text)
+    tokens = Str.split_on(text, " ")
+    first = List.get(tokens, 0) ?? ""
+    rest = Str.join_with(List.drop_first(tokens, 1), "")
+    rest_dir = dir_alias(rest)
+    bare_dir = dir_alias(Str.join_with(tokens, ""))
     if key.kind != "" {
         key
-    } else if Str.starts_with(text, "move ") and dir_of(after_word(text)).ok {
-        { kind: "m", dir: after_word(text) }
-    } else if Str.starts_with(text, "fire ") and dir_of(after_word(text)).ok {
-        { kind: "f", dir: after_word(text) }
+    } else if (first == "move" or first == "go" or first == "walk" or first == "run" or first == "step") and rest_dir != "" {
+        { kind: "m", dir: rest_dir }
+    } else if (first == "fire" or first == "shoot" or first == "aim") and rest_dir != "" {
+        { kind: "f", dir: rest_dir }
+    } else if text == "hold fire" or text == "hold" {
+        { kind: "f", dir: "stop" }
+    } else if bare_dir != "" {
+        { kind: "m", dir: bare_dir }
     } else {
         { kind: "", dir: "" }
     }
 }
 
-after_word : Str -> Str
-after_word = |text| List.get(Str.split_on(text, " "), 1) ?? ""
+## Pause is logged like a steer ("<tick>:p:on|off") so snapshots
+## restore a paused game paused; a redundant pause logs nothing.
+set_paused : Model, Bool -> Model
+set_paused = |model, paused| {
+    if model.paused == paused {
+        model
+    } else {
+        word = if paused { "on" } else { "off" }
+        { ..model, paused, log: List.append(model.log, "${model.ticks.to_str()}:p:${word}") }
+    }
+}
 
 ended : Model -> Str
 ended = |model| if model.phase == "won" { "won" } else if model.phase == "over" { "game_over" } else { "ticked" }
@@ -519,17 +658,64 @@ continue_run = |model| {
         invuln: shield_ticks,
         log: logged,
         outcome: "continued",
+        paused: Bool.False,
+        notice: "Endless wave ${(wave_count + 1).to_str()} - extra life banked, waves keep growing. Beat your grade!",
     })
 }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    text = RocText.trim(ev)
+    raw = RocText.trim(ev)
+    text = normalize(raw)
     steering = parse_steer(text)
-    if model.phase == "won" and (text == "continue" or text == "c") {
-        continue_run(model)
-    } else if text == "reset" {
+    tokens = Str.split_on(text, " ")
+    first = List.get(tokens, 0) ?? ""
+    if Str.starts_with(raw, "{") {
+        # Host JSON events keep their original case ("Tick").
+        match RocJson.decode(raw) {
+            Ok(doc) =>
+                if string_field(doc, "cap") == "time.tick" or string_field(doc, "kind") == "Tick" {
+                    stepped = advance(model, 1)
+                    { ..stepped, outcome: if model.paused { "paused" } else { ended(stepped) } }
+                } else {
+                    { ..model, outcome: "refused" }
+                }
+
+            Err(_) => { ..model, outcome: "refused" }
+        }
+    } else if text == "help" or text == "?" or text == "commands" or text == "controls" or text == "how to play" {
+        { ..model, outcome: "help" }
+    } else if text == "hint" or text == "tip" or text == "advice" or text == "move" or text == "fire" or text == "shoot" or text == "aim" or text == "go" {
+        { ..model, outcome: "hint" }
+    } else if text == "retry" or text == "restart" or text == "reset" or text == "again" or text == "play again" or text == "new game" {
         { ..init(model.seed), outcome: "reset" }
+    } else if text == "pause" {
+        if finished(model) {
+            { ..model, outcome: "finished" }
+        } else {
+            { ..set_paused(model, Bool.True), outcome: "paused" }
+        }
+    } else if text == "resume" or text == "unpause" or text == "play" {
+        if finished(model) {
+            { ..model, outcome: "finished" }
+        } else {
+            { ..set_paused(model, Bool.False), outcome: "resumed" }
+        }
+    } else if model.phase == "won" and (text == "continue" or text == "c" or text == "endless" or text == "keep going" or text == "next" or text == "next wave") {
+        continue_run(model)
+    } else if text == "continue" or text == "endless" or text == "keep going" {
+        { ..model, outcome: "continue_unavailable" }
+    } else if text == "next" or text == "next wave" or text == "skip" {
+        if model.phase == "intermission" and !model.paused {
+            # Skipping the wait only spends ticks, so the snapshot
+            # (seed, tick count, steer log) still replays it exactly.
+            stepped = advance(model, model.pause)
+            { ..stepped, outcome: "next_wave" }
+        } else if model.paused {
+            { ..model, outcome: "paused" }
+        } else {
+            { ..model, outcome: "next_unavailable" }
+        }
     } else if steering.kind != "" {
         if finished(model) {
             { ..model, outcome: "finished" }
@@ -538,29 +724,19 @@ update = |model, _pid, ev| {
             outcome = if steering.kind == "m" { if steering.dir == "stop" { "stopped" } else { "moving" } } else if steering.dir == "stop" { "holding" } else { "firing" }
             { ..steered, outcome }
         }
-    } else if text == "tick" {
+    } else if text == "tick" or text == "wait" or text == "advance" {
         stepped = advance(model, 1)
-        { ..stepped, outcome: ended(stepped) }
-    } else if Str.starts_with(text, "step ") {
-        count = digits(List.drop_first(Str.to_utf8(text), 5), 7)
+        { ..stepped, outcome: if model.paused { "paused" } else { ended(stepped) } }
+    } else if (first == "step" or first == "advance" or first == "wait") and List.len(tokens) == 2 {
+        count = digits(Str.to_utf8(List.get(tokens, 1) ?? ""), 7)
         if count.ok and count.value >= 1 and count.value <= max_steps {
             stepped = advance(model, count.value)
-            { ..stepped, outcome: ended(stepped) }
+            { ..stepped, outcome: if model.paused { "paused" } else { ended(stepped) } }
         } else {
             { ..model, outcome: "refused" }
         }
     } else {
-        match RocJson.decode(text) {
-            Ok(doc) =>
-                if string_field(doc, "cap") == "time.tick" or string_field(doc, "kind") == "Tick" {
-                    stepped = advance(model, 1)
-                    { ..stepped, outcome: ended(stepped) }
-                } else {
-                    { ..model, outcome: "refused" }
-                }
-
-            Err(_) => { ..model, outcome: "refused" }
-        }
+        { ..model, outcome: "refused" }
     }
 }
 
@@ -587,28 +763,160 @@ glyph = |model, x, y| {
     }
 }
 
+enemy_near : Model, I64 -> Bool
+enemy_near = |model, dist| List.any(model.enemies, |e| e.hp > 0 and iabs(e.x - model.px) <= dist and iabs(e.y - model.py) <= dist)
+
+## Live danger warnings, recomputed every view so they can never go
+## stale: a touching enemy, a threatened hostage, the last life, a
+## breeding spawner.
+danger : Model -> Str
+danger = |model| {
+    threatened = List.any(model.hostages, |h| List.any(model.enemies, |e| e.hp > 0 and e.kind != 2 and iabs(e.x - h.x) <= 2 and iabs(e.y - h.y) <= 2))
+    spawner = List.any(model.enemies, |e| e.hp > 0 and e.kind == 2)
+    parts1 =
+        if finished(model) {
+            []
+        } else if enemy_near(model, 1) and model.invuln == 0 {
+            ["DANGER: an enemy is beside you - move away and fire at it!"]
+        } else if enemy_near(model, 1) {
+            ["Shield holds for ${model.invuln.to_str()} more ticks, but an enemy is beside you."]
+        } else if enemy_near(model, 2) {
+            ["Warning: an enemy is closing in."]
+        } else {
+            []
+        }
+    parts2 = if threatened and !finished(model) { List.append(parts1, "Warning: a hostage is threatened - reach H before the enemy does.") } else { parts1 }
+    parts3 = if model.lives == 1 and !finished(model) { List.append(parts2, "Last life!") } else { parts2 }
+    parts4 = if spawner and !finished(model) { List.append(parts3, "A spawner S breeds a chaser every 30 ticks - kill it (3 hits).") } else { parts3 }
+    Str.join_with(parts4, " ")
+}
+
+## Direction (as a dir name) of the nearest live enemy / hostage.
+nearest_enemy_dir : Model -> Str
+nearest_enemy_dir = |model| {
+    best = List.fold(model.enemies, { dist: 99, dir: "stop" }, |acc, e| {
+        dist = if iabs(e.x - model.px) > iabs(e.y - model.py) { iabs(e.x - model.px) } else { iabs(e.y - model.py) }
+        if e.hp > 0 and dist < acc.dist { { dist, dir: name_of(sign(e.x - model.px), sign(e.y - model.py)) } } else { acc }
+    })
+    best.dir
+}
+
+nearest_hostage_dir : Model -> Str
+nearest_hostage_dir = |model| {
+    best = List.fold(model.hostages, { dist: 99, dir: "stop" }, |acc, h| {
+        dist = if iabs(h.x - model.px) > iabs(h.y - model.py) { iabs(h.x - model.px) } else { iabs(h.y - model.py) }
+        if dist < acc.dist { { dist, dir: name_of(sign(h.x - model.px), sign(h.y - model.py)) } } else { acc }
+    })
+    best.dir
+}
+
+hint_text : Model -> Str
+hint_text = |model|
+    if model.phase == "won" {
+        "Hint: Continue banks an extra life and deals endless wave ${(wave_count + 1).to_str()}; Retry replays this seed for a better grade (S is 45000)."
+    } else if model.phase == "over" {
+        "Hint: Retry restarts this seed. Rescue hostages early to raise the multiplier, and never stand still - chasers home in every third tick."
+    } else if model.paused {
+        "Hint: paused, clock frozen. Set Move and Fire now, then Resume - both sticks stay set until you change them."
+    } else if model.phase == "intermission" {
+        plan = plan_for_wave(model.wave + 1)
+        "Hint: Next skips the wait. Wave ${(model.wave + 1).to_str()} brings ${plan.chasers.to_str()} chasers, ${plan.spinners.to_str()} spinners and ${plan.spawners.to_str()} spawners - take the centre and watch the + doors."
+    } else if enemy_near(model, 1) {
+        "Hint: the nearest enemy is ${dir_word(nearest_enemy_dir(model))} of you - Fire that way and Move the opposite way; a touch costs a life and resets the multiplier."
+    } else if !List.is_empty(model.hostages) {
+        "Hint: the nearest hostage H is ${dir_word(nearest_hostage_dir(model))} - reach it to score 500 x${model.mult.to_str()} and raise the multiplier, while firing at the nearest enemy (${dir_word(nearest_enemy_dir(model))})."
+    } else if List.any(model.enemies, |e| e.hp > 0 and e.kind == 2) {
+        "Hint: kill the spawner S first (3 hits, 250 x${model.mult.to_str()}) before it breeds more chasers, then mop up."
+    } else if !List.is_empty(model.queue) {
+        "Hint: ${List.len(model.queue).to_str()} enemies are still queued at the + doors. Keep moving in a loop and fire ${dir_word(nearest_enemy_dir(model))} at the nearest enemy."
+    } else {
+        "Hint: finish the enemies left in the room to clear the wave and bank the ${(1000 * model.wave).to_str()} wave bonus."
+    }
+
+help_text : Str
+help_text = Str.join_with(
+    [
+        "Help: clear all ${wave_count.to_str()} waves to win; a touch costs one of five lives. After a win, Continue deals endless growing waves.",
+        "Move: [Move Up] [Move Down] [Move Left] [Move Right] and diagonals like [Move NE], bare words (up, north, left), move/go <dir>, or q w e / a s d / z x c. Note s and x stop - south is [Move Down].",
+        "Fire: [Fire Up] and friends, fire/shoot/aim <dir>, or 7 8 9 / 4 5 6 / 1 2 3 and i j k l. [Hold Fire] (5 or o) stops firing. Both sticks stay set until changed; you move one cell a tick and fire every third tick.",
+        "Score: chaser c 50, spinner s 100 (2 hits), spawner S 250 (3 hits, breeds at most 12 chasers), rescue H 500, wave bonus 1000 x wave. Kills and rescues pay times the multiplier; a rescue raises it (max x5), a death resets it to x1. Grades: C 20000, B 28000, A 36000, S 45000.",
+        "Pause freezes the clock (Resume restarts it); Hint advises; Retry restarts this seed; Next skips the intermission; tick and step N (up to 1000) advance by hand. Commands ignore case and brackets.",
+    ],
+    "\n",
+)
+
+## One-off feedback for the last command, driven by the outcome.
+feedback : Model -> Str
+feedback = |model| match model.outcome {
+    "help" => help_text
+    "hint" => hint_text(model)
+    "refused" => "Unknown command. Try Help, Hint, Move Up, Fire Left, Pause or Retry."
+    "finished" => if model.phase == "won" { "That run is won - Continue for endless waves or Retry for a better grade." } else { "That run is over - Retry restarts this seed." }
+    "continue_unavailable" => "Continue unlocks only after clearing wave ${wave_count.to_str()} - clear this wave first."
+    "next_unavailable" => "Next only skips the intermission between waves (or continues after a win)."
+    "paused" => if model.paused { "Paused - clock frozen. Set Move/Fire, then Resume." } else { "" }
+    "resumed" => "Resumed."
+    "reset" => "New run, same seed. Goal: clear ${wave_count.to_str()} waves."
+    _ => ""
+}
+
+## Every label shown here parses verbatim as a command in the state
+## it is shown in (brackets and case included).
+buttons : Model -> List(Str)
+buttons = |model| {
+    move_row = "Buttons: [Move NW] [Move Up] [Move NE] [Move Left] [Stop] [Move Right] [Move SW] [Move Down] [Move SE]"
+    fire_row = "Buttons: [Fire NW] [Fire Up] [Fire NE] [Fire Left] [Hold Fire] [Fire Right] [Fire SW] [Fire Down] [Fire SE]"
+    if model.phase == "won" {
+        ["Buttons: [Continue] [Retry] [Hint] [Help]"]
+    } else if model.phase == "over" {
+        ["Buttons: [Retry] [Hint] [Help]"]
+    } else if model.paused {
+        [move_row, "${fire_row} [Hint] [Resume] [Retry] [Help]"]
+    } else if model.phase == "intermission" {
+        [move_row, "${fire_row} [Next] [Hint] [Pause] [Retry] [Help]"]
+    } else {
+        [move_row, "${fire_row} [Hint] [Pause] [Retry] [Help]"]
+    }
+}
+
 status : Model -> Str
 status = |model| match model.phase {
-    "won" => "All ${wave_count.to_str()} waves cleared. Score ${model.score.to_str()}. C continues into endless waves."
-    "over" => "Game over on wave ${model.wave.to_str()}. Final score ${model.score.to_str()}."
-    "intermission" => "Wave ${model.wave.to_str()} cleared. Next wave in ${model.pause.to_str()} ticks."
-    _ => "Enemies ${List.len(model.enemies).to_str()}, queued ${List.len(model.queue).to_str()}, hostages ${List.len(model.hostages).to_str()}. Move qwe/asd/zxc, fire 789/456/123 or i j k l."
+    "won" => "YOU WIN - all ${wave_count.to_str()} waves cleared! Final score ${model.score.to_str()}, grade ${grade(model)} (kills ${model.kills.to_str()}, rescued ${model.rescued.to_str()}, lost ${model.lost.to_str()}). Continue for endless waves or Retry."
+    "over" => "GAME OVER on wave ${model.wave.to_str()}. Final score ${model.score.to_str()}, grade ${grade(model)} (kills ${model.kills.to_str()}, rescued ${model.rescued.to_str()}, lost ${model.lost.to_str()}). Retry restarts this seed."
+    "intermission" => {
+        plan = plan_for_wave(model.wave + 1)
+        "Wave ${model.wave.to_str()} cleared. Next: wave ${(model.wave + 1).to_str()} with ${plan.chasers.to_str()} chasers, ${plan.spinners.to_str()} spinners, ${plan.spawners.to_str()} spawners, ${plan.hostages.to_str()} hostages in ${model.pause.to_str()} ticks (Next skips)."
+    }
+    _ => "Enemies ${List.len(model.enemies).to_str()} in the room, ${List.len(model.queue).to_str()} queued at the doors, ${List.len(model.hostages).to_str()} hostages waiting. Kills ${model.kills.to_str()}, rescued ${model.rescued.to_str()}, lost ${model.lost.to_str()}."
 }
 
 view : Model -> Str
 view = |model| {
     wave_label = if model.wave > wave_count { "wave ${model.wave.to_str()} endless" } else { "wave ${model.wave.to_str()}/${wave_count.to_str()}" }
-    header = "Twin-Stick Arena  ${wave_label}  score ${model.score.to_str()}  x${model.mult.to_str()}  lives ${model.lives.to_str()}"
+    paused_label = if model.paused { "  PAUSED" } else { "" }
+    header = "Twin-Stick Arena  ${wave_label}  score ${model.score.to_str()}  x${model.mult.to_str()}  lives ${model.lives.to_str()}${paused_label}"
+    goal =
+        if model.wave > wave_count {
+            "Goal: endless survival - clear wave ${model.wave.to_str()}, rescue H to keep the multiplier up, beat your grade."
+        } else {
+            "Goal: clear wave ${model.wave.to_str()} of ${wave_count.to_str()} (all ${wave_count.to_str()} wins); rescue H to raise the multiplier (max x5); do not let c/s/S touch you."
+        }
     rows = List.map(RocList.indices(12), |y| Str.join_with(List.map(RocList.indices(20), |x| glyph(model, x.to_i64_wrap(), y.to_i64_wrap())), ""))
-    Str.join_with(List.concat(List.concat([header], rows), [status(model)]), "\n")
+    legend = "@ you  o bullet  c chaser (50)  s spinner (100, 2 hits)  S spawner (250, 3 hits)  H hostage (500)  + door"
+    fire_label = if model.fire == "stop" { "holding fire" } else { dir_word(model.fire) }
+    sticks = "Move: ${dir_word(model.move)}  Fire: ${fire_label}  Shield: ${model.invuln.to_str()} ticks  Grade so far: ${grade(model)}"
+    notice_line = if model.notice == "" { "" } else { "Notice: ${model.notice}" }
+    extra = List.keep_if([notice_line, danger(model), feedback(model)], |line| line != "")
+    Str.join_with(List.concat(List.concat(List.concat([header, goal], rows), List.concat([legend, sticks, status(model)], extra)), buttons(model)), "\n")
 }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
-## Waves run on the host's tick clock, 20 ticks a second.
+## Waves run on the host's tick clock, 20 ticks a second;
+## finished and paused games unsubscribe, freezing the clock.
 wants : Model -> Str
-wants = |model| if finished(model) { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" }
+wants = |model| if finished(model) or model.paused { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())
@@ -678,8 +986,9 @@ restore = |snap_text| {
 outcome_marker : Str
 outcome_marker = "\n#outcome "
 
-## The seed, the clock and every change of direction with its tick; the
-## rest replays.
+## The seed, the clock and every change of direction (and pause or
+## continue) with its tick; the rest replays. The format is still v1:
+## legacy snapshots without pause entries restore exactly as before.
 snapshot_body : Model -> Str
 snapshot_body = |model| {
     log = if List.is_empty(model.log) { "-" } else { Str.join_with(model.log, ",") }
@@ -705,7 +1014,7 @@ restore_body = |text| {
             at = digits(Str.to_utf8(List.get(parts, 0) ?? ""), 9)
             kind = List.get(parts, 1) ?? ""
             dir = List.get(parts, 2) ?? ""
-            usable = acc.ok and List.len(parts) == 3 and at.ok and ((kind == "m" or kind == "f") and dir_of(dir).ok or (kind == "c" and dir == "go")) and at.value >= acc.model.ticks and at.value <= ticks.value
+            usable = acc.ok and List.len(parts) == 3 and at.ok and ((kind == "m" or kind == "f") and dir_of(dir).ok or (kind == "c" and dir == "go") or (kind == "p" and (dir == "on" or dir == "off"))) and at.value >= acc.model.ticks and at.value <= ticks.value
             if !usable {
                 { ..acc, ok: Bool.False }
             } else {
@@ -713,6 +1022,9 @@ restore_body = |text| {
                 if kind == "c" {
                     continued = continue_run(caught_up)
                     { model: continued, ok: caught_up.ticks == at.value and caught_up.phase == "won" and List.len(continued.log) > List.len(caught_up.log) }
+                } else if kind == "p" {
+                    paused_model = set_paused(caught_up, dir == "on")
+                    { model: paused_model, ok: caught_up.ticks == at.value and !finished(caught_up) and List.len(paused_model.log) > List.len(caught_up.log) }
                 } else {
                     steered = steer(caught_up, kind, dir)
                     { model: steered, ok: caught_up.ticks == at.value and !finished(caught_up) and List.len(steered.log) > List.len(caught_up.log) }
@@ -837,7 +1149,7 @@ expect restore_body("twinstick-arena v1 0 10 5:m:up") == init(0) and restore_bod
 ## Commands.
 expect update(seed0, 1, "move ne").move == "ne" and update(seed0, 1, "move ne").outcome == "moving"
 expect update(seed0, 1, "fire sw").fire == "sw" and update(update(seed0, 1, "l"), 1, "o").outcome == "holding"
-expect update(seed0, 1, "move up").outcome == "refused" and update(seed0, 1, "step 1001").outcome == "refused"
+expect update(seed0, 1, "move up").move == "n" and update(seed0, 1, "move sideways").outcome == "refused" and update(seed0, 1, "step 1001").outcome == "refused"
 expect update(seed0, 1, "{\"v\":1,\"cap\":\"time.tick\"}").ticks == 1
 expect (update(update(seed0, 1, "step 5"), 1, "reset")).ticks == 0
 expect Str.contains(wants(seed0), "time.tick:50") and !Str.contains(wants(idle0), "time.tick")
@@ -889,4 +1201,158 @@ expect {
     and Str.contains(snapshot_body(cont), ":c:go")
     and restore_body("twinstick-arena v1 0 1 1:c:go") == init(0)
     and plan_for_wave(8).chasers == 18 and plan_for_wave(8).spawners == 3
+}
+
+## Word, uppercase and bracketed button-label commands all drive the
+## same steering path as the single keys; none of them is dead.
+expect update(seed0, 1, "[Move Up]").move == "n"
+    and update(seed0, 1, "MOVE DOWN").move == "s"
+    and update(seed0, 1, "Move Left").move == "w"
+    and update(seed0, 1, "move north-east").move == "ne"
+    and update(seed0, 1, "go south west").move == "sw"
+    and update(seed0, 1, "up").move == "n"
+    and update(seed0, 1, "LEFT").move == "w"
+    and update(seed0, 1, "[Fire Right]").fire == "e"
+    and update(seed0, 1, "SHOOT UP").fire == "n"
+    and update(seed0, 1, "aim down-left").fire == "sw"
+    and update(seed0, 1, "[Hold Fire]").outcome == "holding"
+    and update(seed0, 1, "W").move == "n"
+    and update(seed0, 1, "Q").move == "nw"
+    and update(seed0, 1, "{\"kind\":\"Tick\"}").ticks == 1
+
+## Every button label shown parses verbatim in the state it is shown.
+labels_ok : Model, List(Str) -> Bool
+labels_ok = |model, labels| List.fold(labels, Bool.True, |ok, label| ok and update(model, 1, label).outcome != "refused")
+
+expect Str.contains(view(seed0), "Buttons: [Move NW] [Move Up] [Move NE] [Move Left] [Stop] [Move Right] [Move SW] [Move Down] [Move SE]")
+    and Str.contains(view(seed0), "[Fire NW] [Fire Up] [Fire NE] [Fire Left] [Hold Fire] [Fire Right] [Fire SW] [Fire Down] [Fire SE] [Hint] [Pause] [Retry] [Help]")
+    and labels_ok(seed0, ["[Move NW]", "[Move Up]", "[Move NE]", "[Move Left]", "[Stop]", "[Move Right]", "[Move SW]", "[Move Down]", "[Move SE]", "[Fire NW]", "[Fire Up]", "[Fire NE]", "[Fire Left]", "[Hold Fire]", "[Fire Right]", "[Fire SW]", "[Fire Down]", "[Fire SE]", "[Hint]", "[Pause]", "[Retry]", "[Help]"])
+expect {
+    won = tick({ ..seed0, wave: 5, queue: [], enemies: [], hostages: [] })
+    Str.contains(view(won), "Buttons: [Continue] [Retry] [Hint] [Help]")
+    and labels_ok(won, ["[Continue]", "[Retry]", "[Hint]", "[Help]"])
+    and Str.contains(view(idle0), "Buttons: [Retry] [Hint] [Help]")
+    and labels_ok(idle0, ["[Retry]", "[Hint]", "[Help]"])
+    and labels_ok(update(seed0, 1, "Pause"), ["[Resume]", "[Hint]", "[Retry]", "[Help]", "[Move Up]", "[Fire Left]"])
+}
+expect {
+    rest = tick({ ..seed0, queue: [], enemies: [] })
+    skipped = update(rest, 1, "[Next]")
+    Str.contains(view(rest), "[Next]")
+    and labels_ok(rest, ["[Next]", "[Hint]", "[Pause]", "[Retry]", "[Help]"])
+    and skipped.wave == 2 and skipped.phase == "playing" and skipped.outcome == "next_wave"
+    and Str.contains(skipped.notice, "Wave 2")
+}
+
+## Help, hint and refused/unavailable feedback are shown, not silent.
+expect Str.contains(view(update(seed0, 1, "Help")), "Help: clear all 5 waves")
+    and Str.contains(view(update(seed0, 1, "HELP")), "Grades: C 20000, B 28000, A 36000, S 45000")
+    and Str.contains(view(update(seed0, 1, "Hint")), "Hint: the nearest hostage H is")
+    and Str.contains(view(update(seed0, 1, "frobnicate")), "Unknown command. Try Help")
+    and update(seed0, 1, "Continue").outcome == "continue_unavailable"
+    and Str.contains(view(update(seed0, 1, "Continue")), "Continue unlocks only after clearing wave 5")
+    and update(seed0, 1, "Next").outcome == "next_unavailable"
+    and Str.contains(view(seed0), "Goal: clear wave 1 of 5")
+    and Str.contains(view(seed0), "Move: stopped  Fire: holding fire")
+    and Str.contains(view(seed0), "H hostage (500)  + door")
+
+## Danger warnings and event notices.
+expect {
+    danger_model = { ..seed0, lives: 1, enemies: [{ kind: 0, x: 10, y: 5, dx: 0, dy: 0, hp: 1 }, { kind: 2, x: 3, y: 3, dx: 0, dy: 0, hp: 3 }], hostages: [{ x: 11, y: 5 }] }
+    Str.contains(view(danger_model), "DANGER: an enemy is beside you")
+    and Str.contains(view(danger_model), "a hostage is threatened")
+    and Str.contains(view(danger_model), "Last life!")
+    and Str.contains(view(danger_model), "spawner S breeds a chaser")
+}
+expect {
+    saved = tick({ ..seed0, hostages: [{ x: 10, y: 5 }], move: "e", mult: 4 })
+    Str.contains(saved.notice, "Hostage rescued! Multiplier now x5")
+    and Str.contains(view(saved), "Notice: Hostage rescued!")
+}
+
+## Grades.
+expect grade({ ..seed0, score: 45000 }) == "S"
+    and grade({ ..seed0, score: 36000 }) == "A"
+    and grade({ ..seed0, score: 28000 }) == "B"
+    and grade({ ..seed0, score: 20000 }) == "C"
+    and grade({ ..seed0, score: 10000 }) == "D"
+    and grade(seed0) == "F"
+
+## Pause freezes the clock, steering still works while paused, and
+## the snapshot restores the paused game paused (legacy v1 entries
+## plus the new p:on/p:off entries).
+expect {
+    paused_game = update(update(seed0, 1, "[Pause]"), 1, "Move Up")
+    resumed = update(paused_game, 1, "[Resume]")
+    paused_game.paused
+    and !Str.contains(wants(paused_game), "time.tick")
+    and update(paused_game, 1, "tick").ticks == 0
+    and advance(paused_game, 10).ticks == 0
+    and snapshot_body(paused_game) == "twinstick-arena v1 0 0 0:p:on,0:m:n"
+    and restore_body(snapshot_body(paused_game)) == { ..paused_game, outcome: "" }
+    and advance(resumed, 3).ticks == 3
+    and restore_body(snapshot_body(advance(resumed, 3))) == { ..advance(resumed, 3), outcome: "" }
+    and Str.contains(view(paused_game), "PAUSED")
+}
+
+## A spawner breeds at most twelve chasers, then must be killed.
+expect {
+    spent = tick({ ..seed0, ticks: 29, queue: [], hostages: [], enemies: [{ kind: 2, x: 3, y: 3, dx: 12, dy: 0, hp: 3 }] })
+    fertile = tick({ ..seed0, ticks: 29, queue: [], hostages: [], enemies: [{ kind: 2, x: 3, y: 3, dx: 11, dy: 0, hp: 3 }] })
+    List.len(spent.enemies) == 1
+    and List.len(fertile.enemies) == 2
+}
+
+## A champion pilot: fire at the nearest enemy, and each tick pick
+## the move cell that keeps distance, lines up a shot, and heads for
+## hostages. It plays seed 0 through all five waves to a win.
+champion_step : Model -> Model
+champion_step = |model| {
+    target = List.fold(model.enemies, { dist: 99, x: model.px, y: model.py }, |acc, e| {
+        dist = if iabs(e.x - model.px) > iabs(e.y - model.py) { iabs(e.x - model.px) } else { iabs(e.y - model.py) }
+        if e.hp > 0 and dist < acc.dist { { dist, x: e.x, y: e.y } } else { acc }
+    })
+    best = List.fold(dir_names, { score: -9999, dir: "stop" }, |acc, name| {
+        d = dir_of(name)
+        x = if inside(model.px + d.dx, model.py) { model.px + d.dx } else { model.px }
+        y = if inside(x, model.py + d.dy) { model.py + d.dy } else { model.py }
+        dmin = List.fold(model.enemies, 99, |near, e| {
+            dist = if iabs(e.x - x) > iabs(e.y - y) { iabs(e.x - x) } else { iabs(e.y - y) }
+            if e.hp > 0 and dist < near { dist } else { near }
+        })
+        away = if List.is_empty(model.enemies) { 0 } else { 8 * (if dmin > 6 { 6 } else { dmin }) - (if dmin <= 1 { 100 } else { 0 }) }
+        aligned = if !List.is_empty(model.enemies) and (x == target.x or y == target.y or iabs(target.x - x) == iabs(target.y - y)) { 10 } else { 0 }
+        target_dist = if iabs(target.x - x) > iabs(target.y - y) { iabs(target.x - x) } else { iabs(target.y - y) }
+        hostage_dist = List.fold(model.hostages, 99, |near, h| {
+            dist = if iabs(h.x - x) > iabs(h.y - y) { iabs(h.x - x) } else { iabs(h.y - y) }
+            if dist < near { dist } else { near }
+        })
+        hostage_term = if List.is_empty(model.hostages) { 0 } else { 0 - 3 * hostage_dist + (if hostage_dist == 0 { 50 } else { 0 }) }
+        wall = (if x == 1 or x == 18 { 1 } else { 0 }) + (if y == 1 or y == 10 { 1 } else { 0 })
+        score = away + aligned + (if List.is_empty(model.enemies) { 0 } else { 0 - target_dist }) + hostage_term - wall
+        if score > acc.score { { score, dir: name } } else { acc }
+    })
+    tick(steer(steer(model, "m", best.dir), "f", name_of(sign(target.x - model.px), sign(target.y - model.py))))
+}
+
+champion : Model
+champion = List.fold(RocList.indices(2000), seed0, |m, _i| if finished(m) { m } else { champion_step(m) })
+
+expect champion.phase == "won" and champion.wave == 5 and champion.lives > 0 and champion.score >= 20000
+    and Str.contains(view(champion), "YOU WIN")
+    and Str.contains(view(champion), "grade ${grade(champion)}")
+    and restore_body(snapshot_body(champion)) == { ..champion, outcome: "" }
+    and update(champion, 1, "[Continue]").wave == 6
+    and update(champion, 1, "[Retry]").ticks == 0
+    and update(champion, 1, "RETRY").phase == "playing"
+
+## Losing to completion through the command path, then retrying.
+expect {
+    lost_game = update(seed0, 1, "step 200")
+    lost_game.phase == "over" and lost_game.outcome == "game_over" and lost_game.lives == 0
+    and Str.contains(view(lost_game), "GAME OVER")
+    and Str.contains(view(lost_game), "grade F")
+    and update(lost_game, 1, "[Retry]").ticks == 0
+    and update(lost_game, 1, "Move Up").outcome == "finished"
+    and restore_body(snapshot_body(lost_game)) == { ..lost_game, outcome: "" }
 }

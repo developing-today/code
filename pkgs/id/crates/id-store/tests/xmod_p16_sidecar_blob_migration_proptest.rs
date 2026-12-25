@@ -8,18 +8,14 @@ use std::collections::BTreeMap;
 
 use id_core::canonical_cbor::Value;
 use id_core::id_shape::{ContentId, HashProfile};
-use id_store::blob_migration::{
-    BlobMigrationStoreError, MAX_ABORT_REASON_BYTES, MigrationState,
-};
 use id_core::signed_envelope::EnvelopeId;
+use id_store::blob_migration::{BlobMigrationStoreError, MAX_ABORT_REASON_BYTES, MigrationState};
 use id_store::migration_record::{
     MigrationRecord, MigrationRecordError, PropertyOutcome, PropertyRecord, SourceReference,
     digest_hex,
 };
 use id_store::sidecar_migration::{LegacySourceView, legacy_source_digest};
-use id_store::sidecar_snapshot::{
-    RECORD_VERSION, decode_view, encode_view, snapshot_file_name,
-};
+use id_store::sidecar_snapshot::{RECORD_VERSION, decode_view, encode_view, snapshot_file_name};
 use proptest::prelude::*;
 
 const ALL_STATES: [MigrationState; 5] = [

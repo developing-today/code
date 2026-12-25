@@ -83,6 +83,20 @@ Page := {}.{
     is_empty : Window -> Bool
     is_empty = |w| w.end <= w.start
 
+    ## Advance by one page, clamping to the last page when already at the end.
+    next_page : U64, U64, Window -> Try(Window, [ZeroSize])
+    next_page = |total, size, w| {
+        target = if w.page < 18446744073709551615 { w.page + 1 } else { w.page }
+        Page.window(total, size, target)
+    }
+
+    ## Step back by one page, clamping at page zero.
+    prev_page : U64, U64, Window -> Try(Window, [ZeroSize])
+    prev_page = |total, size, w| {
+        target = if w.page > 0 { w.page - 1 } else { 0 }
+        Page.window(total, size, target)
+    }
+
     ## Jump directly to the first page (page 0).
     first : U64, U64 -> Try(Window, [ZeroSize])
     first = |total, size| Page.window(total, size, 0)
@@ -174,6 +188,30 @@ Page := {}.{
             }
         }
     }
+
+    ## Total number of pages required for `total` rows at `size` rows per page (`0` when empty).
+    page_count : U64, U64 -> Try(U64, [ZeroSize])
+    page_count = |total, size| {
+        if size == 0 {
+            Err(ZeroSize)
+        } else if total == 0 {
+            Ok(0)
+        } else {
+            Ok(((total - 1) / size) + 1)
+        }
+    }
+
+    ## Inclusive index of the final visible row in this window, or `Err(EmptyWindow)` when empty.
+    last_row : Window -> Try(U64, [EmptyWindow])
+    last_row = |w| if w.end <= w.start { Err(EmptyWindow) } else { Ok(w.end - 1) }
+
+    ## True when `size > 0` and this window displays a complete page of `size` rows.
+    is_full : Window, U64 -> Bool
+    is_full = |w, size| size > 0 and Page.count(w) == size
+
+    ## True when the inclusive row range `[low, high]` is non-empty and completely inside this window.
+    contains_range : Window, U64, U64 -> Bool
+    contains_range = |w, low, high| low <= high and low >= w.start and high < w.end
 }
 
 expect match Page.window(0, 10, 0) {
@@ -188,6 +226,27 @@ expect match Page.window(25, 10, 1) {
 
 expect match Page.window(25, 10, 99) {
     Ok(w) => w.page == 2 and Page.count(w) == 5 and Page.has_prev(w) and !Page.has_next(w)
+    Err(_) => Bool.False
+}
+
+expect match Page.window(0, 10, 0) {
+    Ok(w) => Page.is_empty(w) == Bool.True
+    Err(_) => Bool.False
+}
+
+expect match Page.window(25, 10, 1) {
+    Ok(w) => match Page.next_page(25, 10, w) {
+        Ok(n) => Page.is_empty(n) == Bool.False and n.page == 2 and Page.count(n) == 5 and !Page.has_next(n)
+        Err(_) => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect match Page.window(25, 10, 0) {
+    Ok(w) => match Page.prev_page(25, 10, w) {
+        Ok(prev) => prev.page == 0 and !Page.has_prev(prev)
+        Err(_) => Bool.False
+    }
     Err(_) => Bool.False
 }
 
@@ -260,5 +319,28 @@ expect match (Page.window(0, 10, 0), Page.window(8, 10, 0), Page.window(40, 10, 
             and Page.clamp_row(mid, 3) == Ok(10)
             and Page.clamp_row(mid, 14) == Ok(14)
             and Page.clamp_row(mid, 99) == Ok(19)
+    _ => Bool.False
+}
+
+expect Page.page_count(0, 10) == Ok(0)
+expect Page.page_count(25, 10) == Ok(3)
+expect Page.page_count(20, 10) == Ok(2)
+expect Page.page_count(25, 0) == Err(ZeroSize)
+
+expect match (Page.window(0, 10, 0), Page.window(25, 10, 1), Page.window(25, 10, 2)) {
+    (Ok(empty), Ok(mid), Ok(tail)) =>
+        Page.last_row(empty) == Err(EmptyWindow)
+            and Page.last_row(mid) == Ok(19)
+            and Page.last_row(tail) == Ok(24)
+            and !Page.is_full(empty, 10)
+            and !Page.is_full(empty, 0)
+            and Page.is_full(mid, 10)
+            and !Page.is_full(tail, 10)
+            and Page.contains_range(mid, 10, 19)
+            and Page.contains_range(mid, 12, 12)
+            and !Page.contains_range(mid, 15, 12)
+            and !Page.contains_range(mid, 9, 15)
+            and !Page.contains_range(mid, 15, 20)
+            and !Page.contains_range(empty, 0, 0)
     _ => Bool.False
 }

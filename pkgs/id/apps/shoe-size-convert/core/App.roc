@@ -16,7 +16,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -883,24 +883,8 @@ phase_code = |phase| match phase {
 phase_of : U64 -> ChallengePhase
 phase_of = |code| if code == 1 { Playing } else if code == 2 { RoundWon } else if code == 3 { RoundLost } else if code == 4 { Finished } else { Idle }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model|
+snapshot = |model|
     if model.ch_phase == Idle and model.ch_round == 0 {
         calc_snapshot(model)
     } else {
@@ -919,8 +903,8 @@ num_or = |text, fallback| match U64.from_str(text) {
 join_tilde : List(Str) -> Str
 join_tilde = |parts| List.fold(parts, "", |acc, part| if acc == "" { part } else { "${acc} ~${part}" })
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.contains(text, "#ch ") {
         restore_challenge(text)
     } else if Str.starts_with(text, "shoe ") or Str.starts_with(text, "clothing ") {
@@ -991,16 +975,16 @@ expect !update(init(0), 1, "shoe men 9.3").ok
 expect !update(init(0), 1, "shoe men 20").ok
 expect !update(init(0), 1, "shoe kids 9").ok
 expect !update(init(0), 1, "clothing XS").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "clothing M"))) == update(init(0), 1, "clothing M")
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "clothing M"))) == update(init(0), 1, "clothing M")
 expect Str.contains(records(update(init(0), 1, "shoe women 8")), "EU 39.0")
 expect Str.contains(view(example(init(0))), "Shoe & Clothing Size Converter")
 
 ## Malformed snapshot fallback oracle: bad/legacy/empty text returns init(0).
-expect restore_body("{{corrupt") == init(0)
-expect restore_body("shoe men 999") == init(0)
-expect restore_body("clothing XXXXL") == init(0)
-expect restore_body("") == init(0)
+expect restore("{{corrupt") == init(0)
+expect restore("shoe men 999") == init(0)
+expect restore("clothing XXXXL") == init(0)
+expect restore("") == init(0)
 
 ## Invalid input preserves previous valid result lines.
 expect lines(update(example(init(0)), 1, "shoe men 99")) == ["US men's 9.0", "UK 8.5", "EU 42.5", "JP 27.0 cm"]
@@ -1194,10 +1178,10 @@ expect {
     m2 = update(m1, 1, "answer 42.5")
     m3 = update(m2, 1, "next")
     m4 = update(m3, 1, "hint")
-    snapshot_body(example(init(0))) == "shoe men 9"
-    and restore_body(snapshot_body(m4)) == m4
-    and restore_body("shoe men 9") == update(init(0), 1, "shoe men 9")
-    and restore_body("#ch 9 0 0 0 0 0 1 0 1 ~bogus") == init(0)
+    snapshot(example(init(0))) == "shoe men 9"
+    and restore(snapshot(m4)) == m4
+    and restore("shoe men 9") == update(init(0), 1, "shoe men 9")
+    and restore("#ch 9 0 0 0 0 0 1 0 1 ~bogus") == init(0)
 }
 
 ## Challenge: full win path through all five escalating rounds scores
@@ -1215,7 +1199,7 @@ expect {
     and m6.ch_score == 1250
     and Str.contains(view(m6), "grade S")
     and update(m6, 1, "shoe men 9").ok
-    and restore_body(snapshot_body(m6)) == m6
+    and restore(snapshot(m6)) == m6
 }
 
 ## Challenge: full losing path grades D at zero, and challenge restarts.

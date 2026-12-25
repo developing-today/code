@@ -15,7 +15,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -642,32 +642,16 @@ decode_state = |text| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model|
+snapshot = |model|
     if model.challenge.status == 0 and model.seed == 0 and List.is_empty(model.challenge.prev) {
         model.command
     } else {
         "challenge1|${encode_state(model)}|${Str.join_with(model.challenge.prev, "~")}"
     }
 
-restore_body : Str -> Model
-restore_body = |text|
+restore : Str -> Model
+restore = |text|
     if Str.starts_with(text, "challenge1|") {
         parts = Str.split_on(text, "|")
         if List.len(parts) != 3 {
@@ -721,11 +705,11 @@ expect !update(init(0), 1, "belt 100 300 1500").ok
 expect lines(update(example(init(0)), 1, "gear 12 0 900")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot_body(example(init(0))) == "gear 12 36 900"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "pulley 100 300 1500 500"))) == update(init(0), 1, "pulley 100 300 1500 500")
-expect restore_body("") == init(0) and restore_body("belt 1") == init(0) and snapshot_body(init(0)) == ""
-expect view(restore_body("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 900"))
+expect snapshot(example(init(0))) == "gear 12 36 900"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "pulley 100 300 1500 500"))) == update(init(0), 1, "pulley 100 300 1500 500")
+expect restore("") == init(0) and restore("belt 1") == init(0) and snapshot(init(0)) == ""
+expect view(restore("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 900"))
 expect Str.contains(view(example(init(0))), "Gear & Pulley Ratio") and Str.contains(records(example(init(0))), "Ratio 3.00:1 reduction")
 
 ## Arcade challenge oracles, hand-checked from the seeded rounds: seed 0
@@ -848,9 +832,9 @@ expect {
     start = update(init(0), 1, "challenge")
     hinted = update(start, 1, "hint")
     calc = update(hinted, 1, "pulley 100 300 1500 500")
-    restore_body(snapshot_body(start)) == start and restore_body(snapshot_body(hinted)) == hinted and restore_body(snapshot_body(calc)) == calc
-    and view(restore_body(snapshot_body(calc))) == view(calc)
-    and restore_body("challenge1|bogus|") == init(0) and restore_body("challenge1|1,2,3;;|") == init(0)
-    and snapshot_body(example(init(0))) == "gear 12 36 900" and lines(restore_body("gear 12 36 900")) == lines(example(init(0)))
-    and lines(restore_body("pulley 100 300 1500 500")) == lines(update(init(0), 1, "pulley 100 300 1500 500"))
+    restore(snapshot(start)) == start and restore(snapshot(hinted)) == hinted and restore(snapshot(calc)) == calc
+    and view(restore(snapshot(calc))) == view(calc)
+    and restore("challenge1|bogus|") == init(0) and restore("challenge1|1,2,3;;|") == init(0)
+    and snapshot(example(init(0))) == "gear 12 36 900" and lines(restore("gear 12 36 900")) == lines(example(init(0)))
+    and lines(restore("pulley 100 300 1500 500")) == lines(update(init(0), 1, "pulley 100 300 1500 500"))
 }

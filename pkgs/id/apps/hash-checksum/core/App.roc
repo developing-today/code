@@ -23,7 +23,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -1012,7 +1012,7 @@ workspace_export_str = |model| {
 
 graph_proposal_str : Model -> Str
 graph_proposal_str = |model|
-    Graph.workspace_proposal({ app_id, snapshot: snapshot_body(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 u64_le : U64 -> List(U8)
 u64_le = |n| [
@@ -1127,24 +1127,8 @@ records = |model| {
 
 ## ---- Dual-Mode Snapshot / Restore -------------------------------------------
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     if !has_workspace_state(model) and model.game_phase == 0 {
         model.command
     } else {
@@ -1277,8 +1261,8 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if text == "" or Str.count_utf8_bytes(text) > 65536 {
         init(0)
     } else if Str.starts_with(text, "{") {
@@ -1333,7 +1317,7 @@ expect {
 
 expect {
     shown = update(init(0), 1, "sha256 hello   world ")
-    restore_body(snapshot_body(shown)) == shown
+    restore(snapshot(shown)) == shown
     and lines(shown) == ["14 bytes", "SHA-256 a6de22698afb0e0cec3fe16ac7451eebcd37b422c784cab5f39870fe1f9d3db3"]
 }
 
@@ -1357,8 +1341,8 @@ expect {
     m3 = update(m2, 1, "manifest-verify")
     m4 = update(m3, 1, "pin")
     rec = records(m4)
-    snap = snapshot_body(m4)
-    restored = restore_body(snap)
+    snap = snapshot(m4)
+    restored = restore(snap)
     m3.ok
     and List.contains(lines(m3), "a.txt: OK (SHA-256)")
     and List.contains(lines(m3), "b.txt: OK (BLAKE3)")
@@ -1368,8 +1352,8 @@ expect {
     and Str.contains(rec, "\"manifest_digest\":\"")
     and Str.contains(rec, "\"persistence_hint\":\"pinned_permanent\"")
     and Str.contains(rec, "\"graph_proposal\":")
-    and snapshot_body(update(init(0), 1, "hash abc")) == "hash abc"
-    and restore_body("{broken") == init(0)
+    and snapshot(update(init(0), 1, "hash abc")) == "hash abc"
+    and restore("{broken") == init(0)
 }
 
 # Regression (F4): manifest-add rejects "." so IDBUNDLE/2 never emits unsafe entry path.
@@ -1380,7 +1364,7 @@ expect hmac_sha256(List.repeat(170.U8, 131), Str.to_utf8("Test Using Larger Than
 
 # Regression (F5): U64::MAX ws_rev snapshot restores cleanly and pin does not overflow.
 expect {
-    m = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"hash-checksum\",\"command\":\"\",\"lines\":[],\"message\":\"\",\"ok\":true,\"manifest\":[],\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
+    m = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"hash-checksum\",\"command\":\"\",\"lines\":[],\"message\":\"\",\"ok\":true,\"manifest\":[],\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
     after = update(m, 1, "pin")
     after.ok and after.pinned
 }
@@ -1492,21 +1476,21 @@ expect {
     quit.game_phase == 4
     and hashed.ok
     and lines(hashed) == lines(update(init(0), 1, "hash abc"))
-    and restore_body(snapshot_body(quit)) == quit
+    and restore(snapshot(quit)) == quit
 }
 
 expect {
     mid = List.fold(["play", "1", "hint"], init(0), |m, c| update(m, 1, c))
-    snap = snapshot_body(mid)
+    snap = snapshot(mid)
     Str.starts_with(snap, "{")
-    and restore_body(snap) == mid
+    and restore(snap) == mid
     and Str.contains(records(mid), "\"game\":{\"phase\":\"active\",\"campaign\":1,\"round\":2,\"score\":70")
     and Str.contains(view(mid), g_buttons)
 }
 
 expect {
-    legacy_plain = restore_body("hash abc")
-    legacy_json = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"hash-checksum\",\"command\":\"hash abc\",\"lines\":[],\"message\":\"m\",\"ok\":true,\"pinned\":false,\"ws_rev\":2,\"manifest\":[],\"presets\":[],\"history\":[]}")
+    legacy_plain = restore("hash abc")
+    legacy_json = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"hash-checksum\",\"command\":\"hash abc\",\"lines\":[],\"message\":\"m\",\"ok\":true,\"pinned\":false,\"ws_rev\":2,\"manifest\":[],\"presets\":[],\"history\":[]}")
     legacy_plain == update(init(0), 1, "hash abc")
     and legacy_plain.game_phase == 0
     and legacy_json.game_phase == 0
@@ -1521,7 +1505,7 @@ expect {
     idle = update(init(0), 1, "answer 1")
     idle_next = update(init(0), 1, "next")
     !idle.ok and Str.contains(idle.message, "Enter play")
-    and restore_body(snapshot_body(idle)) == idle
+    and restore(snapshot(idle)) == idle
     and !idle_next.ok and idle_next.game_phase == 4
 }
 

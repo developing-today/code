@@ -15,7 +15,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -536,24 +536,8 @@ game_card = |campaign, round| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     if model.game_campaign == 0 and model.game_phase == 0 {
         Str.join_with(model.words, " ")
     } else {
@@ -585,8 +569,8 @@ snapshot_body = |model| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "quiz2|") {
         game_restore(text)
     } else if Str.starts_with(text, "paper ") or Str.starts_with(text, "photo ") or Str.starts_with(text, "ring ") {
@@ -646,8 +630,8 @@ expect !update(init(0), 1, "paper A7").ok
 expect !update(init(0), 1, "photo 6x8").ok
 expect !update(init(0), 1, "ring 7.3").ok
 expect !update(init(0), 1, "ring 20").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "ring 7"))) == update(init(0), 1, "ring 7")
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "ring 7"))) == update(init(0), 1, "ring 7")
 expect Str.contains(records(update(init(0), 1, "paper A4")), "8.27 x 11.69 in")
 expect Str.contains(view(example(init(0))), "Paper, Photo & Ring Size Reference")
 
@@ -690,9 +674,9 @@ expect {
 }
 expect {
     mid = update(update(update(init(0), 1, "paper A4"), 1, "play"), 1, "answer 1")
-    restore_body(snapshot_body(mid)) == mid
+    restore(snapshot(mid)) == mid
 }
-expect restore_body("paper A4").game_phase == 0 and lines(restore_body("paper A4")) == ["A4: 210 x 297 mm", "8.27 x 11.69 in"]
+expect restore("paper A4").game_phase == 0 and lines(restore("paper A4")) == ["A4: 210 x 297 mm", "8.27 x 11.69 in"]
 expect Str.contains(view(update(init(0), 1, "play")), "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]")
 expect {
     bare = update(update(init(0), 1, "play"), 1, "1")

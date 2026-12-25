@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -270,24 +270,8 @@ compare_slots = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     legacy = legacy_snapshot(m)
     inner = if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
@@ -303,8 +287,8 @@ snapshot_body = |m| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "sg1 ") {
         match decode_game_snapshot(text) {
             Ok(restored) => restored
@@ -678,7 +662,7 @@ decode_game_snapshot = |text| {
     if bad {
         Err(BadSnapshot)
     } else {
-        base = restore_body(inner)
+        base = restore(inner)
         restored = {
             ..base,
             game_level: level,
@@ -711,12 +695,12 @@ expect lines(update(init(0), 1, "plan 10 15 4")) == ["Goal reached", "$5.00 abov
 expect !update(init(0), 1, "plan 0 0 5").ok
 expect !update(init(0), 1, "plan 100 0 0").ok
 expect !update(init(0), 1, "plan 100 -1 8").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(view(example(init(0))), "Savings Goal")
 
 ## Workspace oracles: legacy snapshot, presets, history, A/B compare, undo/redo, exports.
-expect snapshot_body(example(init(0))) == "plan 500.00 125.00 8"
-expect lines(restore_body("plan 500.00 125.00 8")) == ["$375.00 left to save", "$46.88 a week for 4 weeks", "Then $46.87 a week for 4 weeks"]
+expect snapshot(example(init(0))) == "plan 500.00 125.00 8"
+expect lines(restore("plan 500.00 125.00 8")) == ["$375.00 left to save", "$46.88 a week for 4 weeks", "Then $46.87 a week for 4 weeks"]
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save trip")
@@ -775,8 +759,8 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "plan 1000 200 10")
     m5 = update(m4, 1, "pin b")
-    restored = restore_body(snapshot_body(m5))
-    Str.starts_with(snapshot_body(m5), "ws1\n") and
+    restored = restore(snapshot(m5))
+    Str.starts_with(snapshot(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }
@@ -849,7 +833,7 @@ expect {
         Str.contains(view(m1), "Score 500") and Str.contains(view(m1), "Challenge L1")
 }
 expect {
-    legacy = restore_body("plan 500.00 125.00 8")
+    legacy = restore("plan 500.00 125.00 8")
     m1 = update(init(0), 1, "challenge")
     m2 = update(m1, 1, "plan 500 125 8")
     legacy.game_level == 0 and legacy.game_status == 0 and
@@ -860,8 +844,8 @@ expect {
 expect {
     m1 = update(init(0), 1, "challenge")
     m2 = update(m1, 1, "save 150")
-    restored = restore_body(snapshot_body(m2))
-    Str.starts_with(snapshot_body(m2), "sg1 ") and
+    restored = restore(snapshot(m2))
+    Str.starts_with(snapshot(m2), "sg1 ") and
         restored.game_level == 1 and restored.game_balance == 15150 and
         restored.game_month == 1 and restored.game_score == 515 and restored.game_status == 1
 }

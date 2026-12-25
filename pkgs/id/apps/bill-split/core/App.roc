@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -497,24 +497,8 @@ challenge_suffix = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     legacy = legacy_snapshot(model)
     suffix = challenge_suffix(model)
     command = Str.concat(legacy, suffix)
@@ -527,8 +511,8 @@ snapshot_body = |model| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "ws1\n") {
         match decode_ws_snapshot(text) {
             Ok(restored) => restored
@@ -583,13 +567,13 @@ expect lines(update(init(0), 1, "split 0.05 2 10")) == ["Total: $0.06", "Tip: $0
 expect !update(init(0), 1, "split 10 0 0").ok
 expect !update(init(0), 1, "split 1.111 3 0").ok
 expect !update(init(0), 1, "split 1 3 101").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(records(example(init(0))), "$16.72")
 expect Str.contains(view(example(init(0))), "Bill Split")
 
 ## Workspace oracles: legacy snapshot, presets, history, A/B compare, undo/redo, exports.
-expect snapshot_body(example(init(0))) == "split 42.50 3 18"
-expect lines(restore_body("split 42.50 3 18")) == ["Total: $50.15", "Tip: $7.65", "2 people pay $16.72", "1 person pays $16.71"]
+expect snapshot(example(init(0))) == "split 42.50 3 18"
+expect lines(restore("split 42.50 3 18")) == ["Total: $50.15", "Tip: $7.65", "2 people pay $16.72", "1 person pays $16.71"]
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save dinner")
@@ -648,8 +632,8 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "split 100 4 20")
     m5 = update(m4, 1, "pin b")
-    restored = restore_body(snapshot_body(m5))
-    Str.starts_with(snapshot_body(m5), "ws1\n") and
+    restored = restore(snapshot(m5))
+    Str.starts_with(snapshot(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }
@@ -696,7 +680,7 @@ expect {
     c3 = update(update(update(update(init(0), 1, "challenge"), 1, "hint"), 1, "split 40 4 20"), 1, "next")
     a0.round == 1 and a1.hints == 1 and a2.cleared and a2.score == 85 and
         Str.contains(a2.message, "Grade A") and a3.round == 2 and
-        snapshot_body(a3) == snapshot_body(c3) and
+        snapshot(a3) == snapshot(c3) and
         Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Reset]") and
         Str.contains(view(a3), "Goal R2/8")
 }
@@ -725,13 +709,13 @@ expect {
         Str.contains(Str.join_with(lines(solved), "\n"), "uneven")
 }
 expect {
-    legacy = restore_body("split 42.50 3 18")
+    legacy = restore("split 42.50 3 18")
     c = update(update(init(0), 1, "challenge"), 1, "split 40 4 20")
-    restored = restore_body(snapshot_body(c))
+    restored = restore(snapshot(c))
     mid = update(update(init(0), 1, "challenge"), 1, "hint")
-    mid_restored = restore_body(snapshot_body(mid))
+    mid_restored = restore(snapshot(mid))
     legacy.round == 0 and legacy.score == 0 and
-        Str.starts_with(snapshot_body(c), "ws1\n") and
+        Str.starts_with(snapshot(c), "ws1\n") and
         restored.round == 1 and restored.cleared and restored.score == 100 and
         lines(restored) == lines(c) and
         mid_restored.round == 1 and mid_restored.hints == 1 and !mid_restored.cleared

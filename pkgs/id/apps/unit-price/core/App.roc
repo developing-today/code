@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -269,24 +269,8 @@ compare_slots = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     legacy = legacy_snapshot(m)
     inner = if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
@@ -307,14 +291,14 @@ snapshot_body = |m| {
 ## before, with no challenge. A challenge wraps that same inner snapshot
 ## in an "up2" envelope carrying the challenge record, the ok flag and
 ## the one-line message, so a game survives a round trip exactly.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "up2\n") {
         parts = Str.split_on(text, "\n")
         inner = Str.join_with(List.drop_first(parts, 3), "\n")
         match decode_challenge(Commands.arg(parts, 1)) {
             Ok(saved) => {
-                base = restore_body(inner)
+                base = restore(inner)
                 stored = Commands.arg(parts, 2)
                 message = if Str.starts_with(stored, "msg\t") {
                     Str.from_utf8_lossy(List.drop_first(Str.to_utf8(stored), 4))
@@ -546,12 +530,12 @@ expect lines(update(init(0), 1, "compare 1 999999 1 999998")) == ["A costs less 
 expect !update(init(0), 1, "compare 1 0 2 3").ok
 expect !update(init(0), 1, "compare 1 4 2 0.0001").ok
 expect !update(init(0), 1, "compare 1 4 2.333 6").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(view(example(init(0))), "Unit Price")
 
 ## Workspace oracles: legacy snapshot, presets, history, A/B compare, undo/redo, exports.
-expect snapshot_body(example(init(0))) == "compare 3.75 12.000 6.50 24.000"
-expect lines(restore_body("compare 3.75 12.000 6.50 24.000")) == ["B costs less per unit", "A costs $0.3125 per unit", "B costs $0.2708 per unit"]
+expect snapshot(example(init(0))) == "compare 3.75 12.000 6.50 24.000"
+expect lines(restore("compare 3.75 12.000 6.50 24.000")) == ["B costs less per unit", "A costs $0.3125 per unit", "B costs $0.2708 per unit"]
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save cereal")
@@ -610,8 +594,8 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "compare 1 3 2 6")
     m5 = update(m4, 1, "pin b")
-    restored = restore_body(snapshot_body(m5))
-    Str.starts_with(snapshot_body(m5), "ws1\n") and
+    restored = restore(snapshot(m5))
+    Str.starts_with(snapshot(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }
@@ -657,12 +641,12 @@ expect {
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer b")
     m2 = update(m1, 1, "next")
-    restore_body(snapshot_body(m2)) == m2 and Str.starts_with(snapshot_body(m2), "up2\n")
+    restore(snapshot(m2)) == m2 and Str.starts_with(snapshot(m2), "up2\n")
 }
 expect {
     m1 = update(example(init(0)), 1, "challenge")
     m2 = update(m1, 1, "answer b")
-    restore_body(snapshot_body(m2)) == m2 and lines(restore_body(snapshot_body(m2))) == lines(m2)
+    restore(snapshot(m2)) == m2 and lines(restore(snapshot(m2))) == lines(m2)
 }
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "answer b")
@@ -672,7 +656,7 @@ expect {
     r5 = update(update(r4, 1, "next"), 1, "answer a")
     r5.challenge.done and r5.challenge.wins == 5 and
         r5.challenge.score == 1250 and Str.contains(r5.message, "grade S") and
-        restore_body(snapshot_body(r5)) == r5
+        restore(snapshot(r5)) == r5
 }
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "answer a")
@@ -681,4 +665,4 @@ expect {
     r3.challenge.done and r3.challenge.lives == 0 and
         Str.contains(r3.message, "Game over") and Str.contains(r3.message, "grade F")
 }
-expect snapshot_body(init(0)) == "" and restore_body("compare 3.75 12.000 6.50 24.000").challenge.stage == 0
+expect snapshot(init(0)) == "" and restore("compare 3.75 12.000 6.50 24.000").challenge.stage == 0

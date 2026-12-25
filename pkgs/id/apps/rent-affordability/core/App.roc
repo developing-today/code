@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -357,29 +357,13 @@ lines = |m| match m.mode {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## Challenge state rides the snapshot as a canonical suffix
 ## ("challenge <set> <round> <score> <lives> <streak> <wins> <banked>
 ## <phase>"), omitted while idle so legacy snapshots stay byte-identical
 ## and still restore with the challenge off. It stands alone when no
 ## calculation exists. The pre-arcade 6-token suffix still decodes.
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot : Model -> Str
+snapshot = |m| {
     rent_part = if m.income == 0 { "" } else {
         format_rent_cmd({ income: m.income, pct: m.pct, deposit_months: m.deposit_months, fees: m.fees, saving: m.saving })
     }
@@ -391,8 +375,8 @@ snapshot_body = |m| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     words = Str.split_on(text, " ")
     if Commands.arg(words, 0) == "rent" {
         base = update(init(0), 1, Str.join_with(List.take_first(words, 6), " "))
@@ -797,21 +781,21 @@ ch_answer = |model, words| {
 ## $1,500 rent + 1-month deposit + $200 fees -> $3,200 move-in), exact division,
 ## and one cent past a boundary.
 expect lines(example(init(0))) == ["Rent ceiling: $1500.00 per month", "Move-in total: $3200.00", "Deposit: $1500.00", "Months to save: 8"]
-expect lines(restore_body("rent 12000 25 0 0 250")) == ["Rent ceiling: $250.00 per month", "Move-in total: $250.00", "Deposit: $0.00", "Months to save: 1"]
-expect lines(restore_body("rent 100 100 12 0 1")) == ["Rent ceiling: $8.33 per month", "Move-in total: $108.29", "Deposit: $99.96", "Months to save: 109"]
-expect !restore_body("rent 0 30 1 200 400").ok
-expect !restore_body("rent 60000 0 1 200 400").ok
-expect !restore_body("rent 60000 101 1 200 400").ok
-expect !restore_body("rent 60000 30 13 200 400").ok
-expect !restore_body("rent 60000 30 1 200 0").ok
-expect !restore_body("rent 60000 30 1 200 400.005").ok
-expect !restore_body("rent 60000 30").ok
-expect snapshot_body(restore_body("rent 1 2 3 4 5")) == "rent 1.00 2 3 4.00 5.00"
-expect snapshot_body(update(example(init(0)), 1, "rent bad")) == snapshot_body(example(init(0)))
+expect lines(restore("rent 12000 25 0 0 250")) == ["Rent ceiling: $250.00 per month", "Move-in total: $250.00", "Deposit: $0.00", "Months to save: 1"]
+expect lines(restore("rent 100 100 12 0 1")) == ["Rent ceiling: $8.33 per month", "Move-in total: $108.29", "Deposit: $99.96", "Months to save: 109"]
+expect !restore("rent 0 30 1 200 400").ok
+expect !restore("rent 60000 0 1 200 400").ok
+expect !restore("rent 60000 101 1 200 400").ok
+expect !restore("rent 60000 30 13 200 400").ok
+expect !restore("rent 60000 30 1 200 0").ok
+expect !restore("rent 60000 30 1 200 400.005").ok
+expect !restore("rent 60000 30").ok
+expect snapshot(restore("rent 1 2 3 4 5")) == "rent 1.00 2 3 4.00 5.00"
+expect snapshot(update(example(init(0)), 1, "rent bad")) == snapshot(example(init(0)))
 expect lines(update(example(init(0)), 1, "rent bad")) == []
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("drive 12:00 1 1 1") == init(0)
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("drive 12:00 1 1 1") == init(0)
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Rent Affordability")
 expect Str.contains(records(example(init(0))), "$3200.00")
 expect Str.contains(stdio_view(example(init(0))), "Rent ceiling: $1500.00 per month")
@@ -872,8 +856,8 @@ expect {
     m4 = update(m3, 1, "redo")
     m3.ok and
         m4.ok and
-        snapshot_body(m3) == "rent 60000.00 30 1 200.00 400.00" and
-        snapshot_body(m4) == "rent 84000.00 25 1 100.00 500.00" and
+        snapshot(m3) == "rent 60000.00 30 1 200.00 400.00" and
+        snapshot(m4) == "rent 84000.00 25 1 100.00 500.00" and
         List.len(Workspace.recent_entries(m4.workspace)) == 2 and
         !update(init(0), 1, "undo").ok and
         !update(m1, 1, "redo").ok
@@ -896,7 +880,7 @@ expect {
 
 ## Workspace oracle: legacy snapshot round-trip.
 expect {
-    legacy = restore_body("rent 60000 30 1 200 400")
+    legacy = restore("rent 60000 30 1 200 400")
     legacy.ok and legacy == example(init(0))
 }
 
@@ -913,8 +897,8 @@ expect {
         List.any(lines(m), |l| Str.contains(l, "Goal: enter the exact answer")) and
         Str.contains(records(m), "Lives: 3") and
         lines(example(init(0))) == ["Rent ceiling: $1500.00 per month", "Move-in total: $3200.00", "Deposit: $1500.00", "Months to save: 8"] and
-        snapshot_body(example(init(0))) == "rent 60000.00 30 1 200.00 400.00" and
-        snapshot_body(init(0)) == "" and
+        snapshot(example(init(0))) == "rent 60000.00 30 1 200.00 400.00" and
+        snapshot(init(0)) == "" and
         update(init(0), 1, "next").ch_round == 1
 }
 
@@ -1023,7 +1007,7 @@ expect {
 
 ## Challenge oracle: losing a banked harder set retries at the banked score.
 expect {
-    m1 = restore_body("challenge 1 1 1750 3 0 0 1750 a")
+    m1 = restore("challenge 1 1 1750 3 0 0 1750 a")
     w1 = update(m1, 1, "answer 1")
     w2 = update(w1, 1, "answer 1")
     lost = update(w2, 1, "answer 1")
@@ -1047,10 +1031,10 @@ expect {
         quit.ok and quit.ch_phase == Idle and quit.ch_round == 0 and
         quit.ch_score == 0 and quit.ch_lives == 0 and
         Str.contains(quit.message, "Challenge off") and
-        snapshot_body(quit) == "rent 60000.00 30 1 200.00 400.00" and
+        snapshot(quit) == "rent 60000.00 30 1 200.00 400.00" and
         lines(quit) == lines(example(init(0))) and
         off.ch_phase == Idle and challenge_off.ch_phase == Idle and
-        quit_idle.ok and snapshot_body(quit_idle) == "" and
+        quit_idle.ok and snapshot(quit_idle) == "" and
         update(quit, 1, "challenge").ch_round == 1 and
         update(m1, 1, "challenge").ch_score == 0
 }
@@ -1061,26 +1045,26 @@ expect {
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer 1200")
     m2 = update(m1, 1, "answer 1")
-    back = restore_body(snapshot_body(m2))
+    back = restore(snapshot(m2))
     s1 = update(update(example(init(0)), 1, "challenge"), 1, "answer 1200")
     calc = update(s1, 1, "rent 84000 25 1 100 500")
-    calc_back = restore_body(snapshot_body(calc))
-    legacy = restore_body("rent 60000 30 1 200 400")
-    old = restore_body("rent 60000.00 30 1 200.00 400.00 challenge 1 100 1 1 w")
-    snapshot_body(m2) == "challenge 0 2 50 2 0 1 0 a" and
+    calc_back = restore(snapshot(calc))
+    legacy = restore("rent 60000 30 1 200 400")
+    old = restore("rent 60000.00 30 1 200.00 400.00 challenge 1 100 1 1 w")
+    snapshot(m2) == "challenge 0 2 50 2 0 1 0 a" and
         back.ch_round == 2 and back.ch_score == 50 and back.ch_lives == 2 and
-        back.ch_phase == Active and snapshot_body(back) == snapshot_body(m2) and
+        back.ch_phase == Active and snapshot(back) == snapshot(m2) and
         lines(back) == lines(m2) and
         calc.ch_round == 2 and calc.ch_score == 100 and
         List.any(lines(calc), |l| Str.contains(l, "Rent ceiling: $1750.00 per month")) and
         List.any(lines(calc), |l| Str.contains(l, "Challenge round 2/5")) and
-        snapshot_body(calc) == "rent 84000.00 25 1 100.00 500.00 challenge 0 2 100 3 1 1 0 a" and
-        snapshot_body(calc_back) == snapshot_body(calc) and
+        snapshot(calc) == "rent 84000.00 25 1 100.00 500.00 challenge 0 2 100 3 1 1 0 a" and
+        snapshot(calc_back) == snapshot(calc) and
         lines(calc_back) == lines(calc) and
         legacy.ch_phase == Idle and legacy.ch_round == 0 and
-        snapshot_body(legacy) == "rent 60000.00 30 1 200.00 400.00" and
+        snapshot(legacy) == "rent 60000.00 30 1 200.00 400.00" and
         old.ch_phase == Active and old.ch_round == 2 and old.ch_score == 100 and
         old.ch_lives == 3 and
-        snapshot_body(old) == "rent 60000.00 30 1 200.00 400.00 challenge 0 2 100 3 1 1 0 a" and
-        restore_body("challenge 0 9 0 3 0 0 0 a").ch_phase == Idle
+        snapshot(old) == "rent 60000.00 30 1 200.00 400.00 challenge 0 2 100 3 1 1 0 a" and
+        restore("challenge 0 9 0 3 0 0 0 a").ch_phase == Idle
 }

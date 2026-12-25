@@ -36,3 +36,8 @@ Times are kept to the minute; a floating time is read as UTC. An event whose `DT
 - `ics <content line>` (one line at a time; `ics END:VCALENDAR` imports what was collected)
 - `export`
 - `quit`
+- `challenge` / `play`, `answer <n>` (or a bare number), `hint`, `challenge off` (Date Quest; see below)
+
+## Date Quest (challenge mode)
+
+`challenge` (or `play`) starts Date Quest, an arcade run of six escalating calendar-maths rounds — days in February, weeks-and-days totals, weekday offsets, recurrence counts, month spans, and year spans — that never touches your events. Answer with `answer <n>` or a bare number; you get too-high/too-low feedback, three tries per round, and three lives (running out of tries costs a life and reveals the answer, with a `DANGER` warning on your last try or life). Correct answers score more in later rounds and build a streak bonus; `hint` costs 30 points once per round. Surviving all six rounds wins, losing all three lives loses, and either finish shows a grade (S/A/B/C/D/F); `next` after a finish starts the next, harder level, while `challenge off` or `quit` leaves the game and returns to the calendar. While a run is active the views and records show the Date Quest HUD, goal, current question, and a `[Challenge] [Hint] [Next] [Help]` button row; when idle the calendar looks and behaves exactly as before.

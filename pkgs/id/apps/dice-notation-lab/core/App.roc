@@ -16,7 +16,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -467,13 +467,10 @@ digits = |bytes, most| {
     }
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
-
 ## The run of digits from `index`, at most seven of them.
 take_digits : List(U8), U64, U64, U64 -> { value : U64, next : U64, count : U64 }
 take_digits = |bytes, index, value, count| {
-    b = byte_at(bytes, index)
+    b = RocText.byte_at(bytes, index)
     if b >= 48 and b <= 57 and count < 7 {
         take_digits(bytes, index + 1, value * 10 + (b - 48).to_u64(), count + 1)
     } else {
@@ -493,20 +490,20 @@ parse_dice = |text| {
     n = take_digits(bytes, 0, 0, 0)
     count = if n.count == 0 { 1 } else { n.value }
     s = take_digits(bytes, n.next + 1, 0, 0)
-    mark = byte_at(bytes, s.next)
-    side = byte_at(bytes, s.next + 1)
+    mark = RocText.byte_at(bytes, s.next)
+    side = RocText.byte_at(bytes, s.next + 1)
     k = take_digits(bytes, s.next + 2, 0, 0)
     selecting = (mark == 107 or mark == 100) and (side == 104 or side == 108) and k.count > 0
     after = if selecting { k.next } else { s.next }
     keep_high = if !selecting { Bool.True } else if mark == 107 { side == 104 } else { side == 108 }
     dropping = selecting and mark == 100
-    sign = byte_at(bytes, after)
+    sign = RocText.byte_at(bytes, after)
     m = take_digits(bytes, after + 1, 0, 0)
     signed = (sign == 43 or sign == 45) and m.count > 0
     finish = if signed { m.next } else { after }
     keep = if !selecting { count } else if dropping { if k.value < count { count - k.value } else { 0 } } else { k.value }
     dice = { count, sides: s.value, low: !keep_high, keep, minus: signed and sign == 45, modifier: if signed { m.value } else { 0 } }
-    if byte_at(bytes, n.next) != 100 or s.count == 0 or finish != List.len(bytes) {
+    if RocText.byte_at(bytes, n.next) != 100 or s.count == 0 or finish != List.len(bytes) {
         { ok: Bool.False, dice: no_dice, why: bad_notation }
     } else if count < 1 or count > 20 {
         { ok: Bool.False, dice: no_dice, why: "Roll from 1 to 20 dice." }
@@ -718,26 +715,10 @@ lab_lines = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## A plain lab session saves the compact seed/dice/roll form it always
 ## has; once a challenge has begun, the canonical history is the save.
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot : Model -> Str
+snapshot = |m| {
     if List.is_empty(m.history) {
         seed = ["seed ${m.seed.to_str()}"]
         dice = if m.picked { ["dice ${m.label}"] } else { [] }
@@ -750,8 +731,8 @@ snapshot_body = |m| {
 
 ## Old lab snapshots replay as before, challenge histories replay
 ## command by command, and alias parts are accepted and normalized.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     parts = Str.split_on(text, "; ")
     replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
         known = Str.starts_with(part, "seed ") or Str.starts_with(part, "dice ") or Str.starts_with(part, "roll ")
@@ -821,15 +802,15 @@ expect !update(fixture, 1, "seed -1").ok and !update(fixture, 1, "").ok
 expect lines(update(fixture, 1, "dice nope")) == lines(fixture)
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot_body(fixture) == "seed 0; dice 4d6kh3"
-expect restore_body(snapshot_body(fixture)) == fixture
-expect snapshot_body(seeded) == "seed 42; dice 4d6kh3; roll 2"
-expect restore_body(snapshot_body(seeded)) == seeded
+expect snapshot(fixture) == "seed 0; dice 4d6kh3"
+expect restore(snapshot(fixture)) == fixture
+expect snapshot(seeded) == "seed 42; dice 4d6kh3; roll 2"
+expect restore(snapshot(seeded)) == seeded
 # A browser starts the lab with the clock as its seed, and a save keeps it.
-expect restore_body(snapshot_body(init(1766560007919))).seed == 1766560007919
-expect restore_body(snapshot_body(init(7))) == init(7)
-expect restore_body("seed 0; dice 4d6kh9") == init(0) and restore_body("seed 0; nope") == init(0) and restore_body("") == init(0)
-expect view(restore_body(snapshot_body(seeded))) == view(seeded)
+expect restore(snapshot(init(1766560007919))).seed == 1766560007919
+expect restore(snapshot(init(7))) == init(7)
+expect restore("seed 0; dice 4d6kh9") == init(0) and restore("seed 0; nope") == init(0) and restore("") == init(0)
+expect view(restore(snapshot(seeded))) == view(seeded)
 expect Str.contains(view(fixture), "Dice Notation & Probability Lab") and Str.contains(records(fixture), "Mean: 12.2446")
 expect Str.contains(stdio_view(update(init(0), 1, "2d6")), "7: 6/36 16.67%")
 
@@ -858,15 +839,15 @@ expect !update(update(init(42), 1, "challenge"), 1, "4d6+1").ok and update(updat
 expect update(update(init(42), 1, "challenge"), 1, "next").message == "Finish round 1 first: 3 attempts left."
 expect update(update(init(42), 1, "challenge"), 1, "seed 7").message == "The seed is locked during a challenge. Enter lab to change it."
 expect update(play(init(42), ["challenge", "4d6kh3"]), 1, "roll 3").message == "Challenge rolls one at a time. Enter roll."
-expect !update(update(init(42), 1, "challenge"), 1, "challenge").ok and !update(init(0), 1, "next").ok and !update(init(0), 1, "lab").ok and snapshot_body(play(init(42), ["again"])) == "seed 42; challenge"
+expect !update(update(init(42), 1, "challenge"), 1, "challenge").ok and !update(init(0), 1, "next").ok and !update(init(0), 1, "lab").ok and snapshot(play(init(42), ["again"])) == "seed 42; challenge"
 # An exact first roll banks 100 plus the 50 unused-attempt bonus, and
 # aliases and shouting notation normalize into the canonical history.
 exact : Model
 exact = play(init(42), ["play", "4D6KH3", "r"])
 expect exact.score == 150 and exact.done and exact.label == "4d6kh3"
 expect exact.message == "Exact 13! Banked 150 (100 + 50 bonus). Score 150. Enter next."
-expect snapshot_body(exact) == "seed 42; challenge; dice 4d6kh3; roll" and restore_body(snapshot_body(exact)) == exact
-expect snapshot_body(restore_body("seed 42; play; dice 4d6kh3; r")) == "seed 42; challenge; dice 4d6kh3; roll"
+expect snapshot(exact) == "seed 42; challenge; dice 4d6kh3; roll" and restore(snapshot(exact)) == exact
+expect snapshot(restore("seed 42; play; dice 4d6kh3; r")) == "seed 42; challenge; dice 4d6kh3; roll"
 expect update(exact, 1, "roll").message == "Round 1 is banked. Enter next."
 expect play(exact, ["n", "example"]).label == "3d8kh2" and play(exact, ["n"]).round == 2 and play(exact, ["n"]).attempts == 0
 expect play(init(42), ["challenge", "roll 4d6kh3"]).score == 150
@@ -882,16 +863,16 @@ expect won.finished and won.score == 400 and won.round == 5
 expect won.message == "Total 20: banked 150. Final 400/350: you win! Enter again or lab."
 expect List.get(lines(won), 0) == Ok("Challenge finished: score 400 (win at 350) - you win!")
 expect Str.contains(view(won), "Buttons: [again] [lab] [help]")
-expect snapshot_body(won) == "seed 42; challenge; dice 4d6kh3; roll; next; dice 3d8kh2; roll; roll; roll; next; dice 5d6kh4; roll; roll; roll; next; dice 2d20kh1; roll; roll; roll; next; dice 6d6kh4; roll"
-expect restore_body(snapshot_body(won)) == won and view(restore_body(snapshot_body(won))) == view(won)
+expect snapshot(won) == "seed 42; challenge; dice 4d6kh3; roll; next; dice 3d8kh2; roll; roll; roll; next; dice 5d6kh4; roll; roll; roll; next; dice 2d20kh1; roll; roll; roll; next; dice 6d6kh4; roll"
+expect restore(snapshot(won)) == won and view(restore(snapshot(won))) == view(won)
 expect lost.finished and lost.score == 190
 expect lost.message == "Total 18: banked 30. Final 190/350: not enough. Enter again or lab."
-expect restore_body(snapshot_body(lost)) == lost
+expect restore(snapshot(lost)) == lost
 expect !update(won, 1, "roll").ok and !update(won, 1, "next").ok
 # Again restarts the challenge; lab hands the dice back to free play,
 # and later lab commands keep appending canonical history.
 expect play(won, ["again"]).round == 1 and play(won, ["again"]).score == 0 and play(won, ["again"]).attempts == 0
-expect snapshot_body(play(won, ["retry"])) == "${snapshot_body(won)}; again" and restore_body(snapshot_body(play(won, ["again"]))) == play(won, ["again"])
-expect play(won, ["lab"]).round == 0 and restore_body(snapshot_body(play(won, ["lab"]))) == play(won, ["lab"])
-expect snapshot_body(play(won, ["free", "dice 2d6", "r"])) == "${snapshot_body(won)}; lab; dice 2d6; roll 1"
-expect restore_body(snapshot_body(play(won, ["lab", "dice 2d6", "roll"]))) == play(won, ["lab", "dice 2d6", "roll"])
+expect snapshot(play(won, ["retry"])) == "${snapshot(won)}; again" and restore(snapshot(play(won, ["again"]))) == play(won, ["again"])
+expect play(won, ["lab"]).round == 0 and restore(snapshot(play(won, ["lab"]))) == play(won, ["lab"])
+expect snapshot(play(won, ["free", "dice 2d6", "r"])) == "${snapshot(won)}; lab; dice 2d6; roll 1"
+expect restore(snapshot(play(won, ["lab", "dice 2d6", "roll"]))) == play(won, ["lab", "dice 2d6", "roll"])

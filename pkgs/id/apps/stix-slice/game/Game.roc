@@ -58,6 +58,7 @@ Model : {
     overlay : Overlay.Timeline,
     replay_ctrl : Overlay.Control,
     phase : Str,
+    paused : Bool,
     notice : Str,
     inspect : Str,
     command_log : List(Str),
@@ -358,6 +359,7 @@ init = |raw_seed| {
         overlay: Overlay.empty_with_cap(max_overlay_attempts),
         replay_ctrl: Overlay.control_init,
         phase: "in_progress",
+        paused: Bool.False,
         notice: "Stage 1: Grid Entry. Move with u/d/l/r [n], slice 75% to clear!",
         inspect: "",
         command_log: [],
@@ -758,7 +760,7 @@ trigger_death = |m, cause, fail_x, fail_y| {
         _ => "Hazard collision"
     }
     msg = if new_lives == 0 {
-        "${cause_text}! Game over (score ${m.score.to_str()}). Type 'reset' or 'seed <n>'."
+        "${cause_text}! Game over (score ${m.score.to_str()}, grade ${grade_for_phase("lost", m.score, m.stage)}). 'next' = fresh seed, 'reset' = retry."
     } else {
         "${cause_text}! Lives left: ${new_lives.to_str()}. Ghost saved to replay."
     }
@@ -777,12 +779,147 @@ trigger_death = |m, cause, fail_x, fail_y| {
     }
 }
 
+sparx_hit_player : List(Sparx), U64, U64 -> Bool
+sparx_hit_player = |sparx_list, px, py| List.any(sparx_list, |sp| sp.x == px and sp.y == py)
+
+# ---------------------------------------------------------------------------
+# Grade, Proximity & Hint (lane VL)
+# ---------------------------------------------------------------------------
+
+grade_for_phase : Str, U64, U64 -> Str
+grade_for_phase = |phase, score, stage| {
+    if phase == "won" {
+        if score >= 15000 { "S" } else if score >= 11000 { "A" } else if score >= 8000 { "B" } else { "C" }
+    } else if phase == "lost" {
+        if stage >= 4 or score >= 6000 { "C" } else if stage >= 3 or score >= 4000 { "D" } else { "F" }
+    } else {
+        "-"
+    }
+}
+
+manhattan : U64, U64, U64, U64 -> U64
+manhattan = |ax, ay, bx, by| abs_diff_u64(ax, bx) + abs_diff_u64(ay, by)
+
+min_dist_to_cell : List(U8), U8, U64, U64 -> U64
+min_dist_to_cell = |grid, want, tx, ty| min_dist_loop(grid, want, tx, ty, 0, 999)
+
+min_dist_loop : List(U8), U8, U64, U64, U64, U64 -> U64
+min_dist_loop = |grid, want, tx, ty, i, best| {
+    if i >= grid_len {
+        best
+    } else {
+        hit = (List.get(grid, i) ?? cell_claimed) == want
+        d = manhattan(i % grid_w, i / grid_w, tx, ty)
+        min_dist_loop(grid, want, tx, ty, i + 1, if hit and d < best { d } else { best })
+    }
+}
+
+nearest_cell_of : List(U8), U8, U64, U64 -> { found : Bool, x : U64, y : U64, dist : U64 }
+nearest_cell_of = |grid, want, tx, ty| nearest_cell_loop(grid, want, tx, ty, 0, { found: Bool.False, x: tx, y: ty, dist: 999 })
+
+nearest_cell_loop : List(U8), U8, U64, U64, U64, { found : Bool, x : U64, y : U64, dist : U64 } -> { found : Bool, x : U64, y : U64, dist : U64 }
+nearest_cell_loop = |grid, want, tx, ty, i, best| {
+    if i >= grid_len {
+        best
+    } else {
+        x = i % grid_w
+        y = i / grid_w
+        hit = (List.get(grid, i) ?? cell_claimed) == want
+        d = manhattan(x, y, tx, ty)
+        next = if hit and (!best.found or d < best.dist) { { found: Bool.True, x, y, dist: d } } else { best }
+        nearest_cell_loop(grid, want, tx, ty, i + 1, next)
+    }
+}
+
+sparx_min_dist : List(Sparx), U64, U64 -> U64
+sparx_min_dist = |sparx_list, tx, ty|
+    List.fold(sparx_list, 999, |best, sp| {
+        d = manhattan(sp.x, sp.y, tx, ty)
+        if d < best { d } else { best }
+    })
+
+dir_label : I64, I64 -> Str
+dir_label = |dx, dy| {
+    if dy < 0 { "u" } else if dy > 0 { "d" } else if dx < 0 { "l" } else { "r" }
+}
+
+cells_needed_for_target : Model -> U64
+cells_needed_for_target = |m| {
+    need_total = (total_interior * target_claim_pct + 99) / 100
+    if m.claimed_interior >= need_total { 0 } else { need_total - m.claimed_interior }
+}
+
+## Free advice, no hazard tick: while drawing, the safest step back to
+## claimed ground (with the exact capture payoff if it lands now); while
+## riding the border, the entry cell farthest from Qix and Sparx.
+hint_text : Model -> Str
+hint_text = |m| {
+    if m.phase != "in_progress" {
+        "Hint: run ${m.phase} (grade ${grade_for_phase(m.phase, m.score, m.stage)}). 'next' = fresh seed, 'reset' = retry."
+    } else if m.paused {
+        "Hint: paused - 'pause' again to resume; hazards are frozen."
+    } else if m.drawing {
+        near = nearest_cell_of(m.grid, cell_claimed, m.px, m.py)
+        dirs = [(0.I64, -1.I64), (0, 1), (-1, 0), (1, 0)]
+        best = List.fold(dirs, { found: Bool.False, dx: 0.I64, dy: -1.I64, cost: 9999 }, |acc, (dx, dy)| {
+            match step_coord(m.px, m.py, dx, dy) {
+                Err(_) => acc
+                Ok(t) => {
+                    tc = get_cell(m.grid, t.x, t.y)
+                    blocked = tc == cell_trail or (t.x == m.qix.x and t.y == m.qix.y) or sparx_hit_player(m.sparx, t.x, t.y)
+                    cost = if tc == cell_claimed { 0 } else { 10 + manhattan(t.x, t.y, near.x, near.y) }
+                    if !blocked and (!acc.found or cost < acc.cost) {
+                        { found: Bool.True, dx, dy, cost }
+                    } else {
+                        acc
+                    }
+                }
+            }
+        })
+        if !best.found {
+            "Hint: boxed in by your own fuse - every step is lethal; wait is no safer."
+        } else if best.cost == 0 {
+            cap = capture_territory(m.grid, m.qix)
+            pts = cap.newly_claimed * points_per_cell(m.draw_mode)
+            "Hint: step ${dir_label(best.dx, best.dy)} onto # to capture ~${cap.newly_claimed.to_str()} cells (+${pts.to_str()} pts, ${cap.claimed_pct.to_str()}%)."
+        } else {
+            qd = min_dist_to_cell(m.grid, cell_trail, m.qix.x, m.qix.y)
+            "Hint: head ${dir_label(best.dx, best.dy)} toward # (${near.dist.to_str()} away); Qix is ${qd.to_str()} from your fuse."
+        }
+    } else {
+        dirs = [(0.I64, -1.I64), (0, 1), (-1, 0), (1, 0)]
+        best = List.fold(dirs, { found: Bool.False, dx: 0.I64, dy: 1.I64, safety: 0 }, |acc, (dx, dy)| {
+            match step_coord(m.px, m.py, dx, dy) {
+                Err(_) => acc
+                Ok(t) => {
+                    if get_cell(m.grid, t.x, t.y) != cell_unclaimed {
+                        acc
+                    } else {
+                        qd = manhattan(t.x, t.y, m.qix.x, m.qix.y)
+                        sd = sparx_min_dist(m.sparx, t.x, t.y)
+                        safety = if qd < sd { qd } else { sd }
+                        if !acc.found or safety > acc.safety {
+                            { found: Bool.True, dx, dy, safety }
+                        } else {
+                            acc
+                        }
+                    }
+                }
+            }
+        })
+        need = cells_needed_for_target(m)
+        if best.found {
+            "Hint: slice ${dir_label(best.dx, best.dy)} into . (nearest hazard ${best.safety.to_str()} away); ${need.to_str()} more cells for 75%."
+        } else {
+            near = nearest_cell_of(m.grid, cell_unclaimed, m.px, m.py)
+            "Hint: ride # toward unclaimed ground near (${near.x.to_str()},${near.y.to_str()}); ${need.to_str()} more cells for 75%."
+        }
+    }
+}
+
 # ---------------------------------------------------------------------------
 # Hazard Step & Player Step
 # ---------------------------------------------------------------------------
-
-sparx_hit_player : List(Sparx), U64, U64 -> Bool
-sparx_hit_player = |sparx_list, px, py| List.any(sparx_list, |sp| sp.x == px and sp.y == py)
 
 # Slow draw pays double but is genuinely slower: while drawing, hazards
 # advance twice per player step (Fast: once). Without this, Slow strictly
@@ -848,8 +985,9 @@ apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
         over = over_capture_bonus_for(cap.claimed_pct)
         stage_bonus = m.stage * 500 + over
         total_score = new_score + stage_bonus
+        new_lives = if m.lives < 5 { m.lives + 1 } else { 5 }
         recorded = record_attempt_outcome(
-            { ..m, current_frames: frames1, score: total_score, over_bonus: m.over_bonus + over },
+            { ..m, current_frames: frames1, score: total_score, over_bonus: m.over_bonus + over, lives: new_lives },
             Cleared,
         )
         over_msg = if over > 0 { " +${over.to_str()} over-capture!" } else { "" }
@@ -859,7 +997,7 @@ apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
             init_stage_model(
                 { ..recorded, tick: m.tick + 1 },
                 next_st,
-                "Stage ${m.stage.to_str()} cleared at ${cap.claimed_pct.to_str()}%! +${stage_bonus.to_str()}${over_msg} Next: ${next_cfg.title}.",
+                "Stage ${m.stage.to_str()} cleared at ${cap.claimed_pct.to_str()}%! +${stage_bonus.to_str()}${over_msg} +1 life (${new_lives.to_str()}). Next: ${next_cfg.title}.",
             )
         } else {
             {
@@ -874,7 +1012,7 @@ apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
                 claimed_pct: cap.claimed_pct,
                 tick: m.tick + 1,
                 phase: "won",
-                notice: "VICTORY! All 5 stages cleared (${cap.claimed_pct.to_str()}%). +${stage_bonus.to_str()}${over_msg} Score ${total_score.to_str()}!",
+                notice: "VICTORY! All 5 stages cleared (${cap.claimed_pct.to_str()}%). +${stage_bonus.to_str()}${over_msg} Score ${total_score.to_str()} - grade ${grade_for_phase("won", total_score, m.stage)}! 'next' for a fresh seed.",
             }
         }
     } else {
@@ -959,14 +1097,19 @@ step_player_repeat = |m, dx, dy, count| {
         start_stage = m.stage
         start_deaths = m.deaths
         next_m = step_player_once(m, dx, dy)
-        # Stop a multi-step command immediately on death or stage clear.
-        if next_m.stage != start_stage or next_m.deaths != start_deaths or next_m.phase != "in_progress" {
+        # Stop a multi-step command on death, stage clear, capture (drawing
+        # just ended - continuing would blindly launch a second slice), or
+        # a wall (position unchanged).
+        captured = m.drawing and !next_m.drawing and next_m.deaths == start_deaths
+        walled = next_m.px == m.px and next_m.py == m.py and next_m.deaths == start_deaths
+        if next_m.stage != start_stage or next_m.deaths != start_deaths or next_m.phase != "in_progress" or captured or walled {
             next_m
         } else {
             step_player_repeat(next_m, dx, dy, count - 1)
         }
     }
 }
+
 
 # ---------------------------------------------------------------------------
 # Command Parsing & Update
@@ -1034,6 +1177,18 @@ update = |m, _ts, raw_input| {
             }
         } else if head == "reset" or head == "restart" or head == "new" {
             init(m.seed)
+        } else if head == "pause" or head == "resume" or head == "p" {
+            if m.phase != "in_progress" {
+                record_cmd({ ..m, notice: "Run ${m.phase}: nothing to pause. 'next' or 'reset'." }, clean)
+            } else if m.paused {
+                record_cmd({ ..m, paused: Bool.False, inspect: "", notice: "Resumed - hazards live again." }, clean)
+            } else {
+                record_cmd({ ..m, paused: Bool.True, inspect: "", notice: "PAUSED - hazards frozen. 'pause' to resume." }, clean)
+            }
+        } else if head == "hint" or head == "h" {
+            record_cmd({ ..m, inspect: "", notice: hint_text(m) }, clean)
+        } else if m.paused and head != "records" and head != "help" and head != "?" and head != "legend" and head != "replay" {
+            record_cmd({ ..m, notice: "PAUSED - hazards frozen. 'pause' to resume, 'hint' for advice." }, clean)
         } else if head == "records" {
             next_i = if m.inspect == "records" { "" } else { "records" }
             record_cmd({ ..m, inspect: next_i }, clean)
@@ -1060,25 +1215,39 @@ update = |m, _ts, raw_input| {
                 }
             }
         } else if head == "fast" {
-            base = { ..m, inspect: "", draw_mode: Fast, notice: "Draw mode: FAST (10 pts/cell, hazards move 1x while drawing)." }
+            # Mode locks once a fuse is lit: otherwise draw fast, flip to
+            # slow on the last step, and collect 2x for a 1x-risk line.
+            base = if m.drawing {
+                { ..m, inspect: "", notice: "Draw mode locked (${draw_mode_upper(m.draw_mode)}) until capture or death." }
+            } else {
+                { ..m, inspect: "", draw_mode: Fast, notice: "Draw mode: FAST (10 pts/cell, hazards move 1x while drawing)." }
+            }
             if arg1 == "" {
                 record_cmd(base, clean)
             } else {
                 dispatch_move(record_cmd(base, clean), arg1, arg2)
             }
         } else if head == "slow" {
-            base = { ..m, inspect: "", draw_mode: Slow, notice: "Draw mode: SLOW (20 pts/cell, 2x bonus, hazards move 2x while drawing)." }
+            base = if m.drawing {
+                { ..m, inspect: "", notice: "Draw mode locked (${draw_mode_upper(m.draw_mode)}) until capture or death." }
+            } else {
+                { ..m, inspect: "", draw_mode: Slow, notice: "Draw mode: SLOW (20 pts/cell, 2x bonus, hazards move 2x while drawing)." }
+            }
             if arg1 == "" {
                 record_cmd(base, clean)
             } else {
                 dispatch_move(record_cmd(base, clean), arg1, arg2)
             }
         } else if head == "draw" {
-            next_mode = if m.draw_mode == Fast { Slow } else { Fast }
-            record_cmd(
-                { ..m, inspect: "", draw_mode: next_mode, notice: "Draw mode: ${draw_mode_upper(next_mode)}." },
-                clean,
-            )
+            if m.drawing {
+                record_cmd({ ..m, inspect: "", notice: "Draw mode locked (${draw_mode_upper(m.draw_mode)}) until capture or death." }, clean)
+            } else {
+                next_mode = if m.draw_mode == Fast { Slow } else { Fast }
+                record_cmd(
+                    { ..m, inspect: "", draw_mode: next_mode, notice: "Draw mode: ${draw_mode_upper(next_mode)}." },
+                    clean,
+                )
+            }
         } else if head == "wait" or head == "tick" or head == "." {
             if m.phase != "in_progress" {
                 record_cmd({ ..m, inspect: "", notice: "Run finished. Type 'reset' or 'seed <n>'." }, clean)
@@ -1150,7 +1319,8 @@ status_header = |m| {
     cfg = stage_config(m.stage)
     l1 = "=== STIX SLICE ===  Stage ${m.stage.to_str()}/${max_stages.to_str()} (${cfg.title}) | Seed ${m.seed.to_str()}"
     l2 = "Area ${m.claimed_pct.to_str()}%/75% | Score ${m.score.to_str()} | Lives ${m.lives.to_str()} | ${draw_mode_upper(m.draw_mode)}"
-    l3 = "QixSpd ${cfg.qix_speed.to_str()} | Sparx ${List.len(m.sparx).to_str()} | Ghosts ${List.len(m.overlay.attempts).to_str()} | State ${m.phase}"
+    paused_tag = if m.paused { " PAUSED" } else { "" }
+    l3 = "QixSpd ${cfg.qix_speed.to_str()} | Sparx ${List.len(m.sparx).to_str()} | Ghosts ${List.len(m.overlay.attempts).to_str()} | ${m.phase}${paused_tag} | Grade ${grade_for_phase(m.phase, m.score, m.stage)}"
     "${l1}\n${l2}\n${l3}"
 }
 
@@ -1213,9 +1383,25 @@ view_main = |m| {
     dur = Overlay.duration_ticks(m.overlay)
     markers = Overlay.failure_markers(m.overlay, dur)
     grid_lines = render_grid_lines(m, markers, [])
-    hint = "Cmd: u/d/l/r [n] | fast | slow | wait | replay | seed <n> | help"
-    buttons = "[^ u] [v d] [< l] [> r] [Fast fast] [Slow slow]\n[Wait wait] [Next next] [Reset reset]"
-    danger = if m.drawing { "DANGER: fuse line exposed - reach claimed territory before the Qix cuts it!" } else if m.phase == "in_progress" and m.lives == 1 { "DANGER: last life!" } else if m.phase != "in_progress" { "Run ${m.phase}: Next opens a fresh seed, Reset retries this one." } else { "Goal: claim 75% of each stage (85%+ bonus)." }
+    hint = "Cmd: u/d/l/r [n] | fast | slow | hint | pause | wait | replay | help"
+    buttons = "[^ u] [v d] [< l] [> r] [Fast fast] [Slow slow]\n[Hint hint] [Pause pause] [Wait wait] [Next next] [Reset reset]"
+    qix_fuse_dist = if m.drawing { min_dist_to_cell(m.grid, cell_trail, m.qix.x, m.qix.y) } else { 999 }
+    sparx_dist = sparx_min_dist(m.sparx, m.px, m.py)
+    danger = if m.paused {
+        "PAUSED: hazards frozen - Pause resumes, Hint advises, Reset retries."
+    } else if m.phase != "in_progress" {
+        "Run ${m.phase} (grade ${grade_for_phase(m.phase, m.score, m.stage)}): Next = fresh seed, Reset = retry."
+    } else if m.drawing and qix_fuse_dist <= 3 {
+        "DANGER: Qix ${qix_fuse_dist.to_str()} from your fuse line - reach # now (Hint)!"
+    } else if sparx_dist <= 2 {
+        "DANGER: Sparx ${sparx_dist.to_str()} away on the frontier - move or slice!"
+    } else if m.drawing {
+        "DANGER: fuse line exposed (len ${m.trail_len.to_str()}, Qix ${qix_fuse_dist.to_str()} away) - reach #!"
+    } else if m.lives == 1 {
+        "DANGER: last life! ${cells_needed_for_target(m).to_str()} cells to 75%; clear a stage for +1 life."
+    } else {
+        "Goal: ${cells_needed_for_target(m).to_str()} more cells to 75% (85%+ bonus, stage clear +1 life)."
+    }
     lines = List.concat(
         [status_header(m)],
         List.concat(grid_lines, ["> ${m.notice}", danger, buttons, hint]),
@@ -1258,12 +1444,15 @@ view_help = |m| {
         "  slow [dir] [n]   Slow draw mode (20 pts/cell, 2x), optionally move",
         "  draw             Toggle fast/slow draw mode",
         "  wait | tick | .  Advance Qix and Sparx one tick",
+        "  hint | h         Safest next step + capture payoff (free, no tick)",
+        "  pause | p        Freeze/resume hazards (moves blocked while paused)",
         "  replay [tick]    Toggle multi-attempt replay overlay (or scrub tick)",
         "  seed <n>         Restart with deterministic seed n",
         "  reset            Restart current seed at Stage 1",
         "  next             After won/lost, fresh seed+1 run",
         "  legend | records | help",
-        "Goal: capture >=75% per stage (85%+ = +500, 90%+ = +1000 bonus).",
+        "Goal: capture >=75% per stage (85%+ = +500, 90%+ = +1000, clear = +1 life).",
+        "Draw mode locks while a fuse is lit - pick fast/slow before slicing.",
     ], "\n")
 }
 
@@ -1317,6 +1506,8 @@ records = |m| {
         "\"qix_speed\":${cfg.qix_speed.to_str()}",
         "\"sparx_count\":${List.len(m.sparx).to_str()}",
         "\"phase\":${JsonText.quote(m.phase)}",
+        "\"paused\":${if m.paused { "true" } else { "false" }}",
+        "\"grade\":${JsonText.quote(grade_for_phase(m.phase, m.score, m.stage))}",
         "\"replay_overlay\":${overlay_json}",
         "\"app_result\":${app_result}}",
     ], ",")
@@ -1349,7 +1540,8 @@ same_model = |a, b| {
         a.score == b.score and
         a.lives == b.lives and
         a.deaths == b.deaths and
-        a.phase == b.phase
+        a.phase == b.phase and
+        a.paused == b.paused
 }
 
 # ---------------------------------------------------------------------------
@@ -1709,3 +1901,59 @@ expect update({ ..init(3), phase: "lost" }, 1, "next") == init(4)
 expect update(init(0), 1, "next").phase == "in_progress"
 expect update(init(0), 1, "^").py == update(init(0), 1, "u").py
 expect Str.contains(view(init(0)), "[Next next]") and Str.contains(view({ ..init(0), drawing: Bool.True }), "DANGER: fuse line exposed")
+
+# Lane VL: draw-mode lock, repeat-stop, pause, hint, grade, extra life, danger.
+expect {
+    s0 = { ..init(0), qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }
+    locked_fast = play(s0, ["d", "slow"])
+    locked_slow = play(s0, ["slow", "d", "fast"])
+    locked_fast.draw_mode == Fast and Str.contains(locked_fast.notice, "locked") and
+        locked_slow.draw_mode == Slow
+}
+expect {
+    # Overshooting a capture stops there: notice stays the capture, and the
+    # spare steps do not blindly launch a second slice or hit the wall.
+    s0 = { ..init(0), qix: { x: 19, y: 6, dx: 1, dy: 1 }, sparx: [] }
+    s1 = play(s0, ["r 2", "d 20"])
+    s1.py == 13 and !s1.drawing and s1.claimed_interior > 0 and
+        Str.contains(s1.notice, "Captured")
+}
+expect {
+    s0 = { ..init(0), qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }
+    frozen = play(s0, ["pause", "d", "wait"])
+    resumed = play(frozen, ["pause", "d"])
+    frozen.paused and frozen.px == 12 and frozen.py == 0 and frozen.tick == 0 and
+        Str.contains(view(frozen), "PAUSED") and
+        !resumed.paused and resumed.py == 1 and resumed.drawing and
+        restore(snapshot(frozen)).paused
+}
+expect {
+    s0 = { ..init(0), qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }
+    border_hint = update(s0, 1, "hint")
+    drawing_hint = play(s0, ["d", "hint"])
+    Str.contains(border_hint.notice, "Hint: slice d") and
+        Str.contains(drawing_hint.notice, "Hint: step u onto # to capture ~1 cells") and
+        drawing_hint.tick == 1
+}
+expect grade_for_phase("won", 20000, 5) == "S" and grade_for_phase("won", 9000, 5) == "B" and
+    grade_for_phase("lost", 100, 1) == "F" and grade_for_phase("lost", 7000, 4) == "C" and
+    grade_for_phase("in_progress", 20000, 5) == "-" and
+    Str.contains(records({ ..init(0), phase: "won", score: 20000 }), "\"grade\":\"S\"") and
+    Str.contains(records(update(init(0), 1, "pause")), "\"paused\":true")
+expect {
+    # Stage clear grants +1 life, capped at 5.
+    s0 = { ..init(0), qix: { x: 20, y: 6, dx: 1, dy: 1 }, sparx: [] }
+    g1 = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], s0.grid, |acc, y| set_cell(acc, 18, y, cell_trail))
+    s1 = apply_capture_and_progress({ ..s0, px: 18, py: 12, drawing: Bool.True }, g1, 18, 13)
+    s2 = apply_capture_and_progress({ ..s0, lives: 5, px: 18, py: 12, drawing: Bool.True }, g1, 18, 13)
+    s1.stage == 2 and s1.lives == 4 and Str.contains(s1.notice, "+1 life") and s2.lives == 5
+}
+expect {
+    # Proximity danger names the Qix distance to the fuse; buttons expose
+    # Hint/Pause for default-controls.
+    s0 = { ..init(0), px: 12, py: 2, drawing: Bool.True, trail_len: 2, sparx: [], qix: { x: 13, y: 2, dx: 1, dy: 1 }, grid: set_cell(set_cell(fresh_grid, 12, 1, cell_trail), 12, 2, cell_trail) }
+    Str.contains(view(s0), "DANGER: Qix 1 from your fuse") and
+        Str.contains(view(init(0)), "[Hint hint]") and
+        Str.contains(view(init(0)), "[Pause pause]") and
+        cells_needed_for_target(init(0)) == 198
+}

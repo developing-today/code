@@ -14,7 +14,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -531,32 +531,16 @@ apply = |model, words, raw| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| Str.join_with(model.log, "\n")
+snapshot = |model| Str.join_with(model.log, "\n")
 
 known_word : Str -> Bool
 known_word = |word| is_view(word) or word == "line" or word == "paste" or word == "wait" or word == "clear"
 
 ## Replays the logged commands; any refused or unknown command restores the
 ## empty pastebin.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if text == "" {
         init(0)
     } else {
@@ -636,9 +620,9 @@ expect {
 # Snapshots replay the logged commands; a diff selection is not logged.
 expect {
     m = run(["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "diff 7e18 9e58", "list"])
-    restored = restore_body(snapshot_body(m))
+    restored = restore(snapshot(m))
     m.log == ["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "list"] and lines(m) == ["7e18f737311b  text  2 lines  lease ends at minute 30", "9e58d7137c65  md  2 lines  no lease"] and restored == run(m.log) and lines(restored) == lines(m)
 }
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("") == init(0) and restore_body("get beef") == init(0) and restore_body("help") == init(0) and restore_body("line a\nbogus") == init(0)
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("") == init(0) and restore("get beef") == init(0) and restore("help") == init(0) and restore("line a\nbogus") == init(0)
 expect Str.contains(view(example(init(0))), "Pastebin & Snippet Share") and Str.contains(records(example(init(0))), "7144754e4118") and Str.contains(stdio_view(example(init(0))), "fn main()")

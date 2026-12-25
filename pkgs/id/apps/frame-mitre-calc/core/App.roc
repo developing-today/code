@@ -1,3 +1,4 @@
+import kit.Campaign
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -17,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -144,7 +145,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "All sizes are centimetres. The mat borders the artwork on every side and the frame borders the mat. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 example : Model -> Model
-example = |model| apply(clear_game(model), ["frame", "30", "40", "3", "5"])
+example = |model| apply(Campaign.cleared(model), ["frame", "30", "40", "3", "5"])
 
 dispatch_submit : Model, List(Str) -> Model
 dispatch_submit = |model, words| match Commands.arg(words, 0) {
@@ -184,7 +185,7 @@ dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "less" => adjust_pick(model, Bool.False)
     "s" => adjust_pick(model, Bool.False)
     "a" => adjust_pick(model, Bool.False)
-    "score" => { ..model, ok: Bool.True, extra_lines: [], message: score_text(model) }
+    "score" => { ..model, ok: Bool.True, extra_lines: [], message: Campaign.score_text(model) }
     "quit" => quit_game(model)
     "stop" => quit_game(model)
     _ => if model.game_status == 1 and List.len(words) == 1 and Portions.amount(Commands.arg(words, 0), 0) >= 1 and Portions.amount(Commands.arg(words, 0), 0) <= 999 {
@@ -222,7 +223,7 @@ apply = |model, words| if model.game_status == 1 {
     Err(msg) => { ..model, ok: Bool.False, extra_lines: [], message: msg }
     Ok(f) => {
         next = {
-            ..clear_game(model),
+            ..Campaign.cleared(model),
             art_w: f.art_w,
             art_h: f.art_h,
             frame_w: f.frame_w,
@@ -237,7 +238,7 @@ apply = |model, words| if model.game_status == 1 {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot_body(next)
+    input = snapshot(next)
     summary = summary_text(next)
     workspace = Workspace.finish_calculation(prev.workspace, input, { input, summary })
     { ..next, workspace, extra_lines: [] }
@@ -245,13 +246,13 @@ commit_calc = |prev, next| {
 
 apply_workspace_snapshot : Model, Workspace.State, Str -> Model
 apply_workspace_snapshot = |model, workspace, msg| {
-    parts = split_game(workspace.active.input)
+    parts = Campaign.split(workspace.active.input)
     base = if parts.base == "" {
         { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
     } else {
         match parse_frame_words(Str.split_on(parts.base, " ")) {
             Ok(f) => {
-                ..clear_game(model),
+                ..Campaign.cleared(model),
                 art_w: f.art_w,
                 art_h: f.art_h,
                 frame_w: f.frame_w,
@@ -303,7 +304,7 @@ handle_template = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -315,41 +316,7 @@ active_entry : Model, Str, Str -> Workspace.Entry
 active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| {
-    slot = Commands.arg(words, 1)
-    if List.len(words) == 2 and slot == "clear" {
-        workspace = Workspace.clear_slots(model.workspace)
-        { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
-    } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(Commands.arg(words, 2), 0)
-        if seq == Portions.invalid or seq == 0 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Enter a valid positive history sequence number." }
-        } else {
-            side = if slot == "a" { SlotA } else { SlotB }
-            label = if slot == "a" { "A" } else { "B" }
-            match Workspace.pin_recent(model.workspace, side, seq) {
-                Err(HistoryEntryNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "History entry #${U64.to_str(seq)} not found." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned #${U64.to_str(seq)} to slot ${label}." }
-            }
-        }
-    } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a <seq>, pin b <seq>, or pin clear." }
-    } else {
-        current = snapshot_body(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
-        } else {
-            entry = active_entry(model, current, summary_text(model))
-            if slot == "a" {
-                workspace = Workspace.pin_slot_a(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
-            } else {
-                workspace = Workspace.pin_slot_b(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
-            }
-        }
-    }
-}
+handle_pin = |model, words| WorkspaceCommands.pin_history(model, words, snapshot(model), |current| active_entry(model, current, summary_text(model)))
 
 format_slot : Str, Workspace.Slot -> Str
 format_slot = |label, slot| Workspace.format_slot(label, slot)
@@ -582,90 +549,19 @@ job_hint = |level, which| if which == 1 {
     if level == 1 { "Stock = 2 x (46 + 56)." } else if level == 2 { "Stock = 2 x (19 + 24)." } else if level == 3 { "Stock = 2 x (38 + 38)." } else if level == 4 { "Stock = 2 x (60 + 80)." } else if level == 5 { "Stock = 2 x (24 + 34)." } else if level == 6 { "Stock = 2 x (50 + 60)." } else if level == 7 { "Stock = 2 x (68 + 88)." } else if level == 8 { "Stock = 2 x (103 + 43)." } else { "" }
 }
 
-score_text : Model -> Str
-score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}"
-} else if m.game_status == 2 {
-    "YOU WIN! Final score: ${m.game_score.to_str()}. Type next to play again."
-} else if m.game_status == 3 {
-    "GAME OVER. Final score: ${m.game_score.to_str()}. Type next to retry."
-} else {
-    "No game running. Type play to start the 8-job challenge."
-}
-
-save_prev : Model -> Model
-save_prev = |m| { ..m,
-    prev_level: m.game_level,
-    prev_score: m.game_score,
-    prev_lives: m.game_lives,
-    prev_tries: m.game_tries,
-    prev_pick: m.game_pick,
-    prev_hints: m.game_hints,
-    prev_streak: m.game_streak,
-    prev_status: m.game_status,
-    has_prev: Bool.True,
-}
-
 game_undo : Model -> Model
 game_undo = |m| {
-    back = { ..m,
-        game_level: m.prev_level,
-        game_score: m.prev_score,
-        game_lives: m.prev_lives,
-        game_tries: m.prev_tries,
-        game_pick: m.prev_pick,
-        game_hints: m.prev_hints,
-        game_streak: m.prev_streak,
-        game_status: m.prev_status,
-        has_prev: Bool.False,
-        ok: Bool.True, extra_lines: [],
-        message: "Undid the last move.",
-    }
-    { ..back, message: "Undid the last move. ${score_text(back)}" }
-}
-
-clear_game : Model -> Model
-clear_game = |m| { ..m,
-    game_level: 0,
-    game_score: 0,
-    game_lives: 3,
-    game_tries: 3,
-    game_pick: 1,
-    game_hints: 0,
-    game_streak: 0,
-    game_status: 0,
-    prev_level: 0,
-    prev_score: 0,
-    prev_lives: 0,
-    prev_tries: 0,
-    prev_pick: 1,
-    prev_hints: 0,
-    prev_streak: 0,
-    prev_status: 0,
-    has_prev: Bool.False,
+    back = Campaign.undone(m)
+    { ..back, ok: Bool.True, extra_lines: [], message: "Undid the last move. ${Campaign.score_text(back)}" }
 }
 
 start_campaign : Model -> Model
-start_campaign = |m| { ..m,
-    game_level: 1,
-    game_score: 0,
-    game_lives: 3,
-    game_tries: 3,
-    game_pick: 1,
-    game_hints: 0,
-    game_streak: 0,
-    game_status: 1,
-    prev_level: 0,
-    prev_score: 0,
-    prev_lives: 0,
-    prev_tries: 0,
-    prev_pick: 1,
-    prev_hints: 0,
-    prev_streak: 0,
-    prev_status: 0,
-    has_prev: Bool.False,
-    ok: Bool.True, extra_lines: [],
-    message: "Job 1/8: answer exactly - no shortage, no overshoot. + / - sets your pick, answer commits it (or answer <n>).",
+start_campaign = |m| {
+    started = Campaign.started(m)
+    { ..started,
+        ok: Bool.True, extra_lines: [],
+        message: "Job 1/8: answer exactly - no shortage, no overshoot. + / - sets your pick, answer commits it (or answer <n>).",
+    }
 }
 
 handle_next : Model, List(Str) -> Model
@@ -683,7 +579,7 @@ quit_game : Model -> Model
 quit_game = |m| if m.game_status == 0 {
     { ..m, ok: Bool.False, extra_lines: [], message: "No game running. Type play to start the 8-job challenge." }
 } else {
-    cleared = clear_game(m)
+    cleared = Campaign.cleared(m)
     { ..cleared,
         ok: Bool.True, extra_lines: [],
         message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play to start again, or use the calculator.",
@@ -699,7 +595,7 @@ adjust_pick = |model, up| {
         if pick == model.game_pick or pick > 999 {
             { ..model, ok: Bool.False, extra_lines: [], message: "Pick stays at ${model.game_pick.to_str()}; the pick range is 1 to 999." }
         } else {
-            base = save_prev(model)
+            base = Campaign.save_prev(model)
             { ..base,
                 game_pick: pick,
                 ok: Bool.True, extra_lines: [],
@@ -719,7 +615,7 @@ handle_hint = |model, words| {
         { ..model, ok: Bool.True, extra_lines: [], message: "Hint 3/3: ${job_hint(model.game_level, 3)} No hints left on this job." }
     } else {
         hints = model.game_hints + 1
-        base = save_prev(model)
+        base = Campaign.save_prev(model)
         { ..base,
             game_hints: hints,
             ok: Bool.True, extra_lines: [],
@@ -739,7 +635,7 @@ handle_answer = |model, words| {
         if pick < 1 or pick > 999 {
             { ..model, ok: Bool.False, extra_lines: [], message: "Answer 1 to 999: answer <n>, or + / - then answer. That try was not used." }
         } else {
-            settle_answer(save_prev(model), pick)
+            settle_answer(Campaign.save_prev(model), pick)
         }
     }
 }
@@ -860,124 +756,20 @@ display_lines = |m| if m.game_status == 0 {
     List.append(game_lines(m), button_row)
 }
 
-## Legacy snapshots stay exactly the calculator command (or ""). A
-## running/finished campaign appends one "game ..." record carrying the
-## level, score, lives, tries, pick, hints, streak, status and the
-## one-step undo state, so host saves restore the whole game.
-game_text : Model -> Str
-game_text = |m| {
-    prev_flag = if m.has_prev { "1" } else { "0" }
-    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag}"
-}
-
 game_valid : List(Str) -> Bool
-game_valid = |words| {
-    level = Portions.amount(Commands.arg(words, 1), 0)
-    score = Portions.amount(Commands.arg(words, 2), 0)
-    lives = Portions.amount(Commands.arg(words, 3), 0)
-    tries = Portions.amount(Commands.arg(words, 4), 0)
-    pick = Portions.amount(Commands.arg(words, 5), 0)
-    hints = Portions.amount(Commands.arg(words, 6), 0)
-    streak = Portions.amount(Commands.arg(words, 7), 0)
-    status = Portions.amount(Commands.arg(words, 8), 0)
-    List.len(words) == 18
-        and Commands.arg(words, 0) == "game"
-        and level >= 1 and level <= 8 and score <= 100000
-        and lives <= 3 and tries <= 3 and pick >= 1 and pick <= 999
-        and hints <= 3 and streak <= 8 and status >= 1 and status <= 3
-        and Portions.amount(Commands.arg(words, 9), 0) <= 8
-        and Portions.amount(Commands.arg(words, 10), 0) <= 100000
-        and Portions.amount(Commands.arg(words, 11), 0) <= 3
-        and Portions.amount(Commands.arg(words, 12), 0) <= 3
-        and Portions.amount(Commands.arg(words, 13), 0) >= 1
-        and Portions.amount(Commands.arg(words, 13), 0) <= 999
-        and Portions.amount(Commands.arg(words, 14), 0) <= 3
-        and Portions.amount(Commands.arg(words, 15), 0) <= 8
-        and Portions.amount(Commands.arg(words, 16), 0) <= 3
-        and Portions.amount(Commands.arg(words, 17), 0) <= 1
-}
+game_valid = |words| Campaign.valid_words(words, 999)
 
 with_game : Model, List(Str) -> Model
 with_game = |m, words| {
-    restored = { ..m,
-        game_level: Portions.amount(Commands.arg(words, 1), 0),
-        game_score: Portions.amount(Commands.arg(words, 2), 0),
-        game_lives: Portions.amount(Commands.arg(words, 3), 0),
-        game_tries: Portions.amount(Commands.arg(words, 4), 0),
-        game_pick: Portions.amount(Commands.arg(words, 5), 0),
-        game_hints: Portions.amount(Commands.arg(words, 6), 0),
-        game_streak: Portions.amount(Commands.arg(words, 7), 0),
-        game_status: Portions.amount(Commands.arg(words, 8), 0),
-        prev_level: Portions.amount(Commands.arg(words, 9), 0),
-        prev_score: Portions.amount(Commands.arg(words, 10), 0),
-        prev_lives: Portions.amount(Commands.arg(words, 11), 0),
-        prev_tries: Portions.amount(Commands.arg(words, 12), 0),
-        prev_pick: Portions.amount(Commands.arg(words, 13), 0),
-        prev_hints: Portions.amount(Commands.arg(words, 14), 0),
-        prev_streak: Portions.amount(Commands.arg(words, 15), 0),
-        prev_status: Portions.amount(Commands.arg(words, 16), 0),
-        has_prev: Portions.amount(Commands.arg(words, 17), 0) == 1,
-        ok: Bool.True, extra_lines: [],
-    }
-    { ..restored, message: score_text(restored) }
+    read = Campaign.from_words(m, words)
+    { ..read, ok: Bool.True, extra_lines: [], message: Campaign.score_text(read) }
 }
 
-split_game : Str -> { base : Str, game_words : List(Str) }
-split_game = |text| {
-    nl_parts = Str.split_on(text, "\ngame ")
-    sp_parts = Str.split_on(text, " game ")
-    if List.len(nl_parts) == 2 {
-        { base: Commands.arg(nl_parts, 0), game_words: Str.split_on("game ${Commands.arg(nl_parts, 1)}", " ") }
-    } else if Str.starts_with(text, "game ") {
-        { base: "", game_words: Str.split_on(text, " ") }
-    } else if List.len(sp_parts) == 2 {
-        { base: Commands.arg(sp_parts, 0), game_words: Str.split_on("game ${Commands.arg(sp_parts, 1)}", " ") }
-    } else {
-        { base: text, game_words: [] }
-    }
-}
-
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+snapshot = |model| Campaign.attach(snapshot_base(model), model)
 
 restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
-    base = snapshot_base(model)
-    if model.game_status == 0 {
-        base
-    } else if base == "" {
-        game_text(model)
-    } else if Str.contains(base, "\n") {
-        "${base}\n${game_text(model)}"
-    } else {
-        "${base} ${game_text(model)}"
-    }
-}
-
-restore_body : Str -> Model
-restore_body = |text| {
-    parts = split_game(text)
-    if List.is_empty(parts.game_words) {
-        restore_base(parts.base)
-    } else if game_valid(parts.game_words) {
-        with_game(restore_base(parts.base), parts.game_words)
-    } else {
-        init(0)
-    }
-}
+restore = |text| Campaign.restore(text, restore_base, game_valid, with_game, init(0))
 
 
 expect lines(example(init(0))) == ["Long rails: 2 x 56.00 cm", "Short rails: 2 x 46.00 cm", "Mitre angle: 45 degrees", "Total stock: 204.00 cm"]
@@ -990,13 +782,13 @@ expect !update(init(0), 1, "frame 30 40 3 -1").ok
 expect !update(init(0), 1, "frame 30 40 3").ok
 expect !update(init(0), 1, "frame 30.005 40 3 5").ok
 expect !update(init(0), 1, "frame 10000 40 3 5").ok
-expect snapshot_body(update(example(init(0)), 1, "frame 0")) == snapshot_body(example(init(0)))
-expect snapshot_body(restore_body("frame 30 40 3 5")) == "frame 30.00 40.00 3.00 5.00"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("sale 80 25 5.5") == init(0)
-expect restore_body("frame 0 40 3 5") == init(0)
-expect restore_body("frame 30 40 3") == init(0)
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect snapshot(update(example(init(0)), 1, "frame 0")) == snapshot(example(init(0)))
+expect snapshot(restore("frame 30 40 3 5")) == "frame 30.00 40.00 3.00 5.00"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("sale 80 25 5.5") == init(0)
+expect restore("frame 0 40 3 5") == init(0)
+expect restore("frame 30 40 3") == init(0)
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Frame & Mitre Calculator")
 expect Str.contains(records(example(init(0))), "204.00")
 
@@ -1005,7 +797,7 @@ expect {
     tlist = update(init(0), 1, "templates")
     loaded = update(tlist, 1, "template poster")
     tlist.ok and List.len(lines(tlist)) == 6
-        and loaded.ok and snapshot_body(loaded) == "frame 50.00 70.00 3.00 5.00"
+        and loaded.ok and snapshot(loaded) == "frame 50.00 70.00 3.00 5.00"
         and !update(loaded, 1, "template unknown").ok
 }
 
@@ -1018,7 +810,7 @@ expect {
     m5 = update(m4, 1, "preset load desk")
     m6 = update(m5, 1, "preset del desk")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot_body(m5) == "frame 10.00 15.00 2.00 2.50"
+    m2.ok and m5.ok and snapshot(m5) == "frame 10.00 15.00 2.00 2.50"
         and List.any(lines(m4), |l| Str.contains(l, "desk:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
@@ -1052,11 +844,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot_body(u1) == "frame 10.00 10.00 2.00 0.00"
-        and u2.ok and snapshot_body(u2) == ""
+    u1.ok and snapshot(u1) == "frame 10.00 10.00 2.00 0.00"
+        and u2.ok and snapshot(u2) == ""
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot_body(r1) == "frame 10.00 10.00 2.00 0.00"
-        and r2.ok and snapshot_body(r2) == "frame 30.00 40.00 3.00 5.00"
+        and r1.ok and snapshot(r1) == "frame 10.00 10.00 2.00 0.00"
+        and r2.ok and snapshot(r2) == "frame 30.00 40.00 3.00 5.00"
         and !update(r2, 1, "redo").ok
 }
 
@@ -1093,7 +885,7 @@ expect {
     won.game_status == 2 and won.game_level == 8 and won.game_score > 0
         and Str.contains(view(won), "YOU WIN")
         and update(won, 1, "next").game_status == 1
-        and snapshot_body(restore_body(snapshot_body(won))) == snapshot_body(won)
+        and snapshot(restore(snapshot(won))) == snapshot(won)
 }
 expect {
     m1 = update(init(0), 1, "play")
@@ -1103,7 +895,7 @@ expect {
     m1.game_status == 1 and m2.game_tries == 2 and m3.game_hints == 1
         and m4.game_hints == 0 and m4.game_tries == 2
         and Str.contains(view(m1), "[Answer]")
-        and snapshot_body(restore_body(snapshot_body(m2))) == snapshot_body(m2)
+        and snapshot(restore(snapshot(m2))) == snapshot(m2)
         and update(m1, 1, "quit").game_status == 0
 }
 expect {

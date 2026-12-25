@@ -214,7 +214,7 @@ impl ScreenSurface {
         if !output.is_empty() {
             // An absolute move clears the terminal's pending-wrap state after
             // writing a row through its last column, without changing cells.
-            write!(&mut output, "\x1b[{};{}H", height, width).ok()?;
+            write!(&mut output, "\x1b[{height};{width}H").ok()?;
         }
         Some(output)
     }

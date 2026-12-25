@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -546,24 +546,8 @@ compare_slots = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     legacy = Str.join_with(model.words, " ")
     if legacy == "" and Workspace.is_pristine(model.workspace) {
         ""
@@ -574,8 +558,8 @@ snapshot_body = |model| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "ws1\n") {
         match decode_ws_snapshot(text) {
             Ok(restored) => restored
@@ -674,7 +658,7 @@ expect !update(init(0), 1, "mix plastic 1").ok and !update(init(0), 1, "mix gras
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "mix plastic 1")
-    !m2.ok and snapshot_body(m2) == snapshot_body(m1)
+    !m2.ok and snapshot(m2) == snapshot(m1)
 }
 ## 6. Materials directory command lists greens and browns.
 expect {
@@ -776,7 +760,7 @@ expect {
 ## 18. Legacy single-mix snapshot round-trip.
 expect {
     m1 = example(init(0))
-    snapshot_body(m1) == "mix grass 2 leaves 1" and restore_body(snapshot_body(m1)) == m1
+    snapshot(m1) == "mix grass 2 leaves 1" and restore(snapshot(m1)) == m1
 }
 ## 19. Canonical ws1 snapshot round-trip preserves presets, history, and slots.
 expect {
@@ -785,16 +769,16 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "mix leaves 3 grass 1")
     m5 = update(m4, 1, "pin b")
-    snap = snapshot_body(m5)
-    restored = restore_body(snap)
+    snap = snapshot(m5)
+    restored = restore(snap)
     Str.starts_with(snap, "ws1\n") and restored.words == m5.words and restored.workspace == m5.workspace
 }
 ## 20. Malformed snapshots fall back cleanly to init(0).
 expect {
-    restore_body("nonsense") == init(0) and
-        restore_body("ws1\nstate\tmix grass 2") == init(0) and
-        restore_body("ws1\nbad\tentry") == init(0) and
-        restore_body("mix plastic 1") == init(0)
+    restore("nonsense") == init(0) and
+        restore("ws1\nstate\tmix grass 2") == init(0) and
+        restore("ws1\nbad\tentry") == init(0) and
+        restore("mix plastic 1") == init(0)
 }
 ## 21. Escape-free ASCII view (no 0x1B, <= 78 cols) across views and records.
 expect {

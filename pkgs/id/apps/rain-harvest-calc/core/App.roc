@@ -1,3 +1,4 @@
+import kit.Campaign
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -17,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -267,7 +268,7 @@ apply = |model, words| match parse_rain_words(words) {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot_body(next)
+    input = snapshot(next)
     summary = summary_text(next)
     ws = Workspace.finish_calculation(prev.workspace, input, { input, summary })
     { ..next, workspace: ws, extra_lines: [] }
@@ -316,7 +317,7 @@ handle_sample = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -328,41 +329,7 @@ active_entry : Model, Str, Str -> Workspace.Entry
 active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| {
-    slot = Commands.arg(words, 1)
-    if List.len(words) == 2 and slot == "clear" {
-        workspace = Workspace.clear_slots(model.workspace)
-        { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
-    } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(Commands.arg(words, 2), 0)
-        if seq == 0 or seq == Portions.invalid {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Enter a positive history sequence number after pin ${slot}." }
-        } else {
-            side = if slot == "a" { SlotA } else { SlotB }
-            label = if slot == "a" { "A" } else { "B" }
-            match Workspace.pin_recent(model.workspace, side, seq) {
-                Err(HistoryEntryNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "History entry #${seq.to_str()} not found." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned #${seq.to_str()} to slot ${label}." }
-            }
-        }
-    } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a|b <seq>, or pin clear." }
-    } else {
-        current = snapshot_body(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
-        } else {
-            entry = active_entry(model, current, summary_text(model))
-            if slot == "a" {
-                workspace = Workspace.pin_slot_a(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
-            } else {
-                workspace = Workspace.pin_slot_b(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
-            }
-        }
-    }
-}
+handle_pin = |model, words| WorkspaceCommands.pin_history(model, words, snapshot(model), |current| active_entry(model, current, summary_text(model)))
 
 format_slot : Str, Workspace.Slot -> Str
 format_slot = |label, slot| Workspace.format_slot(label, slot)
@@ -1101,39 +1068,8 @@ with_game = |m, words| {
     { ..restored, message: score_text(restored) }
 }
 
-split_game : Str -> { base : Str, game_words : List(Str) }
-split_game = |text| {
-    nl_parts = Str.split_on(text, "\ngame ")
-    sp_parts = Str.split_on(text, " game ")
-    if List.len(nl_parts) == 2 {
-        { base: Commands.arg(nl_parts, 0), game_words: Str.split_on("game ${Commands.arg(nl_parts, 1)}", " ") }
-    } else if Str.starts_with(text, "game ") {
-        { base: "", game_words: Str.split_on(text, " ") }
-    } else if List.len(sp_parts) == 2 {
-        { base: Commands.arg(sp_parts, 0), game_words: Str.split_on("game ${Commands.arg(sp_parts, 1)}", " ") }
-    } else {
-        { base: text, game_words: [] }
-    }
-}
-
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     base = snapshot_base(model)
     if model.game_status == 0 {
         base
@@ -1146,9 +1082,9 @@ snapshot_body = |model| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
-    parts = split_game(text)
+restore : Str -> Model
+restore = |text| {
+    parts = Campaign.split(text)
     if List.is_empty(parts.game_words) {
         restore_base(parts.base)
     } else if game_valid(parts.game_words) {
@@ -1172,11 +1108,11 @@ expect !update(init(0), 1, "yield 0 20 90").ok
 expect !update(init(0), 1, "yield 50 20 0").ok
 expect !update(init(0), 1, "size 100 366").ok
 expect !update(init(0), 1, "flush 0").ok
-expect snapshot_body(restore_body("yield 50 20 90")) == "yield 50.0 20.0 90"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "size 100 14"))) == update(init(0), 1, "size 100 14")
-expect restore_body("unknown cmd") == init(0)
-expect restore_body("") == init(0)
+expect snapshot(restore("yield 50 20 90")) == "yield 50.0 20.0 90"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "size 100 14"))) == update(init(0), 1, "size 100 14")
+expect restore("unknown cmd") == init(0)
+expect restore("") == init(0)
 expect Str.contains(records(update(init(0), 1, "size 100 14")), "1400 litres")
 expect Str.contains(view(example(init(0))), "Rainwater Harvesting Calculator")
 expect Str.contains(stdio_view(example(init(0))), "900.0 litres")
@@ -1192,9 +1128,9 @@ expect {
     m5 = update(m4, 1, "preset del house")
     m6 = update(m5, 1, "presets")
     List.len(lines(s0)) == 4
-        and s1.ok and snapshot_body(s1) == "yield 120.0 25.0 90"
+        and s1.ok and snapshot(s1) == "yield 120.0 25.0 90"
         and !update(s1, 1, "sample unknown").ok
-        and m1.ok and m4.ok and snapshot_body(m4) == "yield 120.0 25.0 90"
+        and m1.ok and m4.ok and snapshot(m4) == "yield 120.0 25.0 90"
         and List.any(lines(m3), |l| Str.contains(l, "house:"))
         and m5.ok and lines(m6) == ["No saved presets."]
         and !update(m5, 1, "preset load house").ok
@@ -1232,11 +1168,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot_body(u1) == "size 100 14"
-        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
+    u1.ok and snapshot(u1) == "size 100 14"
+        and u2.ok and snapshot(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot_body(r1) == "size 100 14"
-        and r2.ok and snapshot_body(r2) == "flush 50.0"
+        and r1.ok and snapshot(r1) == "size 100 14"
+        and r2.ok and snapshot(r2) == "flush 50.0"
         and !update(r2, 1, "redo").ok
 }
 
@@ -1302,8 +1238,8 @@ expect {
         and won.game_status == 2 and won.game_level == 8 and won.game_score == 1980
         and Str.contains(view(won), "=== CHALLENGE WON ===")
         and Str.contains(view(won), "grade S")
-        and snapshot_body(won) == "game 8 1980 3 3 5700 0 8 2 8 1610 3 3 1 0 7 1 1 0 0"
-        and snapshot_body(restore_body(snapshot_body(won))) == snapshot_body(won)
+        and snapshot(won) == "game 8 1980 3 3 5700 0 8 2 8 1610 3 3 1 0 7 1 1 0 0"
+        and snapshot(restore(snapshot(won))) == snapshot(won)
         and harder.game_status == 1 and harder.game_set == 1
         and harder.game_score == 1980 and harder.game_banked == 1980 and harder.game_lives == 3
         and Str.contains(Commands.arg(display_lines(harder), 1), "yield from 60 m2")
@@ -1340,7 +1276,7 @@ expect {
     and lost.game_status == 3 and lost.game_lives == 0 and lost.game_tries == 0
     and Str.contains(view(lost), "=== CHALLENGE LOST ===")
     and Str.contains(view(lost), "grade C")
-    and snapshot_body(restore_body(snapshot_body(lost))) == snapshot_body(lost)
+    and snapshot(restore(snapshot(lost))) == snapshot(lost)
     and retried.game_status == 1 and retried.game_set == 0 and retried.game_level == 1
     and retried.game_lives == 3 and retried.game_score == 0 and retried.game_banked == 0
     and restarted.game_status == 1 and restarted.game_lives == 3
@@ -1365,16 +1301,16 @@ expect {
         and Str.contains(hinted.message, "Hint 1/3 (-15 points)")
         and hinted2.game_score == 95 and Str.contains(hinted2.message, "100 x 14")
         and undone.game_score == 110 and undone.game_hints == 1
-        and snapshot_body(hinted) == "game 2 110 3 3 1 1 1 1 2 125 3 3 1 0 1 1 1 0 0"
-        and snapshot_body(restore_body(snapshot_body(hinted))) == snapshot_body(hinted)
-        and restore_body(snapshot_body(hinted)).game_score == 110
+        and snapshot(hinted) == "game 2 110 3 3 1 1 1 1 2 125 3 3 1 0 1 1 1 0 0"
+        and snapshot(restore(snapshot(hinted))) == snapshot(hinted)
+        and restore(snapshot(hinted)).game_score == 110
         and !update(m1, 1, "next").ok and update(m1, 1, "next").game_level == 1
         and !update(m1, 1, "challenge").ok
         and !update(m1, 1, "yield 50 20 90").ok
         and update(m1, 1, "quit").game_status == 0
         and update(m1, 1, "off").game_status == 0
         and update(m1, 1, "challenge off").game_status == 0
-        and snapshot_body(update(m1, 1, "off")) == ""
+        and snapshot(update(m1, 1, "off")) == ""
 }
 
 ## Arcade challenge: idle snapshot/records stay the legacy calculator
@@ -1382,22 +1318,22 @@ expect {
 ## plus a running challenge round-trips through the snapshot suffix,
 ## and the older 18-word game record still restores (set 1, banked 0).
 expect {
-    legacy = restore_body("yield 50 20 90")
+    legacy = restore("yield 50 20 90")
     calc_game = update(update(example(init(0)), 1, "challenge"), 1, "answer 900")
-    restored = restore_body(snapshot_body(calc_game))
-    old_record = restore_body("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0")
-    snapshot_body(init(0)) == ""
-        and snapshot_body(example(init(0))) == "yield 50.0 20.0 90"
+    restored = restore(snapshot(calc_game))
+    old_record = restore("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0")
+    snapshot(init(0)) == ""
+        and snapshot(example(init(0))) == "yield 50.0 20.0 90"
         and lines(example(init(0))) == ["Catchment yield: 900.0 litres"]
         and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
         and legacy.game_status == 0 and legacy.game_set == 0
-        and snapshot_body(legacy) == "yield 50.0 20.0 90"
+        and snapshot(legacy) == "yield 50.0 20.0 90"
         and lines(legacy) == ["Catchment yield: 900.0 litres"]
-        and restore_body("") == init(0)
-        and snapshot_body(calc_game) == "yield 50.0 20.0 90 game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0"
-        and snapshot_body(restored) == snapshot_body(calc_game)
+        and restore("") == init(0)
+        and snapshot(calc_game) == "yield 50.0 20.0 90 game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0"
+        and snapshot(restored) == snapshot(calc_game)
         and restored.game_level == 2 and restored.game_score == 125
         and display_lines(restored) == display_lines(calc_game)
         and old_record.game_status == 1 and old_record.game_set == 0 and old_record.game_banked == 0
-        and snapshot_body(old_record) == "game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 0 0"
+        and snapshot(old_record) == "game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 0 0"
 }

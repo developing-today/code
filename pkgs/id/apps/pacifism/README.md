@@ -53,10 +53,16 @@ Press **C** to change the pilot and **V** to change the palette. The portrait an
 
 Your choices survive a restart and travel with the checkpoint. Older saves open with the pilot in the grove palette. The game allows only compatible heroes from [ID Sprites](../../packages/id-sprites). The portrait leaves the collision positions, score and random stream alone.
 
-For verification on Fleet, run `roc test game/main.roc` (13 inline `expect` tests in `game/Game.roc`), build both `web/build.sh` and `program/build.sh`, then run `node test-pilots.mjs` from this directory.
+For verification on Fleet, run `roc test game/main.roc` (16 inline `expect` tests in `game/Game.roc`), build both `web/build.sh` and `program/build.sh`, then run `node test-pilots.mjs` from this directory.
 
 A host may also pass one complete IDSP1 JSON string as a player event to install a Studio skin. Use a stock hero as the base, keep the eight frames, use indexed colors and limit the serialized patch to 24 KiB. C returns to the built-in collection. The game saves a custom patch with the checkpoint and verifies it against the installed catalog on restore.
 
-## Pause, next run, danger
+## Quarters, pause, next run, warnings
 
-`pause`/`p` freezes the clock (the tick subscription drops while paused or lost; the checkpoint carries the pause). `next`/`n` starts a fresh seed with the same mode, walls, curve, pilot and palette; `restart` replays this seed and now keeps Shepard mode. Keyboard flight resolves gate/post/chaser contact on the press, like the stick. The footer shows button rows and a `DANGER chaser close!` warning when a chaser is within three cells.
+Each quarter has a score goal — 3000 in quarter 1 (the opening gate alone scores 2250, so a win takes at least a second beam), then 2000 more per quarter. The HUD and the side strip show live `score/goal` and points left. Reaching the goal wins the quarter (`phase = "won"`, records outcome `"won"`); dying on the winning press still loses. A legacy endless save already past the goal clears its quarter on the next contact, not on load.
+
+`Enter`/`continue`, `next`/`n` and `rematch`/`again` start the next quarter: fresh seed, same mode, walls, curve, pilot and palette, but a higher goal, one extra opening chaser, faster chasers (+3 speed per quarter) and faster spawns. `restart`/`reset`/`replay`/`r` replays the same quarter and seed. Enter during play only explains itself; it never skips a live quarter. Quarter and the last notice are checkpoint fields only when non-default, so a quarter-1 checkpoint with no notice is byte-identical to the legacy format, and older checkpoints load as quarter 1.
+
+`pause`/`resume`/`p` freezes the clock (the tick subscription drops while paused, won or lost; the checkpoint carries the pause). Restart, next, pilot, palette, mode and help all still work while paused; only flight is frozen. Aliases canonicalise in any common casing: `shepard`/`herd`, `pacifism`, `m`/`mode` toggles herding, `c`/`pilot`, `v`/`theme`/`palette`, `h`/`help`/`hint`/`?`, and `up`/`north`, `down`/`south`, `left`/`west`, `right`/`east` alongside WASD/arrows. Unknown buttons answer with a notice instead of silence.
+
+Keyboard flight resolves gate/post/chaser contact on the press, like the stick. The footer and side strip always show the buttons (`[wasd]`, `[p] pause`, `[n] next`, `[r] reset`, `[h] hint`, `[m] mode`, `[c] pilot`, `[v] theme`), a `thread | / dodge o/* / hit goal` hint, and state feedback: gate points and blast count, spawn arrivals, pause/mode/palette changes, and why a run ended. Warnings escalate in the footer: `DANGER!` for a chaser within three cells, `Near post!` beside a lethal post (classic walls only), and `SWARM` at twelve or more chasers.

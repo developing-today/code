@@ -16,7 +16,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -127,7 +127,7 @@ apply = |model, words| {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot_body(next)
+    input = snapshot(next)
     summary = summary_text(next)
     ws1 = Workspace.commit(prev.workspace, { input, summary })
     ws2 = Workspace.record_entry(ws1, input, input, summary)
@@ -151,7 +151,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -160,7 +160,7 @@ handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot_body(model), summary_text(model))
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, words| WorkspaceCommands.compare(model, words)
@@ -502,28 +502,12 @@ parse_i64 = |text| {
 bool_digit : Bool -> Str
 bool_digit = |value| if value { "1" } else { "0" }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## Legacy snapshots are unchanged: "" when empty, "count ..." for a lab
 ## count. Once a challenge has started the snapshot encodes the full
 ## challenge state (plus any lab words and the message, which rides last
 ## so it may itself contain "|") and restore parses it back exactly.
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot : Model -> Str
+snapshot = |model| {
     if model.challenge_set == 0 {
         if List.is_empty(model.words) { "" } else { Str.concat("count ", Str.join_with(model.words, " ")) }
     } else {
@@ -531,8 +515,8 @@ snapshot_body = |model| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "challenge|") {
         restore_challenge(text)
     } else if Str.starts_with(text, "count ") {
@@ -571,7 +555,7 @@ expect lines(example(init(0))) == ["Words: 14", "Characters: 68", "Sentences: 2"
 expect lines(update(init(0), 1, "count One")) == ["Words: 1", "Characters: 3", "Sentences: 0", "Paragraphs: 1", "Lines: 1", "Reading time: 0.3 seconds at 200 wpm", "Speaking time: 0.4 seconds at 150 wpm", "Top word: one (1)"]
 expect !update(init(0), 1, "count").ok
 expect !update(init(0), 1, "tally some words").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(records(example(init(0))), "Top word: the (3)")
 expect Str.contains(view(example(init(0))), "Text Counter")
 
@@ -584,12 +568,12 @@ expect {
     m5 = update(m4, 1, "preset load greet")
     m6 = update(m5, 1, "preset del greet")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot_body(m5) == "count Hello world!"
+    m2.ok and m5.ok and snapshot(m5) == "count Hello world!"
         and List.any(lines(m4), |l| Str.contains(l, "greet:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
         and !update(m6, 1, "preset load greet").ok
-        and restore_body("count The quick brown fox jumps over the lazy dog. The dog was not amused.") == example(init(0))
+        and restore("count The quick brown fox jumps over the lazy dog. The dog was not amused.") == example(init(0))
 }
 
 ## Workspace oracle: history newest-first, clear, A/B pin and compare.
@@ -617,11 +601,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot_body(u1) == "count Hello world!"
-        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
+    u1.ok and snapshot(u1) == "count Hello world!"
+        and u2.ok and snapshot(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot_body(r1) == "count Hello world!"
-        and r2.ok and snapshot_body(r2) == snapshot_body(example(init(0)))
+        and r1.ok and snapshot(r1) == "count Hello world!"
+        and r2.ok and snapshot(r2) == snapshot(example(init(0)))
         and !update(r2, 1, "redo").ok
 }
 
@@ -663,7 +647,7 @@ expect {
         and c6.challenge_score == 600 and !c6.challenge_active
         and List.any(lines(c6), |l| Str.contains(l, "WIN"))
         and List.any(lines(c6), |l| Str.contains(l, "Grade: S"))
-        and restore_body(snapshot_body(c6)) == c6
+        and restore(snapshot(c6)) == c6
         and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_round == 1
         and n1.challenge_score == 0 and n1.challenge_banked == 600
 }
@@ -737,9 +721,9 @@ expect {
     c2 = update(c1, 1, "answer 5")
     c3 = update(c2, 1, "hint")
     c4 = update(c3, 1, "answer 999")
-    Str.starts_with(snapshot_body(c4), "challenge|")
-        and restore_body(snapshot_body(c4)) == c4
-        and snapshot_body(init(0)) == "" and restore_body("") == init(0)
-        and snapshot_body(update(init(0), 1, "count Hello world!")) == "count Hello world!"
-        and restore_body("count Hello world!") == update(init(0), 1, "count Hello world!")
+    Str.starts_with(snapshot(c4), "challenge|")
+        and restore(snapshot(c4)) == c4
+        and snapshot(init(0)) == "" and restore("") == init(0)
+        and snapshot(update(init(0), 1, "count Hello world!")) == "count Hello world!"
+        and restore("count Hello world!") == update(init(0), 1, "count Hello world!")
 }

@@ -345,7 +345,7 @@ refusal = |model, seat, action, card| {
         if action == "pass" { "nothing_to_pass" } else { "already_drew discard next" }
     } else if card == no_card {
         "unknown_card"
-    } else if !holds(hand, card) {
+    } else if !List.contains(hand, card) {
         "not_in_hand ${card_name(card)}"
     } else if card == model.taken {
         "cannot_discard_the_card_just_taken ${card_name(card)}"
@@ -611,11 +611,11 @@ when_first = |sorted, free| match List.first(sorted) {
     Err(_) => { dead: 0, melds: [], loose: [] }
     Ok(c) => {
         skip = when_first(List.drop_first(sorted, 1), free)
-        cost = if holds(free, c) { 0 } else { value(c) }
+        cost = if List.contains(free, c) { 0 } else { value(c) }
         base = { dead: skip.dead + cost, melds: skip.melds, loose: List.prepend(skip.loose, c) }
-        holding = List.keep_if(candidates(sorted), |m| holds(m, c))
+        holding = List.keep_if(candidates(sorted), |m| List.contains(m, c))
         List.fold(holding, base, |acc, m| {
-            sub = when_first(List.keep_if(sorted, |x| !holds(m, x)), free)
+            sub = when_first(List.keep_if(sorted, |x| !List.contains(m, x)), free)
             if sub.dead < acc.dead { { dead: sub.dead, melds: List.prepend(sub.melds, m), loose: sub.loose } } else { acc }
         })
     }
@@ -668,7 +668,7 @@ fits = |meld, card| {
     head = List.first(meld) ?? 0
     grouped = List.all(meld, |m| rank(m) == rank(head))
     if grouped {
-        rank(card) == rank(head) and !holds(meld, card)
+        rank(card) == rank(head) and !List.contains(meld, card)
     } else {
         low = List.fold(meld, 99, |acc, m| if rank(m) < acc { rank(m) } else { acc })
         high = List.fold(meld, 0, |acc, m| if rank(m) > acc { rank(m) } else { acc })
@@ -894,9 +894,9 @@ restore = |raw| match RocJson.decode(raw) {
                 held = List.concat(List.concat(list_at(hands, 0), list_at(hands, 1)), discard)
                 mover = List.len(list_at(hands, turn))
                 waiter = List.len(list_at(hands, 1 - turn))
-                cards_ok = List.len(held) == List.len(dealt) and distinct(held) == List.len(held) and List.all(held, |c| holds(dealt, c))
+                cards_ok = List.len(held) == List.len(dealt) and distinct(held) == List.len(held) and List.all(held, |c| List.contains(dealt, c))
                 sizes_ok = if phase == "discard" { mover == 11 and waiter == 10 } else if phase == "over" { mover + waiter >= 20 } else { mover == 10 and waiter == 10 }
-                taken_ok = taken == no_card or (phase == "discard" and holds(list_at(hands, turn), taken))
+                taken_ok = taken == no_card or (phase == "discard" and List.contains(list_at(hands, turn), taken))
                 scores_ok = if phase == "over" { winner < 2 and at(scores, winner) >= target } else { List.all(scores, |s| s < target) }
                 if !cards_ok or !sizes_ok or !taken_ok or !scores_ok {
                     init(0)
@@ -958,13 +958,13 @@ cards_in : Str -> List(U64)
 cards_in = |text| List.keep_if(List.map(List.keep_if(Str.split_on(text, " "), |w| w != ""), parse_card), |c| c < 52)
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| List.contains(cards, c))
 
 without : List(U64), U64 -> List(U64)
 without = |cards, card| List.keep_if(cards, |c| c != card)
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Seats and small helpers ---------------------------------------------------
 
@@ -982,9 +982,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
 
-holds : List(U64), U64 -> Bool
-holds = |list, card| List.any(list, |x| x == card)
-
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
@@ -996,7 +993,6 @@ json_num = |v| match RocJson.as_number(v) {
     Ok(s) => RocText.digits_u64_or(s, 12, 0)
     Err(_) => 0
 }
-
 
 # --- Tests ---------------------------------------------------------------------
 

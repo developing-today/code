@@ -14,7 +14,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -489,29 +489,13 @@ header_lines = |name, value| match find_header(name) {
     Err(_) => []
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## With no challenge state the snapshot is the legacy canonical command
 ## form. Challenge snapshots ("hsq1 ...") carry the numeric game fields in
 ## the space-separated head, then a length-prefixed payload of message,
 ## previous message and the legacy utility snapshot, so arbitrary message
 ## or header text round-trips exactly.
-snapshot_body : Model -> Str
-snapshot_body = |m| if hs_game_default(m) {
+snapshot : Model -> Str
+snapshot = |m| if hs_game_default(m) {
     hs_utility_snapshot(m)
 } else {
     head = Str.join_with(
@@ -579,8 +563,8 @@ hs_game_default = |m|
 hs_bool_num : Bool -> U64
 hs_bool_num = |b| if b { 1 } else { 0 }
 
-restore_body : Str -> Model
-restore_body = |text| if Str.starts_with(text, "hsq1 ") {
+restore : Str -> Model
+restore = |text| if Str.starts_with(text, "hsq1 ") {
     hs_restore_game(text)
 } else {
     known = Str.starts_with(text, "status ") or Str.starts_with(text, "header ") or Str.starts_with(text, "codes ")
@@ -950,14 +934,14 @@ expect !update(init(0), 1, "lookup 404").ok
 expect lines(update(example(init(0)), 1, "status 999")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot_body(example(init(0))) == "status 404"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect snapshot_body(update(init(0), 1, "header cache-control: max-age=60")) == "header Cache-Control: max-age=60"
-expect restore_body("header Cache-Control: max-age=60") == update(init(0), 1, "header cache-control: max-age=60")
-expect restore_body(snapshot_body(update(init(0), 1, "codes 4"))) == update(init(0), 1, "codes 4xx")
-expect restore_body(snapshot_body(update(init(0), 1, "header ETag"))) == update(init(0), 1, "header ETag")
-expect restore_body("") == init(0) and snapshot_body(init(0)) == "" and restore_body("status 999") == init(0) and restore_body("help") == init(0)
-expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
+expect snapshot(example(init(0))) == "status 404"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect snapshot(update(init(0), 1, "header cache-control: max-age=60")) == "header Cache-Control: max-age=60"
+expect restore("header Cache-Control: max-age=60") == update(init(0), 1, "header cache-control: max-age=60")
+expect restore(snapshot(update(init(0), 1, "codes 4"))) == update(init(0), 1, "codes 4xx")
+expect restore(snapshot(update(init(0), 1, "header ETag"))) == update(init(0), 1, "header ETag")
+expect restore("") == init(0) and snapshot(init(0)) == "" and restore("status 999") == init(0) and restore("help") == init(0)
+expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "HTTP Status & Header Reference") and Str.contains(records(example(init(0))), "404 Not Found")
 expect Str.contains(stdio_view(update(init(0), 1, "header Cache-Control: max-age=60")), "a 60-second (1m) freshness lifetime")
 # Challenge mode: campaign 1 answers are 3,2,2,2,3,2 (bare and answer forms).
@@ -992,6 +976,6 @@ expect Str.contains(view(init(0)), "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] 
 expect List.contains(lines(hs_run(init(0), ["play"])), "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]")
 expect !hs_run(init(0), ["answer 2"]).ok and !hs_run(init(0), ["play", "answer 9"]).ok
 # Challenge snapshots round-trip mid-game; legacy snapshots restore game-off.
-expect restore_body(snapshot_body(hs_run(init(0), ["play", "3", "hint"]))) == hs_run(init(0), ["play", "3", "hint"])
-expect restore_body(snapshot_body(hs_run(init(0), ["status 404", "play", "1"]))) == hs_run(init(0), ["status 404", "play", "1"])
-expect restore_body("status 404").game_state == 0 and restore_body("codes 4xx").game_state == 0 and snapshot_body(hs_run(init(0), ["play", "quit"])) == ""
+expect restore(snapshot(hs_run(init(0), ["play", "3", "hint"]))) == hs_run(init(0), ["play", "3", "hint"])
+expect restore(snapshot(hs_run(init(0), ["status 404", "play", "1"]))) == hs_run(init(0), ["status 404", "play", "1"])
+expect restore("status 404").game_state == 0 and restore("codes 4xx").game_state == 0 and snapshot(hs_run(init(0), ["play", "quit"])) == ""

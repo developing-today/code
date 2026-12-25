@@ -8,12 +8,12 @@ import midway.Tape
 
 # Three ghost racers run the same six sectors. Every intermediate
 # cell counts even at boost speed. Cars can pass through each other.
-Pilot : { lane : U64, row : U64, gates : U64, hits : U64, power : U64 }
+Pilot : { lane : U64, row : U64, gates : U64, gate_points : U64, hits : U64, power : U64 }
 
 Model : {
     seed : U64, difficulty : U64, driver : Pilot, amber : Pilot, blue : Pilot,
     turns : U64, phase : Str, path : Str,
-    attempts : List(Overlay.Attempt), inspect : Str, paused : Bool,
+    attempts : List(Overlay.Attempt), inspect : Str, paused : Bool, notice : Str,
 }
 
 
@@ -45,40 +45,109 @@ wants = |m| {
 level : Model -> Str
 level = |m| Record.level_name(m.difficulty)
 
-## Word/button aliases canonicalise to the tape keys, so the declared
-## [Go] [Brake] [Boost] [Shift L/R] buttons and arrow keys actually drive.
+## Every declared button label parses verbatim: brackets, spaces and
+## case are stripped ("[Shift L]", "SHIFT LEFT", "shiftl" all drive),
+## so the button row, the text box and the Quake terminal share one path.
+normalize : Str -> Str
+normalize = |raw|
+    List.fold(Str.to_utf8(raw), "", |acc, b|
+        if b == 91 or b == 93 or b == 32 or b == 9 {
+            acc
+        } else if b >= 65 and b <= 90 {
+            "${acc}${RocText.text_of([b + 32])}"
+        } else {
+            "${acc}${RocText.text_of([b])}"
+        }
+    )
+
 alias : Str -> Str
 alias = |key|
-    if key == "go" or key == "up" { "w" }
-    else if key == "brake" or key == "down" { "s" }
-    else if key == "boost" { "x" }
-    else if key == "shift l" or key == "left" { "q" }
-    else if key == "shift r" or key == "right" { "e" }
-    else if key == "steer l" { "a" }
-    else if key == "steer r" { "d" }
+    if key == "go" or key == "up" or key == "forward" or key == "cruise" or key == "step" { "w" }
+    else if key == "brake" or key == "down" or key == "slow" { "s" }
+    else if key == "boost" or key == "turbo" { "x" }
+    else if key == "shiftl" or key == "shiftleft" or key == "left" { "q" }
+    else if key == "shiftr" or key == "shiftright" or key == "right" { "e" }
+    else if key == "steerl" or key == "steerleft" { "a" }
+    else if key == "steerr" or key == "steerright" { "d" }
+    else if key == "skill" or key == "difficulty" { "v" }
+    else if key == "ppause" { "pause" }
+    else if key == "presume" { "resume" }
+    else if key == "restart" { "retry" }
+    else if key == "newgame" { "reset" }
+    else if key == "nextrace" or key == "mirror" { "next" }
+    else if key == "tip" { "hint" }
+    else if key == "commands" { "help" }
+    else if key == "replay" { "trace" }
     else { key }
+
+## Contextual advice for [Hint]: names the exact lane, wall row and move.
+hint_text : Model -> Str
+hint_text = |m| {
+    lane = gate(m.seed, m.driver.row)
+    sector = m.driver.row / 8
+    wall = if m.driver.row % 8 < 4 { sector * 8 + 4 } else { (sector + 1) * 8 + 4 }
+    danger = if m.driver.hits == 2 { "Hull critical: one more impact ends it. " } else { "" }
+    if m.phase == "won" {
+        "Hint: [Next] for the mirror track, [Retry] to chase an S grade (clean win in 18 turns or fewer), [Reset] for this track again."
+    } else if m.phase == "lost" {
+        "Hint: [Retry] and shift (free, Q/E) into the gate lane before each wall at rows 4/12/20/28/36/44; [Brake] if unsure, [Boost] only while lined up with the gate."
+    } else if m.paused {
+        "Hint: [Resume] to restart the clock; the next gate is lane ${lane.to_str()} at row ${wall.to_str()}."
+    } else if m.driver.row > 44 {
+        "Hint: ${danger}final stretch, no more gates: [Boost] if charged, otherwise [Go] straight for row 48."
+    } else if m.driver.lane != lane {
+        shift = if m.driver.lane < lane { "[Shift R]" } else { "[Shift L]" }
+        "Hint: ${danger}${shift} into gate lane ${lane.to_str()} before the wall at row ${wall.to_str()} (shifting is free), then [Go] and stay in lane for the + charge two rows later."
+    } else if m.driver.power > 0 and wall <= m.driver.row + 4 {
+        "Hint: ${danger}lined up with gate lane ${lane.to_str()} and charged: [Boost] through the wall at row ${wall.to_str()}, staying in lane to collect the + charge."
+    } else {
+        "Hint: ${danger}hold lane ${lane.to_str()} through the gate at row ${wall.to_str()} and the + charge at row ${(wall + 2).to_str()}; save [Boost] until you are lined up."
+    }
+}
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    key = alias(raw)
-    if key == "reset" { { ..init(m.seed), difficulty: m.difficulty } }
-    else if key == "next" and m.phase != "in_progress" {
-        { ..init(m.seed + 1), difficulty: m.difficulty, attempts: m.attempts }
+    key = alias(normalize(raw))
+    # The host beat payload is matched raw first, so normalising text
+    # commands can never mangle its exact JSON spelling.
+    if m.phase == "in_progress" and !m.paused and m.turns > 0 and RocCap.is_beat(raw) {
+        { ..step(m, "w"), inspect: "" }
+    }
+    else if key == "reset" { { ..init(m.seed), difficulty: m.difficulty } }
+    else if key == "next" {
+        if m.phase != "in_progress" {
+            { ..init(m.seed + 1), difficulty: m.difficulty, attempts: m.attempts, notice: "Mirror track: gates flip sides. Same skill, fresh hull." }
+        } else {
+            { ..m, notice: "Next unlocks after the finish: win, wreck or get outpaced first." }
+        }
     }
     else if key == "retry" { retry_run(m) }
+    else if key == "hint" { { ..m, inspect: "", notice: hint_text(m) } }
     else if key == "trace" { { ..m, inspect: if m.inspect == "trace" { "" } else { "trace" } } }
     else if key == "graph" { { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } } }
     else if key == "help" or key == "?" { { ..m, inspect: if m.inspect == "help" { "" } else { "help" } } }
     else if m.phase != "in_progress" { m }
     else if key == "pause" { { ..m, paused: Bool.True, inspect: "" } }
     else if key == "resume" { { ..m, paused: Bool.False, inspect: "" } }
-    else if key == "p" or key == "P" { { ..m, paused: !m.paused, inspect: "" } }
+    else if key == "p" { { ..m, paused: !m.paused, inspect: "" } }
     else if m.paused { m }
     else if m.turns > 0 and RocCap.is_beat(key) { { ..step(m, "w"), inspect: "" } }
-    else if key == "v" and m.path == "" {
-        { ..m, difficulty: 1 + m.difficulty % 3, inspect: "" }
+    else if key == "v" {
+        if m.turns == 0 {
+            # No stored notice here: difficulty is in the snapshot header,
+            # so the view derives the skill line and restore stays exact.
+            { ..m, difficulty: 1 + m.difficulty % 3, inspect: "" }
+        } else {
+            { ..m, notice: "Skill is locked once the race starts: [Retry] or [Reset], then [Skill] before moving." }
+        }
     }
-    else { { ..step(m, key), inspect: "" } }
+    else if key == "a" or key == "d" or key == "w" or key == "s" or key == "x" or key == "q" or key == "e" {
+        { ..step(m, key), inspect: "" }
+    }
+    else if List.len(Str.to_utf8(key)) > 1 and key != "tick" and !RocCap.is_beat(key) {
+        { ..m, notice: "Unknown command \"${raw}\": try [Go] [Boost] [Shift L] [Hint] [Help]." }
+    }
+    else { m }
 }
 
 pilot_frame : U64, Pilot, Str -> Overlay.Frame
@@ -220,16 +289,16 @@ retry_run = |m| {
             Overlay.add_attempt(tl, race.driver).attempts
         }
     fresh = init(m.seed)
-    { ..fresh, difficulty: m.difficulty, attempts: next_attempts, inspect: "" }
+    { ..fresh, difficulty: m.difficulty, attempts: next_attempts, inspect: "", notice: "Retry: same track and skill, ghost of the last attempt archived." }
 }
 
 records : Model -> Str
 records = |m| {
     points = score(m).to_str()
     paused_json = if m.paused { "true" } else { "false" }
-    summary = "Comet Rally ${m.phase} on ${level(m)}, ${points} points"
+    summary = "Comet Rally ${m.phase} on ${level(m)}, ${points} points, grade ${grade(m)}"
     result = "{\"app_id\":\"comet-rally\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"paused\":${paused_json},\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"paused\":${paused_json},\"grade\":${JsonText.quote(grade(m))},\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
@@ -273,13 +342,13 @@ restore = |text| {
 
 
 car : U64 -> Pilot
-car = |lane| { lane: lane, row: 0, gates: 0, hits: 0, power: 1 }
+car = |lane| { lane: lane, row: 0, gates: 0, gate_points: 0, hits: 0, power: 1 }
 
 init : U64 -> Model
 init = |seed| {
     seed: seed % 2, difficulty: 2, driver: car(2), amber: car(1), blue: car(3),
     turns: 0, phase: "in_progress", path: "",
-    attempts: [], inspect: "", paused: Bool.False,
+    attempts: [], inspect: "", paused: Bool.False, notice: "",
 }
 
 gate : U64, U64 -> U64
@@ -308,8 +377,11 @@ cross = |seed, p|
             else if glyph == "+" and p.power < 2 { p.power + 1 }
             else { p.power }
         gates = if glyph == "*" { p.gates + 1 } else { p.gates }
+        # Later gates pay more (50, 60, ... 100): the back half of the
+        # course is where the score -- and the rival pace -- escalates.
+        gate_points = if glyph == "*" { p.gate_points + 50 + (row / 8) * 10 } else { p.gate_points }
         hits = if glyph == "#" { p.hits + 1 } else { p.hits }
-        { ..p, row: row, gates: gates, hits: hits, power: power }
+        { ..p, row: row, gates: gates, gate_points: gate_points, hits: hits, power: power }
     }
 
 drive : U64, Pilot, Str -> Pilot
@@ -351,8 +423,14 @@ step = |m, key|
         lane = if key == "q" and m.driver.lane > 0 { m.driver.lane - 1 }
             else if key == "e" and m.driver.lane < 4 { m.driver.lane + 1 }
             else { m.driver.lane }
-        if lane == m.driver.lane { m } else { { ..m, driver: { ..m.driver, lane }, path: "${m.path}${key}" } }
-    } else if key == "a" or key == "d" or key == "w" or key == "s" or (key == "x" and m.driver.power > 0) {
+        if lane == m.driver.lane {
+            { ..m, notice: "Edge of the track: already in lane ${lane.to_str()}. Next gate is lane ${gate(m.seed, m.driver.row).to_str()}." }
+        } else {
+            { ..m, driver: { ..m.driver, lane }, path: "${m.path}${key}", notice: "Shifted to lane ${lane.to_str()} (free). Next gate is lane ${gate(m.seed, m.driver.row).to_str()}." }
+        }
+    } else if key == "x" and m.driver.power == 0 {
+        { ..m, notice: "No charge to boost: pass a gate (*) and stay in its lane for the + recharge." }
+    } else if key == "a" or key == "d" or key == "w" or key == "s" or key == "x" {
         driver = drive(m.seed, m.driver, key)
         amber = rival(m, m.amber, 0)
         blue = rival(m, m.blue, 1)
@@ -361,17 +439,40 @@ step = |m, key|
             else if driver.row == 48 { "won" }
             else if amber.row == 48 or blue.row == 48 { "lost" }
             else { "in_progress" }
-        {
+        moved = {
             ..m, driver: driver, amber: amber, blue: blue,
             phase: phase, turns: m.turns + 1, path: "${m.path}${key}",
         }
+        lead = if amber.row > blue.row { amber.row } else { blue.row }
+        notice =
+            if phase == "won" { "Finish! Grade ${grade(moved)}, ${score(moved).to_str()} pts in ${moved.turns.to_str()} turns. [Next] mirror track, [Retry] chase a better grade." }
+            else if driver.hits == 3 { "Impact! Hull cracked at row ${driver.row.to_str()}/48. [Retry] or [Reset]." }
+            else if phase == "lost" { "A rival reached row 48 first. [Retry], [Reset] or [Next]." }
+            else if driver.hits > m.driver.hits { "Impact! Hull ${(3 - driver.hits).to_str()}/3, power drained. Next gate is lane ${gate(m.seed, driver.row).to_str()}." }
+            else if driver.gates > m.driver.gates { "Gate cleared (+${(driver.gate_points - m.driver.gate_points).to_str()} pts): stay in lane for the + charge." }
+            else if driver.power > m.driver.power { "Charge collected: power ${driver.power.to_str()}/2. [Boost] is ready." }
+            else if key == "x" { "Boost! Row ${driver.row.to_str()}/48, power ${driver.power.to_str()}/2." }
+            else if lead > driver.row + 6 { "DANGER: a rival leads by ${(lead - driver.row).to_str()} rows. [Boost] through the next gate (lane ${gate(m.seed, driver.row).to_str()})." }
+            else { "Row ${driver.row.to_str()}/48, sector ${(driver.row / 8 + 1).to_str()}/6. Next gate is lane ${gate(m.seed, driver.row).to_str()}." }
+        { ..moved, notice: notice }
     } else { m }
 
 score : Model -> U64
 score = |m| {
     bonus = if m.phase == "won" { 100 + 48 - m.turns + (3 - m.driver.hits) * 20 } else { 0 }
-    m.driver.row * 5 + m.driver.gates * 50 + bonus
+    m.driver.row * 5 + m.driver.gate_points + bonus
 }
+
+## S is a clean win in 18 turns or fewer; a win always grades B or
+## better, and a loss still grades by how deep into the course you got.
+grade : Model -> Str
+grade = |m|
+    if m.phase == "won" and m.driver.hits == 0 and m.turns <= 18 { "S" }
+    else if m.phase == "won" and score(m) >= 700 { "A" }
+    else if m.phase == "won" { "B" }
+    else if m.driver.row >= 40 { "C" }
+    else if m.driver.row >= 24 { "D" }
+    else { "E" }
 
 tile : Model, U64, U64 -> Str
 tile = |m, row, lane| {
@@ -390,7 +491,7 @@ view = |m| {
     } else if m.inspect == "graph" {
         graph_records_json(m)
     } else if m.inspect == "help" {
-        "COMET RALLY  HELP\nControls: Q/E shift lane (free)  A/D steer+go  W go  S brake  X boost\nP/pause freezes race clock. V cycles skill before play.\nRetry records your ghost trace; Reset restarts this seed.\nSend ? or help again, or take any action, to resume view."
+        "COMET RALLY  HELP\nGoal: reach row 48 before Amber and Blue. Pass each * gate (later gates pay more), stay in lane for the + charge, avoid # debris: 3 impacts crack your hull.\nControls: Q/E or Shift L/R shift lane (free)  A/D or Steer L/R steer+go  W/Go/Step go  S/Brake brake  X/Boost boost (spends a charge)\nWords work in any case, with or without brackets: [Boost], BOOST and boost are the same command. Arrows: Up go, Down brake, Left/Right shift.\nP/Pause freezes the race clock, Resume restarts it. V/Skill cycles Normal/Hard/Easy before your first move. Hint gives the exact next move.\nRetry archives your ghost trace and restarts this track; Reset restarts this track keeping skill; Next (after a finish) starts the mirror track.\nGrade: S clean win in 18 turns or fewer, A/B other wins, C/D/E by distance.\nButtons: [Shift L] [Shift R] [Steer L] [Steer R] [Go] [Brake] [Boost] [Step] [Skill] [Pause] [Hint] [Retry] [Reset] [Next] [Trace] [Graph] [Help]\nSend ? or help again, or take any action, to resume view."
     } else {
         # Camera clamps at the finish: near row 48 the view stops scrolling
         # past the line instead of filling with blank rows beyond it.
@@ -403,20 +504,27 @@ view = |m| {
         })
         board = Str.join_with(rows, "\n")
         paused_tag = if m.paused { "  PAUSED" } else { "" }
+        sector = if m.driver.row >= 48 { 6 } else { m.driver.row / 8 + 1 }
         hint =
-            if m.phase == "won" { "WIN! First over the line. Next for the mirror track." }
+            if m.phase == "won" { "WIN! First over the line, grade ${grade(m)}. Next for the mirror track, Retry to chase S." }
             else if m.driver.hits == 3 { "Hull cracked. Use Retry or Reset below." }
             else if m.phase == "lost" { "Outpaced. Next for the mirror track, Retry or Reset below." }
-            else if m.paused { "PAUSED — P/pause resume, Retry/Reset restart." }
-            else if m.driver.hits == 2 { "DANGER: hull critical — one more impact ends the race. Next gate lane ${gate(m.seed, m.driver.row).to_str()}." }
-            else if m.amber.row > m.driver.row + 6 or m.blue.row > m.driver.row + 6 { "DANGER: a rival is pulling away — boost through the next gate (lane ${gate(m.seed, m.driver.row).to_str()})." }
+            else if m.paused { "PAUSED -- Resume restarts the clock, Retry/Reset restart the race." }
+            else if m.driver.hits == 2 { "DANGER: hull critical -- one more impact ends the race. Next gate lane ${gate(m.seed, m.driver.row).to_str()}." }
+            else if m.amber.row > m.driver.row + 6 or m.blue.row > m.driver.row + 6 { "DANGER: a rival is pulling away -- boost through the next gate (lane ${gate(m.seed, m.driver.row).to_str()})." }
+            else if m.driver.row >= 40 { "Final sector: rivals boost almost every sector now. Next gate lane ${gate(m.seed, m.driver.row).to_str()} pays 100 pts." }
             else { "Goal: row 48 first. Next gate lane ${gate(m.seed, m.driver.row).to_str()}  * gate  + charge  # impact" }
-        controls = "Controls: Q/E shift  A/D steer+go  W go  S brake  X boost  V skill  P pause  ? help"
+        notice_line =
+            if m.notice != "" { "\nNotice: ${m.notice}" }
+            else if m.turns == 0 and m.phase == "in_progress" { "\nSkill ${level(m)}: [Skill] cycles Normal/Hard/Easy before your first move; [Hint] for the opening move." }
+            else { "" }
+        controls = "Controls: Q/E shift (free)  A/D steer+go  W go  S brake  X boost  V skill  P pause  ? help -- words/brackets/any case work too"
         buttons =
-            if m.phase != "in_progress" { "[Next] [Retry] [Reset] [Trace] [Graph] [Help]" }
-            else if m.paused { "[P resume] [Retry] [Reset] [Help]" }
-            else { "[Shift L] [Shift R] [Go] [Brake] [Boost] [P pause] [Help] [Retry] [Reset] [Trace] [Graph]" }
-        "COMET RALLY  ${level(m)}  ${score(m).to_str()} pts${paused_tag}\n${board}\nYou ${m.driver.row.to_str()}/48  A ${m.amber.row.to_str()}  B ${m.blue.row.to_str()}\nPower ${m.driver.power.to_str()}  Hull ${(3 - m.driver.hits).to_str()}  Gates ${m.driver.gates.to_str()}/6\n${hint}\n${controls}\n${buttons}"
+            if m.phase != "in_progress" { "Buttons: [Next] [Retry] [Reset] [Hint] [Trace] [Graph] [Help]" }
+            else if m.paused { "Buttons: [Resume] [Hint] [Retry] [Reset] [Help]" }
+            else if m.turns == 0 { "Buttons: [Shift L] [Shift R] [Steer L] [Steer R] [Go] [Brake] [Boost] [Step] [Skill] [Pause] [Hint] [Help] [Retry] [Reset] [Trace] [Graph]" }
+            else { "Buttons: [Shift L] [Shift R] [Steer L] [Steer R] [Go] [Brake] [Boost] [Step] [Pause] [Hint] [Help] [Retry] [Reset] [Trace] [Graph]" }
+        "COMET RALLY  ${level(m)}  Sector ${sector.to_str()}/6  ${score(m).to_str()} pts  Grade ${grade(m)}${paused_tag}\n${board}\nYou ${m.driver.row.to_str()}/48  A ${m.amber.row.to_str()}  B ${m.blue.row.to_str()}\nPower ${m.driver.power.to_str()}  Hull ${(3 - m.driver.hits).to_str()}  Gates ${m.driver.gates.to_str()}/6${notice_line}\n${hint}\n${controls}\n${buttons}"
     }
 }
 
@@ -424,7 +532,7 @@ view = |m| {
 # to the gate and boost through the charger. Both mirrors finish.
 finish : Model
 finish = play(init(0), "awxdwxdwxawxawxdwx")
-expect finish.phase == "won" and finish.driver.row == 48 and finish.turns == 18 and score(finish) == 730
+expect finish.phase == "won" and finish.driver.row == 48 and finish.turns == 18 and score(finish) == 880
 expect finish.driver.hits == 0 and finish.driver.gates == 6 and finish.driver.power == 1
 expect play(init(1), "dwxawxawxdwxdwxawx").phase == "won"
 ## Q/E shift lanes for free between beats; the finish camera never shows
@@ -437,12 +545,12 @@ expect play(init(0), "vawxdwxdwxawxawxdwx").amber.row == 44
 expect play(init(0), "awxdwxdwxawxawxdwx").amber.row == 42
 expect play(init(0), "vvawxdwxdwxawxawxdwx").amber.row < 36
 expect play(init(0), "aw").driver.gates == 1 and play(init(0), "awx").driver.power == 1
-expect play(init(0), "x").driver.hits == 1 and play(init(0), "xx") == play(init(0), "x")
+expect play(init(0), "x").driver.hits == 1 and play(init(0), "xx").turns == play(init(0), "x").turns and Str.contains(play(init(0), "xx").notice, "No charge")
 expect play(init(0), "aaaaaaaaaaaaaaaa").phase == "lost"
 expect play(init(0), "aaaaaaaaaaaaaaaa").driver.hits == 3
 expect play(init(0), "ssssssssssssssssssssssss").phase == "lost"
 expect play(init(0), "ssssssssssssssssssssssss").driver.hits < 3
-expect play(init(0), "sv") == play(init(0), "s")
+expect play(init(0), "sv").driver == play(init(0), "s").driver and play(init(0), "sv").turns == play(init(0), "s").turns and Str.contains(play(init(0), "sv").notice, "Skill is locked")
 expect play(init(0), "s").driver.row == 1 and play(init(0), "w").driver.row == 2
 expect drive(0, car(4), "d").lane == 4 and drive(0, car(0), "a").lane == 0
 expect cell(1, 4, 3) == "*" and cell(0, 4, 3) == "#" and cell(0, 6, 1) == "+"
@@ -507,7 +615,7 @@ expect {
         and Str.contains(wants(paused), "\"subscribe\":[]")
         and Str.contains(wants(racing), "time.tick")
         and Str.contains(view(paused), "PAUSED")
-        and Str.contains(view(paused), "[P resume]")
+        and Str.contains(view(paused), "Buttons: [Resume]")
         and Str.contains(records(paused), "\"paused\":true")
         and restore(snapshot(paused)) == paused
         and restore("${snapshot(paused)}P") == init(0)
@@ -545,9 +653,66 @@ expect update(init(0), 1, "go") == update(init(0), 1, "w")
 expect {
     nxt = update(finish, 1, "next")
     nxt.seed == 1 and nxt.phase == "in_progress" and nxt.turns == 0
-        and update(init(0), 1, "next") == init(0)
+        and update(init(0), 1, "next").turns == 0 and Str.contains(update(init(0), 1, "next").notice, "Next unlocks")
         and Str.contains(view(finish), "[Next]")
 }
 expect update(play(init(0), "v"), 1, "reset").difficulty == 3
     and update(play(init(0), "v"), 1, "reset").seed == 0
 expect Str.contains(view(init(0)), "Goal: row 48 first. Next gate lane")
+
+# Lane VN: every declared button label parses verbatim (brackets/case/
+# spaces), uppercase and word aliases drive, and dead presses explain
+# themselves instead of silently doing nothing.
+expect update(init(0), 1, "[GO]") == update(init(0), 1, "w")
+    and update(init(0), 1, "W") == update(init(0), 1, "w")
+    and update(init(0), 1, "[Shift L]") == update(init(0), 1, "q")
+    and update(init(0), 1, "SHIFT RIGHT") == update(init(0), 1, "e")
+    and update(init(0), 1, "[Steer R]") == update(init(0), 1, "d")
+    and update(init(0), 1, "BRAKE") == update(init(0), 1, "s")
+    and update(init(0), 1, "[Boost]") == update(init(0), 1, "x")
+    and update(init(0), 1, "[Step]") == update(init(0), 1, "w")
+    and update(init(0), 1, "Up") == update(init(0), 1, "w")
+    and update(init(0), 1, "Down") == update(init(0), 1, "s")
+    and update(init(0), 1, "[Skill]").difficulty == 3
+    and update(update(init(0), 1, "[Pause]"), 1, "[Resume]").paused == Bool.False
+    and update(init(0), 1, "P PAUSE").paused
+    and Str.contains(view(init(0)), "Buttons: [Shift L] [Shift R] [Steer L] [Steer R] [Go] [Brake] [Boost] [Step] [Skill] [Pause] [Hint]")
+    and Str.contains(view(finish), "Buttons: [Next] [Retry] [Reset] [Hint] [Trace] [Graph] [Help]")
+expect {
+    hinted = update(init(0), 1, "[Hint]")
+    unknown = update(init(0), 1, "fly")
+    locked = update(play(init(0), "w"), 1, "SKILL")
+    shifted = update(play(init(0), "q"), 1, "skill")
+    early_next = update(init(0), 1, "[Next]")
+    hinted.turns == 0
+        and Str.contains(hinted.notice, "Hint:")
+        and Str.contains(hinted.notice, "gate lane 1")
+        and unknown.turns == 0
+        and Str.contains(unknown.notice, "Unknown command")
+        and Str.contains(locked.notice, "Skill is locked")
+        and shifted.difficulty == 3
+        and shifted.turns == 0
+        and Str.contains(early_next.notice, "Next unlocks")
+        and Str.contains(play(init(0), "qqq").notice, "Edge of the track")
+}
+
+# Lane VN: a full win driven only by verbatim button labels, a full
+# loss by braking, escalating gate pay, grades, and snapshot
+# round-trips of the finished and wrecked states.
+expect {
+    labels = ["[Steer L]", "[Go]", "[Boost]", "[Steer R]", "[Go]", "[Boost]", "[Steer R]", "[Go]", "[Boost]", "[Steer L]", "[Go]", "[Boost]", "[Steer L]", "[Go]", "[Boost]", "[Steer R]", "[Go]", "[Boost]"]
+    won = List.fold(labels, init(0), |m, label| update(m, 1, label))
+    braked = List.fold(List.repeat("[Brake]", 24), init(0), |m, label| update(m, 1, label))
+    wreck = play(init(0), "aaaaaaaaaaaaaaaa")
+    won == finish
+        and grade(won) == "S"
+        and won.driver.gate_points == 450
+        and Str.contains(won.notice, "Grade S")
+        and restore(snapshot(won)) == won
+        and braked.phase == "lost"
+        and braked.driver.hits < 3
+        and restore(snapshot(wreck)) == wreck
+        and grade(wreck) == "E"
+        and Str.contains(view(won), "Grade S")
+        and Str.contains(records(won), "\"grade\":\"S\"")
+}

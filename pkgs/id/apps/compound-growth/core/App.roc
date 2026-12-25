@@ -16,7 +16,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -579,29 +579,13 @@ canon = |word| if matches(word, ["challenge", "Challenge", "CHALLENGE", "[Challe
     word
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## Calculator-only snapshots keep the legacy `grow ...` form byte for byte,
 ## and legacy snapshots still restore. Challenge snapshots prefix the same
 ## calculator part (when present) with the game fields and append the
 ## message, so a mid-game state round-trips exactly; the target is
 ## recomputed from the level, and large cent amounts split at 10^6.
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot : Model -> Str
+snapshot = |m| {
     legacy = if m.years == 0 { "" } else { "grow ${decimal(m.principal)} ${decimal(m.rate)} ${m.years.to_str()} ${decimal(m.yearly)}" }
     if m.level == 0 {
         legacy
@@ -618,8 +602,8 @@ flag_text = |flag| if flag { "1" } else { "0" }
 snap_num : List(Str), U64 -> U64
 snap_num = |words, index| Portions.amount(Commands.arg(words, index), 0)
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     parts = Str.split_on(text, " | ")
     words = clean_words(List.get(parts, 0) ?? "")
     if Commands.arg(words, 0) == "quest" {
@@ -686,11 +670,11 @@ expect update(init(0), 1, "grow 999999.99 100 50 999999.99").message == "The bal
 expect lines(update(example(init(0)), 1, "grow 100 7 0")) == lines(example(init(0)))
 expect lines(init(0)) == [] and init(0).ok
 # Snapshots restore the same state and view.
-expect snapshot_body(example(init(0))) == "grow 10000.00 7.00 10 0.00"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "grow 1000 10 3 100"))) == update(init(0), 1, "grow 1000 10 3 100")
-expect restore_body("") == init(0) and restore_body("plant 1 2 3") == init(0) and snapshot_body(init(0)) == ""
-expect view(restore_body(snapshot_body(example(init(0))))) == view(example(init(0)))
+expect snapshot(example(init(0))) == "grow 10000.00 7.00 10 0.00"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "grow 1000 10 3 100"))) == update(init(0), 1, "grow 1000 10 3 100")
+expect restore("") == init(0) and restore("plant 1 2 3") == init(0) and snapshot(init(0)) == ""
+expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "Compound Growth") and Str.contains(records(example(init(0))), "$19,671.51 after 10 years")
 expect Str.contains(stdio_view(example(init(0))), "Year 10: $19,671.51")
 # Challenge oracles by hand: level 1 secret is $50 a year at 5% for 5 years
@@ -726,6 +710,6 @@ expect update(update(init(0), 1, "challenge"), 1, "giveup").status == 3 and upda
 expect update(update(update(init(0), 1, "Play"), 1, "try 50 5 5"), 1, "Next").level == 2
 expect update(update(init(0), 1, "[Challenge]"), 1, "[Hint]").hints == 1
 expect update(update(init(0), 1, "challenge"), 1, "grow 1000 10 3 100").level == 1 and update(update(init(0), 1, "challenge"), 1, "grow 1000 10 3 100").moves_left == 7 and Str.contains(view(update(update(init(0), 1, "challenge"), 1, "grow 1000 10 3 100")), "$1,662.00 after 3 years")
-expect restore_body("grow 10000.00 7.00 10 0.00") == example(init(0))
-expect restore_body(snapshot_body(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "hint"))) == update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "hint")
-expect restore_body(snapshot_body(update(example(init(0)), 1, "challenge"))) == update(example(init(0)), 1, "challenge")
+expect restore("grow 10000.00 7.00 10 0.00") == example(init(0))
+expect restore(snapshot(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "hint"))) == update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "hint")
+expect restore(snapshot(update(example(init(0)), 1, "challenge"))) == update(example(init(0)), 1, "challenge")

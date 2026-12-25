@@ -355,7 +355,11 @@ impl IntranetDeclaration {
         if self.overlay_peers.iter().any(std::string::String::is_empty) {
             return Err(IntranetError::EmptyIdentity("overlay peer"));
         }
-        if self.mtls_identities.iter().any(std::string::String::is_empty) {
+        if self
+            .mtls_identities
+            .iter()
+            .any(std::string::String::is_empty)
+        {
             return Err(IntranetError::EmptyIdentity("mTLS identity"));
         }
         if self.idp_issuers.iter().any(std::string::String::is_empty) {
@@ -631,16 +635,17 @@ pub fn gate_generic_activity(
     }
 
     let predicate = evaluate_network(declaration, point, evidence);
-    let mut outcome = adapt(&predicate, declaration.failure, evidence.ip_only());
-    if matches!(predicate, PredicateResult::Satisfied { .. })
+    let outcome = if matches!(predicate, PredicateResult::Satisfied { .. })
         && !step_up_live
         && step_up_trigger.is_some_and(|e| declaration.step_up.events.contains(&e))
     {
-        outcome = FrameworkOutcome::StepUp {
+        FrameworkOutcome::StepUp {
             placement: Vec::new(),
             assurance: Vec::new(),
-        };
-    }
+        }
+    } else {
+        adapt(&predicate, declaration.failure, evidence.ip_only())
+    };
     let log_entry = if matches!(outcome, FrameworkOutcome::Allow) {
         None
     } else {

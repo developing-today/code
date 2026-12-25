@@ -19,7 +19,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -296,24 +296,8 @@ compare_slots = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     plain = plain_snapshot(m)
     if m.round == 0 {
         plain
@@ -334,8 +318,8 @@ plain_snapshot = |m| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "ch1\n") {
         restore_challenge(text)
     } else {
@@ -593,25 +577,25 @@ expect lines(example(init(0))) == [
     "At 50%: 960 by 540 px (45.9 PPI on this panel)",
 ]
 ## A 3-4-5 triangle is exact, including its portrait aspect.
-expect lines(restore_body("screen 3 4 5")) == [
+expect lines(restore("screen 3 4 5")) == [
     "Density: 1.0 PPI", "Aspect ratio: 3:4", "Physical size: 3.00 by 4.00 in",
     "At 100%: 3 by 4 px (1.0 PPI on this panel)",
 ]
-expect lines(init(0)) == [] and snapshot_body(init(0)) == ""
-expect snapshot_body(restore_body("screen 16384 16384 1000.00 400")) == "screen 16384 16384 1000.00 400"
-expect Commands.arg(lines(restore_body("screen 16384 16384 1000 400")), 3) == "At 400%: 65536 by 65536 px (92.7 PPI on this panel)"
-expect List.all(["screen 0 1 1", "screen 1 16385 1", "screen 1.5 12 2", "screen 1 1 0", "screen 1 1 1000.01", "screen 1 1 2.123", "screen 1 1 2 0", "screen 1 1 2 401", "screen 1 nope 2", "screen 1 1"], |text| !restore_body(text).ok)
+expect lines(init(0)) == [] and snapshot(init(0)) == ""
+expect snapshot(restore("screen 16384 16384 1000.00 400")) == "screen 16384 16384 1000.00 400"
+expect Commands.arg(lines(restore("screen 16384 16384 1000 400")), 3) == "At 400%: 65536 by 65536 px (92.7 PPI on this panel)"
+expect List.all(["screen 0 1 1", "screen 1 16385 1", "screen 1.5 12 2", "screen 1 1 0", "screen 1 1 1000.01", "screen 1 1 2.123", "screen 1 1 2 0", "screen 1 1 2 401", "screen 1 nope 2", "screen 1 1"], |text| !restore(text).ok)
 expect {
     m = example(init(3))
     rejected = update(m, 1, "screen not pixels")
-    !rejected.ok and snapshot_body(rejected) == snapshot_body(m) and lines(rejected) == lines(m)
-        and restore_body(snapshot_body(m)) == m and snapshot_body(update(m, 1, "reset")) == ""
+    !rejected.ok and snapshot(rejected) == snapshot(m) and lines(rejected) == lines(m)
+        and restore(snapshot(m)) == m and snapshot(update(m, 1, "reset")) == ""
         and Str.contains(records(m), app_id) and Str.contains(stdio_view(m), title)
         and Str.contains(view(m), title) and wants(m) == "{}"
 }
 
 ## Workspace oracles: presets, history ring, A/B compare, undo/redo, exports, ws1 snapshot, ASCII view.
-expect snapshot_body(example(init(0))) == "screen 1920 1080 24.00 50"
+expect snapshot(example(init(0))) == "screen 1920 1080 24.00 50"
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save desktop")
@@ -676,17 +660,17 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "screen 2560 1440 27 100")
     m5 = update(m4, 1, "pin b")
-    restored = restore_body(snapshot_body(m5))
-    Str.starts_with(snapshot_body(m5), "ws1\n") and
+    restored = restore(snapshot(m5))
+    Str.starts_with(snapshot(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }
 expect {
-    restore_body("ws1\nbad") == init(0) and
-        restore_body("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore_body("ws1\nstate\tscreen 0 1 1\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
-        restore_body("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
-        restore_body("bad data") == init(0)
+    restore("ws1\nbad") == init(0) and
+        restore("ws1\nstate\t%ZZ\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore("ws1\nstate\tscreen 0 1 1\ncaps\t32\t64\t1\nactive\t\t") == init(0) and
+        restore("ws1\nstate\t\ncaps\t32\t64\t0\nactive\t\t") == init(0) and
+        restore("bad data") == init(0)
 }
 expect {
     m0 = init(0)
@@ -711,7 +695,7 @@ expect !update(init(0), 1, "pin c").ok
 expect !update(init(0), 1, "history extra").ok
 expect !update(init(0), 1, "undo extra").ok
 expect !update(init(0), 1, "redo extra").ok
-expect Str.contains(Commands.arg(lines(restore_body("screen 3840 2160 32 100")), 0), "137.7 PPI")
+expect Str.contains(Commands.arg(lines(restore("screen 3840 2160 32 100")), 0), "137.7 PPI")
 
 ## Challenge oracles: start, win, wrong/lose, hint, escalation, full win, snapshot.
 expect {
@@ -761,15 +745,15 @@ expect {
     m2 = update(m1, 1, "answer 92")
     m3 = update(m2, 1, "next")
     m4 = update(m3, 1, "hint")
-    restored = restore_body(snapshot_body(m4))
-    Str.starts_with(snapshot_body(m4), "ch1\n") and snapshot_body(restored) == snapshot_body(m4) and
+    restored = restore(snapshot(m4))
+    Str.starts_with(snapshot(m4), "ch1\n") and snapshot(restored) == snapshot(m4) and
         restored.round == 2 and restored.score == 85 and restored.hints == 1 and
         lines(restored) == lines(m4) and restored.workspace == m4.workspace
 }
 expect {
-    legacy = restore_body("screen 1920 1080 24.00 50")
-    legacy.round == 0 and snapshot_body(legacy) == "screen 1920 1080 24.00 50" and
-        restore_body("ch1\n9 9 0 0 0 0 3 0\n") == init(0) and
+    legacy = restore("screen 1920 1080 24.00 50")
+    legacy.round == 0 and snapshot(legacy) == "screen 1920 1080 24.00 50" and
+        restore("ch1\n9 9 0 0 0 0 3 0\n") == init(0) and
         !update(init(0), 1, "answer 92").ok and
         update(init(0), 1, "next").round == 1
 }

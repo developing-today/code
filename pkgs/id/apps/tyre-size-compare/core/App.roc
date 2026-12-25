@@ -17,7 +17,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -299,41 +299,7 @@ active_entry : Model, Str, Str -> Workspace.Entry
 active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| {
-    slot = Commands.arg(words, 1)
-    if List.len(words) == 2 and slot == "clear" {
-        workspace = Workspace.clear_slots(model.workspace)
-        { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
-    } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = num(Commands.arg(words, 2))
-        if seq == 0 or seq == Portions.invalid {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Enter a positive history sequence number after pin ${slot}." }
-        } else {
-            side = if slot == "a" { SlotA } else { SlotB }
-            label = if slot == "a" { "A" } else { "B" }
-            match Workspace.pin_recent(model.workspace, side, seq) {
-                Err(HistoryEntryNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "History entry #${seq.to_str()} not found." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned #${seq.to_str()} to slot ${label}." }
-            }
-        }
-    } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a|b <seq>, or pin clear." }
-    } else {
-        current = legacy_snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a comparison before pinning a slot." }
-        } else {
-            entry = active_entry(model, current, summary_text(model))
-            if slot == "a" {
-                workspace = Workspace.pin_slot_a(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current comparison to slot A." }
-            } else {
-                workspace = Workspace.pin_slot_b(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current comparison to slot B." }
-            }
-        }
-    }
-}
+handle_pin = |model, words| WorkspaceCommands.pin_history(model, words, legacy_snapshot(model), |current| active_entry(model, current, summary_text(model)))
 
 format_slot : Str, Workspace.Slot -> Str
 format_slot = |label, slot| Workspace.format_slot(label, slot)
@@ -567,24 +533,8 @@ is_clean_ascii_78 = |text| {
 legacy_snapshot : Model -> Str
 legacy_snapshot = |model| Str.join_with(model.words, " ")
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     legacy = legacy_snapshot(model)
     if model.challenge == no_challenge {
         legacy
@@ -598,14 +548,14 @@ snapshot_body = |model| {
 ## no challenge. A challenge wraps that same legacy snapshot in a "ts2"
 ## envelope carrying the challenge record, the ok flag and the one-line
 ## message, so a game survives a round trip.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "ts2\n") {
         parts = Str.split_on(text, "\n")
         inner = Str.join_with(List.drop_first(parts, 3), "\n")
         match decode_challenge(Commands.arg(parts, 1)) {
             Ok(saved) => {
-                base = restore_body(inner)
+                base = restore(inner)
                 stored = Commands.arg(parts, 2)
                 message = if Str.starts_with(stored, "msg\t") {
                     Str.join_with(List.drop_first(Str.split_on(stored, "\t"), 1), "\t")
@@ -897,11 +847,11 @@ expect !update(init(0), 1, "compare 225 19 17 235 60 17 100").ok
 expect !update(init(0), 1, "compare 225 65 9 235 60 17 100").ok
 expect !update(init(0), 1, "compare 225 65 17 235 60 17 301").ok
 expect !update(init(0), 1, "compare 225 65 17").ok
-expect snapshot_body(restore_body("compare 0225 65 17 235 60 17 100")) == "compare 225 65 17 235 60 17 100"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("garbage input") == init(0)
-expect restore_body("") == init(0)
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect snapshot(restore("compare 0225 65 17 235 60 17 100")) == "compare 225 65 17 235 60 17 100"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("garbage input") == init(0)
+expect restore("") == init(0)
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(records(example(init(0))), "713.8 mm")
 expect Str.contains(view(example(init(0))), "Tyre Size Comparator")
 expect Str.contains(stdio_view(example(init(0))), "713.8 mm")
@@ -917,9 +867,9 @@ expect {
     m5 = update(m4, 1, "preset del sedan")
     m6 = update(m5, 1, "presets")
     List.len(lines(s0)) == 4
-        and s1.ok and snapshot_body(s1) == "compare 205 55 16 225 45 17 100"
+        and s1.ok and snapshot(s1) == "compare 205 55 16 225 45 17 100"
         and !update(s1, 1, "sample unknown").ok
-        and m1.ok and m4.ok and snapshot_body(m4) == "compare 205 55 16 225 45 17 100"
+        and m1.ok and m4.ok and snapshot(m4) == "compare 205 55 16 225 45 17 100"
         and List.any(lines(m3), |l| Str.contains(l, "sedan:"))
         and m5.ok and lines(m6) == ["No saved presets."]
         and !update(m5, 1, "preset load sedan").ok
@@ -953,11 +903,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot_body(u1) == "compare 205 55 16 225 45 17 100"
-        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
+    u1.ok and snapshot(u1) == "compare 205 55 16 225 45 17 100"
+        and u2.ok and snapshot(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot_body(r1) == "compare 205 55 16 225 45 17 100"
-        and r2.ok and snapshot_body(r2) == "compare 225 65 17 235 60 17 100"
+        and r1.ok and snapshot(r1) == "compare 205 55 16 225 45 17 100"
+        and r2.ok and snapshot(r2) == "compare 225 65 17 235 60 17 100"
         and !update(r2, 1, "redo").ok
 }
 
@@ -1068,13 +1018,13 @@ expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer b")
     m2 = update(m1, 1, "next")
     wrong = update(update(init(0), 1, "challenge"), 1, "answer a")
-    Str.starts_with(snapshot_body(m2), "ts2\n") and restore_body(snapshot_body(m2)) == m2 and
-        restore_body(snapshot_body(wrong)) == wrong and !wrong.ok
+    Str.starts_with(snapshot(m2), "ts2\n") and restore(snapshot(m2)) == m2 and
+        restore(snapshot(wrong)) == wrong and !wrong.ok
 }
-expect snapshot_body(init(0)) == "" and
-    snapshot_body(example(init(0))) == "compare 225 65 17 235 60 17 100" and
-    restore_body("compare 225 65 17 235 60 17 100").challenge == no_challenge and
-    restore_body("").challenge == no_challenge and
+expect snapshot(init(0)) == "" and
+    snapshot(example(init(0))) == "compare 225 65 17 235 60 17 100" and
+    restore("compare 225 65 17 235 60 17 100").challenge == no_challenge and
+    restore("").challenge == no_challenge and
     !Str.contains(records(example(init(0))), "[Challenge]")
 ## Calculator still works during and after a challenge, and workspace
 ## preset load / undo carry the challenge through their reconstructions.

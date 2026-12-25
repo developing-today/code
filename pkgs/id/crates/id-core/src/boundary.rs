@@ -67,7 +67,12 @@ pub enum SubjectClass {
 /// The unit that owns a boundary: a server, a world, or an account (§2.2).
 /// Assigned locally; a peer cannot remove it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    content = "id",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum ScopeRef {
     /// A server scope, identified locally.
     Server(String),
@@ -369,9 +374,10 @@ fn validate(body: &BoundaryDeclarationBody) -> Result<(), DeclarationError> {
         return Err(DeclarationError::EmptyIdentity("declared_by"));
     }
     if let Some(data_ref) = &body.data_ref
-        && data_ref.id.trim().is_empty() {
-            return Err(DeclarationError::EmptyIdentity("data_ref"));
-        }
+        && data_ref.id.trim().is_empty()
+    {
+        return Err(DeclarationError::EmptyIdentity("data_ref"));
+    }
     Ok(())
 }
 
@@ -500,12 +506,15 @@ pub fn effective(
     let mut minimum_assurance = first.body.evidence_req.minimum_assurance;
     // A participant with no source restriction accepts any source, so only
     // restricted participants take part in the source intersection.
-    let mut accepted_sources: Option<BTreeSet<String>> = None;
-    let mut source_scope: Option<&ScopeRef> = None;
-    if !first.body.evidence_req.accepted_sources.is_empty() {
-        accepted_sources = Some(first.body.evidence_req.accepted_sources.clone());
-        source_scope = Some(&first.body.scope);
-    }
+    let (mut accepted_sources, mut source_scope): (Option<BTreeSet<String>>, Option<&ScopeRef>) =
+        if !first.body.evidence_req.accepted_sources.is_empty() {
+            (
+                Some(first.body.evidence_req.accepted_sources.clone()),
+                Some(&first.body.scope),
+            )
+        } else {
+            (None, None)
+        };
 
     for participant in &participants[1..] {
         if participant.body.capability != first.body.capability {
@@ -1141,13 +1150,11 @@ mod tests {
                     .filter(|sources| !sources.is_empty())
                     .collect();
                 let sources_compatible = restricted.is_empty()
-                    || restricted
+                    || !restricted
                         .iter()
                         .fold(restricted[0].clone(), |acc, sources| {
                             acc.intersection(sources).cloned().collect::<BTreeSet<String>>()
-                        })
-                        .len()
-                        > 0;
+                        }).is_empty();
 
                 match effective(Some(&server_d), Some(&world_d), Some(&user_d)) {
                     Ok(eff) => {

@@ -15,7 +15,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -477,26 +477,10 @@ apply = |model, words| {
 
 # --- snapshots -------------------------------------------------------------------
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## The seed, any extra rate, each passphrase drawn since the seed, then the
 ## estimate or dice shown. Never a password: check is kept as an estimate.
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot : Model -> Str
+snapshot = |model| {
     rate = if model.rate > 0 { ["rate ${model.rate.to_str()}"] } else { [] }
     phrases = List.map(model.drawn, |k| "phrase ${k.to_str()}")
     shown =
@@ -512,8 +496,8 @@ snapshot_body = |model| {
 }
 
 ## Replays a snapshot's commands; anything else restores the blank estimator.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     entries = List.map_with_index(Str.split_on(text, "\n"), |entry, i| { entry: entry, i: i })
     replayed = List.fold(entries, { model: init(0), good: Bool.True }, |st, item| {
         first = List.first(Str.split_on(item.entry, " ")) ?? ""
@@ -542,7 +526,7 @@ expect {
 
 expect {
     m = run(["phrase"])
-    lines(m) == ["Passphrase: pluck banana absentee idealism prognosis", "5 words from the 7,776-word EFF list", "Entropy: 64.6 bits, about 2^64.6 guesses", "At 1,000 guesses a second, trying every guess takes about 900 million years", "At 10,000,000,000 guesses a second, trying every guess takes about 90 years"] and snapshot_body(m) == "seed 0\nphrase 5"
+    lines(m) == ["Passphrase: pluck banana absentee idealism prognosis", "5 words from the 7,776-word EFF list", "Entropy: 64.6 bits, about 2^64.6 guesses", "At 1,000 guesses a second, trying every guess takes about 900 million years", "At 10,000,000,000 guesses a second, trying every guess takes about 90 years"] and snapshot(m) == "seed 0\nphrase 5"
 }
 
 expect lines(run(["dice 16655"])) == ["Dice 16655: contusion", "One word from the 7,776-word EFF list", "Entropy: 12.9 bits, about 2^12.9 guesses", "At 1,000 guesses a second, trying every guess takes about 7 seconds", "At 10,000,000,000 guesses a second, trying every guess takes less than a second"]
@@ -552,12 +536,12 @@ expect lines(run(["estimate 8 lower"])) == ["8 characters from 26 symbols: lower
 # check keeps only the length and the classes, never the password.
 expect {
     m = run(["check Tr0ub4dor&3"])
-    lines(m) == ["11 characters from 94 symbols: lowercase, uppercase, digits, symbols", "Entropy: 72.1 bits, about 2^72.1 guesses", "At 1,000 guesses a second, trying every guess takes about 160 billion years", "At 10,000,000,000 guesses a second, trying every guess takes about 16 thousand years"] and snapshot_body(m) == "seed 0\nestimate 11 lower upper digits symbols" and !Str.contains(records(m), "Tr0ub4dor")
+    lines(m) == ["11 characters from 94 symbols: lowercase, uppercase, digits, symbols", "Entropy: 72.1 bits, about 2^72.1 guesses", "At 1,000 guesses a second, trying every guess takes about 160 billion years", "At 10,000,000,000 guesses a second, trying every guess takes about 16 thousand years"] and snapshot(m) == "seed 0\nestimate 11 lower upper digits symbols" and !Str.contains(records(m), "Tr0ub4dor")
 }
 
 expect {
     m = run(["CHECK  correct horse "])
-    List.first(lines(m)) == Ok("15 characters from 27 symbols: lowercase, space") and snapshot_body(m) == "seed 0\nestimate 15 lower space"
+    List.first(lines(m)) == Ok("15 characters from 27 symbols: lowercase, space") and snapshot(m) == "seed 0\nestimate 15 lower space"
 }
 
 expect List.first(lines(run(["seed 42", "phrase 6", "phrase 4"]))) == Ok("Passphrase: muscular clanking activist mute")
@@ -575,12 +559,12 @@ expect run(["rate 0"]).message == "Give a rate from 1 to 1,000,000,000,000,000 g
 expect run(["bogus"]).message == more
 
 expect {
-    text = snapshot_body(run(["seed 42", "rate 5000", "phrase 6", "phrase 4", "dice 66666"]))
-    text == "seed 42\nrate 5000\nphrase 6\nphrase 4\ndice 66666" and lines(restore_body(text)) == ["Dice 66666: zoom", "One word from the 7,776-word EFF list", "Entropy: 12.9 bits, about 2^12.9 guesses", "At 1,000 guesses a second, trying every guess takes about 7 seconds", "At 10,000,000,000 guesses a second, trying every guess takes less than a second", "At 5,000 guesses a second, trying every guess takes about 1 second"]
+    text = snapshot(run(["seed 42", "rate 5000", "phrase 6", "phrase 4", "dice 66666"]))
+    text == "seed 42\nrate 5000\nphrase 6\nphrase 4\ndice 66666" and lines(restore(text)) == ["Dice 66666: zoom", "One word from the 7,776-word EFF list", "Entropy: 12.9 bits, about 2^12.9 guesses", "At 1,000 guesses a second, trying every guess takes about 7 seconds", "At 10,000,000,000 guesses a second, trying every guess takes less than a second", "At 5,000 guesses a second, trying every guess takes about 1 second"]
 }
 
-expect snapshot_body(restore_body("phrase 5")) == "seed 0"
-expect snapshot_body(restore_body("seed 3\ncheck hunter2")) == "seed 0"
+expect snapshot(restore("phrase 5")) == "seed 0"
+expect snapshot(restore("seed 3\ncheck hunter2")) == "seed 0"
 expect List.len(eff_words) == 7776 and word_at(0) == "abacus" and word_at(7775) == "zoom"
 
 # stronger levels up estimate/phrase/dice/blank; verdict grades; buttons declared.
@@ -593,7 +577,7 @@ expect {
         Str.contains(view(weak), "DANGER weak") and
         Str.contains(view(up), "[Stronger]") and
         Str.contains(view(init(0)), "Goal: reach 80+ bits") and
-        snapshot_body(restore_body(snapshot_body(up))) == snapshot_body(up)
+        snapshot(restore(snapshot(up))) == snapshot(up)
 }
 
 eff_chunks : List(Str)

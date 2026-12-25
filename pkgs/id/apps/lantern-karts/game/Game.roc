@@ -245,12 +245,6 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| RocText.text_of(List.concat([75, 50, (48 + m.cpu).to_u8_wrap(), m.a.input, m.b.input], m.tape))
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| match List.get(bytes, index) {
-    Ok(code) => code
-    Err(_) => 0
-}
-
 with_input : Kart, U8 -> Kart
 with_input = |car, code| { ..car, input: code }
 
@@ -258,19 +252,19 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    version = byte_at(bytes, 1)
+    version = RocText.byte_at(bytes, 1)
     header = if version == 50 { 5 } else { 4 }
-    cpu = if version == 50 { byte_at(bytes, 2).to_u64() - 48 } else { 0 }
-    a = byte_at(bytes, header - 2)
-    b = byte_at(bytes, header - 1)
-    if byte_at(bytes, 0) != 75 or !(version == 49 or version == 50) or cpu > 2 or n < header or n > header + 288 or (n - header) % 2 != 0 {
+    cpu = if version == 50 { RocText.byte_at(bytes, 2).to_u64() - 48 } else { 0 }
+    a = RocText.byte_at(bytes, header - 2)
+    b = RocText.byte_at(bytes, header - 1)
+    if RocText.byte_at(bytes, 0) != 75 or !(version == 49 or version == 50) or cpu > 2 or n < header or n > header + 288 or (n - header) % 2 != 0 {
         init(0)
     } else {
         tape = List.drop_first(bytes, header)
         indices = List.map_with_index(tape, |_z, i| i)
         start_model = { ..init(0), cpu: cpu }
         m = List.fold(indices, start_model, |prior, i|
-            if i % 2 == 0 { race(prior, byte_at(tape, i), byte_at(tape, i + 1)) } else { prior })
+            if i % 2 == 0 { race(prior, RocText.byte_at(tape, i), RocText.byte_at(tape, i + 1)) } else { prior })
         candidate = if over(m) or (a == 64 and b == 64) { m }
             else if valid(m.a, a) and valid(m.b, b) { { ..m, a: with_input(m.a, a), b: with_input(m.b, b) } }
             else { init(0) }

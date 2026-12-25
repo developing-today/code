@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -33,11 +33,35 @@ App := {}.{
 }
 
 ## `lines` holds the last result and `command` the input line that made it.
-Model : { lines : List(Str), command : Str, message : Str, ok : Bool }
+## The game fields hold the decode challenge: status 0 none, 1 playing,
+## 2 won, 3 lost. The prev_* fields mirror the game state from before the
+## last guess or hint, for one-step undo.
+Model : {
+    lines : List(Str),
+    command : Str,
+    message : Str,
+    ok : Bool,
+    game_level : U64,
+    game_score : U64,
+    game_lives : U64,
+    game_tries : U64,
+    game_hints : U64,
+    game_streak : U64,
+    game_status : U64,
+    prev_level : U64,
+    prev_score : U64,
+    prev_lives : U64,
+    prev_tries : U64,
+    prev_hints : U64,
+    prev_streak : U64,
+    prev_status : U64,
+    has_prev : Bool,
+}
 
 title = "Base Encoding Inspector"
 app_id = "base-encoding-inspect"
-help = "Enter encode and some text, like encode hello, to see it as hex, base32, base58, base64 and base64url. Enter hex, base32, base58, base64 or base64url and encoded text to decode it, or detect and the text to see which encodings accept it."
+help = "Decode challenge: type play to start 6 rounds of encoded words, then guess <word> (or just the word) to decode each one. hint gives up to 2 hints a round at 15 points each; undo takes back one guess or hint; score, quit and next also work. The inspector is paused while a game is running, so it cannot decode for you. Inspector: enter encode and some text, like encode hello, to see it as hex, base32, base58, base64 and base64url. Enter hex, base32, base58, base64 or base64url and encoded text to decode it, or detect and the text to see which encodings accept it."
+button_row = "[Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]"
 
 limit : U64
 limit = 1024
@@ -49,7 +73,7 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: model.lines, message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: List.concat(game_lines(model), List.concat(model.lines, [button_row])), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -64,7 +88,27 @@ lines : Model -> List(Str)
 lines = |model| model.lines
 
 init : U64 -> Model
-init = |_seed| { lines: [], command: "", message: help, ok: Bool.True }
+init = |_seed| {
+    lines: [],
+    command: "",
+    message: help,
+    ok: Bool.True,
+    game_level: 0,
+    game_score: 0,
+    game_lives: 3,
+    game_tries: 3,
+    game_hints: 0,
+    game_streak: 0,
+    game_status: 0,
+    prev_level: 0,
+    prev_score: 0,
+    prev_lives: 3,
+    prev_tries: 3,
+    prev_hints: 0,
+    prev_streak: 0,
+    prev_status: 0,
+    has_prev: Bool.False,
+}
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
@@ -76,8 +120,9 @@ update = |model, _pid, raw| match Commands.read(raw, limit) {
     Submit(words) => apply(model, line_of(raw), words)
 }
 
-done : Str, List(Str), Str -> Model
-done = |command, result, message| { lines: result, command, ok: Bool.True, message }
+## A finished inspector command, keeping the game state as it was.
+done : Model, Str, List(Str), Str -> Model
+done = |model, command, result, message| { ..model, lines: result, command, ok: Bool.True, message }
 
 Codec : [Hex, B32, B58, B64, B64Url]
 
@@ -112,19 +157,44 @@ decode = |codec, text| match codec {
 }
 
 apply : Model, Str, List(Str) -> Model
-apply = |model, line, words| match Commands.arg(words, 0) {
-    "encode" => {
-        bytes = Str.to_utf8(after_words(line, 1))
-        done(line, show(bytes), "Encoded ${size(bytes)} of UTF-8 text.")
+apply = |model, line, words| {
+    verb = Commands.arg(words, 0)
+    if model.game_status == 1 and is_tool_verb(verb) {
+        Commands.fail(model, "Inspector paused during round ${model.game_level.to_str()}/6: guess, hint, undo or quit first. The tool will not decode for you.")
+    } else {
+        match verb {
+            "play" => start_game(model)
+            "start" => start_game(model)
+            "begin" => start_game(model)
+            "next" => start_game(model)
+            "again" => start_game(model)
+            "guess" => make_guess(model, after_words(line, 1))
+            "hint" => game_hint(model)
+            "clue" => game_hint(model)
+            "undo" => undo_game(model)
+            "quit" => quit_game(model)
+            "score" => score_game(model)
+            "encode" => {
+                bytes = Str.to_utf8(after_words(line, 1))
+                done(model, line, show(bytes), "Encoded ${size(bytes)} of UTF-8 text.")
+            }
+            "hex" => from(model, line, Hex, Str.join_with(List.drop_first(words, 1), ""))
+            "base32" => one_word(model, line, B32, words)
+            "base58" => one_word(model, line, B58, words)
+            "base64" => one_word(model, line, B64, words)
+            "base64url" => one_word(model, line, B64Url, words)
+            "detect" => detect(model, line, words)
+            _ => if model.game_status == 1 {
+                make_guess(model, line)
+            } else {
+                Commands.fail(model, help)
+            }
+        }
     }
-    "hex" => from(model, line, Hex, Str.join_with(List.drop_first(words, 1), ""))
-    "base32" => one_word(model, line, B32, words)
-    "base58" => one_word(model, line, B58, words)
-    "base64" => one_word(model, line, B64, words)
-    "base64url" => one_word(model, line, B64Url, words)
-    "detect" => detect(model, line, words)
-    _ => Commands.fail(model, help)
 }
+
+is_tool_verb : Str -> Bool
+is_tool_verb = |verb| verb == "encode" or verb == "hex" or verb == "base32" or verb == "base58" or verb == "base64" or verb == "base64url" or verb == "detect"
 
 ## Every encoding of `bytes`, with the bytes as text when they are
 ## printable UTF-8.
@@ -167,7 +237,7 @@ from = |model, line, codec, text| {
         Commands.fail(model, "Enter ${command_word(codec)} and the encoded text, like ${command_word(codec)} ${encode(codec, Str.to_utf8("hello"))}.")
     } else {
         match decode(codec, text) {
-            Ok(bytes) => done(line, show(bytes), "Decoded ${name(codec)} to ${size(bytes)}.")
+            Ok(bytes) => done(model, line, show(bytes), "Decoded ${name(codec)} to ${size(bytes)}.")
             Err(problem) => Commands.fail(model, explain(codec, text, problem))
         }
     }
@@ -248,9 +318,282 @@ detect = |model, line, words| {
         } else {
             "${Str.join_with(List.drop_last(accepted, 1), ", ")} and ${Str.join_with(List.drop_first(accepted, count - 1), "")} accept this text."
         }
-        done(line, List.map(results, |r| r.line), message)
+        done(model, line, List.map(results, |r| r.line), message)
     }
 }
+
+## The decode challenge: 6 rounds of encoded words, from a short hex
+## word up to a longer one. Encodings checked against the inspector's
+## own codecs: 636174 is cat in hex, ZG9n is dog in base64, MZXW6===
+## is foo in base32, Cn8eVZg is hello in base58, YXJjYWRl is arcade
+## in base64 and 71756172746572 is quarter in hex.
+Round : { label : Str, encoded : Str, answer : Str, hint1 : Str }
+
+round_info : U64 -> Round
+round_info = |level| {
+    if level == 1 {
+        { label: "Hex", encoded: "636174", answer: "cat", hint1: "hex writes each byte as two digits; lowercase letters run from 61 for a upwards." }
+    } else if level == 2 {
+        { label: "Base64", encoded: "ZG9n", answer: "dog", hint1: "base64 writes three bytes as four characters from A-Z, a-z, 0-9, + and /; four characters with no padding is three letters." }
+    } else if level == 3 {
+        { label: "Base32", encoded: "MZXW6===", answer: "foo", hint1: "base32 uses A-Z and 2-7, padded with = to a multiple of 8 characters; three = signs mean three bytes." }
+    } else if level == 4 {
+        { label: "Base58", encoded: "Cn8eVZg", answer: "hello", hint1: "base58 is the Bitcoin alphabet with no padding, and it leaves out 0, O, I and l so nothing looks alike." }
+    } else if level == 5 {
+        { label: "Base64", encoded: "YXJjYWRl", answer: "arcade", hint1: "split it into two base64 groups of four characters: each group is three letters." }
+    } else {
+        { label: "Hex", encoded: "71756172746572", answer: "quarter", hint1: "read the hex in pairs, one byte a pair; lowercase letters run from 61 for a to 7a for z." }
+    }
+}
+
+game_lines : Model -> List(Str)
+game_lines = |model| {
+    if model.game_status == 1 {
+        info = round_info(model.game_level)
+        [
+            "Round ${model.game_level.to_str()}/6  Score ${model.game_score.to_str()}  Lives ${model.game_lives.to_str()}  Tries ${model.game_tries.to_str()}  Streak ${model.game_streak.to_str()}  Hints ${model.game_hints.to_str()}/2",
+            "Decode this ${info.label}: ${info.encoded}",
+            "Goal: clear 6 rounds. Type guess <word>; hint costs 15.",
+        ]
+    } else if model.game_status == 2 {
+        [
+            "YOU WIN! Final score ${model.game_score.to_str()}.",
+            "Cleared all 6 rounds with ${model.game_lives.to_str()} lives left. Type next to play again, or use the inspector.",
+        ]
+    } else if model.game_status == 3 {
+        info = round_info(model.game_level)
+        [
+            "Game over. Final score ${model.game_score.to_str()}.",
+            "The word was ${info.answer}. Type next to play again, or use the inspector.",
+        ]
+    } else if model.game_level > 0 {
+        [
+            "Decode challenge quit at round ${model.game_level.to_str()}/6. Score ${model.game_score.to_str()}.",
+            "Type play to start again, or use the inspector.",
+        ]
+    } else {
+        ["Decode challenge: type play to clear 6 decode rounds."]
+    }
+}
+
+prompt_message : U64, U64 -> Str
+prompt_message = |level, score| {
+    info = round_info(level)
+    "Round ${level.to_str()}/6, score ${score.to_str()}: decode this ${info.label}: ${info.encoded}. Type guess <word>."
+}
+
+win_message : U64 -> Str
+win_message = |score| "YOU WIN! Final score ${score.to_str()}. Type next to play again, or use the inspector."
+
+lost_message : U64, U64 -> Str
+lost_message = |level, score| "Out of lives. The word was ${round_info(level).answer}. Final score ${score.to_str()}. Type next to play again, or use the inspector."
+
+quit_message : U64, U64 -> Str
+quit_message = |level, score| "Game quit at round ${level.to_str()}/6 with score ${score.to_str()}. Type play to start again, or use the inspector."
+
+## The message a restored game shows, from its fields alone.
+status_message : Model -> Str
+status_message = |model| {
+    if model.game_status == 1 {
+        prompt_message(model.game_level, model.game_score)
+    } else if model.game_status == 2 {
+        win_message(model.game_score)
+    } else if model.game_status == 3 {
+        lost_message(model.game_level, model.game_score)
+    } else {
+        quit_message(model.game_level, model.game_score)
+    }
+}
+
+start_game : Model -> Model
+start_game = |model| {
+    if model.game_status == 1 {
+        Commands.fail(model, "A game is already running at round ${model.game_level.to_str()}/6: guess, hint, undo or quit first.")
+    } else {
+        {
+            ..model,
+            game_level: 1,
+            game_score: 0,
+            game_lives: 3,
+            game_tries: 3,
+            game_hints: 0,
+            game_streak: 0,
+            game_status: 1,
+            prev_level: 0,
+            prev_score: 0,
+            prev_lives: 3,
+            prev_tries: 3,
+            prev_hints: 0,
+            prev_streak: 0,
+            prev_status: 0,
+            has_prev: Bool.False,
+            ok: Bool.True,
+            message: prompt_message(1, 0),
+        }
+    }
+}
+
+## Remember the game state before a guess or hint, for undo.
+save_prev : Model -> Model
+save_prev = |model| {
+    ..model,
+    prev_level: model.game_level,
+    prev_score: model.game_score,
+    prev_lives: model.game_lives,
+    prev_tries: model.game_tries,
+    prev_hints: model.game_hints,
+    prev_streak: model.game_streak,
+    prev_status: model.game_status,
+    has_prev: Bool.True,
+}
+
+## 100 a round, plus a streak bonus from the third straight correct
+## guess on, less 25 for each try spent and 15 for each hint taken.
+## A clean run scores 100, 200, 310, 420, 530 and 640.
+award_for : Model -> U64
+award_for = |model| {
+    streak_bonus = if model.game_streak >= 2 { 10 * (model.game_streak - 1) } else { 0 }
+    try_penalty = if model.game_tries >= 3 { 0 } else { 25 * (3 - model.game_tries) }
+    base = 100 * model.game_level + streak_bonus
+    penalty = try_penalty + 15 * model.game_hints
+    if base > penalty { base - penalty } else { 0 }
+}
+
+make_guess : Model, Str -> Model
+make_guess = |model, raw_guess| {
+    guess = lower_ascii(trim_spaces(raw_guess))
+    if model.game_status != 1 {
+        Commands.fail(model, "No game is running. Type play to start the decode challenge.")
+    } else if guess == "" {
+        Commands.fail(model, "Type guess <word>, or just the word you think it decodes to.")
+    } else {
+        info = round_info(model.game_level)
+        saved = save_prev(model)
+        answer_len = List.len(Str.to_utf8(info.answer))
+        if guess == info.answer {
+            new_score = model.game_score + award_for(model)
+            if model.game_level >= 6 {
+                { ..saved, game_score: new_score, game_streak: model.game_streak + 1, game_status: 2, ok: Bool.True, message: win_message(new_score) }
+            } else {
+                { ..saved, game_level: model.game_level + 1, game_score: new_score, game_tries: 3, game_hints: 0, game_streak: model.game_streak + 1, game_status: 1, ok: Bool.True, message: prompt_message(model.game_level + 1, new_score) }
+            }
+        } else {
+            tries_left = if model.game_tries > 0 { model.game_tries - 1 } else { 0 }
+            if tries_left > 0 {
+                danger = if tries_left == 1 {
+                    " DANGER: last try this round."
+                } else if model.game_lives == 1 {
+                    " DANGER: last life."
+                } else {
+                    ""
+                }
+                { ..saved, game_tries: tries_left, game_streak: 0, ok: Bool.False, message: "Wrong. The word has ${answer_len.to_str()} letters. Tries left ${tries_left.to_str()}.${danger}" }
+            } else {
+                lives_left = if model.game_lives > 0 { model.game_lives - 1 } else { 0 }
+                if lives_left == 0 {
+                    { ..saved, game_lives: 0, game_tries: 0, game_streak: 0, game_status: 3, ok: Bool.False, message: lost_message(model.game_level, model.game_score) }
+                } else {
+                    danger = if lives_left == 1 { " DANGER: last life." } else { "" }
+                    { ..saved, game_lives: lives_left, game_tries: 3, game_streak: 0, ok: Bool.False, message: "Wrong - out of tries, so a life is lost. Lives left ${lives_left.to_str()}; tries reset to 3. The word has ${answer_len.to_str()} letters.${danger}" }
+                }
+            }
+        }
+    }
+}
+
+## The game's hint command; `hint` above is the codec pointer.
+game_hint : Model -> Model
+game_hint = |model| {
+    if model.game_status != 1 {
+        Commands.fail(model, "No game is running. Type play to start the decode challenge.")
+    } else if model.game_hints >= 2 {
+        Commands.fail(model, "No hints left this round: both hints are already showing. Guess, or undo.")
+    } else {
+        info = round_info(model.game_level)
+        saved = save_prev(model)
+        taken = model.game_hints + 1
+        text = if model.game_hints == 0 {
+            "Hint 1: ${info.hint1}"
+        } else {
+            first = Str.from_utf8_lossy([List.get(Str.to_utf8(info.answer), 0) ?? 63])
+            "Hint 2: the word starts with '${first}' and has ${List.len(Str.to_utf8(info.answer)).to_str()} letters."
+        }
+        { ..saved, game_hints: taken, ok: Bool.True, message: "${text} (-15 points from this round's award; hint ${taken.to_str()}/2.)" }
+    }
+}
+
+undo_game : Model -> Model
+undo_game = |model| {
+    if !model.has_prev {
+        Commands.fail(model, "Nothing to undo.")
+    } else {
+        restored = {
+            ..model,
+            game_level: model.prev_level,
+            game_score: model.prev_score,
+            game_lives: model.prev_lives,
+            game_tries: model.prev_tries,
+            game_hints: model.prev_hints,
+            game_streak: model.prev_streak,
+            game_status: model.prev_status,
+            has_prev: Bool.False,
+            ok: Bool.True,
+            message: "",
+        }
+        { ..restored, message: status_message(restored) }
+    }
+}
+
+quit_game : Model -> Model
+quit_game = |model| {
+    if model.game_status != 1 {
+        Commands.fail(model, "No game is running. Type play to start the decode challenge.")
+    } else {
+        { ..model, game_status: 0, has_prev: Bool.False, ok: Bool.True, message: quit_message(model.game_level, model.game_score) }
+    }
+}
+
+score_game : Model -> Model
+score_game = |model| {
+    if model.game_status == 0 and model.game_level == 0 {
+        { ..model, ok: Bool.True, message: "No game yet. Type play to start the decode challenge." }
+    } else {
+        { ..model, ok: Bool.True, message: "Score ${model.game_score.to_str()}; round ${model.game_level.to_str()}/6; lives ${model.game_lives.to_str()}; tries ${model.game_tries.to_str()}; streak ${model.game_streak.to_str()}; hints ${model.game_hints.to_str()}/2; status ${status_word(model.game_status)}." }
+    }
+}
+
+status_word : U64 -> Str
+status_word = |status| {
+    if status == 1 {
+        "playing"
+    } else if status == 2 {
+        "won"
+    } else if status == 3 {
+        "lost"
+    } else {
+        "not playing"
+    }
+}
+
+trim_spaces : Str -> Str
+trim_spaces = |text| Str.from_utf8_lossy(drop_trailing_blanks(drop_leading_blanks(Str.to_utf8(text))))
+
+drop_leading_blanks : List(U8) -> List(U8)
+drop_leading_blanks = |bytes| match List.first(bytes) {
+    Ok(32) => drop_leading_blanks(List.drop_first(bytes, 1))
+    Ok(9) => drop_leading_blanks(List.drop_first(bytes, 1))
+    _ => bytes
+}
+
+drop_trailing_blanks : List(U8) -> List(U8)
+drop_trailing_blanks = |bytes| match List.last(bytes) {
+    Ok(32) => drop_trailing_blanks(List.drop_last(bytes, 1))
+    Ok(9) => drop_trailing_blanks(List.drop_last(bytes, 1))
+    _ => bytes
+}
+
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 ## The raw line without its LF or CRLF terminator.
 line_of : Str -> Str
@@ -295,29 +638,133 @@ drop_word = |bytes| match List.first(bytes) {
     Err(_) => bytes
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
+game_is_default : Model -> Bool
+game_is_default = |model| {
+    model.game_level == 0 and model.game_score == 0 and model.game_lives == 3
+    and model.game_tries == 3 and model.game_hints == 0 and model.game_streak == 0
+    and model.game_status == 0 and model.prev_level == 0 and model.prev_score == 0
+    and model.prev_lives == 3 and model.prev_tries == 3 and model.prev_hints == 0
+    and model.prev_streak == 0 and model.prev_status == 0 and !model.has_prev
+}
 
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
+## The old format is the inspector command alone, when no game state
+## differs from the start. A game appends its fields after " |game ".
+snapshot : Model -> Str
+snapshot = |model| {
+    if game_is_default(model) {
+        model.command
     } else {
-        snap_restored
+        has_prev = if model.has_prev { "1" } else { "0" }
+        "${model.command} |game ${model.game_level.to_str()} ${model.game_score.to_str()} ${model.game_lives.to_str()} ${model.game_tries.to_str()} ${model.game_hints.to_str()} ${model.game_streak.to_str()} ${model.game_status.to_str()} ${model.prev_level.to_str()} ${model.prev_score.to_str()} ${model.prev_lives.to_str()} ${model.prev_tries.to_str()} ${model.prev_hints.to_str()} ${model.prev_streak.to_str()} ${model.prev_status.to_str()} ${has_prev}"
     }
 }
 
-snapshot_body : Model -> Str
-snapshot_body = |model| model.command
+restore : Str -> Model
+restore = |text| match restore_game(text) {
+    Ok(model) => model
+    Err(_) => legacy_restore(text)
+}
 
-restore_body : Str -> Model
-restore_body = |text| {
+legacy_restore : Str -> Model
+legacy_restore = |text| {
     restored = update(init(0), 1, text)
-    if text != "" and restored.ok and snapshot_body(restored) == text { restored } else { init(0) }
+    if text != "" and restored.ok and snapshot(restored) == text { restored } else { init(0) }
+}
+
+## A game snapshot: replay the inspector command before the last
+## " |game ", then set the game fields and the message they imply.
+## Anything that does not round-trip is refused, so the caller can
+## fall back to the legacy reading of the same text.
+restore_game : Str -> Try(Model, [Bad])
+restore_game = |text| {
+    parts = Str.split_on(text, " |game ")
+    if List.len(parts) < 2 {
+        Err(Bad)
+    } else {
+        command = Str.join_with(List.drop_last(parts, 1), " |game ")
+        fields = Str.split_on(List.last(parts) ?? "", " ")
+        numbers_ok = List.len(fields) == 15 and List.all(fields, |field| match parse_u64(field) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        })
+        level = num_at(fields, 0)
+        score = num_at(fields, 1)
+        lives = num_at(fields, 2)
+        tries = num_at(fields, 3)
+        hints = num_at(fields, 4)
+        streak = num_at(fields, 5)
+        status = num_at(fields, 6)
+        prev_level = num_at(fields, 7)
+        prev_score = num_at(fields, 8)
+        prev_lives = num_at(fields, 9)
+        prev_tries = num_at(fields, 10)
+        prev_hints = num_at(fields, 11)
+        prev_streak = num_at(fields, 12)
+        prev_status = num_at(fields, 13)
+        has_prev_num = num_at(fields, 14)
+        current_ok = level <= 6 and lives <= 3 and tries <= 3 and hints <= 2 and streak <= 6 and status <= 3 and has_prev_num <= 1
+        prev_ok = prev_level <= 6 and prev_lives <= 3 and prev_tries <= 3 and prev_hints <= 2 and prev_streak <= 6 and prev_status <= 3
+        shape_ok = if status == 1 {
+            level >= 1 and lives >= 1 and tries >= 1
+        } else if status == 2 {
+            level == 6
+        } else if status == 3 {
+            level >= 1 and lives == 0 and tries == 0
+        } else {
+            Bool.True
+        }
+        base = if command == "" { init(0) } else { update(init(0), 1, command) }
+        base_ok = command == "" or (base.ok and base.command == command)
+        candidate = {
+            ..base,
+            game_level: level,
+            game_score: score,
+            game_lives: lives,
+            game_tries: tries,
+            game_hints: hints,
+            game_streak: streak,
+            game_status: status,
+            prev_level,
+            prev_score,
+            prev_lives,
+            prev_tries,
+            prev_hints,
+            prev_streak,
+            prev_status,
+            has_prev: has_prev_num == 1,
+            ok: Bool.True,
+            message: "",
+        }
+        restored = { ..candidate, message: status_message(candidate) }
+        if numbers_ok and current_ok and prev_ok and shape_ok and base_ok and snapshot(restored) == text {
+            Ok(restored)
+        } else {
+            Err(Bad)
+        }
+    }
+}
+
+num_at : List(Str), U64 -> U64
+num_at = |fields, index| match List.get(fields, index) {
+    Ok(field) => parse_u64(field) ?? 0
+    Err(_) => 0
+}
+
+parse_u64 : Str -> Try(U64, [Bad])
+parse_u64 = |text| {
+    bytes = Str.to_utf8(text)
+    if List.is_empty(bytes) {
+        Err(Bad)
+    } else {
+        List.fold(bytes, Ok(0), |acc, b| match acc {
+            Err(problem) => Err(problem)
+            Ok(value) => if b >= 48 and b <= 57 and value <= 99999999 {
+                Ok(value * 10 + (b - 48).to_u64())
+            } else {
+                Err(Bad)
+            }
+        })
+    }
 }
 
 hello_lines : List(Str)
@@ -377,7 +824,123 @@ expect update(init(0), 1, "detect deadbeef").message == "Hex, Base32, Base58, Ba
 expect update(init(0), 1, "detect 0Ol!").message == "No encoding accepts this text."
 expect List.all(["encode hello  world ", "base58 StV1DL6CwTryKyV", "detect deadbeef"], |command| {
     shown_before = update(init(0), 1, command)
-    restore_body(snapshot_body(shown_before)) == shown_before
+    restore(snapshot(shown_before)) == shown_before
 })
-expect restore_body("") == init(0)
-expect restore_body("hex zz") == init(0)
+expect restore("") == init(0)
+expect restore("hex zz") == init(0)
+
+# The decode challenge: play shows round 1, and the button row is
+# always the last panel line.
+expect {
+    started = update(init(0), 1, "play")
+    started.game_status == 1 and started.game_level == 1 and started.game_lives == 3
+    and Str.contains(view(started), "Decode this Hex: 636174")
+    and Str.contains(view(started), "Round 1/6")
+    and Str.contains(view(init(0)), button_row)
+    and Str.contains(view(started), button_row)
+}
+expect {
+    started = update(init(0), 1, "play")
+    advanced = update(started, 1, "guess cat")
+    advanced.game_level == 2 and advanced.game_score == 100 and advanced.game_status == 1
+    and Str.contains(view(advanced), "Decode this Base64: ZG9n")
+}
+# Guesses are case-insensitive, and a bare word counts as a guess.
+expect update(update(init(0), 1, "play"), 1, "guess CAT").game_level == 2
+expect update(update(init(0), 1, "play"), 1, "cat").game_score == 100
+# A clean run clears all 6 rounds for 100+200+310+420+530+640, and
+# next after the win starts a fresh campaign.
+expect {
+    m1 = update(init(0), 1, "play")
+    m2 = update(m1, 1, "guess cat")
+    m3 = update(m2, 1, "guess dog")
+    m4 = update(m3, 1, "guess foo")
+    m5 = update(m4, 1, "guess hello")
+    m6 = update(m5, 1, "guess arcade")
+    m7 = update(m6, 1, "guess quarter")
+    m8 = update(m7, 1, "next")
+    m7.game_status == 2 and m7.game_score == 2200 and Str.contains(m7.message, "YOU WIN")
+    and Str.contains(view(m7), "YOU WIN! Final score 2200.")
+    and m8.game_status == 1 and m8.game_level == 1 and m8.game_score == 0
+}
+# A wrong guess spends a try and breaks the streak.
+expect {
+    started = update(init(0), 1, "play")
+    wrong = update(started, 1, "guess dog")
+    !wrong.ok and wrong.game_tries == 2 and wrong.game_lives == 3 and wrong.game_level == 1
+    and Str.contains(wrong.message, "3 letters")
+}
+# A hint costs 15 from the round's award, and only two are given.
+expect {
+    started = update(init(0), 1, "play")
+    hinted = update(started, 1, "hint")
+    hinted_twice = update(hinted, 1, "hint")
+    third = update(hinted_twice, 1, "hint")
+    solved = update(hinted, 1, "guess cat")
+    hinted.game_hints == 1 and Str.contains(hinted.message, "Hint 1:")
+    and Str.contains(hinted_twice.message, "starts with 'c'")
+    and !third.ok and third.game_hints == 2
+    and solved.game_score == 85 and solved.game_level == 2 and solved.game_hints == 0
+}
+# Undo takes back one guess or hint.
+expect {
+    started = update(init(0), 1, "play")
+    wrong = update(started, 1, "guess dog")
+    undone = update(wrong, 1, "undo")
+    solved = update(started, 1, "guess cat")
+    unsolved = update(solved, 1, "undo")
+    undone.game_tries == 3 and undone.game_level == 1 and !undone.has_prev
+    and unsolved.game_level == 1 and unsolved.game_score == 0 and unsolved.game_status == 1
+}
+# The inspector will not decode for the player mid-game.
+expect {
+    started = update(init(0), 1, "play")
+    refused = update(started, 1, "hex 636174")
+    refused_encode = update(started, 1, "encode cat")
+    !refused.ok and refused.game_level == 1 and refused.game_status == 1
+    and Str.contains(refused.message, "paused")
+    and !refused_encode.ok and refused_encode.game_status == 1
+}
+# Quit hands the inspector back.
+expect {
+    started = update(init(0), 1, "play")
+    quit = update(started, 1, "quit")
+    decoded = update(quit, 1, "hex 636174")
+    quit.game_status == 0 and decoded.ok and decoded.command == "hex 636174"
+    and List.contains(lines(decoded), "Text cat")
+}
+# Play refuses while a game is running; score reports the state.
+expect {
+    started = update(init(0), 1, "play")
+    again = update(started, 1, "play")
+    scored = update(started, 1, "score")
+    !again.ok and again.game_level == 1 and again.game_status == 1
+    and Str.contains(scored.message, "Score 0; round 1/6")
+}
+# Nine wrong guesses spend three lives of three tries and lose.
+expect {
+    m1 = update(init(0), 1, "play")
+    m2 = update(m1, 1, "guess zz")
+    m3 = update(m2, 1, "guess zz")
+    m4 = update(m3, 1, "guess zz")
+    m5 = update(m4, 1, "guess zz")
+    m6 = update(m5, 1, "guess zz")
+    m7 = update(m6, 1, "guess zz")
+    m8 = update(m7, 1, "guess zz")
+    m9 = update(m8, 1, "guess zz")
+    m10 = update(m9, 1, "guess zz")
+    m4.game_lives == 2 and m4.game_tries == 3
+    and m10.game_status == 3 and m10.game_lives == 0 and m10.game_tries == 0
+    and Str.contains(m10.message, "The word was cat.")
+}
+# Game snapshots restore the same model, with or without a previous
+# inspector result, and legacy snapshots still restore as before.
+expect {
+    started = update(init(0), 1, "play")
+    shown_before = update(init(0), 1, "encode hello")
+    started_after = update(shown_before, 1, "play")
+    restore(snapshot(started)) == started
+    and restore(snapshot(started_after)) == started_after
+    and lines(started_after) == hello_lines
+}
+expect restore("encode hello") == update(init(0), 1, "encode hello")

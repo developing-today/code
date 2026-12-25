@@ -118,7 +118,7 @@ canonical_event : Str -> Str
 canonical_event = |ev| {
     bytes = Str.to_utf8(ev)
     i = skip_spaces(bytes, 0, List.len(bytes))
-    if i < List.len(bytes) and byte_at(bytes, i) == 123 {
+    if i < List.len(bytes) and RocText.byte_at(bytes, i) == 123 {
         ev
     } else {
         canonical_line(ev)
@@ -144,8 +144,8 @@ canonical_line = |raw| {
 clean_command_word : List(U8) -> Str
 clean_command_word = |word_bytes| {
     len = List.len(word_bytes)
-    start = if len > 0 and byte_at(word_bytes, 0) == 91 { 1 } else { 0 }
-    end = if len > start and byte_at(word_bytes, len - 1) == 93 { len - 1 } else { len }
+    start = if len > 0 and RocText.byte_at(word_bytes, 0) == 91 { 1 } else { 0 }
+    end = if len > start and RocText.byte_at(word_bytes, len - 1) == 93 { len - 1 } else { len }
     inner = if end > start { List.sublist(word_bytes, { start: start, len: end - start }) } else { [] }
     RocText.text_of(List.map(inner, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 }
@@ -170,28 +170,28 @@ canonical_command = |word|
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "note" {
         add_note_rev(
             model,
-            str_field(doc, "note_id"),
-            str_field(doc, "rev_id"),
-            str_field(doc, "supersedes"),
-            str_field(doc, "author"),
-            str_field(doc, "body"),
+            RocJson.get_string_or(doc, "note_id", ""),
+            RocJson.get_string_or(doc, "rev_id", ""),
+            RocJson.get_string_or(doc, "supersedes", ""),
+            RocJson.get_string_or(doc, "author", ""),
+            RocJson.get_string_or(doc, "body", ""),
         )
     } else if kind == "expectation" {
         add_expectation(
             model,
-            str_field(doc, "id"),
-            str_field(doc, "title"),
-            str_field(doc, "cadence"),
+            RocJson.get_string_or(doc, "id", ""),
+            RocJson.get_string_or(doc, "title", ""),
+            RocJson.get_string_or(doc, "cadence", ""),
             RocJson.get_number_u64_or(doc, "target_count", 0),
         )
     } else if kind == "record" or kind == "didit" {
-        add_completion(model, str_field(doc, "id"), str_field(doc, "expectation_id"), str_field(doc, "author"))
+        add_completion(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "expectation_id", ""), RocJson.get_string_or(doc, "author", ""))
     } else if kind == "trust" {
-        add_trusted(model, str_field(doc, "writer"))
+        add_trusted(model, RocJson.get_string_or(doc, "writer", ""))
     } else {
         model
     }
@@ -589,27 +589,27 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "SD1" {
+        if RocJson.get_string_or(doc, "v", "") != "SD1" {
             init(0)
         } else {
             revs = List.map(RocJson.get_array_or(doc, "revs", []), |i| {
-                note_id: str_field(i, "note_id"),
-                rev_id: str_field(i, "rev_id"),
-                supersedes: str_field(i, "supersedes"),
-                author: str_field(i, "author"),
-                body: str_field(i, "body"),
+                note_id: RocJson.get_string_or(i, "note_id", ""),
+                rev_id: RocJson.get_string_or(i, "rev_id", ""),
+                supersedes: RocJson.get_string_or(i, "supersedes", ""),
+                author: RocJson.get_string_or(i, "author", ""),
+                body: RocJson.get_string_or(i, "body", ""),
             })
             exps = List.map(RocJson.get_array_or(doc, "exps", []), |i| {
-                id: str_field(i, "id"),
-                title: str_field(i, "title"),
-                cadence: str_field(i, "cadence"),
+                id: RocJson.get_string_or(i, "id", ""),
+                title: RocJson.get_string_or(i, "title", ""),
+                cadence: RocJson.get_string_or(i, "cadence", ""),
                 target_count: RocJson.get_number_u64_or(i, "target_count", 0),
                 streak: RocJson.get_number_u64_or(i, "streak", 0),
             })
             comps = List.map(RocJson.get_array_or(doc, "comps", []), |i| {
-                id: str_field(i, "id"),
-                expectation_id: str_field(i, "expectation_id"),
-                author: str_field(i, "author"),
+                id: RocJson.get_string_or(i, "id", ""),
+                expectation_id: RocJson.get_string_or(i, "expectation_id", ""),
+                author: RocJson.get_string_or(i, "author", ""),
             })
             trusted = List.map(RocJson.get_array_or(doc, "trusted", []), as_str_or_empty)
             {
@@ -619,8 +619,8 @@ restore = |text| match RocJson.decode(text) {
                 trusted_writers: if List.is_empty(trusted) { ["A", "B"] } else { trusted },
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
-                outcome: str_field(doc, "outcome"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY sticky-didit",
                 # Additive quest fields; legacy SD1 snapshots default to a
                 # fresh round 1 with score 0.
@@ -630,7 +630,7 @@ restore = |text| match RocJson.decode(text) {
                 round_notes: RocJson.get_number_u64_or(doc, "rnotes", 0),
                 round_moves: RocJson.get_number_u64_or(doc, "rmoves", 0),
                 hints: RocJson.get_number_u64_or(doc, "hints", 0),
-                quest_state: valid_quest_state(str_field(doc, "qstate")),
+                quest_state: valid_quest_state(RocJson.get_string_or(doc, "qstate", "")),
             }
         }
 }
@@ -642,9 +642,6 @@ valid_quest_state : Str -> Str
 valid_quest_state = |s| if s == "won" or s == "lost" { s } else { "playing" }
 
 # --- Shared helpers --------------------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
@@ -664,14 +661,11 @@ tail_after_first_space = |s| {
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 skip_non_spaces : List(U8), U64, U64 -> U64
 skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 # --- Expect tests ----------------------------------------------------------
 

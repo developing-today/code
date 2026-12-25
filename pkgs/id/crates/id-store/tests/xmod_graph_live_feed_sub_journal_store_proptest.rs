@@ -34,9 +34,7 @@ use id_store::graph_live_feed::{
     AuthorizedSubscription, GraphIndexLiveAdapter, IndexMaskedMatrix, LiveFeedError,
     LiveSubAuthorizer,
 };
-use id_store::graph_live_sub::{
-    BridgeError, GraphLiveSubBridge, TripleTerms, decode_row_triple,
-};
+use id_store::graph_live_sub::{BridgeError, GraphLiveSubBridge, TripleTerms, decode_row_triple};
 use id_store::graph_query_ir::GraphQueryIR;
 use proptest::prelude::*;
 use tempfile::tempdir;

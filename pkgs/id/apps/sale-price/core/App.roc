@@ -17,7 +17,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -147,7 +147,7 @@ apply = |model, words| if is_challenge_cmd(words) {
     if !next.ok {
         next
     } else {
-        cmd = snapshot_body(next)
+        cmd = snapshot(next)
         summary = summary_line(next)
         committed = Workspace.commit(model.workspace, { input: cmd, summary })
         next_ws = Workspace.record_entry(committed, cmd, cmd, summary)
@@ -156,7 +156,7 @@ apply = |model, words| if is_challenge_cmd(words) {
 }
 
 handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
-handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot: snapshot_body, summary: summary_line, entry: current_entry, restore: apply_snapshot })
+handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
 
 summary_line : Model -> Str
 summary_line = |model| Commands.arg(calc_lines(model), 0)
@@ -537,27 +537,11 @@ with_challenge = |model, words, offset| {
     { ..next, message: Commands.arg(challenge_lines(next), 0) }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## Store the last valid inputs so a bad edit never overwrites the calculation.
 ## Inactive challenge keeps the legacy format byte-identical; an active
 ## challenge appends its state, or stands alone when no calculation exists.
-snapshot_body : Model -> Str
-snapshot_body = |m| if m.challenge_phase == 0 {
+snapshot : Model -> Str
+snapshot = |m| if m.challenge_phase == 0 {
     if m.cents == Portions.invalid {
         ""
     } else {
@@ -579,8 +563,8 @@ snapshot_body = |m| if m.challenge_phase == 0 {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     words = Str.split_on(text, " ")
     if has_challenge_suffix(words) {
         offset = if Commands.arg(words, 0) == "sale" { 4 } else { 0 }
@@ -613,11 +597,11 @@ expect !update(init(0), 1, "sale 1 0 100.01").ok
 expect !update(init(0), 1, "sale 1.009 10 0").ok
 expect !update(init(0), 1, "sale 1 0 -1").ok
 expect !update(init(0), 1, "sale 1 0 1.005").ok
-expect snapshot_body(update(example(init(0)), 1, "sale 0")) == snapshot_body(example(init(0)))
+expect snapshot(update(example(init(0)), 1, "sale 0")) == snapshot(example(init(0)))
 expect lines(update(example(init(0)), 1, "sale 0")) == []
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("trip 300 30 3.5 2") == init(0)
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("trip 300 30 3.5 2") == init(0)
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Sale Price")
 expect Str.contains(records(example(init(0))), "$63.30")
 
@@ -680,7 +664,7 @@ expect {
     r3 = update(r2, 1, "redo")
     lines(u1) == lines(m1)
     and lines(u2) == []
-    and snapshot_body(u2) == ""
+    and snapshot(u2) == ""
     and !u3.ok
     and lines(r1) == lines(m1)
     and lines(r2) == lines(m2)
@@ -696,13 +680,13 @@ expect {
     md = update(m3, 1, "export md")
     json = update(m3, 1, "export json")
     graph = update(m3, 1, "export graph")
-    legacy = restore_body("sale 80 25 5.5")
+    legacy = restore("sale 80 25 5.5")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
     and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:sale-price:preset:base")
     and lines(legacy) == ["Total: $63.30", "You save $20.00", "Sale price: $60.00", "Sales tax: $3.30"]
-    and snapshot_body(legacy) == "sale 80.00 25.00 5.50"
+    and snapshot(legacy) == "sale 80.00 25.00 5.50"
 }
 
 ## Arcade: challenge start prompt, legacy snapshot untouched when inactive.
@@ -711,10 +695,10 @@ expect {
     Str.contains(Commands.arg(lines(m), 0), "Challenge round 1/5 Score 0 Lives 3")
     and Str.contains(Commands.arg(lines(m), 0), "$80.00 at 25.00% off + 5.50% tax")
     and Str.contains(m.message, "answer <total>")
-    and snapshot_body(m) == "challenge 0 1 0 3 1 0 0"
-    and restore_body(snapshot_body(m)) == m
-    and snapshot_body(init(0)) == ""
-    and snapshot_body(example(init(0))) == "sale 80.00 25.00 5.50"
+    and snapshot(m) == "challenge 0 1 0 3 1 0 0"
+    and restore(snapshot(m)) == m
+    and snapshot(init(0)) == ""
+    and snapshot(example(init(0))) == "sale 80.00 25.00 5.50"
     and lines(example(init(0))) == ["Total: $63.30", "You save $20.00", "Sale price: $60.00", "Sales tax: $3.30"]
 }
 
@@ -816,18 +800,18 @@ expect {
     m1 = update(init(0), 1, "challenge")
     m2 = update(m1, 1, "answer 63.30")
     m3 = update(m2, 1, "answer 1")
-    restored = restore_body(snapshot_body(m3))
+    restored = restore(snapshot(m3))
     s1 = update(init(0), 1, "sale 80 25 5.5")
     s2 = update(s1, 1, "challenge")
     s3 = update(s2, 1, "answer 63.30")
-    s_restored = restore_body(snapshot_body(s3))
-    snapshot_body(m3) == "challenge 0 2 100 2 1 0 0"
-    and snapshot_body(restored) == snapshot_body(m3)
+    s_restored = restore(snapshot(s3))
+    snapshot(m3) == "challenge 0 2 100 2 1 0 0"
+    and snapshot(restored) == snapshot(m3)
     and lines(restored) == lines(m3)
     and restored.challenge_score == 100
     and restored.challenge_lives == 2
-    and snapshot_body(s3) == "sale 80.00 25.00 5.50 challenge 0 2 100 3 1 1 0"
-    and snapshot_body(s_restored) == snapshot_body(s3)
+    and snapshot(s3) == "sale 80.00 25.00 5.50 challenge 0 2 100 3 1 1 0"
+    and snapshot(s_restored) == snapshot(s3)
     and lines(s_restored) == lines(s3)
 }
 
@@ -842,7 +826,7 @@ expect {
     sold.challenge_round == 2
     and sold.challenge_score == 100
     and Str.contains(Str.join_with(lines(sold), "\n"), "Total: $90.00")
-    and Str.contains(snapshot_body(sold), "challenge 0 2 100 3 1 1 0")
+    and Str.contains(snapshot(sold), "challenge 0 2 100 3 1 1 0")
     and loaded.challenge_round == 2
     and loaded.challenge_score == 100
     and Str.contains(Commands.arg(lines(loaded), 0), "Challenge round 2/5 Score 100 Lives 3")
@@ -852,11 +836,11 @@ expect {
 expect {
     m1 = update(init(0), 1, "challenge")
     m2 = update(m1, 1, "next")
-    legacy = restore_body("sale 80 25 5.5")
+    legacy = restore("sale 80 25 5.5")
     m2.challenge_round == 1
     and m2.challenge_phase == 1
     and Str.contains(m2.message, "Finish this round first")
     and legacy.challenge_phase == 0
-    and snapshot_body(legacy) == "sale 80.00 25.00 5.50"
+    and snapshot(legacy) == "sale 80.00 25.00 5.50"
     and lines(legacy) == ["Total: $63.30", "You save $20.00", "Sale price: $60.00", "Sales tax: $3.30"]
 }

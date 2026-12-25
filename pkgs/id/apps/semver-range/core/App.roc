@@ -19,7 +19,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : { init : U64 -> Model, update : Model, Str -> Model, view : Model -> Str }
     stdio_program = { init, update: |model, line| update(model, 1, line), view: stdio_view }
@@ -580,7 +580,7 @@ workspace_export_str = |model| {
 
 graph_proposal_str : Model -> Str
 graph_proposal_str = |model|
-    Graph.workspace_proposal({ app_id, snapshot: snapshot_body(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 records : Model -> Str
 records = |model| {
@@ -589,24 +589,8 @@ records = |model| {
 
 ## ---- Dual-Mode Snapshot / Restore -------------------------------------------
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot = |model| {
     if !has_ws(model) {
         if model.query == "" { "" } else { Str.join_with(List.concat([model.query], model.saved), "\n") }
     } else {
@@ -790,8 +774,8 @@ restore_legacy_rows = |rows, idx, acc| match List.get(rows, idx) {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if text == "" or Str.count_utf8_bytes(text) > 65536 {
         init(0)
     } else if Str.starts_with(text, "{") {
@@ -819,21 +803,21 @@ expect {
     valid = update(init(0), 1, "example")
     invalid_candidate = update(valid, 1, "check ^1.2.3 -- 1.9")
     unsupported = update(valid, 1, "check >=1 -- 1.2.3")
-    !invalid_candidate.ok and !unsupported.ok and snapshot_body(valid) == snapshot_body(invalid_candidate) and lines(valid) == lines(unsupported)
+    !invalid_candidate.ok and !unsupported.ok and snapshot(valid) == snapshot(invalid_candidate) and lines(valid) == lines(unsupported)
 }
 
 expect {
     original = update(update(init(0), 1, "example"), 1, "save")
     changed = update(original, 1, "check ~1.2 -- 1.2.7 1.3.0")
-    restored = restore_body(snapshot_body(changed))
+    restored = restore(snapshot(changed))
     loaded = update(restored, 1, "load 1")
     restored == changed and view(restored) == view(changed) and loaded.highest == "1.9.0"
-        and snapshot_body(update(loaded, 1, "reset")) == "" and List.is_empty(update(loaded, 1, "clear-saved").saved)
+        and snapshot(update(loaded, 1, "reset")) == "" and List.is_empty(update(loaded, 1, "clear-saved").saved)
 }
 
 expect {
     original = update(init(0), 1, "example")
-    original == restore_body(snapshot_body(original)) and Str.contains(records(original), app_id)
+    original == restore(snapshot(original)) and Str.contains(records(original), app_id)
         and Str.contains(stdio_view(original), "Highest: 1.9.0") and wants(original) == "{}"
 }
 
@@ -841,7 +825,7 @@ expect {
     valid = update(init(0), 1, "example")
     contaminated = Str.concat("check 1.x -- 1.2.", Str.concat(Str.from_utf8_lossy([0]), "3"))
     rejected = update(valid, 1, contaminated)
-    !rejected.ok and snapshot_body(rejected) == snapshot_body(valid)
+    !rejected.ok and snapshot(rejected) == snapshot(valid)
         and rejected.message == "Remove invisible control characters and retry."
 }
 
@@ -850,7 +834,7 @@ expect {
     c1 = Str.from_utf8_lossy([194, 133])
     contaminated = Str.concat("check 1.x -- 1.2.", Str.concat(c1, "3"))
     rejected = update(valid, 1, contaminated)
-    !rejected.ok and snapshot_body(rejected) == snapshot_body(valid)
+    !rejected.ok and snapshot(rejected) == snapshot(valid)
         and rejected.message == "Remove invisible control characters and retry."
 }
 
@@ -880,22 +864,22 @@ expect {
     m0 = update(init(0), 1, "example")
     m1 = update(m0, 1, "save prod")
     m2 = update(m1, 1, "pin")
-    snap = snapshot_body(m2)
-    restored = restore_body(snap)
+    snap = snapshot(m2)
+    restored = restore(snap)
     rec = records(m2)
-    snapshot_body(m0) == example_query
+    snapshot(m0) == example_query
     and Str.starts_with(snap, "{")
     and restored == m2
     and Str.contains(rec, "\"workspace_schema\":\"id.workspace/v1\"")
     and Str.contains(rec, "\"persistence_hint\":\"pinned_permanent\"")
     and Str.contains(rec, "\"graph_proposal\":")
     and Str.contains(records(init(0)), "\"persistence_hint\":\"ephemeral\"")
-    and restore_body("{bad") == init(0)
+    and restore("{bad") == init(0)
 }
 
 # Regression (F5): U64::MAX ws_rev snapshot restores cleanly and pin does not overflow.
 expect {
-    m = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"semver-range\",\"query\":\"\",\"expression\":\"\",\"highest\":\"\",\"results\":[],\"extra_lines\":[],\"message\":\"\",\"ok\":true,\"saved\":[],\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
+    m = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"semver-range\",\"query\":\"\",\"expression\":\"\",\"highest\":\"\",\"results\":[],\"extra_lines\":[],\"message\":\"\",\"ok\":true,\"saved\":[],\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
     after = update(m, 1, "pin")
     m.ws_rev == 0
     and after.ok
@@ -920,7 +904,7 @@ expect {
 
 # Regression: 1-hop nested load is rejected immediately at depth > 0.
 expect {
-    m = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"semver-range\",\"query\":\"\",\"expression\":\"\",\"highest\":\"\",\"results\":[],\"extra_lines\":[],\"message\":\"\",\"ok\":true,\"saved\":[],\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"hop1\",\"command\":\"load hop2\"},{\"name\":\"hop2\",\"command\":\"example\"}],\"history\":[]}")
+    m = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"semver-range\",\"query\":\"\",\"expression\":\"\",\"highest\":\"\",\"results\":[],\"extra_lines\":[],\"message\":\"\",\"ok\":true,\"saved\":[],\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"hop1\",\"command\":\"load hop2\"},{\"name\":\"hop2\",\"command\":\"example\"}],\"history\":[]}")
     after = update(m, 1, "load hop1")
     !after.ok and after.message == "Nested load is not allowed."
 }
@@ -933,5 +917,5 @@ expect {
     suffix = "\",\"ok\":true,\"saved\":[],\"pinned\":true,\"ws_rev\":1,\"presets\":[],\"history\":[]}"
     s1 = Str.concat(prefix, Str.concat(c1, suffix))
     s2 = Str.concat(prefix, Str.concat(del, suffix))
-    restore_body(s1) == init(0) and restore_body(s2) == init(0)
+    restore(s1) == init(0) and restore(s2) == init(0)
 }

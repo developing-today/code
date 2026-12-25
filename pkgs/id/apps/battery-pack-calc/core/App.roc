@@ -14,7 +14,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -493,29 +493,13 @@ lines = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## Snapshot the validated input, never the calculated result. The
 ## legacy pack command stays first and unchanged; challenge state is
 ## an additive " | challenge <round> <solved> <best> <hints>" suffix,
 ## or a bare "challenge ..." line when no pack is set yet. A fresh
 ## model still snapshots to "" exactly as before.
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot : Model -> Str
+snapshot = |model| {
     state = "${model.round.to_str()} ${model.solved.to_str()} ${model.best.to_str()} ${model.hints.to_str()}"
     if model.series == 0 {
         if model.round == 1 and model.solved == 0 and model.best == 0 and model.hints == 0 {
@@ -533,8 +517,8 @@ snapshot_body = |model| {
 ## Restore accepts the new suffixed form, the bare challenge form,
 ## and legacy snapshots that are just a pack command (round 1, best
 ## recomputed from that pack). Anything else falls back to init.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     parts = Str.split_on(text, " | challenge ")
     if Str.starts_with(text, "pack ") and List.len(parts) == 2 {
         replayed = update(init(0), 1, Commands.arg(parts, 0))
@@ -602,8 +586,8 @@ expect !update(init(0), 1, "pack 3.7 3.0 4").ok
 expect !update(init(0), 1, "pack x 3.0 4 2").ok
 expect !update(init(0), 1, "pack 3.705 3.0 4 2").ok
 expect update(example(init(0)), 1, "pack 3.7 3.0 0 2").cell_v == 370
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body(snapshot_body(update(init(0), 1, "pack 3.7 3.0 4 2 10"))) == update(init(0), 1, "pack 3.7 3.0 4 2 10")
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore(snapshot(update(init(0), 1, "pack 3.7 3.0 4 2 10"))) == update(init(0), 1, "pack 3.7 3.0 4 2 10")
 expect Str.contains(records(example(init(0))), "88.8 Wh")
 expect Str.contains(view(example(init(0))), "Battery Pack Calculator")
 expect Str.contains(stdio_view(example(init(0))), "Pack voltage: 14.8 V")
@@ -657,9 +641,9 @@ expect update(example(init(0)), 1, "next").best == 100
 expect Str.contains(view(update(example(init(0)), 1, "next")), "Goal R2/12: >=22.2 V, >=9.0 Ah, 3.7 V/3.0 Ah cells, <=18 cells")
 expect score_of(update(update(example(init(0)), 1, "next"), 1, "pack 3.7 3.0 6 3")) == 100
 expect update(update(update(example(init(0)), 1, "next"), 1, "pack 3.7 3.0 6 3"), 1, "next").round == 3
-expect score_of(update(restore_body("challenge 12 11 100 0"), 1, "pack 3.6 3.4 18 12")) == 100
-expect update(update(restore_body("challenge 12 11 100 0"), 1, "pack 3.6 3.4 18 12"), 1, "next").round == 1
-expect update(update(restore_body("challenge 12 11 100 0"), 1, "pack 3.6 3.4 18 12"), 1, "next").solved == 12
+expect score_of(update(restore("challenge 12 11 100 0"), 1, "pack 3.6 3.4 18 12")) == 100
+expect update(update(restore("challenge 12 11 100 0"), 1, "pack 3.6 3.4 18 12"), 1, "next").round == 1
+expect update(update(restore("challenge 12 11 100 0"), 1, "pack 3.6 3.4 18 12"), 1, "next").solved == 12
 expect update(init(0), 1, "PACK 3.7 3.0 4 2") == example(init(0))
 expect update(init(0), 1, "build 3.7 3.0 4 2") == example(init(0))
 expect update(init(0), 1, "demo") == example(init(0))
@@ -670,13 +654,13 @@ expect !update(init(0), 1, "frobnicate").ok
 expect Str.contains(update(init(0), 1, "frobnicate").message, "Unknown 'frobnicate'")
 expect update(example(init(0)), 1, "bogus").cell_v == 370
 expect !update(init(0), 1, "next please").ok
-expect snapshot_body(init(0)) == ""
-expect snapshot_body(example(init(0))) == "pack 3.7 3.0 4 2 | challenge 1 0 100 0"
-expect restore_body("pack 3.7 3.0 4 2") == example(init(0))
-expect restore_body("pack 3.7 3.0 4 2 10") == update(init(0), 1, "pack 3.7 3.0 4 2 10")
-expect snapshot_body(update(example(init(0)), 1, "next")) == "challenge 2 1 100 0"
-expect restore_body(snapshot_body(update(example(init(0)), 1, "next"))) == update(example(init(0)), 1, "next")
-expect restore_body(snapshot_body(update(update(example(init(0)), 1, "next"), 1, "pack 3.7 3.0 6 3"))) == update(update(example(init(0)), 1, "next"), 1, "pack 3.7 3.0 6 3")
-expect restore_body("") == init(0)
-expect restore_body("garbage") == init(0)
-expect restore_body("challenge 99 0 0 0").round == 1
+expect snapshot(init(0)) == ""
+expect snapshot(example(init(0))) == "pack 3.7 3.0 4 2 | challenge 1 0 100 0"
+expect restore("pack 3.7 3.0 4 2") == example(init(0))
+expect restore("pack 3.7 3.0 4 2 10") == update(init(0), 1, "pack 3.7 3.0 4 2 10")
+expect snapshot(update(example(init(0)), 1, "next")) == "challenge 2 1 100 0"
+expect restore(snapshot(update(example(init(0)), 1, "next"))) == update(example(init(0)), 1, "next")
+expect restore(snapshot(update(update(example(init(0)), 1, "next"), 1, "pack 3.7 3.0 6 3"))) == update(update(example(init(0)), 1, "next"), 1, "pack 3.7 3.0 6 3")
+expect restore("") == init(0)
+expect restore("garbage") == init(0)
+expect restore("challenge 99 0 0 0").round == 1

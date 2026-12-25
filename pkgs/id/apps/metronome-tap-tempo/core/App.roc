@@ -16,7 +16,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -478,33 +478,17 @@ ms_text = |value| hundredths(value)
 csv : List(U64) -> Str
 csv = |values| if List.is_empty(values) { "-" } else { Str.join_with(List.map(values, |v| v.to_str()), ",") }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## `metronome <bpm> <beats>/<unit> <accents> <taps> <show> <target>`, where
 ## empty lists are written as a dash and target 0 means no challenge.
-snapshot_body : Model -> Str
-snapshot_body = |m| "metronome ${hundredths(m.bpm)} ${m.beats.to_str()}/${m.unit.to_str()} ${csv(m.accents)} ${csv(m.taps)} ${m.show.to_str()} ${hundredths(m.target)}"
+snapshot : Model -> Str
+snapshot = |m| "metronome ${hundredths(m.bpm)} ${m.beats.to_str()}/${m.unit.to_str()} ${csv(m.accents)} ${csv(m.taps)} ${m.show.to_str()} ${hundredths(m.target)}"
 
 ## Restore replays the snapshot through the same commands a person types,
 ## so it accepts exactly what those commands accept. The challenge is
 ## replayed before the taps so they are scored, not tempo-setting. A legacy
 ## six-field snapshot (no target) still restores, as no challenge.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     parts = Str.split_on(text, " ")
     if (List.len(parts) != 6 and List.len(parts) != 7) or (List.first(parts) ?? "") != "metronome" {
         init(0)
@@ -530,7 +514,7 @@ restore_body = |text| {
         s4 = if !s_challenge.ok or List.is_empty(tap_list) { s_challenge } else { apply(s_challenge, List.concat(["taps"], tap_list)) }
         s5 = if s4.ok { apply(s4, ["beats", field(5)]) } else { s4 }
         expected = if List.len(parts) == 7 { text } else { "${text} 0" }
-        if s5.ok and snapshot_body(s5) == expected { s5 } else { init(0) }
+        if s5.ok and snapshot(s5) == expected { s5 } else { init(0) }
     }
 }
 
@@ -594,11 +578,11 @@ expect lines(update(init(0), 1, "bpm 92.5")) == ["Tempo: 92.5 BPM", "Time signat
 ## Snapshot and restore round-trip exactly; anything else restores fresh.
 expect {
     m = List.fold(["taps 0 480 1000", "sig 6/8", "accent 1 4", "beats 3"], init(0), |s, line| update(s, 1, line))
-    restore_body(snapshot_body(m)) == m
+    restore(snapshot(m)) == m
 }
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("metronome 120 4/4 1 - 0x") == init(0)
-expect restore_body("metronome 400 4/4 1 - 0") == init(0)
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("metronome 120 4/4 1 - 0x") == init(0)
+expect restore("metronome 400 4/4 1 - 0") == init(0)
 expect Str.contains(view(example(init(0))), "Metronome")
 ## Challenge: perfect 500 ms taps at 120 BPM score 100%, streak 4, grade S,
 ## and the taps no longer move the tempo off the target.
@@ -646,6 +630,6 @@ expect Str.contains(update(update(init(0), 1, "challenge 120"), 1, "hint").messa
 ## snapshot still restores as no challenge.
 expect {
     m = List.fold(["challenge 120", "taps 0 500 1000 1500 2000", "beats 2"], init(0), |s, line| update(s, 1, line))
-    restore_body(snapshot_body(m)) == m
+    restore(snapshot(m)) == m
 }
-expect restore_body("metronome 120 4/4 1 - 0") == init(0)
+expect restore("metronome 120 4/4 1 - 0") == init(0)

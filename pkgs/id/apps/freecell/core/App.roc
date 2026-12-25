@@ -839,7 +839,7 @@ cards_in : Str -> List(U64)
 cards_in = |text| List.keep_if(List.map(List.keep_if(Str.split_on(text, " "), |w| w != ""), parse_card), |c| c < 52)
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Small helpers -------------------------------------------------------------
 
@@ -850,9 +850,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, card| List.any(list, |x| x == card)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -908,7 +905,6 @@ wander = |model, rng, n| {
         wander(next, r, n - 1)
     }
 }
-
 
 expect List.all(RocList.indices(52), |c| parse_card(card_name(c)) == c)
 expect parse_place("1") == 0 and parse_place("8") == 7 and parse_place("a") == 8 and parse_place("D") == 11 and parse_place("h") == home_place and parse_place("9") == no_place and parse_place("") == no_place

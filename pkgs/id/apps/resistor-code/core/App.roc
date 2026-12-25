@@ -1,3 +1,4 @@
+import lib.RocText
 import kit.Commands
 import kit.Panel
 
@@ -14,7 +15,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -427,9 +428,6 @@ parse_nat = |text| {
     if parsed.ok and parsed.count > 0 { parsed.value } else { 999999999 }
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
-
 ends_with_bytes : List(U8), List(U8) -> Bool
 ends_with_bytes = |bytes, suffix| {
     if List.len(bytes) < List.len(suffix) {
@@ -437,7 +435,7 @@ ends_with_bytes = |bytes, suffix| {
     } else {
         offset = List.len(bytes) - List.len(suffix)
         checked = List.fold(suffix, { index: 0, ok: Bool.True }, |acc, b| {
-            { index: acc.index + 1, ok: acc.ok and byte_at(bytes, offset + acc.index) == b }
+            { index: acc.index + 1, ok: acc.ok and RocText.byte_at(bytes, offset + acc.index) == b }
         })
         checked.ok
     }
@@ -709,29 +707,13 @@ apply = |model, words| match Commands.arg(words, 0) {
     _ => Commands.fail(model, "Try bands4 yellow violet red gold, smd 473, eia96 01B, encode 4700 or challenge. Enter help for the colour list.")
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
-snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
 ## Snapshot the canonical command, never a derived band list for encodes:
 ## for an encode the saved text is the band command it produced. With no
 ## challenge running that is the whole snapshot, exactly as before, so
 ## legacy snapshots restore unchanged; a challenge adds its numeric state
 ## ahead of the same saved command (aliases like guess are never stored).
-snapshot_body : Model -> Str
-snapshot_body = |model| {
+snapshot : Model -> Str
+snapshot = |model| {
     if model.mode == 0 {
         model.saved
     } else {
@@ -741,8 +723,8 @@ snapshot_body = |model| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| if text == "" { init(0) } else { update(init(0), 1, text) }
+restore : Str -> Model
+restore = |text| if text == "" { init(0) } else { update(init(0), 1, text) }
 
 ## Oracles: standard colour codes, EIA-96 table edges and round trips.
 expect lines(example(init(0))) == ["Resistance: 4700 Ω", "Tolerance: ±5%"]
@@ -765,7 +747,7 @@ expect !update(init(0), 1, "eia96 97A").ok
 expect !update(init(0), 1, "eia96 01G").ok
 expect !update(init(0), 1, "encode 473").ok
 expect !update(init(0), 1, "encode 0").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(view(example(init(0))), "Resistor Code")
 
 ## Challenge: seeded determinism, tolerant answers, hint/next, win/lose,
@@ -807,24 +789,24 @@ expect Str.contains(view(update(update(update(init(0), 1, "challenge 1"), 1, "an
 expect update(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1").mode == 3
 expect update(update(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "restart").lives == 3
 expect update(update(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "next").prompt == "4-band red red orange gold"
-expect restore_body("") == init(0)
-expect restore_body("bands4 yellow violet red gold") == example(init(0))
-expect snapshot_body(example(init(0))) == "bands4 yellow violet red gold"
-expect snapshot_body(update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold")) == "challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold"
-expect restore_body("challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold").score == 100
-expect restore_body("challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold").prompt == update(update(init(0), 1, "challenge 1"), 1, "answer 630").prompt
-expect restore_body("challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold").saved == "bands4 yellow violet red gold"
-expect restore_body(snapshot_body(challenge_play_perfect(1))).mode == 2
-expect restore_body(snapshot_body(challenge_play_perfect(1))).score == 1650
+expect restore("") == init(0)
+expect restore("bands4 yellow violet red gold") == example(init(0))
+expect snapshot(example(init(0))) == "bands4 yellow violet red gold"
+expect snapshot(update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold")) == "challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold"
+expect restore("challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold").score == 100
+expect restore("challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold").prompt == update(update(init(0), 1, "challenge 1"), 1, "answer 630").prompt
+expect restore("challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold").saved == "bands4 yellow violet red gold"
+expect restore(snapshot(challenge_play_perfect(1))).mode == 2
+expect restore(snapshot(challenge_play_perfect(1))).score == 1650
 expect update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold").mode == 1
 expect update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold").saved == "bands4 yellow violet red gold"
 expect update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold").score == 100
 expect challenge_play_perfect(1).saved == ""
-expect snapshot_body(challenge_play_perfect(1)) == "challenge-state 1 9 1650 3 9 2 0"
+expect snapshot(challenge_play_perfect(1)) == "challenge-state 1 9 1650 3 9 2 0"
 expect challenge_play_perfect(1).seed == 1
 expect challenge_play_perfect(1).round_no == 9
 expect challenge_play_perfect(1).lives == 3
 expect challenge_play_perfect(1).streak == 9
 expect !challenge_play_perfect(1).hinted
-expect Str.starts_with(snapshot_body(challenge_play_perfect(1)), "challenge-state ")
-expect Str.contains(snapshot_body(challenge_play_perfect(1)), "1650")
+expect Str.starts_with(snapshot(challenge_play_perfect(1)), "challenge-state ")
+expect Str.contains(snapshot(challenge_play_perfect(1)), "1650")

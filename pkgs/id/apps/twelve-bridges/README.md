@@ -15,7 +15,7 @@ A/D or arrow keys (or the `[<]` `[>]` buttons) pick among the bridges that may b
 
 ## Manifest, capabilities, and protocol
 
-Declared in `app.toml` (`id = "twelve-bridges"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and implemented in `game/Game.roc` (20 inline `expect` checks):
+Declared in `app.toml` (`id = "twelve-bridges"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`) and implemented in `game/Game.roc` (28 inline `expect` checks):
 
 - **Web route:** `/twelve-bridges` (`[interfaces.web]` `mode = "adapter"`, `wasm_bundle = "web/twelve-bridges-web.wasm"`).
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`).

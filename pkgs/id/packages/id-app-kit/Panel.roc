@@ -146,6 +146,25 @@ Panel := {}.{
         Str.concat(Str.concat(Str.concat(body, status_marker), flag), escaped)
     }
 
+    ## Wrap an app's program so its snapshot keeps the status line. The
+    ## app's own snapshot and restore stay as they are and become the body;
+    ## the model must have `message` and `ok` fields, as Panel apps do.
+    ## A restore whose body does not restore exactly keeps the app's own
+    ## result, so older and malformed snapshots behave as before.
+    keep_status = |program| {
+        ..program,
+        snapshot: |model| with_status(program.snapshot(model), model.message, model.ok),
+        restore: |snapshot_text| {
+            parts = split_status(snapshot_text)
+            restored = program.restore(parts.body)
+            if parts.has_status and program.snapshot(restored) == parts.body {
+                { ..restored, message: parts.message, ok: parts.ok }
+            } else {
+                restored
+            }
+        },
+    }
+
     ## Split a snapshot written by `with_status` into its body and status.
     ## Older snapshots, with no status line, come back whole as the body
     ## with `has_status` false.

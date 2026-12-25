@@ -481,9 +481,9 @@ draw_bonus : List(U64), List(U64), U64 -> U64
 draw_bonus = |mine, cards, category| {
     cards_all = List.concat(mine, cards)
     flush_draw = category < 5 and List.any(RocList.indices(4), |st| List.count_if(cards_all, |c| suit(c) == st) == 4)
-    ranks = List.fold(cards_all, [], |acc, c| if holds(acc, rank(c)) { acc } else { List.append(acc, rank(c)) })
+    ranks = List.fold(cards_all, [], |acc, c| if List.contains(acc, rank(c)) { acc } else { List.append(acc, rank(c)) })
     window = |low| List.count_if(ranks, |r| r >= low and r <= low + 4) == 4
-    straight_draw = category < 4 and (List.any(RocList.indices(9), window) or List.count_if([12, 0, 1, 2, 3], |r| holds(ranks, r)) == 4)
+    straight_draw = category < 4 and (List.any(RocList.indices(9), window) or List.count_if([12, 0, 1, 2, 3], |r| List.contains(ranks, r)) == 4)
     (if flush_draw { 9 } else { 0 }) + (if straight_draw { 7 } else { 0 })
 }
 
@@ -651,7 +651,7 @@ Layer : { amount : U64, eligible : List(U64) }
 ## seat can win only what every seat matched up to its own stake.
 layers : Model -> List(Layer)
 layers = |model| {
-    levels = List.fold(model.contrib, [], |acc, c| if c == 0 or holds(acc, c) { acc } else { insert_sorted(acc, c) })
+    levels = List.fold(model.contrib, [], |acc, c| if c == 0 or List.contains(acc, c) { acc } else { insert_sorted(acc, c) })
     built = List.fold(levels, { prev: 0, out: [] }, |acc, level| {
         amount = List.fold(model.contrib, 0, |sum, c| sum + min_u64(c, level) - min_u64(c, acc.prev))
         eligible = List.keep_if(seats(model), |s| contending(model, s) and at(model.contrib, s) >= level)
@@ -681,7 +681,7 @@ award = |model, pots, scores| {
     List.fold(pots, { stacks: model.stacks, lines: [] }, |acc, layer| {
         eligible = if List.is_empty(layer.eligible) { contenders } else { layer.eligible }
         best = List.fold(eligible, 0, |b, s| if at(scores, s) > b { at(scores, s) } else { b })
-        winners = List.keep_if(from_button(model), |s| holds(eligible, s) and at(scores, s) == best)
+        winners = List.keep_if(from_button(model), |s| List.contains(eligible, s) and at(scores, s) == best)
         count = List.len(winners)
         share = if count == 0 { 0 } else { layer.amount / count }
         extra = if count == 0 { 0 } else { layer.amount - share * count }
@@ -1057,8 +1057,6 @@ suit = |card| card / 13
 rank : U64 -> U64
 rank = |card| card % 13
 
-
-
 rank_chars : List(U8)
 rank_chars = Str.to_utf8("23456789TJQKA")
 
@@ -1079,10 +1077,10 @@ parse_card : Str -> U64
 parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| List.contains(cards, c))
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Seats and small helpers ---------------------------------------------------
 
@@ -1099,9 +1097,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -1124,8 +1119,6 @@ xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-
-
 
 # --- Tests ---------------------------------------------------------------------
 

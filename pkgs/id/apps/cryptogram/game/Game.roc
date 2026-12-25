@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import rng.Rng
 
@@ -108,8 +109,8 @@ parse_command = |raw| {
             Hint
         } else if text == "UNDO" {
             Undo
-        } else if List.len(bytes) == 3 and byte_at(bytes, 1) == 61 {
-            pair_command(byte_at(bytes, 0), byte_at(bytes, 2))
+        } else if List.len(bytes) == 3 and RocText.byte_at(bytes, 1) == 61 {
+            pair_command(RocText.byte_at(bytes, 0), RocText.byte_at(bytes, 2))
         } else if head == "MAP" and List.len(args) == 3 {
             pair_command(single(args, 1), single(args, 2))
         } else if head == "CLEAR" and List.len(args) == 2 {
@@ -123,7 +124,7 @@ parse_command = |raw| {
 single : List(Str), U64 -> U8
 single = |args, index| {
     bytes = Str.to_utf8(List.get(args, index) ?? "")
-    if List.len(bytes) == 1 { byte_at(bytes, 0) } else { 0 }
+    if List.len(bytes) == 1 { RocText.byte_at(bytes, 0) } else { 0 }
 }
 
 pair_command : U8, U8 -> Command
@@ -235,7 +236,7 @@ make_key = |seed| {
         },
     )
     List.fold(List.map_with_index(List.repeat(0, 26), |_zero, i| i), shuffled.perm, |perm, i|
-        if byte_at(perm, i).to_u64() == i { swap_at(perm, i, (i + 1) % 26) } else { perm })
+        if RocText.byte_at(perm, i).to_u64() == i { swap_at(perm, i, (i + 1) % 26) } else { perm })
 }
 
 quote_of : Model -> Quote
@@ -243,7 +244,7 @@ quote_of = |model| List.get(quotes, model.quote) ?? { text: "", author: "" }
 
 cipher_bytes : Model -> List(U8)
 cipher_bytes = |model| List.map(Str.to_utf8(quote_of(model).text), |b|
-    if is_upper(b) { 65 + byte_at(model.key, letter_index(b)) } else { b })
+    if is_upper(b) { 65 + RocText.byte_at(model.key, letter_index(b)) } else { b })
 
 ## Distinct cipher letters in reading order.
 cipher_letters : Model -> List(U8)
@@ -265,7 +266,7 @@ plain_for = |model, c| {
 }
 
 guess_for : Model, U8 -> U8
-guess_for = |model, c| if is_upper(c) { byte_at(model.guesses, letter_index(c)) } else { 0 }
+guess_for = |model, c| if is_upper(c) { RocText.byte_at(model.guesses, letter_index(c)) } else { 0 }
 
 decode_byte : Model, U8 -> U8
 decode_byte = |model, b| {
@@ -431,13 +432,11 @@ set_byte = |items, index, value| match List.set(items, index, value) {
 
 swap_at : List(U8), U64, U64 -> List(U8)
 swap_at = |items, i, j| {
-    a = byte_at(items, i)
-    b = byte_at(items, j)
+    a = RocText.byte_at(items, i)
+    b = RocText.byte_at(items, j)
     set_byte(set_byte(items, i, b), j, a)
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
 max_u64 = |a, b| if a > b { a } else { b }
@@ -453,7 +452,7 @@ seeds = List.map_with_index(List.repeat(0, 40), |_zero, i| i)
 is_derangement : List(U8) -> Bool
 is_derangement = |key|
     List.len(key) == 26 and List.all(List.map_with_index(List.repeat(0, 26), |_zero, i| i), |i|
-        List.count_if(key, |k| k.to_u64() == i) == 1 and byte_at(key, i).to_u64() != i)
+        List.count_if(key, |k| k.to_u64() == i) == 1 and RocText.byte_at(key, i).to_u64() != i)
 
 ## Letters keep their places, punctuation is untouched, no letter is itself.
 cipher_shape_ok : U64 -> Bool
@@ -462,7 +461,7 @@ cipher_shape_ok = |seed| {
     plain = Str.to_utf8(quote_of(model).text)
     cipher = cipher_bytes(model)
     List.len(plain) == List.len(cipher) and List.all(List.map_with_index(plain, |b, i| { b: b, i: i }), |pair| {
-        c = byte_at(cipher, pair.i)
+        c = RocText.byte_at(cipher, pair.i)
         if is_upper(pair.b) { is_upper(c) and c != pair.b and plain_for(model, c) == pair.b } else { c == pair.b }
     })
 }

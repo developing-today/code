@@ -21,7 +21,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -559,24 +559,8 @@ legacy_snapshot = |m| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     inner = legacy_snapshot(m)
     if m.challenge == no_challenge {
         inner
@@ -626,21 +610,21 @@ decode_challenge = |text| {
 ## and the one-line message around that same legacy snapshot, so a game in
 ## progress round-trips exactly. The legacy part is replayed through the
 ## same commands, and kept only when it snapshots back to the same text.
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "mle2\n") {
         parts = Str.split_on(text, "\n")
         inner = Str.join_with(List.drop_first(parts, 3), "\n")
         match decode_challenge(Commands.arg(parts, 1)) {
             Ok(saved) => {
-                base = restore_body(inner)
+                base = restore(inner)
                 stored = Commands.arg(parts, 2)
                 message = if Str.starts_with(stored, "msg\t") {
                     Str.from_utf8_lossy(List.drop_first(Str.to_utf8(stored), 4))
                 } else {
                     ""
                 }
-                if Str.starts_with(inner, "mle2\n") or snapshot_body(base) != inner {
+                if Str.starts_with(inner, "mle2\n") or snapshot(base) != inner {
                     init(0)
                 } else {
                     { ..base, challenge: saved.challenge, ok: saved.ok, message: if message == "" { challenge_message(saved.challenge) } else { message } }
@@ -672,7 +656,7 @@ restore_legacy = |text| {
         measured = apply(filled.model, ["units", Commands.arg(words, 1)])
         mode = Commands.arg(words, 2)
         viewed = if mode == "items" { apply(measured, ["items"]) } else if mode == "room" { apply(measured, ["room", Commands.arg(words, 3)]) } else { apply(measured, ["load"]) }
-        if filled.good and measured.ok and viewed.ok and snapshot_body(viewed) == text { viewed } else { init(0) }
+        if filled.good and measured.ok and viewed.ok and snapshot(viewed) == text { viewed } else { init(0) }
     }
 }
 
@@ -969,12 +953,12 @@ expect run(["add hall sofa", "room hall", "remove hall sofa"]).mode == "load" an
 expect lines(init(0)) == [] and init(0).message == help and init(0).ok
 
 # Snapshots restore the same state and view.
-expect snapshot_body(init(0)) == "" and restore_body("") == init(0) and snapshot_body(run(["units ft"])) == "mle1 ft load -"
-expect snapshot_body(run(["add hall medium 2", "add den 200x90x85cm"])) == "mle1 m load - hall/medium/2 den/200x90x85/1"
-expect List.all([example(init(0)), update(example(init(0)), 1, "room kitchen"), update(example(init(0)), 1, "units ft"), run(["units ft", "items"]), run(["add hall 10x20x30 7", "add Den bike"])], |m| restore_body(snapshot_body(m)) == m)
-expect view(restore_body(snapshot_body(update(example(init(0)), 1, "room bedroom")))) == view(update(example(init(0)), 1, "room bedroom"))
-expect restore_body("mle1 m load - hall/piano/2") == init(0) and restore_body("mle1 yards load -") == init(0) and restore_body("mle1 m room den hall/medium/2") == init(0)
-expect restore_body("mle1 m load - hall/medium/2 hall/medium/3") == init(0) and restore_body("mle2 m load -") == init(0) and restore_body("mle1 m load - hall/medium") == init(0)
+expect snapshot(init(0)) == "" and restore("") == init(0) and snapshot(run(["units ft"])) == "mle1 ft load -"
+expect snapshot(run(["add hall medium 2", "add den 200x90x85cm"])) == "mle1 m load - hall/medium/2 den/200x90x85/1"
+expect List.all([example(init(0)), update(example(init(0)), 1, "room kitchen"), update(example(init(0)), 1, "units ft"), run(["units ft", "items"]), run(["add hall 10x20x30 7", "add Den bike"])], |m| restore(snapshot(m)) == m)
+expect view(restore(snapshot(update(example(init(0)), 1, "room bedroom")))) == view(update(example(init(0)), 1, "room bedroom"))
+expect restore("mle1 m load - hall/piano/2") == init(0) and restore("mle1 yards load -") == init(0) and restore("mle1 m room den hall/medium/2") == init(0)
+expect restore("mle1 m load - hall/medium/2 hall/medium/3") == init(0) and restore("mle2 m load -") == init(0) and restore("mle1 m load - hall/medium") == init(0)
 expect Str.contains(view(example(init(0))), "Moving Load Estimator") and Str.contains(records(example(init(0))), "Recommended: a large van (12 m³)")
 expect Str.contains(stdio_view(example(init(0))), "Total 7.46 m³ (263.4 ft³)")
 
@@ -1007,7 +991,7 @@ expect {
     r1.challenge.score == 100 and r1.challenge.streak == 1 and
         r6.challenge.done and r6.challenge.wins == 6 and r6.challenge.score == 1725 and
         Str.contains(r6.message, "YOU WIN") and Str.contains(r6.message, "grade S") and
-        Str.contains(view(r6), "Challenge over: YOU WIN") and restore_body(snapshot_body(r6)) == r6
+        Str.contains(view(r6), "Challenge over: YOU WIN") and restore(snapshot(r6)) == r6
 }
 
 # Lose path: three wrong answers spend three lives, with a DANGER warning
@@ -1061,15 +1045,15 @@ expect {
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "answer 62")
     r2 = update(update(r1, 1, "next"), 1, "hint")
-    Str.starts_with(snapshot_body(r2), "mle2\n") and restore_body(snapshot_body(r2)) == r2
+    Str.starts_with(snapshot(r2), "mle2\n") and restore(snapshot(r2)) == r2
 }
 expect {
     m1 = update(example(init(0)), 1, "challenge")
     m2 = update(m1, 1, "answer 1")
-    restore_body(snapshot_body(m2)) == m2 and lines(restore_body(snapshot_body(m2))) == lines(m2) and !restore_body(snapshot_body(m2)).ok
+    restore(snapshot(m2)) == m2 and lines(restore(snapshot(m2))) == lines(m2) and !restore(snapshot(m2)).ok
 }
-expect restore_body("mle1 m load - hall/medium/2").challenge == no_challenge and snapshot_body(run(["add hall medium 2"])) == "mle1 m load - hall/medium/2"
-expect restore_body("mle2\nch 9 0 0 0 3 1 0 0 0 1\nmsg\tx\n") == init(0) and restore_body("mle2\nnonsense\nmsg\tx\n") == init(0)
+expect restore("mle1 m load - hall/medium/2").challenge == no_challenge and snapshot(run(["add hall medium 2"])) == "mle1 m load - hall/medium/2"
+expect restore("mle2\nch 9 0 0 0 3 1 0 0 0 1\nmsg\tx\n") == init(0) and restore("mle2\nnonsense\nmsg\tx\n") == init(0)
 
 # The calculator still works during and after a challenge, and clear and
 # example carry the challenge through their reconstructions.

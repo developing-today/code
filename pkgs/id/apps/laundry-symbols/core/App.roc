@@ -17,7 +17,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -257,32 +257,16 @@ lines = |model| if model.game_on or model.game_over {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |model| if model.game_campaign == 0 {
+snapshot = |model| if model.game_campaign == 0 {
     Str.join_with(model.words, " ")
 } else {
     undo_part = if Str.is_empty(model.game_undo) { "-" } else { model.game_undo }
     Str.join_with(["game1", Str.join_with(model.words, " "), game_mode_str(model.mode), game_bool_str(model.ok), game_encode(model), undo_part, model.message], ";")
 }
 
-restore_body : Str -> Model
-restore_body = |text| if Str.starts_with(text, "game1;") {
+restore : Str -> Model
+restore = |text| if Str.starts_with(text, "game1;") {
     parts = Str.split_on(text, ";")
     words_part = List.get(parts, 1) ?? ""
     base = if Str.starts_with(words_part, "decode ") { update(init(0), 1, words_part) } else { init(0) }
@@ -548,7 +532,7 @@ expect !update(init(0), 1, "decode steamfresh").ok
 expect !update(init(0), 1, "decode").ok
 expect !update(init(0), 1, "wash40").ok
 expect !update(init(0), 1, "decode wash40 bogus").ok
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(records(update(init(0), 1, "decode wash40 nobleach tumblelow")), "Do not bleach.")
 expect Str.contains(view(example(init(0))), "Laundry & Fabric Care Symbol Decoder")
 
@@ -637,11 +621,11 @@ expect {
 
 ## Workspace oracle: legacy plain-command snapshot restores identically.
 expect {
-    legacy = restore_body("decode wash30 iron")
+    legacy = restore("decode wash30 iron")
     legacy.ok and
         lines(legacy) == ["Machine wash cold, at most 30 degrees C.", "Iron on medium heat, at most 150 degrees C."] and
-        snapshot_body(legacy) == "decode wash30 iron" and
-        restore_body("unknown legacy") == init(0)
+        snapshot(legacy) == "decode wash30 iron" and
+        restore("unknown legacy") == init(0)
 }
 
 ## Quiz oracle: campaign 1 win playthrough (answers 2 3 1 3 2 1), 900 pts, grade S.
@@ -743,17 +727,17 @@ expect {
     m1 = update(example(init(0)), 1, "play")
     m2 = update(m1, 1, "2")
     m3 = update(m2, 1, "hint")
-    Str.starts_with(snapshot_body(m3), "game1;") and
-        restore_body(snapshot_body(m3)) == m3 and
+    Str.starts_with(snapshot(m3), "game1;") and
+        restore(snapshot(m3)) == m3 and
         Str.contains(records(m3), "game:laundry-quiz campaign=1")
 }
 
 ## Quiz oracle: legacy snapshots restore with the game off.
 expect {
-    legacy = restore_body("decode wash30 iron")
+    legacy = restore("decode wash30 iron")
     legacy.game_campaign == 0 and
         !legacy.game_on and
-        snapshot_body(legacy) == "decode wash30 iron"
+        snapshot(legacy) == "decode wash30 iron"
 }
 
 ## Quiz oracle: button row in view and question with options in lines.

@@ -24,7 +24,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -206,24 +206,8 @@ lines = |m| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     base = if m.baud == 0 { "" } else {
         "uart ${m.baud.to_str()} ${m.data.to_str()} ${parity_shorthand(m.parity)} ${m.stop.to_str()}${if m.clock == 0 { "" } else { " ${m.clock.to_str()}" }}"
     }
@@ -234,11 +218,11 @@ snapshot_body = |m| {
 parity_shorthand : U64 -> Str
 parity_shorthand = |code| if code == 1 { "e" } else if code == 2 { "o" } else { "n" }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.contains(text, "; game ") or Str.starts_with(text, "game ") {
         replayed = List.fold(Str.split_on(text, "; "), init(0), |m, c| if m.ok { update(m, 1, c) } else { m })
-        if replayed.ok and snapshot_body(replayed) == text { replayed } else { init(0) }
+        if replayed.ok and snapshot(replayed) == text { replayed } else { init(0) }
     } else if Str.starts_with(text, "uart ") {
         update(init(0), 1, text)
     } else {
@@ -264,14 +248,14 @@ expect lines(example(init(0))) == [
 ]
 ## 115200 8E2 is twelve bit times: 104.17 us a frame, 9600 bytes a second,
 ## and one MiB (12,582,912 bits) in 109.23 s.
-expect lines(restore_body("uart 115200 8 e 2")) == [
+expect lines(restore("uart 115200 8 e 2")) == [
     "Frame: 12 bits, even parity",
     "Frame time: 104.17 us",
     "Throughput: 9600 bytes/s",
     "1 MiB: 109.23 s",
 ]
 ## A divider that lands exactly has no baud error: 1,536,000 / 153,600 = 10.
-expect lines(restore_body("uart 9600 8 n 1 1536000")) == [
+expect lines(restore("uart 9600 8 n 1 1536000")) == [
     "Frame: 10 bits, none parity",
     "Frame time: 1041.67 us",
     "Throughput: 960 bytes/s",
@@ -281,7 +265,7 @@ expect lines(restore_body("uart 9600 8 n 1 1536000")) == [
 ]
 ## A divider rounded up is slow: 9600 baud needs 153,600 Hz, so a 1 MHz
 ## clock takes divider 7 (1,075,200 Hz) and falls 6.99% short.
-expect lines(restore_body("uart 9600 8 n 1 1000000")) == [
+expect lines(restore("uart 9600 8 n 1 1000000")) == [
     "Frame: 10 bits, none parity",
     "Frame time: 1041.67 us",
     "Throughput: 960 bytes/s",
@@ -290,27 +274,27 @@ expect lines(restore_body("uart 9600 8 n 1 1000000")) == [
     "Baud error: -6.99%",
 ]
 ## 7O1 is ten bit times too, and 1 baud is one frame a second times ten bits.
-expect lines(restore_body("uart 1 7 o 1")) == [
+expect lines(restore("uart 1 7 o 1")) == [
     "Frame: 10 bits, odd parity",
     "Frame time: 10000000.00 us",
     "Throughput: 0 bytes/s",
     "1 MiB: 10485760.00 s",
 ]
-expect !restore_body("uart 0 8 n 1").ok
-expect !restore_body("uart 9600 4 n 1").ok
-expect !restore_body("uart 9600 10 n 1").ok
-expect !restore_body("uart 9600 8 x 1").ok
-expect !restore_body("uart 9600 8 n 0").ok
-expect !restore_body("uart 9600 8 n 3").ok
-expect !restore_body("uart 9600 8 n").ok
-expect !restore_body("uart 9600 8 n 1 16000000 2").ok
-expect !restore_body("uart 9600 8 n 1 1000").ok
+expect !restore("uart 0 8 n 1").ok
+expect !restore("uart 9600 4 n 1").ok
+expect !restore("uart 9600 10 n 1").ok
+expect !restore("uart 9600 8 x 1").ok
+expect !restore("uart 9600 8 n 0").ok
+expect !restore("uart 9600 8 n 3").ok
+expect !restore("uart 9600 8 n").ok
+expect !restore("uart 9600 8 n 1 16000000 2").ok
+expect !restore("uart 9600 8 n 1 1000").ok
 expect !update(init(0), 1, "paint 9600 8 n 1").ok
 ## A foreign snapshot restores a fresh empty plan rather than a wrong one.
-expect snapshot_body(restore_body("paint 9600 8 n 1")) == ""
-expect snapshot_body(example(init(0))) == "uart 9600 8 n 1 16000000"
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect snapshot(restore("paint 9600 8 n 1")) == ""
+expect snapshot(example(init(0))) == "uart 9600 8 n 1 16000000"
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Serial Baud Timing")
 expect Str.contains(stdio_view(example(init(0))), "Frame time: 1041.67 us")
 
@@ -474,6 +458,6 @@ expect challenge_play(init(0), ["play", "hint"]).game_hints == 1
 expect challenge_play(challenge_play(init(0), ["play", "guess 960"]), ["quit"]).game_status == 0
 expect {
     mid = challenge_play(init(0), ["play", "guess 960", "hint"])
-    snapshot_body(restore_body(snapshot_body(mid))) == snapshot_body(mid) and restore_body(snapshot_body(mid)).game_status == 1 and restore_body(snapshot_body(mid)).game_level == 2
+    snapshot(restore(snapshot(mid))) == snapshot(mid) and restore(snapshot(mid)).game_status == 1 and restore(snapshot(mid)).game_level == 2
 }
 expect Str.contains(view(challenge_play(init(0), ["play"])), "GOAL round 1/8")

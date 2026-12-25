@@ -1,4 +1,5 @@
 import lib.RocJson
+import kit.Campaign
 import kit.Commands
 import kit.Panel
 import kit.Settings
@@ -454,3 +455,58 @@ expect {
 }
 expect Panel.split_status("calc 3\n#status not json").body == "calc 3\n#status not json"
 expect Panel.split_status(Panel.with_status("", "", Bool.True)).has_status
+
+## Campaign: the eight-job practice run shared by the household calculators.
+## Starting, saving the undo slot, undoing and clearing change only the
+## campaign fields, and its save line round-trips through split, the field
+## check and from_words.
+campaign_blank = Campaign.cleared({ game_level: 9, game_score: 9, game_lives: 9, game_tries: 9, game_pick: 9, game_hints: 9, game_streak: 9, game_status: 9, prev_level: 9, prev_score: 9, prev_lives: 9, prev_tries: 9, prev_pick: 9, prev_hints: 9, prev_streak: 9, prev_status: 9, has_prev: Bool.True, note: "kept" })
+
+expect campaign_blank.game_status == 0 and campaign_blank.game_lives == 3 and campaign_blank.prev_pick == 1 and !campaign_blank.has_prev and campaign_blank.note == "kept"
+
+expect {
+    run = Campaign.started(campaign_blank)
+    saved = Campaign.save_prev(run)
+    moved = { ..saved, game_score: 40, game_tries: 2 }
+    back = Campaign.undone(moved)
+    run.game_level == 1 and run.game_status == 1 and saved.has_prev and back.game_score == 0 and back.game_tries == 3 and !back.has_prev
+}
+
+expect {
+    saved = Campaign.save_prev(Campaign.started(campaign_blank))
+    run = { ..saved, game_score: 25, game_pick: 12 }
+    line = Campaign.text(run)
+    parts = Campaign.split(Campaign.attach("posts 12 1.8", run))
+    line == "game 1 25 3 3 12 0 0 1 1 0 3 3 1 0 0 1 1"
+        and parts.base == "posts 12 1.8"
+        and Campaign.valid_words(parts.game_words, 999)
+        and !Campaign.valid_words(parts.game_words, 9)
+        and Campaign.from_words(campaign_blank, parts.game_words) == { ..run, note: "kept" }
+}
+
+expect Campaign.attach("posts 12", campaign_blank) == "posts 12"
+expect Campaign.attach("a\nb", Campaign.started(campaign_blank)) == "a\nb\ngame 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0"
+expect Campaign.split("posts 12") == { base: "posts 12", game_words: [] }
+expect !Campaign.valid_words(Str.split_on("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 x", " "), 999)
+expect Campaign.score_text(campaign_blank) == "No game running. Type play to start the 8-job challenge."
+expect Campaign.restore("posts 12 game 9", |base| { ..campaign_blank, note: base }, |_| Bool.False, |m, _| m, campaign_blank) == campaign_blank
+
+## Oracle: keep_status wraps a program so its snapshot carries the status
+## line; the app's own snapshot and restore are untouched, and a body that
+## does not restore exactly keeps the app's own restore result.
+expect {
+    plain = {
+        snapshot: |m| Num.to_str(m.n),
+        restore: |t| match Str.to_u64(t) {
+            Ok(n) => { n, message: "Restored", ok: Bool.True }
+            Err(_) => { n: 0, message: "Bad", ok: Bool.False }
+        },
+    }
+    kept = Panel.keep_status(plain)
+    saved = kept.snapshot({ n: 7, message: "Saw 7", ok: Bool.False })
+    back = kept.restore(saved)
+    saved == "7\n#status 0 Saw 7"
+    and back == { n: 7, message: "Saw 7", ok: Bool.False }
+    and kept.restore("7") == { n: 7, message: "Restored", ok: Bool.True }
+    and kept.restore("x\n#status 1 Hi") == { n: 0, message: "Bad", ok: Bool.False }
+}

@@ -12,16 +12,13 @@ use id_worlds::world::{
 use proptest::prelude::*;
 
 fn arb_release_id() -> impl Strategy<Value = ReleaseId> {
-    (
-        "[a-z0-9]{4,12}",
-        "[0-9a-f]{16,32}",
-        "[0-9]\\.[0-9]\\.[0-9]",
-    )
-        .prop_map(|(publisher, content_hash, display_version)| ReleaseId {
+    ("[a-z0-9]{4,12}", "[0-9a-f]{16,32}", "[0-9]\\.[0-9]\\.[0-9]").prop_map(
+        |(publisher, content_hash, display_version)| ReleaseId {
             publisher,
             content_hash,
             display_version,
-        })
+        },
+    )
 }
 
 proptest! {

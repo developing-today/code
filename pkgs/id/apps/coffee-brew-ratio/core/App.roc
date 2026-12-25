@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -206,24 +206,8 @@ compare_slots = |model| {
     }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     legacy = legacy_snapshot(m)
     if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
@@ -234,8 +218,8 @@ snapshot_body = |m| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     if Str.starts_with(text, "ws1\n") {
         match decode_ws_snapshot(text) {
             Ok(restored) => restored
@@ -263,25 +247,25 @@ decode_ws_snapshot = |text| match Workspace.decode_lines(text, empty_workspace) 
 ## Oracles: the filed worked example (30 g coffee at 1:15 -> 450 g water,
 ## a 60 g bloom plus three 130 g pours), plus a remainder-gram schedule.
 expect lines(example(init(0))) == ["Water: 450 g", "Bloom: 60 g", "Pours: 130 g + 130 g + 130 g"]
-expect lines(restore_body("brew 10 16")) == ["Water: 160 g", "Bloom: 20 g", "Pours: 46 g + 46 g + 48 g"]
-expect lines(restore_body("brew 1 1")) == ["Water: 1 g", "Bloom: 1 g", "Pours: 0 g + 0 g + 0 g"]
-expect !restore_body("brew 0 15").ok
-expect !restore_body("brew 30 0").ok
-expect !restore_body("brew 30 31").ok
-expect !restore_body("brew 30.5 15").ok
-expect !restore_body("brew 30").ok
-expect snapshot_body(restore_body("brew 1 2")) == "brew 1 2"
-expect snapshot_body(update(example(init(0)), 1, "brew bad")) == snapshot_body(example(init(0)))
+expect lines(restore("brew 10 16")) == ["Water: 160 g", "Bloom: 20 g", "Pours: 46 g + 46 g + 48 g"]
+expect lines(restore("brew 1 1")) == ["Water: 1 g", "Bloom: 1 g", "Pours: 0 g + 0 g + 0 g"]
+expect !restore("brew 0 15").ok
+expect !restore("brew 30 0").ok
+expect !restore("brew 30 31").ok
+expect !restore("brew 30.5 15").ok
+expect !restore("brew 30").ok
+expect snapshot(restore("brew 1 2")) == "brew 1 2"
+expect snapshot(update(example(init(0)), 1, "brew bad")) == snapshot(example(init(0)))
 expect lines(update(example(init(0)), 1, "brew bad")) == []
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("drive 12:00 1 1 1") == init(0)
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("drive 12:00 1 1 1") == init(0)
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Coffee Brew Ratio")
 expect Str.contains(records(example(init(0))), "450 g")
 expect Str.contains(stdio_view(example(init(0))), "Bloom: 60 g")
 
 ## Workspace oracles: legacy snapshot, presets, history, A/B compare, undo/redo, exports.
-expect snapshot_body(example(init(0))) == "brew 30 15"
+expect snapshot(example(init(0))) == "brew 30 15"
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save v60")
@@ -340,8 +324,8 @@ expect {
     m3 = update(m2, 1, "pin a")
     m4 = update(m3, 1, "brew 18 16")
     m5 = update(m4, 1, "pin b")
-    restored = restore_body(snapshot_body(m5))
-    Str.starts_with(snapshot_body(m5), "ws1\n") and
+    restored = restore(snapshot(m5))
+    Str.starts_with(snapshot(m5), "ws1\n") and
         lines(restored) == lines(m5) and
         restored.workspace == m5.workspace
 }

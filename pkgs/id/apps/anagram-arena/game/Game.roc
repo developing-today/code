@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import rng.Rng
 
@@ -274,7 +275,7 @@ shuffle_letters = |letters, seed| {
         next = Rng.step(acc.rng)
         { rng: next, items: swap_at(acc.items, i, next % (i + 1)) }
     })
-    if mixed.items == letters and len > 1 { List.append(List.drop_first(letters, 1), byte_at(letters, 0)) } else { mixed.items }
+    if mixed.items == letters and len > 1 { List.append(List.drop_first(letters, 1), RocText.byte_at(letters, 0)) } else { mixed.items }
 }
 
 rack_of_index : U64 -> Rack
@@ -415,13 +416,11 @@ set_byte = |items, index, value| match List.set(items, index, value) {
 
 swap_at : List(U8), U64, U64 -> List(U8)
 swap_at = |items, i, j| {
-    a = byte_at(items, i)
-    b = byte_at(items, j)
+    a = RocText.byte_at(items, i)
+    b = RocText.byte_at(items, j)
     set_byte(set_byte(items, i, b), j, a)
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
@@ -436,7 +435,7 @@ non_words = |model| {
     bytes = Str.to_utf8(rack.base)
     idx = List.map_with_index(bytes, |_b, i| i)
     List.fold(idx, [], |acc, i| List.fold(idx, acc, |acc2, j| List.fold(idx, acc2, |acc3, k| {
-        word = bytes_to_str([byte_at(bytes, i), byte_at(bytes, j), byte_at(bytes, k)], "")
+        word = bytes_to_str([RocText.byte_at(bytes, i), RocText.byte_at(bytes, j), RocText.byte_at(bytes, k)], "")
         if i != j and j != k and i != k and !List.contains(rack.words, word) { List.append(acc3, word) } else { acc3 }
     })))
 }

@@ -11,6 +11,7 @@ Enter one command at a time. The same commands work on the web, stdio and progra
 - `mask 255.255.255.192` or `mask /26`: convert between a netmask and a prefix length.
 - `hosts 500`: the smallest block with that many usable hosts.
 - `2001:db8::1/64` (or `ipv6 2001:db8::1/64`): the RFC 5952 compressed form, the full expanded form, and for a prefix its network, first and last addresses, address count and number of /64 subnets.
+- `challenge`: a 6-round CIDR quiz (usable hosts, block sizes, splits, host-count sizing, aggregation, ranges, IPv6 subnet counts) with 3 lives and streak scoring. Answer with `answer <n>` or a bare number; `hint` costs 25 once per round, `undo` takes back one move, `next` after a win starts a harder set (after a loss it retries the level), and `quit`/`off` (or `challenge off`) leaves. The calculator is paused during a game; idle `next` still cycles the worked-example tour.
 
 Worked example: 192.168.1.0/26 has netmask 255.255.255.192, wildcard mask 0.0.0.63, broadcast 192.168.1.63 and 62 usable hosts from 192.168.1.1 to 192.168.1.62. A /24 splits into four /26 subnets.
 
@@ -25,7 +26,7 @@ A /31 has two usable addresses and no broadcast, as RFC 3021 allows on point-to-
 - **Manifest:** `pkgs/id/apps/subnet-cidr/app.toml` (`id = "subnet-cidr"`, `name = "Subnet Calculator"`, `version = "0.1.0"`, `route = "/subnet-cidr"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/subnet-cidr-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (47 `expect` checks via `roc test pkgs/id/apps/subnet-cidr/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (52 `expect` checks via `roc test pkgs/id/apps/subnet-cidr/core/main.roc`)
 
 ## Arcade pass (2026-12-24, lane TE)
 
@@ -33,3 +34,18 @@ A /31 has two usable addresses and no broadcast, as RFC 3021 allows on point-to-
 mask, range, aggregate, IPv6) in teaching order, storing the canonical
 example command so snapshots restore exactly. The view declares
 `[Example] [Next] [Help] [Reset] [Pin]` buttons.
+
+## Arcade pass (2026-12-24, lane UY)
+
+`challenge` adds the house-standard game: 6 escalating rounds over the
+app's own CIDR maths across three harder level sets, 3 lives (`DANGER
+last life!` on the last), streak scoring (a correct answer scores
+100 + (round - 1) * 25 + streak * 25, so a perfect run is 1350 against
+goals of 700/800/900), `hint` at -25 once per round, one-step `undo`,
+win/lose with an S/A/B/C/D/F grade, `next` for a harder set after a win
+(retry after a loss), and `quit`/`off`. The HUD shows level, round,
+lives, score, streak and goal, and the view declares
+`[Example] [Next] [Help] [Reset] [Pin] [Challenge] [Hint] [Undo] [Quit]`.
+Game state rides in the snapshot only while a game is present, so idle
+snapshots are byte-identical to the pre-game format and legacy
+command-string restore is unchanged.

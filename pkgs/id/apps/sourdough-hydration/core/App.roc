@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -503,24 +503,8 @@ ch_snapshot : Model -> Str
 ch_snapshot = |m|
     "ch1 ${m.ch_set.to_str()} ${m.ch_round.to_str()} ${m.ch_score.to_str()} ${m.ch_banked.to_str()} ${m.ch_lives.to_str()} ${bool_num(m.ch_done).to_str()} ${bool_num(m.ch_won).to_str()} ${bool_num(m.ch_hinted).to_str()} ${m.ch_correct.to_str()}"
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     legacy = if m.flour == 0 { "" } else {
         format_dough_cmd({ flour: m.flour, water: m.water, starter: m.starter, starter_hydration: m.starter_hydration, target: m.target })
     }
@@ -559,8 +543,8 @@ apply_ch_snapshot = |base, text| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     parts = Str.split_on(text, ";")
     first = List.get(parts, 0) ?? ""
     base = if Str.starts_with(first, "dough ") { update(init(0), 1, first) } else { init(0) }
@@ -577,20 +561,20 @@ restore_body = |text| {
 ## at 100% hydration -> 75.0% total hydration; the formula scaled to a 1,000 g
 ## dough lists 526 g flour, 368 g water, 105 g starter), plus boundary cases.
 expect lines(example(init(0))) == ["Total hydration: 75.0%", "Scaled flour: 526 g", "Scaled water: 368 g", "Scaled starter: 105 g"]
-expect lines(restore_body("dough 100 0 0 100 100")) == ["Total hydration: 0.0%", "Scaled flour: 100 g", "Scaled water: 0 g", "Scaled starter: 0 g"]
-expect lines(restore_body("dough 200 150 0 100 350")) == ["Total hydration: 75.0%", "Scaled flour: 200 g", "Scaled water: 150 g", "Scaled starter: 0 g"]
-expect !restore_body("dough 0 350 100 100 1000").ok
-expect !restore_body("dough 500 350 100 0 1000").ok
-expect !restore_body("dough 500 350 100 301 1000").ok
-expect !restore_body("dough 500 350 100 100 0").ok
-expect !restore_body("dough 500 350 100.5 100 1000").ok
-expect !restore_body("dough 500 350").ok
-expect snapshot_body(restore_body("dough 1 2 3 4 5")) == "dough 1 2 3 4 5"
-expect snapshot_body(update(example(init(0)), 1, "dough bad")) == snapshot_body(example(init(0)))
+expect lines(restore("dough 100 0 0 100 100")) == ["Total hydration: 0.0%", "Scaled flour: 100 g", "Scaled water: 0 g", "Scaled starter: 0 g"]
+expect lines(restore("dough 200 150 0 100 350")) == ["Total hydration: 75.0%", "Scaled flour: 200 g", "Scaled water: 150 g", "Scaled starter: 0 g"]
+expect !restore("dough 0 350 100 100 1000").ok
+expect !restore("dough 500 350 100 0 1000").ok
+expect !restore("dough 500 350 100 301 1000").ok
+expect !restore("dough 500 350 100 100 0").ok
+expect !restore("dough 500 350 100.5 100 1000").ok
+expect !restore("dough 500 350").ok
+expect snapshot(restore("dough 1 2 3 4 5")) == "dough 1 2 3 4 5"
+expect snapshot(update(example(init(0)), 1, "dough bad")) == snapshot(example(init(0)))
 expect lines(update(example(init(0)), 1, "dough bad")) == []
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("drive 12:00 1 1 1") == init(0)
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("drive 12:00 1 1 1") == init(0)
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Sourdough Hydration")
 expect Str.contains(records(example(init(0))), "75.0%")
 expect Str.contains(stdio_view(example(init(0))), "Scaled flour: 526 g")
@@ -650,8 +634,8 @@ expect {
     m4 = update(m3, 1, "redo")
     m3.ok and
         m4.ok and
-        snapshot_body(m3) == "dough 500 350 100 100 1000" and
-        snapshot_body(m4) == "dough 400 320 80 100 800" and
+        snapshot(m3) == "dough 500 350 100 100 1000" and
+        snapshot(m4) == "dough 400 320 80 100 800" and
         List.len(Workspace.recent_entries(m4.workspace)) == 2 and
         !update(init(0), 1, "undo").ok and
         !update(m1, 1, "redo").ok
@@ -674,7 +658,7 @@ expect {
 
 ## Workspace oracle: legacy snapshot round-trip.
 expect {
-    legacy = restore_body("dough 500 350 100 100 1000")
+    legacy = restore("dough 500 350 100 100 1000")
     legacy.ok and legacy == example(init(0))
 }
 
@@ -805,22 +789,22 @@ expect {
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer 280")
     m2 = update(m1, 1, "hint")
-    back = restore_body(snapshot_body(m2))
+    back = restore(snapshot(m2))
     with_dough = update(update(example(init(0)), 1, "challenge"), 1, "answer 280")
-    back2 = restore_body(snapshot_body(with_dough))
-    snapshot_body(m2) == "ch1 1 1 125 0 3 0 0 1 1" and
+    back2 = restore(snapshot(with_dough))
+    snapshot(m2) == "ch1 1 1 125 0 3 0 0 1 1" and
         back.ch_active and
         back.ch_round == 1 and
         back.ch_score == 125 and
         back.ch_hinted and
-        snapshot_body(back) == snapshot_body(m2) and
-        snapshot_body(with_dough) == "dough 500 350 100 100 1000;ch1 1 1 150 0 3 0 0 0 1" and
+        snapshot(back) == snapshot(m2) and
+        snapshot(with_dough) == "dough 500 350 100 100 1000;ch1 1 1 150 0 3 0 0 0 1" and
         back2.flour == 500 and
         back2.ch_score == 150 and
-        snapshot_body(back2) == snapshot_body(with_dough) and
-        snapshot_body(example(init(0))) == "dough 500 350 100 100 1000" and
-        snapshot_body(init(0)) == "" and
-        !restore_body("dough 500 350 100 100 1000").ch_active
+        snapshot(back2) == snapshot(with_dough) and
+        snapshot(example(init(0))) == "dough 500 350 100 100 1000" and
+        snapshot(init(0)) == "" and
+        !restore("dough 500 350 100 100 1000").ch_active
 }
 
 ## Arcade oracle: challenge commands never touch workspace history, and
@@ -839,5 +823,5 @@ expect {
         m5.ch_score == 125 and
         m6.ok and
         m6.ch_active and
-        snapshot_body(m6) == "dough 500 350 100 100 1000;ch1 1 1 125 0 3 0 0 1 1"
+        snapshot(m6) == "dough 500 350 100 100 1000;ch1 1 1 125 0 3 0 0 1 1"
 }

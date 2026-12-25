@@ -18,6 +18,11 @@ import lib.RocText
 ##   refusal (`#ERR: sandbox_forbidden`).
 ## - Semantic UI JSON v1 (`Ui.render_json`), `RocJson.encode` records, total
 ##   `snapshot`/`restore`, and escape-free `roc-stdio` line protocol.
+## - Arcade challenge mode (`PLAY`): a 7-round escalating formula-puzzle
+##   campaign over the sheet's own functions (3 tries/round, 3 lives,
+##   score + streak, paid hints, win/lose banners). Inactive challenge
+##   state is omitted from snapshots/records, so legacy behaviour and
+##   legacy snapshots are byte-identical while it is off.
 
 CellVal : [Num(I64), Text(Str), Cycle, ErrVal(Str), Empty]
 
@@ -28,12 +33,27 @@ CellEntry : {
     deps : List(Str),
 }
 
+# Arcade challenge state. `phase`: 0 = off, 1 = playing a round,
+# 2 = round solved (NEXT advances), 3 = campaign won, 4 = campaign lost,
+# 5 = round failed (NEXT retries the same round with fresh tries).
+Challenge : {
+    phase : U64,
+    round_no : U64,
+    tries : U64,
+    lives : U64,
+    score : U64,
+    streak : U64,
+    hints : U64,
+    solved : U64,
+}
+
 Model : {
     cells : List(CellEntry),
     eval_order : List(Str),
     steps : U64,
     last_reply : Str,
     stdio_lines : List(Str),
+    challenge : Challenge,
 }
 
 Token : [
@@ -103,6 +123,7 @@ init = |_seed| {
         steps: 0,
         last_reply: reply,
         stdio_lines: [reply],
+        challenge: challenge_off,
     }
 }
 
@@ -143,6 +164,16 @@ apply_json_event = |model, doc| {
         apply_eval(model)
     } else if cmd == "LIST" {
         apply_list(model)
+    } else if cmd == "PLAY" or cmd == "CHALLENGE" {
+        challenge_start(model)
+    } else if cmd == "ANSWER" or cmd == "GUESS" {
+        challenge_answer(model, json_answer_text(doc))
+    } else if cmd == "HINT" {
+        challenge_hint(model)
+    } else if cmd == "NEXT" {
+        challenge_next(model)
+    } else if cmd == "QUIT" and model.challenge.phase != 0 {
+        challenge_quit(model)
     } else {
         match RocJson.get(doc, "cells") {
             Ok(cells_val) => match RocJson.as_object(cells_val) {
@@ -166,6 +197,7 @@ apply_json_event = |model, doc| {
                         cells: evaled.cells,
                         eval_order: evaled.order,
                         steps: model.steps + 1,
+                        challenge: model.challenge,
                         last_reply: reply,
                         stdio_lines: [reply],
                     }
@@ -198,33 +230,54 @@ apply_line_cmd = |model, line| {
         "CLEAR" => apply_clear(model)
         "LIST" => apply_list(model)
         "EVAL" => apply_eval(model)
+        "PLAY" => challenge_start(model)
+        "CHALLENGE" => challenge_start(model)
+        "ANSWER" => challenge_answer(model, split0.rest)
+        "GUESS" => challenge_answer(model, split0.rest)
+        "HINT" => challenge_hint(model)
+        "NEXT" => challenge_next(model)
         "QUIT" => {
-            {
-                cells: model.cells,
-                eval_order: model.eval_order,
-                steps: model.steps + 1,
-                last_reply: "BYE",
-                stdio_lines: ["BYE"],
+            if model.challenge.phase != 0 {
+                challenge_quit(model)
+            } else {
+                {
+                    cells: model.cells,
+                    eval_order: model.eval_order,
+                    steps: model.steps + 1,
+                    challenge: model.challenge,
+                    last_reply: "BYE",
+                    stdio_lines: ["BYE"],
+                }
             }
         }
         "HELP" => {
-            msg = "COMMANDS: SET <CELL> <EXPR> | UNSET <CELL> | GET <CELL> | LIST | EVAL | CLEAR | QUIT"
+            msg = if model.challenge.phase != 0 {
+                "CHALLENGE COMMANDS: ANSWER <number> (or just type the number) | HINT (costs 30 points) | NEXT | QUIT (exit challenge) | PLAY (restart) -- sheet commands still work"
+            } else {
+                "COMMANDS: SET <CELL> <EXPR> | UNSET <CELL> | GET <CELL> | LIST | EVAL | CLEAR | QUIT"
+            }
             {
                 cells: model.cells,
                 eval_order: model.eval_order,
                 steps: model.steps + 1,
+                challenge: model.challenge,
                 last_reply: msg,
                 stdio_lines: [msg],
             }
         }
         _ => {
-            msg = "ERR: unknown_command"
-            {
-                cells: model.cells,
-                eval_order: model.eval_order,
-                steps: model.steps + 1,
-                last_reply: msg,
-                stdio_lines: [msg],
+            if model.challenge.phase == 1 and is_bare_answer(line) {
+                challenge_answer(model, line)
+            } else {
+                msg = "ERR: unknown_command"
+                {
+                    cells: model.cells,
+                    eval_order: model.eval_order,
+                    steps: model.steps + 1,
+                    challenge: model.challenge,
+                    last_reply: msg,
+                    stdio_lines: [msg],
+                }
             }
         }
     }
@@ -239,6 +292,7 @@ apply_set = |model, raw_cell, expr| {
             cells: model.cells,
             eval_order: model.eval_order,
             steps: model.steps + 1,
+            challenge: model.challenge,
             last_reply: msg,
             stdio_lines: [msg],
         }
@@ -252,6 +306,7 @@ apply_set = |model, raw_cell, expr| {
             cells: evaled.cells,
             eval_order: evaled.order,
             steps: model.steps + 1,
+            challenge: model.challenge,
             last_reply: reply,
             stdio_lines: [reply],
         }
@@ -275,6 +330,7 @@ apply_unset = |model, raw_cell| {
                 cells: evaled.cells,
                 eval_order: evaled.order,
                 steps: model.steps + 1,
+                challenge: model.challenge,
                 last_reply: msg,
                 stdio_lines: [msg],
             }
@@ -291,6 +347,7 @@ apply_get = |model, raw_cell| {
             cells: model.cells,
             eval_order: model.eval_order,
             steps: model.steps + 1,
+            challenge: model.challenge,
             last_reply: msg,
             stdio_lines: [msg],
         }
@@ -301,6 +358,7 @@ apply_get = |model, raw_cell| {
             cells: model.cells,
             eval_order: model.eval_order,
             steps: model.steps + 1,
+            challenge: model.challenge,
             last_reply: reply,
             stdio_lines: [reply],
         }
@@ -313,6 +371,7 @@ apply_clear = |model| {
         cells: [],
         eval_order: [],
         steps: model.steps + 1,
+        challenge: model.challenge,
         last_reply: "CLEARED",
         stdio_lines: ["CLEARED"],
     }
@@ -325,6 +384,7 @@ apply_list = |model| {
             cells: model.cells,
             eval_order: model.eval_order,
             steps: model.steps + 1,
+            challenge: model.challenge,
             last_reply: "EMPTY",
             stdio_lines: ["EMPTY"],
         }
@@ -335,6 +395,7 @@ apply_list = |model| {
             cells: model.cells,
             eval_order: model.eval_order,
             steps: model.steps + 1,
+            challenge: model.challenge,
             last_reply: "LIST ${summary}",
             stdio_lines: lines,
         }
@@ -351,8 +412,372 @@ apply_eval = |model| {
         cells: evaled.cells,
         eval_order: evaled.order,
         steps: model.steps + 1,
+        challenge: model.challenge,
         last_reply: reply,
         stdio_lines: [reply],
+    }
+}
+
+# --- Arcade Challenge Mode -------------------------------------------------
+#
+# A 7-round escalating formula-puzzle campaign over the sheet's own domain:
+# each round shows a mini sheet and a formula, and the player answers with
+# the exact value the formula would display. 3 tries per round, 3 lives
+# (failing a round costs a life and NEXT retries it), score + streak,
+# HINT costs 30 points, win/lose banners with a grade on a win.
+# Sheet commands keep working while a challenge runs; QUIT exits the
+# challenge instead of the app while one is active. While the challenge
+# is off, replies, records, and snapshots are byte-identical to the
+# pre-challenge app (the challenge key is omitted entirely).
+
+challenge_buttons : Str
+challenge_buttons = "[Play] [Answer] [Hint] [Next] [Quit]"
+
+challenge_off : Challenge
+challenge_off = { phase: 0, round_no: 0, tries: 0, lives: 0, score: 0, streak: 0, hints: 0, solved: 0 }
+
+challenge_total_rounds : U64
+challenge_total_rounds = 7
+
+challenge_hint_cost : U64
+challenge_hint_cost = 30
+
+challenge_question : U64 -> Str
+challenge_question = |round_no| match round_no {
+    1 => "A1=10, A2=20, A3=30. What value does =SUM(A1:A3) show?"
+    2 => "A1=8, A2=14, A3=20. What value does =MIN(A1:A3) + MAX(A1:A3) * 2 show? (Multiplication binds tighter than addition.)"
+    3 => "A1=33.30. What value does =ROUND(A1 * 1.5, 2) show?"
+    4 => "A1=2, B1=3, A3=8, and every other cell in A1:B3 is blank. What value does =SUM(A1:B3) + COUNT(A1:B3) * 10 show?"
+    5 => "A1 holds the text \"sheets\". What value does =LEN(A1) * 7 + ABS(-5) show?"
+    6 => "A1=12, A2=18, A3=30, A4=48. What value does =SUM(A1:A4) / COUNT(A1:A4) + MAX(A1:A4) - MIN(A1:A4) show?"
+    _ => "A1=3, B1 is =A1 * A1, C1 is =B1 + A1, D1 is =C1 * B1 - A1. What value does D1 show?"
+}
+
+challenge_hint_text : U64 -> Str
+challenge_hint_text = |round_no| match round_no {
+    1 => "Add all three cells: 10 + 20 + 30."
+    2 => "Work out MAX(A1:A3) * 2 first, then add MIN(A1:A3)."
+    3 => "Half of 33.30 is 16.65; add it to 33.30."
+    4 => "SUM ignores blanks and COUNT counts only filled cells: there are 3 filled cells."
+    5 => "LEN counts letters; ABS(-5) is 5."
+    6 => "The average of the four cells is 27; then add the spread between MAX and MIN."
+    _ => "Follow the chain: B1 is 9 and C1 is 12; D1 multiplies those and subtracts A1."
+}
+
+# Exact answers in the sheet's fixed-point scale (fp_scale = 1_000_000).
+challenge_answer_fp : U64 -> I64
+challenge_answer_fp = |round_no| match round_no {
+    1 => 60 * fp_scale
+    2 => 48 * fp_scale
+    3 => 49_950_000
+    4 => 43 * fp_scale
+    5 => 47 * fp_scale
+    6 => 63 * fp_scale
+    _ => 105 * fp_scale
+}
+
+challenge_base_points : U64 -> U64
+challenge_base_points = |round_no| 50 + 50 * round_no
+
+challenge_grade : U64 -> Str
+challenge_grade = |score| {
+    if score >= 2100 {
+        "S"
+    } else if score >= 1800 {
+        "A"
+    } else if score >= 1400 {
+        "B"
+    } else if score >= 1000 {
+        "C"
+    } else {
+        "D"
+    }
+}
+
+challenge_status_line : Challenge -> Str
+challenge_status_line = |ch| {
+    danger_try = if ch.phase == 1 and ch.tries == 1 { " DANGER: last try!" } else { "" }
+    danger_life = if ch.phase != 0 and ch.lives == 1 { " DANGER: last life!" } else { "" }
+    "CHALLENGE round ${U64.to_str(ch.round_no)}/${U64.to_str(challenge_total_rounds)} score=${U64.to_str(ch.score)} lives=${U64.to_str(ch.lives)} tries=${U64.to_str(ch.tries)} streak=${U64.to_str(ch.streak)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)}${danger_try}${danger_life}"
+}
+
+challenge_prompt_lines : Challenge -> List(Str)
+challenge_prompt_lines = |ch| [
+    challenge_status_line(ch),
+    challenge_question(ch.round_no),
+    challenge_buttons,
+]
+
+challenge_reply : Model, Challenge, List(Str) -> Model
+challenge_reply = |model, ch, lines| {
+    ..model,
+    steps: model.steps + 1,
+    last_reply: Str.join_with(lines, " | "),
+    stdio_lines: lines,
+    challenge: ch,
+}
+
+challenge_notice : Model, Str -> Model
+challenge_notice = |model, msg| challenge_reply(model, model.challenge, [msg, challenge_buttons])
+
+challenge_start : Model -> Model
+challenge_start = |model| {
+    ch = { phase: 1, round_no: 1, tries: 3, lives: 3, score: 0, streak: 0, hints: 0, solved: 0 }
+    lines = List.concat(
+        [
+            "*** SHEETS CHALLENGE ***",
+            "7 rounds of formula puzzles. 3 tries per round, 3 lives. Answer with the exact value, HINT costs 30 points, QUIT exits the challenge.",
+        ],
+        challenge_prompt_lines(ch),
+    )
+    challenge_reply(model, ch, lines)
+}
+
+challenge_quit : Model -> Model
+challenge_quit = |model| {
+    ch = model.challenge
+    msg = "CHALLENGE QUIT score=${U64.to_str(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)}. Back to the spreadsheet."
+    challenge_reply(model, challenge_off, [msg, challenge_buttons])
+}
+
+challenge_hint : Model -> Model
+challenge_hint = |model| {
+    ch = model.challenge
+    if ch.phase == 0 {
+        challenge_notice(model, "CHALLENGE: no challenge running. Type PLAY to start.")
+    } else if ch.phase != 1 {
+        challenge_notice(model, "CHALLENGE: no live round to hint. Type NEXT, PLAY, or QUIT.")
+    } else {
+        new_score = if ch.score >= challenge_hint_cost { ch.score - challenge_hint_cost } else { 0 }
+        ch2 = { ..ch, score: new_score, hints: ch.hints + 1 }
+        lines = List.concat(
+            ["HINT (costs ${U64.to_str(challenge_hint_cost)} points): ${challenge_hint_text(ch.round_no)}"],
+            challenge_prompt_lines(ch2),
+        )
+        challenge_reply(model, ch2, lines)
+    }
+}
+
+challenge_next : Model -> Model
+challenge_next = |model| {
+    ch = model.challenge
+    if ch.phase == 2 {
+        ch2 = { ..ch, phase: 1, round_no: ch.round_no + 1, tries: 3 }
+        challenge_reply(model, ch2, challenge_prompt_lines(ch2))
+    } else if ch.phase == 5 {
+        ch2 = { ..ch, phase: 1, tries: 3 }
+        lines = List.concat(
+            ["Retrying round ${U64.to_str(ch.round_no)} with 3 fresh tries."],
+            challenge_prompt_lines(ch2),
+        )
+        challenge_reply(model, ch2, lines)
+    } else if ch.phase == 1 {
+        challenge_notice(model, "CHALLENGE: finish this round first -- ANSWER a number, HINT, or QUIT.")
+    } else if ch.phase == 0 {
+        challenge_notice(model, "CHALLENGE: no challenge running. Type PLAY to start.")
+    } else {
+        challenge_notice(model, "CHALLENGE: campaign over. Type PLAY to play again or QUIT to exit.")
+    }
+}
+
+# Accepts "60", "-5", "49.95", and a leading "=" (formula style).
+# Length-capped so fixed-point parsing can never overflow.
+parse_challenge_answer : Str -> Try(I64, [BadNum])
+parse_challenge_answer = |raw| {
+    trimmed = trim_spaces_str(raw)
+    body = if Str.starts_with(trimmed, "=") {
+        trim_spaces_str(drop_prefix_bytes(trimmed, 1))
+    } else {
+        trimmed
+    }
+    bytes = Str.to_utf8(body)
+    len = List.len(bytes)
+    if len == 0 or len > 12 {
+        Err(BadNum)
+    } else {
+        parse_fp_bytes(bytes, 0, len)
+    }
+}
+
+is_bare_answer : Str -> Bool
+is_bare_answer = |raw| match parse_challenge_answer(raw) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
+challenge_answer : Model, Str -> Model
+challenge_answer = |model, raw| {
+    ch = model.challenge
+    if ch.phase == 0 {
+        challenge_notice(model, "CHALLENGE: no challenge running. Type PLAY to start.")
+    } else if ch.phase == 2 or ch.phase == 5 {
+        challenge_notice(model, "CHALLENGE: round over. Type NEXT to continue.")
+    } else if ch.phase != 1 {
+        challenge_notice(model, "CHALLENGE: campaign over. Type PLAY to play again or QUIT to exit.")
+    } else {
+        match parse_challenge_answer(raw) {
+            Err(_) => challenge_notice(model, "CHALLENGE: answer must be a number (e.g. ANSWER 60). No try used.")
+            Ok(got) => {
+                target = challenge_answer_fp(ch.round_no)
+                if got == target {
+                    challenge_correct(model, ch)
+                } else {
+                    challenge_wrong(model, ch, got, target)
+                }
+            }
+        }
+    }
+}
+
+challenge_correct : Model, Challenge -> Model
+challenge_correct = |model, ch| {
+    base = challenge_base_points(ch.round_no)
+    try_bonus = if ch.tries > 1 { (ch.tries - 1) * 25 } else { 0 }
+    streak_bonus = ch.streak * 10
+    award = base + try_bonus + streak_bonus
+    new_score = ch.score + award
+    new_streak = ch.streak + 1
+    new_solved = ch.solved + 1
+    correct_line = "CORRECT! +${U64.to_str(award)} points (base ${U64.to_str(base)} + try bonus ${U64.to_str(try_bonus)} + streak bonus ${U64.to_str(streak_bonus)})."
+    if ch.round_no >= challenge_total_rounds {
+        ch2 = { ..ch, phase: 3, score: new_score, streak: new_streak, solved: new_solved }
+        lines = [
+            correct_line,
+            "*** YOU WIN! ***",
+            "CHALLENGE WIN score=${U64.to_str(new_score)} grade=${challenge_grade(new_score)} lives=${U64.to_str(ch.lives)} hints=${U64.to_str(ch.hints)} streak=${U64.to_str(new_streak)}",
+            "Type PLAY to play again or QUIT to exit challenge mode.",
+            challenge_buttons,
+        ]
+        challenge_reply(model, ch2, lines)
+    } else {
+        ch2 = { ..ch, phase: 2, score: new_score, streak: new_streak, solved: new_solved }
+        lines = [
+            correct_line,
+            challenge_status_line(ch2),
+            "Type NEXT for round ${U64.to_str(ch.round_no + 1)}/${U64.to_str(challenge_total_rounds)}.",
+            challenge_buttons,
+        ]
+        challenge_reply(model, ch2, lines)
+    }
+}
+
+challenge_wrong : Model, Challenge, I64, I64 -> Model
+challenge_wrong = |model, ch, got, target| {
+    direction = if got > target { "TOO HIGH" } else { "TOO LOW" }
+    tries_left = if ch.tries > 0 { ch.tries - 1 } else { 0 }
+    if tries_left > 0 {
+        ch2 = { ..ch, tries: tries_left, streak: 0 }
+        danger = if tries_left == 1 { " DANGER: last try on this round!" } else { "" }
+        lines = List.concat(
+            ["WRONG - ${direction}. Tries left: ${U64.to_str(tries_left)}.${danger}"],
+            challenge_prompt_lines(ch2),
+        )
+        challenge_reply(model, ch2, lines)
+    } else {
+        lives_left = if ch.lives > 0 { ch.lives - 1 } else { 0 }
+        if lives_left == 0 {
+            ch2 = { ..ch, phase: 4, tries: 0, lives: 0, streak: 0 }
+            lines = [
+                "WRONG - ${direction}. No tries left.",
+                "*** GAME OVER ***",
+                "CHALLENGE LOSE score=${U64.to_str(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)} hints=${U64.to_str(ch.hints)}",
+                "The answer was ${format_fp(target)}.",
+                "Type PLAY to play again or QUIT to exit challenge mode.",
+                challenge_buttons,
+            ]
+            challenge_reply(model, ch2, lines)
+        } else {
+            ch2 = { ..ch, phase: 5, tries: 0, lives: lives_left, streak: 0 }
+            danger = if lives_left == 1 { " DANGER: last life!" } else { "" }
+            lines = [
+                "WRONG - ${direction}. No tries left - you lose a life. Lives left: ${U64.to_str(lives_left)}.${danger}",
+                challenge_status_line(ch2),
+                "Type NEXT to retry round ${U64.to_str(ch.round_no)}/${U64.to_str(challenge_total_rounds)} with 3 fresh tries.",
+                challenge_buttons,
+            ]
+            challenge_reply(model, ch2, lines)
+        }
+    }
+}
+
+challenge_view_text : Model -> Str
+challenge_view_text = |model| {
+    ch = model.challenge
+    if ch.phase == 0 {
+        "Formula Challenge: type PLAY for a 7-round escalating formula-puzzle campaign (3 tries per round, 3 lives, HINT costs 30 points)."
+    } else if ch.phase == 1 {
+        "${challenge_status_line(ch)} ${challenge_question(ch.round_no)} Answer with ANSWER <number> or just the number."
+    } else if ch.phase == 2 {
+        "${challenge_status_line(ch)} Round solved - type NEXT."
+    } else if ch.phase == 5 {
+        "${challenge_status_line(ch)} Round failed - type NEXT to retry it."
+    } else if ch.phase == 3 {
+        "*** YOU WIN! *** CHALLENGE WIN score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score)} - type PLAY to play again or QUIT to exit."
+    } else {
+        "*** GAME OVER *** CHALLENGE LOSE score=${U64.to_str(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)} - type PLAY to play again or QUIT to exit."
+    }
+}
+
+challenge_json : Challenge -> RocJson
+challenge_json = |ch| RocJson.Object([
+    { key: "phase", value: RocJson.Number(U64.to_str(ch.phase)) },
+    { key: "round_no", value: RocJson.Number(U64.to_str(ch.round_no)) },
+    { key: "tries", value: RocJson.Number(U64.to_str(ch.tries)) },
+    { key: "lives", value: RocJson.Number(U64.to_str(ch.lives)) },
+    { key: "score", value: RocJson.Number(U64.to_str(ch.score)) },
+    { key: "streak", value: RocJson.Number(U64.to_str(ch.streak)) },
+    { key: "hints", value: RocJson.Number(U64.to_str(ch.hints)) },
+    { key: "solved", value: RocJson.Number(U64.to_str(ch.solved)) },
+])
+
+# Legacy snapshots have no "challenge" key and restore with it off.
+# Out-of-range values also restore as off rather than a broken campaign.
+restore_challenge : RocJson -> Challenge
+restore_challenge = |doc| match RocJson.get(doc, "challenge") {
+    Err(_) => challenge_off
+    Ok(obj) => {
+        phase = RocJson.get_number_u64_or(obj, "phase", 0)
+        round_no = RocJson.get_number_u64_or(obj, "round_no", 0)
+        if phase > 5 or (phase != 0 and (round_no < 1 or round_no > challenge_total_rounds)) {
+            challenge_off
+        } else if phase == 0 {
+            challenge_off
+        } else {
+            tries = RocJson.get_number_u64_or(obj, "tries", 0)
+            lives = RocJson.get_number_u64_or(obj, "lives", 0)
+            solved = RocJson.get_number_u64_or(obj, "solved", 0)
+            {
+                phase: phase,
+                round_no: round_no,
+                tries: if tries > 3 { 3 } else { tries },
+                lives: if lives > 3 { 3 } else { lives },
+                score: RocJson.get_number_u64_or(obj, "score", 0),
+                streak: RocJson.get_number_u64_or(obj, "streak", 0),
+                hints: RocJson.get_number_u64_or(obj, "hints", 0),
+                solved: if solved > challenge_total_rounds { challenge_total_rounds } else { solved },
+            }
+        }
+    }
+}
+
+json_text_or_number : RocJson, Str -> Str
+json_text_or_number = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match v {
+        String(s) => s
+        Number(n) => n
+        _ => ""
+    }
+    Err(_) => ""
+}
+
+json_answer_text : RocJson -> Str
+json_answer_text = |doc| {
+    a = json_text_or_number(doc, "answer")
+    if a != "" {
+        a
+    } else {
+        b = json_text_or_number(doc, "value")
+        if b != "" { b } else { json_text_or_number(doc, "guess") }
     }
 }
 
@@ -518,7 +943,7 @@ eval_literal = |raw| {
     } else {
         bytes = Str.to_utf8(t)
         len = List.len(bytes)
-        if len >= 2 and byte_at(bytes, 0) == 34 and byte_at(bytes, len - 1) == 34 {
+        if len >= 2 and RocText.byte_at(bytes, 0) == 34 and RocText.byte_at(bytes, len - 1) == 34 {
             Text(RocText.text_of(List.sublist(bytes, { start: 1, len: len - 2 })))
         } else {
             match parse_fp_bytes(bytes, 0, len) {
@@ -535,7 +960,7 @@ is_sandbox_forbidden : Str -> Bool
 is_sandbox_forbidden = |expr| {
     bytes = Str.to_utf8(expr)
     clean = RocText.text_of(bytes)
-    low = RocText.text_of(lowercase_bytes(bytes))
+    low = RocText.text_of(RocText.lowercase_bytes(bytes))
     Str.contains(clean, "__import__")
         or Str.contains(clean, "__builtins__")
         or Str.contains(clean, "__subclasses__")
@@ -567,7 +992,7 @@ tokenize_loop = |bytes, idx, len, acc| {
     if idx >= len {
         acc
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 or b == 10 or b == 13 {
             tokenize_loop(bytes, idx + 1, len, acc)
         } else if b == 43 {
@@ -616,11 +1041,11 @@ scan_string_lit = |bytes, idx, len, quote, acc| {
     if idx >= len {
         { ok: Bool.False, text: "", next: len }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == quote {
             { ok: Bool.True, text: RocText.text_of(acc), next: idx + 1 }
         } else if b == 92 and idx + 1 < len {
-            scan_string_lit(bytes, idx + 2, len, quote, List.append(acc, byte_at(bytes, idx + 1)))
+            scan_string_lit(bytes, idx + 2, len, quote, List.append(acc, RocText.byte_at(bytes, idx + 1)))
         } else {
             scan_string_lit(bytes, idx + 1, len, quote, List.append(acc, b))
         }
@@ -630,7 +1055,7 @@ scan_string_lit = |bytes, idx, len, quote, acc| {
 scan_number_lit : List(U8), U64, U64 -> U64
 scan_number_lit = |bytes, idx, len| {
     i1 = scan_digits(bytes, idx, len)
-    if i1 < len and byte_at(bytes, i1) == 46 {
+    if i1 < len and RocText.byte_at(bytes, i1) == 46 {
         scan_digits(bytes, i1 + 1, len)
     } else {
         i1
@@ -639,11 +1064,11 @@ scan_number_lit = |bytes, idx, len| {
 
 scan_digits : List(U8), U64, U64 -> U64
 scan_digits = |bytes, idx, len|
-    if idx < len and is_digit(byte_at(bytes, idx)) { scan_digits(bytes, idx + 1, len) } else { idx }
+    if idx < len and is_digit(RocText.byte_at(bytes, idx)) { scan_digits(bytes, idx + 1, len) } else { idx }
 
 scan_ident : List(U8), U64, U64 -> U64
 scan_ident = |bytes, idx, len|
-    if idx < len and is_ident_char(byte_at(bytes, idx)) { scan_ident(bytes, idx + 1, len) } else { idx }
+    if idx < len and is_ident_char(RocText.byte_at(bytes, idx)) { scan_ident(bytes, idx + 1, len) } else { idx }
 
 # --- Dependency Extraction -------------------------------------------------
 
@@ -1203,7 +1628,7 @@ parse_fp_bytes = |bytes, start, end_i| {
     if start >= end_i {
         Err(BadNum)
     } else {
-        first = byte_at(bytes, start)
+        first = RocText.byte_at(bytes, start)
         neg = first == 45
         idx0 = if first == 45 or first == 43 { start + 1 } else { start }
         if idx0 >= end_i {
@@ -1224,7 +1649,7 @@ parse_fp_whole = |bytes, idx, end_i, whole, saw_digit, neg| {
             Err(BadNum)
         }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if is_digit(b) {
             parse_fp_whole(bytes, idx + 1, end_i, whole * 10 + (b - 48).to_i64(), Bool.True, neg)
         } else if b == 46 {
@@ -1246,7 +1671,7 @@ parse_fp_frac = |bytes, idx, end_i, whole, frac, digits, saw_any, neg| {
             Err(BadNum)
         }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if is_digit(b) {
             next_frac = if digits < 6 { frac * 10 + (b - 48).to_i64() } else { frac }
             next_digits = if digits < 6 { digits + 1 } else { digits }
@@ -1301,7 +1726,7 @@ trim_trailing_zeros = |s| {
 
 trim_tz_loop : List(U8), U64 -> U64
 trim_tz_loop = |bytes, end_i|
-    if end_i > 1 and byte_at(bytes, end_i - 1) == 48 { trim_tz_loop(bytes, end_i - 1) } else { end_i }
+    if end_i > 1 and RocText.byte_at(bytes, end_i - 1) == 48 { trim_tz_loop(bytes, end_i - 1) } else { end_i }
 
 val_to_str : CellVal -> Str
 val_to_str = |v| match v {
@@ -1330,17 +1755,17 @@ parse_cell_coord = |s| {
     if len < 2 or len > 3 {
         Err(InvalidCell)
     } else {
-        c0 = upper_byte(byte_at(bytes, 0))
+        c0 = upper_byte(RocText.byte_at(bytes, 0))
         if c0 < 65 or c0 > 90 {
             Err(InvalidCell)
         } else {
-            d1 = byte_at(bytes, 1)
+            d1 = RocText.byte_at(bytes, 1)
             if d1 < 49 or d1 > 57 {
                 Err(InvalidCell)
             } else if len == 2 {
                 Ok({ col: c0, row: (d1 - 48).to_u64() })
             } else {
-                d2 = byte_at(bytes, 2)
+                d2 = RocText.byte_at(bytes, 2)
                 if d2 < 48 or d2 > 57 {
                     Err(InvalidCell)
                 } else {
@@ -1467,6 +1892,10 @@ layout = |model, width, height| {
         Ui.field("text", "Formula or Value", "expr", "=sum(A1:A3)"),
         Ui.button("SET", "Set Cell"),
     ])
+    challenge_panel = Ui.panel("Challenge", [
+        Ui.heading(2, challenge_view_text(model)),
+        Ui.heading(3, challenge_buttons),
+    ])
     status = Ui.status_bar_text(
         "Sheets",
         "cells=${U64.to_str(List.len(model.cells))} order=${Str.join_with(model.eval_order, ",")} vp=${U64.to_str(width)}x${U64.to_str(height)} | ${model.last_reply}",
@@ -1478,6 +1907,7 @@ layout = |model, width, height| {
                 Ui.heading(1, "Sheets (Excel-but-Python)"),
                 Ui.panel("Grid", [grid_table]),
                 Ui.panel("Formula Bar", [formula_form]),
+                challenge_panel,
                 status,
             ]),
         ]),
@@ -1485,6 +1915,11 @@ layout = |model, width, height| {
             Ui.action("eval", "EVAL", "Recalculate"),
             Ui.action("list", "LIST", "List Cells"),
             Ui.action("clear", "CLEAR", "Clear Sheet"),
+            Ui.action("play", "PLAY", "Play"),
+            Ui.action("answer", "ANSWER", "Answer"),
+            Ui.action("hint", "HINT", "Hint"),
+            Ui.action("next", "NEXT", "Next"),
+            Ui.action("quit", "QUIT", "Quit"),
         ],
     )
     Ui.render_json(doc)
@@ -1506,17 +1941,21 @@ records = |model| {
             { key: "deps", value: RocJson.from_strings(c.deps) },
         ])
     })
-    RocJson.encode_or(
-        RocJson.Object([
-            { key: "app_id", value: RocJson.String("sheets") },
-            { key: "ok", value: RocJson.Bool(Bool.True) },
-            { key: "eval_order", value: RocJson.from_strings(model.eval_order) },
-            { key: "values", value: RocJson.Object(values_obj) },
-            { key: "cells", value: RocJson.Array(cells_arr) },
-            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-            { key: "last_reply", value: RocJson.String(model.last_reply) },
-        ]),
-    "{}")
+    base_fields = [
+        { key: "app_id", value: RocJson.String("sheets") },
+        { key: "ok", value: RocJson.Bool(Bool.True) },
+        { key: "eval_order", value: RocJson.from_strings(model.eval_order) },
+        { key: "values", value: RocJson.Object(values_obj) },
+        { key: "cells", value: RocJson.Array(cells_arr) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "last_reply", value: RocJson.String(model.last_reply) },
+    ]
+    fields = if model.challenge.phase == 0 {
+        base_fields
+    } else {
+        List.append(base_fields, { key: "challenge", value: challenge_json(model.challenge) })
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
 }
 
 snapshot : Model -> Str
@@ -1527,15 +1966,19 @@ snapshot = |model| {
             { key: "expr", value: RocJson.String(c.expr) },
         ])
     })
-    RocJson.encode_or(
-        RocJson.Object([
-            { key: "v", value: RocJson.String("SH1") },
-            { key: "cells", value: RocJson.Array(cells_arr) },
-            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-            { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
-        ]),
-    "{}")
+    base_fields = [
+        { key: "v", value: RocJson.String("SH1") },
+        { key: "cells", value: RocJson.Array(cells_arr) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "last_reply", value: RocJson.String(model.last_reply) },
+        { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
+    ]
+    fields = if model.challenge.phase == 0 {
+        base_fields
+    } else {
+        List.append(base_fields, { key: "challenge", value: challenge_json(model.challenge) })
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
 }
 
 restore : Str -> Model
@@ -1567,6 +2010,7 @@ restore = |raw| {
                     steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: stdio_lines,
+                    challenge: restore_challenge(doc),
                 }
             }
     }
@@ -1606,11 +2050,11 @@ split_first_word = |s| {
 
 skip_sp : List(U8), U64, U64 -> U64
 skip_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 or byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 or RocText.byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
 
 skip_non_sp : List(U8), U64, U64 -> U64
 skip_non_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 and byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 and RocText.byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_str : Str -> Str
 trim_spaces_str = |s| {
@@ -1623,7 +2067,7 @@ trim_spaces_str = |s| {
 
 trim_sp_end : List(U8), U64 -> U64
 trim_sp_end = |bytes, end_i|
-    if end_i > 0 and (byte_at(bytes, end_i - 1) == 32 or byte_at(bytes, end_i - 1) == 9) { trim_sp_end(bytes, end_i - 1) } else { end_i }
+    if end_i > 0 and (RocText.byte_at(bytes, end_i - 1) == 32 or RocText.byte_at(bytes, end_i - 1) == 9) { trim_sp_end(bytes, end_i - 1) } else { end_i }
 
 drop_prefix_bytes : Str, U64 -> Str
 drop_prefix_bytes = |s, n| {
@@ -1635,17 +2079,11 @@ drop_prefix_bytes = |s, n| {
 upper_byte : U8 -> U8
 upper_byte = |b| if b >= 97 and b <= 122 { b - 32 } else { b }
 
-lower_byte : U8 -> U8
-lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
-
 upper_ascii : Str -> Str
 upper_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), upper_byte))
 
 lower_ascii : Str -> Str
-lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bs| List.map(bs, lower_byte)
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), RocText.lower_byte))
 
 is_digit : U8 -> Bool
 is_digit = |b| b >= 48 and b <= 57
@@ -1655,9 +2093,6 @@ is_ident_start = |b| (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
 
 is_ident_char : U8 -> Bool
 is_ident_char = |b| is_ident_start(b) or is_digit(b)
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Unit Expect Tests -----------------------------------------------------
 
@@ -1808,4 +2243,114 @@ expect {
     and !List.any(trimmed.cells, |c| c.id == "B2")
     and invalid.last_reply == "ERR: invalid_cell" and invalid.cells == trimmed.cells
     and records(resumed) == records(trimmed)
+}
+
+expect {
+    # Challenge campaign played to a win: PLAY, bare-number and ANSWER
+    # replies, one paid HINT, NEXT between rounds, grade S at 2280 points.
+    # Scoring: base 100..400, +25 per unused try, +10 x streak, hint -30.
+    m0 = update(init(0), 1, "PLAY")
+    m1 = update(m0, 1, "60")
+    m2 = update(m1, 1, "NEXT")
+    m3 = update(m2, 1, "HINT")
+    m4 = update(m3, 1, "ANSWER 48")
+    m5 = update(m4, 1, "NEXT")
+    m6 = update(m5, 1, "ANSWER 49.95")
+    m7 = update(m6, 1, "NEXT")
+    m8 = update(m7, 1, "GUESS 43")
+    m9 = update(m8, 1, "NEXT")
+    m10 = update(m9, 1, "47")
+    m11 = update(m10, 1, "NEXT")
+    m12 = update(m11, 1, "ANSWER =63")
+    m13 = update(m12, 1, "NEXT")
+    m14 = update(m13, 1, "ANSWER 105")
+    m0.challenge.phase == 1 and Str.contains(m0.last_reply, "SHEETS CHALLENGE")
+        and Str.contains(m0.last_reply, "[Play] [Answer] [Hint] [Next] [Quit]")
+        and m1.challenge.score == 150 and m1.challenge.phase == 2
+        and m3.challenge.score == 120 and m3.challenge.hints == 1
+        and Str.contains(m3.last_reply, "HINT (costs 30 points)")
+        and m4.challenge.score == 330 and m6.challenge.score == 600
+        and m8.challenge.score == 930 and m10.challenge.score == 1320
+        and m12.challenge.score == 1770
+        and m14.challenge.phase == 3 and m14.challenge.score == 2280
+        and m14.challenge.solved == 7 and m14.challenge.lives == 3
+        and Str.contains(m14.last_reply, "*** YOU WIN! ***")
+        and Str.contains(m14.last_reply, "CHALLENGE WIN score=2280 grade=S")
+        and Str.contains(view(m14), "[Play] [Answer] [Hint] [Next] [Quit]")
+}
+
+expect {
+    # Challenge campaign played to a loss: TOO HIGH / TOO LOW feedback,
+    # DANGER on the last try and last life, life loss, NEXT retries the
+    # round, third failure ends the campaign with the lose banner.
+    m0 = update(init(0), 1, "PLAY")
+    m1 = update(m0, 1, "ANSWER 61")
+    m2 = update(m1, 1, "ANSWER 59")
+    m3 = update(m2, 1, "ANSWER 0")
+    m4 = update(m3, 1, "NEXT")
+    m5 = update(m4, 1, "ANSWER 1")
+    m6 = update(m5, 1, "ANSWER 2")
+    m7 = update(m6, 1, "ANSWER 3")
+    m8 = update(m7, 1, "NEXT")
+    m9 = update(m8, 1, "ANSWER 1")
+    m10 = update(m9, 1, "ANSWER 2")
+    m11 = update(m10, 1, "ANSWER 3")
+    Str.contains(m1.last_reply, "WRONG - TOO HIGH")
+        and Str.contains(m2.last_reply, "WRONG - TOO LOW")
+        and Str.contains(m2.last_reply, "DANGER: last try")
+        and m3.challenge.phase == 5 and m3.challenge.lives == 2
+        and m4.challenge.phase == 1 and m4.challenge.round_no == 1
+        and m4.challenge.tries == 3
+        and m7.challenge.lives == 1
+        and Str.contains(m7.last_reply, "DANGER: last life!")
+        and m11.challenge.phase == 4 and m11.challenge.lives == 0
+        and m11.challenge.solved == 0
+        and Str.contains(m11.last_reply, "*** GAME OVER ***")
+        and Str.contains(m11.last_reply, "CHALLENGE LOSE")
+        and Str.contains(m11.last_reply, "The answer was 60.")
+}
+
+expect {
+    # Hint cost, quit back to the sheet, snapshot round-trip mid-challenge,
+    # legacy snapshot restores with challenge off, sheet commands keep
+    # working during a campaign, and inactive behaviour is unchanged.
+    legacy = "{\"v\":\"SH1\",\"cells\":[{\"id\":\"A1\",\"expr\":\"10\"}],\"steps\":2,\"last_reply\":\"SET_OK A1=10\",\"stdio_lines\":[\"SET_OK A1=10\"]}"
+    restored_legacy = restore(legacy)
+    m0 = update(init(0), 1, "PLAY")
+    m1 = update(m0, 1, "ANSWER 61")
+    snap = snapshot(m1)
+    resumed = restore(snap)
+    m2 = update(m1, 1, "SET A1 5")
+    m3 = update(m2, 1, "ANSWER 60")
+    m4 = update(m3, 1, "NEXT")
+    m5 = update(m4, 1, "HINT")
+    m6 = update(m5, 1, "QUIT")
+    m7 = update(m6, 1, "QUIT")
+    m8 = update(init(0), 1, "42")
+    m9 = update(init(0), 1, "ANSWER 60")
+    json_play = update(init(0), 1, "{\"cmd\":\"PLAY\"}")
+    json_answer = update(json_play, 1, "{\"cmd\":\"ANSWER\",\"answer\":\"60\"}")
+    restored_legacy.challenge.phase == 0
+        and val_to_str(lookup_val(restored_legacy.cells, "A1")) == "10"
+        and !Str.contains(snapshot(restored_legacy), "challenge")
+        and !Str.contains(snapshot(init(0)), "challenge")
+        and !Str.contains(records(init(0)), "challenge")
+        and Str.contains(snap, "challenge")
+        and resumed.challenge == m1.challenge
+        and snapshot(resumed) == snap
+        and records(resumed) == records(m1)
+        and view(resumed) == view(m1)
+        and m2.last_reply == "SET_OK A1=5" and m2.challenge.phase == 1
+        and m2.challenge.tries == 2
+        and m3.challenge.score == 125
+        and m5.challenge.score == 95 and m5.challenge.hints == 1
+        and m6.challenge.phase == 0
+        and Str.contains(m6.last_reply, "CHALLENGE QUIT")
+        and !Str.contains(snapshot(m6), "challenge")
+        and m7.last_reply == "BYE"
+        and m8.last_reply == "ERR: unknown_command"
+        and Str.contains(m9.last_reply, "no challenge running")
+        and json_play.challenge.phase == 1
+        and json_answer.challenge.phase == 2
+        and json_answer.challenge.score == 150
 }

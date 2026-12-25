@@ -18,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -305,7 +305,7 @@ apply_calc = |model, words| {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot_body(next)
+    input = snapshot(next)
     summary = summary_text(next)
     ws1 = Workspace.commit(prev.workspace, { input, summary })
     ws2 = Workspace.record_entry(ws1, input, input, summary)
@@ -348,7 +348,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -357,7 +357,7 @@ handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceCommands.history(model, words)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot_body(model), summary_text(model))
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, words| WorkspaceCommands.compare(model, words)
@@ -946,24 +946,8 @@ with_game = |m, words, start| {
     { ..applied, message: score_text(applied) }
 }
 
-## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
-snapshot = |snap_model| Panel.with_status(snapshot_body(snap_model), snap_model.message, snap_model.ok)
-
-restore : Str -> Model
-restore = |snap_text| {
-    snap_parts = Panel.split_status(snap_text)
-    snap_restored = restore_body(snap_parts.body)
-    if snap_parts.has_status and snapshot_body(snap_restored) == snap_parts.body {
-        { ..snap_restored, message: snap_parts.message, ok: snap_parts.ok }
-    } else {
-        snap_restored
-    }
-}
-
-snapshot_body : Model -> Str
-snapshot_body = |m| {
+snapshot = |m| {
     base = if m.coverage == 0 { "" } else {
         "floor ${hundredths(m.length_ft)} ${hundredths(m.width_ft)} ${hundredths(m.coverage)} ${hundredths(m.price)} ${m.extra.to_str()}"
     }
@@ -976,8 +960,8 @@ snapshot_body = |m| {
     }
 }
 
-restore_body : Str -> Model
-restore_body = |text| {
+restore : Str -> Model
+restore = |text| {
     words = Str.split_on(text, " ")
     if Str.starts_with(text, "game ") and game_valid(words, 0) {
         with_game(init(0), words, 0)
@@ -1002,25 +986,25 @@ restore_body = |text| {
 
 ## Oracles: whole packages, exact coverage and one fraction past the boundary.
 expect lines(example(init(0))) == ["Buy 10 boxes", "Total: $365.00", "Floor area: 180.00 sq ft", "Extra area: 20.00 sq ft"]
-expect lines(restore_body("floor 0.01 0.01 0.01 2 0")) == ["Buy 1 box", "Total: $2.00", "Floor area: 0.0001 sq ft", "Extra area: 0.0099 sq ft"]
-expect lines(restore_body("floor 1 1 1 0 0")) == ["Buy 1 box", "Total: $0.00", "Floor area: 1.00 sq ft", "Extra area: 0.00 sq ft"]
-expect lines(restore_body("floor 1 1 1 2 1")) == ["Buy 2 boxes", "Total: $4.00", "Floor area: 1.00 sq ft", "Extra area: 1.00 sq ft"]
-expect lines(restore_body("floor 1.25 0.80 1.25 2 25")) == ["Buy 1 box", "Total: $2.00", "Floor area: 1.00 sq ft", "Extra area: 0.25 sq ft"]
-expect !restore_body("floor 1 1 0 4 0").ok
-expect !restore_body("floor 1 1 10000 4 0").ok
-expect !restore_body("floor 1 1 1 0.005 0").ok
-expect !restore_body("floor 1 1 1 10000 0").ok
-expect !restore_body("floor 1000 1 1 2 0").ok
-expect !restore_body("floor 1 0 1 2 0").ok
-expect !restore_body("floor 1 1 1 2 101").ok
-expect !restore_body("floor 1 1 1 2 0.5").ok
-expect !restore_body("floor 1 1").ok
-expect snapshot_body(restore_body("floor 1 2 3 4 5")) == "floor 1.00 2.00 3.00 4.00 5"
-expect snapshot_body(update(example(init(0)), 1, "floor bad")) == snapshot_body(example(init(0)))
+expect lines(restore("floor 0.01 0.01 0.01 2 0")) == ["Buy 1 box", "Total: $2.00", "Floor area: 0.0001 sq ft", "Extra area: 0.0099 sq ft"]
+expect lines(restore("floor 1 1 1 0 0")) == ["Buy 1 box", "Total: $0.00", "Floor area: 1.00 sq ft", "Extra area: 0.00 sq ft"]
+expect lines(restore("floor 1 1 1 2 1")) == ["Buy 2 boxes", "Total: $4.00", "Floor area: 1.00 sq ft", "Extra area: 1.00 sq ft"]
+expect lines(restore("floor 1.25 0.80 1.25 2 25")) == ["Buy 1 box", "Total: $2.00", "Floor area: 1.00 sq ft", "Extra area: 0.25 sq ft"]
+expect !restore("floor 1 1 0 4 0").ok
+expect !restore("floor 1 1 10000 4 0").ok
+expect !restore("floor 1 1 1 0.005 0").ok
+expect !restore("floor 1 1 1 10000 0").ok
+expect !restore("floor 1000 1 1 2 0").ok
+expect !restore("floor 1 0 1 2 0").ok
+expect !restore("floor 1 1 1 2 101").ok
+expect !restore("floor 1 1 1 2 0.5").ok
+expect !restore("floor 1 1").ok
+expect snapshot(restore("floor 1 2 3 4 5")) == "floor 1.00 2.00 3.00 4.00 5"
+expect snapshot(update(example(init(0)), 1, "floor bad")) == snapshot(example(init(0)))
 expect lines(update(example(init(0)), 1, "floor bad")) == []
-expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
-expect restore_body("drive 12:00 1 1 1") == init(0)
-expect snapshot_body(update(example(init(0)), 1, "reset")) == ""
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("drive 12:00 1 1 1") == init(0)
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Floor Pack")
 expect Str.contains(records(example(init(0))), "$365.00")
 expect Str.contains(stdio_view(example(init(0))), "Buy 10 boxes")
@@ -1034,12 +1018,12 @@ expect {
     m5 = update(m4, 1, "preset load den")
     m6 = update(m5, 1, "preset del den")
     m7 = update(m6, 1, "presets")
-    m2.ok and m5.ok and snapshot_body(m5) == "floor 10.00 10.00 20.00 30.00 0"
+    m2.ok and m5.ok and snapshot(m5) == "floor 10.00 10.00 20.00 30.00 0"
         and List.any(lines(m4), |l| Str.contains(l, "den:"))
         and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
         and lines(m7) == ["No saved presets."]
         and !update(m6, 1, "preset load den").ok
-        and restore_body("floor 15 12 20 36.50 10") == example(init(0))
+        and restore("floor 15 12 20 36.50 10") == example(init(0))
 }
 
 ## Workspace oracle: history newest-first, clear, A/B pin and compare.
@@ -1067,11 +1051,11 @@ expect {
     u2 = update(u1, 1, "undo")
     r1 = update(u2, 1, "redo")
     r2 = update(r1, 1, "redo")
-    u1.ok and snapshot_body(u1) == "floor 10.00 10.00 20.00 30.00 0"
-        and u2.ok and snapshot_body(u2) == "" and lines(u2) == []
+    u1.ok and snapshot(u1) == "floor 10.00 10.00 20.00 30.00 0"
+        and u2.ok and snapshot(u2) == "" and lines(u2) == []
         and !update(u2, 1, "undo").ok
-        and r1.ok and snapshot_body(r1) == "floor 10.00 10.00 20.00 30.00 0"
-        and r2.ok and snapshot_body(r2) == "floor 15.00 12.00 20.00 36.50 10"
+        and r1.ok and snapshot(r1) == "floor 10.00 10.00 20.00 30.00 0"
+        and r2.ok and snapshot(r2) == "floor 15.00 12.00 20.00 36.50 10"
         and !update(r2, 1, "redo").ok
 }
 
@@ -1178,21 +1162,21 @@ expect {
 expect {
     g1 = update(example(init(0)), 1, "play")
     g2 = update(g1, 1, "buy 1")
-    g_snap = snapshot_body(g2)
-    g_back = restore_body(g_snap)
+    g_snap = snapshot(g2)
+    g_back = restore(g_snap)
     h1 = update(init(0), 1, "play")
     h2 = update(h1, 1, "buy 1")
     h3 = update(h2, 1, "hint")
-    h_snap = snapshot_body(h3)
-    h_back = restore_body(h_snap)
+    h_snap = snapshot(h3)
+    h_back = restore(h_snap)
     h_undone = update(h_back, 1, "undo")
     quit = update(h1, 1, "quit")
     Str.starts_with(g_snap, "floor 15.00 12.00 20.00 36.50 10 game 1 ")
-        and snapshot_body(g_back) == g_snap and g_back.game_tries == 2
-        and Str.starts_with(h_snap, "game 1 ") and snapshot_body(h_back) == h_snap
+        and snapshot(g_back) == g_snap and g_back.game_tries == 2
+        and Str.starts_with(h_snap, "game 1 ") and snapshot(h_back) == h_snap
         and h_back.game_hints == 1 and h_undone.game_hints == 0
-        and restore_body("game 9 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0") == init(0)
-        and quit.game_status == 0 and snapshot_body(quit) == ""
+        and restore("game 9 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0") == init(0)
+        and quit.game_status == 0 and snapshot(quit) == ""
         and Str.contains(update(quit, 1, "score").message, "No game running")
 }
 
@@ -1236,15 +1220,15 @@ expect {
 ## Game oracle: losing retries the same round from zero; quitting
 ## keeps the tier so play restarts that round, not round 1.
 expect {
-    lost = restore_body("game 3 500 0 0 1 0 0 3 0 0 0 0 1 0 0 0 0 2 2")
+    lost = restore("game 3 500 0 0 1 0 0 3 0 0 0 0 1 0 0 0 0 2 2")
     retry = update(lost, 1, "next")
-    playing = restore_body("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 2 2")
+    playing = restore("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 2 2")
     quit = update(playing, 1, "quit")
     again = update(quit, 1, "play")
     lost.game_status == 3 and lost.game_round == 2
         and retry.game_status == 1 and retry.game_round == 2 and retry.game_level == 1
         and retry.game_score == 0 and retry.game_lives == 3 and retry.game_tries == 3
-        and quit.game_status == 0 and quit.game_round == 2 and snapshot_body(quit) == ""
+        and quit.game_status == 0 and quit.game_round == 2 and snapshot(quit) == ""
         and again.game_status == 1 and again.game_round == 2 and again.game_score == 0
 }
 
@@ -1252,13 +1236,13 @@ expect {
 ## (undo state included) and re-saves with the additive fields, while
 ## a corrupt undo state or round falls back to a fresh model.
 expect {
-    legacy = restore_body("game 1 0 3 2 1 0 0 1 1 0 3 3 1 0 0 1 1")
+    legacy = restore("game 1 0 3 2 1 0 0 1 1 0 3 3 1 0 0 1 1")
     undone = update(legacy, 1, "undo")
     legacy.game_status == 1 and legacy.game_round == 1 and legacy.game_tries == 2
-        and snapshot_body(legacy) == "game 1 0 3 2 1 0 0 1 1 0 3 3 1 0 0 1 1 1 1"
+        and snapshot(legacy) == "game 1 0 3 2 1 0 0 1 1 0 3 3 1 0 0 1 1 1 1"
         and undone.game_tries == 3
-        and restore_body("game 1 0 3 2 1 0 0 1 1 0 3 0 1 0 0 1 1") == init(0)
-        and restore_body("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 9 1") == init(0)
+        and restore("game 1 0 3 2 1 0 0 1 1 0 3 0 1 0 0 1 1") == init(0)
+        and restore("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 9 1") == init(0)
 }
 
 ## Game oracle: button/arrow aliases drive the same moves, help states
@@ -1321,7 +1305,7 @@ expect {
 ## Game oracle: the danger line combines over-budget, last-try and
 ## last-life warnings, and round-3 hints use the scaled room and cost.
 expect {
-    danger = restore_body("game 1 0 1 1 99 0 0 1 0 0 0 0 1 0 0 0 0 3 3")
+    danger = restore("game 1 0 1 1 99 0 0 1 0 0 0 0 1 0 0 0 0 3 3")
     hinted = update(danger, 1, "hint")
     Str.contains(view(danger), "Round 3/5")
         and Str.contains(view(danger), "Goal: buy the exact boxes")
@@ -1334,7 +1318,7 @@ expect {
 ## Game oracle: winning the max tier replays round 5 at full
 ## difficulty (2 lives, 2 tries) with score and streak carried over.
 expect {
-    won5 = restore_body("game 8 20000 2 2 28 0 40 2 0 0 0 0 1 0 0 0 0 5 5")
+    won5 = restore("game 8 20000 2 2 28 0 40 2 0 0 0 0 1 0 0 0 0 5 5")
     next5 = update(won5, 1, "next")
     won5.game_status == 2 and won5.game_round == 5
         and next5.game_status == 1 and next5.game_round == 5 and next5.game_level == 1
