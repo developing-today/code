@@ -156,6 +156,19 @@ class NativeBridge {
      */
     external fun nativeRecords(sessionId: Long, prefix: String, after: String): Boolean
 
+    /**
+     * List the joined world's public documents (#30953): names starting with
+     * [prefix], after the cursor [after] (blank for none). The reply lands in
+     * the snapshot's `documents`; false when refused (the notice says why).
+     */
+    external fun nativeDocuments(sessionId: Long, prefix: String, after: String): Boolean
+
+    /**
+     * Open one of the joined world's documents by [name] (#30953). The reply
+     * lands in the snapshot's `document`; a refusal in its `notice`.
+     */
+    external fun nativeDocument(sessionId: Long, name: String): Boolean
+
     /** Tell the host the surface's cell grid, measured in pixels. */
     external fun nativeResize(
         sessionId: Long,
