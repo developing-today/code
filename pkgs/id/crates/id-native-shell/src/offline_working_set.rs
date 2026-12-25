@@ -458,3 +458,53 @@ mod offline_presence_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn offline_working_set_structs_reject_unknown_fields() {
+        let req_ok: Request =
+            serde_json::from_str(r#"{"ids":["a"],"maxObjects":1,"maxBytes":64}"#).unwrap();
+        assert_eq!(req_ok.ids, vec!["a".to_string()]);
+        let req_err = serde_json::from_str::<Request>(
+            r#"{"ids":["a"],"maxObjects":1,"maxBytes":64,"bypassBudget":true}"#,
+        )
+        .unwrap_err();
+        assert!(req_err.to_string().contains("unknown field"));
+
+        let obs_err = serde_json::from_str::<Observation>(
+            r#"{"id":"a","authorization":"granted","locallyAvailable":true,"bytes":8,"extra":1}"#,
+        )
+        .unwrap_err();
+        assert!(obs_err.to_string().contains("unknown field"));
+
+        let sel_err = serde_json::from_str::<SelectedOutcome>(
+            r#"{"id":"a","status":"granted","value":"leaked"}"#,
+        )
+        .unwrap_err();
+        assert!(sel_err.to_string().contains("unknown field"));
+
+        let item_err = serde_json::from_str::<Item>(
+            r#"{"id":"a","status":"denied","reason":"leaked_policy"}"#,
+        )
+        .unwrap_err();
+        assert!(item_err.to_string().contains("unknown field"));
+
+        let plan_err = serde_json::from_str::<Plan>(
+            r#"{
+                "items":[{"id":"a","status":"ready"}],
+                "requestedObjects":1,
+                "readyObjects":1,
+                "readyBytes":8,
+                "maxObjects":1,
+                "maxBytes":64,
+                "extra":true
+            }"#,
+        )
+        .unwrap_err();
+        assert!(plan_err.to_string().contains("unknown field"));
+    }
+}
