@@ -1,0 +1,23 @@
+[app]
+id = "ember-quest"
+name = "Ember Quest"
+version = "0.1.0"
+description = "Top-down action-adventure across the Ember Overworld and Keep Dungeon: slash slimes, block pebbles with your shield, throw the boomerang, blast cracked secret walls with bombs, solve switch and key puzzles, and defeat the Ember Warden to claim the Crown of Embers."
+primary_genre = "adventure"
+genres = ["adventure", "action", "rpg"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/ember-quest"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "screen"
+line_mode = false
+wasm_bundle = "web/ember-quest-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]
