@@ -117,9 +117,177 @@ const CORE_ERROR_CODES = Object.freeze({
 });
 
 function toBytes(input) {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  if (input instanceof Uint8Array) {
+    if (input.buffer && input.buffer.detached) return null;
+    return input;
+  }
+  if (input instanceof ArrayBuffer) {
+    if (input.detached) return null;
+    try {
+      return new Uint8Array(input);
+    } catch {
+      return null;
+    }
+  }
   return null;
+}
+
+function sliceWasmBytes(coreObj, ptr, len) {
+  if (!coreObj || !coreObj.memory || !coreObj.memory.buffer) return null;
+  const buf = coreObj.memory.buffer;
+  if (buf.detached) return null;
+  if (!Number.isInteger(ptr) || !Number.isInteger(len) || ptr < 0 || len < 0) return null;
+  if (ptr + len > buf.byteLength) return null;
+  try {
+    return new Uint8Array(buf, ptr, len);
+  } catch {
+    return null;
+  }
+}
+
+const FORBIDDEN_ENVELOPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_ENVELOPE_DEPTH = 4;
+const MAX_ENVELOPE_NODES = 10_000;
+
+function snapshotPlainValueOnce(val, depth, activeStack, state) {
+  if (val === null || typeof val !== "object") {
+    if (typeof val === "function" || typeof val === "symbol") {
+      return {
+        ok: false,
+        code: "invalid_envelope",
+        reason: "save envelope contains non-data value",
+      };
+    }
+    return { ok: true, value: val };
+  }
+  if (depth > MAX_ENVELOPE_DEPTH) {
+    return {
+      ok: false,
+      code: "invalid_envelope",
+      reason: "save envelope exceeds maximum nesting depth",
+    };
+  }
+  if (activeStack.has(val)) {
+    return {
+      ok: false,
+      code: "circular_payload",
+      reason: "payload contains circular reference",
+    };
+  }
+  state.count += 1;
+  if (state.count > MAX_ENVELOPE_NODES) {
+    return {
+      ok: false,
+      code: "payload_too_complex",
+      reason: `payload exceeds max nodes (${MAX_ENVELOPE_NODES})`,
+    };
+  }
+  activeStack.add(val);
+  try {
+    if (Array.isArray(val)) {
+      const ownNames = Object.getOwnPropertyNames(val);
+      for (const k of ownNames) {
+        if (FORBIDDEN_ENVELOPE_KEYS.has(k)) {
+          return {
+            ok: false,
+            code: "forbidden_key",
+            reason: `forbidden key '${k}' in save envelope`,
+          };
+        }
+      }
+      const len = val.length;
+      if (len > MAX_ENVELOPE_NODES) {
+        return {
+          ok: false,
+          code: "payload_too_complex",
+          reason: `array exceeds max nodes (${MAX_ENVELOPE_NODES})`,
+        };
+      }
+      const arrOut = [];
+      for (let i = 0; i < len; i++) {
+        const key = String(i);
+        const desc = Object.getOwnPropertyDescriptor(val, key);
+        if (!desc) {
+          arrOut.push(undefined);
+          continue;
+        }
+        if (!Object.hasOwn(desc, "value") || desc.get !== undefined || desc.set !== undefined) {
+          return {
+            ok: false,
+            code: "invalid_envelope",
+            reason: "save envelope must contain plain data properties only",
+          };
+        }
+        const itemRes = snapshotPlainValueOnce(desc.value, depth + 1, activeStack, state);
+        if (!itemRes.ok) return itemRes;
+        arrOut.push(itemRes.value);
+      }
+      return { ok: true, value: arrOut };
+    }
+
+    const proto = Object.getPrototypeOf(val);
+    if (proto !== Object.prototype && proto !== null) {
+      return {
+        ok: false,
+        code: depth === 0 ? "invalid_envelope" : "invalid_payload",
+        reason: "save envelope objects must have plain Object or null prototype",
+      };
+    }
+
+    const out = {};
+    const keys = Object.getOwnPropertyNames(val);
+    for (const key of keys) {
+      if (FORBIDDEN_ENVELOPE_KEYS.has(key)) {
+        return {
+          ok: false,
+          code: "forbidden_key",
+          reason: `forbidden key '${key}' in save envelope`,
+        };
+      }
+      const desc = Object.getOwnPropertyDescriptor(val, key);
+      if (!desc || !Object.hasOwn(desc, "value") || desc.get !== undefined || desc.set !== undefined) {
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: `save envelope property '${key}' must be a plain data property`,
+        };
+      }
+      const propVal = desc.value;
+      const isEnum = Boolean(desc.enumerable);
+      const childRes = snapshotPlainValueOnce(propVal, depth + 1, activeStack, state);
+      if (!childRes.ok) return childRes;
+      if (isEnum) {
+        Object.defineProperty(out, key, {
+          value: childRes.value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+    }
+    return { ok: true, value: out };
+  } finally {
+    activeStack.delete(val);
+  }
+}
+
+function snapshotRestoreEnvelopeOnce(rawEnvelope) {
+  try {
+    if (!rawEnvelope || typeof rawEnvelope !== "object" || Array.isArray(rawEnvelope)) {
+      return { ok: false, code: "invalid_envelope", reason: "save envelope must be an object" };
+    }
+    const envProto = Object.getPrototypeOf(rawEnvelope);
+    if (envProto !== Object.prototype && envProto !== null) {
+      return { ok: false, code: "invalid_envelope", reason: "save envelope must be a plain object" };
+    }
+    return snapshotPlainValueOnce(rawEnvelope, 0, new Set(), { count: 0 });
+  } catch (err) {
+    return {
+      ok: false,
+      code: "invalid_envelope",
+      reason: `Envelope property getter threw: ${err?.message || String(err)}`,
+    };
+  }
 }
 
 function bytesToBase64(bytes) {
@@ -727,14 +895,40 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
   }
 
   function syncFramebufferFromCore() {
-    if (!core) return;
+    if (!core) {
+      return { ok: false, code: "not_loaded", reason: "no active GBA core" };
+    }
     const t0 = performance.now();
-    const ptr = core.exports.gba_get_fb_ptr() >>> 0;
-    const len = core.exports.gba_get_fb_len() >>> 0;
-    const copyLen = Math.min(len, GBA_FB_BYTES);
-    const view = new Uint8Array(core.memory.buffer, ptr, copyLen);
+    let ptr;
+    let len;
+    try {
+      ptr = core.exports.gba_get_fb_ptr() >>> 0;
+      len = core.exports.gba_get_fb_len() >>> 0;
+    } catch (err) {
+      return {
+        ok: false,
+        code: "wasm_trap",
+        reason: `GBA core framebuffer pointer query trapped: ${err?.message || String(err)}`,
+      };
+    }
+    if (len !== GBA_FB_BYTES) {
+      return {
+        ok: false,
+        code: "abi_bounds_error",
+        reason: `GBA core framebuffer length ${len} != expected ${GBA_FB_BYTES}`,
+      };
+    }
+    const view = sliceWasmBytes(core, ptr, len);
+    if (!view) {
+      return {
+        ok: false,
+        code: "abi_bounds_error",
+        reason: `GBA core framebuffer bounds (${ptr}+${len}) exceed WASM linear memory`,
+      };
+    }
     rgbaOut.set(view);
     renderMs = performance.now() - t0;
+    return { ok: true };
   }
 
   function initFromRom(bytes, meta = {}) {
@@ -745,7 +939,8 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         ? metaObj.cartId.trim()
         : `${descriptor.systemId}/custom`;
 
-    const romValidation = validateGbaRom(bytes, {
+    const rawBytes = toBytes(bytes);
+    const romValidation = validateGbaRom(rawBytes, {
       maxRomBytes: descriptor.limits.maxRomBytes,
       profileId: descriptor.profileId,
     });
@@ -753,6 +948,7 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       if (!loaded) lastErrorCode = romValidation.code;
       return romValidation;
     }
+    const clonedRom = new Uint8Array(rawBytes);
 
     const coreRes = resolveCoreBytes(metaObj.coreWasmBytes);
     if (!coreRes.ok) {
@@ -766,8 +962,6 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       if (!loaded) lastErrorCode = instRes.code;
       return instRes;
     }
-
-    const clonedRom = new Uint8Array(toBytes(bytes));
     let loadRc;
     try {
       const romCap = instRes.exports.gba_get_rom_cap() >>> 0;
@@ -856,120 +1050,192 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core) {
         return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
       }
-      if (paused) {
+      try {
+        if (paused) {
+          return {
+            ok: true,
+            ran: false,
+            frameCount: core.exports.gba_get_frame_count() >>> 0,
+            frameDirty: false,
+          };
+        }
+        if (core.exports.gba_get_halted() !== 0) {
+          return {
+            ok: true,
+            ran: false,
+            code: "halted",
+            frameCount: core.exports.gba_get_frame_count() >>> 0,
+            frameDirty: false,
+          };
+        }
+
+        const t0 = performance.now();
+        const rc = core.exports.gba_run_frame(maxFuel);
+        guestMs = performance.now() - t0;
+        const tAbi = performance.now();
+        const fbSync = syncFramebufferFromCore();
+        if (!fbSync.ok) {
+          lastErrorCode = fbSync.code;
+          return {
+            ok: false,
+            ran: false,
+            code: fbSync.code,
+            reason: fbSync.reason,
+            cycles: 0,
+            frameCount: 0,
+            frameDirty: false,
+            halted: true,
+          };
+        }
+        const fc = core.exports.gba_get_frame_count() >>> 0;
+        const dirty =
+          typeof core.exports.gba_get_frame_dirty === "function"
+            ? core.exports.gba_get_frame_dirty() !== 0
+            : true;
+        const errNum = core.exports.gba_get_last_error() >>> 0;
+        const fuel = core.exports.gba_get_fuel_used() >>> 0;
+        abiMs = performance.now() - tAbi - renderMs;
+        if (abiMs < 0) abiMs = 0;
+        frameMs = guestMs + abiMs + renderMs;
+        frameDirty = dirty;
+        lastErrorCode = CORE_ERROR_CODES[errNum] ?? null;
+
+        if (rc === 0) {
+          return {
+            ok: false,
+            ran: true,
+            code: lastErrorCode || "fuel_exhausted",
+            frameCount: fc,
+            frameDirty: dirty,
+            fuelUsed: fuel,
+            frameMs,
+            guestMs,
+          };
+        }
+
         return {
           ok: true,
-          ran: false,
-          frameCount: core.exports.gba_get_frame_count() >>> 0,
-          frameDirty: false,
-        };
-      }
-      if (core.exports.gba_get_halted() !== 0) {
-        return {
-          ok: true,
-          ran: false,
-          code: "halted",
-          frameCount: core.exports.gba_get_frame_count() >>> 0,
-          frameDirty: false,
-        };
-      }
-
-      const t0 = performance.now();
-      const rc = core.exports.gba_run_frame(maxFuel);
-      guestMs = performance.now() - t0;
-      const tAbi = performance.now();
-      syncFramebufferFromCore();
-      const fc = core.exports.gba_get_frame_count() >>> 0;
-      const dirty =
-        typeof core.exports.gba_get_frame_dirty === "function"
-          ? core.exports.gba_get_frame_dirty() !== 0
-          : true;
-      const errNum = core.exports.gba_get_last_error() >>> 0;
-      const fuel = core.exports.gba_get_fuel_used() >>> 0;
-      abiMs = performance.now() - tAbi - renderMs;
-      if (abiMs < 0) abiMs = 0;
-      frameMs = guestMs + abiMs + renderMs;
-      frameDirty = dirty;
-      lastErrorCode = CORE_ERROR_CODES[errNum] ?? null;
-
-      if (rc === 0) {
-        return {
-          ok: false,
           ran: true,
-          code: lastErrorCode || "fuel_exhausted",
           frameCount: fc,
           frameDirty: dirty,
           fuelUsed: fuel,
           frameMs,
           guestMs,
         };
+      } catch (err) {
+        lastErrorCode = "wasm_trap";
+        return {
+          ok: false,
+          ran: false,
+          code: "wasm_trap",
+          reason: `GBA core trapped during runFrame: ${err?.message || String(err)}`,
+          cycles: 0,
+          frameCount: 0,
+          frameDirty: false,
+          halted: true,
+        };
       }
-
-      return {
-        ok: true,
-        ran: true,
-        frameCount: fc,
-        frameDirty: dirty,
-        fuelUsed: fuel,
-        frameMs,
-        guestMs,
-      };
     },
 
     step() {
       if (!loaded || !core) {
         return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
       }
-      if (core.exports.gba_get_halted() !== 0) {
+      try {
+        if (core.exports.gba_get_halted() !== 0) {
+          return {
+            ok: true,
+            ran: false,
+            code: "halted",
+            frameCount: core.exports.gba_get_frame_count() >>> 0,
+            frameDirty: false,
+          };
+        }
+        const t0 = performance.now();
+        const rc = core.exports.gba_step_instruction();
+        guestMs = performance.now() - t0;
+        frameMs = guestMs;
+        const errNum = core.exports.gba_get_last_error() >>> 0;
+        lastErrorCode = CORE_ERROR_CODES[errNum] ?? null;
+        const dirty =
+          typeof core.exports.gba_get_frame_dirty === "function"
+            ? core.exports.gba_get_frame_dirty() !== 0
+            : false;
+        if (dirty) {
+          const fbSync = syncFramebufferFromCore();
+          if (!fbSync.ok) {
+            lastErrorCode = fbSync.code;
+            return {
+              ok: false,
+              ran: false,
+              code: fbSync.code,
+              reason: fbSync.reason,
+              cycles: 0,
+              frameCount: 0,
+              frameDirty: false,
+              halted: true,
+            };
+          }
+        }
+        frameDirty = dirty;
+        const cyclesLo = core.exports.gba_get_cycles() >>> 0;
+        const cyclesHi =
+          typeof core.exports.gba_get_cycles_hi === "function"
+            ? core.exports.gba_get_cycles_hi() >>> 0
+            : 0;
         return {
-          ok: true,
-          ran: false,
-          code: "halted",
+          ok: rc >= 0,
+          ran: rc > 0,
           frameCount: core.exports.gba_get_frame_count() >>> 0,
+          frameDirty: dirty,
+          pc: core.exports.gba_get_pc() >>> 0,
+          cpsr: core.exports.gba_get_cpsr() >>> 0,
+          cycles: cyclesHi * 0x100000000 + cyclesLo,
+        };
+      } catch (err) {
+        lastErrorCode = "wasm_trap";
+        return {
+          ok: false,
+          ran: false,
+          code: "wasm_trap",
+          reason: `GBA core trapped during step: ${err?.message || String(err)}`,
+          cycles: 0,
+          frameCount: 0,
           frameDirty: false,
+          halted: true,
         };
       }
-      const t0 = performance.now();
-      const rc = core.exports.gba_step_instruction();
-      guestMs = performance.now() - t0;
-      frameMs = guestMs;
-      const errNum = core.exports.gba_get_last_error() >>> 0;
-      lastErrorCode = CORE_ERROR_CODES[errNum] ?? null;
-      const dirty =
-        typeof core.exports.gba_get_frame_dirty === "function"
-          ? core.exports.gba_get_frame_dirty() !== 0
-          : false;
-      if (dirty) syncFramebufferFromCore();
-      frameDirty = dirty;
-      const cyclesLo = core.exports.gba_get_cycles() >>> 0;
-      const cyclesHi =
-        typeof core.exports.gba_get_cycles_hi === "function"
-          ? core.exports.gba_get_cycles_hi() >>> 0
-          : 0;
-      return {
-        ok: rc >= 0,
-        ran: rc > 0,
-        frameCount: core.exports.gba_get_frame_count() >>> 0,
-        frameDirty: dirty,
-        pc: core.exports.gba_get_pc() >>> 0,
-        cpsr: core.exports.gba_get_cpsr() >>> 0,
-        cycles: cyclesHi * 0x100000000 + cyclesLo,
-      };
     },
 
     tickTimer() {
       if (!loaded || !core) return { ok: false, frameCount: 0 };
-      return { ok: true, frameCount: core.exports.gba_get_frame_count() >>> 0 };
+      try {
+        return { ok: true, frameCount: core.exports.gba_get_frame_count() >>> 0 };
+      } catch (err) {
+        lastErrorCode = "wasm_trap";
+        return {
+          ok: false,
+          code: "wasm_trap",
+          reason: `GBA core trapped during tickTimer: ${err?.message || String(err)}`,
+          frameCount: 0,
+        };
+      }
     },
 
     setInput(input = {}) {
       if (!loaded || !core || !input || typeof input !== "object") return;
+      let nextMask = null;
       if (typeof input.buttons === "number" && Number.isFinite(input.buttons)) {
-        inputMask = (input.buttons | 0) & 0x03ff;
-        core.exports.gba_set_input(inputMask);
+        nextMask = (input.buttons | 0) & 0x03ff;
       } else if (typeof input.activeLow === "number" && Number.isFinite(input.activeLow)) {
-        inputMask = (~(input.activeLow | 0)) & 0x03ff;
-        core.exports.gba_set_input(inputMask);
+        nextMask = (~(input.activeLow | 0)) & 0x03ff;
+      }
+      if (nextMask === null) return;
+      try {
+        core.exports.gba_set_input(nextMask);
+        inputMask = nextMask;
+      } catch {
+        lastErrorCode = "wasm_trap";
       }
     },
 
@@ -977,18 +1243,30 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core || typeof key !== "string" || !Object.hasOwn(KEY_TO_BUTTON, key)) {
         return false;
       }
-      inputMask |= KEY_TO_BUTTON[key];
-      core.exports.gba_set_input(inputMask);
-      return true;
+      const nextMask = inputMask | KEY_TO_BUTTON[key];
+      try {
+        core.exports.gba_set_input(nextMask);
+        inputMask = nextMask;
+        return true;
+      } catch {
+        lastErrorCode = "wasm_trap";
+        return false;
+      }
     },
 
     keyUp(key) {
       if (!loaded || !core || typeof key !== "string" || !Object.hasOwn(KEY_TO_BUTTON, key)) {
         return false;
       }
-      inputMask &= ~KEY_TO_BUTTON[key];
-      core.exports.gba_set_input(inputMask);
-      return true;
+      const nextMask = inputMask & ~KEY_TO_BUTTON[key];
+      try {
+        core.exports.gba_set_input(nextMask);
+        inputMask = nextMask;
+        return true;
+      } catch {
+        lastErrorCode = "wasm_trap";
+        return false;
+      }
     },
 
     sendText() {
@@ -1053,14 +1331,56 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "no active ROM to snapshot" };
       }
-      const len = core.exports.gba_save_state() >>> 0;
-      const ptr = core.exports.gba_get_state_ptr() >>> 0;
-      const stateBytes = new Uint8Array(core.memory.buffer, ptr, len);
+      let stateLen;
+      let saveLen;
+      let statePtr;
+      let sramPtr;
+      let sramLen;
+      try {
+        stateLen = core.exports.gba_get_state_len() >>> 0;
+        saveLen = core.exports.gba_save_state() >>> 0;
+        statePtr = core.exports.gba_get_state_ptr() >>> 0;
+        sramPtr = core.exports.gba_get_sram_ptr() >>> 0;
+        sramLen = core.exports.gba_get_sram_len() >>> 0;
+      } catch (err) {
+        return {
+          ok: false,
+          code: "wasm_trap",
+          reason: `GBA core trapped during snapshot: ${err?.message || String(err)}`,
+        };
+      }
+      if (stateLen < GBA_SRAM_BYTES || saveLen !== stateLen) {
+        return {
+          ok: false,
+          code: "abi_bounds_error",
+          reason: `GBA core save state length invalid (saveLen=${saveLen}, stateLen=${stateLen})`,
+        };
+      }
+      const stateBytes = sliceWasmBytes(core, statePtr, saveLen);
+      if (!stateBytes) {
+        return {
+          ok: false,
+          code: "abi_bounds_error",
+          reason: `GBA core state buffer bounds (${statePtr}+${saveLen}) exceed WASM linear memory`,
+        };
+      }
+      if (sramLen !== GBA_SRAM_BYTES) {
+        return {
+          ok: false,
+          code: "abi_bounds_error",
+          reason: `GBA core SRAM length ${sramLen} != expected ${GBA_SRAM_BYTES}`,
+        };
+      }
+      const sramBytes = sliceWasmBytes(core, sramPtr, sramLen);
+      if (!sramBytes) {
+        return {
+          ok: false,
+          code: "abi_bounds_error",
+          reason: `GBA core SRAM buffer bounds (${sramPtr}+${sramLen}) exceed WASM linear memory`,
+        };
+      }
       const copy = new Uint8Array(stateBytes);
-
-      const sramPtr = core.exports.gba_get_sram_ptr() >>> 0;
-      const sramLen = core.exports.gba_get_sram_len() >>> 0;
-      const sramCopy = new Uint8Array(core.memory.buffer, sramPtr, sramLen);
+      const sramCopy = new Uint8Array(sramBytes);
 
       const envelope = createSaveEnvelope({
         systemId: descriptor.systemId,
@@ -1082,7 +1402,11 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
       if (!loaded || !core || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "load matching ROM before restoring" };
       }
-      const check = validateSaveEnvelope(envelope, {
+      const snapEnvRes = snapshotRestoreEnvelopeOnce(envelope);
+      if (!snapEnvRes.ok) {
+        return snapEnvRes;
+      }
+      const check = validateSaveEnvelope(snapEnvRes.value, {
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         sha256: loadedSha256,
@@ -1091,6 +1415,18 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         return check;
       }
       const env = check.value;
+      if (
+        env.schema !== "id.vm-save/v1" ||
+        env.systemId !== descriptor.systemId ||
+        env.profileId !== descriptor.profileId ||
+        env.sha256 !== loadedSha256
+      ) {
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: "save envelope identity verification failed",
+        };
+      }
       if (env.stateVersion > 1) {
         return {
           ok: false,
@@ -1110,6 +1446,11 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         !p ||
         typeof p !== "object" ||
         Array.isArray(p) ||
+        Object.getPrototypeOf(p) !== Object.prototype ||
+        !Object.hasOwn(p, "stateBase64") ||
+        !Object.hasOwn(p, "sramSha256") ||
+        !Object.hasOwn(p, "paused") ||
+        !Object.hasOwn(p, "inputMask") ||
         typeof p.stateBase64 !== "string" ||
         typeof p.paused !== "boolean"
       ) {
@@ -1130,7 +1471,34 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         };
       }
 
-      const expectedLen = core.exports.gba_get_state_len() >>> 0;
+      let expectedLen;
+      let sramLen;
+      try {
+        expectedLen = core.exports.gba_get_state_len() >>> 0;
+        sramLen = core.exports.gba_get_sram_len() >>> 0;
+      } catch (err) {
+        return {
+          ok: false,
+          code: "wasm_trap",
+          reason: `GBA core trapped querying state metadata: ${err?.message || String(err)}`,
+        };
+      }
+      const memLen =
+        core.memory && core.memory.buffer && !core.memory.buffer.detached
+          ? core.memory.buffer.byteLength
+          : 0;
+      if (
+        expectedLen < GBA_SRAM_BYTES ||
+        expectedLen > memLen ||
+        sramLen !== GBA_SRAM_BYTES ||
+        sramLen > expectedLen
+      ) {
+        return {
+          ok: false,
+          code: "abi_bounds_error",
+          reason: `GBA core state/SRAM sizes invalid (stateLen=${expectedLen}, sramLen=${sramLen}, memLen=${memLen})`,
+        };
+      }
       const expectedB64Len = Math.ceil(expectedLen / 3) * 4;
       if (p.stateBase64.length > expectedB64Len + 4096) {
         return {
@@ -1176,14 +1544,6 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         };
       }
 
-      const sramLen = core.exports.gba_get_sram_len() >>> 0;
-      if (sramLen > rawState.length) {
-        return {
-          ok: false,
-          code: "invalid_payload_size",
-          reason: "GBA save state shorter than SRAM region",
-        };
-      }
       const actualSramSha = sha256Hex(rawState.subarray(rawState.length - sramLen));
       if (actualSramSha !== p.sramSha256) {
         return {
@@ -1193,45 +1553,122 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         };
       }
 
-      const ptr = core.exports.gba_get_state_ptr() >>> 0;
-      const memView = new Uint8Array(core.memory.buffer, ptr, expectedLen);
-      // Preserve existing state buffer in case WASM rejects header atomically.
+      let ptr;
+      try {
+        ptr = core.exports.gba_get_state_ptr() >>> 0;
+      } catch (err) {
+        return {
+          ok: false,
+          code: "wasm_trap",
+          reason: `GBA core trapped querying state ptr: ${err?.message || String(err)}`,
+        };
+      }
+      const memView = sliceWasmBytes(core, ptr, expectedLen);
+      if (!memView) {
+        return {
+          ok: false,
+          code: "abi_bounds_error",
+          reason: `GBA core state buffer bounds (${ptr}+${expectedLen}) exceed WASM linear memory`,
+        };
+      }
+      // Preserve existing state buffer in case WASM rejects header or traps.
       const prevStateBuf = new Uint8Array(memView);
-      memView.set(rawState);
-      const rc = core.exports.gba_load_state(rawState.length);
+      let rc;
+      try {
+        memView.set(rawState);
+        rc = core.exports.gba_load_state(rawState.length);
+      } catch (err) {
+        try {
+          const rollbackView = sliceWasmBytes(core, ptr, expectedLen);
+          if (rollbackView) rollbackView.set(prevStateBuf);
+        } catch {
+          // Best-effort rollback if WASM memory was invalidated by trap.
+        }
+        return {
+          ok: false,
+          code: "wasm_trap",
+          reason: `GBA core trapped during gba_load_state: ${err?.message || String(err)}`,
+        };
+      }
       if (rc !== 0) {
-        memView.set(prevStateBuf);
+        try {
+          const rollbackView = sliceWasmBytes(core, ptr, expectedLen);
+          if (rollbackView) rollbackView.set(prevStateBuf);
+        } catch {
+          // Best-effort rollback.
+        }
         const code = CORE_ERROR_CODES[-rc] || "bad_state_header";
         return { ok: false, code, reason: `GBA core rejected save state (error ${-rc})` };
       }
 
+      const nextInputMask = p.inputMask & 0x03ff;
+      let restoredErr;
+      try {
+        core.exports.gba_set_input(nextInputMask);
+        const fbSync = syncFramebufferFromCore();
+        if (!fbSync.ok) {
+          return fbSync;
+        }
+        restoredErr = core.exports.gba_get_last_error() >>> 0;
+      } catch (err) {
+        return {
+          ok: false,
+          code: "wasm_trap",
+          reason: `GBA core trapped finalizing restore: ${err?.message || String(err)}`,
+        };
+      }
+
       paused = p.paused;
-      inputMask = p.inputMask & 0x03ff;
-      core.exports.gba_set_input(inputMask);
-      syncFramebufferFromCore();
+      inputMask = nextInputMask;
       frameDirty = true;
-      const restoredErr = core.exports.gba_get_last_error() >>> 0;
       lastErrorCode = CORE_ERROR_CODES[restoredErr] ?? null;
       return { ok: true };
     },
 
     getDiagnostics() {
-      const cyclesLo = core ? core.exports.gba_get_cycles() >>> 0 : 0;
-      const cyclesHi =
-        core && typeof core.exports.gba_get_cycles_hi === "function"
-          ? core.exports.gba_get_cycles_hi() >>> 0
-          : 0;
-      const budgetMisses =
-        core && typeof core.exports.gba_get_budget_misses === "function"
-          ? core.exports.gba_get_budget_misses() >>> 0
-          : 0;
+      let cyclesLo = 0;
+      let cyclesHi = 0;
+      let budgetMisses = 0;
+      let frameCountVal = 0;
+      let fuelUsedVal = 0;
+      let memBytesVal = 0;
+      let pcVal = 0;
+      let vcountVal = 0;
+      let coreHalted = !core;
+      if (core) {
+        try {
+          cyclesLo = core.exports.gba_get_cycles() >>> 0;
+          cyclesHi =
+            typeof core.exports.gba_get_cycles_hi === "function"
+              ? core.exports.gba_get_cycles_hi() >>> 0
+              : 0;
+          budgetMisses =
+            typeof core.exports.gba_get_budget_misses === "function"
+              ? core.exports.gba_get_budget_misses() >>> 0
+              : 0;
+          frameCountVal = core.exports.gba_get_frame_count() >>> 0;
+          fuelUsedVal = core.exports.gba_get_fuel_used() >>> 0;
+          memBytesVal =
+            core.memory && core.memory.buffer && !core.memory.buffer.detached
+              ? core.memory.buffer.byteLength
+              : 0;
+          pcVal = core.exports.gba_get_pc() >>> 0;
+          vcountVal =
+            typeof core.exports.gba_get_vcount === "function"
+              ? core.exports.gba_get_vcount() >>> 0
+              : 0;
+          coreHalted = core.exports.gba_get_halted() !== 0;
+        } catch {
+          coreHalted = true;
+        }
+      }
       return Object.freeze({
         runtimeId: descriptor.runtimeId,
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         guestHash: loaded ? loadedSha256 : null,
         executionTier: "browser-wasm-sync",
-        frameCount: core ? core.exports.gba_get_frame_count() >>> 0 : 0,
+        frameCount: frameCountVal,
         loadMs,
         frameMs,
         guestMs,
@@ -1239,13 +1676,13 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         renderMs,
         budgetMs: BUDGET_MS,
         budgetMisses,
-        fuelUsed: core ? core.exports.gba_get_fuel_used() >>> 0 : 0,
-        memBytes: core ? core.memory.buffer.byteLength : 0,
+        fuelUsed: fuelUsedVal,
+        memBytes: memBytesVal,
         cycles: cyclesHi * 0x100000000 + cyclesLo,
-        pc: core ? core.exports.gba_get_pc() >>> 0 : 0,
-        timers: core && typeof core.exports.gba_get_vcount === "function" ? core.exports.gba_get_vcount() >>> 0 : 0,
+        pc: pcVal,
+        timers: vcountVal,
         audioUnderruns: 0,
-        halted: !core || core.exports.gba_get_halted() !== 0 || paused,
+        halted: coreHalted || paused,
         frameDirty,
         audioEvents: 0,
         paused,
@@ -1259,9 +1696,16 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
     // Helper for deterministic SRAM inspection in tests & persistence layers.
     getSramBytes() {
       if (!loaded || !core) return new Uint8Array(0);
-      const ptr = core.exports.gba_get_sram_ptr() >>> 0;
-      const len = core.exports.gba_get_sram_len() >>> 0;
-      return new Uint8Array(new Uint8Array(core.memory.buffer, ptr, len));
+      try {
+        const ptr = core.exports.gba_get_sram_ptr() >>> 0;
+        const len = core.exports.gba_get_sram_len() >>> 0;
+        if (len !== GBA_SRAM_BYTES) return new Uint8Array(GBA_SRAM_BYTES);
+        const view = sliceWasmBytes(core, ptr, len);
+        if (!view) return new Uint8Array(GBA_SRAM_BYTES);
+        return new Uint8Array(view);
+      } catch {
+        return new Uint8Array(GBA_SRAM_BYTES);
+      }
     },
   });
 }

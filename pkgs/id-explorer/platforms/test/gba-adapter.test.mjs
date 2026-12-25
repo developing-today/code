@@ -1312,11 +1312,18 @@ test("Regression #4: gba_load_state rejects invalid CPU/HLE header fields and wr
     assert.equal(ex.gba_get_pc() >>> 0, GBA_ROM_BASE, `rejected state (${label}) must preserve live PC`);
   }
 
-  // Valid EWRAM, IWRAM, and HLE IRQ return trampoline (with depth=1) PCs accepted.
+  // Valid EWRAM, IWRAM, and HLE IRQ return trampoline (MODE_IRQ, ARM, depth=1) PCs accepted.
   for (const [label, apply] of [
     ["EWRAM pc", () => view.setUint32(statePtr + 76, 0x02000000, true)],
     ["IWRAM pc", () => view.setUint32(statePtr + 76, 0x03000000, true)],
-    ["HLE IRQ trampoline", () => { view.setUint32(statePtr + 76, 0x00000138, true); view.setUint32(statePtr + 156, 1, true); }],
+    [
+      "HLE IRQ trampoline",
+      () => {
+        view.setUint32(statePtr + 12, 0x92, true); // MODE_IRQ | FLAG_I, ARM (!FLAG_T)
+        view.setUint32(statePtr + 76, 0x00000138, true);
+        view.setUint32(statePtr + 156, 1, true);
+      },
+    ],
   ]) {
     mem.set(validCopy, statePtr);
     apply();
@@ -1460,7 +1467,7 @@ test("Regression #6 & #10: Strict RFC 4648 base64, pre-decode size bound, TOCTOU
   assert.equal(adapter.restore({ ...snap, payload: { ...snap.payload, inputMask: -1 } }).code, "invalid_payload");
   assert.equal(adapter.restore({ ...snap, payload: { ...snap.payload, inputMask: 0x0400 } }).code, "invalid_payload");
 
-  // TOCTOU getter flipping stateVersion after validateSaveEnvelope checks
+  // TOCTOU getter on stateVersion is rejected upfront before any getter executes
   let svReads = 0;
   const toctouEnv = {
     schema: snap.schema,
@@ -1474,7 +1481,11 @@ test("Regression #6 & #10: Strict RFC 4648 base64, pre-decode size bound, TOCTOU
     },
     payload: { ...snap.payload },
   };
-  assert.equal(adapter.restore(toctouEnv).code, "future_state_version");
+  const svToctouRes = adapter.restore(toctouEnv);
+  assert.equal(svToctouRes.ok, false);
+  assert.equal(svToctouRes.code, "invalid_envelope");
+  assert.equal(svReads, 0, "accessor getter on save envelope must never be invoked");
+  assert.equal(adapter.restore({ ...snap, stateVersion: 99 }).code, "future_state_version");
 
   // Failed load() on already-loaded adapter must NOT mutate live lastErrorCode
   assert.equal(adapter.load(new Uint8Array([1, 2, 3])).code, "truncated_rom");
@@ -1876,4 +1887,604 @@ test("PBT (seed=0x243f6a88): Canonical RFC 4648 Base64 alphabet, whitespace & pa
     }
   }
 });
+
+// ---------- 9. Round 3 Adversarial Hardening Regression Tests (Tests 28-30) ----------
+
+function encodeSlebI32(val) {
+  const out = [];
+  let v = val | 0;
+  while (true) {
+    const b = v & 0x7f;
+    v >>= 7;
+    if ((v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0)) {
+      out.push(b);
+      break;
+    }
+    out.push(b | 0x80);
+  }
+  return out;
+}
+
+function makeHostileCoreWasm({
+  overrides = {},
+  memPages = 8,
+  initialData = null,
+} = {}) {
+  const wasmHdr = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  const baseFuncs = [
+    ["plaza_abi_version", { kind: "const", value: 1 }],
+    ["gba_reset", { kind: "const", value: 0 }],
+    ["gba_load_rom", { kind: "const", value: 0 }],
+    ["gba_step_instruction", { kind: "const", value: 1 }],
+    ["gba_run_frame", { kind: "const", value: 1 }],
+    ["gba_set_input", { kind: "const", value: 0 }],
+    ["gba_get_fb_ptr", { kind: "const", value: 0 }],
+    ["gba_get_fb_len", { kind: "const", value: GBA_FB_BYTES }],
+    ["gba_get_sram_ptr", { kind: "const", value: 0 }],
+    ["gba_get_sram_len", { kind: "const", value: 65536 }],
+    ["gba_get_rom_ptr", { kind: "const", value: 0x30000 }],
+    ["gba_get_rom_cap", { kind: "const", value: 0x20000 }],
+    ["gba_get_state_ptr", { kind: "const", value: 0 }],
+    ["gba_get_state_len", { kind: "const", value: 65536 }],
+    ["gba_save_state", { kind: "const", value: 65536 }],
+    ["gba_load_state", { kind: "const", value: 0 }],
+    ["gba_get_pc", { kind: "const", value: GBA_ROM_BASE }],
+    ["gba_get_cpsr", { kind: "const", value: 0x1f }],
+    ["gba_get_cycles", { kind: "const", value: 0 }],
+    ["gba_get_frame_count", { kind: "const", value: 0 }],
+    ["gba_get_halted", { kind: "const", value: 0 }],
+    ["gba_get_last_error", { kind: "const", value: 0 }],
+    ["gba_get_fuel_used", { kind: "const", value: 1 }],
+  ];
+
+  let globalCount = 0;
+  const globalDecls = [];
+  const fnIndices = [];
+  const exportsBody = [
+    ...encodeLebU32(baseFuncs.length + 1),
+    ...makeWasmString("memory"),
+    0x02,
+    0,
+  ];
+  const codeBody = [...encodeLebU32(baseFuncs.length)];
+
+  baseFuncs.forEach(([name, defaultSpec], idx) => {
+    const spec = overrides[name] || defaultSpec;
+    fnIndices.push(0);
+    exportsBody.push(...makeWasmString(name), 0x00, ...encodeLebU32(idx));
+    let body;
+    if (spec.kind === "const") {
+      body = [0, 0x41, ...encodeSlebI32(spec.value), 0x0b];
+    } else if (spec.kind === "trap") {
+      body = [0, 0x00, 0x0b];
+    } else if (spec.kind === "second_call_const") {
+      const g = globalCount++;
+      globalDecls.push(0x7f, 0x01, 0x41, 0x00, 0x0b); // (global (mut i32) (i32.const 0))
+      body = [
+        0,
+        0x23, ...encodeLebU32(g), // global.get g
+        0x45, // i32.eqz
+        0x04, 0x7f, // if (result i32)
+        0x41, 0x01, 0x24, ...encodeLebU32(g), // global.set g = 1
+        0x41, ...encodeSlebI32(spec.first),
+        0x05, // else
+        0x41, ...encodeSlebI32(spec.after),
+        0x0b, // end if
+        0x0b, // end func
+      ];
+    } else if (spec.kind === "second_call_trap") {
+      const g = globalCount++;
+      globalDecls.push(0x7f, 0x01, 0x41, 0x00, 0x0b);
+      body = [
+        0,
+        0x23, ...encodeLebU32(g),
+        0x45,
+        0x04, 0x7f,
+        0x41, 0x01, 0x24, ...encodeLebU32(g),
+        0x41, ...encodeSlebI32(spec.first ?? 0),
+        0x05,
+        0x00, // unreachable
+        0x0b,
+        0x0b,
+      ];
+    } else {
+      throw new Error(`unknown spec kind ${spec.kind}`);
+    }
+    codeBody.push(...encodeLebU32(body.length), ...body);
+  });
+
+  const sections = [
+    ...wasmHdr,
+    ...makeWasmSection(1, [1, 0x60, 0, 1, 0x7f]), // type 0: () -> i32
+    ...makeWasmSection(3, [...encodeLebU32(fnIndices.length), ...fnIndices]),
+    ...makeWasmSection(5, [1, 1, ...encodeLebU32(memPages), ...encodeLebU32(memPages)]),
+  ];
+  if (globalCount > 0) {
+    sections.push(...makeWasmSection(6, [...encodeLebU32(globalCount), ...globalDecls]));
+  }
+  sections.push(...makeWasmSection(7, exportsBody));
+  sections.push(...makeWasmSection(10, codeBody));
+  if (initialData) {
+    sections.push(
+      ...makeWasmSection(11, [
+        1,
+        0,
+        0x41,
+        ...encodeSlebI32(initialData.offset),
+        0x0b,
+        ...encodeLebU32(initialData.bytes.length),
+        ...initialData.bytes,
+      ])
+    );
+  }
+  return new Uint8Array(sections);
+}
+
+test("Regression R3-1 (R2-F1 + R2-B2): Banked SPSR mode validation, HLE IRQ mode guard, MSR mode preservation, GBA mirror round-trip & sp_irq DMA safety", () => {
+  // Oracle:
+  // 1. gba_load_state rejects invalid 5-bit ARM mode (0x05) in ALL 5 banked SPSRs (offsets 96, 108, 216, 228, 240)
+  //    with -8 without mutating live last_error or PC.
+  // 2. gba_load_state rejects HLE_IRQ_RETURN_ADDR (0x00000138) when mode != MODE_IRQ or Thumb (FLAG_T) is set
+  //    or depth == 0; accepts ONLY (depth > 0 && !is_thumb && mode == MODE_IRQ).
+  // 3. Guest MSR CPSR_c (#0x05, #0x14, reg 0x94) & MSR SPSR_c (#0x05) preserve valid ARM mode bits so live
+  //    snapshot() -> restore() always succeeds.
+  // 4. Legitimate GBA execution in ROM Wait-State 1 (0x0A0000CC), Wait-State 2 (0x0C0000CC), IWRAM mirror
+  //    (0x03008000), and EWRAM mirror (0x02040000) round-trips through snapshot() -> restore() cleanly.
+  // 5. Contrived sp_irq inside DMA3 MMIO during IRQ dispatch does not trigger DMA or leave line_cycles >= 1232.
+  const rom = buildTestRom([enc.b(0xc0, 0xc0)]);
+  const { ex, mem, view } = loadRawCoreForOracle(rom);
+  const stateLen = ex.gba_save_state() >>> 0;
+  const statePtr = ex.gba_get_state_ptr() >>> 0;
+  const validCopy = new Uint8Array(mem.subarray(statePtr, statePtr + stateLen));
+
+  // 1) All 5 banked SPSRs with invalid mode 0x05 rejected atomically
+  for (const [name, off] of [
+    ["spsr_irq", 96],
+    ["spsr_svc", 108],
+    ["spsr_fiq", 216],
+    ["spsr_abt", 228],
+    ["spsr_und", 240],
+  ]) {
+    mem.set(validCopy, statePtr);
+    view.setUint32(statePtr + off, 0x00000005, true);
+    assert.equal(ex.gba_load_state(stateLen), -8, `${name}=0x05 must be rejected with -8`);
+    assert.equal(ex.gba_get_last_error() >>> 0, 0, `${name} rejection must not mutate last_error`);
+    assert.equal(ex.gba_get_pc() >>> 0, GBA_ROM_BASE, `${name} rejection must preserve live PC`);
+  }
+
+  // 2) HLE_IRQ_RETURN_ADDR mode/Thumb/depth gating
+  for (const [label, cpsrVal, depthVal, expectedRc] of [
+    ["MODE_SYS ARM depth=1", 0x1f, 1, -8],
+    ["MODE_SYS Thumb depth=1", 0x3f, 1, -8],
+    ["MODE_IRQ Thumb depth=1", 0x32, 1, -8],
+    ["MODE_SVC ARM depth=1", 0x13, 1, -8],
+    ["MODE_IRQ ARM depth=0", 0x92, 0, -8],
+    ["MODE_IRQ ARM depth=1 (valid)", 0x92, 1, 0],
+  ]) {
+    mem.set(validCopy, statePtr);
+    view.setUint32(statePtr + 12, cpsrVal, true);
+    view.setUint32(statePtr + 76, 0x00000138, true);
+    view.setUint32(statePtr + 156, depthVal, true);
+    assert.equal(ex.gba_load_state(stateLen), expectedRc, `HLE return ${label}`);
+  }
+
+  // 3) Guest MSR CPSR_c & MSR SPSR_c with invalid modes preserve valid mode bits and allow snapshot -> restore
+  const msrCpsrImm = (imm8) => (0xe321f000 | (imm8 & 0xff)) >>> 0;
+  const msrCpsrReg = (rm) => (0xe121f000 | (rm & 0xf)) >>> 0;
+  const msrSpsrImm = (imm8) => (0xe361f000 | (imm8 & 0xff)) >>> 0;
+  const msrRom = buildTestRom([
+    msrCpsrImm(0x05), // invalid mode 0x05 -> must keep MODE_SYS (0x1F)
+    msrCpsrImm(0x14), // invalid mode 0x14 -> must keep MODE_SYS (0x1F)
+    enc.movImm(0, 0x94), // I=1 + invalid mode 0x14
+    msrCpsrReg(0), // must apply I=1 and keep MODE_SYS -> 0x9F
+    msrCpsrImm(0x12), // switch to valid MODE_IRQ
+    msrSpsrImm(0x05), // attempt to corrupt SPSR_irq to 0x05 -> must keep MODE_SYS (0x1F)
+    enc.b(0xc0 + 6 * 4, 0xc0 + 6 * 4),
+  ]);
+  const msrAdapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(msrAdapter.load(msrRom).ok, true);
+  msrAdapter.step(); // entry B
+  const s1 = msrAdapter.step(); // MSR CPSR_c, #0x05
+  assert.equal(s1.cpsr & 0x1f, 0x1f);
+  const s2 = msrAdapter.step(); // MSR CPSR_c, #0x14
+  assert.equal(s2.cpsr & 0x1f, 0x1f);
+  msrAdapter.step(); // MOV r0, #0x94
+  const s4 = msrAdapter.step(); // MSR CPSR_c, r0 -> I=1, mode=0x1F
+  assert.equal(s4.cpsr, 0x9f);
+  msrAdapter.step(); // MSR CPSR_c, #0x12 (MODE_IRQ)
+  msrAdapter.step(); // MSR SPSR_c, #0x05 (sanitized to keep MODE_SYS)
+  const msrSnap = msrAdapter.snapshot();
+  assert.equal(msrSnap.ok, true);
+  assert.equal(msrAdapter.restore(msrSnap.envelope).ok, true);
+
+  // 4) ROM Wait-State 1/2 mirrors (0x0A, 0x0C) and IWRAM/EWRAM mirrors (0x03008000, 0x02040000) round-trip
+  for (const [label, targetAddr] of [
+    ["ROM WS1 mirror 0x0A0000CC", 0x0a0000cc],
+    ["ROM WS2 mirror 0x0C0000CC", 0x0c0000cc],
+  ]) {
+    const mirrorRom = buildTestRom(
+      [
+        enc.ldrImm(0, 15, 4), // load literalPool[0] at 0xCC+4? No: pc+8 = 0xC8; +4 = 0xCC? Patch cleanly below.
+        enc.bx(0),
+        enc.movImm(1, 0), // pad at 0xC8
+        enc.b(0xcc, 0xcc), // infinite loop at 0xCC (executed via 0x0A0000CC / 0x0C0000CC!)
+      ],
+      { literalPool: [targetAddr] }
+    );
+    const mv = new DataView(mirrorRom.buffer);
+    const poolOff = 0xc0 + 4 * 4;
+    mv.setUint32(0xc0, enc.ldrImm(0, 15, poolOff - (0xc0 + 8)), true);
+    recomputeHeaderChecksum(mirrorRom);
+    const a = createGbaAdapter({ coreWasmBytes });
+    assert.equal(a.load(mirrorRom).ok, true);
+    a.step(); // entry B -> 0x080000C0
+    a.step(); // LDR r0, =targetAddr
+    const jumped = a.step(); // BX r0 -> targetAddr
+    assert.equal(jumped.pc, targetAddr, `${label}: PC must enter mirror`);
+    const snap = a.snapshot();
+    assert.equal(snap.ok, true);
+    const rst = a.restore(snap.envelope);
+    assert.equal(rst.ok, true, `${label}: snapshot -> restore failed: ${rst.code} ${rst.reason}`);
+    assert.equal(a.step().pc, targetAddr, `${label}: restored mirror PC must keep executing`);
+  }
+
+  for (const [label, writeAddr, jumpAddr] of [
+    ["IWRAM mirror 0x03008000", 0x03000000, 0x03008000],
+    ["EWRAM mirror 0x02040000", 0x02000000, 0x02040000],
+  ]) {
+    const ramMirrorRom = buildTestRom(
+      [
+        enc.ldrImm(0, 15, 0), // pool[0] = writeAddr
+        enc.ldrImm(1, 15, 0), // pool[1] = B . (0xEAFFFFFE)
+        enc.strImm(1, 0, 0),
+        enc.ldrImm(2, 15, 0), // pool[2] = jumpAddr
+        enc.bx(2),
+      ],
+      { literalPool: [writeAddr, 0xeafffffe, jumpAddr] }
+    );
+    const rv = new DataView(ramMirrorRom.buffer);
+    const poolOff = 0xc0 + 5 * 4;
+    rv.setUint32(0xc0 + 0 * 4, enc.ldrImm(0, 15, poolOff + 0 - (0xc0 + 0 * 4 + 8)), true);
+    rv.setUint32(0xc0 + 1 * 4, enc.ldrImm(1, 15, poolOff + 4 - (0xc0 + 1 * 4 + 8)), true);
+    rv.setUint32(0xc0 + 3 * 4, enc.ldrImm(2, 15, poolOff + 8 - (0xc0 + 3 * 4 + 8)), true);
+    recomputeHeaderChecksum(ramMirrorRom);
+    const a = createGbaAdapter({ coreWasmBytes });
+    assert.equal(a.load(ramMirrorRom).ok, true);
+    for (let i = 0; i < 6; i++) a.step(); // entry B + 5 insns -> BX jumpAddr
+    assert.equal(a.getDiagnostics().pc, jumpAddr, `${label}: PC must be at RAM mirror`);
+    const snap = a.snapshot();
+    assert.equal(snap.ok, true);
+    const rst = a.restore(snap.envelope);
+    assert.equal(rst.ok, true, `${label}: snapshot -> restore failed: ${rst.code} ${rst.reason}`);
+    assert.equal(a.step().pc, jumpAddr);
+  }
+
+  // 5) sp_irq inside DMA3 MMIO (0x040000DC + 24 = 0x040000F4) cannot trigger DMA or corrupt line_cycles on IRQ dispatch
+  const irqHandlerOff = 0xc0 + 18 * 4;
+  const irqDmaRom = buildTestRom(
+    [
+      // Install IRQ handler at 0x03007FFC -> ROM + irqHandlerOff
+      enc.ldrImm(4, 15, 0), // idx 0: pool[0] = 0x03007FFC
+      enc.ldrImm(5, 15, 0), // idx 1: pool[1] = 0x08000000 + irqHandlerOff
+      enc.strImm(5, 4, 0), // idx 2
+      // Switch to MODE_IRQ and point sp_irq to 0x040000F4 (so sp_irq - 24 == 0x040000DC == DMA3CNT_L/H)
+      msrCpsrImm(0x12), // idx 3
+      enc.ldrImm(13, 15, 0), // idx 4: pool[2] = 0x040000F4
+      msrCpsrImm(0x1f), // idx 5: back to MODE_SYS (I=0)
+      // Enable VBlank IRQ in DISPSTAT, IE, IME
+      enc.movImm(6, 0x04000000), // idx 6
+      enc.movImm(7, 0x0008), // idx 7
+      enc.strhImm(7, 6, 0x04), // idx 8: DISPSTAT VBlank IRQ
+      enc.addImm(8, 6, 0x200), // idx 9: 0x04000200
+      enc.movImm(7, 0x0001), // idx 10
+      enc.strhImm(7, 8, 0), // idx 11: IE = VBlank
+      enc.strhImm(7, 8, 8), // idx 12: IME = 1
+      // Load r0 = 0x84000000 (DMA3 enable + 32-bit + count 0 = 65536 words if DMA triggered!)
+      enc.ldrImm(0, 15, 0), // idx 13: pool[3] = 0x84000000
+      enc.swi(0x02), // idx 14: Halt until VBlank IRQ dispatches and writes r0 to [0x040000DC]
+      enc.b(0xc0 + 15 * 4, 0xc0 + 15 * 4), // idx 15
+      enc.movImm(1, 0), // idx 16 pad
+      enc.movImm(1, 0), // idx 17 pad
+      // IRQ handler at idx 18: spin cleanly so we can snapshot while in IRQ
+      enc.b(irqHandlerOff, irqHandlerOff), // idx 18
+    ],
+    { literalPool: [0x03007ffc, GBA_ROM_BASE + irqHandlerOff, 0x040000f4, 0x84000000] }
+  );
+  const dv = new DataView(irqDmaRom.buffer);
+  const dmaPoolOff = 0xc0 + 19 * 4;
+  dv.setUint32(0xc0 + 0 * 4, enc.ldrImm(4, 15, dmaPoolOff + 0 - (0xc0 + 0 * 4 + 8)), true);
+  dv.setUint32(0xc0 + 1 * 4, enc.ldrImm(5, 15, dmaPoolOff + 4 - (0xc0 + 1 * 4 + 8)), true);
+  dv.setUint32(0xc0 + 4 * 4, enc.ldrImm(13, 15, dmaPoolOff + 8 - (0xc0 + 4 * 4 + 8)), true);
+  dv.setUint32(0xc0 + 13 * 4, enc.ldrImm(0, 15, dmaPoolOff + 12 - (0xc0 + 13 * 4 + 8)), true);
+  recomputeHeaderChecksum(irqDmaRom);
+  const irqAdapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(irqAdapter.load(irqDmaRom).ok, true);
+  // Step until VBlank IRQ dispatches (entry B + 15 setup insns -> Halt, then VBlank wake)
+  for (let i = 0; i < 400; i++) {
+    const st = irqAdapter.step();
+    assert.equal(st.ok, true);
+    if (st.pc === GBA_ROM_BASE + irqHandlerOff) break;
+  }
+  assert.equal(irqAdapter.getDiagnostics().pc, GBA_ROM_BASE + irqHandlerOff, "IRQ handler must be reached");
+  const irqSnap = irqAdapter.snapshot();
+  assert.equal(irqSnap.ok, true);
+  const irqRaw = Buffer.from(irqSnap.envelope.payload.stateBase64, "base64");
+  const lineCyclesAfterIrq = irqRaw.readUInt32LE(116);
+  assert.ok(lineCyclesAfterIrq < 1232, `line_cycles must remain < 1232 (got ${lineCyclesAfterIrq})`);
+  assert.equal(irqAdapter.restore(irqSnap.envelope).ok, true, "snapshot after sp_irq-in-DMA3-MMIO IRQ must restore cleanly");
+});
+
+test("Regression R3-2 (R2-F2): restore() blocks TOCTOU identity getters, __proto__ smuggling, throwing getters & hostile Proxies without mutating state", () => {
+  // Oracle:
+  // 1. Stateful getters on systemId/sha256 (flipping on read 5) are rejected without invoking getters or mutating live state.
+  // 2. Stateful payload getter flipping to JSON.parse('{"__proto__": ...}') on read 2 is rejected without mutating live state.
+  // 3. Direct JSON.parse('{"__proto__": ...}') payload is rejected as forbidden_key; Object.create(payload) as invalid_payload.
+  // 4. Throwing getter on envelope.payload returns { ok: false, code: "invalid_envelope" } without throwing.
+  // 5. Hostile Proxy faking data descriptors cannot bypass single-read isolation or defense-in-depth identity checks.
+  // 6. Null-prototype plain-data envelope & payload still restore cleanly.
+  const adapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(adapter.load(homebrewBytes, { cartId: "gba/toctou-r3" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const snap = adapter.snapshot().envelope;
+  assert.equal(adapter.runFrame().ok, true);
+  const liveDiagBefore = adapter.getDiagnostics();
+  const liveFrameBefore = adapter.getFrame().rgba;
+  const liveSramBefore = adapter.getSramBytes();
+
+  // 1) TOCTOU identity getter (systemId & sha256 flipping on read 5)
+  let sysReads = 0;
+  let shaReads = 0;
+  const toctouIdEnv = {
+    schema: snap.schema,
+    get systemId() {
+      sysReads += 1;
+      return sysReads <= 4 ? snap.systemId : "nes";
+    },
+    profileId: snap.profileId,
+    cartId: snap.cartId,
+    get sha256() {
+      shaReads += 1;
+      return shaReads <= 4 ? snap.sha256 : "0".repeat(64);
+    },
+    stateVersion: 1,
+    payload: { ...snap.payload },
+  };
+  const rId = adapter.restore(toctouIdEnv);
+  assert.equal(rId.ok, false);
+  assert.equal(rId.code, "invalid_envelope");
+  assert.equal(sysReads, 0);
+  assert.equal(shaReads, 0);
+
+  // 2) TOCTOU __proto__ smuggling getter on payload (flipping on read 2)
+  let payloadReads = 0;
+  const smuggledPayload = JSON.parse(`{"__proto__":${JSON.stringify(snap.payload)}}`);
+  const toctouProtoEnv = {
+    schema: snap.schema,
+    systemId: snap.systemId,
+    profileId: snap.profileId,
+    cartId: snap.cartId,
+    sha256: snap.sha256,
+    stateVersion: 1,
+    get payload() {
+      payloadReads += 1;
+      return payloadReads === 1 ? {} : smuggledPayload;
+    },
+  };
+  const rProtoGetter = adapter.restore(toctouProtoEnv);
+  assert.equal(rProtoGetter.ok, false);
+  assert.equal(rProtoGetter.code, "invalid_envelope");
+  assert.equal(payloadReads, 0);
+
+  // 3) Direct __proto__ own key & Object.create prototype-inherited payload
+  const directProtoRes = adapter.restore({ ...snap, payload: smuggledPayload });
+  assert.equal(directProtoRes.ok, false);
+  assert.equal(directProtoRes.code, "forbidden_key");
+
+  const inheritedPayload = Object.create(snap.payload);
+  const inheritedRes = adapter.restore({ ...snap, payload: inheritedPayload });
+  assert.equal(inheritedRes.ok, false);
+  assert.equal(inheritedRes.code, "invalid_payload");
+
+  // 4) Throwing getter on envelope.payload
+  const throwingEnv = {
+    schema: snap.schema,
+    systemId: snap.systemId,
+    profileId: snap.profileId,
+    cartId: snap.cartId,
+    sha256: snap.sha256,
+    stateVersion: 1,
+    get payload() {
+      throw new Error("hostile getter boom");
+    },
+  };
+  const rThrow = adapter.restore(throwingEnv);
+  assert.equal(rThrow.ok, false);
+  assert.equal(rThrow.code, "invalid_envelope");
+
+  // 5) Hostile Proxy: throwing trap & multi-read fake-descriptor Proxy
+  const throwingProxy = new Proxy(
+    {},
+    {
+      getOwnPropertyDescriptor() {
+        throw new Error("hostile proxy trap");
+      },
+      ownKeys() {
+        return ["schema"];
+      },
+    }
+  );
+  assert.equal(adapter.restore(throwingProxy).code, "invalid_envelope");
+
+  let proxyDescReads = 0;
+  const flippingProxy = new Proxy(
+    { ...snap, payload: { ...snap.payload } },
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === "systemId") {
+          proxyDescReads += 1;
+          return {
+            value: proxyDescReads === 1 ? "nes" : snap.systemId,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, prop);
+      },
+    }
+  );
+  const rProxyFlip = adapter.restore(flippingProxy);
+  assert.equal(rProxyFlip.ok, false);
+  assert.equal(rProxyFlip.code, "system_mismatch");
+  assert.equal(proxyDescReads, 1, "Proxy property descriptor must be read strictly once");
+
+  // Live state and diagnostics must remain 100% unmodified after all failed restore attempts
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null);
+  assert.equal(adapter.getDiagnostics().frameCount, liveDiagBefore.frameCount);
+  assert.deepEqual(adapter.getFrame().rgba, liveFrameBefore);
+  assert.deepEqual(adapter.getSramBytes(), liveSramBefore);
+
+  // 6) Legitimate null-prototype plain-data envelope & payload restores cleanly
+  const nullProtoPayload = Object.assign(Object.create(null), snap.payload);
+  const nullProtoEnv = Object.assign(Object.create(null), { ...snap, payload: nullProtoPayload });
+  assert.equal(adapter.restore(nullProtoEnv).ok, true);
+  assert.equal(adapter.getDiagnostics().frameCount, 1);
+});
+
+test("Regression R3-3 (R2-B1 + R2-B3): Runtime hostile WASM traps/OOB bounds with restore rollback & detached ArrayBuffer safety", () => {
+  // Oracle:
+  // 1. Hostile import-free WASM trapping in gba_run_frame / gba_step_instruction returns { ok: false, code: "wasm_trap", halted: true }.
+  // 2. Hostile WASM with gba_save_state returning 0x200000 returns { ok: false, code: "abi_bounds_error" } in snapshot().
+  // 3. Hostile WASM trapping in gba_load_state returns { ok: false, code: "wasm_trap" }, preserves lastErrorCode === null,
+  //    AND rolls back state_buf bytes inside linear memory.
+  // 4. Stateful hostile WASM returning OOB fb_ptr on call 2 returns { ok: false, code: "abi_bounds_error" } in runFrame();
+  //    OOB sram_ptr on call 2 returns zeroed 64 KiB in getSramBytes() and abi_bounds_error in snapshot().
+  // 5. Detached ArrayBuffer (and Uint8Array backed by detached ArrayBuffer) returns { ok: false, code: "invalid_input" }
+  //    in validateGbaRom, validateGbaCoreWasm, and adapter.load without throwing.
+
+  // 1) Trapping gba_run_frame
+  const trapRunWasm = makeHostileCoreWasm({ overrides: { gba_run_frame: { kind: "trap" } } });
+  const a1 = createGbaAdapter({ coreWasmBytes: trapRunWasm });
+  assert.equal(a1.load(homebrewBytes).ok, true);
+  const rfTrap = a1.runFrame();
+  assert.equal(rfTrap.ok, false);
+  assert.equal(rfTrap.code, "wasm_trap");
+  assert.equal(rfTrap.halted, true);
+  assert.equal(rfTrap.cycles, 0);
+  assert.equal(rfTrap.frameDirty, false);
+  assert.equal(a1.getDiagnostics().lastErrorCode, "wasm_trap");
+
+  // 2) Trapping gba_step_instruction
+  const trapStepWasm = makeHostileCoreWasm({ overrides: { gba_step_instruction: { kind: "trap" } } });
+  const a2 = createGbaAdapter({ coreWasmBytes: trapStepWasm });
+  assert.equal(a2.load(homebrewBytes).ok, true);
+  const stTrap = a2.step();
+  assert.equal(stTrap.ok, false);
+  assert.equal(stTrap.code, "wasm_trap");
+  assert.equal(stTrap.halted, true);
+  assert.equal(a2.getDiagnostics().lastErrorCode, "wasm_trap");
+
+  // 3) Stateless OOB gba_save_state => 0x200000
+  const oobSaveWasm = makeHostileCoreWasm({
+    overrides: { gba_save_state: { kind: "const", value: 0x200000 } },
+  });
+  const a3 = createGbaAdapter({ coreWasmBytes: oobSaveWasm });
+  assert.equal(a3.load(homebrewBytes).ok, true);
+  const snapOob = a3.snapshot();
+  assert.equal(snapOob.ok, false);
+  assert.equal(snapOob.code, "abi_bounds_error");
+
+  // 4) Trapping gba_load_state with verified state_buf rollback and untouched lastErrorCode
+  const sentinel = [0x5a, 0xa5, 0x3c, 0xc3];
+  const trapLoadWasm = makeHostileCoreWasm({
+    overrides: { gba_load_state: { kind: "trap" } },
+    initialData: { offset: 0, bytes: sentinel },
+  });
+  const a4 = createGbaAdapter({ coreWasmBytes: trapLoadWasm });
+  assert.equal(a4.load(homebrewBytes).ok, true);
+  const baseSnap = a4.snapshot();
+  assert.equal(baseSnap.ok, true);
+  const baseRaw = Buffer.from(baseSnap.envelope.payload.stateBase64, "base64");
+  assert.deepEqual(Array.from(baseRaw.subarray(0, 4)), sentinel);
+  const altCoreWasm = makeHostileCoreWasm({
+    initialData: { offset: 0, bytes: [0x11, 0x22, 0x33, 0x44] },
+  });
+  const a4Helper = createGbaAdapter({ coreWasmBytes: altCoreWasm });
+  assert.equal(a4Helper.load(homebrewBytes).ok, true);
+  const altSnap = a4Helper.snapshot().envelope;
+  const rstTrap = a4.restore(altSnap);
+  assert.equal(rstTrap.ok, false);
+  assert.equal(rstTrap.code, "wasm_trap");
+  assert.equal(a4.getDiagnostics().lastErrorCode, null, "trapping restore must not mutate live lastErrorCode");
+  // Confirm rollback restored original sentinel bytes inside linear memory!
+  const afterRollbackSnap = a4.snapshot();
+  assert.equal(afterRollbackSnap.ok, true);
+  const afterRollbackRaw = Buffer.from(afterRollbackSnap.envelope.payload.stateBase64, "base64");
+  assert.deepEqual(Array.from(afterRollbackRaw.subarray(0, 4)), sentinel, "trapping gba_load_state must roll back state_buf");
+
+  // 5) Dynamic 2nd-call OOB gba_get_fb_ptr => abi_bounds_error on runFrame()
+  const oobFb2Wasm = makeHostileCoreWasm({
+    overrides: { gba_get_fb_ptr: { kind: "second_call_const", first: 0, after: 0x200000 } },
+  });
+  const a5 = createGbaAdapter({ coreWasmBytes: oobFb2Wasm });
+  assert.equal(a5.load(homebrewBytes).ok, true);
+  const rfOob = a5.runFrame();
+  assert.equal(rfOob.ok, false);
+  assert.equal(rfOob.code, "abi_bounds_error");
+  assert.equal(rfOob.halted, true);
+
+  // 6) Dynamic 2nd-call OOB gba_get_sram_ptr => zeroed 64 KiB on getSramBytes() & abi_bounds_error on snapshot()
+  const oobSram2Wasm = makeHostileCoreWasm({
+    overrides: { gba_get_sram_ptr: { kind: "second_call_const", first: 0, after: 0x200000 } },
+  });
+  const a6 = createGbaAdapter({ coreWasmBytes: oobSram2Wasm });
+  assert.equal(a6.load(homebrewBytes).ok, true);
+  const sramFallback = a6.getSramBytes();
+  assert.equal(sramFallback.length, 65536);
+  assert.equal(sramFallback.every((b) => b === 0), true);
+  const snapSramOob = a6.snapshot();
+  assert.equal(snapSramOob.ok, false);
+  assert.equal(snapSramOob.code, "abi_bounds_error");
+
+  // 7) Trapping gba_set_input & gba_get_pc after load() do not throw
+  const trapInputPcWasm = makeHostileCoreWasm({
+    overrides: {
+      gba_set_input: { kind: "second_call_trap", first: 0 },
+      gba_get_pc: { kind: "trap" },
+    },
+  });
+  const a7 = createGbaAdapter({ coreWasmBytes: trapInputPcWasm });
+  assert.equal(a7.load(homebrewBytes).ok, true);
+  assert.doesNotThrow(() => a7.setInput({ buttons: GBA_BUTTON.A }));
+  assert.equal(a7.keyDown("ArrowRight"), false);
+  assert.equal(a7.keyUp("ArrowRight"), false);
+  const trapDiag = a7.getDiagnostics();
+  assert.equal(trapDiag.halted, true);
+  assert.equal(validateDiagnostics(trapDiag).ok, true);
+
+  // 8) Detached ArrayBuffer (R2-B3)
+  const romAb = homebrewBytes.slice().buffer;
+  const romU8View = new Uint8Array(romAb);
+  structuredClone(romAb, { transfer: [romAb] });
+  assert.equal(romAb.detached, true);
+
+  const wasmAb = coreWasmBytes.slice().buffer;
+  const wasmU8View = new Uint8Array(wasmAb);
+  structuredClone(wasmAb, { transfer: [wasmAb] });
+  assert.equal(wasmAb.detached, true);
+
+  assert.equal(validateGbaRom(romAb).code, "invalid_input");
+  assert.equal(validateGbaRom(romU8View).code, "invalid_input");
+  assert.equal(validateGbaCoreWasm(wasmAb).code, "invalid_input");
+  assert.equal(validateGbaCoreWasm(wasmU8View).code, "invalid_input");
+
+  const liveAdapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(liveAdapter.load(homebrewBytes).ok, true);
+  assert.equal(liveAdapter.load(romAb).code, "invalid_input");
+  assert.equal(liveAdapter.load(romU8View).code, "invalid_input");
+  assert.equal(liveAdapter.load(homebrewBytes, { coreWasmBytes: wasmAb }).code, "invalid_input");
+  assert.equal(liveAdapter.getDiagnostics().loaded, true);
+  assert.equal(liveAdapter.getDiagnostics().lastErrorCode, null);
+});
+
 

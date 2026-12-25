@@ -282,19 +282,25 @@ fn setSpsr(val: u32) void {
     }
 }
 
-fn restoreCpsrFromSpsr() void {
-    const mode = currentMode();
-    if (mode == MODE_USR or mode == MODE_SYS) return;
-    const saved = getSpsr();
-    switchMode(saved & MODE_MASK);
-    cpsr = saved;
-}
-
 inline fn isValidArmMode(mode: u32) bool {
     return switch (mode) {
         MODE_USR, MODE_FIQ, MODE_IRQ, MODE_SVC, MODE_ABT, MODE_UND, MODE_SYS => true,
         else => false,
     };
+}
+
+inline fn sanitizePsrMode(next_psr: u32, fallback_psr: u32) u32 {
+    if (isValidArmMode(next_psr & MODE_MASK)) return next_psr;
+    const keep_mode = if (isValidArmMode(fallback_psr & MODE_MASK)) (fallback_psr & MODE_MASK) else MODE_SYS;
+    return (next_psr & ~MODE_MASK) | keep_mode;
+}
+
+fn restoreCpsrFromSpsr() void {
+    const mode = currentMode();
+    if (mode == MODE_USR or mode == MODE_SYS) return;
+    const saved = sanitizePsrMode(getSpsr(), cpsr);
+    switchMode(saved & MODE_MASK);
+    cpsr = saved;
 }
 
 fn readUserReg(r: u32) u32 {
@@ -340,20 +346,30 @@ fn writeUserReg(r: u32, val: u32) void {
     regs[r & 15] = val;
 }
 
-fn isValidStatePc(pc: u32, is_thumb: bool, hle_depth: u32) bool {
+fn isValidExecAddr(pc: u32, is_thumb: bool) bool {
     if (is_thumb) {
         if ((pc & 1) != 0) return false;
     } else {
         if ((pc & 3) != 0) return false;
     }
     const instr_size: u32 = if (is_thumb) 2 else 4;
-    if (pc >= ROM_BASE and pc < ROM_BASE + rom_len and (rom_len - (pc - ROM_BASE)) >= instr_size) {
-        return true;
+    const region = pc >> 24;
+    return switch (region) {
+        0x02, 0x03 => true,
+        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D => blk: {
+            if (rom_len == 0) break :blk false;
+            const rel: u32 = pc & 0x01FFFFFF;
+            break :blk rel < rom_len and (rom_len - rel) >= instr_size;
+        },
+        else => false,
+    };
+}
+
+fn isValidStatePc(pc: u32, is_thumb: bool, mode: u32, hle_depth: u32) bool {
+    if (pc == HLE_IRQ_RETURN_ADDR) {
+        return hle_depth > 0 and !is_thumb and mode == MODE_IRQ;
     }
-    if (pc >= 0x02000000 and pc < 0x02040000) return true;
-    if (pc >= 0x03000000 and pc < 0x03008000) return true;
-    if (pc == HLE_IRQ_RETURN_ADDR and hle_depth > 0) return true;
-    return false;
+    return isValidExecAddr(pc, is_thumb);
 }
 
 inline fn readReg(r: u32) u32 {
@@ -678,15 +694,6 @@ fn write32(addr: u32, val: u32) void {
     }
 }
 
-fn isValidExecAddr(addr: u32) bool {
-    const region = addr >> 24;
-    return switch (region) {
-        0x02, 0x03 => true,
-        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D => (addr & 0x01FFFFFF) < rom_len,
-        else => false,
-    };
-}
-
 // ---------- Interrupts & PPU ----------
 
 fn raiseIrq(bit: u16) void {
@@ -707,7 +714,9 @@ fn checkIrqWakeAndDispatch() void {
 
     if ((ime & 1) != 0 and (cpsr & FLAG_I) == 0) {
         const handler = read32Raw(BIOS_IRQ_HANDLER_ADDR);
-        if (handler != 0 and isValidExecAddr(handler) and irq_hle_depth < 16) {
+        const handler_thumb = (handler & 1) != 0;
+        const handler_pc = if (handler_thumb) (handler & ~@as(u32, 1)) else (handler & ~@as(u32, 3));
+        if (handler != 0 and isValidExecAddr(handler_pc, handler_thumb) and irq_hle_depth < 16) {
             const old_cpsr = cpsr;
             const ret_addr = regs[15] +% 4;
             switchMode(MODE_IRQ);
@@ -715,20 +724,23 @@ fn checkIrqWakeAndDispatch() void {
             cpsr = (cpsr | FLAG_I) & ~FLAG_T;
             // Authentic GBA BIOS IRQ prologue: push {r0-r3, r12, lr}
             regs[13] -%= 24;
-            write32(regs[13] +% 0, regs[0]);
-            write32(regs[13] +% 4, regs[1]);
-            write32(regs[13] +% 8, regs[2]);
-            write32(regs[13] +% 12, regs[3]);
-            write32(regs[13] +% 16, regs[12]);
-            write32(regs[13] +% 20, ret_addr);
+            {
+                const prev_dma = dma_in_progress;
+                dma_in_progress = true;
+                defer dma_in_progress = prev_dma;
+                write32(regs[13] +% 0, regs[0]);
+                write32(regs[13] +% 4, regs[1]);
+                write32(regs[13] +% 8, regs[2]);
+                write32(regs[13] +% 12, regs[3]);
+                write32(regs[13] +% 16, regs[12]);
+                write32(regs[13] +% 20, ret_addr);
+            }
             regs[0] = 0x04000000;
             regs[14] = HLE_IRQ_RETURN_ADDR;
-            if ((handler & 1) != 0) {
+            if (handler_thumb) {
                 cpsr |= FLAG_T;
-                regs[15] = handler & ~@as(u32, 1);
-            } else {
-                regs[15] = handler & ~@as(u32, 3);
             }
+            regs[15] = handler_pc;
             irq_hle_depth += 1;
             if (waiting_irq and !irq_wait_halt_only) {
                 resume_irq_wait = true;
@@ -1543,9 +1555,10 @@ fn execArm(instr: u32) u32 {
         if ((instr & (1 << 16)) != 0) mask |= 0x000000FF;
         if (currentMode() == MODE_USR) mask &= 0xFF000000;
         if (use_spsr) {
-            setSpsr((getSpsr() & ~mask) | (val & mask));
+            const cur_spsr = getSpsr();
+            setSpsr(sanitizePsrMode((cur_spsr & ~mask) | (val & mask), cur_spsr));
         } else {
-            const next_cpsr = (cpsr & ~mask) | (val & mask);
+            const next_cpsr = sanitizePsrMode((cpsr & ~mask) | (val & mask), cpsr);
             if ((mask & MODE_MASK) != 0) switchMode(next_cpsr & MODE_MASK);
             cpsr = next_cpsr;
         }
@@ -1565,9 +1578,10 @@ fn execArm(instr: u32) u32 {
         if ((instr & (1 << 16)) != 0) mask |= 0x000000FF;
         if (currentMode() == MODE_USR) mask &= 0xFF000000;
         if (use_spsr) {
-            setSpsr((getSpsr() & ~mask) | (val & mask));
+            const cur_spsr = getSpsr();
+            setSpsr(sanitizePsrMode((cur_spsr & ~mask) | (val & mask), cur_spsr));
         } else {
-            const next_cpsr = (cpsr & ~mask) | (val & mask);
+            const next_cpsr = sanitizePsrMode((cpsr & ~mask) | (val & mask), cpsr);
             if ((mask & MODE_MASK) != 0) switchMode(next_cpsr & MODE_MASK);
             cpsr = next_cpsr;
         }
@@ -2413,7 +2427,7 @@ export fn gba_step_instruction() i32 {
     if (!rom_loaded or halted) return 0;
 
     // HLE IRQ return trampoline?
-    if (regs[15] == HLE_IRQ_RETURN_ADDR and irq_hle_depth > 0) {
+    if (regs[15] == HLE_IRQ_RETURN_ADDR and irq_hle_depth > 0 and !isThumb() and currentMode() == MODE_IRQ) {
         regs[0] = read32Raw(regs[13] +% 0);
         regs[1] = read32Raw(regs[13] +% 4);
         regs[2] = read32Raw(regs[13] +% 8);
@@ -2566,6 +2580,19 @@ export fn gba_load_state(len: u32) i32 {
     if (!isValidArmMode(next_cpsr & MODE_MASK)) {
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
+    const next_spsr_irq = le32(&state_buf, 96);
+    const next_spsr_svc = le32(&state_buf, 108);
+    const next_spsr_fiq = le32(&state_buf, 216);
+    const next_spsr_abt = le32(&state_buf, 228);
+    const next_spsr_und = le32(&state_buf, 240);
+    if (!isValidArmMode(next_spsr_irq & MODE_MASK) or
+        !isValidArmMode(next_spsr_svc & MODE_MASK) or
+        !isValidArmMode(next_spsr_fiq & MODE_MASK) or
+        !isValidArmMode(next_spsr_abt & MODE_MASK) or
+        !isValidArmMode(next_spsr_und & MODE_MASK))
+    {
+        return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
+    }
     const next_vcount = le32(&state_buf, 112);
     const next_line_cycles = le32(&state_buf, 116);
     if (next_vcount >= LINES_TOTAL or next_line_cycles >= CYCLES_PER_LINE) {
@@ -2590,7 +2617,7 @@ export fn gba_load_state(len: u32) i32 {
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
     const next_pc = le32(&state_buf, 16 + 15 * 4);
-    if (!isValidStatePc(next_pc, (next_cpsr & FLAG_T) != 0, next_irq_hle_depth)) {
+    if (!isValidStatePc(next_pc, (next_cpsr & FLAG_T) != 0, next_cpsr & MODE_MASK, next_irq_hle_depth)) {
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
 
@@ -2604,10 +2631,10 @@ export fn gba_load_state(len: u32) i32 {
     lr_usr = le32(&state_buf, 84);
     sp_irq = le32(&state_buf, 88);
     lr_irq = le32(&state_buf, 92);
-    spsr_irq = le32(&state_buf, 96);
+    spsr_irq = next_spsr_irq;
     sp_svc = le32(&state_buf, 100);
     lr_svc = le32(&state_buf, 104);
-    spsr_svc = le32(&state_buf, 108);
+    spsr_svc = next_spsr_svc;
     vcount = next_vcount;
     line_cycles = next_line_cycles;
     frame_count = le32(&state_buf, 120);
@@ -2633,13 +2660,13 @@ export fn gba_load_state(len: u32) i32 {
     }
     sp_fiq = le32(&state_buf, 208);
     lr_fiq = le32(&state_buf, 212);
-    spsr_fiq = le32(&state_buf, 216);
+    spsr_fiq = next_spsr_fiq;
     sp_abt = le32(&state_buf, 220);
     lr_abt = le32(&state_buf, 224);
-    spsr_abt = le32(&state_buf, 228);
+    spsr_abt = next_spsr_abt;
     sp_und = le32(&state_buf, 232);
     lr_und = le32(&state_buf, 236);
-    spsr_und = le32(&state_buf, 240);
+    spsr_und = next_spsr_und;
     var bi: usize = 0;
     while (bi < 5) : (bi += 1) {
         fiq_r8_12[bi] = le32(&state_buf, 244 + bi * 4);
