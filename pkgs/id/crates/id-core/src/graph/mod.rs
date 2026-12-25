@@ -47,6 +47,7 @@ pub mod query;
 pub mod query_budget;
 pub mod reach;
 pub mod read_audit;
+pub mod read_freshness;
 pub mod record;
 pub mod schema_lineage;
 pub mod schema_migration;
