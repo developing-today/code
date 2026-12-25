@@ -117,6 +117,12 @@ mod tests {
         use proptest::prelude::*;
         use std::net::{Ipv4Addr, SocketAddrV4};
 
+        #[test]
+        fn server_list_rejects_multicast() {
+            let addr = SocketAddrV4::new(Ipv4Addr::new(232, 183, 216, 175), 56956);
+            assert!(ServerList::new(vec![addr]).is_err());
+        }
+
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -124,7 +130,11 @@ mod tests {
             fn verified_accepts_signed_packet_within_window_and_rejects_violations(
                 key_seed in any::<[u8; 32]>(),
                 wrong_seed in any::<[u8; 32]>(),
-                octets in any::<[u8; 4]>(),
+                ip in any::<[u8; 4]>()
+                    .prop_map(Ipv4Addr::from)
+                    .prop_filter("valid server list IPv4 address", |ip| {
+                        !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast()
+                    }),
                 port in 1u16..=u16::MAX,
                 now in 1_000_000_000u64..=4_000_000_000u64,
                 stale_extra in 1u64..=86_400u64,
@@ -134,7 +144,7 @@ mod tests {
             ) {
                 let signing = n0_mainline::SigningKey::from_bytes(&key_seed);
                 let key = signing.verifying_key().to_bytes();
-                let addr = SocketAddrV4::new(Ipv4Addr::from(octets), port);
+                let addr = SocketAddrV4::new(ip, port);
                 let Ok(list) = ServerList::new(vec![addr]) else {
                     prop_assert!(false, "single-address ServerList must construct");
                     return Ok(());
