@@ -78,3 +78,5 @@ roc check pkgs/id/apps/archivists-conspiracy/web/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app archivists-conspiracy
 ```
+
+Lane TH: footer button row (`[clues] [options] [rooms] [hint] [undo] [submit] [next] [cases] [help]`) for the default-controls deck, live goal/score header line, and `next` walks to the next unsolved case (new seed+1 archive once all three are solved).

@@ -907,6 +907,10 @@ update = |m, _tick, raw_cmd| {
         head = RocText.lowercase(List.first(parts) ?? "")
         if head == "reset" {
             init(m.seed)
+        } else if (head == "next" or head == "again" or head == "rematch") and m.phase != "active" {
+            # Season over: next opens a fresh season at seed+1 (new tape).
+            fresh = init(m.seed + 1)
+            { ..fresh, notice: "New season! Seed ${fresh.seed.to_str()}. Reach ${net_worth_goal.to_str()}g by day ${season_last_day.to_str()}." }
         } else if head == "seed" {
             arg = List.get(parts, 1) ?? ""
             match U64.from_str(arg) {
@@ -960,7 +964,8 @@ dispatch = |m, parts, head, _lower| {
         "accept" => cmd_accept_trade(m)
         "provenance" | "prov" => cmd_provenance(m, a1)
         "deed" => cmd_deed(m, a1, a2)
-        "nextday" | "day" => cmd_nextday(m)
+        "nextday" | "day" | "next" => cmd_nextday(m)
+        "hint" => cmd_hint(m)
         "say" => cmd_say(m, List.drop_first(parts, 1))
         "market" | "lots" => toggle_view(m, "market", "")
         "inv" | "inventory" | "bag" => toggle_view(m, "inv", "")
@@ -1653,6 +1658,26 @@ cmd_say = |m, words| {
 # Next Market Day: Demand Shift, NPC Competitive Bids & Auto-Listings
 # ---------------------------------------------------------------------------
 
+cmd_hint : Model -> Model
+cmd_hint = |m| {
+    worth = player_net_worth(m)
+    days_left = if m.day <= season_last_day { season_last_day - m.day } else { 0 }
+    active = List.keep_if(m.auction.listings, |l| l.status == Active)
+    advice =
+        if m.phase != "active" {
+            "Season over (${m.phase}). Type 'next' for a new season at seed+1."
+        } else if worth >= net_worth_goal {
+            "Goal reached - any action banks the win."
+        } else if days_left <= 3 {
+            "DANGER: ${days_left.to_str()} days left at ${worth.to_str()}g/${net_worth_goal.to_str()}g - sell/list relics now, avoid new mint fees."
+        } else if List.is_empty(active) {
+            "No active lots: 'list <id> <ask>' a relic or 'nextday' for merchant lots."
+        } else {
+            "Worth ${worth.to_str()}g/${net_worth_goal.to_str()}g, ${days_left.to_str()} days left. Bid under appraisal ('appraise <id>'), list relics above value, deed owned relics (+value), then 'nextday' to settle."
+        }
+    { ..m, inspect: "", inspect_arg: "", notice: "Hint: ${advice}" }
+}
+
 cmd_nextday : Model -> Model
 cmd_nextday = |m| {
     next_day = m.day + 1
@@ -1819,9 +1844,19 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 header_lines : Model -> List(Str)
 header_lines = |m| {
     c_tag = if Currency.conserved(m.auction.bank) { "OK" } else { "ERR" }
+    days_left = if m.day <= season_last_day { season_last_day - m.day } else { 0 }
+    goal =
+        if m.phase != "active" {
+            "Season ${m.phase}: worth ${player_net_worth(m).to_str()}g/${net_worth_goal.to_str()}g | [next] new season"
+        } else if days_left <= 3 {
+            "DANGER: ${days_left.to_str()} days left | Goal ${net_worth_goal.to_str()}g by day ${season_last_day.to_str()} | Worth ${player_net_worth(m).to_str()}g"
+        } else {
+            "Goal: ${net_worth_goal.to_str()}g net worth by day ${season_last_day.to_str()} (${days_left.to_str()} days left) | Worth ${player_net_worth(m).to_str()}g"
+        }
     [
         "=== HEIRLOOM BAZAAR === Day ${m.day.to_str()} | Seed ${m.seed.to_str()} | Ledger [${c_tag}]",
         "GLD ${player_gold(m).to_str()} | Escrow ${escrow_gold(m).to_str()} | Fees ${house_gold(m).to_str()} | Worth ${player_net_worth(m).to_str()}g",
+        goal,
     ]
 }
 
@@ -1866,7 +1901,8 @@ view_main = |m| {
         List.concat(lot_section, [
             "Links: ${total_provenance_links(m.relics).to_str()} | Settled: ${m.lots_settled.to_str()} | Trades: ${m.trades_executed.to_str()} | ${trade_line}",
             "> ${m.notice}",
-            "Cmd: mint|appraise|list|bid|buyout|settle|trade|accept|nextday|help",
+            "[market Market] [inv Relics] [hint Hint] [next Next day] [help Help]",
+            "Text: mint|appraise|list|bid|buyout|settle|trade|accept|deed",
         ]),
     )
     format_view(lines)
@@ -2013,6 +2049,8 @@ view_help = |m| {
         "  provenance <id>         Show full lineage chain & stats",
         "  deed <id> <tag>         Inscribe deed onto owned relic",
         "  market|inv|chat|say|guild|graph|audit|nextday|seed <n>|records|reset",
+        "  hint                    Goal/pace advice for the season",
+        "  next                    Next day; new season (seed+1) when over",
     ]))
 }
 
@@ -2576,4 +2614,24 @@ expect {
 expect {
     s = play(init(0), List.repeat("nextday", 31))
     s.phase == "lost" and Str.contains(update(s, 1, "mint X weapon").notice, "Season over")
+}
+
+# 38. Lane TH: button row + goal/danger header, hint advice, next advances
+# the day mid-season and opens a seed+1 season once the season is over.
+expect {
+    v = view(init(0))
+    Str.contains(v, "[hint Hint]") and Str.contains(v, "[next Next day]") and
+        Str.contains(v, "Goal: 3000g net worth by day 30") and all_lines_ok(v)
+}
+expect {
+    h = update(init(0), 1, "hint")
+    Str.contains(h.notice, "Hint:") and restore(snapshot(h)) == h and
+        update(init(0), 1, "next").day == init(0).day + 1
+}
+expect {
+    lost = play(init(0), List.repeat("nextday", 31))
+    fresh = update(lost, 1, "next")
+    lost.phase == "lost" and fresh.phase == "active" and fresh.seed == 1 and
+        fresh.day == 1 and restore(snapshot(fresh)) == fresh and
+        Str.contains(view(lost), "[next] new season")
 }

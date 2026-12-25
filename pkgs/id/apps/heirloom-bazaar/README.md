@@ -95,3 +95,5 @@ roc check pkgs/id/apps/heirloom-bazaar/web/main.roc
 roc check pkgs/id/apps/heirloom-bazaar/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app heirloom-bazaar
 ```
+
+Lane TH: button row (`[market] [inv] [hint] [next] [help]`), goal/DANGER season header, `hint` pace advice, and `next` advances the day mid-season / opens a seed+1 season once the season is over.

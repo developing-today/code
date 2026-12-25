@@ -465,9 +465,9 @@ nearest_pearl = |m| {
 hint_text : Model -> Str
 hint_text = |m|
     if m.outcome == outcome_won {
-        "Hint: victory banked — reset for a new run, or U undo to revisit the final stroke"
+        "Hint: victory banked — again for a new run (seed+1), reset to replay, or U undo"
     } else if m.outcome == outcome_lost {
-        "Hint: run lost — U undo the last stroke, or reset to retry"
+        "Hint: run lost — U undo the last stroke, again for seed+1, or reset to retry"
     } else {
         sd = stage_def(m.stage)
         ground = raw_tile(sd, m.x, m.y)
@@ -967,6 +967,8 @@ canonical_key = |key|
         "h"
     } else if key == "u" or key == "U" or key == "undo" or key == "back" or key == "Backspace" {
         "u"
+    } else if key == "again" or key == "rematch" {
+        "again"
     } else if key == "reset" or key == "restart" or key == "new" or key == "r" or key == "R" {
         "reset"
     } else {
@@ -1015,7 +1017,17 @@ undo = |m| {
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
     canon = canonical_key(key)
-    if canon == "u" {
+    if canon == "again" {
+        # After victory/defeat, again starts a fresh run at seed+1 keeping
+        # Best (new tape, so GO2 snapshot stays canonical). Mid-run it is
+        # a no-op so the tape/snapshot are untouched.
+        if over(m) {
+            keep_best = max_u64(m.best, m.score)
+            spawn_stage(m.seed + 1, 0, max_lives, 0, keep_best, keep_best, 0, start_status, "")
+        } else {
+            m
+        }
+    } else if canon == "u" {
         undo(m)
     } else if over(m) and canon != "reset" and canon != "h" {
         m
@@ -1094,7 +1106,12 @@ view = |m| {
         else if all_pearls(m) { "All pearls gathered! Head to den H" }
         else { "Collect 3 pearls * and reach den H" }
     warnings_line = "Warnings: ${warning_text(m)}"
-    buttons = "[W Up] [A Left] [S Down] [D Right] [X Brace] [Z Dive/Surface] [N Wait] [H Hint] [U Undo] [reset Restart]"
+    buttons =
+        if over(m) {
+            "[again Next run] [reset Restart] [H Hint] [U Undo]"
+        } else {
+            "[W Up] [A Left] [S Down] [D Right] [X Brace] [Z Dive/Surface] [N Wait] [H Hint] [U Undo] [reset Restart]"
+        }
     aliases = "Aliases: Arrow keys / north south east west / brace / dive / next=wait / hint / undo / restart (tape stores canonical wasd x z n h)"
     legend1 = "Legend: O/@/D/C otter(land/swim/dive/kelp) *=pearl s=shell b=berry .=bank ~=water"
     legend2 = "        ><^v current  K=kelp  ==log(dive)  %=whirlpool(brace)  G=heron  P=pike  H=den"
@@ -1513,3 +1530,15 @@ expect {
 expect restore("GO2:0:0:dddswddaawwawaddddwdddzddwwdddddssddsssdssdwwwawwdwzdddssssddddwaaawwddddwddsdwddwwxsssaasxaawaawwaaxaadwzaaa") == s2_opt
 expect restore("GO2:0:0:ddh") == play(init(0), "ddh") and restore("GO2:0:0:ddn") == play(init(0), "ddn")
 expect restore("GO2:0:0:ddu") == init(0) and restore("GO2:0:0:east") == init(0)
+
+# Test 20: Lane TH again/rematch after the run ends starts seed+1 keeping
+# Best with a canonical snapshot; mid-run again is a tape-safe no-op, and
+# the end screen offers the [again Next run] button.
+expect {
+    fresh = update(s2_opt, 1, "again")
+    s2_opt.outcome == outcome_won and fresh.seed == s2_opt.seed + 1 and
+        fresh.stage == 0 and fresh.score == 0 and fresh.best == s2_opt.best and
+        fresh.outcome == outcome_playing and restore(snapshot(fresh)) == fresh and
+        Str.contains(view(s2_opt), "[again Next run]")
+}
+expect update(init(0), 1, "again") == init(0) and update(init(0), 1, "rematch") == init(0)

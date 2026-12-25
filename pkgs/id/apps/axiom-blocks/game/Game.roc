@@ -634,10 +634,10 @@ split_words = |text|
 
 parse_move_dir : Str -> Try(Motion.Direction, {})
 parse_move_dir = |cmd| match cmd {
-    "w" | "up" | "north" | "n" | "^" => Ok(Motion.Direction.North)
-    "s" | "down" | "south" | "v" => Ok(Motion.Direction.South)
-    "a" | "left" | "west" | "<" => Ok(Motion.Direction.West)
-    "d" | "right" | "east" | "e" | ">" => Ok(Motion.Direction.East)
+    "w" | "up" | "north" | "n" | "^" | "k" | "arrowup" => Ok(Motion.Direction.North)
+    "s" | "down" | "south" | "v" | "j" | "arrowdown" => Ok(Motion.Direction.South)
+    "a" | "left" | "west" | "<" | "h" | "arrowleft" => Ok(Motion.Direction.West)
+    "d" | "right" | "east" | "e" | ">" | "l" | "arrowright" => Ok(Motion.Direction.East)
     _ => Err({})
 }
 
@@ -961,6 +961,10 @@ update = |m, _actor, raw| {
         ["undo"] => apply_undo(m)
         ["retry"] => apply_retry(m)
         ["next"] => apply_next(m)
+        ["hint"] => {
+            def = room_def(m.room)
+            { ..m, inspect: "", notice: "Hint: ${def.hint}", history: append_history(m.history, "hi") }
+        }
         ["rules"] => { ..m, inspect: "rules" }
         ["trace"] => { ..m, inspect: "trace" }
         ["graph"] => { ..m, inspect: "graph" }
@@ -1085,8 +1089,15 @@ board_view = |m, stacked| {
     active = unique_rule_texts(m.rules)
     rules_line = if List.is_empty(active) { "(none)" } else { Str.join_with(active, " | ") }
     hud = "RULES: ${rules_line}\nYOU: ${you_glyphs_text(m.rules)}   Rule breaks: ${m.rule_breaks.to_str()}   Attempts: ${List.len(m.timeline.attempts).to_str()}"
-    controls = "[^][<][v][>] move | shift <x> <y> <dir> | [Undo] [Retry] [Next] room <1-8> | [Rules] [Help] [Legend]"
-    "${header}\n${stats}\n\n${boards}\n\n${hud}\n${m.notice}\n${controls}"
+    goal = "Goal: YOU shares a cell with WIN (par ${def.par.to_str()}); clear all ${total_rooms.to_str()} rooms"
+    danger =
+        if m.phase == "playing" and you_glyphs_text(m.rules) == "NONE" {
+            "DANGER: nothing is YOU - shift words to form NOUN IS YOU, or undo/retry"
+        } else {
+            ""
+        }
+    controls = "[^][<][v][>] move | [hint Hint] [Undo] [Retry] [Next]\nText: shift <x> <y> <dir> | room <1-8> | [Rules] [Help] [Legend]"
+    "${header}\n${stats}\n${goal}\n\n${boards}\n\n${hud}\n${danger}\n${m.notice}\n${controls}"
 }
 
 rules_view : Model -> Str
@@ -1253,6 +1264,7 @@ replay_token = |m, tok| match tok {
     "u" => Ok(apply_undo(m))
     "rt" => Ok(apply_retry(m))
     "nx" => Ok(apply_next(m))
+    "hi" => Ok(update(m, 1, "hint"))
     _ => {
         parts = Str.split_on(tok, ":")
         match parts {
@@ -1714,4 +1726,22 @@ expect {
     m0 = init(1)
     update(m0, 1, ">").history == update(m0, 1, "d").history and
         Str.contains(view(m0), "[^][<][v][>]") and Str.contains(view(m0), "on pace")
+}
+
+# 35. Lane TH: hint command (tape-canonical), goal/danger lines,
+# hjkl/arrow aliases canonicalise to wasd history (unioned onto lane RE).
+expect {
+    m = update(init(0), 1, "hint")
+    Str.contains(m.notice, "Hint:") and Str.contains(m.notice, "FLAG IS WIN") and
+        restore(snapshot(m)) == m
+}
+expect {
+    v = view(init(0))
+    Str.contains(v, "[hint Hint]") and Str.contains(v, "Goal: YOU shares a cell with WIN") and
+        List.all(Str.split_on(v, "\n"), |line| List.len(Str.to_utf8(line)) <= 78)
+}
+expect {
+    a = run_cmds(init(0), ["shift 3 4 left", "l", "l", "l", "l"])
+    b = run_cmds(init(0), room1_sol)
+    a.phase == "cleared" and same_model(a, b)
 }

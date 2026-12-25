@@ -168,3 +168,5 @@ nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/stdio/main.r
 nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app axiom-blocks
 ```
+
+Lane TH: `hint` command (room hint, tape-canonical), goal + DANGER (nothing-is-YOU) lines, and hjkl/arrow movement aliases canonicalising to WASD history (unioned onto lane RE arrow buttons).

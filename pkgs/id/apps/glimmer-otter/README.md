@@ -66,3 +66,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Lane TH: `again`/`rematch` after victory or defeat starts a fresh run at seed+1 keeping Best (end screen shows `[again Next run]`); mid-run it is a tape-safe no-op.

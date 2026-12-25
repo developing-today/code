@@ -615,6 +615,11 @@ update = |m, _pid, raw| {
     } else if cmd == "reset" {
         fresh = init(m.seed)
         { ..fresh, notice: "Archive reset (dossier ${dossier_code(m.seed)}, seed ${m.seed.to_str()})." }
+    } else if (cmd == "next" or cmd == "again") and m.phase == "won" {
+        # All solved: next opens a fresh archive at seed+1 (like reset, it
+        # starts a new tape, so the snapshot stays canonical).
+        fresh = init(m.seed + 1)
+        { ..fresh, notice: "Archive solved! New dossier ${dossier_code(fresh.seed)} opened (seed ${fresh.seed.to_str()})." }
     } else {
         parts = split_words(cmd)
         match parts {
@@ -684,6 +689,10 @@ dispatch = |m, _cmd, parts| {
         ["load", token] => do_load_case(m, token)
         ["load"] => { ..m, notice: "Usage: load <AC1:case:...:flag>." }
         ["restart"] => do_restart_case(m)
+        ["next"] | ["again"] => match next_unsolved_case(m) {
+            Ok(cid) => switch_case(m, cid)
+            Err(_) => { ..m, notice: "All cases solved. Type 'next' for a new archive." }
+        }
         _ => { ..m, notice: "Unknown command. Type help for available verbs." }
     }
 }
@@ -1509,7 +1518,12 @@ header_lines = |m| {
     cid = m.active_case
     l1 = "=== ARCHIVIST'S CONSPIRACY ===  ${dossier_code(m.seed)} | Solved ${solved.to_str()}/3"
     l2 = "Case ${case_num(cid)}: ${case_title(cid)} [${case_status_tag(m, cid)}] | Try ${m.attempts.to_str()} | Hint ${m.hints_used.to_str()}"
-    [l1, l2, "------------------------------------------------------------------------------"]
+    goal = if m.phase == "won" {
+        "Goal met: 3/3 solved | Score ${score_of(m).to_str()} | [next] new archive"
+    } else {
+        "Goal: solve all 3 cases (${solved.to_str()}/3) | Score ${score_of(m).to_str()} | hints -25, extra submits -50"
+    }
+    [l1, l2, goal, "------------------------------------------------------------------------------"]
 }
 
 footer_lines : Model -> List(Str)
@@ -1517,7 +1531,11 @@ footer_lines = |m| {
     notice_wrapped = wrap_text("> ${m.notice}", max_line_cols)
     List.concat(
         ["------------------------------------------------------------------------------"],
-        List.concat(notice_wrapped, ["Cmd: read <id> | set <who> <where> <item> | hint | submit | help"]),
+        List.concat(notice_wrapped, [
+            "[clues Clues] [options Cast] [rooms Rooms] [hint Hint] [undo Undo]",
+            "[submit Submit] [next Next case] [cases Cases] [help Help]",
+            "Text: read <id> | set <who> <where> <item> | clear <who>",
+        ]),
     )
 }
 
@@ -1722,6 +1740,7 @@ view_help = |m| {
         "  save | load <AC1:...>         Case notebook AC1 token",
         "  graph | records               Toggle graph triples or JSON export",
         "  seed <n> | restart | reset    Set seed, clear case, or reset all",
+        "  next                          Next unsolved case; new archive if solved",
     ]
     clamp_lines(List.concat(header_lines(m), List.concat(body, footer_lines(m))))
 }
@@ -2259,4 +2278,25 @@ expect {
     s0 = { ..init(0), folio_solved: Bool.True }
     s1 = play(s0, List.repeat("submit", 8))
     score_of(s1) < score_of(play(s0, List.repeat("submit", 3)))
+}
+
+# 36. Lane TH: button row + goal/score line, next walks unsolved cases and
+# opens a seed+1 archive once all three are solved (snapshot-canonical).
+expect {
+    v = view(init(0))
+    Str.contains(v, "[hint Hint]") and Str.contains(v, "[submit Submit]") and
+        Str.contains(v, "[next Next case]") and Str.contains(v, "Goal: solve all 3 cases (0/3)") and
+        Str.contains(v, "Score 0") and all_lines_fit(v)
+}
+expect {
+    m = play(init(0), ["next"])
+    case_slug(m.active_case) == "folio" and
+        case_slug(play(solve_folio(init(0)), ["next"]).active_case) == "bell"
+}
+expect {
+    won = solve_seal(solve_bell(solve_folio(init(7))))
+    fresh = update(won, 1, "next")
+    won.phase == "won" and fresh.seed == 8 and fresh.phase == "playing" and
+        cases_solved_count(fresh) == 0 and restore(snapshot(fresh)) == fresh and
+        Str.contains(view(won), "Goal met: 3/3 solved")
 }
