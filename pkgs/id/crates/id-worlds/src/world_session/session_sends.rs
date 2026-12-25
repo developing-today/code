@@ -199,7 +199,7 @@ pub(super) async fn send_delegation<I: SessionIo>(
             send_error_with_code(
                 meter,
                 io,
-                Some(super::DELEGATION_FAILED_CODE),
+                Some(DELEGATION_FAILED_CODE),
                 "delegation denied",
             )
             .await
