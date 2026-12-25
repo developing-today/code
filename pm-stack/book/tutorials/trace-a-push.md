@@ -2,7 +2,7 @@
 
 This tutorial traces one push from the event that caused it to the answer that closes it. Work the trace in order. Each step names the file that owns the step, so a break in the chain has an address.
 
-The shape, in one line: the aggregator on the laptop is the only detector and decider for the ordinary classes; it sends Web Push (VAPID) directly to subscribed phones and browsers; the Cloudflare notify relay is a dead-man's switch for total laptop silence, deployed by hand on 2026-11-26 (#14950; D5 resolved as to deployment and routing).
+The shape, in one line: the aggregator on the laptop is the only detector and decider for the ordinary classes; it sends Web Push (VAPID) directly to subscribed phones and browsers; the Cloudflare notify relay is a dead-man's switch for total laptop silence, deployed via GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26; D5 resolved as to deployment and routing).
 
 ## Step 1: Start at the event
 
@@ -15,22 +15,23 @@ Pick the event class first. The class decides which detector produced the candid
 | An external producer files an incident                 | Alert throat                           | `POST /api/alerts` in `aggregator/src/server.ts`; store in `aggregator/src/alerts.ts`                                                                                                                         |
 | A prompt is answered or fails                          | Prompt lifecycle                       | `aggregator/src/prompts.ts` and the `prompt` class, #10035                                                                                                                                                    |
 
-The candidate builder constructs six classes: `needs-drew`, `blocked-age`, `quota-wall`, `quota-near-wall`, `section-risk`, `stack-health`. The classes `incident` and `prompt` arrive through their own producers, not through the snapshot builder.
+The candidate builder constructs six classes: `needs-user` (formerly `needs-drew`), `blocked-age`, `quota-wall`, `quota-near-wall`, `section-risk`, `stack-health`. The classes `incident`, `trouble`, and `prompt` arrive through their own producers (alert intake, the console notifier #14084, and the prompt lifecycle), not through the snapshot builder.
 
 ## Step 2: Read the class registry
 
-Open `NOTIFICATION_CLASS_DEFAULTS` in `aggregator/src/notifications.ts`. The registry defines eight preference classes, each default ON for a new subscription:
+Open `NOTIFICATION_CLASS_DEFAULTS` in `aggregator/src/notifications.ts`. The registry defines nine preference classes, each default ON for a new subscription:
 
 1. `incident`
-2. `needs-drew`
+2. `needs-user` (formerly `needs-drew`)
 3. `quota-wall`
 4. `quota-near-wall`
 5. `section-risk`
 6. `stack-health`
-7. `blocked-age`
-8. `prompt`
+7. `trouble`
+8. `blocked-age`
+9. `prompt`
 
-Count them in the code, not in older issue text. Issue #8882 speaks of six classes; the code carries eight (D14). `section-risk` is the class #8882 added, and `prompt` followed it.
+Count them in the code, not in older issue text. Issue #8882 speaks of six classes; the code carries nine (D14). `section-risk` is the class #8882 added, `prompt` (#10035) followed it, and `trouble` (#14084) brought the count to nine.
 
 For `section-risk`, the trace continues in `aggregator/src/aa.ts`: route sections are exactly `workhorse`, `speed`, `specialist`, `summit`, `small`. A section fails when at least one pool serves and every serving pool is walled. A section is at severe risk when it has not failed and every non-walled serving pool is pending wall. The candidate's object ref is `section:&lt;name&gt;`, and its landing URL is `/quota`.
 
@@ -74,8 +75,8 @@ Which of the two service workers owns a given phone's subscription in production
 
 The tap target depends on the class:
 
-- `needs-drew`, single question: the service worker turns the first two options into actions and sends `POST /api/needs-drew/&lt;ledgerId&gt;/answer` with `{token, optionId}` on the tap, with no page open. The full procedure is in [Tutorial: answer a waiting question end to end](answer-a-question.md).
-- `needs-drew`, decision set: the tap opens `/decisions/&lt;setId&gt;?t=&lt;token&gt;`. The page is the answer surface.
+- `needs-user` (formerly `needs-drew`), single question: the service worker turns the first two options into actions and sends `POST /api/needs-drew/&lt;ledgerId&gt;/answer` with `{token, optionId}` on the tap, with no page open. The full procedure is in [Tutorial: answer a waiting question end to end](answer-a-question.md).
+- `needs-user`, decision set: the tap opens `/decisions/&lt;setId&gt;?t=&lt;token&gt;`. The page is the answer surface.
 - `incident`: the tap opens `/alerts#incident-&lt;id&gt;`. Acknowledge or close there; the action writes the incident lifecycle (`open`, `acked`, `closed`) in the alerts store. Incidents also receive one escalation delivery.
 - `quota-wall`, `quota-near-wall`, `section-risk`: the tap opens `/quota`. There is no answer-back; `/quota` is a state view.
 - `blocked-age`: the tap opens `/attention`, anchored to the item. Acting on the item through a dashboard action or comment records owner activity and stops blocked-age escalation for that ref.
@@ -88,7 +89,7 @@ The relay leg exists in code:
 - Client: `aggregator/src/notify-relay.ts`, `NotifyRelayClient`. The aggregator sends a heartbeat every 60 seconds (`NOTIFY_RELAY_HEARTBEAT_MS`) and mirrors push subscriptions to the relay.
 - Relay: `pm-stack/notify-relay/src/index.ts`, `relay.ts`, and `push.ts`. A singleton Durable Object re-arms an alarm at last-beat plus 150 seconds. On silence it sends exactly one `stack.silent` Web Push, riding the `incident` preference class. On recovery it sends exactly one recovered push.
 
-The leg ends there today. `pm-stack/platform/workers.json` records the `pm-notify` Worker as in service, deployed by hand on 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev` (D5 resolved as to deployment). With no `PM_AGG_NOTIFY_RELAY_URL` set, the aggregator side is inert. With no heartbeats, the relay side is inert.
+The leg ends there today. `pm-stack/platform/workers.json` records the `pm-notify` Worker as in service, deployed via GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) at `https://pm-notify.developing-today.workers.dev` (D5 resolved as to deployment). With no `PM_AGG_NOTIFY_RELAY_URL` set, the aggregator side is inert. With no heartbeats, the relay side is inert.
 
 The relay routes in its README's route table are routed in code: `POST /mirror/event` (step 2 of the relay build), and `GET /answer/&lt;ledgerId&gt;` and `POST /api/needs-drew/&lt;ledgerId&gt;/answer` (step 3) are in the source header's closed route list; everything else in the relay returns 404. Phone answers still go to the laptop aggregator, as in Step 6, until the laptop-side relay wiring lands. Any document that presents edge answering as live end-to-end is ahead of that wiring.
 
