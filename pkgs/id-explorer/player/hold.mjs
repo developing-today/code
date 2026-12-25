@@ -206,16 +206,23 @@ export function installHold(pad, id, send, active, options = {}) {
       pendingStates.delete(state);
     };
     const evictExpiredLost = (now = Date.now()) => {
+      let evicted = false;
       for (const [pid, lostAt] of lostPointers) {
         if (now - lostAt >= LOST_TTL_MS || now < lostAt) {
           lostPointers.delete(pid);
           if (suppressClicks > 0) suppressClicks--;
+          evicted = true;
         }
       }
+      if (evicted && suppressClicks === 0 && activePointers.size === 0 && !isHeld()) {
+        releaseIfIdle();
+      }
+      return evicted;
     };
     const addLostPointer = (pid, now = Date.now()) => {
       evictExpiredLost(now);
       if (lostPointers.has(pid)) return;
+      if (activePointers.size + lostPointers.size + awaitingClicks >= suppressClicks) return;
       lostPointers.set(pid, now);
       while (lostPointers.size > MAX_LOST_POINTERS) {
         const oldest = lostPointers.keys().next().value;
@@ -281,19 +288,20 @@ export function installHold(pad, id, send, active, options = {}) {
       rememberPointer(pointerId) {
         activePointers.delete(pointerId);
         addLostPointer(pointerId);
-        pendingStates.add(state);
+        if (suppressClicks > 0) pendingStates.add(state);
       },
       handleRelease(type, pointerId, isActivePointer, releaseActive) {
+        const evicted = evictExpiredLost();
         const clearHandled = type === "pointercancel" || type === "pointerleave";
         if (isActivePointer) {
           if (clearHandled) {
             activePointers.delete(pointerId);
             lostPointers.delete(pointerId);
-            if (suppressClicks > 0) suppressClicks--;
+            if (suppressClicks > activePointers.size + lostPointers.size + awaitingClicks) suppressClicks--;
           } else if (type === "pointerup") {
             activePointers.delete(pointerId);
             lostPointers.delete(pointerId);
-            if (suppressClicks > 0) awaitingClicks++;
+            if (activePointers.size + lostPointers.size + awaitingClicks < suppressClicks) awaitingClicks++;
           }
           const clearAll = clearHandled && suppressClicks === 0 && activePointers.size === 0;
           releaseActive(clearAll, type === "lostpointercapture");
@@ -311,27 +319,32 @@ export function installHold(pad, id, send, active, options = {}) {
         } else if (activePointers.has(pointerId)) {
           activePointers.delete(pointerId);
           if (clearHandled) {
-            if (suppressClicks > 0) suppressClicks--;
+            if (suppressClicks > activePointers.size + lostPointers.size + awaitingClicks) suppressClicks--;
             releaseIfIdle();
           } else if (type === "lostpointercapture") {
             addLostPointer(pointerId);
             releaseIfIdle();
           } else if (type === "pointerup") {
-            if (suppressClicks > 0) awaitingClicks++;
+            if (activePointers.size + lostPointers.size + awaitingClicks < suppressClicks) awaitingClicks++;
             releaseIfIdle();
           }
+        } else if (evicted && suppressClicks === 0) {
+          releaseIfIdle();
         }
       },
       attachClickGuard(button) {
         button.addEventListener("click", event => {
+          const evicted = evictExpiredLost();
           if (suppressClicks > 0 && event.detail > 0) {
             suppressClicks--;
             if (awaitingClicks > 0) awaitingClicks--;
-            else if (activePointers.size === 0 && lostPointers.size > suppressClicks) {
+            else if (lostPointers.size > 0 && activePointers.size + lostPointers.size > suppressClicks) {
               const oldest = lostPointers.keys().next().value;
               lostPointers.delete(oldest);
             }
             event.stopImmediatePropagation();
+            releaseIfIdle();
+          } else if (evicted && suppressClicks === 0) {
             releaseIfIdle();
           }
         }, { ...buttonOptions, capture: true });

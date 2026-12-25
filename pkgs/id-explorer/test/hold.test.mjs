@@ -650,6 +650,7 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
       };
       const modelAddLost = (pid) => {
         if (modelLostPtrs.has(pid)) return;
+        if (modelActivePtrs.size + modelLostPtrs.size + modelAwaiting >= modelSuppress) return;
         modelLostPtrs.add(pid);
         while (modelLostPtrs.size > 2) {
           const oldest = modelLostPtrs.values().next().value;
@@ -733,7 +734,7 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
           if (modelSuppress > 0 && pid > 0) {
             modelSuppress--;
             if (modelAwaiting > 0) modelAwaiting--;
-            else if (modelActivePtrs.size === 0 && modelLostPtrs.size > modelSuppress) {
+            else if (modelLostPtrs.size > 0 && modelActivePtrs.size + modelLostPtrs.size > modelSuppress) {
               const oldest = modelLostPtrs.values().next().value;
               modelLostPtrs.delete(oldest);
             }
@@ -754,8 +755,8 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
             if (clear || op === "pointerup") {
               modelActivePtrs.delete(pid);
               modelLostPtrs.delete(pid);
-              if (clear && modelSuppress > 0) modelSuppress--;
-              if (op === "pointerup" && modelSuppress > 0) modelAwaiting++;
+              if (clear && modelSuppress > modelActivePtrs.size + modelLostPtrs.size + modelAwaiting) modelSuppress--;
+              if (op === "pointerup" && modelActivePtrs.size + modelLostPtrs.size + modelAwaiting < modelSuppress) modelAwaiting++;
             }
             if (op === "lostpointercapture") {
               modelActivePtrs.delete(pid);
@@ -774,9 +775,9 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
             }
           } else if (modelActivePtrs.has(pid)) {
             modelActivePtrs.delete(pid);
-            if (clear && modelSuppress > 0) modelSuppress--;
+            if (clear && modelSuppress > modelActivePtrs.size + modelLostPtrs.size + modelAwaiting) modelSuppress--;
             else if (op === "lostpointercapture") modelAddLost(pid);
-            else if (op === "pointerup" && modelSuppress > 0) modelAwaiting++;
+            else if (op === "pointerup" && modelActivePtrs.size + modelLostPtrs.size + modelAwaiting < modelSuppress) modelAwaiting++;
             modelFinishIfIdle();
           }
         }
@@ -784,6 +785,18 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
         assert.equal(btn.dataset.held === "", modelPtr !== null, `${id} trial ${trial} step ${s} held`);
         assert.equal(sent.length, modelSentLen, `${id} trial ${trial} step ${s} send count`);
         assert.ok(modelLostPtrs.size <= 2, `${id} trial ${trial} step ${s} bounded lostPointers`);
+        assert.ok(
+          modelLostPtrs.size + modelAwaiting <= modelSuppress &&
+          modelSuppress <= modelActivePtrs.size + modelLostPtrs.size + modelAwaiting,
+          `${id} trial ${trial} step ${s} conservation invariant (${modelActivePtrs.size}/${modelLostPtrs.size}/${modelAwaiting}/${modelSuppress})`,
+        );
+        if (modelActivePtrs.size === 0) {
+          assert.equal(
+            modelLostPtrs.size + modelAwaiting,
+            modelSuppress,
+            `${id} trial ${trial} step ${s} idle conservation equality`,
+          );
+        }
         if (modelPtr !== null) {
           assert.equal(pending.size, isThrust ? 0 : 1, `${id} trial ${trial} step ${s} active timer invariant`);
           assert.equal(win.listenerCount("blur"), 1, `${id} trial ${trial} step ${s} dropped blur while held`);
@@ -1557,5 +1570,218 @@ test("oracle: repeat buttons release global listeners after pointerup without cl
     }
   }
 });
+
+test("oracle: click while lostPointer and another activePointer coexist evicts lostPointer without stealing active suppression (Defect 1 Paths 1-4)", () => {
+  // Oracle: when p1 loses capture while p2 is held and p1's click arrives,
+  // p1 MUST be popped from lostPointers so no subsequent cancel/leave, TTL
+  // expiry, lostpointercapture flood, or pointerId reuse decrements p2's budget.
+  const games = [
+    ["artillery-wind", "w"],
+    ["elevator-dispatch", "w"],
+    ["orbit-arcade", "w"],
+    ["cave-copter", "x"],
+  ];
+
+  for (const [id, key] of games) {
+    // Path 1: down(1) -> down(2) -> lost(1) -> click(1) -> cancel(1)/leave(1) -> up(2) + click(2)
+    for (const drop of ["pointercancel", "pointerleave"]) {
+      const r = trackedThrustRig(id, key);
+      r.ev("pointerdown", 1);
+      r.ev("pointerdown", 2);
+      r.ev("lostpointercapture", 1);
+      assert.equal(r.click(1, 1), false, `${id} Path 1 (${drop}): p1 trailing click must be suppressed`);
+      r.ev(drop, 1);
+      r.ev("pointerup", 2);
+      assert.equal(r.click(2, 1), false, `${id} Path 1 (${drop}): p2 trailing click must NOT leak`);
+      assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 }, `${id} Path 1 (${drop}): zero leaks`);
+      assert.equal(r.click(99, 1), true, `${id} Path 1 (${drop}): subsequent genuine click passes`);
+      r.cancel.destroy();
+    }
+
+    // Path 2: down(1) -> down(2) -> lost(1) -> click(1) -> advance Date.now 500ms -> down(3) -> up(2)+click(2) -> up(3)+click(3)
+    {
+      const realNow = Date.now;
+      let now = 10_000;
+      Date.now = () => now;
+      try {
+        const r = trackedThrustRig(id, key);
+        r.ev("pointerdown", 1);
+        r.ev("pointerdown", 2);
+        r.ev("lostpointercapture", 1);
+        assert.equal(r.click(1, 1), false, `${id} Path 2: p1 click suppressed`);
+        now += 500;
+        r.ev("pointerdown", 3);
+        r.ev("pointerup", 2);
+        assert.equal(r.click(2, 1), false, `${id} Path 2: p2 trailing click must NOT leak`);
+        r.ev("pointerup", 3);
+        assert.equal(r.click(3, 1), false, `${id} Path 2: p3 trailing click must NOT leak`);
+        assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 }, `${id} Path 2: zero leaks`);
+        assert.equal(r.click(99, 1), true, `${id} Path 2: subsequent genuine click passes`);
+        r.cancel.destroy();
+      } finally {
+        Date.now = realNow;
+      }
+    }
+
+    // Path 3: down(1) -> down(2) -> lost(1) -> click(1) -> down(3)+lost(3) -> down(4)+lost(4) -> up(2)+click(2)
+    {
+      const r = trackedThrustRig(id, key);
+      r.ev("pointerdown", 1);
+      r.ev("pointerdown", 2);
+      r.ev("lostpointercapture", 1);
+      assert.equal(r.click(1, 1), false, `${id} Path 3: p1 click suppressed`);
+      r.ev("pointerdown", 3);
+      r.ev("lostpointercapture", 3);
+      r.ev("pointerdown", 4);
+      r.ev("lostpointercapture", 4);
+      r.ev("pointerup", 2);
+      assert.equal(r.click(2, 1), false, `${id} Path 3: p2 trailing click must NOT leak`);
+      r.ev("pointerup", 3);
+      assert.equal(r.click(3, 1), false, `${id} Path 3: p3 trailing click must NOT leak`);
+      r.ev("pointerup", 4);
+      assert.equal(r.click(4, 1), false, `${id} Path 3: p4 trailing click must NOT leak`);
+      assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 }, `${id} Path 3: zero leaks`);
+      assert.equal(r.click(99, 1), true, `${id} Path 3: subsequent genuine click passes`);
+      r.cancel.destroy();
+    }
+
+    // Path 4: down(1) -> down(2) -> lost(1) -> click(1) -> down(1) (reuse) -> up(1)+click(1) -> up(2)+click(2)
+    {
+      const r = trackedThrustRig(id, key);
+      r.ev("pointerdown", 1);
+      r.ev("pointerdown", 2);
+      r.ev("lostpointercapture", 1);
+      assert.equal(r.click(1, 1), false, `${id} Path 4: p1 click suppressed`);
+      r.ev("pointerdown", 1);
+      r.ev("pointerup", 1);
+      assert.equal(r.click(1, 1), false, `${id} Path 4: reused p1 trailing click must NOT leak`);
+      r.ev("pointerup", 2);
+      assert.equal(r.click(2, 1), false, `${id} Path 4: p2 trailing click must NOT leak`);
+      assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 }, `${id} Path 4: zero leaks`);
+      assert.equal(r.click(99, 1), true, `${id} Path 4: subsequent genuine click passes`);
+      r.cancel.destroy();
+    }
+  }
+});
+
+test("oracle: expired lostPointers are evicted on handleRelease and click without keeping stale timers or swallowing genuine clicks (Defect 2 Variants A, B, C)", () => {
+  // Oracle: once a lostPointers entry passes the 400ms LOST_TTL_MS during a
+  // multi-second hold, ending the active pointer via cancel/leave/up+click or
+  // receiving a click evicts the expired entry immediately, leaving 0 timers,
+  // 0 global listeners, and letting subsequent genuine detail=1 clicks pass.
+  const games = [
+    ["artillery-wind", "w"],
+    ["elevator-dispatch", "w"],
+    ["orbit-arcade", "w"],
+    ["cave-copter", "x"],
+  ];
+
+  const realNow = Date.now;
+  let now = 0;
+  Date.now = () => now;
+  try {
+    for (const [id, key] of games) {
+      // Variant A: t=0 down(1)+lost(1); t=100 down(2); t=5100 pointercancel(2)/pointerleave(2)
+      for (const drop of ["pointercancel", "pointerleave"]) {
+        now = 0;
+        const r = trackedThrustRig(id, key);
+        r.ev("pointerdown", 1);
+        r.ev("lostpointercapture", 1);
+        now = 100;
+        r.ev("pointerdown", 2);
+        now = 5100;
+        r.ev(drop, 2);
+        assert.deepEqual(
+          { wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant A (${drop}): must immediately release globals and timers`,
+        );
+        assert.equal(r.click(99, 1), true, `${id} Variant A (${drop}): next genuine click must pass through`);
+        r.cancel.destroy();
+      }
+
+      // Variant B: t=0 down(1)+lost(1); t=100 down(2); t=5100 pointerup(2) + click(2, detail=1)
+      {
+        now = 0;
+        const r = trackedThrustRig(id, key);
+        r.ev("pointerdown", 1);
+        r.ev("lostpointercapture", 1);
+        now = 100;
+        r.ev("pointerdown", 2);
+        now = 5100;
+        r.ev("pointerup", 2);
+        assert.equal(r.click(2, 1), false, `${id} Variant B: p2 trailing click suppressed`);
+        assert.deepEqual(
+          { wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant B: must immediately release globals and timers after p2 click`,
+        );
+        assert.equal(r.click(99, 1), true, `${id} Variant B: next genuine click must pass through`);
+        r.cancel.destroy();
+      }
+
+      // Variant C: t=0 down(1)+lost(1); t=100 down(2); t=5100 pointerup(2) (no click), t=5150 click(detail=1)
+      {
+        now = 0;
+        const r = trackedThrustRig(id, key);
+        r.ev("pointerdown", 1);
+        r.ev("lostpointercapture", 1);
+        now = 100;
+        r.ev("pointerdown", 2);
+        now = 5100;
+        r.ev("pointerup", 2);
+        now = 5150;
+        assert.equal(r.click(2, 1), false, `${id} Variant C: p2 trailing click suppressed`);
+        assert.deepEqual(
+          { wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant C: zero globals/timers after p2 click`,
+        );
+        assert.equal(r.click(99, 1), true, `${id} Variant C: next genuine click must pass through`);
+        r.cancel.destroy();
+      }
+
+      // Variant C2: p1 expires BETWEEN pointerup(2) (t=350) and click(2) (t=450)
+      {
+        now = 0;
+        const r = trackedThrustRig(id, key);
+        r.ev("pointerdown", 1);
+        r.ev("lostpointercapture", 1);
+        now = 100;
+        r.ev("pointerdown", 2);
+        now = 350;
+        r.ev("pointerup", 2);
+        now = 450;
+        assert.equal(r.click(2, 1), false, `${id} Variant C2: p2 trailing click suppressed while expired p1 evicted`);
+        assert.deepEqual(
+          { wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant C2: zero globals/timers immediately after click evicts expired p1`,
+        );
+        assert.equal(r.click(99, 1), true, `${id} Variant C2: next genuine click must pass through`);
+        r.cancel.destroy();
+      }
+
+      // Variant C3: p1 expires before fallback timer fires, and genuine click arrives at t=500
+      {
+        now = 0;
+        const r = trackedThrustRig(id, key);
+        r.ev("pointerdown", 1);
+        r.ev("lostpointercapture", 1);
+        now = 500;
+        assert.equal(r.click(99, 1), true, `${id} Variant C3: expired p1 evicted on click so genuine click passes through`);
+        assert.deepEqual(
+          { wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers },
+          { wl: 0, dl: 0, timers: 0 },
+          `${id} Variant C3: expired p1 eviction releases stale timer and global listeners`,
+        );
+        r.cancel.destroy();
+      }
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 
 
