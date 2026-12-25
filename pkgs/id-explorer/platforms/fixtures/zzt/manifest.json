@@ -1,0 +1,131 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "zzt/beacon-hall",
+    "systemId": "zzt",
+    "profileId": "zzt-classic-v1",
+    "title": "Beacon Hall",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "def791c8ee2603265935c9e1234d6b57d13ba970ae300906fd491f695ae7ecea",
+    "sizeBytes": 1432,
+    "description": "Original clean-room 2-board classic ZZT world featuring @Guide OOP object (#set/#if/#send/#char/#put/#play muted), collectible gem, key/door, passage, and board exit.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/zzt.json",
+    "quirks": {},
+    "keyMap": {
+      "ArrowUp": "Move player north",
+      "ArrowDown": "Move player south",
+      "ArrowLeft": "Move player west",
+      "ArrowRight": "Move player east"
+    },
+    "deepLink": "/try/system/zzt/cart/beacon-hall/?sha256=def791c8ee26"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "zzt/bad-magic",
+    "systemId": "zzt",
+    "profileId": "zzt-classic-v1",
+    "title": "Bad Magic Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "67ae3e5fe8182ddaacb6cb9c15ef13c9837055b887b6fbd2298b2554964a5cdd",
+    "sizeBytes": 839,
+    "description": "Negative validation fixture with non-classic worldType (-2 instead of -1).",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/zzt.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/zzt/cart/bad-magic/?sha256=67ae3e5fe818"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "zzt/rle-bomb",
+    "systemId": "zzt",
+    "profileId": "zzt-classic-v1",
+    "title": "RLE Bomb Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "397936b4cd23c04cb886d360c521714b470fe5342c941746ae75caf208620c17",
+    "sizeBytes": 704,
+    "description": "Negative parser fixture whose RLE run counts exceed 1500 tiles.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/zzt.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/zzt/cart/rle-bomb/?sha256=397936b4cd23"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "zzt/bad-stat-count",
+    "systemId": "zzt",
+    "profileId": "zzt-classic-v1",
+    "title": "Bad Stat Count Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "1d5ba02a05df26006ceab8815accb369274b6545a1ac28c4e081daa7fc9bb679",
+    "sizeBytes": 839,
+    "description": "Negative parser fixture declaring more than 151 status elements on one board.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/zzt.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/zzt/cart/bad-stat-count/?sha256=1d5ba02a05df"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "zzt/oop-loop",
+    "systemId": "zzt",
+    "profileId": "zzt-classic-v1",
+    "title": "OOP Infinite Loop Guard",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "d050a7854be1ea6b0afd6664aaeacf1bc3a2c6014d1063c02bb7198f47a518aa",
+    "sizeBytes": 898,
+    "description": "Negative runtime fixture with an infinite #send spin loop to verify oop_loop_limit cutoff.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/zzt.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/zzt/cart/oop-loop/?sha256=d050a7854be1"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "zzt/truncated",
+    "systemId": "zzt",
+    "profileId": "zzt-classic-v1",
+    "title": "Truncated Header Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "038c0aa2c11153c010704ebee25e02d6ee6ec69eb345bd6883ba8b72f8f99f06",
+    "sizeBytes": 128,
+    "description": "Negative validation fixture shorter than the 512-byte ZZT world header.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/zzt.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/zzt/cart/truncated/?sha256=038c0aa2c111"
+  }
+]

@@ -48,6 +48,7 @@ pub use resume::{
 use std::{net::SocketAddr, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
+use id_core::world_presentation::{ScreenPatch, ScreenSurface, WorldSurface};
 use id_worlds::{
     shell_contract::{Phase, ShellContract},
     world_net::WorldClient,
@@ -340,6 +341,9 @@ pub struct RemoteWorldSession {
     /// Whether the join resumed from a [`ResumePoint`] without a fresh
     /// snapshot (#31398).
     resumed: bool,
+    /// The last full screen the session applied and its view revision
+    /// (#31584): the base the host's next screen patch builds on.
+    screen: Option<(u64, ScreenSurface)>,
 }
 
 /// Where a dropped session left off (#31398): the last applied sequence
@@ -351,6 +355,9 @@ pub struct ResumePoint {
     pub after: u64,
     /// The resume token of the last view, when the host issued one.
     pub resume_token: Option<String>,
+    /// The screen the session held and its view revision (#31584), so a
+    /// resumed join's catch-up patch has its base.
+    pub screen: Option<(u64, ScreenSurface)>,
 }
 
 impl RemoteWorldSession {
@@ -600,6 +607,7 @@ impl RemoteWorldSession {
         self.last_sequence.map(|after| ResumePoint {
             after,
             resume_token: self.resume_token.clone(),
+            screen: self.screen.clone(),
         })
     }
 
@@ -686,10 +694,29 @@ impl RemoteWorldSession {
                 .context(SessionDropped::Receive)?
                 .context(SessionDropped::Closed)?;
             self.record("server", &frame);
+            let frame = self.unpatch(frame)?;
             if let Some(update) = parse_session_update(&frame)? {
                 return Ok(update);
             }
         }
+    }
+
+    /// Turn a screen-patch view into the full view it stands for, and
+    /// remember each full screen as the base for the next patch (#31584).
+    /// Any other frame passes through unchanged. The recording keeps the
+    /// frame the host sent.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionDropped::Patch`] when a patch names a base the session
+    /// does not hold or does not apply to it; the resume token is dropped
+    /// first, so the rejoin asks for a full screen.
+    fn unpatch(&mut self, frame: Value) -> Result<Value> {
+        unpatch_view(&mut self.screen, frame).map_err(|()| {
+            self.resume_token = None;
+            anyhow::anyhow!("the host sent a screen patch on another base")
+                .context(SessionDropped::Patch)
+        })
     }
 
     /// Wait for the host's next view frame and decode it.
@@ -703,6 +730,48 @@ impl RemoteWorldSession {
             }
         }
     }
+}
+
+/// The full view a screen-patch view stands for (#31584), given the
+/// screen the session holds; any other frame passes through. A full
+/// screen view becomes the held base; a patch whose base is not the held
+/// revision, or that does not apply, is `Err(())` and clears the base.
+fn unpatch_view(held: &mut Option<(u64, ScreenSurface)>, frame: Value) -> Result<Value, ()> {
+    if frame.get("type").and_then(Value::as_str) != Some("view") {
+        return Ok(frame);
+    }
+    let revision = frame["view_revision"].as_u64();
+    let Some(patch) = frame.get("patch").filter(|patch| !patch.is_null()) else {
+        *held = match (revision, frame.get("surface")) {
+            (Some(revision), Some(surface)) => {
+                match serde_json::from_value::<WorldSurface>(surface.clone()) {
+                    Ok(WorldSurface::Screen(screen)) => Some((revision, screen)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        return Ok(frame);
+    };
+    let base = frame["base_view_revision"].as_u64();
+    let next = serde_json::from_value::<ScreenPatch>(patch.clone())
+        .ok()
+        .zip(held.as_ref().filter(|(at, _)| Some(*at) == base))
+        .and_then(|(patch, (_, screen))| patch.apply(screen));
+    let (Some(revision), Some(next)) = (revision, next) else {
+        *held = None;
+        return Err(());
+    };
+    let surface = WorldSurface::Screen(next.clone());
+    let mut full = frame;
+    full["data"] = Value::String(surface.text_projection());
+    full["surface"] = serde_json::to_value(&surface).map_err(|_| ())?;
+    if let Some(object) = full.as_object_mut() {
+        object.remove("patch");
+        object.remove("base_view_revision");
+    }
+    *held = Some((revision, next));
+    Ok(full)
 }
 
 /// Parse and validate one server frame, returning a view when it carries one.
@@ -810,6 +879,9 @@ pub async fn join_world_session_from(
         last_sequence: None,
         resume_token: None,
         resumed: false,
+        // A resumed join's first view can be a catch-up patch on the
+        // screen the dropped session held (#31584).
+        screen: resume.and_then(|point| point.screen.clone()),
     };
     // The host admits a join only for the module the client names
     // (#19253): it binds a verified release preflight to admission, so
@@ -824,6 +896,8 @@ pub async fn join_world_session_from(
         "type": "join",
         "capability": capability,
         "after": resume.map(|point| point.after),
+        // #31584: views arrive as cell-run patches when that is smaller.
+        "screen_patches": true,
     });
     if let Some(token) = resume.and_then(|point| point.resume_token.as_deref()) {
         join_frame["resume_token"] = Value::String(token.to_owned());
@@ -1013,6 +1087,44 @@ mod tests {
             super::parse_session_update(&event).expect("contract-valid event"),
             Some(super::RemoteSessionUpdate::Event(event.clone()))
         );
+    }
+
+    #[test]
+    fn a_screen_patch_rebuilds_the_full_view_on_the_held_base() {
+        use id_core::world_presentation::{ScreenPatch, ScreenSurface, WorldSurface};
+        let cell =
+            |symbol: &str| json!({"symbol": symbol, "fg": 0, "bg": 0, "bold": false, "columns": 1});
+        let screen = |symbols: [&str; 4]| -> Value {
+            json!({"kind": "screen", "version": 1, "width": 2, "height": 2,
+                   "cells": symbols.iter().map(|s| cell(s)).collect::<Vec<_>>()})
+        };
+        let as_screen = |value: &Value| match serde_json::from_value::<WorldSurface>(value.clone())
+        {
+            Ok(WorldSurface::Screen(screen)) => screen,
+            other => panic!("not a screen: {other:?}"),
+        };
+        let mut held: Option<(u64, ScreenSurface)> = None;
+        let first = screen(["a", "b", "c", "d"]);
+        let full = json!({"type": "view", "sequence": 1, "data": "ab\ncd", "surface": first,
+                          "view_revision": 1});
+        assert_eq!(super::unpatch_view(&mut held, full.clone()), Ok(full));
+        assert_eq!(held.as_ref().map(|(at, _)| *at), Some(1));
+
+        let second = screen(["a", "X", "c", "d"]);
+        let patch = ScreenPatch::diff(&as_screen(&first), &as_screen(&second)).unwrap();
+        let delta = json!({"type": "view", "sequence": 2, "data": "", "view_revision": 2,
+                           "base_view_revision": 1, "patch": patch});
+        let rebuilt = super::unpatch_view(&mut held, delta.clone()).unwrap();
+        assert_eq!(rebuilt["surface"], second);
+        assert_eq!(rebuilt["data"], "aX\ncd");
+        assert!(rebuilt.get("patch").is_none());
+        super::parse_session_update(&rebuilt).expect("the rebuilt view is contract-valid");
+
+        // The same patch again names a base the session no longer holds.
+        assert_eq!(super::unpatch_view(&mut held, delta), Err(()));
+        assert!(held.is_none());
+        let other = json!({"type": "event", "event": {"sequence": 3}});
+        assert_eq!(super::unpatch_view(&mut held, other.clone()), Ok(other));
     }
 
     #[test]

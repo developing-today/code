@@ -36,12 +36,12 @@ Cidr : { base : U64, bits : U64 }
 ## placeholders for them.
 Peer : { name : Str, address : U64, allowed : List(Cidr), endpoint : Str, keepalive : U64 }
 
-Model : { subnet : [Unset, Net(Cidr)], port : U64, peers : List(Peer), showing : [Summary, Config], message : Str, ok : Bool, game_level : U64, game_score : U64, game_lives : U64, game_tries : U64, game_pick : U64, game_hints : U64, game_streak : U64, game_status : U64, prev_level : U64, prev_score : U64, prev_lives : U64, prev_tries : U64, prev_pick : U64, prev_hints : U64, prev_streak : U64, prev_status : U64, has_prev : Bool }
+Model : { subnet : [Unset, Net(Cidr)], port : U64, peers : List(Peer), showing : [Summary, Config], message : Str, ok : Bool, game_level : U64, game_score : U64, game_lives : U64, game_tries : U64, game_pick : U64, game_hints : U64, game_streak : U64, game_status : U64, game_seed : U64, game_step : U64, prev_step : U64, prev_level : U64, prev_score : U64, prev_lives : U64, prev_tries : U64, prev_pick : U64, prev_hints : U64, prev_streak : U64, prev_status : U64, has_prev : Bool }
 
 title = "WireGuard Peer Planner"
 app_id = "wireguard-planner"
-help = "Enter subnet and the tunnel network, like subnet 10.6.0.0/24; this interface takes its first address. Then peer <name> [address], allow <name> <cidr,cidr…>, endpoint <name> <host:port>, keepalive <name> <seconds|off>, remove <name>, listen <port>, and config or summary to switch views. IPv4 only."
-game_help = "Challenge: play the 8-job arcade campaign (answer <n> or a bare number, + / - sets your pick then answer commits it, hint, undo, next, quit)."
+help = "Enter subnet and the tunnel network, like subnet 10.9.0.0/24; this interface takes its first address. Then peer <name> [address], allow <name> <cidr,cidr…>, endpoint <name> <host:port>, keepalive <name> <seconds|off>, remove <name>, listen <port>, and config or summary to switch views. IPv4 only."
+game_help = "Challenge: play the 8-job arcade campaign for a grade from S to F (answer <n> or a bare number, + / - moves your pick by the step, step cycles 1/10/100/1000/10000, answer commits, hint, undo restores only the pick, score, next, quit). Jobs rotate with the seed, so a past run does not repeat."
 
 limit : U64
 limit = 512
@@ -59,17 +59,37 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: display_lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_actions(panel(model), "Try an example", [
-    { id: "play", action: "play", label: "Play" },
-    { id: "answer", action: "answer", label: "Answer" },
-    { id: "plus", action: "+", label: "+" },
-    { id: "minus", action: "-", label: "-" },
-    { id: "hint", action: "hint", label: "Hint" },
-    { id: "undo", action: "undo", label: "Undo" },
-    { id: "next", action: "next", label: "Next" },
-    { id: "quit", action: "quit", label: "Quit" },
-    { id: "reset", action: "reset", label: "Reset" },
-])
+## Action labels are the exact commands the parser accepts, and only
+## live actions for the current state are offered (Panel.with_actions
+## adds the example and reset buttons itself, so neither is repeated
+## here). The Buttons: row in the lines mirrors this for text hosts.
+layout = |model, _w, _h| Panel.with_actions(panel(model), "example", actions(model))
+
+actions : Model -> List({ id : Str, action : Str, label : Str })
+actions = |model| if model.game_status == 1 {
+    hint_action = if model.game_hints < 3 { [{ id: "hint", action: "hint", label: "hint" }] } else { [] }
+    undo_action = if model.has_prev { [{ id: "undo", action: "undo", label: "undo" }] } else { [] }
+    List.concat(List.concat([
+        { id: "answer", action: "answer", label: "answer" },
+        { id: "plus", action: "+", label: "+" },
+        { id: "minus", action: "-", label: "-" },
+        { id: "step", action: "step", label: "step" },
+    ], hint_action), List.concat(undo_action, [
+        { id: "score", action: "score", label: "score" },
+        { id: "quit", action: "quit", label: "quit" },
+    ]))
+} else if model.game_status == 0 {
+    [
+        { id: "play", action: "play", label: "play" },
+        { id: "help", action: "help", label: "help" },
+    ]
+} else {
+    [
+        { id: "next", action: "next", label: "next" },
+        { id: "score", action: "score", label: "score" },
+        { id: "quit", action: "quit", label: "quit" },
+    ]
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -78,73 +98,155 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 init : U64 -> Model
-init = |_seed| { subnet: Unset, port: 51820, peers: [], showing: Summary, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_pick: 1, game_hints: 0, game_streak: 0, game_status: 0, prev_level: 0, prev_score: 0, prev_lives: 0, prev_tries: 0, prev_pick: 1, prev_hints: 0, prev_streak: 0, prev_status: 0, has_prev: Bool.False }
+init = |seed| { subnet: Unset, port: 51820, peers: [], showing: Summary, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_pick: 1, game_hints: 0, game_streak: 0, game_status: 0, game_seed: seed % 1000000, game_step: 1, prev_step: 1, prev_level: 0, prev_score: 0, prev_lives: 0, prev_tries: 0, prev_pick: 1, prev_hints: 0, prev_streak: 0, prev_status: 0, has_prev: Bool.False }
 
-update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => Commands.fail(model, "Use at most 512 bytes. Enter help for an example.")
-    Multiline => Commands.fail(model, "Enter one command at a time.")
-    Help => { ..model, ok: Bool.True, message: "${help} ${game_help}" }
-    Reset => init(0)
-    Example => List.fold([["subnet", "10.6.0.0/24"], ["peer", "laptop", "10.6.0.2"], ["allow", "laptop", "10.6.0.0/24"], ["peer", "phone"], ["allow", "phone", "10.6.0.0/25"]], init(0), apply_plan)
-    Submit(words) => apply(model, words)
+## ASCII lower-casing for command words; peer names keep their case.
+lower_str : Str -> Str
+lower_str = |text| {
+    bytes = List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    match Str.from_utf8(bytes) {
+        Ok(found) => found
+        Err(_) => text
+    }
 }
+
+## The kit recognises help/reset/example itself, so intercept those
+## exact words first: mid-campaign they must not leak the worked
+## example or wipe the plan. Other casings and arities route through
+## apply, which answers them with a NOTICE instead of silence.
+update : Model, U64, Str -> Model
+update = |model, _pid, raw| {
+    word = lower_str(Str.trim(raw))
+    if Str.count_utf8_bytes(raw) <= limit and !Str.contains(raw, "\n") and word == "help" {
+        handle_help(model)
+    } else if Str.count_utf8_bytes(raw) <= limit and !Str.contains(raw, "\n") and word == "reset" {
+        handle_reset(model)
+    } else if Str.count_utf8_bytes(raw) <= limit and !Str.contains(raw, "\n") and word == "example" {
+        handle_example(model)
+    } else {
+        match Commands.read(raw, limit) {
+            TooLong => Commands.fail(model, "NOTICE: use at most 512 bytes. Enter help for an example.")
+            Multiline => Commands.fail(model, "NOTICE: enter one command at a time.")
+            Help => handle_help(model)
+            Reset => handle_reset(model)
+            Example => handle_example(model)
+            Submit(words) => apply(model, words)
+        }
+    }
+}
+
+## Mid-job help is game-only: the planner examples stay hidden until
+## the campaign is quit or finished, so help cannot answer a job.
+handle_help : Model -> Model
+handle_help = |model| if model.game_status == 1 {
+    { ..model, ok: Bool.True, message: "GOAL: clear 8/8 tunnel jobs. ${game_help} The planner is paused; quit to leave the campaign." }
+} else {
+    { ..model, ok: Bool.True, message: "${help} ${game_help}" }
+}
+
+## Reset idle clears the plan but keeps the seed rotation; reset
+## during or after a campaign restarts it in the next rotation and
+## keeps the plan, so reset is never a free replay of the same jobs.
+handle_reset : Model -> Model
+handle_reset = |model| if model.game_status == 0 {
+    { ..init(model.game_seed), message: "Planner cleared. Type play for the 8-job challenge, or example for the worked plan." }
+} else {
+    restarted = start_campaign({ ..model, game_seed: next_seed(model.game_seed) })
+    { ..restarted, message: "Campaign restarted in a new rotation; your plan is kept. ${restarted.message}" }
+}
+
+## The worked example would answer early jobs, so it loads only
+## while idle, and it keeps the seed rotation.
+handle_example : Model -> Model
+handle_example = |model| if model.game_status != 0 {
+    notice(model, "the example is locked during a campaign - quit or finish first, so it cannot answer a job.")
+} else {
+    List.fold([["subnet", "10.6.0.0/24"], ["peer", "laptop", "10.6.0.2"], ["allow", "laptop", "10.6.0.0/24"], ["peer", "phone"], ["allow", "phone", "10.6.0.0/25"]], init(model.game_seed), apply_plan)
+}
+
+notice : Model, Str -> Model
+notice = |model, text| { ..model, ok: Bool.False, message: "NOTICE: ${text}" }
+
+next_seed : U64 -> U64
+next_seed = |seed| (seed + 1) % 1000000
 
 ## Game commands route first. Mid-job the planner is paused so a stale
 ## plan can never answer a job; after a win or loss, using the planner
 ## clears the campaign.
 apply : Model, List(Str) -> Model
-apply = |model, words| match Commands.arg(words, 0) {
-    "play" => handle_next(model, words)
-    "start" => handle_next(model, words)
-    "begin" => handle_next(model, words)
-    "next" => handle_next(model, words)
-    "again" => handle_next(model, words)
-    "answer" => handle_answer(model, words)
-    "guess" => handle_answer(model, words)
-    "submit" => handle_answer(model, words)
-    "enter" => handle_answer(model, ["answer"])
-    "go" => handle_answer(model, ["answer"])
-    "hint" => handle_hint(model, words)
-    "clue" => handle_hint(model, words)
-    "+" => adjust_pick(model, Bool.True)
-    "up" => adjust_pick(model, Bool.True)
-    "right" => adjust_pick(model, Bool.True)
-    "more" => adjust_pick(model, Bool.True)
-    "w" => adjust_pick(model, Bool.True)
-    "d" => adjust_pick(model, Bool.True)
-    "-" => adjust_pick(model, Bool.False)
-    "down" => adjust_pick(model, Bool.False)
-    "left" => adjust_pick(model, Bool.False)
-    "less" => adjust_pick(model, Bool.False)
-    "s" => adjust_pick(model, Bool.False)
-    "a" => adjust_pick(model, Bool.False)
-    "score" => { ..model, ok: Bool.True, message: score_text(model) }
-    "quit" => quit_game(model)
-    "stop" => quit_game(model)
-    "undo" => handle_undo_route(model, words)
-    _ => if model.game_status == 1 and List.len(words) == 1 and game_amount(Commands.arg(words, 0)) >= 1 and game_amount(Commands.arg(words, 0)) <= 99999 {
-        handle_answer(model, ["answer", Commands.arg(words, 0)])
-    } else if model.game_status == 1 {
-        paused(model)
-    } else if model.game_status == 0 {
-        apply_plan(model, words)
-    } else {
-        apply_plan(clear_game(model), words)
+apply = |model, raw_words| {
+    words = match List.first(raw_words) {
+        Err(_) => raw_words
+        Ok(first) => List.prepend(List.drop_first(raw_words, 1), lower_str(first))
+    }
+    match Commands.arg(words, 0) {
+        "play" => handle_next(model, words)
+        "start" => handle_next(model, words)
+        "begin" => handle_next(model, words)
+        "next" => handle_next(model, words)
+        "again" => handle_next(model, words)
+        "answer" => handle_answer(model, words)
+        "guess" => handle_answer(model, words)
+        "submit" => handle_answer(model, words)
+        "enter" => if List.len(words) == 1 { handle_answer(model, ["answer"]) } else { notice(model, "type enter on its own to commit your pick; nothing was answered.") }
+        "go" => if List.len(words) == 1 { handle_answer(model, ["answer"]) } else { notice(model, "type go on its own to commit your pick; nothing was answered.") }
+        "hint" => handle_hint(model, words)
+        "clue" => handle_hint(model, words)
+        "+" => adjust_pick(model, words, Bool.True)
+        "up" => adjust_pick(model, words, Bool.True)
+        "right" => adjust_pick(model, words, Bool.True)
+        "more" => adjust_pick(model, words, Bool.True)
+        "w" => adjust_pick(model, words, Bool.True)
+        "d" => adjust_pick(model, words, Bool.True)
+        "-" => adjust_pick(model, words, Bool.False)
+        "down" => adjust_pick(model, words, Bool.False)
+        "left" => adjust_pick(model, words, Bool.False)
+        "less" => adjust_pick(model, words, Bool.False)
+        "s" => adjust_pick(model, words, Bool.False)
+        "a" => adjust_pick(model, words, Bool.False)
+        "step" => handle_step(model, words)
+        "score" => if List.len(words) == 1 { { ..model, ok: Bool.True, message: score_text(model) } } else { notice(model, "type score on its own.") }
+        "quit" => quit_game(model, words)
+        "stop" => quit_game(model, words)
+        "undo" => handle_undo_route(model, words)
+        "help" => if List.len(words) == 1 { handle_help(model) } else { notice(model, "type help on its own.") }
+        "?" => if List.len(words) == 1 { handle_help(model) } else { notice(model, "type help on its own.") }
+        "reset" => if List.len(words) == 1 { handle_reset(model) } else { notice(model, "type reset on its own; nothing was cleared or restarted.") }
+        "example" => if List.len(words) == 1 { handle_example(model) } else { notice(model, "type example on its own; extra words were not run.") }
+        _ => if model.game_status == 1 and List.len(words) == 1 and is_digits(Commands.arg(words, 0)) {
+            handle_answer(model, ["answer", Commands.arg(words, 0)])
+        } else if model.game_status == 1 {
+            paused(model)
+        } else if model.game_status == 0 {
+            apply_plan(model, words)
+        } else if is_plan_verb(Commands.arg(words, 0)) {
+            apply_plan(clear_game(model), words)
+        } else {
+            notice(model, "unknown command '${Commands.arg(words, 0)}' - type next to play again, quit to leave, or a planner command like subnet.")
+        }
     }
 }
 
+is_digits : Str -> Bool
+is_digits = |text| {
+    bytes = Str.to_utf8(text)
+    !List.is_empty(bytes) and List.all(bytes, |b| b >= 48 and b <= 57)
+}
+
+is_plan_verb : Str -> Bool
+is_plan_verb = |verb| verb == "subnet" or verb == "peer" or verb == "allow" or verb == "endpoint" or verb == "keepalive" or verb == "remove" or verb == "listen" or verb == "config" or verb == "summary"
+
 paused : Model -> Model
-paused = |model| { ..model, ok: Bool.False, message: "The planner is paused during job ${model.game_level.to_str()}/8 - answer, hint, undo, or quit first." }
+paused = |model| notice(model, "the planner is paused during job ${model.game_level.to_str()}/8 - answer, hint, undo, or quit first.")
 
 handle_undo_route : Model, List(Str) -> Model
 handle_undo_route = |model, words| {
-    if List.len(words) != 1 and model.game_status != 0 {
-        { ..model, ok: Bool.False, message: "Type undo on its own to take back the last move." }
-    } else if List.len(words) == 1 and model.has_prev and model.game_status != 0 {
+    if List.len(words) != 1 {
+        notice(model, "type undo on its own; nothing was undone.")
+    } else if model.game_status != 0 and model.has_prev {
         game_undo(model)
     } else if model.game_status != 0 {
-        { ..model, ok: Bool.False, message: "Nothing to undo yet. Answer, hint, or adjust your pick first." }
+        notice(model, "nothing to undo - answers, hints and finished campaigns are settled. Undo restores only an uncommitted pick.")
     } else {
         apply_plan(model, words)
     }
@@ -156,7 +258,7 @@ apply_plan = |model, words| match words {
     ["peer", name] => add_peer(model, name, "")
     ["peer", name, text] => add_peer(model, name, text)
     ["allow", name, text] => allow(model, name, text)
-    ["endpoint", name, text] => with_peer(model, name, |peer| if text == "none" {
+    ["endpoint", name, text] => with_peer(model, name, |peer| if lower_str(text) == "none" {
         Ok(({ ..peer, endpoint: "" }, "Cleared ${name}'s endpoint."))
     } else {
         match endpoint_of(text) {
@@ -179,7 +281,13 @@ apply_plan = |model, words| match words {
     }
     ["config"] => Commands.succeed({ ..model, showing: Config }, "Showing the config for this interface. Replace each <…> key with a key made on that device with wg genkey and wg pubkey.")
     ["summary"] => Commands.succeed({ ..model, showing: Summary }, "Showing the plan.")
-    _ => Commands.fail(model, help)
+    _ => if is_plan_verb(Commands.arg(words, 0)) or Commands.arg(words, 0) == "undo" {
+        notice(model, "check the form: subnet <cidr>, peer <name> [address], allow <name> <cidr,cidr...>, endpoint <name> <host:port|none>, keepalive <name> <seconds|off>, remove <name>, listen <port>, config, summary. Nothing was changed.")
+    } else if List.is_empty(words) {
+        notice(model, "type a command, help for the planner, or play for the 8-job challenge.")
+    } else {
+        notice(model, "unknown command '${Commands.arg(words, 0)}' - type help for the planner commands or play for the challenge. Nothing was changed.")
+    }
 }
 
 # --- Addresses ---
@@ -399,7 +507,7 @@ port_of = |text| match seconds_of(text) {
 seconds_of : Str -> Try(U64, [Invalid])
 seconds_of = |text| {
     bytes = Str.to_utf8(text)
-    if text == "off" {
+    if lower_str(text) == "off" {
         Ok(0)
     } else if List.is_empty(bytes) or List.len(bytes) > 5 or !List.all(bytes, |b| b >= 48 and b <= 57) {
         Err(Invalid)
@@ -539,14 +647,14 @@ restore_base = |text| {
             showing = if showing_line == "view config" { Ok(Config) } else if showing_line == "view summary" { Ok(Summary) } else { Err(Invalid) }
             peers = parse_peers(List.drop_first(parts, 6))
             match (subnet, port, showing, peers) {
-                (Ok(s), Ok(p), Ok(v), Ok(list)) if Str.starts_with(message_line, "message ") => Ok({ subnet: s, port: p, showing: v, peers: list, ok: ok_line == "ok 1", message: after(message_line, "message "), game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_pick: 1, game_hints: 0, game_streak: 0, game_status: 0, prev_level: 0, prev_score: 0, prev_lives: 0, prev_tries: 0, prev_pick: 1, prev_hints: 0, prev_streak: 0, prev_status: 0, has_prev: Bool.False })
+                (Ok(s), Ok(p), Ok(v), Ok(list)) if Str.starts_with(message_line, "message ") => Ok({ subnet: s, port: p, showing: v, peers: list, ok: ok_line == "ok 1", message: after(message_line, "message "), game_seed: 0, game_step: 1, prev_step: 1, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_pick: 1, game_hints: 0, game_streak: 0, game_status: 0, prev_level: 0, prev_score: 0, prev_lives: 0, prev_tries: 0, prev_pick: 1, prev_hints: 0, prev_streak: 0, prev_status: 0, has_prev: Bool.False })
                 _ => Err(Invalid)
             }
         }
         _ => Err(Invalid)
     }
     match rebuilt {
-        Ok(state) if snapshot_base(state) == text => state
+        Ok(state) if snapshot_base(state) == text and valid_plan(state) => state
         _ => init(0)
     }
 }
@@ -579,16 +687,55 @@ peer_of = |line| match Str.split_on(line, " ") {
     _ => Err(Invalid)
 }
 
+## A restored plan must be one the planner itself could have built:
+## subnet in range, at most 64 uniquely named peers at unique peer
+## addresses inside it, 1-16 AllowedIPs each, a real endpoint or
+## none. Forged peers outside the subnet are refused wholesale.
+valid_plan : Model -> Bool
+valid_plan = |model| match model.subnet {
+    Unset => List.is_empty(model.peers)
+    Net(net) => net.bits >= 8 and net.bits <= 30 and List.len(model.peers) <= max_peers and peers_valid(net, model.peers, 0)
+}
+
+peers_valid : Cidr, List(Peer), U64 -> Bool
+peers_valid = |net, peers, index| match List.get(peers, index) {
+    Err(_) => Bool.True
+    Ok(peer) => {
+        rest = List.drop_first(peers, index + 1)
+        far_ok = peer.endpoint == "" or (match endpoint_of(peer.endpoint) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        })
+        valid_name(peer.name)
+            and contains(net, peer.address)
+            and peer.address != net.base
+            and peer.address != net.base + 1
+            and peer.address + 1 != net.base + size_of(net)
+            and !List.any(rest, |other| other.name == peer.name or other.address == peer.address)
+            and List.len(peer.allowed) >= 1
+            and List.len(peer.allowed) <= 16
+            and far_ok
+            and peer.keepalive <= 65535
+            and peers_valid(net, peers, index + 1)
+    }
+}
+
 ## --- Challenge campaign ---------------------------------------------------
-## Eight escalating tunnel jobs, exact answers only: too low leaves an
-## address uncounted, too high invents one. Peer addresses are the subnet
-## size minus network, broadcast and this interface; usable hosts are the
-## size minus network and broadcast; AllowedIPs routing is longest-prefix.
-## Three tries per job, three lives per campaign, hints shave the award,
-## undo takes back one move. Status: 0 idle, 1 playing, 2 won, 3 lost.
-## The planner is paused mid-job (quit first); using it after a win/loss
-## clears the campaign. Button row + Panel actions drive the same
-## commands as the text box and terminal.
+## Eight escalating tunnel jobs in four seed rotations: the prefix,
+## counts and peer layout change with the seed, and quitting,
+## finishing or restarting advances the rotation, so memorised
+## answers from a past run do not repeat. Exact answers only: too low
+## leaves an address uncounted, too high invents one. Peer addresses
+## are the subnet size minus network, broadcast and this interface;
+## usable hosts are the size minus network and broadcast;
+## AllowedIPs routing is longest-prefix. Three tries per job (two on
+## jobs 7-8), three lives, hints cost more each time and stay spent
+## across a lost life, a miss breaks the streak, and undo restores
+## only an uncommitted pick/step - answers, hints and finished
+## campaigns are settled. Status: 0 idle, 1 playing, 2 won, 3 lost.
+## The planner, example and planner help are paused mid-job (quit
+## first); using the planner after a win/loss clears the campaign
+## into the next rotation. Grades run S to F.
 
 ## A whole number of at most six digits; anything else is the sentinel
 ## 1000000, above every cap the game checks against.
@@ -602,58 +749,119 @@ game_amount = |text| {
     }
 }
 
-job_prompt : U64 -> Str
-job_prompt = |level| if level == 1 { "Job 1: subnet 10.6.0.0/24, this interface is 10.6.0.1. How many peer addresses are there?" } else if level == 2 { "Job 2: a /25 network. How many addresses in total?" } else if level == 3 { "Job 3: a /30 network. How many usable hosts?" } else if level == 4 { "Job 4: subnet 10.6.0.0/24, interface 10.6.0.1, laptop 10.6.0.2. The next free peer address ends in what last octet?" } else if level == 5 { "Job 5: laptop allows 10.6.0.0/24, phone allows 10.6.0.0/25. For 10.6.0.10, what prefix length wins?" } else if level == 6 { "Job 6: a /28 network. How many usable hosts?" } else if level == 7 { "Job 7: what is WireGuard's default ListenPort?" } else if level == 8 { "Job 8: a /16 network. How many usable hosts?" } else { "" }
+variant : Model -> U64
+variant = |model| model.game_seed % 4
 
-## Hand-checked: /24 holds 256, minus network, broadcast and interface
-## = 253 peer addresses; /25 holds 2^7 = 128; /30 holds 4, minus 2 = 2
-## usable; .2 is taken so the next free peer is .3; 10.6.0.10 is inside
-## both, and the longer /25 wins; /28 holds 16, minus 2 = 14; the
-## default ListenPort is 51820; /16 holds 65536, minus 2 = 65534.
-job_answer : U64 -> U64
-job_answer = |level| if level == 1 { 253 } else if level == 2 { 128 } else if level == 3 { 2 } else if level == 4 { 3 } else if level == 5 { 25 } else if level == 6 { 14 } else if level == 7 { 51820 } else if level == 8 { 65534 } else { 0 }
+tries_for : U64 -> U64
+tries_for = |level| if level >= 7 { 2 } else { 3 }
+
+job_prompt : U64, U64 -> Str
+job_prompt = |v, level| if level == 1 {
+    if v == 0 { "Job 1: subnet 10.6.0.0/24, this interface is 10.6.0.1. How many peer addresses are there?" } else if v == 1 { "Job 1: subnet 10.6.0.0/25, this interface is 10.6.0.1. How many peer addresses are there?" } else if v == 2 { "Job 1: subnet 10.6.0.0/26, this interface is 10.6.0.1. How many peer addresses are there?" } else { "Job 1: subnet 10.6.0.0/23, this interface is 10.6.0.1. How many peer addresses are there?" }
+} else if level == 2 {
+    if v == 0 { "Job 2: a /25 network. How many addresses in total?" } else if v == 1 { "Job 2: a /26 network. How many addresses in total?" } else if v == 2 { "Job 2: a /24 network. How many addresses in total?" } else { "Job 2: a /27 network. How many addresses in total?" }
+} else if level == 3 {
+    if v == 0 { "Job 3: a /30 network. How many usable hosts?" } else if v == 1 { "Job 3: a /29 network. How many usable hosts?" } else if v == 2 { "Job 3: a /28 network. How many usable hosts?" } else { "Job 3: a /27 network. How many usable hosts?" }
+} else if level == 4 {
+    if v == 0 { "Job 4: subnet 10.6.0.0/24, interface 10.6.0.1, laptop 10.6.0.2. The next free peer address ends in what last octet?" } else if v == 1 { "Job 4: subnet 10.6.0.0/24, interface 10.6.0.1, laptop 10.6.0.2, phone 10.6.0.3. The next free peer address ends in what last octet?" } else if v == 2 { "Job 4: subnet 10.6.0.0/24, interface 10.6.0.1, peers at 10.6.0.2, 10.6.0.3 and 10.6.0.4. The next free peer address ends in what last octet?" } else { "Job 4: subnet 10.6.0.0/24, interface 10.6.0.1, peers at 10.6.0.2, 10.6.0.3, 10.6.0.4 and 10.6.0.5. The next free peer address ends in what last octet?" }
+} else if level == 5 {
+    if v == 0 { "Job 5: laptop allows 10.6.0.0/24, phone allows 10.6.0.0/25. For 10.6.0.10, what prefix length wins?" } else if v == 1 { "Job 5: laptop allows 10.0.0.0/16, phone allows 10.6.0.0/24. For 10.6.0.10, what prefix length wins?" } else if v == 2 { "Job 5: laptop allows 10.6.0.0/24, phone allows 10.6.0.0/26. For 10.6.0.10, what prefix length wins?" } else { "Job 5: laptop allows 10.0.0.0/8, phone allows 10.6.0.0/16. For 10.6.0.10, what prefix length wins?" }
+} else if level == 6 {
+    if v == 0 { "Job 6: a /28 network. How many usable hosts?" } else if v == 1 { "Job 6: a /27 network. How many usable hosts?" } else if v == 2 { "Job 6: a /26 network. How many usable hosts?" } else { "Job 6: a /29 network. How many usable hosts?" }
+} else if level == 7 {
+    "Job 7: what is WireGuard's default ListenPort?"
+} else if level == 8 {
+    if v == 0 { "Job 8: a /16 network. How many usable hosts?" } else if v == 1 { "Job 8: a /17 network. How many usable hosts?" } else if v == 2 { "Job 8: a /18 network. How many usable hosts?" } else { "Job 8: a /20 network. How many usable hosts?" }
+} else {
+    ""
+}
+
+## Hand-checked per rotation. Peer addresses: /24 256-3=253,
+## /25 128-3=125, /26 64-3=61, /23 512-3=509. Totals: /25 128,
+## /26 64, /24 256, /27 32. Usable: /30 2, /29 6, /28 14, /27 30,
+## /26 62. Next free octet after 1/2/3/4 taken peers: 3/4/5/6.
+## Winning prefix is the longer of each pair: 25/24/26/16. The
+## default ListenPort is the one fixed fact. Final usable:
+## /16 65534, /17 32766, /18 16382, /20 4094.
+job_answer : U64, U64 -> U64
+job_answer = |v, level| if level == 1 {
+    if v == 0 { 253 } else if v == 1 { 125 } else if v == 2 { 61 } else { 509 }
+} else if level == 2 {
+    if v == 0 { 128 } else if v == 1 { 64 } else if v == 2 { 256 } else { 32 }
+} else if level == 3 {
+    if v == 0 { 2 } else if v == 1 { 6 } else if v == 2 { 14 } else { 30 }
+} else if level == 4 {
+    if v == 0 { 3 } else if v == 1 { 4 } else if v == 2 { 5 } else { 6 }
+} else if level == 5 {
+    if v == 0 { 25 } else if v == 1 { 24 } else if v == 2 { 26 } else { 16 }
+} else if level == 6 {
+    if v == 0 { 14 } else if v == 1 { 30 } else if v == 2 { 62 } else { 6 }
+} else if level == 7 {
+    51820
+} else if level == 8 {
+    if v == 0 { 65534 } else if v == 1 { 32766 } else if v == 2 { 16382 } else { 4094 }
+} else {
+    0
+}
 
 job_unit : U64 -> Str
 job_unit = |level| if level == 1 { "peer addresses" } else if level == 2 { "addresses" } else if level == 3 { "hosts" } else if level == 4 { "last octet" } else if level == 5 { "prefix" } else if level == 6 { "hosts" } else if level == 7 { "port" } else if level == 8 { "hosts" } else { "" }
 
+## Hints teach the method without naming this rotation's numbers.
 job_hint : U64, U64 -> Str
 job_hint = |level, which| if which == 1 {
-    if level == 1 { "A /24 holds 256 addresses in total." } else if level == 2 { "A /25 leaves 32 - 25 = 7 host bits." } else if level == 3 { "A /30 holds 4 addresses in total." } else if level == 4 { "Peers start after the interface, at 10.6.0.2." } else if level == 5 { "10.6.0.10 sits inside both networks." } else if level == 6 { "A /28 holds 16 addresses in total." } else if level == 7 { "The planner itself starts on this port." } else if level == 8 { "A /16 holds 65536 addresses in total." } else { "" }
+    if level == 1 { "Count every address in the prefix first: 2 to the power of the host bits." } else if level == 2 { "Host bits are 32 minus the prefix length." } else if level == 3 { "Count every address in the prefix first." } else if level == 4 { "Peers start after the interface, and the planner skips taken addresses." } else if level == 5 { "The address sits inside both networks." } else if level == 6 { "Count every address in the prefix first." } else if level == 7 { "It is the port a fresh interface listens on by default." } else if level == 8 { "Count every address in the prefix first: 2 to the power of the host bits." } else { "" }
 } else if which == 2 {
-    if level == 1 { "Reserve the network .0, the broadcast .255 and the interface .1." } else if level == 2 { "Total addresses are 2 to the power of the host bits." } else if level == 3 { "Usable hosts leave out the network and broadcast addresses." } else if level == 4 { "Laptop already holds .2, so the planner skips it." } else if level == 5 { "WireGuard routes by the longest matching prefix." } else if level == 6 { "Usable hosts leave out the network and broadcast addresses." } else if level == 7 { "It is a five-digit UDP port beginning 518." } else if level == 8 { "Usable hosts leave out the network and broadcast addresses." } else { "" }
+    if level == 1 { "Reserve the network address, the broadcast address and this interface." } else if level == 2 { "Total addresses are 2 to the power of the host bits." } else if level == 3 { "Usable hosts leave out the network and broadcast addresses." } else if level == 4 { "Every listed peer address is taken, in order." } else if level == 5 { "WireGuard routes by the longest matching prefix." } else if level == 6 { "Usable hosts leave out the network and broadcast addresses." } else if level == 7 { "It is a five-digit UDP port." } else if level == 8 { "Usable hosts leave out the network and broadcast addresses." } else { "" }
 } else {
-    if level == 1 { "Subtract those 3 reserved addresses from 256." } else if level == 2 { "Work out 2^7; it is half of a /24's 256." } else if level == 3 { "Subtract 2 from 4." } else if level == 4 { "The next address after .2 ends in the next octet." } else if level == 5 { "The longer prefix is the larger number of the two." } else if level == 6 { "Subtract 2 from 16." } else if level == 7 { "It ends in 820 - the port in the endpoint example." } else if level == 8 { "Subtract 2 from 65536." } else { "" }
+    if level == 1 { "Subtract those 3 reserved addresses from the total." } else if level == 2 { "Halve or double a size you know: each extra prefix bit halves the network." } else if level == 3 { "Subtract 2 from the total." } else if level == 4 { "The next free address is one past the last taken peer." } else if level == 5 { "The longer prefix is the larger number of the two." } else if level == 6 { "Subtract 2 from the total." } else if level == 7 { "It begins 518." } else if level == 8 { "Subtract 2 from the total." } else { "" }
+}
+
+## Clean awards are 125+160+195+230+265+300+310+345 = 1930 (jobs
+## 7-8 allow only 2 tries, so their tries bonus is smaller).
+max_score_before : U64 -> U64
+max_score_before = |level| if level <= 1 { 0 } else if level == 2 { 125 } else if level == 3 { 285 } else if level == 4 { 480 } else if level == 5 { 710 } else if level == 6 { 975 } else if level == 7 { 1275 } else if level == 8 { 1585 } else { 1930 }
+
+grade : Model -> Str
+grade = |m| if m.game_status == 2 {
+    if m.game_score >= 1750 { "S" } else if m.game_score >= 1500 { "A" } else if m.game_score >= 1200 { "B" } else if m.game_score >= 900 { "C" } else if m.game_score >= 600 { "D" } else { "F" }
+} else if m.game_score >= 1200 {
+    "C"
+} else if m.game_score >= 800 {
+    "D"
+} else {
+    "F"
 }
 
 score_text : Model -> Str
 score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}"
+    "GOAL: clear 8/8 jobs. Score: ${m.game_score.to_str()}  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3  Pick: ${m.game_pick.to_str()} (step ${m.game_step.to_str()})"
 } else if m.game_status == 2 {
-    "YOU WIN! Final score: ${m.game_score.to_str()}. Type next to play again."
+    "YOU WIN! Grade ${grade(m)} - final score: ${m.game_score.to_str()}. Type next for a new rotation."
 } else if m.game_status == 3 {
-    "GAME OVER. Final score: ${m.game_score.to_str()}. Type next to retry."
+    "GAME OVER. Grade ${grade(m)} - final score: ${m.game_score.to_str()}. Type next for a new rotation."
 } else {
     "No game running. Type play to start the 8-job challenge."
 }
 
+## Undo restores only the pick and step of the current job. Tries,
+## hints, lives, score, streak and status stand, so undo can never
+## refund a miss or a hint, revive a loss, or replay a settled job.
 game_undo : Model -> Model
-game_undo = |m| {
-    back = { ..m,
-        game_level: m.prev_level,
-        game_score: m.prev_score,
-        game_lives: m.prev_lives,
-        game_tries: m.prev_tries,
+game_undo = |m| if m.game_status != 1 or m.prev_status != 1 or m.prev_level != m.game_level {
+    notice(m, "that move is settled - undo cannot revive a finished job or campaign. Type next to play again or quit to leave.")
+} else {
+    { ..m,
         game_pick: m.prev_pick,
-        game_hints: m.prev_hints,
-        game_streak: m.prev_streak,
-        game_status: m.prev_status,
+        game_step: m.prev_step,
         has_prev: Bool.False,
         ok: Bool.True,
-        message: "Undid the last move.",
+        message: "Pick restored to ${m.prev_pick.to_str()} ${job_unit(m.game_level)} (step ${m.prev_step.to_str()}). Tries, hints, lives and score stand.",
     }
-    { ..back, message: "Undid the last move. ${score_text(back)}" }
 }
 
+## Clearing a started campaign advances the seed rotation; clearing
+## an idle model (planner use) leaves it where it is.
 clear_game : Model -> Model
 clear_game = |m| { ..m,
     game_level: 0,
@@ -664,6 +872,9 @@ clear_game = |m| { ..m,
     game_hints: 0,
     game_streak: 0,
     game_status: 0,
+    game_seed: if m.game_status == 0 { m.game_seed } else { next_seed(m.game_seed) },
+    game_step: 1,
+    prev_step: 1,
     prev_level: 0,
     prev_score: 0,
     prev_lives: 0,
@@ -680,11 +891,13 @@ start_campaign = |m| { ..m,
     game_level: 1,
     game_score: 0,
     game_lives: 3,
-    game_tries: 3,
+    game_tries: tries_for(1),
     game_pick: 1,
     game_hints: 0,
     game_streak: 0,
     game_status: 1,
+    game_step: 1,
+    prev_step: 1,
     prev_level: 0,
     prev_score: 0,
     prev_lives: 0,
@@ -695,65 +908,98 @@ start_campaign = |m| { ..m,
     prev_status: 0,
     has_prev: Bool.False,
     ok: Bool.True,
-    message: "Job 1/8: answer exactly - no shortage, no overshoot. + / - sets your pick, answer commits it (or answer <n>).",
+    message: "GOAL: clear 8/8 tunnel jobs for a grade from S to F. Job 1/8: answer exactly - no shortage, no overshoot. + / - moves your pick by the step (step cycles it), answer commits it (or answer <n>).",
 }
 
 handle_next : Model, List(Str) -> Model
 handle_next = |model, words| {
     if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Type play or next on its own to start a campaign." }
+        notice(model, "type play or next on its own to start a campaign; extra words were not run.")
     } else if model.game_status == 1 {
-        { ..model, ok: Bool.False, message: "Finish job ${model.game_level.to_str()}/8 first: answer, hint, undo, or quit. Next restarts after a win or loss." }
-    } else {
+        notice(model, "finish job ${model.game_level.to_str()}/8 first: answer, hint, undo, or quit. Next restarts after a win or loss.")
+    } else if model.game_status == 0 {
         start_campaign(model)
+    } else {
+        start_campaign({ ..model, game_seed: next_seed(model.game_seed) })
     }
 }
 
-quit_game : Model -> Model
-quit_game = |m| if m.game_status == 0 {
-    { ..m, ok: Bool.False, message: "No game running. Type play to start the 8-job challenge." }
+quit_game : Model, List(Str) -> Model
+quit_game = |m, words| if List.len(words) != 1 {
+    notice(m, "type quit on its own; the campaign is still running.")
+} else if m.game_status == 0 {
+    notice(m, "no game running. Type play to start the 8-job challenge.")
 } else {
     cleared = clear_game(m)
     { ..cleared,
         ok: Bool.True,
-        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play to start again, or use the planner.",
+        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}; the next campaign uses a new rotation. Type play to start again, or use the planner.",
     }
 }
 
-adjust_pick : Model, Bool -> Model
-adjust_pick = |model, up| {
-    if model.game_status != 1 {
-        { ..model, ok: Bool.False, message: "Type play first, then + / - sets your pick." }
+adjust_pick : Model, List(Str), Bool -> Model
+adjust_pick = |model, words, up| {
+    if List.len(words) != 1 {
+        notice(model, "type + or - on its own; the pick was not changed.")
+    } else if model.game_status != 1 {
+        notice(model, "type play first, then + / - moves your pick.")
     } else {
-        pick = if up { model.game_pick + 1 } else if model.game_pick > 1 { model.game_pick - 1 } else { 1 }
-        if pick == model.game_pick or pick > 99999 {
-            { ..model, ok: Bool.False, message: "Pick stays at ${model.game_pick.to_str()}; the pick range is 1 to 99999." }
+        pick = if up {
+            if model.game_pick + model.game_step > 99999 { 99999 } else { model.game_pick + model.game_step }
+        } else if model.game_pick > model.game_step {
+            model.game_pick - model.game_step
+        } else {
+            1
+        }
+        if pick == model.game_pick {
+            notice(model, "pick stays at ${model.game_pick.to_str()}; the pick range is 1 to 99999.")
         } else {
             base = Campaign.save_prev(model)
             { ..base,
                 game_pick: pick,
+                prev_step: model.game_step,
                 ok: Bool.True,
-                message: "Pick: ${pick.to_str()} ${job_unit(model.game_level)}. Answer to commit it.",
+                message: "Pick: ${pick.to_str()} ${job_unit(model.game_level)} (step ${model.game_step.to_str()}). Answer to commit it.",
             }
         }
     }
 }
 
+handle_step : Model, List(Str) -> Model
+handle_step = |model, words| {
+    if List.len(words) != 1 {
+        notice(model, "type step on its own; the step was not changed.")
+    } else if model.game_status != 1 {
+        notice(model, "type play first; step sizes your pick moves during a job.")
+    } else {
+        step = if model.game_step == 1 { 10 } else if model.game_step == 10 { 100 } else if model.game_step == 100 { 1000 } else if model.game_step == 1000 { 10000 } else { 1 }
+        base = Campaign.save_prev(model)
+        { ..base,
+            game_step: step,
+            prev_step: model.game_step,
+            ok: Bool.True,
+            message: "Step: ${step.to_str()}. + / - now moves the pick (${model.game_pick.to_str()} ${job_unit(model.game_level)}) by ${step.to_str()}.",
+        }
+    }
+}
+
+## Hints are capped at 3 per job, cost 15/30/45 points in turn, stay
+## spent across a lost life, and are settled the moment they are read.
 handle_hint : Model, List(Str) -> Model
 handle_hint = |model, words| {
     if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Type hint on its own." }
+        notice(model, "type hint on its own; no hint was used.")
     } else if model.game_status != 1 {
-        { ..model, ok: Bool.False, message: "Type play first; hints belong to a running job." }
+        notice(model, "type play first; hints belong to a running job.")
     } else if model.game_hints >= 3 {
-        { ..model, ok: Bool.True, message: "Hint 3/3: ${job_hint(model.game_level, 3)} No hints left on this job." }
+        notice(model, "no hints left on this job - all 3 are used and their cost stands.")
     } else {
         hints = model.game_hints + 1
-        base = Campaign.save_prev(model)
-        { ..base,
+        { ..model,
             game_hints: hints,
+            has_prev: Bool.False,
             ok: Bool.True,
-            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, hints)} Each hint takes 15 points off this job's award.",
+            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, hints)} This hint costs ${(15 * hints).to_str()} points off this job's award.",
         }
     }
 }
@@ -761,15 +1007,15 @@ handle_hint = |model, words| {
 handle_answer : Model, List(Str) -> Model
 handle_answer = |model, words| {
     if model.game_status != 1 {
-        { ..model, ok: Bool.False, message: "Type play to start a job, then answer the exact count." }
+        notice(model, "type play to start a job, then answer the exact count.")
     } else if List.len(words) > 2 {
-        { ..model, ok: Bool.False, message: "Answer 1 to 99999: answer <n>, or + / - then answer." }
+        notice(model, "answer 1 to 99999: answer <n>, or + / - then answer. Extra words were not run and no try was used.")
     } else {
         pick = if List.len(words) == 1 { model.game_pick } else { game_amount(Commands.arg(words, 1)) }
         if pick < 1 or pick > 99999 {
-            { ..model, ok: Bool.False, message: "Answer 1 to 99999: answer <n>, or + / - then answer. That try was not used." }
+            notice(model, "answer 1 to 99999: answer <n>, or + / - then answer. That try was not used.")
         } else {
-            settle_answer(Campaign.save_prev(model), pick)
+            settle_answer(model, pick)
         }
     }
 }
@@ -777,29 +1023,40 @@ handle_answer = |model, words| {
 settle_answer : Model, U64 -> Model
 settle_answer = |model, pick| {
     level = model.game_level
-    exact = job_answer(level)
+    exact = job_answer(variant(model), level)
     if pick == exact {
-        award = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak - 15 * model.game_hints
+        base_award = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak
+        deduction = 15 * model.game_hints * (model.game_hints + 1) / 2
+        award = if base_award > deduction + 5 { base_award - deduction } else { 5 }
         score = model.game_score + award
         if level >= 8 {
-            { ..model,
+            won = { ..model,
                 game_pick: pick,
                 game_score: score,
                 game_streak: model.game_streak + 1,
                 game_status: 2,
+                game_step: 1,
+                has_prev: Bool.False,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points! Type next to play again or reset to clear.",
+                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points!",
             }
+            { ..won, message: "${won.message} Grade ${grade(won)}. Type next for a new rotation, reset to restart, or quit to use the planner." }
         } else {
+            next_level = level + 1
+            stake = 50 + 25 * next_level + 25 * (tries_for(next_level) - 1) + 10 * (model.game_streak + 1)
+            late = if next_level == 7 { " Jobs 7-8 allow only 2 tries." } else { "" }
             { ..model,
-                game_level: level + 1,
+                game_level: next_level,
                 game_pick: 1,
                 game_score: score,
-                game_tries: 3,
+                game_tries: tries_for(next_level),
                 game_hints: 0,
                 game_streak: model.game_streak + 1,
+                game_step: 1,
+                prev_step: 1,
+                has_prev: Bool.False,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. Job ${(level + 1).to_str()}/8 is harder.",
+                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. Job ${next_level.to_str()}/8 is harder: up to ${stake.to_str()} points at stake.${late}",
             }
         }
     } else {
@@ -812,84 +1069,113 @@ settle_answer = |model, pick| {
         }
         tries_word = if tries == 1 { "try" } else { "tries" }
         if tries > 0 {
+            danger = if tries == 1 { " DANGER: last try on this job - a miss costs a life." } else { "" }
             { ..model,
                 game_pick: pick,
                 game_score: score,
                 game_tries: tries,
+                game_streak: 0,
+                has_prev: Bool.False,
                 ok: Bool.True,
-                message: "${miss} -10 points, ${tries.to_str()} ${tries_word} left on job ${level.to_str()}/8. Adjust with + / - or answer a new count.",
+                message: "${miss} -10 points, streak broken, ${tries.to_str()} ${tries_word} left on job ${level.to_str()}/8.${danger} Adjust with + / - or answer a new count.",
             }
         } else if model.game_lives > 1 {
             lives = model.game_lives - 1
             { ..model,
                 game_pick: 1,
                 game_score: score,
-                game_tries: 3,
-                game_hints: 0,
+                game_tries: tries_for(level),
                 game_streak: 0,
                 game_lives: lives,
+                game_step: 1,
+                prev_step: 1,
+                has_prev: Bool.False,
                 ok: Bool.True,
-                message: "${miss} Out of tries - the exact answer was ${exact.to_str()} ${job_unit(level)}. That costs a life; ${lives.to_str()} left. Retry job ${level.to_str()}/8.",
+                message: "${miss} Out of tries - that costs a life; ${lives.to_str()} left. Retry job ${level.to_str()}/8; hints already used still count against its award, and the exact answer stays hidden.",
             }
         } else {
-            { ..model,
+            lost = { ..model,
                 game_pick: pick,
                 game_score: score,
                 game_tries: 0,
                 game_streak: 0,
                 game_lives: 0,
                 game_status: 3,
+                game_step: 1,
+                has_prev: Bool.False,
                 ok: Bool.True,
-                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER with ${score.to_str()} points. Type next to retry or reset to clear.",
+                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER with ${score.to_str()} points.",
             }
+            { ..lost, message: "${lost.message} Grade ${grade(lost)}. Type next for a new rotation, or reset to restart." }
         }
     }
 }
 
-button_row = "[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]"
+## State-aware button row: every bracketed token typed verbatim is a
+## live command in this state, on the deck, in text and in terminal.
+button_row : Model -> Str
+button_row = |m| if m.game_status == 1 {
+    hint_piece = if m.game_hints < 3 { " [hint]" } else { "" }
+    undo_piece = if m.has_prev { " [undo]" } else { "" }
+    "Buttons: [answer] [+] [-] [step]${hint_piece}${undo_piece} [score] [quit] [reset]"
+} else if m.game_status == 0 {
+    "Buttons: [play] [example] [help] [reset]"
+} else {
+    "Buttons: [next] [score] [quit] [reset]"
+}
 
 game_lines : Model -> List(Str)
 game_lines = |m| {
     if m.game_status == 1 {
         head = [
-            "Job ${m.game_level.to_str()}/8  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
-            job_prompt(m.game_level),
-            "Pick: ${m.game_pick.to_str()} ${job_unit(m.game_level)}. Answer the exact count!",
+            "GOAL: clear 8/8 tunnel jobs. Job ${m.game_level.to_str()}/8  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
+            job_prompt(variant(m), m.game_level),
+            "Pick: ${m.game_pick.to_str()} ${job_unit(m.game_level)} (step ${m.game_step.to_str()}). Answer the exact count!",
         ]
-        if m.game_tries == 1 {
+        if m.game_tries == 1 and m.game_lives == 1 {
+            List.append(head, "DANGER: last try and last life - a miss ends the campaign.")
+        } else if m.game_tries == 1 {
             List.append(head, "DANGER: last try on this job - a miss costs a life.")
         } else if m.game_lives == 1 {
-            List.append(head, "DANGER: last life - three misses end the campaign.")
+            List.append(head, "DANGER: last life - running out of tries ends the campaign.")
         } else {
             head
         }
     } else if m.game_status == 2 {
         [
-            "YOU WIN! Cleared 8/8 jobs. Final score: ${m.game_score.to_str()}.",
-            "Type next to play again, reset to clear, or use the planner.",
+            "YOU WIN! Cleared 8/8 jobs. Grade ${grade(m)} - final score: ${m.game_score.to_str()}, lives left: ${m.game_lives.to_str()}.",
+            "Type next for a new rotation, reset to restart, or quit to use the planner.",
         ]
     } else if m.game_status == 3 {
         [
-            "GAME OVER on job ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()}.",
-            "Type next to retry the campaign, or reset to clear.",
+            "GAME OVER on job ${m.game_level.to_str()}/8. Grade ${grade(m)} - final score: ${m.game_score.to_str()}.",
+            "Type next for a new rotation, or reset to restart. The plan is kept.",
         ]
     } else {
         [
-            "Goal: clear 8 tunnel jobs - exact counts, no shortage, no overshoot.",
-            "Type play to start the 8-job challenge.",
+            "GOAL: clear 8 tunnel jobs - exact counts, no shortage, no overshoot - for a grade from S to F.",
+            "Type play to start the 8-job challenge. Jobs rotate with the seed.",
         ]
     }
 }
 
-## What hosts show: planner rows untouched while idle (records stay
-## exact), game rows plus the button row during/after a campaign.
+## What hosts show: planner rows plus the goal and button row while
+## idle, game rows plus the button row during/after a campaign (the
+## plan itself stays hidden mid-job so it cannot answer for you).
 display_lines : Model -> List(Str)
 display_lines = |m| if m.game_status == 0 {
-    lines(m)
+    List.concat(lines(m), List.append(game_lines(m), button_row(m)))
 } else {
-    List.append(game_lines(m), button_row)
+    List.append(game_lines(m), button_row(m))
 }
 
+## Beyond the kit ranges: a win only at job 8, a loss only at 0 lives
+## and 0 tries, a running job always has lives and tries left (at
+## most 2 tries on jobs 7-8), the streak cannot exceed jobs cleared,
+## and no score above what the jobs before this one could have paid
+## (1930 for a perfect campaign) - so a forged snapshot cannot claim
+## a win, a grade or a score the game never awards. Numbers must be
+## written canonically, as the game itself writes them.
 game_valid : List(Str) -> Bool
 game_valid = |words| {
     level = game_amount(Commands.arg(words, 1))
@@ -902,11 +1188,12 @@ game_valid = |words| {
     status = game_amount(Commands.arg(words, 8))
     List.len(words) == 18
         and Commands.arg(words, 0) == "game"
-        and level >= 1 and level <= 8 and score <= 100000
-        and lives <= 3 and tries <= 3 and pick >= 1 and pick <= 99999
-        and hints <= 3 and streak <= 8 and status >= 1 and status <= 3
+        and List.all(List.drop_first(words, 1), |w| w == game_amount(w).to_str())
+        and level >= 1 and level <= 8
+        and pick >= 1 and pick <= 99999
+        and hints <= 3 and status >= 1 and status <= 3
         and game_amount(Commands.arg(words, 9)) <= 8
-        and game_amount(Commands.arg(words, 10)) <= 100000
+        and game_amount(Commands.arg(words, 10)) <= 1930
         and game_amount(Commands.arg(words, 11)) <= 3
         and game_amount(Commands.arg(words, 12)) <= 3
         and game_amount(Commands.arg(words, 13)) >= 1
@@ -915,28 +1202,56 @@ game_valid = |words| {
         and game_amount(Commands.arg(words, 15)) <= 8
         and game_amount(Commands.arg(words, 16)) <= 3
         and game_amount(Commands.arg(words, 17)) <= 1
+        and (if status == 1 {
+            lives >= 1 and lives <= 3 and tries >= 1 and tries <= tries_for(level) and streak < level and score <= max_score_before(level)
+        } else if status == 2 {
+            level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 2 and streak >= 1 and streak <= 8 and score <= 1930
+        } else {
+            lives == 0 and tries == 0 and streak == 0 and score <= max_score_before(level)
+        })
 }
 
-with_game : Model, List(Str) -> Model
-with_game = |m, words| { ..m,
-    game_level: game_amount(Commands.arg(words, 1)),
-    game_score: game_amount(Commands.arg(words, 2)),
-    game_lives: game_amount(Commands.arg(words, 3)),
-    game_tries: game_amount(Commands.arg(words, 4)),
-    game_pick: game_amount(Commands.arg(words, 5)),
-    game_hints: game_amount(Commands.arg(words, 6)),
-    game_streak: game_amount(Commands.arg(words, 7)),
-    game_status: game_amount(Commands.arg(words, 8)),
-    prev_level: game_amount(Commands.arg(words, 9)),
-    prev_score: game_amount(Commands.arg(words, 10)),
-    prev_lives: game_amount(Commands.arg(words, 11)),
-    prev_tries: game_amount(Commands.arg(words, 12)),
-    prev_pick: game_amount(Commands.arg(words, 13)),
-    prev_hints: game_amount(Commands.arg(words, 14)),
-    prev_streak: game_amount(Commands.arg(words, 15)),
-    prev_status: game_amount(Commands.arg(words, 16)),
-    has_prev: game_amount(Commands.arg(words, 17)) == 1,
+## Undo data is sanitised on restore: prev counts as an uncommitted
+## pick only when every settled field matches the current state, so
+## neither a forged nor a legacy snapshot can refund a miss or hint.
+with_game : Model, List(Str), U64, U64, U64 -> Model
+with_game = |m, words, seed, step, prev_step| {
+    read = { ..m,
+        game_level: game_amount(Commands.arg(words, 1)),
+        game_score: game_amount(Commands.arg(words, 2)),
+        game_lives: game_amount(Commands.arg(words, 3)),
+        game_tries: game_amount(Commands.arg(words, 4)),
+        game_pick: game_amount(Commands.arg(words, 5)),
+        game_hints: game_amount(Commands.arg(words, 6)),
+        game_streak: game_amount(Commands.arg(words, 7)),
+        game_status: game_amount(Commands.arg(words, 8)),
+        game_seed: seed,
+        game_step: step,
+        prev_step,
+        prev_level: game_amount(Commands.arg(words, 9)),
+        prev_score: game_amount(Commands.arg(words, 10)),
+        prev_lives: game_amount(Commands.arg(words, 11)),
+        prev_tries: game_amount(Commands.arg(words, 12)),
+        prev_pick: game_amount(Commands.arg(words, 13)),
+        prev_hints: game_amount(Commands.arg(words, 14)),
+        prev_streak: game_amount(Commands.arg(words, 15)),
+        prev_status: game_amount(Commands.arg(words, 16)),
+        has_prev: game_amount(Commands.arg(words, 17)) == 1,
+    }
+    pick_only = read.has_prev
+        and read.prev_status == 1
+        and read.prev_level == read.game_level
+        and read.prev_score == read.game_score
+        and read.prev_lives == read.game_lives
+        and read.prev_tries == read.game_tries
+        and read.prev_hints == read.game_hints
+        and read.prev_streak == read.game_streak
+        and (read.prev_pick != read.game_pick or read.prev_step != read.game_step)
+    { ..read, has_prev: pick_only }
 }
+
+step_valid : U64 -> Bool
+step_valid = |step| step == 1 or step == 10 or step == 100 or step == 1000 or step == 10000
 
 ## Split off the "\ngame ..." suffix. Only the newline form is split:
 ## the base snapshot is always multi-line, and a peer may be named game.
@@ -950,25 +1265,66 @@ split_game = |text| {
     }
 }
 
+## Snapshots: the legacy base, then an additive "wg2 <seed> <step>
+## <prev-step>" line whenever the rotation or step is not the legacy
+## default (and always during a campaign), then the campaign line.
+## Legacy snapshots without wg2 restore with seed 0 and step 1;
+## idle snapshots at the defaults stay byte-identical to legacy.
 snapshot : Model -> Str
 snapshot = |model| {
     base = snapshot_base(model)
-    if model.game_status == 0 {
-        base
+    wg2 = if model.game_status != 0 or model.game_seed != 0 or model.game_step != 1 or model.prev_step != 1 {
+        "\nwg2 ${model.game_seed.to_str()} ${model.game_step.to_str()} ${model.prev_step.to_str()}"
     } else {
-        "${base}\n${Campaign.text(model)}"
+        ""
+    }
+    if model.game_status == 0 {
+        "${base}${wg2}"
+    } else {
+        "${base}${wg2}\n${Campaign.text(model)}"
     }
 }
 
 restore : Str -> Model
 restore = |text| {
-    parts = split_game(text)
-    if List.is_empty(parts.game_words) {
-        restore_base(parts.base)
-    } else if game_valid(parts.game_words) and snapshot_base(restore_base(parts.base)) == parts.base {
-        with_game(restore_base(parts.base), parts.game_words)
-    } else {
+    wg2_parts = Str.split_on(text, "\nwg2 ")
+    if List.len(wg2_parts) > 2 {
         init(0)
+    } else if List.len(wg2_parts) == 2 {
+        base = Commands.arg(wg2_parts, 0)
+        rest = split_game(Commands.arg(wg2_parts, 1))
+        wg2_words = Str.split_on(rest.base, " ")
+        seed = game_amount(Commands.arg(wg2_words, 0))
+        step = game_amount(Commands.arg(wg2_words, 1))
+        prev_step = game_amount(Commands.arg(wg2_words, 2))
+        wg2_ok = List.len(wg2_words) == 3
+            and List.all(wg2_words, |w| w == game_amount(w).to_str())
+            and seed <= 999999
+            and step_valid(step)
+            and step_valid(prev_step)
+            and snapshot_base(restore_base(base)) == base
+        if !wg2_ok {
+            init(0)
+        } else if List.is_empty(rest.game_words) {
+            if step == 1 and prev_step == 1 {
+                { ..restore_base(base), game_seed: seed }
+            } else {
+                init(0)
+            }
+        } else if game_valid(rest.game_words) {
+            with_game(restore_base(base), rest.game_words, seed, step, prev_step)
+        } else {
+            init(0)
+        }
+    } else {
+        parts = split_game(text)
+        if List.is_empty(parts.game_words) {
+            restore_base(parts.base)
+        } else if game_valid(parts.game_words) and snapshot_base(restore_base(parts.base)) == parts.base {
+            with_game(restore_base(parts.base), parts.game_words, 0, 1, 1)
+        } else {
+            init(0)
+        }
     }
 }
 
@@ -1059,26 +1415,28 @@ expect restore(snapshot(init(0))) == init(0)
 expect restore("wireguard-planner 1\nsubnet 10.6.0.0/24\nlisten 51820\nview summary\nok 1\nmessage hi\npeer a 10.6.0.2 10.6.0.9/24 - 0") == init(0)
 
 ## Challenge campaign: exact answers clear all 8 jobs and win (awards
-## 125+160+195+230+265+300+335+370 = 1980 with no misses or hints);
-## the planner then clears the campaign, next restarts it, and the
-## campaign snapshot round-trips while legacy snapshots stay bare.
+## 125+160+195+230+265+300+310+345 = 1930, grade S, with no misses
+## or hints); the planner then clears the campaign into the next
+## rotation, next restarts it, and the campaign snapshot round-trips
+## while legacy idle snapshots stay bare.
 expect {
     won = update(update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "answer 253"), 1, "answer 128"), 1, "answer 2"), 1, "answer 3"), 1, "answer 25"), 1, "answer 14"), 1, "answer 51820"), 1, "answer 65534")
     planned = update(won, 1, "subnet 10.6.0.0/24")
-    won.game_status == 2 and won.game_level == 8 and won.game_score == 1980
+    won.game_status == 2 and won.game_level == 8 and won.game_score == 1930 and grade(won) == "S"
         and Str.contains(view(won), "YOU WIN")
-        and Str.contains(records(won), "[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]")
+        and Str.contains(records(won), "Buttons: [next] [score] [quit] [reset]")
         and update(won, 1, "next").game_status == 1
         and restore(snapshot(won)) == won
         and snapshot(restore(snapshot(won))) == snapshot(won)
-        and planned.game_status == 0 and lines(planned) == ["Subnet 10.6.0.0/24: this interface is 10.6.0.1, 0 of 253 peer addresses used"]
+        and planned.game_status == 0 and planned.game_seed == 1 and lines(planned) == ["Subnet 10.6.0.0/24: this interface is 10.6.0.1, 0 of 253 peer addresses used"]
         and snapshot(fixture) == "wireguard-planner 1\nsubnet 10.6.0.0/24\nlisten 51820\nview summary\nok 1\nmessage Set phone's AllowedIPs to 10.6.0.0/25. 1 overlap; see Overlap below.\npeer laptop 10.6.0.2 10.6.0.0/24 - 0\npeer phone 10.6.0.3 10.6.0.0/25 - 0"
-        and display_lines(fixture) == lines(fixture)
+        and Str.contains(view(fixture), "Buttons: [play] [example] [help] [reset]") and Str.contains(view(fixture), "GOAL: clear 8 tunnel jobs")
 }
 
-## Challenge oracle: miss costs a try, hint shaves the award, undo takes
-## back one move, +/- sets the pick, a bare number commits, the planner
-## is paused mid-job, and quit returns to the planner.
+## Challenge oracle: miss costs a try and the streak, hint shaves the
+## award, undo cannot refund either (both are settled), +/- sets the
+## pick, a bare number commits, the planner is paused mid-job, and
+## quit returns to the planner in the next rotation.
 expect {
     m1 = update(fixture, 1, "play")
     m2 = update(m1, 1, "answer 1")
@@ -1090,19 +1448,20 @@ expect {
     paused_plan = update(m1, 1, "subnet 10.7.0.0/24")
     quit = update(m1, 1, "quit")
     m1.game_status == 1 and m2.game_tries == 2 and m3.game_hints == 1
-        and m4.game_hints == 0 and m4.game_tries == 2
-        and m5.game_level == 2 and m5.game_score == 100
+        and m4.game_hints == 1 and m4.game_tries == 2 and !m4.ok
+        and m5.game_level == 2 and m5.game_score == 85
         and p1.game_pick == 1 and bare.game_level == 2
-        and Str.contains(view(m1), "[Answer]")
+        and Str.contains(view(m1), "Buttons: [answer] [+] [-] [step] [hint] [score] [quit] [reset]")
         and restore(snapshot(m2)) == m2
         and snapshot(restore(snapshot(m2))) == snapshot(m2)
         and !paused_plan.ok and paused_plan.game_status == 1 and paused_plan.subnet == fixture.subnet
-        and quit.game_status == 0 and lines(quit) == lines(fixture)
+        and quit.game_status == 0 and quit.game_seed == 1 and lines(quit) == lines(fixture)
 }
 
 ## Challenge oracle: three misses cost a life and retry the job (with a
-## DANGER warning on the last try); nine misses end the campaign, and
-## undo after the loss revives the last move.
+## DANGER warning on the last try, hints still spent, answer hidden);
+## nine misses end the campaign at grade F, undo cannot revive the
+## loss, and next starts the next rotation with different answers.
 expect {
     m1 = update(init(0), 1, "play")
     m2 = update(m1, 1, "answer 1")
@@ -1113,7 +1472,76 @@ expect {
         and m4.game_lives == 2 and m4.game_tries == 3 and m4.game_status == 1
         and lost.game_status == 3 and lost.game_lives == 0
         and Str.contains(view(lost), "GAME OVER")
-        and update(lost, 1, "undo").game_status == 1
+        and grade(lost) == "F"
+        and !update(lost, 1, "undo").ok and update(lost, 1, "undo").game_status == 3
+        and update(update(lost, 1, "next"), 1, "answer 125").game_level == 2
         and restore(snapshot(lost)) == lost
         and snapshot(restore(snapshot(lost))) == snapshot(lost)
+}
+
+## Button-only completion: step/+/-/answer alone win the campaign at
+## grade S (the pick reaches five-digit answers through the step),
+## and answer alone loses it - every press is a Buttons: token.
+press : Model, Str, U64 -> Model
+press = |model, command, count| if count == 0 {
+    model
+} else {
+    press(update(model, 1, command), command, count - 1)
+}
+
+press_all : Model, List((Str, U64)), U64 -> Model
+press_all = |model, presses, index| match List.get(presses, index) {
+    Err(_) => model
+    Ok((command, count)) => press_all(press(model, command, count), presses, index + 1)
+}
+
+expect {
+    won = press_all(update(init(0), 1, "play"), [("step", 2), ("+", 2), ("step", 4), ("+", 5), ("step", 4), ("+", 2), ("answer", 1), ("step", 2), ("+", 1), ("step", 4), ("+", 2), ("step", 4), ("+", 7), ("answer", 1), ("+", 1), ("answer", 1), ("+", 2), ("answer", 1), ("step", 1), ("+", 2), ("step", 4), ("+", 4), ("answer", 1), ("step", 1), ("+", 1), ("step", 4), ("+", 3), ("answer", 1), ("step", 4), ("+", 5), ("step", 4), ("+", 1), ("step", 4), ("+", 8), ("step", 4), ("+", 1), ("step", 4), ("+", 9), ("answer", 1), ("step", 4), ("+", 6), ("step", 4), ("+", 5), ("step", 4), ("+", 5), ("step", 4), ("+", 3), ("step", 4), ("+", 3), ("answer", 1)], 0)
+    lost = press(update(init(0), 1, "play"), "answer", 9)
+    won.game_status == 2 and won.game_score == 1930 and grade(won) == "S"
+        and Str.contains(view(won), "Grade S")
+        and lost.game_status == 3 and lost.game_lives == 0 and grade(lost) == "F"
+        and restore(snapshot(won)) == won
+        and restore(snapshot(lost)) == lost
+}
+
+## Deeper oracle: the seed rotates the jobs, help/example/reset
+## mid-campaign leak and wipe nothing, the fourth hint is refused,
+## case and arity are answered with a NOTICE (never silence, never a
+## spent try), and reset after a finish restarts keeping the plan.
+expect {
+    seeded = update(update(init(1), 1, "play"), 1, "answer 125")
+    m1 = update(fixture, 1, "play")
+    helped = update(m1, 1, "HELP")
+    exampled = update(m1, 1, "example")
+    hinted = enter(m1, ["hint", "Hint", "HINT"])
+    fourth = update(hinted, 1, "hint")
+    restarted = update(m1, 1, "reset")
+    seeded.game_level == 2
+        and helped.game_status == 1 and !Str.contains(helped.message, "10.6.0.0")
+        and !exampled.ok and exampled.game_status == 1 and exampled.peers == fixture.peers
+        and hinted.game_hints == 3 and !fourth.ok and fourth.game_hints == 3
+        and Str.contains(fourth.message, "NOTICE:")
+        and !update(m1, 1, "answer 253 please").ok and update(m1, 1, "answer 253 please").game_tries == 3
+        and !update(m1, 1, "quit now").ok and update(m1, 1, "quit now").game_status == 1
+        and !update(m1, 1, "+ please").ok and update(m1, 1, "+ please").game_pick == 1
+        and !update(m1, 1, "0").ok and update(m1, 1, "0").game_tries == 3
+        and update(m1, 1, "ANSWER 253").game_level == 2
+        and restarted.game_status == 1 and restarted.game_seed == 1 and restarted.peers == fixture.peers and restarted.subnet == fixture.subnet
+        and update(restarted, 1, "answer 125").game_level == 2
+}
+
+## Snapshots: a legacy campaign line (no wg2) still restores, its
+## settled undo data is sanitised, and forged wins, scores and plans
+## the game never awards are refused wholesale.
+expect {
+    legacy = restore("${snapshot(fixture)}\ngame 1 0 3 2 1 1 0 1 1 0 3 3 1 0 0 1 1")
+    forged_win = restore("${snapshot(fixture)}\nwg2 0 1 1\ngame 1 1930 3 3 1 0 0 2 0 0 0 0 1 0 0 0 0")
+    forged_score = restore("${snapshot(fixture)}\nwg2 0 1 1\ngame 2 1930 3 3 1 0 1 1 0 0 0 0 1 0 0 0 0")
+    forged_plan = restore("wireguard-planner 1\nsubnet 10.6.0.0/24\nlisten 51820\nview summary\nok 1\nmessage hi\npeer a 10.7.0.2 10.7.0.2/32 - 0")
+    legacy.game_status == 1 and legacy.game_seed == 0 and legacy.game_hints == 1
+        and !legacy.has_prev and !update(legacy, 1, "undo").ok
+        and forged_win.game_status == 0 and forged_win.game_score == 0
+        and forged_score.game_status == 0 and forged_score.game_score == 0
+        and forged_plan.peers == [] and forged_plan.subnet == Unset
 }

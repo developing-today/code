@@ -25,10 +25,13 @@ import lib.RocText
 ##   starts a harder run banking the score (mid-game `next` is refused),
 ##   `challenge off` / `quit` exits to the viewer. 3 lives, one answer
 ##   per round, a wrong answer costs 1 life and advances; win with
-##   >= 4/6 correct, graded S/A/B/C by run score. Question order and
+##   >= 4/6 correct, graded S-F by run score. Question order and
 ##   option positions rotate with the init seed and the level, so a
-##   memorized digit sequence does not farm later levels. Extra words
-##   after a command are refused, never silently ignored.
+##   memorized digit sequence does not farm later levels or fresh
+##   retries (attempt count + unpaid hint debt survive quit/reset).
+##   While a round is live the viewer oracle (option codes, port,
+##   geometry, IAC log) is masked/locked in view, stdio, and records.
+##   Extra words after a command are refused, never silently ignored.
 
 ChallengeQuestion : {
     prompt : Str,
@@ -72,6 +75,7 @@ Model : {
     chal_correct : U64,
     chal_hint_used : Bool,
     chal_debt : U64,
+    chal_attempt : U64,
 }
 
 App := {}.{
@@ -134,6 +138,7 @@ init = |seed| {
     chal_correct: 0,
     chal_hint_used: Bool.False,
     chal_debt: 0,
+    chal_attempt: 0,
 }
 
 wants : Model -> Str
@@ -145,16 +150,21 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     cmd = Line.parse_line(raw_ev)
     match cmd.command {
-        "" => model
-        "connect" => handle_connect(model, cmd)
-        "iac" => handle_iac(model, cmd)
-        "resize" => handle_resize(model, cmd)
-        "ttype" => handle_ttype(model, cmd)
+        "" => {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "ERROR: empty_command (type help for commands; nothing changed)",
+        }
+        "connect" => if oracle_locked(model) { reject_oracle(model, "connect") } else { handle_connect(model, cmd) }
+        "iac" => if oracle_locked(model) { reject_oracle(model, "iac") } else { handle_iac(model, cmd) }
+        "resize" => if oracle_locked(model) { reject_oracle(model, "resize") } else { handle_resize(model, cmd) }
+        "ttype" => if oracle_locked(model) { reject_oracle(model, "ttype") } else { handle_ttype(model, cmd) }
         "send" => handle_send(model, cmd)
         "disconnect" => handle_disconnect(model, cmd)
-        "status" => handle_status(model, cmd)
+        "status" => if oracle_locked(model) { reject_oracle(model, "status") } else { handle_status(model, cmd) }
         "reset" => handle_reset(model, cmd)
         "challenge" => handle_challenge(model, cmd)
+        "start" => handle_challenge(model, cmd)
         "answer" => handle_answer_cmd(model, cmd)
         "1" => handle_bare_answer(model, cmd, 1)
         "2" => handle_bare_answer(model, cmd, 2)
@@ -165,6 +175,7 @@ update = |model, _pid, raw_ev| {
         "help" => handle_help(model, cmd)
         "usage" => handle_help(model, cmd)
         "quit" => handle_quit(model, cmd)
+        "exit" => handle_quit(model, cmd)
         _ => {
             ..model,
             steps: model.steps + 1,
@@ -186,6 +197,21 @@ reject_extra = |model, usage| {
     ..model,
     steps: model.steps + 1,
     last_msg: "ERROR: extra_words_refused (use exactly: ${usage}; nothing changed)",
+}
+
+# Mid-round the viewer is an oracle: the option table / status / IAC
+# replies spell out option codes, the default port, and window size -
+# exactly what several questions ask. Those commands (and the view
+# panels below) are locked/masked while a round is live; they unlock
+# at game over. No state changes on a locked command.
+oracle_locked : Model -> Bool
+oracle_locked = |model| model.chal_active and !model.chal_over
+
+reject_oracle : Model, Str -> Model
+reject_oracle = |model, verb| {
+    ..model,
+    steps: model.steps + 1,
+    last_msg: "ERROR: ${verb}_locked_during_challenge (viewer oracle commands unlock at game over; nothing changed) | ${challenge_hud(model)}",
 }
 
 handle_disconnect : Model, Line.Command -> Model
@@ -218,8 +244,9 @@ handle_reset = |model, cmd| if extra_words(cmd, 0) {
     reject_extra(model, "reset")
 } else {
     # Reset clears connection/logs/challenge but keeps the session seed,
-    # so the challenge question rotation stays stable for the session.
-    init(model.seed)
+    # the fresh-run attempt count, and any unpaid hint debt: resetting
+    # must not refund hints or replay a memorised rotation for score.
+    { ..init(model.seed), chal_debt: model.chal_debt, chal_attempt: model.chal_attempt }
 }
 
 handle_quit : Model, Line.Command -> Model
@@ -515,8 +542,8 @@ handle_send = |model, cmd| {
 #
 # 6 escalating multiple-choice rounds about the Telnet protocol as
 # implemented/documented in this app. Rules (also in README):
-# - `challenge` starts a fresh run (level 1, score 0); starting while a run
-#   is mid-game is refused, starting after game over is a fresh run.
+# - `challenge` starts a fresh run (level 1, score 0, attempt+1 rotating
+#   the questions, unpaid hint debt kept); starting mid-game is refused.
 # - `answer <1-4>` or bare `1`-`4`: one answer per round. Correct scores
 #   (100 + 50*(round-1) + 25*streak) * level points and builds the streak;
 #   wrong costs 1 of 3 lives, resets the streak, and advances a round.
@@ -525,7 +552,7 @@ handle_send = |model, cmd| {
 # - Question order and option positions rotate with the init seed and
 #   the level (seed 0, level 1 is the original order), so repeating a
 #   memorized digit sequence does not farm `next` levels.
-# - Win by finishing round 6 with >= 4/6 correct (grade S/A/B/C by run
+# - Win by finishing round 6 with >= 4/6 correct (grade S-F by run
 #   score); lose when lives reach 0 (or < 4/6 at the end). DANGER warning
 #   shows on the last life.
 # - `next` after game over starts a harder run banking the total score:
@@ -538,10 +565,16 @@ handle_send = |model, cmd| {
 # accepts, so the default-controls deck, the text box, and the Quake
 # terminal all drive the same commands.
 idle_button_row : Str
-idle_button_row = "Buttons: [challenge] [connect 127.0.0.1 23] [status] [help] [reset] [quit]"
+idle_button_row = "Buttons: [challenge] [connect 127.0.0.1] [status] [help] [reset] [quit]"
 
 challenge_button_row : Str
-challenge_button_row = "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [hint] [next] [help] [challenge off]"
+challenge_button_row = "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [hint] [help] [challenge off]"
+
+challenge_over_button_row : Str
+challenge_over_button_row = "Buttons: [next] [challenge] [challenge off] [help] [reset]"
+
+challenge_buttons : Model -> Str
+challenge_buttons = |model| if model.chal_over { challenge_over_button_row } else { challenge_button_row }
 
 lives_for_level : U64 -> U64
 lives_for_level = |level| if level <= 1 { 3 } else if level == 2 { 2 } else { 1 }
@@ -590,10 +623,18 @@ handle_challenge = |model, cmd| if extra_words(cmd, 1) {
             steps: model.steps + 1,
             last_msg: "ERROR: challenge_already_active (challenge off to exit) | ${challenge_hud(model)}",
         }
-    } else if model.chal_active and model.chal_over {
-        start_challenge(model, 1, 0, 0, "CHALLENGE START fresh run (next after game over would bank your score instead) goal=win>=4/6, 3 lives, one answer per round, wrong answer=-1 life and advances, hint=-25 pts")
     } else {
-        start_challenge(model, 1, 0, 0, "CHALLENGE START goal=win>=4/6, 3 lives, one answer per round, wrong answer=-1 life and advances, hint=-25 pts")
+        # A fresh run (first, after game over, or after quitting/reset)
+        # bumps the attempt count, rotating questions/options so a
+        # memorised digit sequence cannot be replayed for score, and
+        # carries any unpaid hint debt - quitting never refunds hints.
+        fresh = { ..model, chal_attempt: model.chal_attempt + 1 }
+        lead = if model.chal_active {
+            "CHALLENGE START fresh run (next after game over would bank your score instead) goal=win>=4/6, 3 lives, one answer per round, wrong answer=-1 life and advances, hint=-25 pts"
+        } else {
+            "CHALLENGE START goal=win>=4/6, 3 lives, one answer per round, wrong answer=-1 life and advances, hint=-25 pts"
+        }
+        start_challenge(fresh, 1, 0, model.chal_debt, lead)
     }
 }
 
@@ -617,9 +658,12 @@ handle_challenge_off = |model| {
         chal_streak: 0,
         chal_correct: 0,
         chal_hint_used: Bool.False,
-        chal_debt: 0,
         steps: model.steps + 1,
-        last_msg: lead,
+        last_msg: if model.chal_debt > 0 {
+            "${lead} | hint_debt=${U64.to_str(model.chal_debt)} still owed on your next run"
+        } else {
+            lead
+        },
     }
 }
 
@@ -779,6 +823,7 @@ challenge_points : Model -> U64
 challenge_points = |model|
     (100 + 50 * (model.chal_round - 1) + 25 * model.chal_streak) * model.chal_level
 
+
 challenge_hud : Model -> Str
 challenge_hud = |model| {
     danger = if model.chal_active and !model.chal_over and model.chal_lives == 1 {
@@ -814,15 +859,19 @@ challenge_grade = |model| if model.chal_run_score >= 1500 * model.chal_level {
     "A"
 } else if model.chal_run_score >= 900 * model.chal_level {
     "B"
-} else {
+} else if model.chal_run_score >= 650 * model.chal_level {
     "C"
+} else if model.chal_run_score >= 350 * model.chal_level {
+    "D"
+} else {
+    "F"
 }
 
 challenge_banner : Model -> Str
 challenge_banner = |model| if model.chal_won {
     "CHALLENGE WIN grade=${challenge_grade(model)} correct=${U64.to_str(model.chal_correct)}/6 score=${U64.to_str(model.chal_score)} level=${U64.to_str(model.chal_level)} - type next for a harder run banking your score, or challenge off/quit to return to the viewer"
 } else {
-    "CHALLENGE LOSE game over correct=${U64.to_str(model.chal_correct)}/6 score=${U64.to_str(model.chal_score)} level=${U64.to_str(model.chal_level)} - type next for a harder run banking your score, or challenge off/quit to return to the viewer"
+    "CHALLENGE LOSE game over grade=${challenge_grade(model)} correct=${U64.to_str(model.chal_correct)}/6 score=${U64.to_str(model.chal_score)} level=${U64.to_str(model.chal_level)} - type next for a harder run banking your score, or challenge off/quit to return to the viewer"
 }
 
 choice_text : ChallengeQuestion, U64 -> Str
@@ -839,8 +888,9 @@ choice_text = |question, pick| match pick {
 # (correct digits 2,3,1,4,2,3); level 2 asks 2,4,3,1,2,1.
 challenge_question_for : Model -> ChallengeQuestion
 challenge_question_for = |model| {
-    base_round = ((model.chal_round - 1 + (model.seed % 6) + (model.chal_level - 1)) % 6) + 1
-    shift = ((model.seed % 4) + (model.chal_level - 1)) % 4
+    attempt_offset = if model.chal_attempt == 0 { 0 } else { model.chal_attempt - 1 }
+    base_round = ((model.chal_round - 1 + (model.seed % 6) + (model.chal_level - 1) + (attempt_offset % 6)) % 6) + 1
+    shift = ((model.seed % 4) + (model.chal_level - 1) + (attempt_offset % 4)) % 4
     rotate_question(challenge_question(base_round), shift)
 }
 
@@ -867,7 +917,7 @@ challenge_question = |round| match round {
         opt3: "25 (SMTP)",
         opt4: "80 (HTTP)",
         correct: 2,
-        hint: "The status line starts at port 23.",
+        hint: "It sits one above SSH in the well-known ports.",
     }
     2 => {
         prompt: "Every Telnet command sequence starts with IAC (Interpret As Command). What byte value is IAC?",
@@ -894,7 +944,7 @@ challenge_question = |round| match round {
         opt3: "TTYPE (24)",
         opt4: "NAWS (31)",
         correct: 4,
-        hint: "NAWS is Negotiate About Window Size; look for SB NAWS 80x24 in the IAC log.",
+        hint: "Its name abbreviates Negotiate About Window Size.",
     }
     5 => {
         prompt: "In this app's IAC log, SB NAWS 80x24 and SB TTYPE xterm-256color are subnegotiations. Which byte pair brackets a subnegotiation payload?",
@@ -979,12 +1029,16 @@ layout : Model, U64, U64 -> Str
 layout = |model, width, height| {
     w_str = U64.to_str(if width == 0 { 80 } else { width })
     h_str = U64.to_str(if height == 0 { 24 } else { height })
-    conn_label = if model.connected {
+    conn_label = if oracle_locked(model) {
+        "challenge"
+    } else if model.connected {
         "connected (${model.host}:${U64.to_str(model.port)})"
     } else {
         "disconnected"
     }
-    gate_alert = if !model.gate_allowed {
+    gate_alert = if oracle_locked(model) {
+        Ui.alert("info", "Challenge in progress - viewer details masked until game over")
+    } else if !model.gate_allowed {
         Ui.alert("error", "${model.gate_error}: ${model.gate_reason} (host=${model.host})")
     } else if model.overlay {
         Ui.alert("info", "Overlay tunnel enabled for ${model.host}")
@@ -992,15 +1046,25 @@ layout = |model, width, height| {
         Ui.alert("success", "Plaintext security gate active (#13929 Q4)")
     }
 
-    opt_table = Ui.table("RFC 854/857/858/1073/1091 IAC Options", [
-        Ui.row([Ui.header_cell("Option"), Ui.header_cell("Code"), Ui.header_cell("State")]),
-        Ui.row([Ui.data_cell("ECHO (RFC 857)"), Ui.data_cell("1"), Ui.data_cell(bool_str(model.echo))]),
-        Ui.row([Ui.data_cell("SGA (RFC 858)"), Ui.data_cell("3"), Ui.data_cell(bool_str(model.sga))]),
-        Ui.row([Ui.data_cell("TTYPE (RFC 1091)"), Ui.data_cell("24"), Ui.data_cell("${bool_str(model.ttype)} (${model.term_type})")]),
-        Ui.row([Ui.data_cell("NAWS (RFC 1073)"), Ui.data_cell("31"), Ui.data_cell("${bool_str(model.naws)} (${U64.to_str(model.cols)}x${U64.to_str(model.rows)})")]),
-    ])
+    live = oracle_locked(model)
+    opt_table = if live {
+        Ui.table("IAC Options (masked during challenge)", [
+            Ui.row([Ui.header_cell("Option"), Ui.header_cell("Code"), Ui.header_cell("State")]),
+            Ui.row([Ui.data_cell("masked"), Ui.data_cell("?"), Ui.data_cell("masked until game over")]),
+        ])
+    } else {
+        Ui.table("RFC 854/857/858/1073/1091 IAC Options", [
+            Ui.row([Ui.header_cell("Option"), Ui.header_cell("Code"), Ui.header_cell("State")]),
+            Ui.row([Ui.data_cell("ECHO (RFC 857)"), Ui.data_cell("1"), Ui.data_cell(bool_str(model.echo))]),
+            Ui.row([Ui.data_cell("SGA (RFC 858)"), Ui.data_cell("3"), Ui.data_cell(bool_str(model.sga))]),
+            Ui.row([Ui.data_cell("TTYPE (RFC 1091)"), Ui.data_cell("24"), Ui.data_cell("${bool_str(model.ttype)} (${model.term_type})")]),
+            Ui.row([Ui.data_cell("NAWS (RFC 1073)"), Ui.data_cell("31"), Ui.data_cell("${bool_str(model.naws)} (${U64.to_str(model.cols)}x${U64.to_str(model.rows)})")]),
+        ])
+    }
 
-    iac_items = if List.is_empty(model.iac_log) {
+    iac_items = if live {
+        [Ui.item_text("(IAC log masked during challenge)")]
+    } else if List.is_empty(model.iac_log) {
         [Ui.item_text("(no IAC frames yet)")]
     } else {
         List.map(model.iac_log, |entry| Ui.item_text(entry))
@@ -1014,7 +1078,11 @@ layout = |model, width, height| {
 
     status_bar = Ui.status_bar_text(
         "telnet",
-        "state=${conn_label} NAWS=${U64.to_str(model.cols)}x${U64.to_str(model.rows)} TTYPE=${model.term_type} vp=${w_str}x${h_str}",
+        if live {
+            "state=challenge vp=${w_str}x${h_str} (viewer details masked until game over)"
+        } else {
+            "state=${conn_label} NAWS=${U64.to_str(model.cols)}x${U64.to_str(model.rows)} TTYPE=${model.term_type} vp=${w_str}x${h_str}"
+        },
     )
 
     challenge_block = if model.chal_active {
@@ -1022,7 +1090,7 @@ layout = |model, width, height| {
             Ui.panel("Telnet Challenge", [
                 Ui.text(challenge_hud(model)),
                 Ui.text(challenge_prompt_or_banner(model)),
-                Ui.text(challenge_button_row),
+                Ui.text(challenge_buttons(model)),
             ]),
         ]
     } else {
@@ -1050,14 +1118,35 @@ layout = |model, width, height| {
         ),
     ])
 
-    doc = Ui.doc("Telnet Viewer", root, [
-        Ui.action("connect_local", "connect 127.0.0.1 23", "Connect Loopback"),
-        Ui.action("resize_wide", "resize 120 40", "Resize 120x40"),
-        Ui.action("disconnect", "disconnect", "Disconnect"),
-        Ui.action("reset", "reset", "Reset"),
-        Ui.action("help", "help", "Help"),
-        Ui.action("challenge", "challenge", "Challenge"),
-    ])
+    actions = if live {
+        [
+            Ui.action("answer_1", "answer 1", "Answer 1"),
+            Ui.action("answer_2", "answer 2", "Answer 2"),
+            Ui.action("answer_3", "answer 3", "Answer 3"),
+            Ui.action("answer_4", "answer 4", "Answer 4"),
+            Ui.action("hint", "hint", "Hint (-25 pts)"),
+            Ui.action("help", "help", "Help"),
+            Ui.action("challenge_off", "challenge off", "Challenge Off"),
+        ]
+    } else if model.chal_active {
+        [
+            Ui.action("next", "next", "Next Level"),
+            Ui.action("challenge", "challenge", "Fresh Challenge"),
+            Ui.action("challenge_off", "challenge off", "Challenge Off"),
+            Ui.action("help", "help", "Help"),
+            Ui.action("reset", "reset", "Reset"),
+        ]
+    } else {
+        [
+            Ui.action("connect_local", "connect 127.0.0.1", "Connect Loopback"),
+            Ui.action("resize_wide", "resize 120 40", "Resize 120x40"),
+            Ui.action("disconnect", "disconnect", "Disconnect"),
+            Ui.action("reset", "reset", "Reset"),
+            Ui.action("help", "help", "Help"),
+            Ui.action("challenge", "challenge", "Challenge"),
+        ]
+    }
+    doc = Ui.doc("Telnet Viewer", root, actions)
     Ui.render_json(doc)
 }
 
@@ -1067,13 +1156,17 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     conn_s = if model.connected { "connected" } else { "disconnected" }
     host_s = if model.host == "" { "-" } else { model.host }
-    header = "TELNET state=${conn_s} host=${host_s}:${U64.to_str(model.port)} overlay=${bool_str(model.overlay)} echo=${bool_str(model.echo)} sga=${bool_str(model.sga)} naws=${bool_str(model.naws)} ttype=${bool_str(model.ttype)} dim=${U64.to_str(model.cols)}x${U64.to_str(model.rows)} term=${model.term_type}"
+    header = if oracle_locked(model) {
+        "TELNET state=challenge (viewer details masked until game over)"
+    } else {
+        "TELNET state=${conn_s} host=${host_s}:${U64.to_str(model.port)} overlay=${bool_str(model.overlay)} echo=${bool_str(model.echo)} sga=${bool_str(model.sga)} naws=${bool_str(model.naws)} ttype=${bool_str(model.ttype)} dim=${U64.to_str(model.cols)}x${U64.to_str(model.rows)} term=${model.term_type}"
+    }
     if model.chal_active {
         Line.format_lines([
             header,
             challenge_hud(model),
             challenge_prompt_or_banner(model),
-            challenge_button_row,
+            challenge_buttons(model),
             model.last_msg,
         ])
     } else {
@@ -1085,11 +1178,14 @@ stdio_view = |model| {
 
 records : Model -> Str
 records = |model| {
+    # While a round is live the oracle fields (port, geometry, option
+    # states, logs) are masked here too; snapshot keeps the real state.
+    live = oracle_locked(model)
     base_fields = [
         { key: "app_id", value: RocJson.String("telnet-viewer") },
         { key: "connected", value: RocJson.Bool(model.connected) },
         { key: "host", value: RocJson.String(model.host) },
-        { key: "port", value: RocJson.Number(U64.to_str(model.port)) },
+        { key: "port", value: RocJson.Number(if live { "0" } else { U64.to_str(model.port) }) },
         { key: "overlay", value: RocJson.Bool(model.overlay) },
         { key: "gate_allowed", value: RocJson.Bool(model.gate_allowed) },
         { key: "gate_error", value: RocJson.String(model.gate_error) },
@@ -1097,16 +1193,16 @@ records = |model| {
         {
             key: "options",
             value: RocJson.Object([
-                { key: "echo", value: RocJson.Bool(model.echo) },
-                { key: "sga", value: RocJson.Bool(model.sga) },
-                { key: "naws", value: RocJson.Bool(model.naws) },
-                { key: "ttype", value: RocJson.Bool(model.ttype) },
+                { key: "echo", value: RocJson.Bool(model.echo and !live) },
+                { key: "sga", value: RocJson.Bool(model.sga and !live) },
+                { key: "naws", value: RocJson.Bool(model.naws and !live) },
+                { key: "ttype", value: RocJson.Bool(model.ttype and !live) },
             ]),
         },
-        { key: "cols", value: RocJson.Number(U64.to_str(model.cols)) },
-        { key: "rows", value: RocJson.Number(U64.to_str(model.rows)) },
-        { key: "term_type", value: RocJson.String(model.term_type) },
-        { key: "iac_log", value: RocJson.from_strings(model.iac_log) },
+        { key: "cols", value: RocJson.Number(if live { "0" } else { U64.to_str(model.cols) }) },
+        { key: "rows", value: RocJson.Number(if live { "0" } else { U64.to_str(model.rows) }) },
+        { key: "term_type", value: RocJson.String(if live { "masked" } else { model.term_type }) },
+        { key: "iac_log", value: RocJson.from_strings(if live { [] } else { model.iac_log }) },
         { key: "echo_log", value: RocJson.from_strings(model.echo_log) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -1130,6 +1226,7 @@ records = |model| {
                     { key: "correct", value: RocJson.Number(U64.to_str(model.chal_correct)) },
                     { key: "hint_used", value: RocJson.Bool(model.chal_hint_used) },
                     { key: "hint_debt", value: RocJson.Number(U64.to_str(model.chal_debt)) },
+                    { key: "attempt", value: RocJson.Number(U64.to_str(model.chal_attempt)) },
                     { key: "hud", value: RocJson.String(challenge_hud(model)) },
                     { key: "question", value: RocJson.String(challenge_prompt_or_banner(model)) },
                 ]),
@@ -1174,8 +1271,26 @@ snapshot = |model| {
             { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) },
         ])
     }
+    # Unpaid hint debt and the attempt count persist while idle too
+    # (additive fields), so quit/reset/restore cannot refund hints or
+    # reset the rotation; both are absent when zero (legacy format).
+    with_session = List.concat(
+        with_seed,
+        List.concat(
+            if model.chal_debt > 0 and !model.chal_active {
+                [{ key: "chal_debt", value: RocJson.Number(U64.to_str(model.chal_debt)) }]
+            } else {
+                []
+            },
+            if model.chal_attempt > 0 and !model.chal_active {
+                [{ key: "chal_attempt", value: RocJson.Number(U64.to_str(model.chal_attempt)) }]
+            } else {
+                []
+            },
+        ),
+    )
     fields = if model.chal_active {
-        List.concat(with_seed, [
+        List.concat(with_session, [
             { key: "chal_active", value: RocJson.Bool(model.chal_active) },
             { key: "chal_over", value: RocJson.Bool(model.chal_over) },
             { key: "chal_won", value: RocJson.Bool(model.chal_won) },
@@ -1188,9 +1303,10 @@ snapshot = |model| {
             { key: "chal_correct", value: RocJson.Number(U64.to_str(model.chal_correct)) },
             { key: "chal_hint_used", value: RocJson.Bool(model.chal_hint_used) },
             { key: "chal_debt", value: RocJson.Number(U64.to_str(model.chal_debt)) },
+            { key: "chal_attempt", value: RocJson.Number(U64.to_str(model.chal_attempt)) },
         ])
     } else {
-        with_seed
+        with_session
     }
     RocJson.encode_or(RocJson.Object(fields), "{}")
 }
@@ -1225,24 +1341,26 @@ restore = |raw| match RocJson.decode(raw) {
             round_raw = json_u64_or(obj, "chal_round", 1)
             chal_round = if !chal_active or round_raw == 0 { 1 } else if round_raw > 6 { 6 } else { round_raw }
             lives_raw = json_u64_or(obj, "chal_lives", 3)
-            chal_lives = if !chal_active {
-                3
-            } else if lives_raw > lives_for_level(chal_level) {
-                lives_for_level(chal_level)
-            } else {
-                lives_raw
-            }
             over_raw = chal_active and RocJson.get_bool_or(obj, "chal_over", Bool.False)
             # Game over is only reachable at 0 lives or after round 6.
-            chal_over = chal_active and (chal_lives == 0 or (over_raw and chal_round == 6))
+            chal_over = chal_active and (lives_raw == 0 or (over_raw and chal_round == 6))
             correct_raw = json_u64_or(obj, "chal_correct", 0)
-            correct_cap = if chal_over and chal_lives > 0 { 6 } else { chal_round - 1 }
+            correct_cap = if chal_over { chal_round } else { chal_round - 1 }
             chal_correct = if !chal_active {
                 0
             } else if correct_raw > correct_cap {
                 correct_cap
             } else {
                 correct_raw
+            }
+            # Lives are derived, not trusted: answered - correct wrong
+            # answers have each cost exactly one of the level's lives.
+            answered = if chal_over { chal_round } else { chal_round - 1 }
+            wrong = RocNum.sub_floor(answered, chal_correct)
+            chal_lives = if !chal_active {
+                3
+            } else {
+                RocNum.sub_floor(lives_for_level(chal_level), wrong)
             }
             streak_raw = json_u64_or(obj, "chal_streak", 0)
             chal_streak = if !chal_active or streak_raw > chal_correct { chal_correct } else { streak_raw }
@@ -1256,7 +1374,11 @@ restore = |raw| match RocJson.decode(raw) {
                 run_raw
             }
             score_raw = json_u64_or(obj, "chal_score", 0)
-            score_capped = if score_raw > 1000000 { 1000000 } else { score_raw }
+            # Banked score can only come from perfect earlier levels:
+            # sum of 1725*k for k < level, plus this run's cap. At
+            # level 1 score == run_score exactly.
+            score_cap = 1725 * (chal_level - 1) * chal_level / 2 + chal_run_score
+            score_capped = if score_raw > score_cap { score_cap } else { score_raw }
             chal_score = if !chal_active {
                 0
             } else if score_capped < chal_run_score {
@@ -1265,6 +1387,7 @@ restore = |raw| match RocJson.decode(raw) {
                 score_capped
             }
             debt_raw = json_u64_or(obj, "chal_debt", 0)
+            attempt_raw = json_u64_or(obj, "chal_attempt", 0)
             {
                 connected: connected,
                 host: host,
@@ -1294,8 +1417,8 @@ restore = |raw| match RocJson.decode(raw) {
                 last_msg: Line.sanitize(RocJson.get_string_or(obj, "last_msg", "READY telnet-viewer NAWS=80x24 TTYPE=xterm-256color")),
                 seed: json_u64_or(obj, "seed", 0),
                 chal_active: chal_active,
-                chal_over: chal_over,
-                chal_won: chal_over and chal_lives > 0 and chal_correct >= 4,
+                chal_over: chal_over or (chal_active and chal_lives == 0),
+                chal_won: (chal_over or (chal_active and chal_lives == 0)) and chal_lives > 0 and chal_correct >= 4,
                 chal_level: chal_level,
                 chal_round: chal_round,
                 chal_score: chal_score,
@@ -1304,7 +1427,14 @@ restore = |raw| match RocJson.decode(raw) {
                 chal_streak: chal_streak,
                 chal_correct: chal_correct,
                 chal_hint_used: if chal_active { RocJson.get_bool_or(obj, "chal_hint_used", Bool.False) } else { Bool.False },
-                chal_debt: if !chal_active { 0 } else if debt_raw > 150 { 150 } else { debt_raw },
+                chal_debt: if debt_raw > 1500 { 1500 } else { debt_raw },
+                chal_attempt: if attempt_raw > 1000000 {
+                    1000000
+                } else if chal_active and attempt_raw == 0 {
+                    1
+                } else {
+                    attempt_raw
+                },
             }
         }
 }
@@ -1545,7 +1675,7 @@ expect {
     m5 = update(m4, 1, "answer 2")
     active_view = view(m5)
     m6 = update(m5, 1, "3")
-    Str.contains(idle_view, "Buttons: [challenge] [connect 127.0.0.1 23] [status] [help] [reset] [quit]")
+    Str.contains(idle_view, "Buttons: [challenge] [connect 127.0.0.1] [status] [help] [reset] [quit]")
     and m0.chal_active
     and m0.chal_round == 1
     and m0.chal_lives == 3
@@ -1553,7 +1683,7 @@ expect {
     and Str.contains(active_view, "CHALLENGE HUD goal=win>=4/6")
     and Str.contains(active_view, "round=6/6")
     and Str.contains(active_view, "streak=5")
-    and Str.contains(active_view, "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [hint] [next] [help] [challenge off]")
+    and Str.contains(active_view, "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [hint] [help] [challenge off]")
     and Str.contains(stdio_view(m5), "Round 6/6:")
     and m6.chal_over
     and m6.chal_won
@@ -1755,7 +1885,9 @@ expect {
     and seeded_answered.chal_score == 100
     and Str.contains(snapshot(seeded_answered), "\"seed\"")
     and restore(snapshot(seeded_answered)) == seeded_answered
-    and update(seeded_answered, 1, "reset") == init(1)
+    and update(seeded_answered, 1, "reset").chal_attempt == 1
+    and !update(seeded_answered, 1, "reset").chal_active
+    and update(seeded_answered, 1, "reset").seed == 1
 }
 
 # 17. Capitalized commands work (parser lowercases the verb); extra
@@ -1838,8 +1970,105 @@ expect {
     and rt.chal_correct == 2
     and rt.chal_streak == 2
     and rt.chal_run_score == 1725
-    and rt.chal_score == 1000000
-    and rt.chal_debt == 150
+    and rt.chal_score == 1725
+    and rt.chal_debt == 1500
     and forged_win.chal_over
     and !forged_win.chal_won
+}
+
+# 20. No oracle leaks mid-round: view/stdio/records mask option codes,
+# port, geometry and the IAC log while a round is live, and the viewer
+# oracle commands are locked with feedback and no state change. They
+# unlock at game over, whose button row offers next/fresh, not answers.
+expect {
+    connected = update(init(0), 1, "connect 127.0.0.1 2323")
+    playing = update(connected, 1, "challenge")
+    v = view(playing)
+    sv = stdio_view(playing)
+    rec = records(playing)
+    iac_try = update(playing, 1, "iac will echo")
+    status_try = update(playing, 1, "status")
+    connect_try = update(playing, 1, "connect 127.0.0.1 23")
+    lost1 = update(playing, 1, "answer 1")
+    lost2 = update(lost1, 1, "answer 1")
+    lost3 = update(lost2, 1, "answer 2")
+    unlocked = update(lost3, 1, "status")
+    Str.contains(v, "masked during challenge")
+    and !Str.contains(v, "SB NAWS")
+    and !Str.contains(v, "NAWS=80x24")
+    and !Str.contains(sv, "2323")
+    and !Str.contains(sv, "dim=80x24")
+    and Str.contains(rec, "\"port\":0")
+    and Str.contains(iac_try.last_msg, "iac_locked_during_challenge")
+    and !iac_try.echo
+    and iac_try.chal_round == 1
+    and Str.contains(status_try.last_msg, "status_locked_during_challenge")
+    and Str.contains(connect_try.last_msg, "connect_locked_during_challenge")
+    and connect_try.port == 2323
+    and lost3.chal_over
+    and Str.contains(stdio_view(lost3), "Buttons: [next] [challenge] [challenge off] [help] [reset]")
+    and Str.starts_with(unlocked.last_msg, "STATUS")
+}
+
+# 21. Anti-farming: quit/reset/fresh-start cannot refund hint debt or
+# replay the memorised rotation - debt and attempt survive off, reset,
+# and snapshot/restore while idle, and the retry asks a rotated set.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    hinted = update(m0, 1, "hint")
+    quit = update(hinted, 1, "quit")
+    retry = update(quit, 1, "challenge")
+    repaid = update(retry, 1, "answer 2")
+    reset = update(hinted, 1, "reset")
+    restored = restore(snapshot(quit))
+    hinted.chal_debt == 25
+    and !quit.chal_active
+    and quit.chal_debt == 25
+    and quit.chal_attempt == 1
+    and Str.contains(quit.last_msg, "still owed")
+    and retry.chal_attempt == 2
+    and retry.chal_debt == 25
+    and Str.contains(stdio_view(retry), "IAC (Interpret As Command)")
+    and repaid.chal_correct == 1
+    and repaid.chal_debt == 0
+    and repaid.chal_score == 75
+    and !reset.chal_active
+    and reset.chal_debt == 25
+    and reset.chal_attempt == 1
+    and Str.contains(snapshot(quit), "\"chal_debt\":25")
+    and restored.chal_debt == 25
+    and restored.chal_attempt == 1
+    and !restored.chal_active
+}
+
+# 22. S-F grades on both banners (D for a 3/6 loss, F for a scoreless
+# loss), empty input gets feedback, start/exit aliases work, and
+# forged banked score / lives are normalized to reachable values.
+expect {
+    d0 = update(init(0), 1, "start")
+    d1 = update(d0, 1, "answer 2")
+    d2 = update(d1, 1, "answer 3")
+    d3 = update(d2, 1, "answer 1")
+    d4 = update(d3, 1, "answer 1")
+    d5 = update(d4, 1, "answer 1")
+    d6 = update(d5, 1, "answer 1")
+    f0 = update(init(0), 1, "challenge")
+    f1 = update(f0, 1, "answer 1")
+    f2 = update(f1, 1, "answer 1")
+    f3 = update(f2, 1, "answer 2")
+    empty = update(f0, 1, "")
+    exited = update(f0, 1, "exit")
+    forged = restore("{\"v\":\"TELNET1\",\"chal_active\":true,\"chal_level\":1,\"chal_round\":3,\"chal_score\":99999,\"chal_run_score\":100,\"chal_lives\":3,\"chal_correct\":0}")
+    d0.chal_active
+    and d6.chal_over
+    and !d6.chal_won
+    and d6.chal_correct == 3
+    and Str.contains(d6.last_msg, "CHALLENGE LOSE game over grade=D")
+    and Str.contains(f3.last_msg, "grade=F")
+    and Str.contains(empty.last_msg, "empty_command")
+    and empty.chal_round == 1
+    and !exited.chal_active
+    and forged.chal_score == 100
+    and forged.chal_lives == 1
+    and !forged.chal_over
 }
