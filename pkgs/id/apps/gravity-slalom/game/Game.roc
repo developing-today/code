@@ -612,7 +612,7 @@ expect {
 expect {
     done = flight(1, 13, 6)
     again = update(done, 0, "reset")
-    List.all(["tick", "pulse 1", "aim 3", "launch", host_tick], |bad| update(done, 0, bad) == done) and again == play(init(1), ["aim 13", "power 6"]) and Str.contains(wants(done), "[]") and Str.contains(wants(launch(init(1))), "time.tick:50")
+    List.all(["tick", "pulse 1", "aim 3", "launch", host_tick], |bad| update(done, 0, bad) == done) and again == play(init(1), ["aim 13", "power 6"]) and (wants(done) == "{}") and Str.contains(wants(launch(init(1))), "time.tick:50")
 }
 
 ## Illegal input leaves the state unchanged.
@@ -683,7 +683,7 @@ expect {
         and update(paused, 0, host_tick) == paused
         and update(paused, 0, "pulse 0") == paused
         and update(paused, 0, Pointer.click("primary", 10, 4)) == paused
-        and Str.contains(wants(paused), "[]")
+        and (wants(paused) == "{}")
         and Str.contains(wants(flying), "time.tick:50")
         and Str.contains(view(paused), "PAUSED")
         and Str.contains(view(paused), "[Resume]")

@@ -245,7 +245,7 @@ expect restore("${snapshot(finish)}x") == init(0)
 expect restore("OS104") == init(0) and restore("OS152?") == init(0)
 expect restore("OS102vv") == init(0) and restore("bad") == init(0)
 expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WIN")
-expect Str.contains(wants(init(0)), "\"subscribe\":[]")
+expect (wants(init(0)) == "{}")
 expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
 

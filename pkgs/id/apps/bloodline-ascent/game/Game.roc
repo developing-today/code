@@ -2550,7 +2550,7 @@ expect {
     s = init(0)
     l = layout(s, 80, 24)
     w = wants(s)
-    l == view(s) and !has_escape_byte(l) and Str.contains(w, "\"subscribe\":[]")
+    l == view(s) and !has_escape_byte(l) and (w == "{}")
 }
 
 # 34. `reset` clears bloodline back to Gen 1 while keeping current seed.

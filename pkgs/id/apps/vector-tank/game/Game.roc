@@ -859,7 +859,7 @@ expect {
 }
 expect {
     over = run(1, "000000000000000000000000000000000002455555200000200022222455555554555")
-    over.phase == "lost" and update(over, 0, "x") == over and Str.contains(wants(over), "[]") and Str.contains(wants(init(0)), "time.tick")
+    over.phase == "lost" and update(over, 0, "x") == over and (wants(over) == "{}") and Str.contains(wants(init(0)), "time.tick")
 }
 expect play(init(0), ["new 5"]) == init(5) and play(run(5, "00"), ["restart"]) == init(5) and play(init(0), ["dance", "new x", "new 2000000", "restart"]) == init(0)
 
@@ -900,7 +900,7 @@ expect {
         and update(paused, 0, "{\"v\":1,\"cap\":\"time.tick\"}") == paused
         and update(paused, 0, "x") == paused
         and update(paused, 0, " ") == paused
-        and Str.contains(wants(paused), "[]")
+        and (wants(paused) == "{}")
         and Str.contains(wants(active), "time.tick")
         and Str.contains(view(paused), "PAUSED")
         and Str.contains(records(paused), "\"paused\":true")

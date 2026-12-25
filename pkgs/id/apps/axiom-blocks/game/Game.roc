@@ -1675,7 +1675,7 @@ expect {
 # 28. wants emits valid JSON.
 expect {
     w = wants(init(0))
-    is_valid_json(w) and Str.contains(w, "\"subscribe\":[]")
+    is_valid_json(w) and (w == "{}")
 }
 
 # 29. Snapshot and restore round-trip exactly for mid-game, cleared, and inspect states.

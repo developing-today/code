@@ -464,7 +464,7 @@ expect restore("${snapshot(finish)}x") == init(0)
 expect restore("CR104") == init(0) and restore("CR152?") == init(0)
 expect restore("CR102vv") == init(0) and restore("bad") == init(0)
 expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WIN")
-expect Str.contains(wants(init(0)), "\"subscribe\":[]")
+expect (wants(init(0)) == "{}")
 expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
 
@@ -504,7 +504,7 @@ expect {
         and update(paused, 1, "tick") == paused
         and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
         and update(paused, 1, "w") == paused
-        and Str.contains(wants(paused), "\"subscribe\":[]")
+        and (wants(paused) == "{}")
         and Str.contains(wants(racing), "time.tick")
         and Str.contains(view(paused), "PAUSED")
         and Str.contains(view(paused), "[P resume]")
