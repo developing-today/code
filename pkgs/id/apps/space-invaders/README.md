@@ -57,9 +57,9 @@ id world join HOST_NODE --capability TOKEN       # then: arrow keys / A/D, Space
 
 The `id roc game` workflow (`.github/workflows/id-roc-game.yml`,
 #14939) builds the game with the pinned toolchain, runs the Roc
-module tests and inline expects (`roc test game/main.roc` for the 38
+module tests and inline expects (`roc test game/main.roc` for the 42
 expects in `game/Game.roc` and `roc test stdio/main.roc` for the 9
-expects in `stdio/main.roc`, 47 total — `program/main.roc` is a thin
+expects in `stdio/main.roc`, 51 total — `program/main.roc` is a thin
 entrypoint delegating to `game/Game.roc`), and drives the
 built module through the plaza ABI with the same script
 (`smoke/drive.mjs`; run it after a build with `smoke/smoke.sh`).
