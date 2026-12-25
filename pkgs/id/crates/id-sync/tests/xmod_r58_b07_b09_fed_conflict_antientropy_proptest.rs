@@ -5,11 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_sync::federation::slices::b07_conflict_report::{
-    VersionHeader, conflict_key,
-};
+use id_sync::federation::slices::b07_conflict_report::{VersionHeader, conflict_key};
 use id_sync::federation::slices::b09_anti_entropy::{
-    Inventory, divergence, diverged_objects, object_digest,
+    Inventory, diverged_objects, divergence, object_digest,
 };
 use proptest::prelude::*;
 

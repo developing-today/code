@@ -18,7 +18,12 @@ use id_sync::federation::slices::b19_signed_receipt::{
 use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;
 
-fn make_ctx(receipt_id: [u8; 32], recipient_key: [u8; 32], issued_at: u64, span: u64) -> ReceiptContext {
+fn make_ctx(
+    receipt_id: [u8; 32],
+    recipient_key: [u8; 32],
+    issued_at: u64,
+    span: u64,
+) -> ReceiptContext {
     ReceiptContext {
         receipt_id,
         recipient_key,

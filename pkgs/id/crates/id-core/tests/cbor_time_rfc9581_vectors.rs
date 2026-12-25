@@ -96,7 +96,10 @@ fn rfc_ixdtf_example_fields() {
         decoded.suffix,
         vec![("u-ca".to_owned(), Value::Text("hebrew".to_owned()))]
     );
-    assert_eq!(decoded.suffix_critical, [] as [(std::string::String, id_core::canonical_cbor::Value); 0]);
+    assert_eq!(
+        decoded.suffix_critical,
+        [] as [(std::string::String, id_core::canonical_cbor::Value); 0]
+    );
 }
 
 /// Timescale, fraction sign rule and elective extensions.

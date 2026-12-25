@@ -9,7 +9,7 @@ use id_sync::federation::slices::b03_replay_guard::{
     FreshnessWindow, PresentedEvent, ReplayError, ReplayGuard,
 };
 use id_sync::federation::slices::b09_anti_entropy::{
-    Inventory, divergence, diverged_objects, object_digest,
+    Inventory, diverged_objects, divergence, object_digest,
 };
 use proptest::prelude::*;
 

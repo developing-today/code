@@ -4,9 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_sync::profile_negotiation::{
-    NegotiationConfig, ProfileSession, SessionRole, WireProfile,
-};
+use id_sync::profile_negotiation::{NegotiationConfig, ProfileSession, SessionRole, WireProfile};
 use id_sync::server_profile::{
     BackpressureCredit, BulkSyncSession, BulkSyncState, ChunkHeader, ChunkReassembler,
     DEFAULT_MAX_CURSOR_LIMIT, FlowController, GpuCommitLedger, ReassemblerLimits,

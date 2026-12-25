@@ -23,9 +23,7 @@ use id_core::graph::blob_object::{
 use id_core::id_shape::ParsePolicy;
 use id_core::residency::Jurisdiction;
 use id_core::signed_envelope::LogicalGraphId;
-use id_store::blob_migration::{
-    BlobMigrationStoreError, MAX_ABORT_REASON_BYTES, MigrationState,
-};
+use id_store::blob_migration::{BlobMigrationStoreError, MAX_ABORT_REASON_BYTES, MigrationState};
 use id_store::blob_object_store::BlobObjectStore;
 use id_store::content_store::{
     BlobBackend, ContentStore, ContentStoreConfig, DEFAULT_MAX_OBJECT_BYTES,
@@ -74,11 +72,7 @@ fn tenant_from_hex_char(c: char) -> TenantId {
     TenantId::parse(&c.to_string().repeat(32)).unwrap()
 }
 
-fn make_plaintext_blob(
-    logical_byte: u8,
-    bytes: &[u8],
-    signer: &SigningKey,
-) -> OpenedBlobObject {
+fn make_plaintext_blob(logical_byte: u8, bytes: &[u8], signer: &SigningKey) -> OpenedBlobObject {
     BlobObjectV1 {
         logical_id: LogicalBlobId::new([logical_byte; 32]),
         content_id: raw_content_id(bytes),
