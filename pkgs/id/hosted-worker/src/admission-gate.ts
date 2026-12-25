@@ -228,6 +228,20 @@ function indexAllowedMap(
   return indexed;
 }
 
+function indexMapFields(entries: MapEntries, allowed: ReadonlySet<string>, what: string): Map<string, CborValue> {
+  const fields = new Map<string, CborValue>();
+  for (const [key, value] of entries) {
+    if (key.kind !== "text") {
+      throw malformed(`${what}: map keys must be text`);
+    }
+    if (!allowed.has(key.value)) {
+      throw malformed(`${what}: unknown field ${key.value}`);
+    }
+    fields.set(key.value, value);
+  }
+  return fields;
+}
+
 function requireMap(value: CborValue, what: string): MapEntries {
   if (value.kind !== "map") throw malformed(`${what}: is not a map`);
   return value.value;
@@ -307,21 +321,17 @@ interface ParsedEnvelope {
 
 /** Strict structural extraction, mirroring the Rust `Fields` discipline. */
 function parseEnvelope(decoded: CborValue): ParsedEnvelope {
-  const envelope = indexAllowedMap(requireMap(decoded, "envelope"), "envelope", ENVELOPE_FIELDS);
+  const envelope = indexMapFields(requireMap(decoded, "envelope"), ENVELOPE_FIELDS, "envelope");
   const bodyValue = envelope.get("body");
   if (bodyValue === undefined) throw malformed("field body: missing");
-  const body = indexAllowedMap(requireMap(bodyValue, "body"), "body", BODY_FIELDS);
+  const body = indexMapFields(requireMap(bodyValue, "body"), BODY_FIELDS, "body");
   const version = requireUint(body.get("v"), "v");
   if (version !== BODY_VERSION) {
     throw new AdmissionRejection("unsupported", `unsupported body version ${version}`);
   }
   const payloadIdValue = body.get("payload_id");
   if (payloadIdValue === undefined) throw malformed("field payload_id: missing");
-  const payloadId = indexAllowedMap(
-    requireMap(payloadIdValue, "payload_id"),
-    "payload_id",
-    PAYLOAD_ID_FIELDS,
-  );
+  const payloadId = indexMapFields(requireMap(payloadIdValue, "payload_id"), PAYLOAD_ID_FIELDS, "payload_id");
   return {
     bodyValue,
     domain: requireText(body.get("domain"), "domain"),
@@ -433,16 +443,6 @@ export interface KeyCacheStats {
   readonly coalescedImports: number;
 }
 
-/** Snapshot of the admission gate's Ed25519 CryptoKey LRU cache telemetry. */
-export interface KeyCacheStats {
-  readonly size: number;
-  readonly maxSize: number;
-  readonly hits: number;
-  readonly misses: number;
-  readonly evictions: number;
-  readonly coalescedImports: number;
-}
-
 /** The admission gate. One gate, every path. */
 export class AdmissionGate {
   readonly #policy: GatePolicy;
@@ -506,8 +506,11 @@ export class AdmissionGate {
   /**
    * Clears cached CryptoKey entries (for example after signer key rotation or
    * memory pressure) while retaining monotonic lifetime telemetry counters.
+   * Advances the cache epoch so any in-flight `importKey` started before the
+   * clear does not repopulate the cache when it settles.
    */
   clearKeyCache(): void {
+    this.#keyCacheEpoch += 1;
     this.#keyCache.clear();
   }
 
@@ -555,53 +558,6 @@ export class AdmissionGate {
     this.#keyCacheMisses = 0;
     this.#keyCacheEvictions = 0;
     this.#keyCacheCoalesced = 0;
-  }
-
-  /** Returns a point-in-time snapshot of Ed25519 key-cache telemetry. */
-  keyCacheStats(): KeyCacheStats {
-    return {
-      size: this.#keyCache.size,
-      maxSize: this.#maxKeyCacheSize,
-      hits: this.#keyCacheHits,
-      misses: this.#keyCacheMisses,
-      evictions: this.#keyCacheEvictions,
-      coalescedImports: this.#keyCacheCoalesced,
-    };
-  }
-
-  /**
-   * Clears cached CryptoKey entries (for example after signer key rotation or
-   * memory pressure) while retaining monotonic lifetime telemetry counters.
-   * Advances the cache epoch so any in-flight `importKey` started before the
-   * clear does not repopulate the cache when it settles.
-   */
-  clearKeyCache(): void {
-    this.#keyCacheEpoch += 1;
-    this.#keyCache.clear();
-  }
-
-  /** Returns a point-in-time snapshot of admission acceptance and per-class rejection counts. */
-  stats(): AdmissionGateStats {
-    return {
-      admitted: this.#admitted,
-      rejected: this.#rejected,
-      rejectionsByClass: { ...this.#rejectionsByClass },
-    };
-  }
-
-  /** Resets admission and rejection counters without clearing the Ed25519 key cache. */
-  resetStats(): void {
-    this.#admitted = 0;
-    this.#rejected = 0;
-    this.#rejectionsByClass = {
-      malformed: 0,
-      unsupported: 0,
-      payload: 0,
-      bad_signature: 0,
-      signer_binding: 0,
-      unauthorized: 0,
-      policy: 0,
-    };
   }
 
   /**

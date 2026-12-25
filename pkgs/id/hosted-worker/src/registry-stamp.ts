@@ -105,6 +105,11 @@ export class RegistryStampCheck {
   private verifiedAt = 0;
   private dropEpoch = 0;
   private inflight: { epoch: number; promise: Promise<string | null> } | null = null;
+  private verifiedHits = 0;
+  private centralReads = 0;
+  private coalescedReads = 0;
+  private staleRejections = 0;
+  private drops = 0;
 
   /** A verified stamp is trusted for at most `maxAgeMs`; after that
    * the next stamped request is read against the central row again.
@@ -121,6 +126,18 @@ export class RegistryStampCheck {
     this.verified = null;
     this.dropEpoch++;
     this.inflight = null;
+    this.drops++;
+  }
+
+  /** Snapshot of verification hit, read, coalescing, rejection, and drop counters. */
+  stats(): RegistryStampCheckStats {
+    return {
+      verifiedHits: this.verifiedHits,
+      centralReads: this.centralReads,
+      coalescedReads: this.coalescedReads,
+      staleRejections: this.staleRejections,
+      drops: this.drops,
+    };
   }
 
   /** Check a request's stamp. A match no older than `maxAgeMs` (never
@@ -128,18 +145,35 @@ export class RegistryStampCheck {
    * other stamp is read against the central row, and refused unless
    * the fresh row has that same stamp. Concurrent misses coalesce onto
    * a single central read while `drop()` fences stale completions. */
-  async check(stamp: string, read: () => Promise<RegistryBinding | null>): Promise<void> {
+  async check(stamp: string, read: () => Promise<RegistryBinding | null>, maxAgeMs = this.maxAgeMs): Promise<void> {
+    return this.checkStamp(
+      stamp,
+      async () => {
+        const row = await read();
+        return row === null ? null : await registryStamp(row);
+      },
+      maxAgeMs,
+    );
+  }
+
+  /** `check`, given the central row's stamp rather than the row: a
+   * tenant Worker's UserDO reads it from TenantOpsDO (#30203). */
+  async checkStamp(stamp: string, readStamp: () => Promise<string | null>, maxAgeMs = this.maxAgeMs): Promise<void> {
     if (!STAMP.test(stamp)) {
       throw new FailClosed(400, "invalid_registry_stamp", "registry stamp is malformed");
     }
-    if (stamp === this.verified && this.now() - this.verifiedAt < this.maxAgeMs) return;
+    const age = this.now() - this.verifiedAt;
+    if (stamp === this.verified && age >= 0 && age < Math.min(maxAgeMs, this.maxAgeMs)) {
+      this.verifiedHits++;
+      return;
+    }
     const epoch = this.dropEpoch;
     let pending = this.inflight;
     if (!pending || pending.epoch !== epoch) {
+      this.centralReads++;
       const readAt = this.now();
       const promise = (async () => {
-        const row = await read();
-        const fresh = row === null ? null : await registryStamp(row);
+        const fresh = await readStamp();
         if (this.dropEpoch === epoch) {
           this.verified = fresh;
           this.verifiedAt = readAt;
@@ -150,6 +184,8 @@ export class RegistryStampCheck {
       });
       pending = { epoch, promise };
       this.inflight = pending;
+    } else {
+      this.coalescedReads++;
     }
     const fresh = await pending.promise;
     if (fresh !== stamp) {
@@ -225,13 +261,12 @@ export class RegistryRowCache {
     this.rows.delete(bindingId);
   }
 
-  /** Remove all cached entries unconditionally without altering hit/eviction counters. */
+  /** Remove all cached rows without resetting cumulative hit/miss counters. */
   clear(): void {
     this.rows.clear();
   }
 
-  /** Proactively sweep entries whose age is at least `ttlMs` (or all entries if `ttlMs <= 0`),
-   * incrementing `expirations` for each removed entry and returning the number pruned. */
+  /** Sweep entries older than `ttlMs` in a single pass and return how many were expired. */
   pruneExpired(ttlMs: number): number {
     if (ttlMs <= 0) {
       const removed = this.rows.size;
@@ -239,16 +274,22 @@ export class RegistryRowCache {
       this.expirations += removed;
       return removed;
     }
-    const now = this.now();
+    const cutoff = this.now() - ttlMs;
     let removed = 0;
-    for (const [bindingId, entry] of this.rows) {
-      if (now - entry.at >= ttlMs) {
-        this.rows.delete(bindingId);
+    for (const [key, entry] of this.rows) {
+      if (entry.at <= cutoff) {
+        this.rows.delete(key);
         this.expirations++;
         removed++;
       }
     }
     return removed;
+  }
+
+  /** Cache hit ratio in `[0, 1]`, or `0` when no lookups have been recorded. */
+  hitRate(): number {
+    const lookups = this.hits + this.misses;
+    return lookups === 0 ? 0 : this.hits / lookups;
   }
 
   get size(): number {

@@ -229,6 +229,30 @@ export function planSeal(current: SourceFence | null, request: FenceRequest): { 
   return { fence: { ...current, state: "sealed", routing_epoch: request.routingEpoch }, changed: true };
 }
 
+/** Whether a migration write fence is currently standing (frozen or sealed). */
+export function isFenced(fence: SourceFence | null): boolean {
+  return fence !== null;
+}
+
+/** Whether the source store is permanently sealed after a migration switch. */
+export function isSealed(fence: SourceFence | null): boolean {
+  return fence !== null && fence.state === "sealed";
+}
+
+/** Elapsed milliseconds since `fence` was frozen at `nowMs` (clamped to `>= 0`
+ * on clock skew), or `null` when unfenced or `nowMs` is not finite. */
+export function fenceAgeMs(fence: SourceFence | null, nowMs: number): number | null {
+  if (fence === null || !Number.isFinite(nowMs)) return null;
+  return Math.max(0, nowMs - fence.frozen_at_ms);
+}
+
+/** `Retry-After` header value for a fenced mutation refusal: present while
+ * temporarily frozen, and `null` when unfenced or permanently sealed. */
+export function fenceRetryAfterHeader(fence: SourceFence | null): string | null {
+  if (fence === null || fence.state !== "frozen") return null;
+  return String(FENCE_RETRY_AFTER_SECONDS);
+}
+
 /** Fast hot-path predicate: any standing fence (frozen or sealed) blocks mutations. */
 export function isMutationBlocked(fence: SourceFence | null): boolean {
   return fence !== null;
@@ -262,6 +286,34 @@ export function describeFenceStatus(
   floor: number,
   nowMs: number,
 ): FenceStatusSnapshot {
+  if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 0) {
+    throw fenceCorrupt();
+  }
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs) || nowMs < 0) {
+    throw new FailClosed(500, "invalid_timestamp", "nowMs must be a non-negative finite number");
+  }
+  if (fence === null) {
+    return {
+      state: "open",
+      epochFloor: floor,
+      migrationId: null,
+      routingEpoch: null,
+      watermark: null,
+      frozenAgeMs: null,
+    };
+  }
+  return {
+    state: fence.state,
+    epochFloor: Math.max(floor, fence.routing_epoch),
+    migrationId: fence.migration_id,
+    routingEpoch: fence.routing_epoch,
+    watermark: fence.watermark,
+    frozenAgeMs: Math.max(0, nowMs - fence.frozen_at_ms),
+  };
+}
+
+/** Pure observability snapshot of a store's migration fence and epoch floor. */
+export function describeFenceStatus(fence: SourceFence | null, floor: number, nowMs: number): FenceStatusSnapshot {
   if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 0) {
     throw fenceCorrupt();
   }
@@ -403,6 +455,83 @@ export function summarizeFenceFleet(
     sealed,
     staleFrozen,
     maxEpochFloor,
+    maxFrozenAgeMs,
+  };
+}
+
+/**
+ * Commit-point hot-path guard: returns immediately when no fence stands,
+ * throws HTTP 503 (`migration_fence_frozen`) for a temporary freeze, and
+ * throws HTTP 409 (`migration_fence_sealed`) once the source is permanently sealed.
+ */
+export function assertMutationAllowed(fence: SourceFence | null): void {
+  if (fence === null) return;
+  if (fence.state === "frozen") {
+    throw new FailClosed(
+      503,
+      "migration_fence_frozen",
+      `store is frozen for migration ${fence.migration_id}; retry after ${FENCE_RETRY_AFTER_SECONDS}s`,
+    );
+  }
+  throw new FailClosed(
+    409,
+    "migration_fence_sealed",
+    `store is permanently sealed after migration ${fence.migration_id}`,
+  );
+}
+
+/**
+ * Returns true when `fence` is currently `frozen` and has remained frozen for
+ * at least `maxFrozenMs` milliseconds (sealed and open stores return false).
+ */
+export function isStaleFence(fence: SourceFence | null, nowMs: number, maxFrozenMs: number): boolean {
+  if (!Number.isFinite(nowMs) || nowMs < 0) {
+    throw new RangeError(`invalid nowMs: ${String(nowMs)}`);
+  }
+  if (!Number.isFinite(maxFrozenMs) || maxFrozenMs < 0) {
+    throw new RangeError(`invalid maxFrozenMs: ${String(maxFrozenMs)}`);
+  }
+  if (fence === null || fence.state !== "frozen") return false;
+  return fenceAgeMs(fence, nowMs) >= maxFrozenMs;
+}
+
+/** Single-pass fleet rollup of open, frozen, sealed, and stale-frozen fences. */
+export function summarizeFenceFleet(
+  fences: readonly (SourceFence | null)[],
+  nowMs: number,
+  staleThresholdMs: number,
+): FenceFleetSummary {
+  if (!Number.isFinite(nowMs) || nowMs < 0) {
+    throw new RangeError(`invalid nowMs: ${String(nowMs)}`);
+  }
+  if (!Number.isFinite(staleThresholdMs) || staleThresholdMs < 0) {
+    throw new RangeError(`invalid staleThresholdMs: ${String(staleThresholdMs)}`);
+  }
+  let open = 0;
+  let frozen = 0;
+  let sealed = 0;
+  let staleFrozen = 0;
+  let maxFrozenAgeMs = 0;
+  for (const fence of fences) {
+    if (fence === null) {
+      open += 1;
+      continue;
+    }
+    if (fence.state === "sealed") {
+      sealed += 1;
+      continue;
+    }
+    frozen += 1;
+    const age = fenceAgeMs(fence, nowMs);
+    if (age > maxFrozenAgeMs) maxFrozenAgeMs = age;
+    if (age >= staleThresholdMs) staleFrozen += 1;
+  }
+  return {
+    total: fences.length,
+    open,
+    frozen,
+    sealed,
+    staleFrozen,
     maxFrozenAgeMs,
   };
 }

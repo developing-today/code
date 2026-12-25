@@ -306,12 +306,7 @@ export class ReferenceIndex {
   }
 
   /** Fold one outbox event. Returns true when the index changed. */
-  private applyEvent(
-    dbId: string,
-    ev: ReferenceEvent,
-    now: string,
-    seqCache?: Map<string, number>,
-  ): boolean {
+  private applyEvent(dbId: string, ev: ReferenceEvent, now: string, seqCache?: Map<string, number>): boolean {
     if (ev.jurisdiction !== this.partition.jurisdiction || ev.sensitivity_tier !== this.partition.tier) {
       // A store is bound to its partition, so this means a corrupt or
       // misrouted outbox. Refuse rather than index it somewhere else.
@@ -325,7 +320,11 @@ export class ReferenceIndex {
       ? seqCache.get(ev.reference_id)
       : (() => {
           const row = this.sql
-            .exec("SELECT source_seq FROM reference_index_entry WHERE db_id = ? AND reference_id = ?", dbId, ev.reference_id)
+            .exec(
+              "SELECT source_seq FROM reference_index_entry WHERE db_id = ? AND reference_id = ?",
+              dbId,
+              ev.reference_id,
+            )
             .toArray()[0];
           return row ? Number(row.source_seq) : undefined;
         })();

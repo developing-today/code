@@ -57,24 +57,6 @@ export interface DrainReport {
   waiting: number;
 }
 
-export interface DrainSummary {
-  /** Total rows dropped across events, proof headers, and waiting tables. */
-  totalDropped: number;
-  /** True when the drain dropped zero rows across all three tables. */
-  isEmpty: boolean;
-}
-
-export type DrainReadiness =
-  | {
-      readonly ready: true;
-      readonly dueAtMs: number;
-    }
-  | {
-      readonly ready: false;
-      readonly reason: "drain_not_rehomed" | "drain_too_early";
-      readonly dueAtMs: number | null;
-      readonly remainingMs: number | null;
-    };
 /** Result of checking whether a D1 target holds every event id present in a DO source. */
 export interface DrainCoverageCheck {
   covered: boolean;
@@ -94,16 +76,33 @@ export interface DrainFleetSummary {
   minRemainingMs: number | null;
 }
 
+export interface DrainSummary {
+  /** Total rows dropped across events, proof headers, and waiting tables. */
+  totalDropped: number;
+  /** True when the drain dropped zero rows across all three tables. */
+  isEmpty: boolean;
+}
+
+export type DrainReadiness =
+  | {
+      readonly ready: true;
+      readonly dueAtMs: number;
+    }
+  | {
+      readonly ready: false;
+      readonly reason: "drain_not_rehomed" | "drain_too_early";
+      readonly dueAtMs: number | null;
+      readonly remainingMs: number | null;
+    };
+
 /** One retention interval, in milliseconds. */
 export const DRAIN_RETENTION_MS = RETENTION_FLOOR_DAYS * 24 * 60 * 60 * 1000;
 
 /** Maximum absolute epoch-millisecond timestamp representable by JS Date. */
-/** Maximum epoch-millisecond timestamp representable by ECMAScript `Date`. */
 const MAX_DATE_MS = 8_640_000_000_000_000;
 
 /** The earliest time the DO's event tables may be drained after a
- * flip recorded at `rehomedAt`, or null when that time is unreadable
- * or overflows the representable `Date` range. */
+ * flip recorded at `rehomedAt`, or null when that time is unreadable. */
 export function drainDueAt(rehomedAt: string | null, retentionMs: number = DRAIN_RETENTION_MS): number | null {
   if (rehomedAt === null || !Number.isFinite(retentionMs) || retentionMs < 0) return null;
   const at = Date.parse(rehomedAt);
@@ -113,33 +112,55 @@ export function drainDueAt(rehomedAt: string | null, retentionMs: number = DRAIN
   return dueAt;
 }
 
-/** Pure pre-flight readiness check for scheduled drain sweeps.
- * Classifies a tenant without touching D1 or throwing on pending tenants. */
+/** Milliseconds remaining until a D1-resident tenant's DO event log may be
+ * drained, `0` when already due, or `null` when the tenant is not D1-resident
+ * or either timestamp/retention input is unreadable. */
+export function drainRemainingMs(
+  residency: EventLogResidencyRecord | null,
+  nowMs: number,
+  retentionMs: number = DRAIN_RETENTION_MS,
+): number | null {
+  if (residency === null || residency.eventLog !== "d1" || !Number.isFinite(nowMs)) {
+    return null;
+  }
+  const dueAt = drainDueAt(residency.rehomedAt, retentionMs);
+  if (dueAt === null) return null;
+  return Math.max(0, dueAt - nowMs);
+}
+
+/** Whether a D1-resident tenant's DO event log has passed its retention
+ * window and is eligible for draining at `nowMs`. */
+export function isDrainDue(
+  residency: EventLogResidencyRecord | null,
+  nowMs: number,
+  retentionMs: number = DRAIN_RETENTION_MS,
+): boolean {
+  const remaining = drainRemainingMs(residency, nowMs, retentionMs);
+  return remaining !== null && remaining === 0;
+}
+
+/** Non-destructive readiness check for cron schedulers and operator dashboards. */
 export function assessDrainReadiness(
   residency: EventLogResidencyRecord | null,
   nowMs: number,
   retentionMs: number = DRAIN_RETENTION_MS,
 ): DrainReadiness {
   if (residency === null || residency.eventLog !== "d1") {
-    return { ready: false, reason: "drain_not_rehomed", dueAtMs: null, remainingMs: null };
+    return { ready: false, reason: "drain_not_rehomed", dueAt: null, remainingMs: null };
   }
-  const dueAtMs = drainDueAt(residency.rehomedAt, retentionMs);
-  if (dueAtMs === null) {
-    return { ready: false, reason: "drain_not_rehomed", dueAtMs: null, remainingMs: null };
+  const dueAt = drainDueAt(residency.rehomedAt, retentionMs);
+  if (dueAt === null) {
+    return { ready: false, reason: "drain_not_rehomed", dueAt: null, remainingMs: null };
   }
-  if (!Number.isFinite(nowMs)) {
-    return { ready: false, reason: "drain_too_early", dueAtMs, remainingMs: null };
+  if (!Number.isFinite(nowMs) || nowMs < dueAt) {
+    return {
+      ready: false,
+      reason: "drain_too_early",
+      dueAt,
+      remainingMs: Number.isFinite(nowMs) ? dueAt - nowMs : null,
+    };
   }
-  if (nowMs < dueAtMs) {
-    return { ready: false, reason: "drain_too_early", dueAtMs, remainingMs: dueAtMs - nowMs };
-  }
-  return { ready: true, dueAtMs };
-}
-
-/** Aggregate row counts from a completed drain report for fleet telemetry. */
-export function summarizeDrainReport(report: DrainReport): DrainSummary {
-  const totalDropped = report.events + report.proofHeaders + report.waiting;
-  return { totalDropped, isEmpty: totalDropped === 0 };
+  return { ready: true, reason: null, dueAt, remainingMs: 0 };
 }
 
 /** Total records dropped across events, proof headers, and waiting entries. */
@@ -184,6 +205,12 @@ export function summarizeDrainReadiness(
     }
   }
   return { total: residencies.length, ready, notRehomed, tooEarly, nextDueAt };
+}
+
+/** Aggregate row counts from a completed drain report for fleet telemetry. */
+export function summarizeDrainReport(report: DrainReport): DrainSummary {
+  const totalDropped = report.events + report.proofHeaders + report.waiting;
+  return { totalDropped, isEmpty: totalDropped === 0 };
 }
 
 /** Drain the DO's event tables after a verified rehome, or refuse

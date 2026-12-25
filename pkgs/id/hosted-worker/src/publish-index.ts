@@ -95,6 +95,8 @@ export const PUBLISH_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
    )`,
   `CREATE INDEX IF NOT EXISTS publish_index_entry_by_tenant
      ON publish_index_entry (tenant_id, published_at DESC, content_hash)`,
+  `CREATE INDEX IF NOT EXISTS publish_index_entry_by_tenant_kind
+     ON publish_index_entry (tenant_id, kind, published_at DESC, content_hash)`,
 ];
 
 /** The publish_record kind vocabulary (tenancy baseline §2.1). */
@@ -175,6 +177,12 @@ export interface PublishListPage {
   items: PublishIndexEntry[];
   hasMore: boolean;
   nextCursor: PublishListCursor | null;
+}
+
+export interface TenantPublishStats {
+  tenantId: string;
+  liveEntries: number;
+  byKind: Record<string, number>;
 }
 
 export interface PublishIndexStats {
@@ -545,34 +553,31 @@ export function listPublishedByTenant(
   return { items, hasMore, nextCursor };
 }
 
-/** Aggregate live entry telemetry for public-plane observability. */
+/** Aggregate live entry telemetry for public-plane observability in a single join scan. */
 export function publishIndexStats(sql: PublishIndexSql): PublishIndexStats {
-  const kindRows = sql
+  const rows = sql
     .exec(
-      `SELECT e.kind, COUNT(*) AS n
+      `SELECT e.tenant_id, e.kind, COUNT(*) AS n
        FROM publish_index_entry e
        JOIN publish_record r ON r.publish_id = e.publish_id
        WHERE r.retracted_at IS NULL
-       GROUP BY e.kind`,
+       GROUP BY e.tenant_id, e.kind`,
     )
     .toArray();
   const byKind: Record<string, number> = {};
+  const tenants = new Set<string>();
   let liveEntries = 0;
-  for (const row of kindRows) {
+  for (const row of rows) {
     const n = Number(row.n ?? 0);
-    byKind[String(row.kind)] = n;
+    if (n <= 0) continue;
+    const kind = String(row.kind);
+    tenants.add(String(row.tenant_id));
+    byKind[kind] = (byKind[kind] ?? 0) + n;
     liveEntries += n;
   }
-  const tenantRow = one(
-    sql,
-    `SELECT COUNT(DISTINCT e.tenant_id) AS n
-     FROM publish_index_entry e
-     JOIN publish_record r ON r.publish_id = e.publish_id
-     WHERE r.retracted_at IS NULL`,
-  );
   return {
     liveEntries,
-    distinctTenants: Number(tenantRow?.n ?? 0),
+    distinctTenants: tenants.size,
     byKind,
   };
 }

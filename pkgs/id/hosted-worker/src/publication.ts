@@ -131,9 +131,12 @@ function getHmacKey(key: Uint8Array): Promise<CryptoKey> {
   return cached;
 }
 
-async function hmacHex(key: Uint8Array, message: string): Promise<string> {
-  const cryptoKey = await getHmacKey(key);
-  const sig = await crypto.subtle.sign("HMAC", cryptoKey, TEXT_ENCODER.encode(message) as BufferSource);
+function importHmacKey(key: Uint8Array): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", key as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+}
+
+async function hmacHexWithKey(cryptoKey: CryptoKey, message: string): Promise<string> {
+  const sig = await crypto.subtle.sign("HMAC", cryptoKey, textEncoder.encode(message) as BufferSource);
   return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -173,17 +176,13 @@ export class PublicationService {
     const capabilityTtl = opts.capabilityTtlSeconds ?? DEFAULT_CAPABILITY_TTL_SECONDS;
     const cdnTtl = opts.cdnPathTtlSeconds ?? DEFAULT_CDN_PATH_TTL_SECONDS;
     if (!Number.isFinite(capabilityTtl) || capabilityTtl <= 0 || !Number.isFinite(cdnTtl) || cdnTtl <= 0) {
-      throw new FailClosed(500, "invalid_publication_ttl", "capability and CDN path TTLs must be positive finite numbers");
-    }
-    const cdnKey = opts.cdnKey ?? opts.capabilityKey;
-    if (opts.capabilityKey.byteLength === 0 || cdnKey.byteLength === 0) {
-      throw new FailClosed(500, "invalid_publication_key", "capability and CDN HMAC keys must be non-empty");
+      throw new FailClosed(500, "invalid_publication_ttl", "capability and CDN path TTLs must be positive and finite");
     }
     this.sql = sql;
     this.publicDb = opts.publicDb;
     this.adapter = opts.adapter;
     this.capabilityKey = opts.capabilityKey;
-    this.cdnKey = cdnKey;
+    this.cdnKey = opts.cdnKey ?? opts.capabilityKey;
     this.capabilityTtlSeconds = capabilityTtl;
     this.cdnPathTtlSeconds = cdnTtl;
     this.partition = opts.publicDb.partition;
@@ -300,9 +299,6 @@ export class PublicationService {
    *  section 6); CDN paths minted in earlier epochs stop verifying. */
   advanceCdnEpoch(opts: { now?: string } = {}): number {
     const now = opts.now ?? new Date().toISOString();
-    if (Number.isNaN(Date.parse(now))) {
-      throw new FailClosed(400, "invalid_now", "current time is not a parseable timestamp");
-    }
     const next = this.currentEpoch() + 1;
     this.sql.exec(
       `INSERT INTO publication_cdn_epoch (id, epoch, advanced_at) VALUES (1, ?, ?)
@@ -375,7 +371,7 @@ export class PublicationService {
     const sig = parsed.searchParams.get("sig") ?? "";
     const epoch = Number(epochRaw);
     if (!publicationId || !/^\d+$/.test(epochRaw) || !Number.isSafeInteger(epoch) || !expiresAt || !sig) {
-      throw new FailClosed(400, "cdn_path_malformed", "CDN path is missing or has an invalid required parameter");
+      throw new FailClosed(400, "cdn_path_malformed", "CDN path is missing or carries an invalid parameter");
     }
     if (jurisdiction !== this.partition.jurisdiction) {
       throw new FailClosed(403, "cdn_path_wrong_partition", "CDN path is for a different jurisdiction");

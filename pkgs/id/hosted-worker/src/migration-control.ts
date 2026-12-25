@@ -268,3 +268,12 @@ export function summarizeMigrations(states: Iterable<MigrationState>): Migration
     maxRoutingEpoch,
   };
 }
+
+/** Projects a validated migration state onto its current directory routing entry. */
+export function toDirectoryRoute(state: MigrationState): DirectoryRoute {
+  assertState(state);
+  return {
+    activeJurisdiction: state.activeJurisdiction,
+    routingEpoch: state.routingEpoch,
+  };
+}

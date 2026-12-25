@@ -258,6 +258,16 @@ export function isSupportedJurisdiction(raw: string | null | undefined): raw is 
   return typeof raw === "string" && SUPPORTED_JURISDICTION_SET.has(raw);
 }
 
+/** Fast non-throwing predicate for a 2-char lowercase hex blob-holder shard. */
+export function isValidBlobHolderShard(raw: string | null | undefined): boolean {
+  return typeof raw === "string" && BLOB_HOLDER_SHARD_RE.test(raw);
+}
+
+/** Type guard for FailClosed routing errors on hot error-handling paths. */
+export function isFailClosed(err: unknown): err is FailClosed {
+  return err instanceof FailClosed;
+}
+
 export interface RoutingCacheStats {
   namespaceCacheHits: number;
   namespaceCacheMisses: number;
@@ -357,8 +367,9 @@ export class RestrictedNamespaceCache {
     jurisdiction: Jurisdiction,
     unavailableMessage: string,
   ): ObjectNamespaceLike {
+    const checkedJurisdiction = this.validateJurisdiction(jurisdiction);
     let byJurisdiction = this.cache.get(ns);
-    const cached = byJurisdiction?.get(jurisdiction);
+    const cached = byJurisdiction?.get(checkedJurisdiction);
     if (cached) {
       this.hits += 1;
       return cached;
@@ -366,7 +377,7 @@ export class RestrictedNamespaceCache {
     this.misses += 1;
     let restricted: ObjectNamespaceLike;
     try {
-      restricted = ns.jurisdiction(jurisdiction);
+      restricted = ns.jurisdiction(checkedJurisdiction);
     } catch {
       this.failClosed += 1;
       throw new FailClosed(503, "jurisdiction_unavailable", unavailableMessage);
@@ -379,7 +390,7 @@ export class RestrictedNamespaceCache {
       byJurisdiction = new Map();
       this.cache.set(ns, byJurisdiction);
     }
-    byJurisdiction.set(jurisdiction, restricted);
+    byJurisdiction.set(checkedJurisdiction, restricted);
     return restricted;
   }
 
@@ -408,18 +419,35 @@ export class RestrictedNamespaceCache {
     bindingId: string,
     jurisdiction: Jurisdiction,
   ): { fetch(req: Request): Promise<Response> } {
-    return this.stub(ns, bindingId, jurisdiction, "jurisdiction-restricted namespace unavailable; failing closed");
+    const checkedBinding = this.validateBinding(bindingId);
+    return this.stub(ns, checkedBinding, jurisdiction, "jurisdiction-restricted namespace unavailable; failing closed");
   }
 
-  publicPlaneStub(
-    ns: ObjectNamespaceLike,
-    jurisdiction: Jurisdiction,
-  ): { fetch(req: Request): Promise<Response> } {
+  publicPlaneStub(ns: ObjectNamespaceLike, jurisdiction: Jurisdiction): { fetch(req: Request): Promise<Response> } {
+    const checkedJurisdiction = this.validateJurisdiction(jurisdiction);
     return this.stub(
       ns,
-      jurisdiction,
-      jurisdiction,
+      checkedJurisdiction,
+      checkedJurisdiction,
       "jurisdiction-restricted public plane namespace unavailable; failing closed",
+    );
+  }
+
+  blobHolderStub(
+    ns: ObjectNamespaceLike,
+    jurisdiction: Jurisdiction,
+    shard: string,
+  ): { fetch(req: Request): Promise<Response> } {
+    const checkedJurisdiction = this.validateJurisdiction(jurisdiction);
+    if (!BLOB_HOLDER_SHARD_RE.test(shard)) {
+      this.failClosed += 1;
+      throw new FailClosed(400, "holder_invalid_shard", "shard must be two lowercase hex characters");
+    }
+    return this.stub(
+      ns,
+      `${checkedJurisdiction}:${shard}`,
+      checkedJurisdiction,
+      "jurisdiction-restricted blob holder namespace unavailable; failing closed",
     );
   }
 
@@ -428,9 +456,10 @@ export class RestrictedNamespaceCache {
     bindingId: string,
     jurisdiction: Jurisdiction,
   ): { fetch(req: Request): Promise<Response> } {
+    const checkedBinding = this.validateBinding(bindingId);
     return this.stub(
       ns,
-      bindingId,
+      checkedBinding,
       jurisdiction,
       "jurisdiction-restricted tenancy namespace unavailable; failing closed",
     );

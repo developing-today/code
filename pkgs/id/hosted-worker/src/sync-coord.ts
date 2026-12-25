@@ -426,60 +426,60 @@ export class SyncCoord {
     };
   }
 
-  /** Indexed O(1) lookup by session id using `sync_coord_session`. */
-  getBySession(sessionId: string): SyncCoordRow | null {
-    if (!sessionId || !sessionId.trim()) return null;
+  /** Count expired active sessions whose TTL has elapsed for this tenant in O(1) memory. */
+  countStale(nowMs: number = this.now()): number {
+    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
     const rows = this.sql
       .exec(
-        `SELECT tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms
-         FROM sync_coord WHERE tenant_id = ? AND session_id = ? LIMIT 1`,
+        `SELECT COUNT(*) AS n FROM sync_coord
+         WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
         this.tenantId,
-        sessionId,
+        cutoff,
       )
       .toArray();
-    if (rows.length === 0) return null;
-    return parseSyncCoordRow(rows[0]);
+    return rows.length > 0 ? Number(rows[0].n) : 0;
   }
 
   /**
-   * Delete at most `limit` (clamped to 1..500) long-idle peer rows whose
-   * `updated_ms <= nowMs - olderThanMs`, oldest first, to bound SQLite
-   * write-lock duration and metadata growth on high-churn tenants.
+   * Transition expired active sessions for this tenant to `idle` while
+   * preserving their durable watermarks and last-progress timestamps.
+   * Returns the number of sessions transitioned.
    */
-  pruneIdleBatch(
-    olderThanMs: number,
-    limit: number = DEFAULT_ACTIVE_LIST_LIMIT,
-    nowMs: number = this.now(),
-  ): number {
-    if (!Number.isFinite(olderThanMs) || olderThanMs < 0) {
-      throw new Error("invalid idle retention window");
-    }
-    const bounded = Number.isInteger(limit)
-      ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
-      : DEFAULT_ACTIVE_LIST_LIMIT;
-    const cutoff = requireTimestamp(nowMs) - olderThanMs;
-    const rows = this.sql
-      .exec(
-        `SELECT peer_id FROM sync_coord
-         WHERE tenant_id = ? AND state = 'idle' AND updated_ms <= ?
-         ORDER BY updated_ms ASC, peer_id ASC
-         LIMIT ?`,
-        this.tenantId,
-        cutoff,
-        bounded,
-      )
-      .toArray();
-    if (rows.length === 0) return 0;
-    const placeholders = rows.map(() => "?").join(", ");
+  expireStale(nowMs: number = this.now()): number {
+    const stale = this.countStale(nowMs);
+    if (stale === 0) return 0;
+    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
     this.sql.exec(
-      `DELETE FROM sync_coord
-       WHERE tenant_id = ? AND state = 'idle' AND updated_ms <= ? AND peer_id IN (${placeholders})`,
+      `UPDATE sync_coord SET state = 'idle'
+       WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
       this.tenantId,
       cutoff,
-      ...rows.map((row) => String(row.peer_id)),
     );
-    return rows.length;
+    return stale;
   }
+}
+
+/** True when a coordination row represents a non-expired active lease at `nowMs`. */
+export function isSessionLive(row: Pick<SyncCoordRow, "state" | "updated_ms">, nowMs: number): boolean {
+  const ts = requireTimestamp(nowMs);
+  return row.state === "active" && ts - row.updated_ms < LIVE_SESSION_TTL_MS;
+}
+
+/** Remaining lease TTL in milliseconds (`0` when idle or expired). */
+export function sessionTtlRemainingMs(row: Pick<SyncCoordRow, "state" | "updated_ms">, nowMs: number): number {
+  const ts = requireTimestamp(nowMs);
+  if (row.state !== "active") return 0;
+  const remaining = LIVE_SESSION_TTL_MS - (ts - row.updated_ms);
+  return remaining > 0 ? remaining : 0;
+}
+
+/** Content-free watermark depth summary (author count and summed next_seq). */
+export function watermarkDepth(watermark: readonly SyncWatermark[]): { authors: number; totalSeq: number } {
+  let totalSeq = 0;
+  for (const entry of watermark) {
+    totalSeq += entry.next_seq;
+  }
+  return { authors: watermark.length, totalSeq };
 }
 
 function parseSyncCoordRow(row: Record<string, unknown>): SyncCoordRow {
