@@ -30,7 +30,7 @@
 //!   of a set of renewal instants that falls in one bucket, so a test or
 //!   a host can check a schedule before it ships.
 //!
-//! Storage and compute caps per attenuated capability (the SpaceBank and
+//! Storage and compute caps per attenuated capability (the `SpaceBank` and
 //! Meter half of #22841) are already carried by `id-caps`' `QuotaCap`
 //! resource vector, which only shrinks under attenuation; this module
 //! covers the renewal-storm half.
