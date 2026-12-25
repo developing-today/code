@@ -77,7 +77,7 @@ Each wave lasts **12 ticks** (`max_waves = 10`, plus infinite **Endless** mode):
 | `pause` / `resume`                         | Freeze a live run (movement answers with `[resume]`); drafts already freeze time                            |
 | `next`                                     | At run end: Victory → Endless Wave 11+, Death → fresh run on seed+1                                         |
 | `endless`                                  | Continue beyond Wave 10 after Victory                                                                       |
-| `reset` / `new <seed>`                     | Start a fresh run preserving Meta-Shards, Run History & ghost markers                                       |
+| `reset` / `new <seed>`                     | Start a fresh run preserving character, heat, Meta-Shards, Run History & ghost markers                      |
 
 ## Meta-Progression, Replay Overlay & Graph Records
 
@@ -97,7 +97,14 @@ The view always shows the goal/score/wave-progress line, a `! DANGER:` banner
 (low HP, boss HP, winding charger, surround, enrage), and a declared
 `Buttons: [...]` row whose every bracket is a real command for the current
 phase (playing / draft / paused / victory / dead) — for the default-controls
-deck, text box, and Quake terminal alike; keyboard/text commands are unchanged.
+deck, text box, and Quake terminal alike. Commands are case-insensitive and
+may be typed bracketed exactly as advertised (`[w]`, `[step 5]`, `dash [d]`);
+extra words (e.g. `w junk`, `reset junk`) are rejected with a notice and
+nothing spent, as is empty input. Victory and death screens show a final
+grade (S/A/B/C/D/E by score) with score/kills/wave/level and the
+`next`/`endless`/`reset` exits. A run's Meta-Shards bank only once: pushing
+into Endless after victory grants just the unbanked remainder at death, never
+the victory shards twice. `next`/`new` wrap seed `18446744073709551615` to 0.
 
 Snapshots use strict canonical format `HV1:<init_seed>:<char_idx>:<heat>:<ops>`
 (new ops: `I` hint, `P` pause, `U` resume; `next` canonicalizes to the legacy
@@ -149,6 +156,6 @@ Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `primary_g
 From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
 
 ```sh
-roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 49 inline expect checks in game/Game.roc
+roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 55 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 ```

@@ -78,13 +78,25 @@ Model : {
     game_prev_streak : U64,
     game_prev_correct : U64,
     game_prev_hinted : Bool,
+    game_seed : U64,
 }
 
 title = "Hash & Checksum Inspector"
 app_id = "hash-checksum"
-g_buttons = "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]"
+g_buttons_for : Model -> Str
+g_buttons_for = |model| {
+    if model.game_phase == 1 and model.game_round <= 2 {
+        "Buttons: [1] [2] [3] [Hint] [Undo] [Quit] [Help]"
+    } else if model.game_phase == 1 {
+        "Buttons: [1] [2] [3] [4] [Hint] [Undo] [Quit] [Help]"
+    } else if model.game_phase == 2 or model.game_phase == 3 {
+        "Buttons: [Next] [Play] [Quit] [Help]"
+    } else {
+        "Buttons: [Play] [Example] [Help]"
+    }
+}
 
-help = "Enter hash, md5, sha1, sha256, blake3, crc32, verify, verify-detail, hex, hmac, hmac-hex, manifest-add, manifest-verify, manifest-clear, save, load, presets, unsave, history, pin or unpin. Try hash abc."
+help = "Enter hash, md5, sha1, sha256, blake3, crc32, verify, verify-detail, hex, hmac, hmac-hex, manifest-add, manifest-verify, manifest-clear, save, load, presets, unsave, history, pin, unpin, or play for the Hash Challenge. Try hash abc."
 
 limit : U64
 limit = 16384
@@ -110,17 +122,17 @@ panel = |model| { app_id, title, lines: model.lines, message: model.message, ok:
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| {
     base = Panel.with_help(panel(model), "Try an example")
-    Str.concat(Str.concat(base, "\n"), g_buttons)
+    Str.concat(Str.concat(base, "\n"), g_buttons_for(model))
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| Str.concat(Str.concat(Panel.text(panel(model)), "\n"), g_buttons)
+stdio_view = |model| Str.concat(Str.concat(Panel.text(panel(model)), "\n"), g_buttons_for(model))
 
 lines : Model -> List(Str)
 lines = |model| model.lines
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     lines: [],
     command: "",
     message: help,
@@ -145,6 +157,7 @@ init = |_seed| {
     game_prev_streak: 0,
     game_prev_correct: 0,
     game_prev_hinted: Bool.False,
+    game_seed: seed,
 }
 
 update : Model, U64, Str -> Model
@@ -154,10 +167,48 @@ run_raw : Model, Str, U64 -> Model
 run_raw = |model, raw, depth| match Commands.read(raw, limit) {
     TooLong => Commands.fail(model, "Use at most 16384 UTF-8 bytes. Enter help for an example.")
     Multiline => Commands.fail(model, "Hash one line at a time: the text cannot hold a line break.")
-    Help => { ..model, ok: Bool.True, message: "Text is hashed as UTF-8, exactly as typed after the command and one space, spaces included. ${help}" }
-    Reset => init(0)
-    Example => apply_plain(model, "hash abc", ["hash", "abc"])
+    Help => if count_words(line_of(raw)) == 1 { { ..model, ok: Bool.True, message: help_message(model) } } else { Commands.fail(model, "Enter help on its own.") }
+    Reset => if count_words(line_of(raw)) == 1 { reset_model(model) } else { Commands.fail(model, "Enter reset on its own; nothing was reset.") }
+    Example => if count_words(line_of(raw)) != 1 { Commands.fail(model, "Enter example on its own.") } else if model.game_phase == 1 { g_feedback(model, "Utility commands are paused during a challenge round so they cannot reveal answers. Answer, hint, or quit first.") } else { apply_plain(model, "hash abc", ["hash", "abc"]) }
     Submit(words) => apply_cmd(model, line_of(raw), words, depth)
+}
+
+normalize_cmd : Str -> Str
+normalize_cmd = |token| {
+    stripped = if Str.starts_with(token, "[") and Str.ends_with(token, "]") and Str.count_utf8_bytes(token) >= 2 {
+        Str.from_utf8_lossy(List.drop_last(List.drop_first(Str.to_utf8(token), 1), 1))
+    } else {
+        token
+    }
+    lower(stripped)
+}
+
+count_words_bytes : List(U8) -> U64
+count_words_bytes = |bytes| {
+    trimmed = drop_spaces(bytes)
+    if List.is_empty(trimmed) { 0 } else { 1 + count_words_bytes(drop_word(trimmed)) }
+}
+
+count_words : Str -> U64
+count_words = |line| count_words_bytes(Str.to_utf8(line))
+
+help_message : Model -> Str
+help_message = |model| {
+    if model.game_phase == 1 {
+        "Hash Challenge: answer with 1-4 or answer <n>, hint costs 30 points (score must cover it), answers are final (undo cannot refund them), quit leaves. Utility commands are paused mid-round so they cannot reveal answers."
+    } else {
+        "Text is hashed as UTF-8, exactly as typed after the command and one space, spaces included. ${help}"
+    }
+}
+
+reset_model : Model -> Model
+reset_model = |model| {
+    cleared = { ..model, lines: [], command: "", ok: Bool.True, message: "Reset: result cleared; workspace, presets, manifest and challenge preserved. Use quit, manifest-clear or unsave to clear those." }
+    if model.game_phase == 1 or model.game_phase == 2 or model.game_phase == 3 {
+        { ..cleared, lines: g_lines(cleared) }
+    } else {
+        cleared
+    }
 }
 
 has_workspace_state : Model -> Bool
@@ -193,7 +244,7 @@ done_ws = |model, command, result, message| bump_ws({ ..model, lines: result, co
 apply_plain : Model, Str, List(Str) -> Model
 apply_plain = |model, line, words| {
     text = Str.to_utf8(after_words(line, 1))
-    match Commands.arg(words, 0) {
+    match normalize_cmd(Commands.arg(words, 0)) {
         "hash" => done_plain(model, line, List.prepend(all(text), size_line(text)), advice)
         "md5" => one(model, line, text, Md5Algo)
         "sha1" => one(model, line, text, Sha1Algo)
@@ -202,37 +253,47 @@ apply_plain = |model, line, words| {
         "crc32" => one(model, line, text, Crc32Algo)
         "verify" => verify(model, line, Commands.arg(words, 1))
         "hex" => from_hex(model, line, words)
-        _ => Commands.fail(model, help)
+        _ => Commands.fail(model, "Unknown command '${Commands.arg(words, 0)}'. ${help}")
     }
 }
 
 apply_cmd : Model, Str, List(Str), U64 -> Model
-apply_cmd = |model, line, words, depth| match Commands.arg(words, 0) {
-    "hash" | "md5" | "sha1" | "sha256" | "blake3" | "crc32" | "verify" | "hex" => apply_plain(model, line, words)
-    "verify-detail" => verify_detail(model, line, Commands.arg(words, 1))
-    "hmac" => run_hmac(model, line, words)
-    "hmac-hex" => run_hmac_hex(model, line, words)
-    "manifest-add" => manifest_add(model, line, words)
-    "manifest-clear" => manifest_clear(model, words)
-    "manifest-verify" => manifest_verify(model, words)
-    "save" => save_preset(model, words)
-    "load" => load_preset(model, words, depth)
-    "presets" => list_presets(model, words)
-    "unsave" => unsave_preset(model, words)
-    "history" => show_history(model, words)
-    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") }
-    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") }
-    "play" => g_play(model, line, words)
-    "answer" => g_answer_cmd(model, line, words)
-    "1" => if List.len(words) == 1 { g_answer(model, line, 1) } else { g_feedback(model, "Enter a bare 1, 2, 3 or 4 to answer.") }
-    "2" => if List.len(words) == 1 { g_answer(model, line, 2) } else { g_feedback(model, "Enter a bare 1, 2, 3 or 4 to answer.") }
-    "3" => if List.len(words) == 1 { g_answer(model, line, 3) } else { g_feedback(model, "Enter a bare 1, 2, 3 or 4 to answer.") }
-    "4" => if List.len(words) == 1 { g_answer(model, line, 4) } else { g_feedback(model, "Enter a bare 1, 2, 3 or 4 to answer.") }
-    "hint" => g_hint(model, line, words)
-    "undo" => g_undo(model, line, words)
-    "next" => g_next(model, line, words)
-    "quit" => g_quit(model, line, words)
-    _ => Commands.fail(model, help)
+apply_cmd = |model, line, words, depth| {
+    cmd = normalize_cmd(Commands.arg(words, 0))
+    if model.game_phase == 1 and !List.contains(["play", "answer", "1", "2", "3", "4", "hint", "undo", "next", "quit", "help", "reset"], cmd) {
+        g_feedback(model, "Utility commands are paused during a challenge round so they cannot reveal answers. Answer, hint, or quit first.")
+    } else {
+        match cmd {
+            "hash" | "md5" | "sha1" | "sha256" | "blake3" | "crc32" | "verify" | "hex" => apply_plain(model, line, words)
+            "verify-detail" => verify_detail(model, line, Commands.arg(words, 1))
+            "hmac" => run_hmac(model, line, words)
+            "hmac-hex" => run_hmac_hex(model, line, words)
+            "manifest-add" => manifest_add(model, line, words)
+            "manifest-clear" => manifest_clear(model, words)
+            "manifest-verify" => manifest_verify(model, words)
+            "save" => save_preset(model, words)
+            "load" => load_preset(model, words, depth)
+            "presets" => list_presets(model, words)
+            "unsave" => unsave_preset(model, words)
+            "history" => show_history(model, words)
+            "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") }
+            "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") }
+            "help" => if List.len(words) == 1 { { ..model, ok: Bool.True, message: help_message(model) } } else { Commands.fail(model, "Enter help on its own.") }
+            "reset" => if List.len(words) == 1 { reset_model(model) } else { Commands.fail(model, "Enter reset on its own; nothing was reset.") }
+            "example" => if List.len(words) == 1 { apply_plain(model, "hash abc", ["hash", "abc"]) } else { Commands.fail(model, "Enter example on its own.") }
+            "play" => g_play(model, line, words)
+            "answer" => g_answer_cmd(model, line, words)
+            "1" => if List.len(words) == 1 { g_answer(model, line, 1) } else { g_feedback(model, "Enter a bare 1, 2, 3 or 4 to answer.") }
+            "2" => if List.len(words) == 1 { g_answer(model, line, 2) } else { g_feedback(model, "Enter a bare 1, 2, 3 or 4 to answer.") }
+            "3" => if List.len(words) == 1 { g_answer(model, line, 3) } else { g_feedback(model, "Enter a bare 1, 2, 3 or 4 to answer.") }
+            "4" => if List.len(words) == 1 { g_answer(model, line, 4) } else { g_feedback(model, "Enter a bare 1, 2, 3 or 4 to answer.") }
+            "hint" => g_hint(model, line, words)
+            "undo" => g_undo(model, line, words)
+            "next" => g_next(model, line, words)
+            "quit" => g_quit(model, line, words)
+            _ => Commands.fail(model, "Unknown command '${Commands.arg(words, 0)}'. ${help}")
+        }
+    }
 }
 
 advice = "Use SHA-256 or BLAKE3 to detect tampering. MD5 and SHA-1 still catch accidents but can be forged, and CRC32 only catches accidents."
@@ -395,7 +456,7 @@ hmac_sha256 = |key, msg| {
 run_hmac : Model, Str, List(Str) -> Model
 run_hmac = |model, line, words| {
     key_str = Commands.arg(words, 1)
-    if List.len(words) < 2 or key_str == "" {
+    if List.len(words) < 3 or key_str == "" {
         Commands.fail(model, "Enter hmac <key> <message>, e.g. hmac Jefe what do ya want for nothing?")
     } else {
         key_bytes = Str.to_utf8(key_str)
@@ -614,18 +675,21 @@ g_question = |campaign, round| match (campaign, round) {
     (_, _) => { prompt: "verify-detail reports a mismatch at hex char 63. Which byte is that in?", choices: ["Byte 63", "Byte 32", "Byte 31", "Byte 15"], answer: 3, why: "Each byte is two hex digits, and 63 / 2 is byte 31.", hint: "Count hex digits in pairs, starting from byte 0.", points: 260 }
 }
 
-g_rotation : GQuestion, U64 -> U64
-g_rotation = |question, campaign| if campaign < 3 { 0 } else { campaign % List.len(question.choices) }
+g_rotation : GQuestion, U64, U64 -> U64
+g_rotation = |question, campaign, seed| {
+    base = if campaign < 3 { 0 } else { campaign % List.len(question.choices) }
+    (base + seed % List.len(question.choices)) % List.len(question.choices)
+}
 
-g_choices : GQuestion, U64 -> List(Str)
-g_choices = |question, campaign| {
-    rot = g_rotation(question, campaign)
+g_choices : GQuestion, U64, U64 -> List(Str)
+g_choices = |question, campaign, seed| {
+    rot = g_rotation(question, campaign, seed)
     if rot == 0 { question.choices } else { List.concat(List.drop_first(question.choices, rot), List.take_first(question.choices, rot)) }
 }
 
-g_answer_index : GQuestion, U64 -> U64
-g_answer_index = |question, campaign| {
-    rot = g_rotation(question, campaign)
+g_answer_index : GQuestion, U64, U64 -> U64
+g_answer_index = |question, campaign, seed| {
+    rot = g_rotation(question, campaign, seed)
     if question.answer > rot { question.answer - rot } else { question.answer + List.len(question.choices) - rot }
 }
 
@@ -634,6 +698,24 @@ g_campaign_bonus = |campaign| if campaign < 3 { 0 } else if campaign >= 12 { 100
 
 g_grade : U64 -> Str
 g_grade = |score| if score >= 750 { "A" } else if score >= 600 { "B" } else if score >= 450 { "C" } else { "D" }
+
+g_score_cap : U64, U64 -> U64
+g_score_cap = |campaign, correct| {
+    points_cap = if correct == 0 {
+        0
+    } else if correct == 1 {
+        if campaign >= 2 { 260 } else { 220 }
+    } else if correct == 2 {
+        if campaign >= 2 { 480 } else { 400 }
+    } else if correct == 3 {
+        if campaign >= 2 { 660 } else { 550 }
+    } else if correct == 4 {
+        if campaign >= 2 { 810 } else { 670 }
+    } else {
+        if campaign >= 2 { 930 } else { 770 }
+    }
+    points_cap + (if correct == 0 { 0 } else { correct * (correct - 1) / 2 * 10 }) + correct * g_campaign_bonus(campaign)
+}
 
 g_phase_name : U64 -> Str
 g_phase_name = |phase| match phase {
@@ -649,13 +731,14 @@ g_lines = |model| {
     status = "Score ${model.game_score.to_str()}  Lives ${model.game_lives.to_str()}  Streak ${model.game_streak.to_str()}  Correct ${model.game_correct.to_str()}/5"
     if model.game_phase == 1 {
         question = g_question(model.game_campaign, model.game_round)
-        choice_lines = List.map_with_index(g_choices(question, model.game_campaign), |choice, i| "${(i + 1).to_str()}) ${choice}")
+        choice_lines = List.map_with_index(g_choices(question, model.game_campaign, model.game_seed), |choice, i| "${(i + 1).to_str()}) ${choice}")
         hint_lines = if model.game_hinted { ["Hint: ${question.hint}"] } else { [] }
         danger_lines = List.concat(
-            if model.game_lives == 1 { ["Danger: last life - one more miss ends the run."] } else { [] },
-            if model.game_round == 5 { ["Final round: answer carefully."] } else { [] },
+            if model.game_lives == 1 { ["DANGER: last life - one more miss ends the run."] } else { [] },
+            if model.game_round == 5 { ["DANGER: final round - answer carefully."] } else { [] },
         )
-        List.concat([header, status, question.prompt], List.concat(choice_lines, List.concat(hint_lines, List.concat(danger_lines, [g_buttons]))))
+        goal = "Goal: finish round 5 with at least 3/5 correct and a life left to win; grade A needs 750 points. Hint costs 30 points."
+        List.concat([header, status, goal, question.prompt], List.concat(choice_lines, List.concat(hint_lines, danger_lines)))
     } else if model.game_phase == 2 or model.game_phase == 3 {
         summary = if model.game_phase == 2 {
             "Challenge won: ${model.game_correct.to_str()}/5 correct."
@@ -667,11 +750,10 @@ g_lines = |model| {
             status,
             summary,
             "Grade ${g_grade(model.game_score)} - final score ${model.game_score.to_str()}.",
-            "Enter next for a harder campaign, play to restart, or quit.",
-            g_buttons,
+            "Enter next for a harder campaign, play to retry this campaign, or quit.",
         ]
     } else {
-        ["Hash Challenge is off. Enter play to start a 5-round quiz.", g_buttons]
+        ["Hash Challenge is off. Enter play to start a 5-round quiz: finish round 5 with at least 3/5 correct and a life left to win."]
     }
 }
 
@@ -725,7 +807,8 @@ g_play = |model, line, words| {
     } else if model.game_phase == 1 {
         g_feedback(model, "A challenge is already running: answer it, or quit first.")
     } else {
-        g_start(model, line, 1, "Challenge started: 5 rounds, 3 lives. Answer with 1-4 or answer <n>.")
+        start_campaign = if model.game_campaign >= 1 { model.game_campaign } else { 1 }
+        g_start(model, line, start_campaign, "Challenge started (campaign ${start_campaign.to_str()}): goal is at least 3/5 correct with a life left after round 5. 5 rounds, 3 lives, hint costs 30 points. Answer with 1-4 or answer <n>.")
     }
 }
 
@@ -736,7 +819,7 @@ g_next = |model, line, words| {
     } else if model.game_phase == 1 {
         g_feedback(model, "Finish this challenge first: next only starts a harder campaign after a win or loss.")
     } else if model.game_phase == 2 or model.game_phase == 3 {
-        g_start(model, line, model.game_campaign + 1, "Campaign ${(model.game_campaign + 1).to_str()} started: harder questions, 5 rounds, 3 lives.")
+        g_start(model, line, model.game_campaign + 1, "Campaign ${(model.game_campaign + 1).to_str()} started: harder questions, 5 rounds, 3 lives. Goal: at least 3/5 correct with a life left; grade A needs 750 points.")
     } else {
         g_feedback(model, "No finished challenge to advance from. Enter play to start one.")
     }
@@ -776,43 +859,28 @@ g_hint = |model, line, words| {
         g_feedback(model, "Hints only work during a challenge round. Enter play to start.")
     } else if model.game_hinted {
         g_render(model, line, Bool.True, "Hint already shown for this round; no extra cost.")
+    } else if model.game_score < g_hint_cost {
+        g_feedback(model, "A hint costs ${g_hint_cost.to_str()} points and your score is ${model.game_score.to_str()}; hints are never free. Answer a round correctly first.")
     } else {
         g_render(
             {
                 ..model,
-                game_score: if model.game_score >= g_hint_cost { model.game_score - g_hint_cost } else { 0 },
+                game_score: model.game_score - g_hint_cost,
                 game_hinted: Bool.True,
             },
             line,
             Bool.True,
-            "Hint shown; it costs ${g_hint_cost.to_str()} points (score never drops below 0).",
+            "Hint shown; it cost ${g_hint_cost.to_str()} points.",
         )
     }
 }
 
 g_undo : Model, Str, List(Str) -> Model
-g_undo = |model, line, words| {
+g_undo = |model, _line, words| {
     if List.len(words) != 1 {
-        g_feedback(model, "Enter undo on its own to take back the last answer.")
-    } else if !model.game_can_undo {
-        g_feedback(model, "Nothing to undo: no answer to take back.")
+        g_feedback(model, "Enter undo on its own.")
     } else {
-        g_render(
-            {
-                ..model,
-                game_phase: 1,
-                game_round: model.game_prev_round,
-                game_score: model.game_prev_score,
-                game_lives: model.game_prev_lives,
-                game_streak: model.game_prev_streak,
-                game_correct: model.game_prev_correct,
-                game_hinted: model.game_prev_hinted,
-                game_can_undo: Bool.False,
-            },
-            line,
-            Bool.True,
-            "Undid the last answer: score, lives and round restored.",
-        )
+        g_feedback(model, "Answers are final: undo cannot refund score, lives, hints or a revealed answer, and cannot resurrect a finished challenge. Use next or play after it ends, or quit.")
     }
 }
 
@@ -821,11 +889,11 @@ g_suffix = |model| {
     if model.game_phase == 2 {
         " You win - enter next for a harder campaign."
     } else if model.game_phase == 3 {
-        " Challenge lost - enter next to retry harder, play to restart, or undo."
+        " Challenge lost - enter next for a harder campaign, or play to retry this campaign."
     } else if model.game_lives == 1 and model.game_round == 5 {
-        " Danger: last life, and this is the final round."
+        " DANGER: last life, and this is the final round."
     } else if model.game_lives == 1 {
-        " Danger: last life - one more miss ends the run."
+        " DANGER: last life - one more miss ends the run."
     } else if model.game_round == 5 {
         " Final round."
     } else {
@@ -838,7 +906,7 @@ g_answer_cmd = |model, line, words| {
     if List.len(words) != 2 {
         g_feedback(model, "Enter answer <n> with n from 1 to 4, or just the bare number.")
     } else {
-        match Commands.arg(words, 1) {
+        match normalize_cmd(Commands.arg(words, 1)) {
             "1" => g_answer(model, line, 1)
             "2" => g_answer(model, line, 2)
             "3" => g_answer(model, line, 3)
@@ -854,8 +922,8 @@ g_answer = |model, line, pick| {
         g_feedback(model, "No challenge question is open. Enter play to start the Hash Challenge.")
     } else {
         question = g_question(model.game_campaign, model.game_round)
-        choices = g_choices(question, model.game_campaign)
-        answer_index = g_answer_index(question, model.game_campaign)
+        choices = g_choices(question, model.game_campaign, model.game_seed)
+        answer_index = g_answer_index(question, model.game_campaign, model.game_seed)
         if pick < 1 or pick > List.len(choices) {
             g_feedback(model, "Choose 1 to ${List.len(choices).to_str()} for this round; no points or lives lost.")
         } else {
@@ -881,13 +949,13 @@ g_answer = |model, line, pick| {
                 game_streak: if correct { model.game_streak + 1 } else { 0 },
                 game_correct: new_correct,
                 game_hinted: if finished { model.game_hinted } else { Bool.False },
-                game_can_undo: Bool.True,
-                game_prev_round: model.game_round,
-                game_prev_score: model.game_score,
-                game_prev_lives: model.game_lives,
-                game_prev_streak: model.game_streak,
-                game_prev_correct: model.game_correct,
-                game_prev_hinted: model.game_hinted,
+                game_can_undo: Bool.False,
+                game_prev_round: 0,
+                game_prev_score: 0,
+                game_prev_lives: 0,
+                game_prev_streak: 0,
+                game_prev_correct: 0,
+                game_prev_hinted: Bool.False,
             }
             answer_text = match List.get(choices, answer_index - 1) {
                 Ok(text) => text
@@ -904,7 +972,7 @@ g_answer = |model, line, pick| {
 }
 
 g_records_str : Model -> Str
-g_records_str = |model| "{\"phase\":${Line.json_quote(g_phase_name(model.game_phase))},\"campaign\":${model.game_campaign.to_str()},\"round\":${model.game_round.to_str()},\"score\":${model.game_score.to_str()},\"lives\":${model.game_lives.to_str()},\"streak\":${model.game_streak.to_str()},\"correct\":${model.game_correct.to_str()},\"hinted\":${json_bool_str(model.game_hinted)},\"can_undo\":${json_bool_str(model.game_can_undo)}}"
+g_records_str = |model| "{\"phase\":${Line.json_quote(g_phase_name(model.game_phase))},\"campaign\":${model.game_campaign.to_str()},\"round\":${model.game_round.to_str()},\"score\":${model.game_score.to_str()},\"lives\":${model.game_lives.to_str()},\"streak\":${model.game_streak.to_str()},\"correct\":${model.game_correct.to_str()},\"hinted\":${json_bool_str(model.game_hinted)},\"can_undo\":${json_bool_str(model.game_can_undo)},\"seed\":${model.game_seed.to_str()}}"
 
 
 ## ---- Low-Level Hex / Word Helpers -------------------------------------------
@@ -1132,7 +1200,7 @@ snapshot = |model| {
     if !has_workspace_state(model) and model.game_phase == 0 {
         model.command
     } else {
-        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"command\":${Line.json_quote(model.command)},\"lines\":${json_str_list(model.lines)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"manifest\":${json_manifest_items(model.manifest)},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)},\"game_phase\":${model.game_phase.to_str()},\"game_campaign\":${model.game_campaign.to_str()},\"game_round\":${model.game_round.to_str()},\"game_score\":${model.game_score.to_str()},\"game_lives\":${model.game_lives.to_str()},\"game_streak\":${model.game_streak.to_str()},\"game_correct\":${model.game_correct.to_str()},\"game_hinted\":${json_bool_str(model.game_hinted)},\"game_can_undo\":${json_bool_str(model.game_can_undo)},\"game_prev_round\":${model.game_prev_round.to_str()},\"game_prev_score\":${model.game_prev_score.to_str()},\"game_prev_lives\":${model.game_prev_lives.to_str()},\"game_prev_streak\":${model.game_prev_streak.to_str()},\"game_prev_correct\":${model.game_prev_correct.to_str()},\"game_prev_hinted\":${json_bool_str(model.game_prev_hinted)}}"
+        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"command\":${Line.json_quote(model.command)},\"lines\":${json_str_list(model.lines)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"manifest\":${json_manifest_items(model.manifest)},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)},\"game_phase\":${model.game_phase.to_str()},\"game_campaign\":${model.game_campaign.to_str()},\"game_round\":${model.game_round.to_str()},\"game_score\":${model.game_score.to_str()},\"game_lives\":${model.game_lives.to_str()},\"game_streak\":${model.game_streak.to_str()},\"game_correct\":${model.game_correct.to_str()},\"game_hinted\":${json_bool_str(model.game_hinted)},\"game_can_undo\":${json_bool_str(model.game_can_undo)},\"game_prev_round\":${model.game_prev_round.to_str()},\"game_prev_score\":${model.game_prev_score.to_str()},\"game_prev_lives\":${model.game_prev_lives.to_str()},\"game_prev_streak\":${model.game_prev_streak.to_str()},\"game_prev_correct\":${model.game_prev_correct.to_str()},\"game_prev_hinted\":${json_bool_str(model.game_prev_hinted)},\"game_seed\":${model.game_seed.to_str()}}"
     }
 }
 
@@ -1229,9 +1297,67 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
             g_phase_raw = json_u64(doc, "game_phase", 4)
             g_campaign_raw = json_u64(doc, "game_campaign", 999999)
             g_round_raw = json_u64(doc, "game_round", 5)
-            g_prev_round_raw = json_u64(doc, "game_prev_round", 5)
-            g_state_valid = g_phase_raw == 0 or g_phase_raw == 4 or (g_campaign_raw >= 1 and g_round_raw >= 1 and g_round_raw <= 5)
-            {
+            g_score_raw = json_u64(doc, "game_score", 100000)
+            g_streak_raw = json_u64(doc, "game_streak", 5)
+            g_correct_raw = json_u64(doc, "game_correct", 5)
+            g_hinted_raw = json_bool(doc, "game_hinted")
+            g_seed_raw = json_u64(doc, "game_seed", 18446744073709551615)
+            # Clamp/validate to reachable states only: inconsistent or forged
+            # game fields downgrade to idle or are re-derived (lives follow
+            # from round+correct, score is capped by correct answers, undo
+            # state is never restored since answers are final).
+            g_prelim_correct = if g_round_raw >= 1 and g_correct_raw > g_round_raw - 1 { g_round_raw - 1 } else { g_correct_raw }
+            g_active_wrong = if g_round_raw >= 1 { (g_round_raw - 1) - g_prelim_correct } else { 99 }
+            g_active_valid = g_phase_raw == 1 and g_campaign_raw >= 1 and g_round_raw >= 1 and g_round_raw <= 5 and g_active_wrong <= 2
+            g_finished_valid = g_campaign_raw >= 1 and ((g_phase_raw == 2 and g_round_raw == 5) or (g_phase_raw == 3 and g_round_raw >= 3 and g_round_raw <= 5))
+            g_phase = if g_phase_raw == 0 or g_phase_raw == 4 {
+                g_phase_raw
+            } else if g_active_valid or g_finished_valid {
+                g_phase_raw
+            } else {
+                4
+            }
+            g_campaign = if g_phase == 0 {
+                0
+            } else if g_phase_raw == 4 or g_phase == g_phase_raw {
+                g_campaign_raw
+            } else {
+                0
+            }
+            g_round = if g_phase == 1 or g_phase == 2 or g_phase == 3 { g_round_raw } else { 0 }
+            g_correct = if g_phase == 1 {
+                g_prelim_correct
+            } else if g_phase == 2 {
+                if g_correct_raw < 3 { 3 } else { g_correct_raw }
+            } else if g_phase == 3 {
+                g_round - 3
+            } else {
+                0
+            }
+            g_wrong = if g_phase == 1 { (g_round - 1) - g_correct } else { 0 }
+            g_lives = if g_phase == 1 {
+                3 - g_wrong
+            } else if g_phase == 2 {
+                g_correct - 2
+            } else {
+                0
+            }
+            g_streak = if g_phase == 2 and g_correct == 5 {
+                5
+            } else if g_phase == 1 and g_wrong == 0 {
+                g_correct
+            } else if g_phase == 1 or g_phase == 2 {
+                if g_streak_raw > g_correct { g_correct } else { g_streak_raw }
+            } else {
+                0
+            }
+            g_score_cap_val = g_score_cap(g_campaign, g_correct)
+            g_score = if g_phase == 1 or g_phase == 2 or g_phase == 3 {
+                if g_score_raw > g_score_cap_val { g_score_cap_val } else { g_score_raw }
+            } else {
+                0
+            }
+            restored_model = {
                 lines: restored_lines,
                 command,
                 message: if msg == "" { help } else { msg },
@@ -1241,21 +1367,27 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
                 pinned,
                 ws_rev,
                 ws_history,
-                game_phase: if g_state_valid { g_phase_raw } else { 4 },
-                game_campaign: g_campaign_raw,
-                game_round: g_round_raw,
-                game_score: json_u64(doc, "game_score", 100000),
-                game_lives: json_u64(doc, "game_lives", 3),
-                game_streak: json_u64(doc, "game_streak", 5),
-                game_correct: json_u64(doc, "game_correct", 5),
-                game_hinted: json_bool(doc, "game_hinted"),
-                game_can_undo: json_bool(doc, "game_can_undo") and g_prev_round_raw >= 1 and g_prev_round_raw <= 5,
-                game_prev_round: g_prev_round_raw,
-                game_prev_score: json_u64(doc, "game_prev_score", 100000),
-                game_prev_lives: json_u64(doc, "game_prev_lives", 3),
-                game_prev_streak: json_u64(doc, "game_prev_streak", 5),
-                game_prev_correct: json_u64(doc, "game_prev_correct", 5),
-                game_prev_hinted: json_bool(doc, "game_prev_hinted"),
+                game_phase: g_phase,
+                game_campaign: g_campaign,
+                game_round: g_round,
+                game_score: g_score,
+                game_lives: g_lives,
+                game_streak: g_streak,
+                game_correct: g_correct,
+                game_hinted: if g_phase == 1 or g_phase == 2 or g_phase == 3 { g_hinted_raw } else { Bool.False },
+                game_can_undo: Bool.False,
+                game_prev_round: 0,
+                game_prev_score: 0,
+                game_prev_lives: 0,
+                game_prev_streak: 0,
+                game_prev_correct: 0,
+                game_prev_hinted: Bool.False,
+                game_seed: g_seed_raw,
+            }
+            if g_phase == 1 or g_phase == 2 or g_phase == 3 {
+                { ..restored_model, lines: g_lines(restored_model) }
+            } else {
+                restored_model
             }
         }
     }
@@ -1381,14 +1513,14 @@ expect {
     and won.game_correct == 5
     and List.contains(lines(won), "Challenge won: 5/5 correct.")
     and List.contains(lines(won), "Grade A - final score 870.")
-    and List.contains(lines(won), g_buttons)
+    and Str.contains(view(won), "Buttons: [Next] [Play] [Quit] [Help]")
 }
 
 expect {
     hurt = List.fold(["play", "2", "1"], init(0), |m, c| update(m, 1, c))
     lost = update(hurt, 1, "1")
     hurt.game_lives == 1
-    and List.contains(lines(hurt), "Danger: last life - one more miss ends the run.")
+    and List.contains(lines(hurt), "DANGER: last life - one more miss ends the run.")
     and lost.game_phase == 3
     and lost.game_round == 3
     and lost.game_lives == 0
@@ -1412,30 +1544,32 @@ expect {
     undone = update(missed, 1, "undo")
     twice = update(undone, 1, "undo")
     missed.game_lives == 2 and missed.game_round == 3 and missed.game_streak == 0
+    and !undone.ok
     and undone.game_phase == 1
-    and undone.game_round == 2
+    and undone.game_round == 3
     and undone.game_score == 100
-    and undone.game_lives == 3
-    and undone.game_streak == 1
+    and undone.game_lives == 2
+    and undone.game_streak == 0
     and undone.game_correct == 1
     and !undone.game_can_undo
-    and !twice.ok and twice.game_score == 100 and twice.game_round == 2
+    and Str.contains(undone.message, "Answers are final")
+    and !twice.ok and twice.game_score == 100 and twice.game_round == 3
 }
 
 expect {
     won = List.fold(["play", "1", "3", "2", "1", "3"], init(0), |m, c| update(m, 1, c))
     back = update(won, 1, "undo")
-    reworn = update(back, 1, "3")
-    back.game_phase == 1 and back.game_round == 5 and back.game_score == 610 and back.game_correct == 4
-    and reworn.game_phase == 2 and reworn.game_score == 870
+    harder = update(back, 1, "next")
+    !back.ok and back.game_phase == 2 and back.game_round == 5 and back.game_score == 870 and back.game_correct == 5
+    and harder.game_phase == 1 and harder.game_campaign == 2 and harder.game_round == 1
 }
 
 expect {
     lost = List.fold(["play", "2", "1", "1"], init(0), |m, c| update(m, 1, c))
-    revived = update(lost, 1, "undo")
-    saved = update(revived, 1, "2")
-    revived.game_phase == 1 and revived.game_lives == 1 and revived.game_round == 3
-    and saved.game_round == 4 and saved.game_correct == 1
+    refused = update(lost, 1, "undo")
+    retry = update(refused, 1, "play")
+    !refused.ok and refused.game_phase == 3 and refused.game_lives == 0 and refused.game_round == 3
+    and retry.game_phase == 1 and retry.game_campaign == 1 and retry.game_round == 1 and retry.game_lives == 3
 }
 
 expect {
@@ -1485,7 +1619,7 @@ expect {
     Str.starts_with(snap, "{")
     and restore(snap) == mid
     and Str.contains(records(mid), "\"game\":{\"phase\":\"active\",\"campaign\":1,\"round\":2,\"score\":70")
-    and Str.contains(view(mid), g_buttons)
+    and Str.contains(view(mid), "Buttons: [1] [2] [3] [Hint] [Undo] [Quit] [Help]")
 }
 
 expect {
@@ -1498,8 +1632,8 @@ expect {
     and legacy_json.command == "hash abc"
 }
 
-expect Str.contains(view(init(0)), "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]")
-    and List.contains(lines(update(init(0), 1, "play")), g_buttons)
+expect Str.contains(view(init(0)), "Buttons: [Play] [Example] [Help]")
+    and Str.contains(view(update(init(0), 1, "play")), "Buttons: [1] [2] [3] [Hint] [Undo] [Quit] [Help]")
 
 expect {
     idle = update(init(0), 1, "answer 1")
@@ -1513,7 +1647,95 @@ expect {
     playing = update(init(0), 1, "play")
     hashed = update(playing, 1, "hash abc")
     answered = update(hashed, 1, "1")
-    hashed.game_phase == 1 and hashed.game_round == 1
-    and lines(hashed) == lines(update(init(0), 1, "hash abc"))
+    quit = update(answered, 1, "quit")
+    hashed2 = update(quit, 1, "hash abc")
+    !hashed.ok and hashed.game_phase == 1 and hashed.game_round == 1
+    and Str.contains(hashed.message, "paused during a challenge")
+    and List.contains(lines(hashed), "A digest has 32 hex digits. Which algorithm made it?")
     and answered.game_round == 2 and answered.game_score == 100
+    and hashed2.ok and lines(hashed2) == lines(update(init(0), 1, "hash abc"))
+}
+
+## ---- Second-pass oracles: buttons, casing, arity, hint price, leaks, forge --
+
+expect {
+    played = update(init(0), 1, "Play")
+    bracketed = update(init(0), 1, "[Play]")
+    example = update(init(0), 1, "Example")
+    helped = update(init(0), 1, "[Help]")
+    hashed = update(init(0), 1, "HASH ABC")
+    played.game_phase == 1 and played.game_round == 1
+    and bracketed.game_phase == 1
+    and example.ok and List.contains(lines(example), "3 bytes")
+    and helped.ok and Str.contains(helped.message, "Text is hashed as UTF-8")
+    and hashed.ok and hashed.command == "HASH ABC" and List.contains(lines(hashed), "3 bytes")
+    and Str.contains(view(played), "Buttons: [1] [2] [3] [Hint] [Undo] [Quit] [Help]")
+}
+
+expect {
+    playing = update(init(0), 1, "play")
+    hinted = update(playing, 1, "Hint")
+    answered = update(hinted, 1, "1")
+    paid = update(answered, 1, "hint")
+    !hinted.ok and hinted.game_score == 0 and !hinted.game_hinted
+    and Str.contains(hinted.message, "never free")
+    and answered.game_score == 100 and answered.game_round == 2
+    and paid.ok and paid.game_score == 70 and paid.game_hinted
+}
+
+expect {
+    saved = List.fold(["hash abc", "save p1"], init(0), |m, c| update(m, 1, c))
+    junk = update(saved, 1, "reset junk")
+    cleared = update(saved, 1, "RESET")
+    loaded = update(cleared, 1, "load p1")
+    help_junk = update(saved, 1, "help junk")
+    example_junk = update(saved, 1, "example junk")
+    unknown = update(saved, 1, "whirlpool abc")
+    !junk.ok and lines(junk) == lines(saved) and List.len(junk.presets) == 1
+    and cleared.ok and cleared.command == "" and lines(cleared) == [] and List.len(cleared.presets) == 1
+    and loaded.ok and lines(loaded) == lines(update(init(0), 1, "hash abc"))
+    and !help_junk.ok and !example_junk.ok
+    and !unknown.ok and Str.contains(unknown.message, "Unknown command 'whirlpool'")
+    and !update(init(0), 1, "hmac Jefe").ok
+}
+
+expect {
+    playing = List.fold(["play", "1"], init(0), |m, c| update(m, 1, c))
+    reset = update(playing, 1, "reset")
+    leaked = update(playing, 1, "example")
+    extra = update(playing, 1, "hint junk")
+    reset.ok and reset.game_phase == 1 and reset.game_round == 2 and reset.game_score == 100
+    and List.contains(lines(reset), "Goal: finish round 5 with at least 3/5 correct and a life left to win; grade A needs 750 points. Hint costs 30 points.")
+    and !leaked.ok and leaked.game_round == 2
+    and !extra.ok and extra.game_score == 100 and !extra.game_hinted
+}
+
+expect {
+    seeded = update(init(1), 1, "play")
+    answered = update(seeded, 1, "3")
+    List.contains(lines(seeded), "1) SHA-1")
+    and List.contains(lines(seeded), "3) MD5")
+    and answered.game_score == 100 and answered.game_round == 2 and answered.game_correct == 1
+    and restore(snapshot(answered)) == answered
+}
+
+expect {
+    won = List.fold(["play", "1", "3", "2", "1", "3", "next"], init(0), |m, c| update(m, 1, c))
+    quit = update(won, 1, "quit")
+    replay = update(quit, 1, "play")
+    won.game_campaign == 2 and quit.game_phase == 4
+    and replay.game_phase == 1 and replay.game_campaign == 2 and replay.game_round == 1
+}
+
+expect {
+    f1 = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"hash-checksum\",\"command\":\"3\",\"lines\":[\"forged\"],\"message\":\"m\",\"ok\":true,\"pinned\":false,\"ws_rev\":1,\"manifest\":[],\"presets\":[],\"history\":[],\"game_phase\":2,\"game_campaign\":1,\"game_round\":5,\"game_score\":100000,\"game_lives\":3,\"game_streak\":5,\"game_correct\":5,\"game_hinted\":false,\"game_can_undo\":true,\"game_prev_round\":5,\"game_prev_score\":999,\"game_prev_lives\":3,\"game_prev_streak\":4,\"game_prev_correct\":4,\"game_prev_hinted\":false}")
+    f2 = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"hash-checksum\",\"command\":\"3\",\"lines\":[],\"message\":\"m\",\"ok\":true,\"pinned\":false,\"ws_rev\":1,\"manifest\":[],\"presets\":[],\"history\":[],\"game_phase\":2,\"game_campaign\":1,\"game_round\":5,\"game_score\":100000,\"game_lives\":3,\"game_streak\":0,\"game_correct\":0,\"game_hinted\":false,\"game_can_undo\":false}")
+    f3 = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"hash-checksum\",\"command\":\"1\",\"lines\":[],\"message\":\"m\",\"ok\":true,\"pinned\":false,\"ws_rev\":1,\"manifest\":[],\"presets\":[],\"history\":[],\"game_phase\":1,\"game_campaign\":1,\"game_round\":5,\"game_score\":999,\"game_lives\":3,\"game_streak\":0,\"game_correct\":0,\"game_hinted\":false,\"game_can_undo\":false}")
+    f4 = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"hash-checksum\",\"command\":\"1\",\"lines\":[],\"message\":\"m\",\"ok\":true,\"pinned\":false,\"ws_rev\":1,\"manifest\":[],\"presets\":[],\"history\":[],\"game_phase\":1,\"game_campaign\":1,\"game_round\":2,\"game_score\":999,\"game_lives\":0,\"game_streak\":5,\"game_correct\":5,\"game_hinted\":false,\"game_can_undo\":true}")
+    f1.game_phase == 2 and f1.game_score == 870 and f1.game_correct == 5 and f1.game_lives == 3
+    and !f1.game_can_undo and f1.game_prev_score == 0
+    and !List.contains(lines(f1), "forged")
+    and f2.game_phase == 2 and f2.game_correct == 3 and f2.game_lives == 1 and f2.game_score == 580
+    and f3.game_phase == 4 and f3.game_round == 0 and f3.game_score == 0 and f3.game_correct == 0 and f3.game_campaign == 0
+    and f4.game_phase == 1 and f4.game_correct == 1 and f4.game_lives == 3 and f4.game_streak == 1 and f4.game_score == 220 and !f4.game_can_undo
 }
