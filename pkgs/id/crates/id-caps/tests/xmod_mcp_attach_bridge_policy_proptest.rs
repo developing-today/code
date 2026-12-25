@@ -96,7 +96,12 @@ proptest! {
             command: extra_desc,
             ceiling: "presence".to_owned(),
         });
-        prop_assert!(BridgeSession::start(&bad_defs).is_err());
+        // Main's fail-closed point is definition pinning: the v1 set never
+        // contains a forbidden name, and a live session refuses (and
+        // terminates on) any definition list that drifts from the pinned
+        // set, including one carrying a forbidden name.
+        prop_assert!(!defs.iter().any(|d| d.name == forbidden_name));
+        prop_assert!(session.verify_definitions(&bad_defs).is_err());
     }
 
     #[test]

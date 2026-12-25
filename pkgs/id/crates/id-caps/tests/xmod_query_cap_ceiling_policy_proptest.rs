@@ -125,11 +125,14 @@ proptest! {
         let res = serve_classified(&cap, &q, &snap, &Profile::INITIAL, 500, &ctx);
         let should_allow =
             clearance >= data_sens && !(origin == QueryOrigin::Remote && data_sens == QuerySensitivity::S3);
+        // Main's classified serve withholds by returning an empty page,
+        // never an error and never the rows (see query_cap_proptest's
+        // classified_serve_never_widens_cap_authority on main).
         if should_allow {
             let page = res.unwrap();
             prop_assert_eq!(page.rows.len(), 1);
         } else {
-            prop_assert!(res.is_err());
+            prop_assert_eq!(res.unwrap().rows.len(), 0);
         }
     }
 
@@ -149,7 +152,7 @@ proptest! {
         if clearance >= QuerySensitivity::S2 {
             prop_assert_eq!(res.unwrap().rows.len(), 1);
         } else {
-            prop_assert!(res.is_err());
+            prop_assert_eq!(res.unwrap().rows.len(), 0);
         }
     }
 
