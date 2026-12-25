@@ -1,0 +1,72 @@
+# ZZT-OOP platform declaration (Epic #31813, issue #31706).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room classic ZZT binary world parser and ZZT-OOP interpreter with dual
+# rendering: 640x400 RGBA character-tile framebuffer (80x25 cells of 8x16) and
+# 80x25 terminal/line-mode text screen. Uses asiekierka/reconstruction-of-zzt
+# (MIT) strictly as behavioral reference; excludes TOOLS/LZEXE.EXE,
+# TOOLS/LZEXE.DOC, BUILD.BAT, and RES/DEMO.ZZT.
+
+format_version = 1
+kind = "platform"
+name = "zzt"
+display_name = "ZZT-OOP world engine (clean-room classic)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[components.vm]
+kind = "oop-world-vm"
+board_width = 60
+board_height = 25
+max_boards = 100
+max_stats_per_board = 151
+instruction_step = false
+max_fuel_per_turn = 10000
+
+[components.display]
+kind = "tile-text"
+columns = 80
+rows = 25
+cell_width = 8
+cell_height = 16
+width = 640
+height = 400
+palette_colors = 16
+frame_rate_hz = 18
+
+[components.cartridge]
+kind = "world"
+format = "zzt"
+max_bytes = 524288
+max_rle_tiles = 1500
+
+[components.input]
+kind = "keyboard"
+directions = ["up", "down", "left", "right"]
+actions = ["shoot", "torch", "enter", "escape"]
+
+[components.audio]
+kind = "tone"
+channels = 1
+mode = "muted-metadata-ring"
+
+[capabilities]
+required = [
+  "display.tile-text",
+  "input.keyboard",
+  "program.world",
+  "step.turn",
+]
+optional = [
+  "audio.tone",
+]
+
+[specializations]
+optional = ["audio.tone"]
+
+[performance]
+class = "ecs-turn-based"
+iteration = "bounded-oop-cycle-budget-per-tick"

@@ -5,6 +5,7 @@
 # never refunded, the bot only ever plays B in vsai mode, and changing the
 # mode or difficulty starts a fresh game so a setup cannot be swapped
 # mid-match to dodge a losing position.
+import lib.RocNum
 import lib.RocText
 
 Model : {
@@ -132,9 +133,6 @@ score = |boxes, side| List.len(List.keep_if(boxes, |owner| owner == side))
 hot_count : List(Str), U64 -> U64
 hot_count = |edges, dim|
     List.len(List.keep_if(indices(box_count(dim)), |b| hot_box(edges, dim, b)))
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
 
 # --- Initialization and Core State Transitions ---
 
@@ -303,8 +301,8 @@ commit = |m, i| {
         run_len = if bonus == 0 { 0 }
             else if m.run_owner == m.side { m.run_len + bonus }
             else { bonus }
-        a_best = if m.side == "A" and bonus > 0 { max_u64(m.a_best, run_len) } else { m.a_best }
-        b_best = if m.side == "B" and bonus > 0 { max_u64(m.b_best, run_len) } else { m.b_best }
+        a_best = if m.side == "A" and bonus > 0 { RocNum.max_u64(m.a_best, run_len) } else { m.a_best }
+        b_best = if m.side == "B" and bonus > 0 { RocNum.max_u64(m.b_best, run_len) } else { m.b_best }
         note = if done { "Festival over / reset to replay" }
             else if bonus == 2 { "Two lanterns! Play again" }
             else if bonus == 1 { "One lantern! Play again" }
@@ -876,7 +874,7 @@ compose_body : Model -> Str
 compose_body = |m| {
     g_lines = grid_lines(m)
     s_lines = sidebar_lines(m)
-    rows = max_u64(List.len(g_lines), List.len(s_lines))
+    rows = RocNum.max_u64(List.len(g_lines), List.len(s_lines))
     col_w = m.dim * 6 + 4
     merged = List.map_with_index(List.repeat(0, rows), |_, i| {
         left = match List.get(g_lines, i) {
@@ -1067,7 +1065,6 @@ restore_v2 = |bytes, text| {
         }
     }
 }
-
 
 digit_at : List(U8), U64 -> U64
 digit_at = |bytes, i|

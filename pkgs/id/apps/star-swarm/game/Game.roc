@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.Screen
 import lib.Key
@@ -592,7 +593,7 @@ start_wave = |model, wave, start_cues| {
 restart_game : Model -> Model
 restart_game = |model| {
     fresh = init(model.seed)
-    { ..fresh, best_score: max_u64(model.best_score, model.score) }
+    { ..fresh, best_score: RocNum.max_u64(model.best_score, model.score) }
 }
 
 # --- update & input handling -------------------------------------------------
@@ -1076,8 +1077,8 @@ enemy_hit_radius = |enemy|
 bullet_hits_enemy : Bullet, Enemy -> Bool
 bullet_hits_enemy = |bullet, enemy| {
     rad = enemy_hit_radius(enemy)
-    dx = abs_diff(bullet.x, enemy.x)
-    dy = abs_diff(bullet.y, enemy.y)
+    dx = RocNum.abs_diff(bullet.x, enemy.x)
+    dy = RocNum.abs_diff(bullet.y, enemy.y)
     dx <= rad and dy == 0
 }
 
@@ -1152,9 +1153,9 @@ award_enemy_kill = |model, enemy, via_emp| {
     } else {
         0
     }
-    boss_bonus = if enemy.kind == kind_queen { 1000 * max_u64(1, model.wave / 4) } else { 0 }
+    boss_bonus = if enemy.kind == kind_queen { 1000 * RocNum.max_u64(1, model.wave / 4) } else { 0 }
     next_score = model.score + dual_scaled + rescue_bonus + boss_bonus
-    next_best = max_u64(model.best_score, next_score)
+    next_best = RocNum.max_u64(model.best_score, next_score)
     next_dual = if rescued { Bool.True } else { model.dual_fighter }
     next_player_x = if rescued {
         clamp(model.player_x, player_min_x(next_dual), player_max_x(next_dual))
@@ -1247,7 +1248,7 @@ step_enemy_bullets = |model| {
 hits_player_span : U64, U64, Bool -> Bool
 hits_player_span = |bx, px, dual| {
     rad = if dual { 2 } else { 1 }
-    abs_diff(bx, px) <= rad
+    RocNum.abs_diff(bx, px) <= rad
 }
 
 apply_player_hit : Model -> Model
@@ -1480,7 +1481,7 @@ step_diving_enemy = |model, enemy| {
         drift_base = if enemy.x < model.player_x { enemy.x + 1 } else if enemy.x > model.player_x { enemy.x - 1 } else { enemy.x }
         nx = shift_clamped(drift_base, swerve, 1, field_width - 2)
         if ny >= player_row {
-            collided = abs_diff(nx, model.player_x) <= (if model.dual_fighter { 2 } else { 1 })
+            collided = RocNum.abs_diff(nx, model.player_x) <= (if model.dual_fighter { 2 } else { 1 })
             hit_state = if collided { apply_player_hit(model) } else { model }
             { state: hit_state, enemy: Ok({ ..enemy, x: nx, y: 1, state: st_return, phase_tick: 0 }) }
         } else {
@@ -1545,7 +1546,7 @@ launch_wing = |model, leader| {
     res = List.fold(model.enemies, { escorts: 0, list: [] }, |acc, e| {
         if e.id == leader.id {
             { escorts: acc.escorts, list: List.append(acc.list, { ..e, state: st_dive, phase_tick: 0 }) }
-        } else if is_flag and e.kind == kind_drone and e.state == st_formation and acc.escorts < 2 and abs_diff(e.home_x, leader.home_x) <= 12 {
+        } else if is_flag and e.kind == kind_drone and e.state == st_formation and acc.escorts < 2 and RocNum.abs_diff(e.home_x, leader.home_x) <= 12 {
             { escorts: acc.escorts + 1, list: List.append(acc.list, { ..e, state: st_dive, phase_tick: 0 }) }
         } else {
             { escorts: acc.escorts, list: List.append(acc.list, e) }
@@ -1565,7 +1566,7 @@ resolve_tractor_beam = |model|
             match acc {
                 Ok(_) => acc
                 Err(_) =>
-                    if e.state == st_beam and e.phase_tick >= 2 and abs_diff(e.x, model.player_x) <= 1 {
+                    if e.state == st_beam and e.phase_tick >= 2 and RocNum.abs_diff(e.x, model.player_x) <= 1 {
                         Ok(e.id)
                     } else {
                         Err({})
@@ -1735,7 +1736,7 @@ check_wave_end = |model|
             ..model,
             phase: "won",
             score: next_score,
-            best_score: max_u64(model.best_score, next_score),
+            best_score: RocNum.max_u64(model.best_score, next_score),
             lives: next_lives,
             banner: banner,
             banner_ticks: 999,
@@ -1792,7 +1793,7 @@ frame = |model| {
     } else {
         stars
     }
-    hud = "SC ${model.score.to_str()} HI ${model.best_score.to_str()} LV ${model.lives.to_str()} W${model.wave.to_str()} EMP ${model.emp_charges.to_str()} x${max_u64(1, model.combo).to_str()}"
+    hud = "SC ${model.score.to_str()} HI ${model.best_score.to_str()} LV ${model.lives.to_str()} W${model.wave.to_str()} EMP ${model.emp_charges.to_str()} x${RocNum.max_u64(1, model.combo).to_str()}"
     with_hud = Screen.put_text(flashed, 0, 0, hud, { fg: 231, bg: 0, bold: Bool.True })
     status = build_status_line(model)
     status_color = if Str.contains(status, "DANGER") { 196 } else if model.stage_kind == "boss" { 196 } else if model.stage_kind == "challenge" { 226 } else { 45 }
@@ -1853,11 +1854,11 @@ danger_warning = |model|
         ""
     } else if !model.dual_fighter and !model.captured_active and List.any(model.enemies, |e| e.state == st_beam and e.phase_tick < 2) {
         "DANGER: TRACTOR BEAM CHARGING - MOVE!"
-    } else if !model.dual_fighter and !model.captured_active and List.any(model.enemies, |e| e.state == st_beam and abs_diff(e.x, model.player_x) <= 2) {
+    } else if !model.dual_fighter and !model.captured_active and List.any(model.enemies, |e| e.state == st_beam and RocNum.abs_diff(e.x, model.player_x) <= 2) {
         "DANGER: TRACTOR BEAM - MOVE OFF BEAM!"
     } else if List.any(model.bullets, |b| b.from_enemy and b.y + 3 >= player_row and b.y <= player_row and hits_player_span(b.x, model.player_x, model.dual_fighter)) {
         "DANGER: INCOMING FIRE - MOVE!"
-    } else if List.any(model.enemies, |e| e.state == st_dive and e.y + 4 >= player_row and abs_diff(e.x, model.player_x) <= 3) {
+    } else if List.any(model.enemies, |e| e.state == st_dive and e.y + 4 >= player_row and RocNum.abs_diff(e.x, model.player_x) <= 3) {
         "DANGER: DIVER INBOUND - MOVE OR [EMP]!"
     } else if model.lives <= 1 and List.any(model.enemies, |e| e.state == st_dive or e.state == st_beam) {
         "DANGER: LAST SHIP - DODGE, SAVE [EMP]!"
@@ -2469,12 +2470,6 @@ xorshift = |state| {
     b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
     U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
 
 clamp : U64, U64, U64 -> U64
 clamp = |val, lo, hi|

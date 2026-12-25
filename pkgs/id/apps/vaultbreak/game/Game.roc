@@ -1,3 +1,4 @@
+import lib.RocNum
 import replay.Overlay
 import spatial.GridLine
 import spatial.Visibility
@@ -173,11 +174,8 @@ cell_index = |x, y| y * grid_w + x
 in_bounds : U64, U64 -> Bool
 in_bounds = |x, y| x < grid_w and y < grid_h
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
-
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |ax, ay, bx, by| abs_diff(ax, bx) + abs_diff(ay, by)
+manhattan = |ax, ay, bx, by| RocNum.abs_diff(ax, bx) + RocNum.abs_diff(ay, by)
 
 step_rng : U64 -> U64
 step_rng = |state|
