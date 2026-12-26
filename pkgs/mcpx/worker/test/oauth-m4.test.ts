@@ -24,6 +24,7 @@ import {
   type TokenRecord,
 } from "../src/oauth";
 import { MemoryKV } from "./memory-kv";
+import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "../src/launchpad-mcp";
 
 const TEAM_DOMAIN = "team.example.com";
 const AUD = "authorize-app-aud";
@@ -80,11 +81,27 @@ async function accessJwt(claims: Record<string, unknown> = {}): Promise<string> 
 
 function stubFetch() {
   const bridgeCalls: Array<{ url: string; body: string }> = [];
+  const catalogCalls: RequestInit[] = [];
   const fetchStub = vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input instanceof URL ? input.href : input);
     if (url.startsWith(`https://${TEAM_DOMAIN}/`)) {
       return new Response(JSON.stringify(jwks), {
         headers: { "content-type": "application/json" },
+      });
+    }
+    if (url === "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json") {
+      catalogCalls.push(init ?? {});
+      return Response.json([{ id: "test-game", title: "Test Game", service: false, launch: "https://ignored.test/" }]);
+    }
+    if (url.startsWith("https://fleet-hosted.developing-today.workers.dev/v1/mcp/tools")) {
+      return Response.json({
+        ok: true,
+        tools: [{
+          name: "fleet.enrollment.status",
+          scope: "fleet:read",
+          description: "Fleet status fixture",
+          inputSchema: { type: "object" },
+        }],
       });
     }
     if (url.startsWith("https://mcpx-link.security.cab/")) {
@@ -97,7 +114,7 @@ function stubFetch() {
     throw new Error(`unexpected fetch: ${url}`);
   });
   vi.stubGlobal("fetch", fetchStub);
-  return { fetchStub, bridgeCalls };
+  return { fetchStub, bridgeCalls, catalogCalls };
 }
 
 afterEach(() => {
@@ -806,6 +823,143 @@ describe("F21: revocation, logout & replay family burn", () => {
 });
 
 // ---------------------------------------------------------------------------
+describe("private Launchpad catalog enrollment and routing", () => {
+  const call = {
+    jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: { name: LAUNCHPAD_CATALOG_TOOL, arguments: { query: "game" } },
+  };
+
+  it("discovers the catalog only for an explicitly approved owner token; catalog-only initialization needs no bridge", async () => {
+    const { env } = makeTestEnv();
+    const { catalogCalls, bridgeCalls } = stubFetch();
+    const { tokenRes } = await authorizeAndExchange(env, {
+      scope: LAUNCHPAD_CATALOG_SCOPE,
+      capabilities: LAUNCHPAD_CATALOG_TOOL,
+    });
+    expect(tokenRes.status).toBe(200);
+    const { access_token } = (await tokenRes.json()) as { access_token: string };
+    const standalone = { ...env, ACCESS_CLIENT_ID: "", ACCESS_CLIENT_SECRET: "" };
+    expect((await worker.fetch(mcpPost("/mcp", access_token, {
+      jsonrpc: "2.0", id: 1, method: "initialize",
+    }), standalone)).status).toBe(200);
+    const list = await worker.fetch(mcpPost("/mcp", access_token), standalone);
+    expect(list.status).toBe(200);
+    expect(await list.json()).toMatchObject({ result: { tools: [{ name: LAUNCHPAD_CATALOG_TOOL }] } });
+    const result = await worker.fetch(mcpPost("/mcp", access_token, call), standalone);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ result: { structuredContent: { results: [
+      { id: "test-game", title: "Test Game", launch_path: "/try/player/?app=test-game" },
+    ] } } });
+    expect(bridgeCalls).toHaveLength(0);
+    expect(catalogCalls).toHaveLength(1);
+    expect(new Headers(catalogCalls[0]?.headers).has("authorization")).toBe(false);
+    expect(new Headers(catalogCalls[0]?.headers).has("cookie")).toBe(false);
+  });
+
+  it("rejects a partial approval request and does not upgrade legacy or unmarked tokens", async () => {
+    const { env, kv } = makeTestEnv();
+    const { catalogCalls, bridgeCalls } = stubFetch();
+    const clientId = await registerClient(env);
+    const pkce = await pkcePair();
+    const jwt = await accessJwt();
+    for (const extra of [
+      { scope: LAUNCHPAD_CATALOG_SCOPE, capabilities: "" },
+      { scope: "mcpx", capabilities: LAUNCHPAD_CATALOG_TOOL },
+      { scope: LAUNCHPAD_CATALOG_SCOPE, capabilities: "launchpad.*" },
+    ]) {
+      const page = await worker.fetch(new Request(buildAuthorizeUrl(clientId, pkce.challenge, extra), {
+        headers: { "cf-access-jwt-assertion": jwt },
+      }), env);
+      expect(page.status).toBe(400);
+    }
+    const noOwnerToken = "fixture-unmarked-launchpad-access";
+    const now = Math.floor(Date.now() / 1000);
+    await kv.put("at:" + await sha256Hex(noOwnerToken), JSON.stringify({
+      client_id: clientId, agent_id: "agt_unmarked", seat: "unmarked",
+      resource: RESOURCE, scope: LAUNCHPAD_CATALOG_SCOPE,
+      repos: [], installations: [], capabilities: [LAUNCHPAD_CATALOG_TOOL],
+      family_id: "fam_unmarked", issued_at: now, expires_at: now + 60,
+    } satisfies TokenRecord));
+    for (const key of [noOwnerToken, env.MACHINE_BEARER!]) {
+      expect((await worker.fetch(mcpPost("/mcp", key, call), env)).status).toBe(403);
+    }
+    expect((await worker.fetch(mcpPost("/mcp", "not-a-token", call), env)).status).toBe(401);
+    expect(catalogCalls).toHaveLength(0);
+    expect(bridgeCalls).toHaveLength(0);
+  });
+
+  it("preserves mixed bridge and Fleet discovery and permanently drops the owner grant on refresh downscope", async () => {
+    const { env } = makeTestEnv();
+    env.FLEET_HOSTED_BASE = "https://fleet-hosted.developing-today.workers.dev";
+    env.FLEET_HOSTED_SERVICE_TOKEN = "fixture-fleet-upstream-token";
+    const { catalogCalls, bridgeCalls } = stubFetch();
+    const { clientId, tokenRes } = await authorizeAndExchange(env, {
+      scope: "mcpx fleet:read " + LAUNCHPAD_CATALOG_SCOPE,
+      capabilities: "mcpx:discovery,fleet.enrollment.status," + LAUNCHPAD_CATALOG_TOOL,
+      repos: "developing-today/code",
+    });
+    expect(tokenRes.status).toBe(200);
+    const tokens = (await tokenRes.json()) as { access_token: string; refresh_token: string };
+    const list = await worker.fetch(mcpPost("/mcp", tokens.access_token), env);
+    expect(list.status).toBe(200);
+    const body = (await list.json()) as { result: { tools: { name: string }[] } };
+    expect(body.result.tools.map(it => it.name)).toContain("mcpx_namespaces");
+    expect(body.result.tools.map(it => it.name)).toContain("fleet.enrollment.status");
+    expect(body.result.tools.map(it => it.name)).toContain(LAUNCHPAD_CATALOG_TOOL);
+    expect(bridgeCalls).toHaveLength(1);
+    const refresh = (token: string, scope: string) => worker.fetch(new Request("https://mcpx.security.cab/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token, client_id: clientId, scope }),
+    }), env);
+    const narrowed = await refresh(tokens.refresh_token, "mcpx");
+    expect(narrowed.status).toBe(200);
+    const after = (await narrowed.json()) as { access_token: string; refresh_token: string };
+    const auth = await authenticateAccessToken(mcpPost("/mcp", after.access_token), env);
+    expect(auth.ok && auth.token.launchpad_owner_grant).toBeUndefined();
+    expect((await worker.fetch(mcpPost("/mcp", after.access_token, call), env)).status).toBe(403);
+    expect((await refresh(after.refresh_token, LAUNCHPAD_CATALOG_SCOPE)).status).toBe(400);
+    expect(catalogCalls).toHaveLength(0);
+  });
+
+  it("requires Access-authorized bootstrap mint and binds the private exchange to its client", async () => {
+    const { env } = makeTestEnv();
+    const { catalogCalls } = stubFetch();
+    const mint = (jwt: string, extra: Record<string, unknown> = {}) => worker.fetch(
+      new Request("https://mcpx.security.cab/oauth/bootstrap/mint", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-access-jwt-assertion": jwt },
+        body: JSON.stringify({
+          seat: "launchpad-fixture",
+          client_id: "fixture-cli",
+          scope: LAUNCHPAD_CATALOG_SCOPE,
+          capabilities: [LAUNCHPAD_CATALOG_TOOL],
+          ...extra,
+        }),
+      }), env);
+    const exchange = (bootstrap_token: string, client_id: string) => worker.fetch(
+      new Request("https://mcpx.security.cab/oauth/bootstrap/exchange", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ bootstrap_token, client_id }),
+      }), env);
+    expect((await mint(await accessJwt({ email: "nonowner@example.test" }))).status).toBe(403);
+    const jwt = await accessJwt();
+    expect((await mint(jwt, { capabilities: [] })).status).toBe(400);
+    const wrongClientMint = await mint(jwt);
+    expect(wrongClientMint.status).toBe(201);
+    const wrongClient = (await wrongClientMint.json()) as { bootstrap_token: string };
+    expect((await exchange(wrongClient.bootstrap_token, "different-cli")).status).toBe(400);
+    const validMint = await mint(jwt);
+    expect(validMint.status).toBe(201);
+    const valid = (await validMint.json()) as { bootstrap_token: string };
+    const tokens = await exchange(valid.bootstrap_token, "fixture-cli");
+    expect(tokens.status).toBe(200);
+    const tokenBody = (await tokens.json()) as { access_token: string };
+    expect((await worker.fetch(mcpPost("/mcp", tokenBody.access_token, call), env)).status).toBe(200);
+    expect(catalogCalls).toHaveLength(1);
+  });
+});
+
 // F22: Noninteractive CLI bootstrap mint & exchange
 describe("F22: noninteractive CLI bootstrap mint & exchange", () => {
   it("oracle(authz): mint requires owner Access JWT; wrong email is rejected 403", async () => {
