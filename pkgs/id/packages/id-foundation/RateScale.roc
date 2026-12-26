@@ -1,5 +1,10 @@
 ## Pure deterministic integer throughput and basis-point scaling helper portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Eliminates floating-point drift when converting per-second rates to window budgets or scaling limits by basis points (`10_000 = 100%`).
+##
+## ABI drift audit (2026-12-26): pure Roc value module (`RateScale`) with no
+## direct host FFI exports and zero drift against
+## `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+## or `pkgs/id/examples/roc-stdio/platform.roc`.
 RateScale := {}.{
     ## Convert a per-second rate to a per-minute rate.
     per_second_to_per_minute : U64 -> U64

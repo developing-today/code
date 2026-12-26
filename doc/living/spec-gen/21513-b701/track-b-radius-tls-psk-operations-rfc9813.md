@@ -1,7 +1,7 @@
 # RFC 9813 Living Specification: Operational Considerations for Using TLS-PSKs with RADIUS (BCP 243)
 
 - **Batch / Track**: `21513-b701` / Track B (`B928-B930`)
-- **Primary Source**: [RFC 9813](https://www.rfc-editor.org/info/rfc9813/) (BCP 243) -- *Operational Considerations for Using TLS Pre-Shared Keys (TLS-PSKs) with RADIUS* (IETF Best Current Practice, July 2025; A. DeKok; RADEXT WG, SEC Area; DOI `10.17487/RFC9813`)
+- **Primary Source**: [RFC 9813](https://www.rfc-editor.org/info/rfc9813/) (BCP 243) -- _Operational Considerations for Using TLS Pre-Shared Keys (TLS-PSKs) with RADIUS_ (IETF Best Current Practice, July 2025; A. DeKok; RADEXT WG, SEC Area; DOI `10.17487/RFC9813`)
 - **Applies To**: RADIUS/TLS (RFC 6614) and RADIUS/DTLS (RFC 7360), referencing RFC 9257 (External PSK Guidance), RFC 9258 (TLS 1.3 External PSK Import), RFC 8446 (TLS 1.3), and RFC 9325 (BCP 195)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -20,12 +20,12 @@ RFC 9813 provides implementation and operational rules for migrating legacy RADI
 
 ### 2.2 PSK Identity Parsing, Filtering, and Resumption Safety
 
-| Control | Normative Rule |
-| --- | --- |
-| Identity Size | MUST support >= 128 octets; SHOULD reject untrusted external identities above a configured max (128..1024 octets) |
-| Untrusted Input Defense | Treat incoming PSK Identity as untrusted octets; reject/escape invalid UTF-8, NUL octets, and SQL/LDAP/REST/shell injection characters before lookup |
-| Server IP Filtering | Servers MUST filter incoming connections by allowed source IP ranges BEFORE checking PSK Identity; MUST support multiple PSK Identities behind one NAT IP and roaming clients |
-| Resumption Separation | Resumption for TLS-PSK sessions is NOT RECOMMENDED; when both coexist, servers MUST distinguish static external PSK Identities (e.g., UTF-8 NAI) from opaque non-UTF-8 resumption tickets, cap ticket/cache lifetime at <= 604,800 s (7 days), and re-evaluate authorization to prevent TOCTOU |
+| Control                 | Normative Rule                                                                                                                                                                                                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity Size           | MUST support >= 128 octets; SHOULD reject untrusted external identities above a configured max (128..1024 octets)                                                                                                                                                                              |
+| Untrusted Input Defense | Treat incoming PSK Identity as untrusted octets; reject/escape invalid UTF-8, NUL octets, and SQL/LDAP/REST/shell injection characters before lookup                                                                                                                                           |
+| Server IP Filtering     | Servers MUST filter incoming connections by allowed source IP ranges BEFORE checking PSK Identity; MUST support multiple PSK Identities behind one NAT IP and roaming clients                                                                                                                  |
+| Resumption Separation   | Resumption for TLS-PSK sessions is NOT RECOMMENDED; when both coexist, servers MUST distinguish static external PSK Identities (e.g., UTF-8 NAI) from opaque non-UTF-8 resumption tickets, cap ticket/cache lifetime at <= 604,800 s (7 days), and re-evaluate authorization to prevent TOCTOU |
 
 ## 3. Security and Platform Mapping
 

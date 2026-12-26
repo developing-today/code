@@ -35,7 +35,7 @@ For `developing-today/code`, Pubky offers an illuminating middle ground between 
 - **Storage Internals**: `pubky-homeserver` stores blobs on a filesystem behind an HTTP API while **PostgreSQL** tracks users, storage quotas, active sessions/grants, signup tokens (`Homegate` supports SMS and Lightning Network anti-spam verification), and `/events-stream` logs.
 - **Path & Namespace Rules**:
   - **`/pub/<app-domain>/...`**: Publicly readable without authentication (`PublicStorage::get` / `list`); authenticated writes require a capability covering the path.
-  - **`/priv/...` (Alpha, `v0.10.0+`)**: **Guarded Storage**—readable only with an authenticated session for the owner holding matching capabilities. **Verified security distinction:** the [Pubky Glossary](https://pubky.org/glossary/) explicitly warns that `/priv/` provides *access control, not encryption*; apps requiring confidentiality from the Homeserver operator must encrypt payloads client-side.
+  - **`/priv/...` (Alpha, `v0.10.0+`)**: **Guarded Storage**—readable only with an authenticated session for the owner holding matching capabilities. **Verified security distinction:** the [Pubky Glossary](https://pubky.org/glossary/) explicitly warns that `/priv/` provides _access control, not encryption_; apps requiring confidentiality from the Homeserver operator must encrypt payloads client-side.
   - **File vs. Prefix Conflict**: A path cannot be both a file and an implicit directory prefix (writing `/pub/app/foo/bar.json` when `/pub/app/foo` exists—or vice versa—returns `409 Conflict`).
   - **Exclusive Write Locking**: `StorageLock` provides a homeserver-granted exclusive write lock on a single file path to reduce concurrent overwrite races.
 - **Indexing via `/events-stream` & Pubky Nexus**: Aggregators like **Pubky Nexus** (`https://nexus.pubky.app/v0/...`) subscribe to Homeserver SSE feeds (`/events-stream`, updated Dec 2026 in `#924` to include `event_time`) to build global search, feeds, and notifications without owning user data.
@@ -61,15 +61,15 @@ Pubky replaced legacy cookie sessions (`PubkyCookieAuthFlow`, deprecated) with a
 
 ## Architectural Comparison (Dec 2026)
 
-| Dimension | Pubky (`v0.20.0`) | Iroh `1.7` + Willow (`Willow25`) | AT Protocol (PDS) |
-| :--- | :--- | :--- | :--- |
-| **Root Identity** | Ed25519 `pubky<z32>` (self-sovereign) | Ed25519 NodeId / NamespaceId | `did:plc` (centralized dir) or `did:web` (DNS) |
-| **Discovery** | PKARR signed records on Mainline DHT + PKDNS | PKARR / DNS / mDNS + Relay v3 | PLC directory + DNS TXT/HTTPS |
-| **Data & Sync Model** | Per-key HTTP/PubkyTLS files + PostgreSQL + SSE `/events-stream` | 3D RBSR (`Willow25`) + BLAKE3 verified blobs (`iroh-blobs`) | Signed MST Merkle repos + CAR firehose |
-| **Authorization** | Capability-scoped Grant + PoP JWS (`GrantManager`) | Meadowcap capability chains (offline delegable) | OAuth 2.1 + DPoP |
-| **Offline-First / CRDTs** | HTTP-first (no native CRDT/offline sync) | Native local-first / offline sync (+ Automerge/Keyhive) | Online PDS-first |
-| **Post-Quantum Transport** | Standard TLS (`rustls`) / Ed25519 PKARR | `X25519MLKEM768` hybrid PQ QUIC (Iroh `1.7`) | Standard TLS |
-| **Browser / Mobile Path** | `@synonymdev/pubky` (WASM + HTTP relays), RN, UniFFI (`pubky-core-ffi`) | `iroh-ffi` v2 UniFFI + Wasm WebSocket/WebTransport | Native HTTP/JSON everywhere |
+| Dimension                  | Pubky (`v0.20.0`)                                                       | Iroh `1.7` + Willow (`Willow25`)                            | AT Protocol (PDS)                              |
+| :------------------------- | :---------------------------------------------------------------------- | :---------------------------------------------------------- | :--------------------------------------------- |
+| **Root Identity**          | Ed25519 `pubky<z32>` (self-sovereign)                                   | Ed25519 NodeId / NamespaceId                                | `did:plc` (centralized dir) or `did:web` (DNS) |
+| **Discovery**              | PKARR signed records on Mainline DHT + PKDNS                            | PKARR / DNS / mDNS + Relay v3                               | PLC directory + DNS TXT/HTTPS                  |
+| **Data & Sync Model**      | Per-key HTTP/PubkyTLS files + PostgreSQL + SSE `/events-stream`         | 3D RBSR (`Willow25`) + BLAKE3 verified blobs (`iroh-blobs`) | Signed MST Merkle repos + CAR firehose         |
+| **Authorization**          | Capability-scoped Grant + PoP JWS (`GrantManager`)                      | Meadowcap capability chains (offline delegable)             | OAuth 2.1 + DPoP                               |
+| **Offline-First / CRDTs**  | HTTP-first (no native CRDT/offline sync)                                | Native local-first / offline sync (+ Automerge/Keyhive)     | Online PDS-first                               |
+| **Post-Quantum Transport** | Standard TLS (`rustls`) / Ed25519 PKARR                                 | `X25519MLKEM768` hybrid PQ QUIC (Iroh `1.7`)                | Standard TLS                                   |
+| **Browser / Mobile Path**  | `@synonymdev/pubky` (WASM + HTTP relays), RN, UniFFI (`pubky-core-ffi`) | `iroh-ffi` v2 UniFFI + Wasm WebSocket/WebTransport          | Native HTTP/JSON everywhere                    |
 
 ## Cross-Platform, Wasm & Android Implications
 

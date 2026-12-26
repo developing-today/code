@@ -33,7 +33,7 @@ Per the [`csi-driver-spiffe` documentation](https://cert-manager.io/docs/usage/c
 
 1. **CSI Driver DaemonSet (`spiffe.csi.cert-manager.io`)**:
    - Manages an in-memory `tmpfs` directory on each node so private keys **never leave the node's virtual memory** and are destroyed on pod termination.
-   - Uses **Kubernetes CSI Token Requests** to receive the mounting pod's ServiceAccount token, derives the SPIFFE ID (`spiffe://<trust-domain>/ns/<namespace>/sa/<service-account>`), generates a local keypair, and creates a `cert-manager` `CertificateRequest` in the pod's namespace *impersonating the pod's ServiceAccount*.
+   - Uses **Kubernetes CSI Token Requests** to receive the mounting pod's ServiceAccount token, derives the SPIFFE ID (`spiffe://<trust-domain>/ns/<namespace>/sa/<service-account>`), generates a local keypair, and creates a `cert-manager` `CertificateRequest` in the pod's namespace _impersonating the pod's ServiceAccount_.
    - Watches certificate expiry and rotates both key and certificate automatically; supports runtime issuer switching via `app.runtimeIssuanceConfigMap` (`issuer-name`, `issuer-kind`, `issuer-group`) and non-root container readability via `spiffe.csi.cert-manager.io/fs-group`.
    - For trust-bundle distribution, upstream explicitly recommends **`trust-manager`** rather than `csi-driver-spiffe`'s static `sourceCABundle` volume option.
 2. **Approver Deployment**:
@@ -50,14 +50,14 @@ Per [SPIRE Helm Charts Hardened](https://spiffe.io/docs/latest/spire-helm-charts
 
 ## 3. Comparative Matrix on Talos Linux
 
-| Dimension | `cert-manager v1.22` + `csi-driver-spiffe` | SPIRE Server + Agent (`helm-charts-hardened`) |
-| :--- | :--- | :--- |
-| **Operational Footprint** | Minimal: reuses existing `cert-manager` + 1 CSI DaemonSet + 1 Approver Deployment | Higher: `spire-server`, datastore, `spire-agent` DaemonSet, `spire-controller-manager`, `spiffe-csi-driver`, OIDC Discovery |
-| **Credential Delivery** | Ephemeral `tmpfs` files (`tls.crt`, `tls.key`) rotated on disk/RAM | Unix domain socket (Workload API / Envoy SDS v3) + optional `spiffe-helper` file writer |
-| **SVID Types** | X.509-SVID only | X.509-SVID, JWT-SVID (cloud IAM OIDC), experimental WIT-SVID |
-| **Public Ingress / ACME TLS** | Native (Cloudflare DNS-01, Gateway API, ARI mass-revocation) | Not a public ACME issuer (`cert-manager` is still required at the edge) |
-| **Multi-Cluster & Bare-Metal Federation** | Limited to Kubernetes pods backed by `cert-manager` issuers | Native SPIFFE bundle federation + nested SPIRE across bare-metal, VMs, and clusters |
-| **Talos Linux Caveats** | Requires `rshared` mount propagation for `Bidirectional` CSI mounts; do not co-install generic `csi-driver` (`#668`); `fs-group` required for non-root pods | Requires Privileged/restricted-adjusted pod security for `spire-agent` + `spiffe-csi-driver` socket mount; supports `tpm_devid` hardware attestation on bare-metal Talos |
+| Dimension                                 | `cert-manager v1.22` + `csi-driver-spiffe`                                                                                                                  | SPIRE Server + Agent (`helm-charts-hardened`)                                                                                                                            |
+| :---------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Operational Footprint**                 | Minimal: reuses existing `cert-manager` + 1 CSI DaemonSet + 1 Approver Deployment                                                                           | Higher: `spire-server`, datastore, `spire-agent` DaemonSet, `spire-controller-manager`, `spiffe-csi-driver`, OIDC Discovery                                              |
+| **Credential Delivery**                   | Ephemeral `tmpfs` files (`tls.crt`, `tls.key`) rotated on disk/RAM                                                                                          | Unix domain socket (Workload API / Envoy SDS v3) + optional `spiffe-helper` file writer                                                                                  |
+| **SVID Types**                            | X.509-SVID only                                                                                                                                             | X.509-SVID, JWT-SVID (cloud IAM OIDC), experimental WIT-SVID                                                                                                             |
+| **Public Ingress / ACME TLS**             | Native (Cloudflare DNS-01, Gateway API, ARI mass-revocation)                                                                                                | Not a public ACME issuer (`cert-manager` is still required at the edge)                                                                                                  |
+| **Multi-Cluster & Bare-Metal Federation** | Limited to Kubernetes pods backed by `cert-manager` issuers                                                                                                 | Native SPIFFE bundle federation + nested SPIRE across bare-metal, VMs, and clusters                                                                                      |
+| **Talos Linux Caveats**                   | Requires `rshared` mount propagation for `Bidirectional` CSI mounts; do not co-install generic `csi-driver` (`#668`); `fs-group` required for non-root pods | Requires Privileged/restricted-adjusted pod security for `spire-agent` + `spiffe-csi-driver` socket mount; supports `tpm_devid` hardware attestation on bare-metal Talos |
 
 ## 4. Security Threat Model & Operational Failure Modes
 

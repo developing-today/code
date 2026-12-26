@@ -32,14 +32,14 @@
 
 ### 1. Graphics Pipeline, Shader Stutter & Desktop Rasterizer Debugging
 
-| Change | Release / PR | Verified Technical Impact |
-| :--- | :--- | :--- |
-| **PICA200 GPU state deduplication** | `2128.0-alpha1` (`#2918`, `#2923`, `#2948`) | Reduces required shader/pipeline compilations by **up to 90%** on some titles, cutting both runtime hitching and pipeline-cache RAM. Invalidates prior shader caches on upgrade. |
-| **Half-precision (`fp16`) fragment shaders** | `2128.0-alpha1` (`#2890`) | Reported **+5% at 1x** and **+30% at 5x** resolution scale on Adreno mobile GPUs. |
-| **Vulkan 1.1 floor & blacklist reset** | `2128.0-alpha1` (`#2879`) | Declares Vulkan 1.1 minimum in manifest and clears legacy driver feature blacklists to re-audit Samsung and AYN drivers. |
-| **Rewritten Disable Right Eye Rendering** | `2127.1.1` (`#2994`) | Fixes a `2127.0` regression where disabling stereoscopic right-eye rendering broke or regressed performance; full rewrite improves per-game stability. |
-| **PICA200 accuracy & 800px homebrew** | `2128.0-alpha1` (`#2924`, `#2930`, `#2976`, `#2977`) | Fixes 800px wide-mode homebrew rendering, PICA200 viewport wrap, 16-bit color truncation/reinterpretation, shadow-rendering checks, and LCD fill crashes with 3GX plugins. |
-| **Desktop Surface Viewer & Debugger** | `2128.0-alpha1` (`#2905`) | Live inspection of rasterizer cache state and operations, plus real-time upscaled texture-pack swapping and saving. |
+| Change                                       | Release / PR                                         | Verified Technical Impact                                                                                                                                                        |
+| :------------------------------------------- | :--------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **PICA200 GPU state deduplication**          | `2128.0-alpha1` (`#2918`, `#2923`, `#2948`)          | Reduces required shader/pipeline compilations by **up to 90%** on some titles, cutting both runtime hitching and pipeline-cache RAM. Invalidates prior shader caches on upgrade. |
+| **Half-precision (`fp16`) fragment shaders** | `2128.0-alpha1` (`#2890`)                            | Reported **+5% at 1x** and **+30% at 5x** resolution scale on Adreno mobile GPUs.                                                                                                |
+| **Vulkan 1.1 floor & blacklist reset**       | `2128.0-alpha1` (`#2879`)                            | Declares Vulkan 1.1 minimum in manifest and clears legacy driver feature blacklists to re-audit Samsung and AYN drivers.                                                         |
+| **Rewritten Disable Right Eye Rendering**    | `2127.1.1` (`#2994`)                                 | Fixes a `2127.0` regression where disabling stereoscopic right-eye rendering broke or regressed performance; full rewrite improves per-game stability.                           |
+| **PICA200 accuracy & 800px homebrew**        | `2128.0-alpha1` (`#2924`, `#2930`, `#2976`, `#2977`) | Fixes 800px wide-mode homebrew rendering, PICA200 viewport wrap, 16-bit color truncation/reinterpretation, shadow-rendering checks, and LCD fill crashes with 3GX plugins.       |
+| **Desktop Surface Viewer & Debugger**        | `2128.0-alpha1` (`#2905`)                            | Live inspection of rasterizer cache state and operations, plus real-time upscaled texture-pack swapping and saving.                                                              |
 
 - **2127.1 Stability Fixes**: Restored Anime4K texture filtering on Vulkan (`#2893`), fixed an OpenGL surface-recycling regression introduced in `2126.1` (`#2889`), resolved a Vulkan Skip Duplicate Frames regression (`#2850`), and fixed libretro core unload (`#2805`), OpenGL shader cache (`#2914`), and unenabled Vulkan feature UB (`#2849`).
 
@@ -73,10 +73,10 @@
 
 ## Concrete Lessons for ROC Arcade (`#28437`) & `id` Hosts
 
-| Pattern from Azahar | Application to ROC Arcade / `id` |
-| :--- | :--- |
-| **ADPF Work-Burst Hinting (`#2706`)** | Wire Android `APerformanceHintManager` / ADPF into the ROC Arcade Android host loop so fixed-60Hz cartridges don't drop frames under Mali/Snapdragon DVFS downclocking. |
-| **Pause Audio Sinks on Background/Pause (`#2931`)** | Enforce a strict host invariant: pausing a ROC Arcade cartridge or backgrounding the Android activity must immediately pause/drain the audio sink to prevent idle wake-lock battery drain. |
+| Pattern from Azahar                                 | Application to ROC Arcade / `id`                                                                                                                                                                                                                                                                                                  |
+| :-------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ADPF Work-Burst Hinting (`#2706`)**               | Wire Android `APerformanceHintManager` / ADPF into the ROC Arcade Android host loop so fixed-60Hz cartridges don't drop frames under Mali/Snapdragon DVFS downclocking.                                                                                                                                                           |
+| **Pause Audio Sinks on Background/Pause (`#2931`)** | Enforce a strict host invariant: pausing a ROC Arcade cartridge or backgrounding the Android activity must immediately pause/drain the audio sink to prevent idle wake-lock battery drain.                                                                                                                                        |
 | **Single-Buffer Savestate Serialization (`#3007`)** | Keep ROC Arcade deterministic snapshot/rollback ring buffers strictly in-place (avoiding 2x–3x transient copy spikes) so mobile/Wasm hosts stay within tight memory budgets (compare [Gopher64 rollback & Android lessons](./gopher64-rust-slint-sdl3-parallel-rdp-rollback-netplay-and-android-vs-ares-for-roc-arcade-2026.md)). |
-| **Pipeline State Minimization (`#2918`)** | Keep the ROC Arcade GPU host (`wgpu` / SDL3 GPU) pipeline-key space small and pre-warmed at cartridge boot so games never suffer mid-frame shader compilation hitches. |
-| **Immutable Releases + Attestations** | Adopt GitHub immutable releases, JSON provenance attestations, and SHA-256 manifests for all ROC Arcade host binaries and catalog releases (aligning with [Dolphin buildbot security](./dolphin-2603-to-2609-2026-triforce-arcade-mainline-android-vulkan-and-buildbot-security-2026.md)). |
+| **Pipeline State Minimization (`#2918`)**           | Keep the ROC Arcade GPU host (`wgpu` / SDL3 GPU) pipeline-key space small and pre-warmed at cartridge boot so games never suffer mid-frame shader compilation hitches.                                                                                                                                                            |
+| **Immutable Releases + Attestations**               | Adopt GitHub immutable releases, JSON provenance attestations, and SHA-256 manifests for all ROC Arcade host binaries and catalog releases (aligning with [Dolphin buildbot security](./dolphin-2603-to-2609-2026-triforce-arcade-mainline-android-vulkan-and-buildbot-security-2026.md)).                                        |

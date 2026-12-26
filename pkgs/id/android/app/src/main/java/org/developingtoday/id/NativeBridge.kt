@@ -178,6 +178,20 @@ class NativeBridge {
     external fun nativeSetNotify(sessionId: Long, allowed: Boolean): Boolean
 
     /**
+     * Let the joined world read files from the folder the user picked, or
+     * stop it (#32203). The bridge then offers or withdraws client.file.read;
+     * an open read shows in the snapshot's `file_read` as a nonce and names.
+     */
+    external fun nativeSetFileRead(sessionId: Long, allowed: Boolean): Boolean
+
+    /**
+     * Answer the world's open read (#32203): the file's bytes, or null bytes
+     * and the refusal met in the folder (file_read_not_found,
+     * file_read_not_a_file, file_read_io, result_too_large).
+     */
+    external fun nativeFileReply(sessionId: Long, nonce: String, bytes: ByteArray?, refusal: String?): Boolean
+
+    /**
      * Put a small file the user picked into the joined world's blob store
      * (#32029): at most 4096 bytes, hashed and sent as one blob_put. The
      * receipt lands in the snapshot's `blob`; false when refused (the notice
