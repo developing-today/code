@@ -292,8 +292,8 @@ proptest! {
         let out = search.outcome();
         prop_assert_eq!(out.stopped, Some(stop_reason));
         prop_assert!(out.is_stopped());
-        prop_assert_eq!(out.pending, None);
-        prop_assert_eq!(out.results, expected_sources);
+        prop_assert_eq!(out.pending.clone(), None);
+        prop_assert_eq!(out.results.clone(), expected_sources);
         prop_assert_eq!(out.result_count(), search.result_count());
         prop_assert_eq!(out.local_not_found, local_answer == Answer::NotFound);
         prop_assert_eq!(out.not_asked.len(), search.remaining_remotes());
@@ -348,9 +348,9 @@ proptest! {
         prop_assert_eq!(s1.next(deadline - 1), Ok(Next::Ask("p0".to_owned())));
         prop_assert_eq!(s1.next(deadline.saturating_add(over_delta)), Ok(Next::Stop(StopReason::Deadline)));
         let o1 = s1.outcome();
-        prop_assert_eq!(o1.failed_at, vec!["p0".to_owned()]);
-        prop_assert_eq!(o1.not_asked, vec!["p1".to_owned()]);
-        prop_assert_eq!(o1.pending, None);
+        prop_assert_eq!(o1.failed_at.clone(), vec!["p0".to_owned()]);
+        prop_assert_eq!(o1.not_asked.clone(), vec!["p1".to_owned()]);
+        prop_assert_eq!(o1.pending.clone(), None);
         prop_assert!(o1.has_gaps());
 
         // Case 2: LimitReached takes precedence over Deadline when limit is already met
