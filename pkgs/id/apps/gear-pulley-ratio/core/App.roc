@@ -76,7 +76,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     words = tokenize(raw)
     head = normalize_head(Commands.arg(words, 0))
-    if List.len(words) == 1 and List.contains(reset_aliases, head) {
+    next = if List.len(words) == 1 and List.contains(reset_aliases, head) {
         reset_model(model)
     } else if List.len(words) == 1 and List.contains(help_aliases, head) {
         { ..model, ok: Bool.True, message: full_help }
@@ -92,6 +92,7 @@ update = |model, _pid, raw| {
     } else {
         Commands.dispatch(model, raw, 160, full_help, { reset: init, example, apply })
     }
+    { ..next, message: snapshot_message(next.message) }
 }
 
 ## `lines` holds the last calculator result and `command` the input that
@@ -718,13 +719,16 @@ lines = |model|
 snapshot_message_byte : U8 -> U8
 snapshot_message_byte = |byte| if byte >= 32 and byte <= 126 { byte } else { 63 }
 
+snapshot_message : Str -> Str
+snapshot_message = |message| Str.from_utf8_lossy(List.map(Str.to_utf8(message), snapshot_message_byte))
+
 encode_state : Model -> Str
 encode_state = |model| {
     state = model.challenge
     score_sign = if state.score < 0 { 1 } else { 0 }
     score_abs = if state.score < 0 { (0 - state.score).to_u64_wrap() } else { state.score.to_u64_wrap() }
     core = [model.seed, if model.ok { 1 } else { 0 }, state.status, state.round, score_sign, score_abs, state.streak, state.tries, if state.hint_used { 1 } else { 0 }, state.kind, state.driver, state.driven, state.input, state.answer, state.goal, state.last_guess]
-    message = Str.join_with(List.map(Str.to_utf8(model.message), |b| snapshot_message_byte(b).to_str()), ",")
+    message = Str.join_with(List.map(Str.to_utf8(snapshot_message(model.message)), |b| b.to_str()), ",")
     "${Str.join_with(List.map(core, |n| n.to_str()), ",")};${model.command};${message}"
 }
 
@@ -945,7 +949,8 @@ expect view(restore("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 90
 expect Str.contains(view(example(init(0))), "Gear & Pulley Ratio") and Str.contains(records(example(init(0))), "Ratio 3.00:1 reduction")
 expect {
     unsafe_notice = { ..update(init(0), 1, "challenge"), message: "The \u(01)" }
-    snapshot(restore(snapshot(unsafe_notice))) == snapshot(unsafe_notice)
+    snapshot_message(unsafe_notice.message) == "The ?"
+    and snapshot(restore(snapshot(unsafe_notice))) == snapshot(unsafe_notice)
 }
 
 ## Arcade challenge oracles, hand-checked from the seeded rounds: seed 0
