@@ -247,7 +247,10 @@ proptest! {
     #[test]
     fn prop_identity_event_extraction_and_kind_predicate(
         key_bytes in any::<[u8; 32]>(),
-        kind in prop_oneof![Just(IDENTITY_KIND.to_owned()), "[a-z_-]{0,16}"],
+        // `chain::sign` rejects empty kinds with `KindLength(0)`
+        // (chain.rs `ChainExt::validate`: kind must be 1..=64 bytes),
+        // so a signable kind is at least one character long.
+        kind in prop_oneof![Just(IDENTITY_KIND.to_owned()), "[a-z_-]{1,16}"],
     ) {
         let key = SigningKey::from_bytes(&key_bytes);
         let ev = signed_event(&key, 0, None, &kind);
