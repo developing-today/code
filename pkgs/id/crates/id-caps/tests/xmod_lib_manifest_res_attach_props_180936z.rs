@@ -7,7 +7,7 @@ use id_caps::library_attach::{LibraryOffer, LibraryVersion};
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest};
 use id_caps::library_resolution::{
     ImportRequest, ImportSource, ManifestRegistry, RegistryEntry, ResolutionOutcome,
-    ResolutionRefusal, resolve_import, resolve_import_with_url_bytes, UrlPinError,
+    ResolutionRefusal, UrlPinError, resolve_import, resolve_import_with_url_bytes,
 };
 use proptest::prelude::*;
 
@@ -17,10 +17,12 @@ struct MemRegistry {
 
 impl ManifestRegistry for MemRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.manifests.get(manifest_hash).map(|(m, deps)| RegistryEntry {
-            manifest: m,
-            dependencies: deps.as_slice(),
-        })
+        self.manifests
+            .get(manifest_hash)
+            .map(|(m, deps)| RegistryEntry {
+                manifest: m,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 

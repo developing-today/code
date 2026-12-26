@@ -59,7 +59,7 @@ The viewer is also a curator: it declares a creation grant in `app.toml` under `
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/gemini-viewer/app.toml` (`id = "gemini-viewer"`, `version = "0.1.0"`, `route = "/gemini-viewer"`)
+- **Manifest:** `pkgs/id/apps/gemini-viewer/app.toml` (`id = "gemini-viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/gemini-viewer"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/gemini-viewer-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["net.connect"]`, `[curator]` (`namespace = "gemini/captures"`, `kinds = ["gemini-page", "gemini-link"]`, `quota = 512`). Note: `core/App.roc` currently implements `wants = |_model| "{}"` (checked by an inline `expect`) using simulated capsule responses while network and curator grants are declared at the manifest/host layer.
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (21 `expect` checks via `roc test pkgs/id/apps/gemini-viewer/core/main.roc`, including challenge win/lose paths to completion, denied free hints, win-only banking with loss-retry, banked/seed snapshot survival, seed rotation, uppercase/Quake/word commands with loud invalid-input ERRs, mid-challenge viewer use, tampered-snapshot reachable-state clamps, legacy snapshot restore, button-only win and lose paths to completion via the declared `Buttons:` rows, and reset-preserves-level anti-farming)

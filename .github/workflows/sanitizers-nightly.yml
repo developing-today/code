@@ -75,9 +75,13 @@ jobs:
         env:
           RUSTFLAGS: "-Zsanitizer=${{ matrix.sanitizer }}"
           RUSTDOCFLAGS: "-Zsanitizer=${{ matrix.sanitizer }}"
-        run: >
-          cargo +nightly test
-          -Z build-std
-          --target x86_64-unknown-linux-gnu
-          --manifest-path pkgs/idp-provider/Cargo.toml
-          --all-targets --locked
+        run: |
+          test_args=()
+          if [[ "${{ matrix.sanitizer }}" == thread ]]; then
+            test_args=(-- --test-threads=1)
+          fi
+          cargo +nightly test \
+            -Z build-std \
+            --target x86_64-unknown-linux-gnu \
+            --manifest-path pkgs/idp-provider/Cargo.toml \
+          --all-targets --locked "${test_args[@]}"

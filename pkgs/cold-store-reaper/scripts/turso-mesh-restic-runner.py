@@ -197,6 +197,26 @@ def _run(cmd, **kw):
     return subprocess.run(cmd, **kw)
 
 
+def _run_with_stderr(cmd, **kw):
+    """Forward child output to Python stderr without passing it as an fd.
+
+    The class-B CLI captures its stdout as a JSON record, so subprocess
+    progress must stay on stderr. Tests and embedders can redirect
+    ``sys.stderr`` to a stream without ``fileno()``; capture child output
+    first so those streams remain supported.
+    """
+    proc = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        **kw,
+    )
+    if proc.stdout:
+        sys.stderr.write(proc.stdout)
+    return proc
+
+
 def export_one(db, stage_dir, export_cmd):
     """Run the export seam for one database; returns (dump, sqlite)."""
     dump = stage_dir / ("%s.sql" % db)
@@ -209,7 +229,7 @@ def export_one(db, stage_dir, export_cmd):
     # Class-B mode writes one machine-readable JSON record to stdout. Keep
     # exporter progress on stderr so it cannot corrupt that record when the
     # daily wrapper captures runner stdout.
-    proc = _run(shlex.split(template), stdout=sys.stderr)
+    proc = _run_with_stderr(shlex.split(template))
     if proc.returncode != 0:
         raise RuntimeError("export command failed (exit %d)" % proc.returncode)
     if not dump.is_file() or not sqlite.is_file():
@@ -242,7 +262,7 @@ def restic_backup(db, stage_dir, repo, restic_bin, env_extra, snapshot_class):
     # Class-B mode writes one machine-readable JSON record to stdout. Keep
     # Restic's human progress output on stderr so it cannot corrupt that
     # record when the daily wrapper captures runner stdout.
-    proc = _run(cmd, env=env_extra, stdout=sys.stderr)
+    proc = _run_with_stderr(cmd, env=env_extra)
     if proc.returncode != 0:
         raise RuntimeError("restic backup failed (exit %d)" % proc.returncode)
 
@@ -259,7 +279,7 @@ def restic_retention(repo, restic_bin, env_extra, snapshot_class):
     for flag, value in RETENTION:
         cmd += [flag, value]
     cmd.append("--prune")
-    proc = _run(cmd, env=env_extra, stdout=sys.stderr)
+    proc = _run_with_stderr(cmd, env=env_extra)
     if proc.returncode != 0:
         raise RuntimeError("restic forget failed (exit %d)" % proc.returncode)
 

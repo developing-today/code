@@ -90,6 +90,7 @@ pub enum TransportError {
 /// Asymmetric routing policy separating outbound delivery from inbound reply
 /// carriers while enforcing non-downgrade and write capability checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AsymmetricRoutePolicy {
     /// Minimum required security floor carrier.
     pub min_carrier: CarrierKind,
@@ -151,6 +152,7 @@ impl AsymmetricRoutePolicy {
 
 /// One store-and-forward envelope verified at receipt time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StoreAndForwardEnvelope {
     /// Unique envelope identifier.
     pub envelope_id: String,
@@ -216,6 +218,7 @@ pub enum JoinAccess {
 /// session layer ([`crate::world_session`]) evaluates this policy against
 /// the transport's declared carrier when a `join` frame arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldJoinPolicy {
     /// Minimum carrier a full (mutating) join must arrive on.
     pub min_join_carrier: CarrierKind,
@@ -265,6 +268,7 @@ pub enum ExternalChatNetwork {
 /// Normalized inbound/outbound message bridged between an external chat
 /// network and `id`'s global stream / IRC channels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExternalChatMessage {
     /// Source or destination external network.
     pub network: ExternalChatNetwork,
@@ -576,5 +580,102 @@ mod proptests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn transport_policies_and_envelopes_round_trip_and_reject_unknown_field() {
+        let route = AsymmetricRoutePolicy {
+            min_carrier: CarrierKind::Https,
+            read_carrier: CarrierKind::Https,
+            write_carrier: CarrierKind::IrohQuic,
+        };
+        let mut route_val = serde_json::to_value(&route).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AsymmetricRoutePolicy>(route_val.clone()).unwrap(),
+            route
+        );
+        route_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<AsymmetricRoutePolicy>(route_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let env = StoreAndForwardEnvelope {
+            envelope_id: "env-1".to_owned(),
+            capability_id: "cap-1".to_owned(),
+            carrier: CarrierKind::IrohQuic,
+            is_write: true,
+            payload: "hello".to_owned(),
+        };
+        let mut env_val = serde_json::to_value(&env).unwrap();
+        assert_eq!(
+            serde_json::from_value::<StoreAndForwardEnvelope>(env_val.clone()).unwrap(),
+            env
+        );
+        env_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<StoreAndForwardEnvelope>(env_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let join = WorldJoinPolicy {
+            min_join_carrier: CarrierKind::Https,
+            allow_read_only_below_min: false,
+        };
+        let mut join_val = serde_json::to_value(join).unwrap();
+        assert_eq!(
+            serde_json::from_value::<WorldJoinPolicy>(join_val.clone()).unwrap(),
+            join
+        );
+        join_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<WorldJoinPolicy>(join_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let msg = ExternalChatMessage {
+            network: ExternalChatNetwork::Zulip,
+            external_channel: "general".to_owned(),
+            id_channel: "lobby".to_owned(),
+            author: "alice".to_owned(),
+            body: "ping".to_owned(),
+            thread_id: None,
+        };
+        let mut msg_val = serde_json::to_value(&msg).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ExternalChatMessage>(msg_val.clone()).unwrap(),
+            msg
+        );
+        msg_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<ExternalChatMessage>(msg_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
     }
 }

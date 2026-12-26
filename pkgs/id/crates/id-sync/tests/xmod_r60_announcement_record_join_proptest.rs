@@ -14,6 +14,10 @@ use id_sync::announcement::{
 use id_sync::federation::record_join::{JoinRefusal, check_join, is_joined_record};
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 fn sample_announcement(
     key: &SigningKey,
     name: String,
@@ -63,11 +67,11 @@ proptest! {
         let key = SigningKey::from_bytes(&key_bytes);
         let ann = sample_announcement(&key, name, issued_at, lifetime, seq, use_program, facts);
         let signed = SignedAnnouncement::sign(&key, ann.clone())
-            .expect("valid announcement should sign cleanly");
+            .map_err(failed("valid announcement should sign cleanly"))?;
 
-        let bytes = signed.to_bytes().expect("signed announcement should encode as CBOR");
+        let bytes = signed.to_bytes().map_err(failed("signed announcement should encode as CBOR"))?;
         let decoded = SignedAnnouncement::from_bytes(&bytes)
-            .expect("CBOR bytes should decode back to SignedAnnouncement");
+            .map_err(failed("CBOR bytes should decode back to SignedAnnouncement"))?;
         prop_assert_eq!(&decoded, &signed);
         prop_assert!(decoded.verify().is_ok());
         prop_assert!(decoded.verify_at(issued_at).is_ok());

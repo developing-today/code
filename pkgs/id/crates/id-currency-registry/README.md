@@ -52,8 +52,8 @@ This crate is the authority for which u32 means what.
   loaded back on open (#10070 item 1). It vets each write with the
   in-memory store's rules first, so refusals match, and assumes it
   is the single writer to its database.
-- `tests/` — fourteen integration test suites covering acceptance,
-  contract, oracle, and Postgres verification:
+- `tests/` — fifteen integration test suites covering acceptance,
+  contract, oracle, offline-replay guard, and Postgres verification:
   - Acceptance suites: `tests/acceptance.rs` (slice F1, #2317),
     `tests/factory_acceptance.rs` (slice F2, #2318),
     `tests/grants_acceptance.rs` (slice G1, #2294), and
@@ -64,6 +64,7 @@ This crate is the authority for which u32 means what.
   - B93 oracle suites: `tests/b93_allocator_oracle.rs`,
     `tests/b93_factory_oracle.rs`, `tests/b93_grants_oracle.rs`,
     `tests/b93_registry_oracle.rs`, and `tests/b93_store_oracle.rs`.
+  - Offline-replay guard suite: `tests/offline_replay_grants_guards.rs`.
 
 ## Decisions applied
 

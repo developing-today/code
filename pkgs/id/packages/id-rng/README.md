@@ -85,6 +85,15 @@ does not provide secret randomness or read clocks, files, or the host.
 - `Rng.roll_balanced_die(state, sides)` rolls an N-sided die (`1..=sides`)
   via `draw_balanced_index`, returning `Err(InvalidSides)` when `sides` is
   zero or `Err(RejectionLimit)` if the attempt budget expires.
+- `Rng.draw_bool(state)` advances the legacy xorshift stream once and
+  returns `{ state, value }` with `value` true when `next % 2 == 1`.
+- `Rng.draw_range(state, min, max)` advances once and draws an inclusive
+  value in `[min, max]` using modulo projection (safe across the full `U64`
+  span), returning `Err(EmptyRange)` when `min > max`.
+- `Rng.draw_balanced_range(state, min, max)` draws an unbiased inclusive
+  value in `[min, max]` via bounded rejection sampling (safe across the
+  full `U64` span), returning `Err(EmptyRange)` when `min > max` or
+  `Err(RejectionLimit)` if the attempt budget expires.
 
 The [external consumer](tests/Consumer.roc) pins fixed seed and step
 vectors, split replay from a saved state, and a bounded non-repetition

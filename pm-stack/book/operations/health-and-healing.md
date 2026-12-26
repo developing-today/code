@@ -26,7 +26,7 @@ Health-adjacent machine routes: `/api/author-identities` and `/api/admin/identit
 
 - The claimant mode file.
 - The backup last-run record.
-- User-unit and timer states for pm-git-sync, pm-projector-reconcile, pm-kaneo-sync-guard, and pm-dashboard-backup.
+- User-unit and timer states for `pm-git-sync`, `pm-projector-reconcile`, `pm-kaneo-sync-guard`, and `pm-dashboard-backup`, plus the collector's own `pm-host-health.timer`.
 
 The aggregator derives its watchdog tier items from that snapshot (#10141). A stale snapshot is a collector problem, not a service problem: check the timer before checking the services it reports on.
 
@@ -90,6 +90,6 @@ One pilot scheduled job runs an OpenCode session on a systemd timer: `pm-stack/o
 - No hook remediates. Diagnosis and reporting are the hook contract.
 - No monitor in `fleet-monitor/` changes state.
 - The sweeper's third invariant class is report-only in every mode.
-- The notify relay's dead-man's switch is not part of the running layer as surveyed: the `pm-notify` Worker was recorded as not deployed at survey time (D5; it has since been deployed by hand on 2026-11-26, #14950), so total laptop silence had no relay leg in the surveyed layer. Whether any other watchdog covers total laptop silence is UNVERIFIED in the surveys.
+- The notify relay's dead-man's switch is not part of the running layer as surveyed: the `pm-notify` Worker was recorded as not deployed at survey time (D5; it is now in service and deployed via GitHub Actions via `pm-notify-deploy.yml`, #14950, originally deployed by hand on 2026-11-26, per `pm-stack/platform/workers.json`, while the aggregator heartbeat leg remains inert without `PM_AGG_NOTIFY_RELAY_URL`), so total laptop silence had no active relay leg in the surveyed layer. Whether any other watchdog covers total laptop silence is UNVERIFIED in the surveys.
 
 Sources. survey/website-pages.md §C; survey/apps.md §12, §15, §17–§18, §20, §24, §26, §29–§32; survey/push.md §1, §5; survey/disagreements.md D5, D8. Ground truth: laptop clone at 4d937b3, 2026-11-23.

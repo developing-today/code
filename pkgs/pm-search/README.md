@@ -33,9 +33,16 @@ record in
 
 ## Release
 
-Tag `pm/vX.Y.Z` (fleet grammar) → `.github/workflows/pm-search-release.yml`
-builds, signs, verifies, and publishes the GitHub release with
-`PM-<version>.apk`, `SHA256SUMS`, and `latest.json`.
+Worker source changes under `worker/` use
+`.github/workflows/pm-search-door-deploy.yml` and the shared staged versions
+gate. The gate checks `/health` and requires `/version` to report the exact
+source commit before promotion; it records the deployed commit in
+`pm-stack/platform/workers.json`.
+
+Separately, a tag `pm/vX.Y.Z` (fleet grammar) →
+`.github/workflows/pm-search-release.yml` builds, signs, verifies, and
+publishes the GitHub release with `PM-<version>.apk`, `SHA256SUMS`, and
+`latest.json`.
 
 ## Schedule & CI registry alignment
 
@@ -43,3 +50,4 @@ Cross-reference with [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule
 
 - **Worker cron trigger (`worker/wrangler.toml` `[triggers]`):** `*/10 * * * *` (every 10 minutes UTC) invokes `scheduled` in `worker/src/worker.js` to rebuild the Drive root-listings snapshot in KV (`DRIVE_LISTINGS_KV`) from `drive-door`.
 - **Release workflow (not scheduled):** `.github/workflows/pm-search-release.yml` runs on `pm/vX.Y.Z` tags.
+- **Nightly CI tests (Surface 4):** `.github/workflows/pm-stack-tests.yml` runs daily at 07:17 UTC (`17 7 * * *`) and on `workflow_dispatch` (5–20 minute per-job timeout; no `push` or `pull_request` triggers).

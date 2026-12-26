@@ -124,7 +124,7 @@ test("migration lease acquisition, renewal, takeover token monotonicity, and CAS
     await assert.rejects(
       directory.transition(
         account,
-        { type: "start_migration", migrationId: "mig-1", targetJurisdiction: "eu" },
+        { type: "begin", migrationId: "mig-1", targetJurisdiction: "eu" },
         { lease: leaseA, nowMs: 8001 },
       ),
       (err: unknown) => err instanceof FailClosed && err.status === 409 && err.code === "lease_lost",
@@ -133,7 +133,7 @@ test("migration lease acquisition, renewal, takeover token monotonicity, and CAS
     // Coordinator B transitions cleanly and routing metadata projection matches.
     const moved = await directory.transition(
       account,
-      { type: "start_migration", migrationId: "mig-1", targetJurisdiction: "eu" },
+      { type: "begin", migrationId: "mig-1", targetJurisdiction: "eu" },
       { lease: leaseB, nowMs: 8001 },
     );
     assert.equal(moved.jurisdictionPending, "eu");

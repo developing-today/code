@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.Pointer
 import lib.RocList
@@ -29,7 +30,11 @@ import lib.RocText
 ## it, both keeping the level and banked score. Hints are limited and
 ## cost points, and contradictions (an over-full clue, a branching or
 ## dead-end point, a premature closed loop) raise a DANGER warning
-## and dock the live score until fixed.
+## and dock the live score until fixed. A finished puzzle is graded
+## S/A/B/C/D on the share of its maximum score kept (F for a loss),
+## `reset` never refunds hints already spent on the deal, and the
+## view's state-aware `Buttons:` row lists only commands that work
+## right now, spelled exactly as they are typed.
 
 Puzzle : { name : Str, rows : List(Str) }
 
@@ -438,14 +443,14 @@ update = |model, _player, raw| {
             fresh = deal(model.seed + 1, bigger)
             { ..fresh, level: model.level + 1, banked: model.banked + puzzle_score(model), notice: 18 }
         } else if is_lost(model) {
-            skipped = deal(model.seed + 1, model.size_pref)
+            skipped = deal(model.seed + 1, model.size)
             { ..skipped, level: model.level, banked: model.banked, notice: 17 }
         } else {
             { ..model, notice: 9 }
         }
     } else if command == "reset" and List.len(args) == 1 {
         retry = deal(model.seed, model.size_pref)
-        { ..retry, level: model.level, banked: model.banked, notice: 10 }
+        { ..retry, level: model.level, banked: model.banked, hints: model.hints, notice: 10 }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "0")
     } else if command == "" {
@@ -477,9 +482,6 @@ scoring_clues = |model| List.len(List.keep_if(RocList.range(0, model.size * mode
     clue != no_clue and clue != 0 and count_lines(model.edges, cell_edges(model.size, i)) == clue
 }))
 
-sub_sat : U64, U64 -> U64
-sub_sat = |a, b| if a > b { a - b } else { 0 }
-
 ## Contradictions visible from the clues alone (never the solution):
 ## over-full or unreachable clues, branching points, dead-end points
 ## with nowhere to continue, and a closed loop that leaves clues unmet.
@@ -507,12 +509,12 @@ danger_count = |model| {
 ## tightening as the level rises. Spending it unsolved loses.
 move_budget : Model -> U64
 move_budget = |model| {
-    tightening = if (model.level - 1) * 5 > model.size * 2 { model.size * 2 } else { (model.level - 1) * 5 }
+    tightening = if (model.level - 1) * 5 > model.size * 4 { model.size * 4 } else { (model.level - 1) * 5 }
     edge_count(model.size) + model.size * 4 - tightening
 }
 
 moves_left : Model -> U64
-moves_left = |model| sub_sat(move_budget(model), List.len(model.history))
+moves_left = |model| RocNum.sub_floor(move_budget(model), List.len(model.history))
 
 is_lost : Model -> Bool
 is_lost = |model| !(model.won) and List.len(model.history) >= move_budget(model)
@@ -521,7 +523,7 @@ hint_limit : Model -> U64
 hint_limit = |model| if model.level >= 4 { 1 } else if model.level >= 2 { 2 } else { 3 }
 
 hints_left : Model -> U64
-hints_left = |model| sub_sat(hint_limit(model), model.hints)
+hints_left = |model| RocNum.sub_floor(hint_limit(model), model.hints)
 
 ## Live puzzle score: 50 per satisfied scoring clue and a solved bonus
 ## that grows with size and level, minus 75 per hint used and 25 per
@@ -529,11 +531,45 @@ hints_left = |model| sub_sat(hint_limit(model), model.hints)
 puzzle_score : Model -> U64
 puzzle_score = |model| {
     earned = scoring_clues(model) * 50 + (if model.won { 500 + model.size * 10 + (model.level - 1) * 100 } else { 0 })
-    sub_sat(earned, model.hints * 75 + danger_count(model) * 25)
+    RocNum.sub_floor(earned, model.hints * 75 + danger_count(model) * 25)
 }
 
 score : Model -> U64
 score = |model| model.banked + puzzle_score(model)
+
+## The most this puzzle can pay: every non-zero clue satisfied plus
+## the solved bonus, before hint and contradiction deductions.
+max_puzzle_score : Model -> U64
+max_puzzle_score = |model| {
+    nonzero = List.len(List.keep_if(model.clues, |k| k != no_clue and k != 0))
+    nonzero * 50 + 500 + model.size * 10 + (model.level - 1) * 100
+}
+
+## Grade for a finished puzzle, by the share of the maximum kept:
+## S is a clean solve, one hint on a 10x10 still earns A, one hint
+## on a smaller grid B, two hints C, three hints D, and a loss F.
+## Every grade is reachable in the campaign; in progress it is "-".
+grade : Model -> Str
+grade = |model| {
+    if is_lost(model) {
+        "F"
+    } else if !(model.won) {
+        "-"
+    } else {
+        pct = puzzle_score(model) * 100 / max_puzzle_score(model)
+        if pct >= 100 {
+            "S"
+        } else if pct >= 95 {
+            "A"
+        } else if pct >= 90 {
+            "B"
+        } else if pct >= 83 {
+            "C"
+        } else {
+            "D"
+        }
+    }
+}
 
 ## Hint: fix the first edge that disagrees with the unique solution -
 ## draw a missing loop edge, or clear a wrongly drawn one. Recorded as
@@ -725,14 +761,14 @@ view = |model| {
     grid_lines = List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, [point_line(r), cell_line(r)]))
     loop_edges = List.len(List.keep_if(model.edges, |v| v == 1))
     title = "SLITHERLINK ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} level=${model.level.to_str()}"
-    goal = "Goal: draw ONE closed loop so every numbered cell has exactly that many loop sides, before your moves run out."
+    goal = "GOAL: draw ONE closed loop so every numbered cell has exactly that many loop sides, before your moves run out."
     status =
         if model.won {
-            "SOLVED: one loop, every clue met - score ${score(model).to_str()} - type next for level ${(model.level + 1).to_str()}"
+            "SOLVED: one loop, every clue met - score ${score(model).to_str()} - grade ${grade(model)} - type next for level ${(model.level + 1).to_str()}"
         } else if is_lost(model) {
-            "LOST: move budget spent - score ${score(model).to_str()} - type next to skip or reset to retry"
+            "LOST: move budget spent - score ${score(model).to_str()} - grade ${grade(model)} - type next to skip or reset to retry"
         } else {
-            "Score ${score(model).to_str()} (banked ${model.banked.to_str()}) - clues ${clues_satisfied(model).to_str()}/${clue_total(model).to_str()} - loop edges ${loop_edges.to_str()} - moves left ${moves_left(model).to_str()}/${move_budget(model).to_str()} - hints left ${hints_left(model).to_str()}"
+            "Score ${score(model).to_str()} (banked ${model.banked.to_str()}) - clues ${clues_satisfied(model).to_str()}/${clue_total(model).to_str()} - loop edges ${loop_edges.to_str()} - moves left ${moves_left(model).to_str()}/${move_budget(model).to_str()} - hints left ${hints_left(model).to_str()} - grade ${grade(model)}"
         }
     danger = danger_count(model)
     alert =
@@ -741,8 +777,22 @@ view = |model| {
         } else {
             notice_text(model)
         }
-    help = "[Undo] [Hint] [Check] [Next] [Reset] - line|cross|clear h <row> <col> or v <row> <col>, undo, hint, check, next, reset, new <seed> [5|7|10]"
-    Str.join_with(List.concat(List.concat([title, goal, numbers], grid_lines), [point_line(n), status, alert, help]), "\n")
+    buttons =
+        if model.won {
+            "Buttons: [undo] [next] [reset]"
+        } else if is_lost(model) {
+            "Buttons: [next] [reset]"
+        } else if List.is_empty(model.history) and hints_left(model) > 0 {
+            "Buttons: [hint] [check] [reset]"
+        } else if List.is_empty(model.history) {
+            "Buttons: [check] [reset]"
+        } else if hints_left(model) > 0 {
+            "Buttons: [undo] [hint] [check] [reset]"
+        } else {
+            "Buttons: [undo] [check] [reset]"
+        }
+    help = "Commands: line|cross|clear h <row> <col> or v <row> <col>, new <seed> [5|7|10]"
+    Str.join_with(List.concat(List.concat([title, goal, numbers], grid_lines), [point_line(n), status, alert, buttons, help]), "\n")
 }
 
 ## The last action explained; invalid input and dead ends say so.
@@ -760,7 +810,7 @@ notice_text = |model| {
     } else if code == 5 {
         "Hint applied (-75 points). Hints left: ${hints_left(model).to_str()}."
     } else if code == 6 {
-        "No hints left on this puzzle - undo, check for contradictions, or reset."
+        "No hints left on this puzzle - undo or check for contradictions; reset does not refund hints."
     } else if code == 7 {
         "Undone."
     } else if code == 8 {
@@ -768,7 +818,7 @@ notice_text = |model| {
     } else if code == 9 {
         "Next unlocks when this puzzle is solved (or lost) - keep drawing, or reset to retry it."
     } else if code == 10 {
-        "Reset to the same deal; level and banked score kept."
+        "Reset to the same deal; level, banked score and hints already spent are kept."
     } else if code == 11 {
         "Check: no contradiction yet - every clue can still be met."
     } else if code == 12 {
@@ -811,6 +861,7 @@ records = |model| RocJson.encode_or(
         { key: "hints_left", value: RocJson.Number(hints_left(model).to_str()) },
         { key: "danger", value: RocJson.Number(danger_count(model).to_str()) },
         { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "grade", value: RocJson.String(grade(model)) },
         { key: "clues_met", value: RocJson.Number(clues_satisfied(model).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "lost", value: RocJson.Bool(is_lost(model)) },
@@ -869,6 +920,10 @@ snapshot = |model| RocJson.encode_or(
 
 ## Re-deal and replay; any move that does not apply, or an edges or won
 ## field that disagrees with the replay, restores a fresh seed-zero game.
+## Campaign fields must also be plausible: hints within the level's
+## allowance, banked score no more than the levels before this one
+## could have paid (so level 1 banks nothing), and a notice code the
+## game actually sets.
 ## Version 1 is the legacy form: no campaign fields, defaults apply,
 ## and a long legacy history still replays (loss is derived, and the
 ## replay itself is never blocked by the move budget).
@@ -878,9 +933,12 @@ restore = |text| match RocJson.decode(text) {
         pref = RocJson.get_number_u64_or(doc, "size_pref", 0)
         version = RocJson.get_number_u64_or(doc, "version", 0)
         level = RocJson.get_number_u64_or(doc, "level", 1)
+        banked = RocJson.get_number_u64_or(doc, "banked", 0)
         hints = RocJson.get_number_u64_or(doc, "hints", 0)
         notice = RocJson.get_number_u64_or(doc, "notice", 0)
-        campaign_ok = version == 1 or (RocJson.has_number_u64(doc, "level") and RocJson.has_number_u64(doc, "banked") and RocJson.has_number_u64(doc, "hints") and RocJson.has_number_u64(doc, "notice") and level >= 1 and level <= 1000 and hints <= 10 and notice <= 18)
+        hint_cap = if level >= 4 { 1 } else if level >= 2 { 2 } else { 3 }
+        banked_cap = if level >= 1 { (level - 1) * (6000 + (level - 1) * 100) } else { 0 }
+        campaign_ok = version == 1 or (RocJson.has_number_u64(doc, "level") and RocJson.has_number_u64(doc, "banked") and RocJson.has_number_u64(doc, "hints") and RocJson.has_number_u64(doc, "notice") and level >= 1 and level <= 1000 and hints <= hint_cap and banked <= banked_cap and notice <= 18 and notice != 13 and notice != 16)
         well_formed = (version == 1 or version == 2) and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "size_pref") and (pref == 0 or pref == 5 or pref == 7 or pref == 10) and campaign_ok
         if !well_formed {
             init(0)
@@ -888,7 +946,7 @@ restore = |text| match RocJson.decode(text) {
             dealt = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
             base =
                 if version == 2 {
-                    { ..dealt, level, banked: RocJson.get_number_u64_or(doc, "banked", 0), hints }
+                    { ..dealt, level, banked, hints }
                 } else {
                     dealt
                 }
@@ -1058,7 +1116,7 @@ expect {
     hinted = update(g, 0, "hint")
     undone = update(hinted, 0, "undo")
     blocked = update(g, 0, "next")
-    List.len(hinted.history) == 1 and hinted.hints == 1 and undone.edges == g.edges and undone.history == [] and undone.hints == 1 and blocked.edges == g.edges and blocked.notice == 9 and Str.contains(view(g), "[Hint]") and Str.contains(view(g), "[Check]") and Str.contains(view(g), "Goal: draw ONE closed loop")
+    List.len(hinted.history) == 1 and hinted.hints == 1 and undone.edges == g.edges and undone.history == [] and undone.hints == 1 and blocked.edges == g.edges and blocked.notice == 9 and Str.contains(view(g), "Buttons: [hint] [check] [reset]") and Str.contains(view(g), "GOAL: draw ONE closed loop")
 }
 expect {
     g = deal(8, 7)
@@ -1091,7 +1149,7 @@ expect {
     moved = update(nxt, 0, "line h 1 1")
     retried = update(moved, 0, "reset")
     hinted = update(nxt, 0, "hint")
-    retried.level == 2 and retried.banked == nxt.banked and retried.seed == nxt.seed and retried.history == [] and restore(snapshot(hinted)) == hinted and update(g, 0, "undo").notice == 8 and Str.contains(view(g), "[Undo] [Hint] [Check] [Next] [Reset]") and score(g) == 0 and moves_left(g) == move_budget(g)
+    retried.level == 2 and retried.banked == nxt.banked and retried.seed == nxt.seed and retried.history == [] and restore(snapshot(hinted)) == hinted and update(g, 0, "undo").notice == 8 and Str.contains(view(g), "Buttons: [hint] [check] [reset]") and score(g) == 0 and moves_left(g) == move_budget(g)
 }
 
 ## Lose to completion: toggling one edge spends the whole budget.
@@ -1123,7 +1181,7 @@ expect {
     g = deal(8, 7)
     hinted = play(g, ["hint", "hint", "hint"])
     refused = update(hinted, 0, "hint")
-    hinted.hints == 3 and hints_left(hinted) == 0 and List.len(hinted.history) == 3 and refused.notice == 6 and refused.history == hinted.history and refused.edges == hinted.edges and puzzle_score(hinted) == sub_sat(scoring_clues(hinted) * 50, 225 + danger_count(hinted) * 25) and restore(snapshot(hinted)) == hinted
+    hinted.hints == 3 and hints_left(hinted) == 0 and List.len(hinted.history) == 3 and refused.notice == 6 and refused.history == hinted.history and refused.edges == hinted.edges and puzzle_score(hinted) == RocNum.sub_floor(scoring_clues(hinted) * 50, 225 + danger_count(hinted) * 25) and restore(snapshot(hinted)) == hinted
 }
 
 ## Legacy version-1 snapshots still restore (level 1, no banked score),
@@ -1136,4 +1194,31 @@ expect {
     long_text = RocJson.encode_or(RocJson.Object([{ key: "version", value: RocJson.Number("1") }, { key: "seed", value: RocJson.Number("2") }, { key: "size_pref", value: RocJson.Number("5") }, { key: "history", value: RocJson.from_strings(toggles) }, { key: "h_edges", value: RocJson.from_strings(h_rows(g.edges, 5)) }, { key: "v_edges", value: RocJson.from_strings(v_rows(g.edges, 5)) }, { key: "won", value: RocJson.Bool(Bool.False) }]), "{}")
     long_legacy = restore(long_text)
     legacy.seed == 2 and legacy.size == 5 and legacy.history == ["line h 1 1"] and legacy.level == 1 and legacy.banked == 0 and !(legacy.won) and List.len(long_legacy.history) == 82 and is_lost(long_legacy)
+}
+
+## Grades, state-aware buttons, and no hint farming: a clean solve is
+## S, hints step the grade down through B and C to D on a 5x5 (A on a
+## 10x10, where one hint is a smaller share), a loss is F, `reset`
+## keeps hints already spent so hint/reset cycles cannot walk the
+## solution out for free, the Buttons row only lists commands that
+## work in the current state, skipping a lost any-size deal keeps its
+## size, and forged campaign fields restore a fresh game.
+expect {
+    g = deal(2, 5)
+    done = play(g, solving_moves(g))
+    one_hint = play(play(g, ["hint"]), solving_moves(g))
+    two_hints = play(play(g, ["hint", "hint"]), solving_moves(g))
+    three_hints = play(g, ["hint", "hint", "hint"])
+    three_done = play(three_hints, solving_moves(g))
+    big = deal(2, 10)
+    big_one_hint = play(play(big, ["hint"]), solving_moves(big))
+    reset_hinted = update(three_hints, 0, "reset")
+    toggles = List.map(RocList.range(0, move_budget(g)), |i| if i % 2 == 0 { "line h 1 1" } else { "clear h 1 1" })
+    lost_game = play(g, toggles)
+    any_size = init(0)
+    any_toggles = List.map(RocList.range(0, move_budget(any_size)), |i| if i % 2 == 0 { "line h 1 1" } else { "clear h 1 1" })
+    any_skipped = update(play(any_size, any_toggles), 0, "next")
+    forged_banked = Str.join_with(Str.split_on(snapshot(g), "\"banked\":0"), "\"banked\":999999")
+    forged_hints = Str.join_with(Str.split_on(snapshot(three_hints), "\"hints\":3"), "\"hints\":4")
+    grade(done) == "S" and grade(one_hint) == "B" and grade(two_hints) == "C" and grade(three_done) == "D" and grade(big_one_hint) == "A" and grade(lost_game) == "F" and grade(g) == "-" and Str.contains(records(done), "\"grade\":\"S\"") and Str.contains(view(done), "grade S") and reset_hinted.hints == 3 and hints_left(reset_hinted) == 0 and update(reset_hinted, 0, "hint").notice == 6 and Str.contains(view(g), "Buttons: [hint] [check] [reset]") and Str.contains(view(update(g, 0, "line h 1 1")), "Buttons: [undo] [hint] [check] [reset]") and Str.contains(view(done), "Buttons: [undo] [next] [reset]") and Str.contains(view(lost_game), "Buttons: [next] [reset]") and any_skipped.size == any_size.size and restore(forged_banked) == init(0) and restore(forged_hints) == init(0) and restore(snapshot(three_hints)) == three_hints
 }

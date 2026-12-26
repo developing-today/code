@@ -2,7 +2,7 @@
 
 A pure Roc roguelike deckbuilder inspired by _Slay the Spire_ and _Balatro_. Climb a seeded 8-floor branching spire by chaining combo multipliers, stacking block for massive slams, igniting enemies with escalating Burn synergies, buying upgrades and relics from the merchant, and surviving multi-phase bosses.
 
-Built on `id-rpg-core` (`Health`), `id-economy` (`Currency`), and `id-roguelike` (`RunHistory`, `Progression`). `app.toml` declares `id = "deck-delver"`, `name = "Deck Delver"`, `version = "0.1.0"`, `primary_genre = "deckbuilder"`, `genres = ["deckbuilder", "roguelike", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/deck-delver"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/deck-delver-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and contains 68 `expect` checks).
+Built on `id-rpg-core` (`Health`), `id-economy` (`Currency`), and `id-roguelike` (`RunHistory`, `Progression`). `app.toml` declares `id = "deck-delver"`, `name = "Deck Delver"`, `version = "0.1.0"`, `primary_genre = "deckbuilder"`, `genres = ["deckbuilder", "roguelike", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/deck-delver"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/deck-delver-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 75 `expect` checks).
 
 ## Controls
 
@@ -119,26 +119,6 @@ Starter deck (10 cards): 4× `Strike`, 4× `Defend`, 1× `Quick Jab`, 1× `Ember
 | `?`             | Event    | _Shrine of Embers_, _Gilded Altar_, or _Cursed Tome_              |
 | `X`             | Boss     | Floor 8 multi-phase boss (_Cinder Sovereign_ / _Iron Warden_)     |
 | `*` / `v` / `>` | Marker   | Current node / visited / selectable next floor branch             |
-
-## Verified Seed-0 Run
-
-Input sequence against `roc pkgs/id/apps/deck-delver/stdio/main.roc`:
-
-```text
-play 4
-play 1
-play 1
-end
-play 4
-play 4
-records
-```
-
-Verified outcome:
-
-- Floor 1 opens against **Cinder Cultist** (32/32 HP, Intent `BUFF +2`), with `HP 72/72`, `BLK 6`, `85G`, `Pts 299`.
-- Turn 1: `Quick Jab` (4 dmg, `+1 Combo` → `x1.20`) + `Strike` (6 dmg) + `Strike` (6 dmg) drops the cultist to `16/32 HP`.
-- Turn 2: Two `Strike` cards scaled by `x1.20` defeat the cultist with `72/72 HP` remaining, mint `+31G` (`116G`, `conserved:true`), score `370`, and offer draft choices: `Flurry`, `Focus`, `Cinder Veil`.
 
 ## Verification
 

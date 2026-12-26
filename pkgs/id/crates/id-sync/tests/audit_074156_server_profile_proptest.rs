@@ -35,19 +35,26 @@ fn arb_chunk_header() -> impl Strategy<Value = ChunkHeader> {
 
 #[derive(Debug, Clone)]
 enum FlowOp {
-    Grant { stream_id: u64, bytes: u64, pause: bool },
+    Grant {
+        stream_id: u64,
+        bytes: u64,
+        pause: bool,
+    },
     Consume(u64),
 }
 
 fn arb_flow_op(stream_id: u64) -> impl Strategy<Value = FlowOp> {
     prop_oneof![
-        (prop_oneof![Just(stream_id), any::<u64>()], 0u64..2048u64, any::<bool>()).prop_map(
-            |(sid, bytes, pause)| FlowOp::Grant {
+        (
+            prop_oneof![Just(stream_id), any::<u64>()],
+            0u64..2048u64,
+            any::<bool>()
+        )
+            .prop_map(|(sid, bytes, pause)| FlowOp::Grant {
                 stream_id: sid,
                 bytes,
                 pause,
-            }
-        ),
+            }),
         (0u64..2048u64).prop_map(FlowOp::Consume),
     ]
 }

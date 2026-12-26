@@ -39,6 +39,8 @@ struct Fake {
     calls: RefCell<Vec<String>>,
     attached: RefCell<Vec<String>>,
     env: RefCell<HashMap<String, String>>,
+    mcp_exchange_answer: RefCell<Option<Out>>,
+    mcp_exchange_calls: RefCell<Vec<(String, Value)>>,
     now: Cell<u64>,
     dir: PathBuf,
 }
@@ -56,12 +58,21 @@ impl Fake {
             calls: RefCell::new(Vec::new()),
             attached: RefCell::new(Vec::new()),
             env: RefCell::new(HashMap::new()),
+            mcp_exchange_answer: RefCell::new(None),
+            mcp_exchange_calls: RefCell::new(Vec::new()),
             now: Cell::new(1_800_000_000),
             dir,
         };
         fake.set_env("FLEET_SHORTLIST", fake.shortlist_path().to_str().unwrap());
         fake.set_env("FLEET_AGENT_PROFILE", fake.profile_path().to_str().unwrap());
         fake
+    }
+    fn on_mcp_exchange(&self, answer: Out) -> &Fake {
+        *self.mcp_exchange_answer.borrow_mut() = Some(answer);
+        self
+    }
+    fn mcp_exchange_calls(&self) -> Vec<(String, Value)> {
+        self.mcp_exchange_calls.borrow().clone()
     }
     fn shortlist_path(&self) -> PathBuf {
         self.dir.join("shortlist.json")
@@ -137,6 +148,19 @@ impl World for Fake {
     }
     fn home(&self) -> Option<PathBuf> {
         Some(self.dir.clone())
+    }
+    fn mcp_bootstrap_exchange(&self, url: &str, body: &Value) -> Out {
+        self.mcp_exchange_calls
+            .borrow_mut()
+            .push((url.to_string(), body.clone()));
+        self.mcp_exchange_answer
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| Out {
+                code: 127,
+                stdout: String::new(),
+                stderr: format!("not scripted: mcp_bootstrap_exchange {url}"),
+            })
     }
 }
 
@@ -1791,19 +1815,235 @@ fn a_refused_exchange_enrols_nothing() {
 }
 
 #[test]
-fn bootstrap_refuses_a_dry_run_and_a_seat_it_cannot_provision() {
+fn bootstrap_refuses_dry_run_unsafe_urls_and_invalid_flag_combinations() {
+    // Oracle: F29 / IC-2 safety invariants — dry-run, query-string bootstrap URLs,
+    // fragments, userinfo, non-loopback HTTP, raw-token store refs, and mismatched flags fail closed.
     let fake = Fake::new();
     let err = |words: &[&str]| execute(&fake, &argv(words)).unwrap_err();
     assert!(
         matches!(err(&["enroll", "--kind", "muse", "--name", "muse-9", "--bootstrap", BOOTSTRAP_FIXTURE, "--dry-run"]), AgentError::Usage(m) if m.contains("dry run"))
     );
     assert!(
-        matches!(err(&["enroll", "--kind", "claude", "--bootstrap", BOOTSTRAP_FIXTURE]), AgentError::Usage(m) if m.contains("no local seat"))
+        matches!(err(&["enroll", "--kind", "dot", "--name", "dot", "--bootstrap", BOOTSTRAP_FIXTURE, "--dry-run"]), AgentError::Usage(m) if m.contains("dry run"))
     );
     assert!(
-        matches!(err(&["enroll", "--kind", "dot", "--name", "dot", "--bootstrap", BOOTSTRAP_FIXTURE]), AgentError::Usage(m) if m.contains("no local seat"))
+        matches!(err(&["enroll", "--kind", "claude", "--bootstrap", BOOTSTRAP_FIXTURE, "--mcp-exchange-url", "https://mcpx.security.cab/oauth/bootstrap/exchange?bootstrap_token=abc"]), AgentError::Usage(m) if m.contains("query"))
+    );
+    assert!(
+        matches!(err(&["enroll", "--kind", "dot", "--name", "dot", "--bootstrap", BOOTSTRAP_FIXTURE, "--mcp-exchange-url", "https://mcpx.security.cab/oauth/bootstrap/exchange#frag"]), AgentError::Usage(m) if m.contains("query"))
+    );
+    assert!(
+        matches!(err(&["enroll", "--kind", "dot", "--name", "dot", "--bootstrap", BOOTSTRAP_FIXTURE, "--mcp-exchange-url", "http://mcpx.security.cab/oauth/bootstrap/exchange"]), AgentError::Usage(m) if m.contains("https://"))
+    );
+    assert!(
+        matches!(err(&["enroll", "--kind", "http", "--name", "bot-1", "--bootstrap", BOOTSTRAP_FIXTURE, "--token-store-ref", "eyJhbGciOiJSUzI1NiJ9.payload.sig"]), AgentError::Usage(m) if m.contains("never a raw token"))
+    );
+    assert!(
+        matches!(err(&["enroll", "--kind", "dot", "--name", "dot", "--mcp-exchange-url", "https://mcpx.security.cab/oauth/bootstrap/exchange"]), AgentError::Usage(m) if m.contains("require --bootstrap"))
+    );
+    assert!(
+        matches!(err(&["enroll", "--kind", "dot", "--name", "dot", "--bootstrap", BOOTSTRAP_FIXTURE, "--bootstrap-env", "FLEET_BOOT"]), AgentError::Usage(m) if m.contains("not both"))
+    );
+    assert!(
+        matches!(err(&["enroll", "--kind", "dot", "--name", "dot", "--bootstrap-env", "ghp_rawtokenvalue"]), AgentError::Usage(m) if m.contains("environment variable name"))
     );
     assert!(fake.calls().is_empty());
+    assert!(fake.mcp_exchange_calls().is_empty());
+}
+
+#[test]
+fn non_binary_seats_mcp_bootstrap_stores_only_non_secret_metadata() {
+    // Oracle: F29 / IC-2 contract — dot, claude, http, and chatgpt seats exchange
+    // via JSON POST body to mcpx.security.cab/oauth/bootstrap/exchange and persist
+    // only non-secret metadata + token_store_ref (zero bootstrap/access/refresh tokens).
+    let access_secret = "mcpx_at_secret_never_persist_111";
+    let refresh_secret = "mcpx_rt_secret_never_persist_222";
+    for (kind, name_args, expected_seat) in [
+        ("dot", vec!["--name", "dot-1"], "dot-1"),
+        ("claude", vec![], "claude"),
+        ("http", vec!["--name", "ext-http"], "ext-http"),
+        ("chatgpt", vec!["--name", "gpt-seat"], "gpt-seat"),
+    ] {
+        let fake = Fake::new();
+        fake.on_mcp_exchange(ok(json!({
+            "access_token": access_secret,
+            "refresh_token": refresh_secret,
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "scope": "fleet:read fleet:queue",
+            "resource": "https://mcpx.security.cab/mcp",
+            "agent_id": "agt_disposable_01",
+            "seat": expected_seat,
+            "repos": ["developing-today/code"],
+            "capabilities": ["fleet.enrollment.status", "fleet.repo.pulls.list"],
+        })));
+        let mut cmd = vec![
+            "enroll",
+            "--kind",
+            kind,
+            "--bootstrap",
+            BOOTSTRAP_FIXTURE,
+            "--mcp-client-id",
+            "cli-client-1",
+            "--token-store-ref",
+            "FLEET_MCP_TOKEN",
+        ];
+        cmd.extend(name_args);
+        let (out, code) = run(&fake, &cmd);
+        assert_eq!(code, EXIT_OK, "kind={kind}");
+        assert_eq!(out["registered"], true, "kind={kind}");
+        assert_eq!(out["bootstrap"]["mode"], "mcp_oauth");
+        assert_eq!(out["bootstrap"]["exchanged"], true);
+        assert_eq!(out["mcp_enrollment"]["agent_id"], "agt_disposable_01");
+        assert_eq!(out["mcp_enrollment"]["seat"], expected_seat);
+        assert_eq!(out["mcp_enrollment"]["token_store_ref"], "FLEET_MCP_TOKEN");
+        assert_eq!(out["mcp_enrollment"]["expires_at"], 1_800_003_600);
+        assert_eq!(
+            out["mcp_enrollment"]["repos"],
+            json!(["developing-today/code"])
+        );
+
+        // Verify IC-2 JSON body was sent, never in URL query or subprocess argv.
+        let calls = fake.mcp_exchange_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, crate::enroll::DEFAULT_MCP_EXCHANGE_URL);
+        assert_eq!(calls[0].1["bootstrap_token"], BOOTSTRAP_FIXTURE);
+        assert_eq!(calls[0].1["client_id"], "cli-client-1");
+        assert_eq!(calls[0].1["resource"], crate::enroll::DEFAULT_MCP_RESOURCE);
+        assert!(fake.calls().is_empty(), "no shell/bridge exec expected");
+
+        // Zero-leak check across saved profile JSON and CLI output JSON.
+        let saved_text = std::fs::read_to_string(fake.profile_path()).unwrap();
+        let out_text = out.to_string();
+        for secret in [BOOTSTRAP_FIXTURE, access_secret, refresh_secret] {
+            assert!(
+                !saved_text.contains(secret),
+                "profile leaked secret for {kind}: {saved_text}"
+            );
+            assert!(
+                !out_text.contains(secret),
+                "output leaked secret for {kind}: {out_text}"
+            );
+        }
+        let profile = crate::enroll::read_profile(&fake, None).unwrap();
+        let meta = profile.mcp_enrollment.expect("mcp_enrollment persisted");
+        assert_eq!(meta.agent_id, "agt_disposable_01");
+        assert_eq!(meta.scope, "fleet:read fleet:queue");
+        assert_eq!(
+            meta.capabilities,
+            vec!["fleet.enrollment.status", "fleet.repo.pulls.list"]
+        );
+    }
+}
+
+#[test]
+fn mcp_bootstrap_env_reads_token_without_putting_it_in_argv() {
+    // Oracle: F29 zero-secret-in-argv contract via --bootstrap-env.
+    let fake = Fake::new();
+    fake.set_env("MY_BOOT_TOKEN", BOOTSTRAP_FIXTURE);
+    fake.on_mcp_exchange(ok(json!({
+        "access_token": "at_ephemeral_only",
+        "expires_in": 900,
+        "scope": "fleet:read",
+        "resource": "http://127.0.0.1:8787/mcp",
+        "agent_id": "agt_env_01",
+    })));
+    let (out, code) = run(
+        &fake,
+        &[
+            "enroll",
+            "--kind",
+            "dot",
+            "--name",
+            "dot-env",
+            "--bootstrap-env",
+            "MY_BOOT_TOKEN",
+            "--mcp-exchange-url",
+            "http://127.0.0.1:8787/oauth/bootstrap/exchange",
+            "--mcp-resource",
+            "http://127.0.0.1:8787/mcp",
+        ],
+    );
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["mcp_enrollment"]["agent_id"], "agt_env_01");
+    assert_eq!(out["mcp_enrollment"]["expires_at"], 1_800_000_900);
+    assert!(!out.to_string().contains(BOOTSTRAP_FIXTURE));
+    assert!(!out.to_string().contains("at_ephemeral_only"));
+}
+
+#[test]
+fn failed_mcp_bootstrap_redacts_secrets_and_writes_no_profile() {
+    // Oracle: F29 fail-closed invariant — refused exchange writes nothing and leaks no token.
+    let fake = Fake::new();
+    fake.on_mcp_exchange(fail(3, &format!("invalid_grant for {BOOTSTRAP_FIXTURE}")));
+    let err = execute(
+        &fake,
+        &argv(&[
+            "enroll",
+            "--kind",
+            "dot",
+            "--name",
+            "dot-fail",
+            "--bootstrap",
+            BOOTSTRAP_FIXTURE,
+        ]),
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("nothing was stored"), "{msg}");
+    assert!(msg.contains("[REDACTED]"), "{msg}");
+    assert!(!msg.contains(BOOTSTRAP_FIXTURE), "{msg}");
+    assert!(!fake.profile_path().exists());
+}
+
+#[test]
+fn mcp_bootstrap_refuses_metadata_echoing_raw_token() {
+    // Oracle: F29 zero-leak invariant — raw token echoed in metadata field is rejected.
+    let leaked_at = "at_echoed_inside_scope_value_999";
+    let err = crate::enroll::parse_mcp_exchange_response(
+        &json!({
+            "agent_id": "agt_bad",
+            "access_token": leaked_at,
+            "scope": leaked_at,
+        })
+        .to_string(),
+        "dot",
+        crate::enroll::DEFAULT_MCP_RESOURCE,
+        crate::enroll::DEFAULT_MCP_TOKEN_STORE_REF,
+        1_800_000_000,
+        BOOTSTRAP_FIXTURE,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, AgentError::Down(m) if m.contains("refusing to save")),
+        "{err}"
+    );
+}
+
+proptest! {
+    #[test]
+    fn mcp_exchange_url_always_rejects_query_and_fragment(
+        path in "[a-z0-9/_-]{1,24}",
+        tail in "[a-zA-Z0-9=&_-]{0,24}",
+        sep in prop_oneof![Just("?"), Just("#")],
+    ) {
+        // Oracle: IC-2 bootstrap URL invariant — no query or fragment allowed.
+        let url = format!("https://mcpx.security.cab/{path}{sep}{tail}");
+        prop_assert!(crate::enroll::validate_mcp_exchange_url(&url).is_err());
+    }
+
+    #[test]
+    fn redact_secrets_removes_every_occurrence(
+        secret in "[A-Za-z0-9_-]{8,24}",
+        prefix in "[a-z ]{0,10}",
+        suffix in "[a-z ]{0,10}",
+    ) {
+        // Oracle: zero-leak invariant — secret never remains after redact_secrets.
+        let raw = format!("{prefix}{secret} mid {secret}{suffix}");
+        let redacted = crate::enroll::redact_secrets(&raw, &[secret.as_str()]);
+        prop_assert!(!redacted.contains(&secret));
+        prop_assert!(redacted.contains("[REDACTED]"));
+    }
 }
 
 #[test]
@@ -4046,4 +4286,42 @@ fn every_agent_verb_has_its_own_help() {
     }
     assert!(verb_usage("bogus").is_none());
     assert!(USAGE.ends_with(USAGE_FOOTER));
+}
+
+#[test]
+fn build_mcp_bootstrap_request_rejects_loopback_prefix_bypass() {
+    // Oracle: Challenger 2 #7 — non-loopback hosts starting with localhost/127.0.0.1 must be rejected.
+    for bad in [
+        "http://localhost.evil.com/mcp",
+        "http://127.0.0.1.evil.com/mcp",
+        "http://[::1].evil.com/mcp",
+        "http://[::1]evil.com/mcp",
+        "http://[::1]:evil/mcp",
+        "http://localhost:8787.evil.com/mcp",
+        "http://localhost:abc/mcp",
+        "http://localhost:99999/mcp",
+        "http://localhost:/mcp",
+        "http://evil.example/mcp",
+        "ftp://localhost/mcp",
+        "http:///mcp",
+    ] {
+        assert!(
+            crate::enroll::build_mcp_bootstrap_request("mcpx_boot_test", None, Some(bad)).is_err(),
+            "expected rejection for --mcp-resource={bad:?}"
+        );
+    }
+    for good in [
+        "https://mcpx.security.cab/mcp",
+        "http://localhost:8787/mcp",
+        "http://localhost/mcp",
+        "http://127.0.0.1:8787/mcp",
+        "http://127.0.0.1/mcp",
+        "http://[::1]:8787/mcp",
+        "http://[::1]/mcp",
+    ] {
+        assert!(
+            crate::enroll::build_mcp_bootstrap_request("mcpx_boot_test", None, Some(good)).is_ok(),
+            "expected acceptance for --mcp-resource={good:?}"
+        );
+    }
 }

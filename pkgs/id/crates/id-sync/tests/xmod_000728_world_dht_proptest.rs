@@ -150,7 +150,7 @@ proptest! {
             .announced_worlds()
             .map(str::to_owned)
             .collect();
-        prop_assert_eq!(actual_2, expected_2);
+        prop_assert_eq!(&actual_2, &expected_2);
 
         // Turning policy Off clears every announced world and infohash.
         let off_report = announcer.sync(&DhtPolicy::Off, &served, |_| true);

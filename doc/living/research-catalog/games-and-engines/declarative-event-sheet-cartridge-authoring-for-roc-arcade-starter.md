@@ -33,31 +33,31 @@ To keep the IR small, auditable, and easy to lower into Roc pattern matching, `r
 
 ### 3.1 Core Conditions (9)
 
-| # | Condition Primitive | Parameters | Deterministic Roc Semantics |
-| :--- | :--- | :--- | :--- |
-| 1 | `on_tick` | `every_n_frames` (default `1`) | True when `state.frame % n == 0` |
-| 2 | `input_edge` | `button`, `edge` (`pressed` / `released`) | True when button state flipped between `prev_input` and `input` |
-| 3 | `input_held` | `button` | True while `button` is active in `input` |
-| 4 | `aabb_overlap` | `tag_a`, `tag_b` | Binds all deterministic `(id_a, id_b)` pairs sorted by `(id_a, id_b)` whose hitboxes intersect |
-| 5 | `tile_collision` | `tag`, `tile_kind`, `side` | Checks grid-aligned tilemap cell overlap on `top`/`bottom`/`left`/`right`/`any` |
-| 6 | `bounds_exit` | `tag`, `edge` (`left`/`right`/`top`/`bottom`/`any`) | True when entity AABB exits playfield bounds |
-| 7 | `timer_elapsed` | `timer_id` | True on the exact tick a named countdown hits `0` |
-| 8 | `var_compare` | `target` (`global` / `entity`), `key`, `op`, `value` | Pure numeric/enum comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) |
-| 9 | `entity_count` | `tag`, `op`, `count` | Evaluates count of active entities with `tag` (wave clear, bullet cap) |
+| #   | Condition Primitive | Parameters                                           | Deterministic Roc Semantics                                                                    |
+| :-- | :------------------ | :--------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| 1   | `on_tick`           | `every_n_frames` (default `1`)                       | True when `state.frame % n == 0`                                                               |
+| 2   | `input_edge`        | `button`, `edge` (`pressed` / `released`)            | True when button state flipped between `prev_input` and `input`                                |
+| 3   | `input_held`        | `button`                                             | True while `button` is active in `input`                                                       |
+| 4   | `aabb_overlap`      | `tag_a`, `tag_b`                                     | Binds all deterministic `(id_a, id_b)` pairs sorted by `(id_a, id_b)` whose hitboxes intersect |
+| 5   | `tile_collision`    | `tag`, `tile_kind`, `side`                           | Checks grid-aligned tilemap cell overlap on `top`/`bottom`/`left`/`right`/`any`                |
+| 6   | `bounds_exit`       | `tag`, `edge` (`left`/`right`/`top`/`bottom`/`any`)  | True when entity AABB exits playfield bounds                                                   |
+| 7   | `timer_elapsed`     | `timer_id`                                           | True on the exact tick a named countdown hits `0`                                              |
+| 8   | `var_compare`       | `target` (`global` / `entity`), `key`, `op`, `value` | Pure numeric/enum comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`)                                |
+| 9   | `entity_count`      | `tag`, `op`, `count`                                 | Evaluates count of active entities with `tag` (wave clear, bullet cap)                         |
 
 ### 3.2 Core Actions (9)
 
-| # | Action Primitive | Parameters | Deterministic Roc Semantics |
-| :--- | :--- | :--- | :--- |
-| 1 | `set_velocity` | `target`, `vx`, `vy`, `mode` (`set` / `add`) | Updates velocity vector (fixed-point or deterministic `F32`/`I32`) |
-| 2 | `move_clamp` | `target`, `min_x`, `max_x`, `min_y`, `max_y` | Applies position step and clamps within playfield |
-| 3 | `spawn_entity` | `prefab`, `at` (`pos` / `rel_to_target`), `vx`, `vy` | Allocates next monotonic `EntityId` (zero randomness without seeded PRNG) |
-| 4 | `despawn_entity` | `target` | Marks entity for deterministic end-of-rule removal |
-| 5 | `var_mutate` | `target`, `key`, `op` (`set` / `add` / `sub`), `value` | Updates score, HP, lives, ammo, or wave counter |
-| 6 | `set_timer` | `timer_id`, `frames`, `repeat` | Starts/resets an integer frame countdown |
-| 7 | `play_sfx` | `cue_id`, `gain` | Appends pure `Cmd.PlaySfx` to frame output list |
-| 8 | `set_sprite_anim` | `target`, `anim_id`, `restart` | Updates sprite animation state cleanly without side effects |
-| 9 | `transition_scene` | `scene_id` (`title` / `play` / `gameover` / `win`) | Switches top-level finite state machine and emits attempt-ledger record on `gameover`/`win` |
+| #   | Action Primitive   | Parameters                                             | Deterministic Roc Semantics                                                                 |
+| :-- | :----------------- | :----------------------------------------------------- | :------------------------------------------------------------------------------------------ |
+| 1   | `set_velocity`     | `target`, `vx`, `vy`, `mode` (`set` / `add`)           | Updates velocity vector (fixed-point or deterministic `F32`/`I32`)                          |
+| 2   | `move_clamp`       | `target`, `min_x`, `max_x`, `min_y`, `max_y`           | Applies position step and clamps within playfield                                           |
+| 3   | `spawn_entity`     | `prefab`, `at` (`pos` / `rel_to_target`), `vx`, `vy`   | Allocates next monotonic `EntityId` (zero randomness without seeded PRNG)                   |
+| 4   | `despawn_entity`   | `target`                                               | Marks entity for deterministic end-of-rule removal                                          |
+| 5   | `var_mutate`       | `target`, `key`, `op` (`set` / `add` / `sub`), `value` | Updates score, HP, lives, ammo, or wave counter                                             |
+| 6   | `set_timer`        | `timer_id`, `frames`, `repeat`                         | Starts/resets an integer frame countdown                                                    |
+| 7   | `play_sfx`         | `cue_id`, `gain`                                       | Appends pure `Cmd.PlaySfx` to frame output list                                             |
+| 8   | `set_sprite_anim`  | `target`, `anim_id`, `restart`                         | Updates sprite animation state cleanly without side effects                                 |
+| 9   | `transition_scene` | `scene_id` (`title` / `play` / `gameover` / `win`)     | Switches top-level finite state machine and emits attempt-ledger record on `gameover`/`win` |
 
 ### 3.3 Minimal YAML IR Example
 

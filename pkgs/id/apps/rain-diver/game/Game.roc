@@ -7,12 +7,23 @@ import lib.RocText
 # Stage 2: Squall Spire   (depth 36, flood beat 28, crosswind waves, pendulum & wisp AI)
 # Stage 3: Maelstrom Core (depth 42, flood beat 32, surge waves, dual pendulums, lightning)
 #
+# GOAL: reach the drain (=) before the flood beat, holding >=1 gust for a soft
+# landing; clear all 3 stages, then loop into a harder storm (flood sooner,
+# clock faster). Buttons are declared verbatim in view; every label also works
+# typed (case-insensitive, bracketed, arrows/WASD, word aliases).
 # Controls: A/D steer, W drift, S dive (2 rows), X gust blast (3 rows through #),
-# P/Esc pause, H/?/Esc help, V skill before dive, 2/3 stage jump, N next stage on clear.
+# I hint (-25 pts, max 3/stage), P/Esc pause, H/? help, V skill + 1/2/3 stage
+# on a fresh run, N next stage/loop on clear, T retry stage, R restart run.
 Model : {
     shift : U64,
     difficulty : U64,
     stage : U64,
+    loop : U64,
+    hints : U64,
+    hint_debt : U64,
+    mercy : U64,
+    carry_pts : U64,
+    notice : Str,
     x : U64,
     depth : U64,
     gusts : U64,
@@ -49,6 +60,19 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
+known_command : Str -> Bool
+known_command = |key|
+    command(key) or key == "i" or key == "v" or key == "1" or key == "2" or key == "3"
+    or key == "n" or key == "next" or key == "t" or key == "retry" or key == "r"
+    or key == "restart" or key == "reset" or key == "p" or key == "pause" or key == "resume"
+    or key == "h" or key == "?" or key == "help" or key == "close" or key == "escape"
+    or key == "enter" or key == "space"
+
+# Hint charges already incurred, carried across a Restart/stage jump as debt
+# (capped, so it cannot grow without bound, but never erased for free).
+carried_debt : Model -> U64
+carried_debt = |m| clamp(m.hint_debt + 25 * m.hints, 0, 300)
+
 max_stage : U64
 max_stage = 3
 
@@ -82,9 +106,28 @@ level_name : U64 -> Str
 level_name = |diff|
     if diff == 1 { "Easy" } else if diff == 2 { "Normal" } else { "Hard" }
 
+# Each cleared storm loops harder: flood up to 8 beats sooner, clock faster.
+flood_for : U64, U64 -> U64
+flood_for = |stage, loop| {
+    base = stage_flood(stage)
+    sooner = if loop <= 1 { 0 } else if 2 * (loop - 1) > 8 { 8 } else { 2 * (loop - 1) }
+    base - sooner
+}
+
+# Mercy beats (granted on a loss retry) delay the flood but pay no bonus.
+flood_limit : Model -> U64
+flood_limit = |m| flood_for(m.stage, m.loop) + m.mercy
+
 tick_ms : Model -> U64
-tick_ms = |m|
-    if m.difficulty == 1 { 650 } else if m.difficulty == 3 { 380 } else { 510 }
+tick_ms = |m| {
+    base = if m.difficulty == 1 { 650 } else if m.difficulty == 3 { 380 } else { 510 }
+    faster = if m.loop <= 1 { 0 } else if 40 * (m.loop - 1) > base - 260 { base - 260 } else { 40 * (m.loop - 1) }
+    base - faster
+}
+
+fresh_run : Model -> Bool
+fresh_run = |m|
+    m.phase == "in_progress" and !m.paused and m.ticks == 0 and m.pending == "" and m.stage == 1 and m.loop == 1 and m.carry_pts == 0
 
 init_stage : U64, U64, U64, U64 -> Model
 init_stage = |seed, difficulty, stage, carry_bonus| {
@@ -95,6 +138,12 @@ init_stage = |seed, difficulty, stage, carry_bonus| {
         shift: sh,
         difficulty: d,
         stage: st,
+        loop: 1,
+        hints: 0,
+        hint_debt: 0,
+        mercy: 0,
+        carry_pts: carry_bonus,
+        notice: "",
         x: 4,
         depth: 0,
         gusts: 0,
@@ -266,6 +315,12 @@ step = |m| {
         c1 = if collected { push_cue(m.cues, "collect") } else { m.cues }
         c2 = if got_bell { push_cue(c1, "bell") } else { c1 }
         c3 = if cushioned { push_cue(c2, "cushion") } else { c2 }
+        # Only an X blast is immune for the whole beat; a cushion absorbs one
+        # hit and does not make the rest of the beat free.
+        step_notice =
+            if cushioned { "Gust cushion spent - hazard hit absorbed" }
+            else if cell == "^" and m.gusts >= 3 { "Gusts full (3/3) - updraft wasted" }
+            else { m.notice }
         {
             ..m,
             depth: depth,
@@ -274,7 +329,8 @@ step = |m| {
             bells: bells,
             bonus_pts: m.bonus_pts + bell_add,
             phase: phase,
-            boosted: m.boosted or cushioned,
+            boosted: m.boosted,
+            notice: step_notice,
             cues: c3,
         }
     }
@@ -286,7 +342,7 @@ tick = |m| {
         m
     } else {
         target = stage_depth(m.stage)
-        flood_at = stage_flood(m.stage)
+        flood_at = flood_limit(m)
         key = if m.pending == "" { "." } else { RocText.text_of(List.take_first(Str.to_utf8(m.pending), 1)) }
         rest = if m.pending == "" { "" } else { RocText.text_of(List.drop_first(Str.to_utf8(m.pending), 1)) }
         ticks = m.ticks + 1
@@ -302,27 +358,36 @@ tick = |m| {
         combo =
             if key == "s" or boost { clamp(m.combo + 1, 1, 6) }
             else { 0 }
-        combo_add = if m.stage >= 2 and combo >= 2 { 15 * (combo - 1) } else { 0 }
+        tick_notice =
+            if key == "x" and m.gusts == 0 { "X fizzled: no gust held - drifted 1 row instead" }
+            else if (key == "a" and m.x == 0) or (key == "d" and m.x == 8) { "Edge of the shaft - stayed in lane ${m.x.to_str()}" }
+            else { "" }
         c_init =
             if boost { ["gust"] }
             else if key == "s" { ["dive"] }
             else if wind > 0 { ["wave"] }
             else if m.ticks == 0 { ["start"] }
             else { [] }
-        c_combo = if combo >= 2 and m.stage >= 2 { push_cue(c_init, "combo") } else { c_init }
-        first = step({ ..m, x: base_x, gusts: gusts, boosted: boost, cues: c_combo })
+        first = step({ ..m, x: base_x, gusts: gusts, boosted: boost, notice: tick_notice, cues: c_init })
         end_pos = if boost { step(step(first)) } else if key == "s" { step(first) } else { first }
+        # Combo points bank only when the chain actually collects a gust, so
+        # holding S/X forever cannot farm score without taking a pickup.
+        banked = m.stage >= 2 and combo >= 2 and end_pos.caught > m.caught
+        combo_add = if banked { 15 * combo } else { 0 }
         next_wisp = step_wisp(end_pos, ticks)
         next_wave = clamp(m.stage + (if end_pos.depth >= target / 2 { 1 } else { 0 }), 1, 4)
+        # Reaching the drain on the flood beat itself is a clutch landing,
+        # not a flood-out; only a crash on that beat still loses.
         phase =
             if end_pos.phase == "crashed" { "crashed" }
-            else if ticks >= flood_at { "flooded" }
             else if end_pos.depth >= target { if end_pos.gusts > 0 { "landed" } else { "grounded" } }
+            else if ticks >= flood_at { "flooded" }
             else { "in_progress" }
+        c_bank = if banked { push_cue(end_pos.cues, "combo") } else { end_pos.cues }
         c_final =
-            if phase == "landed" or phase == "grounded" { push_cue(end_pos.cues, "win") }
-            else if phase == "crashed" or phase == "flooded" { push_cue(end_pos.cues, "loss") }
-            else { end_pos.cues }
+            if phase == "landed" or phase == "grounded" { push_cue(c_bank, "win") }
+            else if phase == "crashed" or phase == "flooded" { push_cue(c_bank, "loss") }
+            else { c_bank }
         next_tape = append_tape(m.tape, key)
         {
             ..end_pos,
@@ -351,17 +416,66 @@ command = |key| key == "a" or key == "d" or key == "w" or key == "s" or key == "
 
 score : Model -> U64
 score = |m| {
-    flood_at = stage_flood(m.stage)
+    flood_at = flood_for(m.stage, m.loop)
     left = if flood_at >= m.ticks { flood_at - m.ticks } else { 0 }
-    bonus = if m.phase == "landed" { 5 * left } else { 0 }
-    10 * m.depth + 25 * m.gusts + 10 * m.caught + m.bonus_pts + bonus
+    # Landing bonus pays more on Hard and in later loops (loop bonus capped
+    # at +4 so endless loops cannot inflate score); Normal loop 1 keeps the
+    # classic 5/beat so the seed-zero oracle stays 415. Mercy beats pay no
+    # bonus. Hints cost 25 each; unpaid hint debt from a Restart or stage
+    # jump is charged here too, so assist knowledge is never free.
+    loop_bonus = if m.loop <= 1 { 0 } else if m.loop - 1 > 4 { 4 } else { m.loop - 1 }
+    per_beat = (if m.difficulty == 1 { 3 } else if m.difficulty == 3 { 8 } else { 5 }) + loop_bonus
+    bonus = if m.phase == "landed" { per_beat * left } else { 0 }
+    raw = 10 * m.depth + 25 * m.gusts + 10 * m.caught + m.bonus_pts + bonus
+    cost = 25 * m.hints + m.hint_debt
+    if raw >= cost { raw - cost } else { 0 }
 }
+
+# Grade for the stage just finished, from points earned this stage (score
+# minus the carry brought in) against 10/depth par. Rough landings cap at B;
+# a crash or flood-out is an F however deep it got.
+grade : Model -> Str
+grade = |m|
+    if m.phase == "crashed" or m.phase == "flooded" {
+        "F"
+    } else if m.phase == "landed" or m.phase == "grounded" {
+        earned = if score(m) >= m.carry_pts { score(m) - m.carry_pts } else { 0 }
+        ratio = earned * 100 / (10 * stage_depth(m.stage))
+        base =
+            if ratio >= 130 { "S" }
+            else if ratio >= 110 { "A" }
+            else if ratio >= 90 { "B" }
+            else if ratio >= 70 { "C" }
+            else { "D" }
+        if m.phase == "grounded" and (base == "S" or base == "A") { "B" } else { base }
+    } else {
+        "-"
+    }
 
 # --- Input handling (Pause/Help/Esc safe) ------------------------------------
 is_escape : Str -> Bool
 is_escape = |key|
     key == "Escape" or key == "esc" or key == "ESC" or Str.to_utf8(key) == [27]
 
+trim_str : Str -> Str
+trim_str = |raw| {
+    bytes = Str.to_utf8(raw)
+    lead = List.fold(bytes, { n: 0, done: Bool.False }, |acc, b|
+        if acc.done { acc }
+        else if b == 32 or b == 9 { { n: acc.n + 1, done: Bool.False } }
+        else { { n: acc.n, done: Bool.True } })
+    kept = List.fold(bytes, { i: 0, keep: 0 }, |acc, b|
+        if b == 32 or b == 9 { { i: acc.i + 1, keep: acc.keep } }
+        else { { i: acc.i + 1, keep: acc.i + 1 } })
+    if kept.keep <= lead.n {
+        ""
+    } else {
+        RocText.text_of(List.sublist(bytes, { start: lead.n, len: kept.keep - lead.n }))
+    }
+}
+
+# Every Buttons label works typed exactly as shown: case-insensitive,
+# bracketed or bare, plus arrows/WASD and plain word aliases for terminals.
 normalize_key : Str -> Str
 normalize_key = |raw| {
     bytes = Str.to_utf8(raw)
@@ -369,33 +483,77 @@ normalize_key = |raw| {
         ""
     } else if is_escape(raw) {
         "escape"
-    } else if raw == "ArrowLeft" or bytes == [27, 91, 68] {
+    } else if raw == "ArrowLeft" or raw == "←" or bytes == [27, 91, 68] {
         "a"
-    } else if raw == "ArrowRight" or bytes == [27, 91, 67] {
+    } else if raw == "ArrowRight" or raw == "→" or bytes == [27, 91, 67] {
         "d"
-    } else if raw == "ArrowUp" or bytes == [27, 91, 65] {
+    } else if raw == "ArrowUp" or raw == "↑" or bytes == [27, 91, 65] {
         "w"
-    } else if raw == "ArrowDown" or bytes == [27, 91, 66] {
+    } else if raw == "ArrowDown" or raw == "↓" or bytes == [27, 91, 66] {
         "s"
-    } else if raw == "Enter" or raw == "enter" or raw == "\n" or raw == "\r" {
+    } else if raw == "\n" or raw == "\r" {
         "enter"
-    } else if raw == " " or raw == "Space" or raw == "space" {
+    } else if raw == " " {
         "space"
-    } else if List.len(bytes) == 1 {
-        b = List.first(bytes) ?? 0
-        if b >= 65 and b <= 90 { RocText.text_of([b + 32]) } else { raw }
     } else {
-        raw
+        lowered = RocText.text_of(List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+        trimmed = trim_str(lowered)
+        tbytes = Str.to_utf8(trimmed)
+        bare =
+            if List.len(tbytes) >= 2 and (List.first(tbytes) ?? 0) == 91 and (List.get(tbytes, List.len(tbytes) - 1) ?? 0) == 93 {
+                trim_str(RocText.text_of(List.sublist(tbytes, { start: 1, len: List.len(tbytes) - 2 })))
+            } else {
+                trimmed
+            }
+        if bare == "left" { "a" }
+        else if bare == "right" { "d" }
+        else if bare == "up" or bare == "drift" { "w" }
+        else if bare == "down" or bare == "dive" { "s" }
+        else if bare == "gust" or bare == "blast" { "x" }
+        else if bare == "hint" { "i" }
+        else if bare == "skill" { "v" }
+        else if bare == "stage 1" or bare == "stage1" { "1" }
+        else if bare == "stage 2" or bare == "stage2" { "2" }
+        else if bare == "stage 3" or bare == "stage3" { "3" }
+        else if bare == "next loop" or bare == "next stage" { "next" }
+        else if bare == "restart run" { "restart" }
+        else if bare == "close help" { "close" }
+        else if bare == "esc" { "escape" }
+        else { bare }
     }
 }
 
 queue : Model, Str -> Model
 queue = |m, key|
     if m.phase == "in_progress" and !m.paused and !m.show_help and command(key) and List.len(Str.to_utf8(m.pending)) < max_pending_bytes {
-        { ..m, pending: "${m.pending}${key}" }
+        { ..m, pending: "${m.pending}${key}", notice: "" }
+    } else if m.phase == "in_progress" and !m.paused and !m.show_help and command(key) {
+        { ..m, notice: "Queue full (3 deep) - that move was dropped" }
     } else {
         m
     }
+
+# Paid hint: simulate each candidate move one beat and name the best survivor.
+hint_suggestion : Model -> Str
+hint_suggestion = |m| {
+    cands = if m.gusts > 0 { ["w", "a", "d", "s", "x"] } else { ["w", "a", "d", "s"] }
+    best = List.fold(cands, { key: "w", value: 0, depth: m.depth, gusts: m.gusts }, |acc, k| {
+        sim = tick(queue({ ..m, pending: "", notice: "" }, k))
+        value =
+            if sim.phase == "crashed" or sim.phase == "flooded" { 0 }
+            else {
+                sim.depth * 10 + sim.gusts * 25 + (if sim.bonus_pts >= m.bonus_pts { sim.bonus_pts - m.bonus_pts } else { 0 })
+                + (if sim.phase == "landed" { 500 } else if sim.phase == "grounded" { 200 } else { 0 })
+            }
+        if value > acc.value { { key: k, value: value, depth: sim.depth, gusts: sim.gusts } } else { acc }
+    })
+    label = if best.key == "a" { "A" } else if best.key == "d" { "D" } else if best.key == "s" { "S" } else if best.key == "x" { "X" } else { "W" }
+    if best.value == 0 {
+        "Hint (-25 pts, ${(m.hints + 1).to_str()}/3): no safe move next beat - Retry after the crash keeps your setup"
+    } else {
+        "Hint (-25 pts, ${(m.hints + 1).to_str()}/3): press ${label} next - reaches depth ${best.depth.to_str()} holding ${best.gusts.to_str()} gust(s)"
+    }
+}
 
 clock : Str -> Bool
 clock = |key|
@@ -417,48 +575,123 @@ clock = |key|
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
     key = normalize_key(raw_key)
-    if key == "reset" or (key == "r" and (m.phase != "in_progress" or m.paused)) {
-        init(m.shift)
+    # Host clock deliveries tick (JSON payload or bare tick token); they are
+    # not Buttons and cannot be queued as steering.
+    is_clock = key == "tick" or key == "time.tick" or clock(raw_key)
+    if List.len(Str.to_utf8(raw_key)) > 512 {
+        { ..m, notice: "ERROR: command too long - no move made; use the Buttons below" }
+    } else if !is_clock and !known_command(key) {
+        # Junk / wrong arity: loud ERROR, zero game-state change (notice only),
+        # queued steering tokens are preserved untouched.
+        { ..m, notice: "ERROR: Unknown command - no move made; use the Buttons below, or Help" }
+    } else if key == "reset" or key == "restart" or key == "r" {
+        # Restart the run from Stage 1, preserving seed and skill. Score and
+        # mercy reset (no farming), but hint debt survives the restart.
+        debt = carried_debt(m)
+        {
+            ..init_stage(m.shift, m.difficulty, 1, 0),
+            hint_debt: debt,
+            notice: if debt > 0 { "Restarted - hint debt of ${debt.to_str()} pts still charged" } else { "" },
+        }
     } else if m.show_help {
-        if key == "h" or key == "?" or key == "help" or key == "escape" or key == "enter" or key == "space" {
+        if key == "h" or key == "?" or key == "help" or key == "close" or key == "escape" or key == "enter" or key == "space" {
             close_cues = if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { [] } else { ["resume"] }
             { ..m, show_help: Bool.False, cues: close_cues }
-        } else {
+        } else if is_clock {
             m
+        } else {
+            { ..m, notice: "Help is open - press Close (or Restart) first" }
         }
     } else if key == "h" or key == "?" or key == "help" {
         { ..m, show_help: Bool.True, cues: ["help"] }
-    } else if key == "p" or key == "pause" or (key == "escape" and (m.phase == "in_progress" or m.paused)) {
-        if m.paused {
+    } else if m.paused {
+        if key == "p" or key == "pause" or key == "resume" or key == "escape" or key == "enter" or key == "space" {
             { ..m, paused: Bool.False, phase: "in_progress", cues: ["resume"] }
-        } else if m.phase == "in_progress" {
+        } else if is_clock {
+            m
+        } else {
+            { ..m, notice: "Paused - Resume, Help, or Restart" }
+        }
+    } else if key == "p" or key == "pause" or key == "escape" {
+        if m.phase == "in_progress" {
             { ..m, paused: Bool.True, phase: "paused", cues: ["pause"] }
         } else {
-            m
+            { ..m, notice: "Pause only works during a dive - Retry, Next, or Restart" }
         }
-    } else if key == "resume" and m.paused {
-        { ..m, paused: Bool.False, phase: "in_progress", cues: ["resume"] }
-    } else if m.paused {
-        m
+    } else if key == "resume" {
+        { ..m, notice: "Not paused - the dive is already running" }
+    } else if key == "close" {
+        { ..m, notice: "Help is not open - press Help to read it" }
     } else if m.phase == "landed" or m.phase == "grounded" {
-        if (key == "n" or key == "next" or key == "enter" or key == "space") and m.stage < max_stage {
-            { ..init_stage(m.shift, m.difficulty, m.stage + 1, score(m)), cues: ["start"] }
-        } else {
+        if key == "n" or key == "next" or key == "enter" or key == "space" {
+            if m.stage < max_stage {
+                { ..init_stage(m.shift, m.difficulty, m.stage + 1, score(m)), loop: m.loop, cues: ["start"] }
+            } else {
+                # Grand clear loops into a harder storm instead of dead-ending.
+                {
+                    ..init_stage(m.shift, m.difficulty, 1, score(m)),
+                    loop: m.loop + 1,
+                    notice: "Loop ${(m.loop + 1).to_str()}: flood 2 beats sooner, clock faster - carry ${score(m).to_str()} pts",
+                    cues: ["start"],
+                }
+            }
+        } else if key == "t" or key == "retry" {
+            { ..init_stage(m.shift, m.difficulty, m.stage, m.carry_pts), loop: m.loop, hints: m.hints, hint_debt: m.hint_debt, mercy: m.mercy, notice: "Retry Stage ${m.stage.to_str()} - carry ${m.carry_pts.to_str()} pts preserved", cues: ["start"] }
+        } else if is_clock {
             m
+        } else {
+            { ..m, notice: "Stage clear (grade ${grade(m)}) - Next, Retry for a better grade, or Restart" }
         }
-    } else if m.phase != "in_progress" or List.len(Str.to_utf8(raw_key)) > 512 {
-        m
-    } else if key == "v" and m.ticks == 0 and m.pending == "" {
-        { ..m, difficulty: 1 + m.difficulty % 3 }
-    } else if m.ticks == 0 and m.pending == "" and (key == "2" or key == "3") {
-        target = if key == "2" { 2 } else { 3 }
-        { ..init_stage(m.shift, m.difficulty, target, 0), cues: ["start"] }
+    } else if m.phase == "crashed" or m.phase == "flooded" {
+        if key == "t" or key == "retry" or key == "enter" or key == "space" {
+            { ..init_stage(m.shift, m.difficulty, m.stage, m.carry_pts), loop: m.loop, hints: m.hints, hint_debt: m.hint_debt, mercy: 2, notice: "Retry Stage ${m.stage.to_str()} - mercy: flood +2 beats (no bonus for them), carry/hints/debt preserved", cues: ["start"] }
+        } else if is_clock {
+            m
+        } else {
+            { ..m, notice: "Dive over (grade F) - Retry this stage or Restart the run" }
+        }
+    } else if key == "v" {
+        if fresh_run(m) {
+            next_diff = 1 + m.difficulty % 3
+            { ..m, difficulty: next_diff, notice: "Skill: ${level_name(next_diff)}" }
+        } else {
+            { ..m, notice: "Skill is locked once the run starts - Restart to change it" }
+        }
+    } else if key == "1" or key == "2" or key == "3" {
+        if fresh_run(m) {
+            target = if key == "1" { 1 } else if key == "2" { 2 } else { 3 }
+            { ..init_stage(m.shift, m.difficulty, target, 0), hint_debt: carried_debt(m), notice: "Stage ${target.to_str()}: ${stage_name(target)} selected", cues: ["start"] }
+        } else {
+            { ..m, notice: "Stage jump only on a fresh run - finish or Restart first" }
+        }
+    } else if key == "i" {
+        if Str.starts_with(m.notice, "Hint (-25") and Str.contains(m.notice, "already shown") {
+            m
+        } else if Str.starts_with(m.notice, "Hint (-25") {
+            { ..m, notice: "${m.notice} (already shown - no extra charge)" }
+        } else if m.hints >= 3 {
+            { ..m, notice: "Hint cap reached (3/3 this stage) - no charge" }
+        } else if m.pending != "" {
+            { ..m, notice: "Hint waits until queued moves clear - no charge" }
+        } else {
+            { ..m, hints: m.hints + 1, notice: hint_suggestion(m), cues: ["hint"] }
+        }
+    } else if key == "n" or key == "next" {
+        { ..m, notice: "Next unlocks after you land - reach the drain (=) first" }
+    } else if key == "t" or key == "retry" {
+        { ..m, notice: "Retry unlocks after a landing, crash, or flood - Restart resets the run" }
     } else if command(key) {
         queue(m, key)
-    } else if key == "tick" or key == "time.tick" or clock(raw_key) {
-        tick(m)
+    } else if key == "enter" or key == "space" {
+        queue(m, "w")
+    } else if is_clock {
+        if clock(raw_key) or m.ticks > 0 or m.pending != "" {
+            tick(m)
+        } else {
+            { ..m, notice: "Queue a move (A/D/W/S/X) to start the flood clock" }
+        }
     } else {
-        m
+        { ..m, notice: "ERROR: Unknown command - no move made; use the Buttons below, or Help" }
     }
 }
 
@@ -476,7 +709,7 @@ wants = |m|
 # --- Multi-track chiptune MML (verified against audio-bridge.mjs parseMml) ---
 music_mml : Model -> Str
 music_mml = |m| {
-    flood_at = stage_flood(m.stage)
+    flood_at = flood_limit(m)
     left = if flood_at >= m.ticks { flood_at - m.ticks } else { 0 }
     if m.stage == 1 {
         if left <= 6 and m.ticks > 0 {
@@ -497,7 +730,7 @@ music_mml = |m| {
 
 intensity_lexeme : Model -> Str
 intensity_lexeme = |m| {
-    flood_at = stage_flood(m.stage)
+    flood_at = flood_limit(m)
     left = if flood_at >= m.ticks { flood_at - m.ticks } else { 0 }
     if m.stage >= 3 or (left <= 5 and m.ticks > 0) { "0.92" }
     else if m.stage == 2 or m.depth >= 20 { "0.68" }
@@ -591,7 +824,7 @@ scene_json = |m| {
     entities = List.concat(pickup_ents, wisp_ents)
     flood_beams =
         if m.ticks > 0 {
-            flood_at = stage_flood(m.stage)
+            flood_at = flood_limit(m)
             ratio = if m.ticks >= flood_at { 3 } else if m.ticks * 2 >= flood_at { 2 } else { 1 }
             [
                 RocJson.Object([
@@ -680,6 +913,12 @@ records = |m| {
             { key: "wave", value: RocJson.Number(m.wave.to_str()) },
             { key: "difficulty", value: RocJson.Number(m.difficulty.to_str()) },
             { key: "combo", value: RocJson.Number(m.combo.to_str()) },
+            { key: "loop", value: RocJson.Number(m.loop.to_str()) },
+            { key: "hints", value: RocJson.Number(m.hints.to_str()) },
+            { key: "hint_debt", value: RocJson.Number(m.hint_debt.to_str()) },
+            { key: "mercy", value: RocJson.Number(m.mercy.to_str()) },
+            { key: "grade", value: RocJson.String(grade(m)) },
+            { key: "notice", value: RocJson.String(m.notice) },
             { key: "paused", value: RocJson.Bool(m.paused) },
             { key: "cues", value: RocJson.Array(cue_vals) },
             { key: "audio_cues", value: RocJson.Array(cue_vals) },
@@ -710,31 +949,91 @@ records = |m| {
 }
 
 # --- View & Help Overlay -----------------------------------------------------
+buttons : Model -> Str
+buttons = |m|
+    if m.show_help { "Buttons: [Close] [Restart]" }
+    else if m.paused { "Buttons: [Resume] [Help] [Restart]" }
+    else if (m.phase == "landed" or m.phase == "grounded") and m.stage < max_stage { "Buttons: [Next] [Retry] [Help] [Restart]" }
+    else if m.phase == "landed" or m.phase == "grounded" { "Buttons: [Next Loop] [Retry] [Help] [Restart]" }
+    else if m.phase == "crashed" or m.phase == "flooded" { "Buttons: [Retry] [Help] [Restart]" }
+    else {
+        # No dead buttons: [X] only while a gust is held to spend, [Hint]
+        # only while a hint can actually be bought (not capped/queued/shown).
+        x_btn = if m.gusts > 0 { " [X]" } else { "" }
+        hint_btn = if m.hints < 3 and m.pending == "" and !Str.starts_with(m.notice, "Hint (-25") { " [Hint]" } else { "" }
+        if fresh_run(m) {
+            "Buttons: [A] [D] [W] [S]${x_btn}${hint_btn} [Pause] [Skill] [Stage 1] [Stage 2] [Stage 3] [Help] [Restart]"
+        } else {
+            "Buttons: [A] [D] [W] [S]${x_btn}${hint_btn} [Pause] [Help] [Restart]"
+        }
+    }
+
 hint : Model -> Str
-hint = |m|
-    if m.paused { "PAUSED — P/Esc to resume, H/? for help, R to reset" }
-    else if m.phase == "landed" and m.stage < max_stage { "Soft landing! Press N for Stage ${(m.stage + 1).to_str()} (${stage_name(m.stage + 1)})" }
-    else if m.phase == "landed" { "GRAND DIVE CLEAR! All 3 storm shafts conquered!" }
-    else if m.phase == "flooded" { "Exit flooded. Reset to retry" }
-    else if m.phase == "crashed" { "Hit a hazard! Reset to retry" }
-    else if m.phase == "grounded" and m.stage < max_stage { "Rough landing! N for next stage or R to retry" }
-    else if m.phase == "grounded" { "Rough landing! A gust would soften it. R to retry" }
-    else if m.ticks == 0 { "Gather ^ and land with one gust" }
-    else if m.stage >= 3 and lightning_telegraph(m, m.x, m.ticks) { "WARNING: Lightning in your lane next beat!" }
-    else if m.gusts == 0 { "Find ^ before the exit!" }
-    else if m.depth + 5 >= stage_depth(m.stage) { "Save a gust for landing at =" }
-    else if m.stage >= 3 and m.depth >= 32 and m.depth < 36 { "Final grate at 36: opening far right, gust cushions #" }
+hint = |m| {
+    target = stage_depth(m.stage)
+    flood_at = flood_limit(m)
+    left = if flood_at >= m.ticks { flood_at - m.ticks } else { 0 }
+    # Grate geometry mirrors on odd seeds (shift == 1), so opening sides flip.
+    side_far_right = if m.shift == 1 { "far left" } else { "far right" }
+    side_far_left = if m.shift == 1 { "far right" } else { "far left" }
+    side_left = if m.shift == 1 { "right of centre" } else { "left of centre" }
+    side_right = if m.shift == 1 { "left of centre" } else { "right of centre" }
+    if m.paused { "PAUSED - Resume, Help, or Restart" }
+    else if m.phase == "landed" and m.stage < max_stage { "Soft landing (grade ${grade(m)})! Next: Stage ${(m.stage + 1).to_str()} (${stage_name(m.stage + 1)}), or Retry for a better grade" }
+    else if m.phase == "landed" { "GRAND DIVE CLEAR (grade ${grade(m)})! Next Loop dives a harder storm" }
+    else if m.phase == "flooded" { "Exit flooded (grade F). Retry this stage - setup and carry preserved" }
+    else if m.phase == "crashed" { "Hit a hazard (grade F)! Retry this stage - setup and carry preserved" }
+    else if m.phase == "grounded" and m.stage < max_stage { "Rough landing (grade ${grade(m)})! Next stage, or Retry holding a gust" }
+    else if m.phase == "grounded" { "Rough landing (grade ${grade(m)})! Next Loop, or Retry holding a gust" }
+    else if m.ticks == 0 { "Gather ^ and land holding one gust for a soft landing" }
+    else if m.depth + 1 < target and shaft_stage(m.stage, m.shift, m.x, m.depth + 1) == "#" {
+        "DANGER: Grate at ${(m.depth + 1).to_str()} in your lane - steer to the opening or hold a gust cushion"
+    }
+    else if m.stage >= 3 and lightning_active(m, m.x, m.ticks) { "DANGER: Lightning striking your lane this beat - move now!" }
+    else if m.stage >= 3 and lightning_telegraph(m, m.x, m.ticks) { "DANGER: Lightning in your lane - move before it strikes!" }
+    else if m.stage >= 2 and m.wisp_x == m.x and m.wisp_y > m.depth and m.wisp_y <= m.depth + 3 {
+        "DANGER: Rain Wisp ahead in your lane - steer away"
+    }
+    else if is_pendulum(m, m.x, m.depth + 1, m.ticks) or is_pendulum(m, m.x, m.depth + 2, m.ticks) {
+        "DANGER: Pendulum sweeping your lane just ahead"
+    }
+    else if left <= 3 { "DANGER: Flood seals the exit in ${left.to_str()} beat(s) - dive S/X now" }
+    else if m.gusts == 0 { "Find ^ before the exit - no cushion, no soft landing!" }
+    else if m.depth + 5 >= target { "Save a gust for landing at =" }
+    else if m.stage >= 3 and m.depth >= 32 and m.depth < 36 { "Final grate at 36: opening ${side_far_right}, gust cushions #" }
     else if m.stage >= 2 and m.depth >= 26 and m.depth < 30 {
-        if m.stage == 2 { "Final grate at 30: opening far left, gust cushions #" }
-        else { "Grate at 30: opening far left" }
+        if m.stage == 2 { "Final grate at 30: opening ${side_far_left}, gust cushions #" }
+        else { "Grate at 30: opening ${side_far_left}" }
     }
     else if m.depth >= 20 and m.depth < 24 {
-        if m.stage == 1 { "Final grate at 24: opening left of centre, gust cushions #" }
-        else { "Grate at 24: opening left of centre" }
+        if m.stage == 1 { "Final grate at 24: opening ${side_left}, gust cushions #" }
+        else { "Grate at 24: opening ${side_left}" }
     }
-    else if m.depth >= 12 and m.depth < 16 { "Grate at 16: opening right of centre" }
-    else if m.depth >= 4 and m.depth < 8 { "Grate at 8: opening left of centre" }
+    else if m.depth >= 12 and m.depth < 16 { "Grate at 16: opening ${side_right}" }
+    else if m.depth >= 4 and m.depth < 8 { "Grate at 8: opening ${side_left}" }
+    else if m.stage >= 2 and m.combo >= 2 { "Combo x${m.combo.to_str()} - collect ^ to bank it" }
     else { "X blasts through # for 3 rows" }
+}
+
+danger_text : Model -> Str
+danger_text = |m| {
+    target = stage_depth(m.stage)
+    flood_at = flood_limit(m)
+    left = if flood_at >= m.ticks { flood_at - m.ticks } else { 0 }
+    if m.phase == "crashed" { "dive over - hazard hit (grade F)" }
+    else if m.phase == "flooded" { "dive over - flood sealed the drain (grade F)" }
+    else if m.phase == "landed" { "none - soft landing" }
+    else if m.phase == "grounded" { "none - rough landing, no gust held" }
+    else if m.paused { "clock frozen while paused; flood in ${left.to_str()} beat(s) on Resume" }
+    else if m.depth + 1 < target and shaft_stage(m.stage, m.shift, m.x, m.depth + 1) == "#" { "grate at ${(m.depth + 1).to_str()} in your lane" }
+    else if m.stage >= 3 and lightning_active(m, m.x, m.ticks) { "lightning striking your lane this beat" }
+    else if m.stage >= 3 and lightning_telegraph(m, m.x, m.ticks) { "lightning telegraphed in your lane" }
+    else if m.stage >= 2 and m.wisp_x == m.x and m.wisp_y > m.depth and m.wisp_y <= m.depth + 3 { "Rain Wisp ahead in your lane" }
+    else if is_pendulum(m, m.x, m.depth + 1, m.ticks) or is_pendulum(m, m.x, m.depth + 2, m.ticks) { "pendulum sweeping your lane just ahead" }
+    else if left <= 3 { "flood seals the drain in ${left.to_str()} beat(s)" }
+    else if m.gusts == 0 and m.depth + 5 >= target { "no gust held near the drain - rough landing or worse" }
+    else { "none in your lane this beat; flood in ${left.to_str()} beat(s)" }
+}
 
 row : Model, U64 -> Str
 row = |m, depth| {
@@ -775,14 +1074,23 @@ view_help = |m|
             "| Symbols: v/V Diver  # Grate  ^ Gust  B/$ Bell  |",
             "|   P Pendulum  W Wisp AI  ! Bolt  + Telegraph   |",
             "|                                                |",
-            "| Tactics: Held gusts cushion hits. Chain S/X    |",
-            "|   for Combo bonuses on Stages 2-3.             |",
+            "| Tactics: A held gust cushions one hit. Chain   |",
+            "|   S/X on Stages 2-3, collect ^ to bank Combo.  |",
+            "|   Hint 25 pts, max 3/stage; debt survives      |",
+            "|   Restart. Loss Retry: flood +2 mercy beats.   |",
+            "|   keeps stage/skill/carry; clearing Stage 3    |",
+            "|   loops a harder storm (flood sooner). Grade   |",
+            "|   S/A/B/C/D by stage points; rough caps at B.  |",
             "|                                                |",
             "| Controls: AD/Arrows Steer  W Drift  S Dive     |",
-            "|   X Gust Blast  P/Esc Pause  H/? Help          |",
-            "|   V Skill  2/3 Stage  N Next  R Reset          |",
+            "|   X Gust Blast  I Hint  P/Esc Pause  H/? Help  |",
+            "|   V Skill  1/2/3 Stage (fresh)  N Next         |",
+            "|   T Retry stage  R Restart run (keeps skill)   |",
             "+------------------------------------------------+",
-            "Press H, ?, Enter, Space or Esc to close help.",
+            "GOAL: reach = at depth ${stage_depth(m.stage).to_str()} before flood beat ${flood_limit(m).to_str()}, holding >=1 gust.",
+            "SCORE: ${score(m).to_str()} pts  GRADE: ${grade(m)}  DANGER: ${danger_text(m)}",
+            if m.notice == "" { "Press Close, H, ?, Enter, Space or Esc to close help." } else { "Notice: ${m.notice}" },
+            buttons(m),
         ],
         "\n",
     )
@@ -793,20 +1101,24 @@ view = |m|
         view_help(m)
     } else {
         target = stage_depth(m.stage)
-        flood_at = stage_flood(m.stage)
+        flood_at = flood_limit(m)
         top = if m.depth + 8 < target { m.depth } else if target >= 8 { target - 8 } else { 0 }
         rows = List.map_with_index(List.repeat("", 9), |_z, i| row(m, top + i))
         grid = Str.join_with(rows, "\n")
         left = if flood_at >= m.ticks { flood_at - m.ticks } else { 0 }
         queued = if m.pending == "" { "-" } else { m.pending }
-        combo_txt = if m.combo >= 2 { "  Combo x${m.combo.to_str()}" } else { "" }
-        "RAIN DIVER  S${m.stage.to_str()}: ${stage_name(m.stage)}  ${m.depth.to_str()}/${target.to_str()}  ${score(m).to_str()} pts  W${m.wave.to_str()}${combo_txt}\n${grid}\nGusts ${m.gusts.to_str()}/3  Flood in ${left.to_str()}  Queued ${queued}  ${level_name(m.difficulty)}\n${hint(m)}\nControls: AD/Arrows Steer  W Drift  S Dive  X Gust  P/Esc Pause  H/? Help  V Skill  R Reset"
+        combo_txt = if m.stage >= 2 and m.combo >= 2 { "  Combo x${m.combo.to_str()} (bank on ^)" } else { "" }
+        grade_txt = if m.phase == "in_progress" or m.phase == "paused" { "" } else { "  Grade ${grade(m)}" }
+        notice_txt = if m.notice == "" { "" } else { "\nNotice: ${m.notice}" }
+        mercy_txt = if m.mercy > 0 { " (incl. +${m.mercy.to_str()} mercy)" } else { "" }
+        debt_txt = if m.hint_debt > 0 { "  Hint debt -${m.hint_debt.to_str()}" } else { "" }
+        "RAIN DIVER  Loop ${m.loop.to_str()}  S${m.stage.to_str()}: ${stage_name(m.stage)}  ${m.depth.to_str()}/${target.to_str()}  ${score(m).to_str()} pts  W${m.wave.to_str()}${combo_txt}${grade_txt}\nGOAL: reach the drain (=) at depth ${target.to_str()} before flood beat ${flood_at.to_str()}${mercy_txt}, holding >=1 gust for a soft landing\nSCORE: ${score(m).to_str()} pts  GRADE: ${grade(m)}  DANGER: ${danger_text(m)}\n${grid}\nGusts ${m.gusts.to_str()}/3  Flood in ${left.to_str()}  Queued ${queued}  ${level_name(m.difficulty)}  Hints ${m.hints.to_str()}/3${debt_txt}\n${hint(m)}${notice_txt}\n${buttons(m)}\nArrows/WASD and typed words (left, dive, gust, hint) work too."
     }
 
 # --- Snapshot & hardened overflow-safe Restore (R1/R2 legacy + R3 JSON) ------
 snapshot : Model -> Str
 snapshot = |m|
-    if m.stage == 1 and m.difficulty == 2 and !m.paused and !m.show_help and m.bonus_pts == 0 and List.is_empty(m.bells) and List.len(Str.to_utf8(m.tape)) <= 24 {
+    if m.stage == 1 and m.difficulty == 2 and m.loop == 1 and m.hints == 0 and m.hint_debt == 0 and m.mercy == 0 and m.carry_pts == 0 and m.notice == "" and !m.paused and !m.show_help and m.bonus_pts == 0 and List.is_empty(m.bells) and List.len(Str.to_utf8(m.tape)) <= 24 {
         "R2${m.shift.to_str()}${List.len(Str.to_utf8(m.pending)).to_str()}${m.pending}${m.tape}"
     } else {
         bell_json = List.map(List.take_first(m.bells, max_bells_cap), |b| RocJson.Number(b.to_str()))
@@ -817,6 +1129,12 @@ snapshot = |m|
                 { key: "shift", value: RocJson.Number(m.shift.to_str()) },
                 { key: "difficulty", value: RocJson.Number(m.difficulty.to_str()) },
                 { key: "stage", value: RocJson.Number(m.stage.to_str()) },
+                { key: "loop", value: RocJson.Number(m.loop.to_str()) },
+                { key: "hints", value: RocJson.Number(m.hints.to_str()) },
+                { key: "hint_debt", value: RocJson.Number(m.hint_debt.to_str()) },
+                { key: "mercy", value: RocJson.Number(m.mercy.to_str()) },
+                { key: "carry_pts", value: RocJson.Number(m.carry_pts.to_str()) },
+                { key: "notice", value: RocJson.String(sanitize_notice(m.notice)) },
                 { key: "x", value: RocJson.Number(m.x.to_str()) },
                 { key: "depth", value: RocJson.Number(m.depth.to_str()) },
                 { key: "gusts", value: RocJson.Number(m.gusts.to_str()) },
@@ -876,13 +1194,17 @@ restore = |text| {
                 } else {
                     queued = RocText.text_of(List.sublist(bytes, { start: 4, len: count }))
                     played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4 + count)))
-                    m = List.fold(Str.to_utf8(queued), played, |acc, b| queue(acc, RocText.text_of([b])))
+                    # The last tick can end a run with commands still buffered.
+                    # Restoring those bytes is not a new input to a finished run.
+                    m = { ..played, pending: sanitize_cmds(queued, max_pending_bytes) }
                     if snapshot(m) == text { m } else { init(0) }
                 }
             }
         }
     }
 }
+
+expect snapshot(restore("R211wsxws")) == "R211wsxws"
 
 restore_json : Str -> Model
 restore_json = |text| {
@@ -893,23 +1215,33 @@ restore_json = |text| {
                 init(0)
             } else {
                 stage = clamp(json_u64(doc, "stage", 1), 1, max_stage)
+                loop = clamp(json_u64(doc, "loop", 1), 1, 12)
+                mercy = if json_u64(doc, "mercy", 0) >= 2 { 2 } else { 0 }
                 target = stage_depth(stage)
-                flood_at = stage_flood(stage)
+                flood_at = flood_for(stage, loop) + mercy
                 ticks = clamp(json_u64(doc, "ticks", 0), 0, flood_at)
-                depth = clamp(json_u64(doc, "depth", 0), 0, target)
+                # At most 3 rows per beat (X blast), so depth cannot outrun ticks.
+                depth = clamp(json_u64(doc, "depth", 0), 0, if 3 * ticks < target { 3 * ticks } else { target })
                 raw_phase = json_str(doc, "phase", "in_progress")
+                caught = clamp(json_u64(doc, "caught", 0), 0, 16)
+                # Held gusts can never exceed gusts actually caught.
+                gusts = clamp(json_u64(doc, "gusts", 0), 0, if caught < 3 { caught } else { 3 })
+                # A landing phase is only honoured at the drain, with the
+                # gust count that landing requires; forged wins reopen.
                 phase_ok =
-                    if raw_phase == "landed" or raw_phase == "grounded" or raw_phase == "crashed" or raw_phase == "flooded" or raw_phase == "paused" {
-                        raw_phase
-                    } else {
-                        "in_progress"
-                    }
-                gusts = clamp(json_u64(doc, "gusts", 0), 0, 3)
+                    if raw_phase == "landed" and depth >= target and gusts > 0 { "landed" }
+                    else if raw_phase == "grounded" and depth >= target and gusts == 0 { "grounded" }
+                    else if raw_phase == "crashed" or raw_phase == "flooded" or raw_phase == "paused" { raw_phase }
+                    else { "in_progress" }
+                carry = clamp(json_u64(doc, "carry_pts", clamp(json_u64(doc, "bonus_pts", 0), 0, 20000)), 0, 20000)
+                # bonus_pts starts at carry and only grows by bells/combo this
+                # stage (bounded), never below carry.
+                bonus = clamp(json_u64(doc, "bonus_pts", carry), carry, carry + 1200)
                 paused_flag = json_bool(doc, "paused", Bool.False) or phase_ok == "paused"
                 active = phase_ok == "in_progress" or phase_ok == "paused"
                 phase =
-                    if active and ticks >= flood_at { "flooded" }
-                    else if active and depth >= target { if gusts > 0 { "landed" } else { "grounded" } }
+                    if active and depth >= target { if gusts > 0 { "landed" } else { "grounded" } }
+                    else if active and ticks >= flood_at { "flooded" }
                     else if paused_flag and phase_ok == "in_progress" { "paused" }
                     else { phase_ok }
                 paused = phase == "paused"
@@ -917,17 +1249,23 @@ restore_json = |text| {
                     shift: clamp(json_u64(doc, "shift", 0), 0, 1),
                     difficulty: clamp(json_u64(doc, "difficulty", 2), 1, 3),
                     stage: stage,
+                    loop: loop,
+                    hints: clamp(json_u64(doc, "hints", 0), 0, 3),
+                    hint_debt: clamp(json_u64(doc, "hint_debt", 0), 0, 300),
+                    mercy: mercy,
+                    carry_pts: carry,
+                    notice: sanitize_notice(json_str(doc, "notice", "")),
                     x: clamp(json_u64(doc, "x", 4), 0, 8),
                     depth: depth,
                     gusts: gusts,
-                    caught: clamp(json_u64(doc, "caught", 0), 0, 32),
+                    caught: caught,
                     ticks: ticks,
                     combo: clamp(json_u64(doc, "combo", 0), 0, 6),
                     wave: clamp(json_u64(doc, "wave", stage), 1, 4),
-                    wisp_x: clamp(json_u64(doc, "wisp_x", if stage >= 2 { 1 } else { 9 }), 0, 9),
-                    wisp_y: clamp(json_u64(doc, "wisp_y", if stage >= 2 { 12 } else { 99 }), 0, 99),
+                    wisp_x: clamp(json_u64(doc, "wisp_x", if stage >= 2 { 1 } else { 9 }), 0, if stage >= 2 { 8 } else { 9 }),
+                    wisp_y: clamp(json_u64(doc, "wisp_y", if stage >= 2 { 12 } else { 99 }), 0, if stage >= 2 { target } else { 99 }),
                     bells: decode_bells(doc),
-                    bonus_pts: clamp(json_u64(doc, "bonus_pts", 0), 0, 50000),
+                    bonus_pts: bonus,
                     pending: sanitize_cmds(json_str(doc, "pending", ""), max_pending_bytes),
                     tape: sanitize_tape(json_str(doc, "tape", "")),
                     phase: phase,
@@ -946,8 +1284,11 @@ decode_bells = |doc|
         Err(_) => []
         Ok(val) => match RocJson.as_array(val) {
             Err(_) => []
-            Ok(items) => List.fold(items, [], |acc, item|
-                if List.len(acc) >= max_bells_cap { acc } else { List.append(acc, clamp(parse_json_u64(item, 0), 0, 999)) })
+            Ok(items) => List.fold(items, [], |acc, item| {
+                bid = parse_json_u64(item, 0)
+                valid = bid == 61 or bid == 67 or bid == 181 or bid == 187 or bid == 281 or bid == 287 or bid == 341 or bid == 347
+                if !valid or List.contains(acc, bid) or List.len(acc) >= max_bells_cap { acc } else { List.append(acc, bid) }
+            })
         }
     }
 
@@ -1060,6 +1401,13 @@ sanitize_cue = |raw| {
     RocText.text_of(kept)
 }
 
+sanitize_notice : Str -> Str
+sanitize_notice = |raw| {
+    kept = List.fold(List.take_first(Str.to_utf8(raw), 140), [], |acc, b|
+        if b >= 32 and b <= 126 { List.append(acc, b) } else { acc })
+    RocText.text_of(kept)
+}
+
 encode_or_fallback : RocJson -> Str
 encode_or_fallback = |val|
     match RocJson.encode(val) {
@@ -1071,7 +1419,7 @@ encode_or_fallback = |val|
 
 # Oracle 1: Legacy contracts & seed-zero winning route (exact 415 score).
 expect tick(init(0)) == init(0) and wants(init(0)) == "{}"
-expect update(init(1), 1, "z") == init(1)
+expect Str.contains(update(init(1), 1, "z").notice, "Unknown command")
 expect update(init(1), 1, "?").show_help
 expect update(queue(init(0), "s"), 0, "{\"cap\":\"time.tick\"}") == play(init(0), "s")
 expect update(play(init(1), "s."), 1, "reset") == init(1)
@@ -1079,7 +1427,7 @@ expect {
     pending = queue(play(init(1), "s."), "a")
     restore(snapshot(pending)) == pending
 }
-expect update(finish, 1, "a") == finish and tick(finish) == finish and wants(finish) == "{}"
+expect Str.contains(update(finish, 1, "a").notice, "Stage clear") and update(finish, 1, "a").phase == "landed" and tick(finish) == finish and wants(finish) == "{}"
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}.") == init(0)
 expect restore("R10.s?") == init(0) and restore("R12.s") == init(0) and restore("R20.s") == init(0)
 expect restore("R200${finish.tape}") == finish
@@ -1101,7 +1449,7 @@ expect play(init(0), "sssx").depth == 9
 expect play(init(0), "sssxsssx").gusts == 1
 expect play(init(0), "sssxsssxssxsss").phase == play(init(1), "sssxsssxssxsss").phase
 expect play(init(0), "sssxsssxssxsx").phase == "grounded"
-expect play(init(0), "w......x.....x.....x....").phase == "flooded"
+expect play(init(0), "w......x.....x.....w....").phase == "flooded"
 
 # Oracle 2: Pause & Help overlays freeze wants() and ticks, Escape closes Help first.
 expect {
@@ -1144,9 +1492,9 @@ expect {
     bad_neg = restore("R3{\"v\":3,\"stage\":-1,\"difficulty\":-3,\"x\":-5,\"gusts\":-2,\"phase\":\"paused\"}")
     bad_flood = restore("R3{\"v\":3,\"stage\":1,\"ticks\":24,\"phase\":\"in_progress\"}")
     bad_flood_paused = restore("R3{\"v\":3,\"stage\":1,\"ticks\":24,\"paused\":true,\"phase\":\"in_progress\"}")
-    bad_landed = restore("R3{\"v\":3,\"stage\":1,\"depth\":30,\"gusts\":1,\"ticks\":14,\"paused\":true,\"phase\":\"in_progress\"}")
+    bad_landed = restore("R3{\"v\":3,\"stage\":1,\"depth\":30,\"gusts\":1,\"caught\":4,\"ticks\":14,\"paused\":true,\"phase\":\"in_progress\"}")
     bad_grounded = restore("R3{\"v\":3,\"stage\":1,\"depth\":30,\"gusts\":0,\"ticks\":14,\"phase\":\"in_progress\"}")
-    bad_huge.stage == 3 and bad_huge.depth == 42 and bad_huge.ticks == 0 and bad_huge.gusts == 3 and bad_huge.tape == "sas" and bad_huge.phase == "landed"
+    bad_huge.stage == 3 and bad_huge.depth == 0 and bad_huge.ticks == 0 and bad_huge.gusts == 0 and bad_huge.tape == "sas" and bad_huge.phase == "in_progress"
     and bad_neg.stage == 1 and bad_neg.difficulty == 2 and bad_neg.phase == "paused"
     and bad_flood.phase == "flooded"
     and bad_flood_paused.phase == "flooded" and !bad_flood_paused.paused and wants(bad_flood_paused) == "{}"
@@ -1214,4 +1562,186 @@ expect {
     and Str.contains(hint(s2_22), "Grate at 24")
     and Str.contains(hint(s2_28), "Final grate at 30")
     and Str.contains(hint(s3_34), "Final grate at 36")
+}
+
+# Oracle 11: WIN to completion. Stage 2 route cushions the depth-30 grate and
+# banks combo only on gust collects (75+90+90+90): 360+25+50+760+55 = 1250.
+# Stage 3 steers through the 30/36 openings: 420+50+50+1535+45 = 2100, grade S,
+# then Next Loop starts a harder storm (flood beat 22, 470 ms clock).
+expect {
+    s2_done = play(update(finish, 1, "n"), "sssxsssxssxssssss")
+    s3_done = play(update(s2_done, 1, "n"), "sssxsssxssxsaasddddssss")
+    loop2 = update(s3_done, 1, "[Next Loop]")
+    s2_done.phase == "landed" and s2_done.depth == 36 and s2_done.ticks == 17 and score(s2_done) == 1250
+    and s3_done.phase == "landed" and s3_done.depth == 42 and s3_done.gusts == 2 and s3_done.ticks == 23
+    and score(s3_done) == 2100 and grade(s3_done) == "S"
+    and Str.contains(view(s3_done), "Buttons: [Next Loop]")
+    and loop2.loop == 2 and loop2.stage == 1 and loop2.carry_pts == 2100 and loop2.phase == "in_progress"
+    and flood_limit(loop2) == 22 and tick_ms(loop2) == 470
+    and restore(snapshot(loop2)) == loop2
+}
+
+# Oracle 12: LOSE to completion. Crash (aaaa into the depth-4 grate) and flood
+# both grade F; Retry preserves stage, skill, loop, and carry; Restart keeps skill.
+# Flood tape drifts (w) instead of blasting (x) at beat 20: the held gust
+# cushions the depth-24 grate, but depth is only 28 when flood beat 24 hits.
+# (With x there it reaches depth 30 on beat 24 -- a clutch landing, Oracle 16.)
+expect {
+    crashed = play(init(0), "aaaa")
+    flooded = play(init(0), "w......x.....x.....w....")
+    s2_crashed = play(update(finish, 1, "n"), "aaaa")
+    hard_crashed = play({ ..init(0), difficulty: 3 }, "aaaa")
+    crashed.phase == "crashed" and crashed.ticks == 4 and grade(crashed) == "F"
+    and flooded.phase == "flooded" and flooded.ticks == 24 and flooded.depth == 28 and grade(flooded) == "F"
+    and Str.contains(view(crashed), "Buttons: [Retry]")
+    and update(crashed, 1, "[Retry]").phase == "in_progress"
+    and update(flooded, 1, "retry").depth == 0
+    and update(s2_crashed, 1, "t").stage == 2
+    and update(s2_crashed, 1, "t").carry_pts == 415
+    and update(hard_crashed, 1, "retry").difficulty == 3
+    and update(hard_crashed, 1, "restart").difficulty == 3
+    and update(hard_crashed, 1, "restart").stage == 1
+    and update(play(init(0), "s"), 1, "r") == init(0)
+}
+
+# Oracle 13: GOAL/Buttons are declared verbatim and every label works typed:
+# bracketed, upper-case, spaced, word alias, and arrow key alike.
+expect {
+    helped = update(init(0), 1, "help")
+    paused = update(play(init(0), "s"), 1, "pause")
+    Str.contains(view(init(0)), "GOAL: reach the drain")
+    and Str.contains(view(init(0)), "Buttons: [A] [D] [W] [S] [Hint] [Pause] [Skill] [Stage 1] [Stage 2] [Stage 3] [Help] [Restart]")
+    and update(init(0), 1, "[Stage 3]").stage == 3
+    and update(init(0), 1, "SKILL").difficulty == 3
+    and update(init(0), 1, " left ").pending == "a"
+    and update(init(0), 1, "ArrowLeft").pending == "a"
+    and update(finish, 1, "[Next]").stage == 2
+    and Str.contains(view(helped), "Buttons: [Close] [Restart]")
+    and !update(helped, 1, "close").show_help
+    and Str.contains(view(paused), "Buttons: [Resume] [Help] [Restart]")
+    and !update(paused, 1, "[Resume]").paused
+}
+
+# Oracle 14: No silent rejections - locked skill/stage/next, queue-full,
+# X with no gust, shaft edge, pause/resume out of turn all explain themselves.
+expect {
+    started = play(init(0), "s")
+    full = queue(queue(queue(queue(init(0), "a"), "a"), "a"), "a")
+    fizzled = play(init(0), "x")
+    edge = play({ ..init(0), x: 0, ticks: 1 }, "a")
+    Str.contains(update(started, 1, "v").notice, "Skill is locked")
+    and Str.contains(update(started, 1, "3").notice, "Stage jump only")
+    and Str.contains(update(started, 1, "n").notice, "Next unlocks")
+    and Str.contains(full.notice, "Queue full") and full.pending == "aaa"
+    and fizzled.depth == 1 and Str.contains(fizzled.notice, "X fizzled")
+    and edge.x == 0 and Str.contains(edge.notice, "Edge of the shaft")
+    and Str.contains(update(finish, 1, "p").notice, "Pause only")
+    and Str.contains(update(started, 1, "resume").notice, "Not paused")
+    and restore(snapshot(update(init(0), 1, "z"))) == update(init(0), 1, "z")
+}
+
+# Oracle 15: Paid hint names the best simulated move (-25 pts, cap 3, free
+# while moves are queued); combo cannot farm without collecting a gust.
+expect {
+    hinted = update(init(0), 1, "[Hint]")
+    repeat_hint = update(hinted, 1, "i")
+    capped = update(play(update(play(update(play(hinted, "w"), 1, "i"), "w"), 1, "i"), "w"), 1, "i")
+    queued_hint = update(queue(init(0), "s"), 1, "i")
+    farmed = play(update(finish, 1, "n"), "ssss")
+    hinted.hints == 1 and Str.contains(hinted.notice, "press S next")
+    and repeat_hint.hints == 1 and Str.contains(repeat_hint.notice, "already shown")
+    and update(repeat_hint, 1, "i") == repeat_hint
+    and score(play(hinted, "s")) == 30
+    and capped.hints == 3 and Str.contains(capped.notice, "Hint cap")
+    and queued_hint.hints == 0 and Str.contains(queued_hint.notice, "no charge")
+    and farmed.combo == 4 and farmed.bonus_pts == 415
+}
+
+# Oracle 16: DANGER warnings, grades, difficulty landing bonus, clutch landing
+# on the flood beat, cushion without free immunity, additive R3 restore.
+expect {
+    grate_danger = { ..init(0), depth: 7, ticks: 5, gusts: 0 }
+    flood_danger = { ..init(0), depth: 10, ticks: 21, gusts: 1 }
+    clutch = play({ ..init(0), depth: 28, ticks: 23, gusts: 1 }, "s")
+    clutch_tape = play(init(0), "w......x.....x.....x....")
+    cushioned = play({ ..init(0), depth: 7, ticks: 5, gusts: 1 }, "s")
+    legacy_r3 = restore("R3{\"v\":3,\"stage\":2,\"bonus_pts\":415,\"phase\":\"in_progress\"}")
+    Str.contains(hint(grate_danger), "DANGER: Grate at 8")
+    and Str.contains(hint(flood_danger), "DANGER: Flood seals")
+    and grade(finish) == "S"
+    and grade(play(init(0), "sssxsssxssxsx")) == "B"
+    and score({ ..finish, difficulty: 3 }) == 445
+    and score({ ..finish, difficulty: 1 }) == 395
+    and clutch.phase == "landed" and clutch.ticks == 24
+    and clutch_tape.phase == "landed" and clutch_tape.ticks == 24 and clutch_tape.depth == 30 and clutch_tape.gusts == 1
+    and cushioned.depth == 9 and cushioned.gusts == 0 and !cushioned.boosted
+    and Str.contains(cushioned.notice, "cushion spent")
+    and legacy_r3.loop == 1 and legacy_r3.hints == 0 and legacy_r3.carry_pts == 415 and legacy_r3.notice == ""
+}
+
+# Oracle 17: Junk is a loud ERROR with zero game-state change and strict
+# arity; queued steering survives junk; SCORE/GRADE/DANGER lines are shown;
+# no dead [X] button without a gust, [X] appears once one is held.
+expect {
+    started17 = play(init(0), "s")
+    queued17 = queue(started17, "a")
+    junk17 = update(queued17, 1, "a d")
+    junk_words17 = update(started17, 1, "next please")
+    empty17 = update(started17, 1, "   ")
+    gusty17 = play(init(0), "s")
+    Str.starts_with(junk17.notice, "ERROR:")
+    and junk17.depth == queued17.depth and junk17.ticks == queued17.ticks
+    and junk17.pending == "a" and junk17.phase == queued17.phase and score(junk17) == score(queued17)
+    and Str.starts_with(junk_words17.notice, "ERROR:") and junk_words17.pending == ""
+    and Str.starts_with(empty17.notice, "ERROR:")
+    and Str.contains(view(init(0)), "SCORE: 0 pts  GRADE: -  DANGER:")
+    and Str.contains(view(finish), "SCORE: 415 pts  GRADE: S  DANGER: none - soft landing")
+    and !Str.contains(view(init(0)), "[X]")
+    and Str.contains(view(gusty17), "[X]")
+    and Str.contains(view(play(init(0), "aaaa")), "GRADE: F")
+}
+
+# Oracle 18: Hint debt survives Restart and stage jump (capped, charged in
+# score, snapshot roundtrips); loss Retry grants +2 mercy flood beats that
+# pay no landing bonus and do not stack; win loop bonus is capped.
+expect {
+    hinted18 = update(init(0), 1, "i")
+    restarted18 = update(hinted18, 1, "restart")
+    jumped18 = update(hinted18, 1, "[Stage 2]")
+    crashed18 = play(init(0), "aaaa")
+    mercy18 = update(crashed18, 1, "retry")
+    mercy_crash18 = play(mercy18, "aaaa")
+    mercy_again18 = update(mercy_crash18, 1, "retry")
+    mercy_land18 = play(mercy18, "sssxsssxssxsss")
+    restarted18.hint_debt == 25 and restarted18.hints == 0 and restarted18.stage == 1
+    and score(play(restarted18, "sssxsssxssxsss")) == 390
+    and jumped18.stage == 2 and jumped18.hint_debt == 25
+    and restore(snapshot(restarted18)) == restarted18
+    and mercy18.mercy == 2 and flood_limit(mercy18) == 26
+    and Str.contains(mercy18.notice, "mercy: flood +2")
+    and mercy_again18.mercy == 2 and flood_limit(mercy_again18) == 26
+    and mercy_land18.phase == "landed" and score(mercy_land18) == 415
+    and restore(snapshot(mercy18)) == mercy18
+    and score({ ..finish, loop: 9 }) == score({ ..finish, loop: 5 })
+}
+
+# Oracle 19: Forged R3 bounds - landing phase without the drain reopens,
+# bonus cannot outrun carry by more than stage earnings, bells must be
+# real and unique, wisp cannot be parked off-shaft on Stage 2+.
+expect {
+    forged_win19 = restore("R3{\"v\":3,\"stage\":1,\"depth\":0,\"ticks\":0,\"phase\":\"landed\",\"bonus_pts\":50000,\"carry_pts\":0}")
+    forged_bells19 = restore("R3{\"v\":3,\"stage\":2,\"bells\":[61,61,999,187],\"wisp_x\":9,\"wisp_y\":99,\"phase\":\"in_progress\"}")
+    forged_debt19 = restore("R3{\"v\":3,\"stage\":1,\"hint_debt\":99999,\"mercy\":99,\"loop\":99,\"phase\":\"in_progress\"}")
+    forged_win19.phase == "in_progress" and forged_win19.bonus_pts == 1200 and forged_win19.carry_pts == 0
+    and forged_bells19.bells == [61, 187] and forged_bells19.wisp_x == 8 and forged_bells19.wisp_y == 36
+    and forged_debt19.hint_debt == 300 and forged_debt19.mercy == 2 and forged_debt19.loop == 12
+    and restore(snapshot(forged_bells19)) == forged_bells19
+}
+
+# Oracle 20: grate hints follow mirrored geometry on odd seeds.
+expect {
+    even20 = { ..init(0), depth: 5, ticks: 3, gusts: 1 }
+    odd20 = { ..init(1), depth: 5, ticks: 3, gusts: 1 }
+    Str.contains(hint(even20), "Grate at 8: opening left of centre")
+    and Str.contains(hint(odd20), "Grate at 8: opening right of centre")
 }

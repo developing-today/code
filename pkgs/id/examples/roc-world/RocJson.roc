@@ -296,6 +296,24 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 		Err(_) => fallback
 	}
 
+	## Set member `key` of the JSON object text `text` to `value`, replacing a
+	## member of that name, and encode the result. Text that is not a JSON
+	## object, or a result too large to encode, comes back unchanged. Apps use
+	## it to keep a status line in a snapshot body (#32066).
+	with_field : Str, Str, RocJson -> Str
+	with_field = |text, key, value| match decode(text) {
+		Ok(Object(fields)) => encode_or(Object(List.append(List.drop_if(fields, |field| field.key == key), { key, value })), text)
+		_ => text
+	}
+
+	## The string member `key` of the JSON object text `text`, or `fallback`
+	## when the text is not an object or the member is missing or not a string.
+	string_field_or : Str, Str, Str -> Str
+	string_field_or = |text, key, fallback| match decode(text) {
+		Ok(doc) => get_string_or(doc, key, fallback)
+		Err(_) => fallback
+	}
+
 	## Encode `value`, or return `fallback` when it is too large or too deep.
 	encode_or : RocJson, Str -> Str
 	encode_or = |value, fallback| match encode(value) {
@@ -942,3 +960,10 @@ expect RocJson.as_number_u64_or(RocJson.String("42"), 7) == 7
 expect RocJson.get_strings_or(RocJson.Object([{ key: "h", value: RocJson.Array([RocJson.String("a"), RocJson.Number("1")]) }]), "h", ["x"]) == ["a", ""]
 expect RocJson.get_strings_or(RocJson.Object([{ key: "h", value: RocJson.String("a") }]), "h", ["x"]) == ["x"]
 expect RocJson.get_strings_or(RocJson.Null, "h", []) == []
+
+expect RocJson.with_field("{\"a\":1}", "note", RocJson.String("hi")) == "{\"a\":1,\"note\":\"hi\"}"
+expect RocJson.with_field("{\"note\":\"old\",\"a\":1}", "note", RocJson.String("new")) == "{\"a\":1,\"note\":\"new\"}"
+expect RocJson.with_field("[1]", "note", RocJson.String("hi")) == "[1]"
+expect RocJson.string_field_or("{\"note\":\"hi\"}", "note", "") == "hi"
+expect RocJson.string_field_or("{\"note\":3}", "note", "none") == "none"
+expect RocJson.string_field_or("not json", "note", "none") == "none"

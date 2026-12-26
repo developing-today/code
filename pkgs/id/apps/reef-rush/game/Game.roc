@@ -434,7 +434,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## Later beds are worth more (100, 150, 200, 250), so pushing a run
 ## deeper always beats stopping early; a win adds 10 per swim left.

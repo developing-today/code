@@ -134,7 +134,7 @@ def terminal(port, app):
         print("Local notebook with selectable demo accounts. Use non-sensitive notes.")
         print("Publish a replacement with: publish a TEXT or publish b TEXT")
     print("ID session: Reader A")
-    print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | date N YYYY-MM-DD | save-date NEW_FILE | cancel-date | export N FILE | graph N | cite N TEXT | resolve JSON | challenge | answer TEXT | hint | next | challenge-snapshot | challenge-restore JSON | quit")
+    print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | date N YYYY-MM-DD | save-date NEW_FILE | cancel-date | export N FILE | graph N | cite N TEXT | resolve JSON | challenge | answer TEXT | hint | next | restart | challenge-snapshot | challenge-restore JSON | quit")
     hits = []
     token = None
     while True:
@@ -144,8 +144,12 @@ def terminal(port, app):
             print()
             return
         command, _, argument = line.partition(" ")
+        command = command.lower()
         argument = argument.strip()
         if command == "quit":
+            if argument:
+                print("quit takes no extra words — nothing changed. Type just: quit")
+                continue
             return
         try:
             if command in ("reader", "search", "publish", "grant", "revoke", "open", "date"):
@@ -361,31 +365,19 @@ def terminal(port, app):
                 print(f"Opened: {source_label(opened['source'])}")
                 for paragraph in opened["text"].split("\n"):
                     print(display(paragraph))
-            elif command in ("challenge", "answer", "hint", "next",
+            elif command in ("challenge", "answer", "hint", "next", "restart",
+                             "reset", "retry", "start", "snapshot", "restore",
                              "challenge-snapshot", "challenge-restore"):
                 # Local arcade mode: touches no session, grant, or note.
-                if command == "challenge":
-                    if game is None or game["phase"] in ("won", "lost"):
-                        game = arcade.new_game()
-                    print(display(arcade.prompt(game)))
-                elif game is None and command != "challenge-restore":
-                    print("Start with: challenge")
-                elif command == "answer":
-                    game, message = arcade.answer(game, argument)
-                    print(display(message))
-                elif command == "hint":
-                    game, message = arcade.hint(game)
-                    print(display(message))
-                elif command == "next":
-                    game, message = arcade.next_round(game)
-                    print(display(message))
-                elif command == "challenge-snapshot":
-                    print("Challenge snapshot: " + json.dumps(arcade.snapshot(game)))
-                else:
-                    game = arcade.restore(json.loads(argument))
-                    print(display(arcade.prompt(game)))
+                # dispatch canonicalises and rejects extra words without
+                # touching state (or the search hits above).
+                game, message = arcade.dispatch(game, line)
+                print(display(message))
+            elif not command:
+                print("Type a command, or quit.")
             else:
-                print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | date N YYYY-MM-DD | save-date NEW_FILE | cancel-date | export N FILE | graph N | cite N TEXT | resolve JSON | challenge | answer TEXT | hint | next | challenge-snapshot | challenge-restore JSON | quit")
+                print(f"Unknown command '{display(command)}'. Nothing changed.")
+                print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | date N YYYY-MM-DD | save-date NEW_FILE | cancel-date | export N FILE | graph N | cite N TEXT | resolve JSON | challenge | answer TEXT | hint | next | restart | challenge-snapshot | challenge-restore JSON | quit")
         except (OSError, http.client.HTTPException):
             hits, token = [], None
             print("Unavailable: local Atlas Notes service. Start the service and search again.")

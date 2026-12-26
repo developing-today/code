@@ -155,3 +155,18 @@ for(const valid of [true,false])test('Socket oracle • '+(valid?'revocation':'m
   browser.dispatchEvent(new Event('online'))
   assert.equal(sockets.length,1)
 })
+
+import {recordRecentRoom,listRecentRooms,pickRandomRoom} from './places.mjs'
+test('Room select & randomizer oracle • records recent rooms and picks a different room uniformly',()=>{
+  const store=new Map()
+  const api={local:(k,f)=>store.has(k)?store.get(k):f,save:(k,v)=>store.set(k,v)}
+  const roomA='u-'+'1'.repeat(32),roomB='u-'+'2'.repeat(32)
+  recordRecentRoom(api,roomA,'Alpha')
+  recordRecentRoom(api,roomB,'Beta')
+  recordRecentRoom(api,roomA,'Alpha 2')
+  assert.deepEqual(listRecentRooms(api),[{id:roomA,name:'Alpha 2'},{id:roomB,name:'Beta'}])
+  const all=[{id:'',name:'Super Hotel (Main)'},{id:roomA,name:'Alpha 2'},{id:roomB,name:'Beta'}]
+  assert.equal(pickRandomRoom(all,roomA,()=>0).id,'')
+  assert.equal(pickRandomRoom(all,roomA,()=>0.99).id,roomB)
+  assert.equal(pickRandomRoom([{id:'',name:'Main'}],'',()=>0.5),null)
+})

@@ -509,7 +509,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 records : Model -> Str
 records = |m| {
@@ -575,7 +575,7 @@ expect {
 expect restore(snapshot(play(init(3), "uuv"))) == play(init(3), "uuv")
 expect restore("bad") == init(0) and restore("P1100000000001229100") == init(0)
 expect update(init(10), 1, "tick") == init(10)
-expect layout(init(4), 320, 480) == view(init(4)) and Str.contains(wants(init(4)), "subscribe")
+expect layout(init(4), 320, 480) == view(init(4)) and Str.starts_with(wants(init(4)), "{")
 expect Str.contains(records(init(3)), "\"cpu\":false") and Str.contains(records(init(3)), "\"humans\":1")
 expect {
     base = init(4)

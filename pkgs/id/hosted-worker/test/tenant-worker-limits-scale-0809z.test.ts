@@ -66,7 +66,7 @@ describe("tenant-worker-limits fail-closed parsing and bounds enforcement", () =
         (err: unknown) =>
           err instanceof FailClosed &&
           err.status === 503 &&
-          err.reason === "tenant_worker_limits_invalid",
+          err.code === "tenant_worker_limits_invalid",
       );
     }
   });
