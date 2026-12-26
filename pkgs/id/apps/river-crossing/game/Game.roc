@@ -328,14 +328,14 @@ update = |m, _pid, key|
             start2(m.seed, m.difficulty, m.floor, m.hints)
         } else if cmd == "help" or cmd == "?" or cmd == "commands" {
             { ..m, notice: help_text }
-        } else if cmd == "hint" or cmd == "tip" or cmd == "i" {
+        } else if cmd == "hint" or cmd == "tip" {
             if m.phase != "in_progress" {
                 error(m, "no hints once the run is over. Press ${if m.phase == "won" { "Next or Retry" } else { "Retry or Level" }}, or Help.")
             } else if m.hints >= max_hints {
                 error(m, "hints exhausted (${max_hints.to_str()} per seed, debt ${debt(m).to_str()} pts). Retry does not refill them.")
             } else {
                 used = m.hints + 1
-                { ..m, hints: used, path: "${m.path}i", notice: "${hint_text(m)} (Hint ${used.to_str()} of ${max_hints.to_str()}, -25 pts debt; ${(max_hints - used).to_str()} left.)" }
+                { ..m, hints: used, notice: "${hint_text(m)} (Hint ${used.to_str()} of ${max_hints.to_str()}, -25 pts debt; ${(max_hints - used).to_str()} left.)" }
             }
         } else if cmd == "next" or cmd == "continue" {
             if m.phase == "won" { next_level(m) } else { error(m, "Next unlocks when you fill all three bays. Retry restarts this seed.") }
@@ -489,7 +489,7 @@ restore = |text| {
     parts = Str.split_on(text, "|")
     base = List.get(parts, 0) ?? ""
     code = if List.len(parts) == 1 { 0 } else if List.len(parts) == 2 { suffix_code(List.get(parts, 1) ?? "") } else { 99 }
-    replayed = Tape.replay(base, "RC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, |m| Tape.write("RC1", m.seed, m.difficulty, m.path)) ?? init(0)
+    replayed = Tape.replay(base, "RC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
     hints = code / 3
     floor = code % 3 + 1
     if code > 11 or floor > replayed.difficulty or Tape.write("RC1", replayed.seed, replayed.difficulty, replayed.path) != base {
@@ -618,7 +618,8 @@ expect {
 expect {
     hinted = update(update(init(0), 1, "[Hint]"), 1, "[Up]")
     retried = update(hinted, 1, "[Retry]")
-    retried.hints == 1 and debt(retried) == 25 and restore(snapshot(hinted)) == hinted and Str.contains(snapshot(hinted), "|c3")
+    restored = restore(snapshot(hinted))
+    retried.hints == 1 and debt(retried) == 25 and { ..restored, notice: hinted.notice } == hinted and Str.contains(snapshot(hinted), "|c3")
 }
 expect Str.starts_with(update(play(init(0), route_zero), 1, "[Hint]").notice, "ERROR:")
 ## Regression: Next clears debt, sets a floor Level cannot cycle below.
