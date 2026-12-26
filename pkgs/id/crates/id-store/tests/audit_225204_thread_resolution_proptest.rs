@@ -29,7 +29,7 @@ impl ThreadAuthority for AllowSingleAuthor {
 
 proptest! {
     #[test]
-    fn is_thread_event_kind_matches_exact_four_constants(kind in "\PC{0,40}") {
+    fn is_thread_event_kind_matches_exact_four_constants(kind in "\\p{C}{0,40}") {
         let expected = matches!(
             kind.as_str(),
             CHAT_RESOLUTION_KIND
@@ -60,7 +60,7 @@ proptest! {
             prop_assert!(matches!(
                 check_thread_event(&wrong_kind, &ev_res),
                 Err(ThreadEventError::KindMismatch { .. })
-            ));
+            ), "expected KindMismatch");
         }
 
         let ev_wd = ThreadEvent::Withdrawal(ChatProposalWithdrawal {
@@ -70,7 +70,7 @@ proptest! {
         prop_assert!(matches!(
             check_thread_event(CHAT_RESOLUTION_KIND, &ev_wd),
             Err(ThreadEventError::KindMismatch { .. })
-        ));
+        ), "expected KindMismatch");
     }
 
     #[test]
