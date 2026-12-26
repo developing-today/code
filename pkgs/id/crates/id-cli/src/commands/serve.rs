@@ -654,11 +654,13 @@ async fn wait_for_shutdown_signal() -> Result<()> {
 }
 
 /// Opens `path` and seeds journal gossip for each journal named in
-/// `journals` from the records the store holds (`IDEA-0686`).
-fn journal_gossip_state(
-    path: &std::path::Path,
+/// `journals` from the records the store holds (`IDEA-0686`). The
+/// protocol it returns writes every rotation a peer sends back into the
+/// store, through the store's verified apply.
+fn journal_gossip_protocol(
+    path: &Path,
     journals: &[String],
-) -> Result<Arc<std::sync::Mutex<id_sync::journal_gossip_net::GossipState>>> {
+) -> Result<id_sync::journal_gossip_net::JournalGossipProtocol> {
     use anyhow::Context as _;
     use id_core::graph::journal_gossip::{GossipLimits, GossipLog};
     let store = id_store::graph_journal_store::GraphJournalStore::open(path)
@@ -679,9 +681,29 @@ fn journal_gossip_state(
         );
         verifiers.push(seed.verifier);
     }
-    Ok(Arc::new(std::sync::Mutex::new(
+    let state = Arc::new(std::sync::Mutex::new(
         id_sync::journal_gossip_net::GossipState::verified(log, verifiers),
-    )))
+    ));
+    let store = Arc::new(store);
+    Ok(
+        id_sync::journal_gossip_net::JournalGossipProtocol::new(state).with_after_exchange(
+            move |state, _tally| {
+                for journal in state.journals() {
+                    let report = store
+                        .maintenance()
+                        .apply_gossiped_handovers(&journal, state.log());
+                    if report.applied > 0 || !report.failed.is_empty() {
+                        info!(
+                            "journal gossip: applied {} received rotations, {} refused: {:?}",
+                            report.applied,
+                            report.failed.len(),
+                            report.failed
+                        );
+                    }
+                }
+            },
+        ),
+    )
 }
 
 /// Starts `id serve` without an optional application protocol.
@@ -1644,7 +1666,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     };
     let journal_gossip = journal_gossip_store
         .as_deref()
-        .map(|path| journal_gossip_state(path, &journal_gossip_journals))
+        .map(|path| journal_gossip_protocol(path, &journal_gossip_journals))
         .transpose()?;
     let router_builder = Router::builder(endpoint.clone())
         .accept(META_ALPN, meta)
@@ -1656,10 +1678,9 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         None => router_builder,
     };
     let router_builder = match journal_gossip {
-        Some(state) => router_builder.accept(
-            id_sync::journal_gossip_net::JOURNAL_GOSSIP_ALPN,
-            id_sync::journal_gossip_net::JournalGossipProtocol::new(state),
-        ),
+        Some(protocol) => {
+            router_builder.accept(id_sync::journal_gossip_net::JOURNAL_GOSSIP_ALPN, protocol)
+        }
         None => router_builder,
     };
     #[cfg(feature = "web")]

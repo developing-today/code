@@ -53,8 +53,9 @@ import {
   writeRefAndSyncBatch,
 } from "./refs";
 import { SYNC_QUEUE_DDL, enqueueRehostSyncStmt, enqueueRepairSweep, listSyncQueue } from "./sync_queue";
+import { runSyncDispatch, type SyncDispatchEnv } from "./dispatch";
 
-export interface Env extends SinkEnv {
+export interface Env extends SyncDispatchEnv {
   GITHUB_WEBHOOK_SECRET: string;
   TURSO_PLATFORM_URL: string;
   TURSO_PLATFORM_TOKEN: string;
@@ -605,6 +606,21 @@ export default {
       await platform.execute(CI_EVENTS_RETENTION_DELETE);
       return;
     }
-    if (event.cron === "*/5 * * * *") await ageSweep(env, new Date());
+    if (event.cron === "*/5 * * * *") {
+      await ageSweep(env, new Date());
+      // #32397: the rehost sync-queue dispatcher shares this tick —
+      // due rows are dispatched to the rehost-sync workflow and
+      // running rows reconciled (src/dispatch.ts). Isolated from the
+      // age sweep: a dispatcher failure must not fail the tick, and
+      // per-repo failures are recorded on the rows themselves.
+      try {
+        const summary = await runSyncDispatch(env, { now: new Date() });
+        if (summary.configured && summary.dispatched + summary.reconciledSynced + summary.failed > 0) {
+          console.log(`github-ci sync dispatcher: ${JSON.stringify(summary)}`);
+        }
+      } catch (e) {
+        console.error(`github-ci sync dispatcher failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
   },
 };
