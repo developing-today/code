@@ -1139,6 +1139,28 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     expect(fleetCalls.filter((c) => c.url.includes("/call"))).toHaveLength(0);
   });
 
+  it("authorizes issue lookup only with read scope, lookup capability and the repository grant", () => {
+    const tool = "fleet.repo.issues.get";
+    const repo = "developing-today/code";
+    const token: TokenRecord = {
+      client_id: "fixture",
+      agent_id: "agt_fixture",
+      seat: "fixture",
+      resource: RESOURCE,
+      scope: "fleet:read",
+      repos: [repo],
+      installations: [],
+      capabilities: [tool],
+      family_id: "fam_fixture",
+      issued_at: 0,
+      expires_at: 9999999999,
+    };
+    expect(authorizeFleetToolCall(token, tool, { repo, number: 91 }).ok).toBe(true);
+    expect(authorizeFleetToolCall(token, tool, { repo: "other-org/private", number: 91 }).ok).toBe(false);
+    expect(authorizeFleetToolCall({ ...token, scope: "fleet:test" }, tool, { repo, number: 91 }).ok).toBe(false);
+    expect(authorizeFleetToolCall({ ...token, capabilities: ["fleet.repo.issues.list"] }, tool, { repo, number: 91 }).ok).toBe(false);
+  });
+
   it("PBT: authorizeFleetToolCall matches exact permission model across 1000 random combinations [oracle: IC-2/IC-3 authorization model]", () => {
     let seed = 0x5eed1234;
     const next = () => {
