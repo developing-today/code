@@ -68,7 +68,7 @@ proptest! {
         prop_assert_eq!(&signed.header.extensions, &ext);
 
         let decoded = decode(&signed.bytes).expect("signed canonical bytes must decode");
-        prop_assert_eq!(decoded, signed);
+        prop_assert_eq!(&decoded, &signed);
 
         // Flipping any single bit in the encoded header bytes must be rejected
         // by canonical CBOR validation or strict Ed25519 signature verification.
