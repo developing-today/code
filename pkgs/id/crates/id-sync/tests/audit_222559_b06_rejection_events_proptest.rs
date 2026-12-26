@@ -41,7 +41,10 @@ fn signer(identity: &str, seed: u8, scopes: &[&str]) -> SignerAuthorization {
     SignerAuthorization {
         identity: identity.to_owned(),
         verifying_key: key(seed).verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     }
 }
 
@@ -89,15 +92,21 @@ fn make_envelope(kind: CaseKind, id: u8) -> Envelope {
     let event_id = [id; 32];
     let payload = [b'x', id];
     match kind {
-        CaseKind::ValidAlice => sign_envelope(&key(7), "alice", "sync", &payload, event_id, BASE_NOW),
+        CaseKind::ValidAlice => {
+            sign_envelope(&key(7), "alice", "sync", &payload, event_id, BASE_NOW)
+        }
         CaseKind::ValidBob => sign_envelope(&key(9), "bob", "sync", &payload, event_id, BASE_NOW),
         CaseKind::Unsigned => {
             let mut env = sign_envelope(&key(7), "alice", "sync", &payload, event_id, BASE_NOW);
             env.signature = None;
             env
         }
-        CaseKind::UnknownKey => sign_envelope(&key(11), "carol", "sync", &payload, event_id, BASE_NOW),
-        CaseKind::SignerMismatch => sign_envelope(&key(9), "alice", "sync", &payload, event_id, BASE_NOW),
+        CaseKind::UnknownKey => {
+            sign_envelope(&key(11), "carol", "sync", &payload, event_id, BASE_NOW)
+        }
+        CaseKind::SignerMismatch => {
+            sign_envelope(&key(9), "alice", "sync", &payload, event_id, BASE_NOW)
+        }
         CaseKind::BadSig => {
             let mut env = sign_envelope(&key(7), "alice", "sync", &payload, event_id, BASE_NOW);
             if let Some(ref mut sig) = env.signature {
@@ -110,9 +119,15 @@ fn make_envelope(kind: CaseKind, id: u8) -> Envelope {
             env.payload = b"mutated".to_vec();
             env
         }
-        CaseKind::Unauthorized => sign_envelope(&key(9), "bob", "query", &payload, event_id, BASE_NOW),
-        CaseKind::Stale => sign_envelope(&key(7), "alice", "sync", &payload, event_id, BASE_NOW - 601),
-        CaseKind::FutureSkew => sign_envelope(&key(7), "alice", "sync", &payload, event_id, BASE_NOW + 31),
+        CaseKind::Unauthorized => {
+            sign_envelope(&key(9), "bob", "query", &payload, event_id, BASE_NOW)
+        }
+        CaseKind::Stale => {
+            sign_envelope(&key(7), "alice", "sync", &payload, event_id, BASE_NOW - 601)
+        }
+        CaseKind::FutureSkew => {
+            sign_envelope(&key(7), "alice", "sync", &payload, event_id, BASE_NOW + 31)
+        }
     }
 }
 
