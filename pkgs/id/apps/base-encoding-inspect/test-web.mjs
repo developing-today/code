@@ -74,7 +74,7 @@ function check(command, lines) {
 // The issue's worked example, and the fixture's base58 string, which is
 // "hello world".
 check("encode hello", expected(Buffer.from("hello")));
-assert.deepEqual(expected(Buffer.from("hello")).slice(3), ["Base32 NBSWY3DP", "Base58 Cn8eVZg", "Base64 aGVsbG8=", "Base64url aGVsbG8"]);
+assert.deepEqual(expected(Buffer.from("hello")).slice(3, 7), ["Base32 NBSWY3DP", "Base58 Cn8eVZg", "Base64 aGVsbG8=", "Base64url aGVsbG8"]);
 check("base58 StV1DL6CwTryKyV", expected(Buffer.from("hello world")));
 // Every length to 120, with leading zero bytes for base58, decoded back
 // from each encoding.
