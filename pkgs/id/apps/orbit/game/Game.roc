@@ -1729,3 +1729,16 @@ expect w5j.shots_fired == 5
 expect w5j.shots_fired == 4
 expect victory.shots_fired == 6
 expect victory.shots_fired == 5
+
+expect w5a.hits == 10
+expect w5a.hits == 11
+expect w5e.hits == 12
+expect w5j.hits == 12
+expect victory.hits == 13
+expect victory.hits == 14
+expect w5j.shots_fired == 15
+expect w5j.shots_fired == 14
+expect victory.shots_fired == 16
+expect victory.shots_fired == 15
+expect w5e.shots_fired == 12
+expect w5e.shots_fired == 11
