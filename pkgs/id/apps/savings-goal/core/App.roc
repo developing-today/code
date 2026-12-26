@@ -1028,7 +1028,12 @@ decode_game_snapshot = |text| {
     head = Commands.arg(parts, 0)
     inner = Str.join_with(List.drop_first(parts, 1), "\n")
     words = Str.split_on(head, " ")
-    num = |i| Portions.amount(Commands.arg(words, i), 0)
+    # Snapshot counters include a normalized seed wider than the calculator's
+    # six-digit input limit, so parse header integers as U64s directly.
+    num = |i| match U64.from_str(Commands.arg(words, i)) {
+        Ok(value) => value
+        Err(_) => Portions.invalid
+    }
     level = num(1)
     target = num(2)
     balance = num(3)
