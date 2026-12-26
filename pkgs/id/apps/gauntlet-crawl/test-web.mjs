@@ -32,9 +32,14 @@ assert.deepEqual(rec.party, [
 ]);
 assert.deepEqual(fresh.wants().subscribe, [], "no beat before the first key");
 for (const bad of ["q", "jump", "tick", "W", "5"]) {
+  // Unknown input changes no play state. It may tape a "?" so the help
+  // message it shows replays from the snapshot.
   const before = fresh.snapshot();
+  const party = JSON.stringify(fresh.records().party);
   fresh.update(1, bad);
-  assert.equal(fresh.snapshot(), before, `ignored input changed state: ${bad}`);
+  const after = fresh.snapshot();
+  assert.ok(after === before || after === `${before}?`, `ignored input changed state: ${bad} (${after})`);
+  assert.equal(JSON.stringify(fresh.records().party), party, `ignored input changed the party: ${bad}`);
 }
 
 const pair = await WebWasmApp.instantiate(bytes, 0n);

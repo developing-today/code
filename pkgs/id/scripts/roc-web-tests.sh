@@ -71,6 +71,7 @@ for app in "${apps[@]}"; do
     passed=$((passed + 1))
   else
     echo "FAIL $app:"
+    printf '%s\n' "$out" | grep -m1 -E "^\s+at .*apps/$app/test-web\.mjs:" | sed 's/^ */  where: /' || true
     printf '%s\n' "$out" | grep -vE '^\s+at ' | tail -12 | sed 's/^/  /'
     failed+=("$app")
   fi
