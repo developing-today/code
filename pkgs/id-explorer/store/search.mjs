@@ -109,7 +109,7 @@ export function isSafeResultUrl(raw) {
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password;
   } catch {
     return false;
   }
@@ -123,7 +123,7 @@ function isHiddenListing(listing) {
   return Boolean(
     listing?.hidden ||
     listing?.private ||
-    String(listing?.visibility ?? "").trim().toLowerCase() === "private",
+    (typeof listing?.visibility === "string" && listing.visibility.trim().toLowerCase() === "private"),
   );
 }
 
@@ -678,6 +678,7 @@ export function search(index, query, opts = {}) {
       for (const id of prefixHitDocIds) {
         const entry = index.byId.get(id);
         if (!entry) continue;
+        if (!includeHidden && isHiddenListing(entry.listing)) continue;
         if (filterFn && !filterFn(entry.listing)) continue;
         if ((matchedTokenSets.get(id)?.size ?? 0) >= uniqueTokens.length) {
           lastTokenHasQualifiedPrefixHit = true;
@@ -786,11 +787,9 @@ export function search(index, query, opts = {}) {
     return compareLex(a.id, b.id);
   });
 
-  if (opts?.limit !== undefined && opts?.limit !== null) {
-    const limit = Number(opts.limit);
-    if (Number.isFinite(limit) && limit >= 0) {
-      return results.slice(0, Math.floor(limit));
-    }
+  const parsedLimit = parseOptionalLimit(opts?.limit);
+  if (parsedLimit !== null) {
+    return results.slice(0, parsedLimit);
   }
   return results;
 }
@@ -798,12 +797,20 @@ export function search(index, query, opts = {}) {
 /**
  * Autocomplete suggestions: returns matching Apps and Filter facets (genre, tag, topic, category, mode) with counts.
  */
-function resolveSuggestLimit(specific, shared, fallback = 6) {
-  const raw = specific !== undefined && specific !== null ? specific : shared;
-  if (raw === undefined || raw === null) return fallback;
+function parseOptionalLimit(raw) {
+  if (raw === undefined || raw === null || typeof raw === "boolean") return null;
+  if (typeof raw === "string" && raw.trim() === "") return null;
   const num = Number(raw);
-  if (!Number.isFinite(num)) return fallback;
+  if (!Number.isFinite(num)) return null;
   return Math.max(0, Math.floor(num));
+}
+
+function resolveSuggestLimit(specific, shared, fallback = 6) {
+  const specificLimit = parseOptionalLimit(specific);
+  if (specificLimit !== null) return specificLimit;
+  const sharedLimit = parseOptionalLimit(shared);
+  if (sharedLimit !== null) return sharedLimit;
+  return fallback;
 }
 
 export function suggest(index, prefix, opts = {}) {
@@ -917,16 +924,23 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
     seenSemantic.add(item.id);
     const rank = j + 1;
     const contrib = 1 / (rrfK + rank);
+    const resolveSemanticListing = () => {
+      if (lookup) {
+        const canonical = lookupListing(item.id);
+        return canonical && !isHiddenListing(canonical) ? canonical : null;
+      }
+      return item.listing ?? null;
+    };
     const prev = merged.get(item.id);
     if (prev) {
       prev.score += contrib;
       if (rank < prev.semanticRank) prev.semanticRank = rank;
-      if (!prev.listing) prev.listing = item.listing ?? lookupListing(item.id);
+      if (!prev.listing) prev.listing = resolveSemanticListing();
     } else {
       merged.set(item.id, {
         id: item.id,
         score: contrib,
-        listing: item.listing ?? lookupListing(item.id),
+        listing: resolveSemanticListing(),
         exactPin: 0,
         matchedField: "semantic",
         localRank: Infinity,
@@ -1200,15 +1214,17 @@ export function createSearchCombobox({
           icon.height = 24;
           opt.append(icon);
         } else {
-          const badge = makeEl("span", (listing.title || "?").slice(0, 1).toUpperCase(), "search-option-monogram");
+          const badge = makeEl("span", String(listing.title || "?").slice(0, 1).toUpperCase(), "search-option-monogram");
           badge.setAttribute("aria-hidden", "true");
           opt.append(badge);
         }
         const textWrap = makeEl("span", null, "search-option-text");
-        const titleEl = makeEl("strong", listing.title || "", "search-option-title");
+        const titleEl = makeEl("strong", String(listing.title ?? ""), "search-option-title");
         const metaParts = [];
-        if (listing.category) metaParts.push(displayFacetLabel("category", listing.category));
-        const primaryGenre = listing.primaryGenre || listing.genres?.[0];
+        if (typeof listing.category === "string" && listing.category) metaParts.push(displayFacetLabel("category", listing.category));
+        const primaryGenre =
+          (typeof listing.primaryGenre === "string" && listing.primaryGenre) ||
+          (Array.isArray(listing.genres) && typeof listing.genres[0] === "string" ? listing.genres[0] : "");
         if (primaryGenre) metaParts.push(displayFacetLabel("genre", primaryGenre));
         const metaEl = makeEl("small", metaParts.join(" · "), "search-option-meta");
         textWrap.append(titleEl, metaEl);
@@ -1428,8 +1444,13 @@ export function createSearchCombobox({
 
   function handleListboxOptionDown(event) {
     if (!isOpen) return;
+    if (typeof event?.button === "number" && event.button !== 0) return;
     const target = event.target?.closest?.('[role="option"]');
-    if (!target) return;
+    if (!target) {
+      event.preventDefault();
+      clearBlurTimer();
+      return;
+    }
     const rawIdx = target.dataset?.optionIndex ?? target.getAttribute?.("data-option-index");
     const idx = Number(rawIdx);
     if (!Number.isInteger(idx) || idx < 0 || idx >= options.length) return;
@@ -1512,6 +1533,11 @@ export function createSearchCombobox({
       const trimmed = String(input.value ?? "").trim();
       if (isOpen || (trimmed && trimmed === lastRenderedQuery && doc?.activeElement === input)) {
         renderDropdown(trimmed);
+      } else {
+        options = [];
+        optionNodes = [];
+        listbox.replaceChildren();
+        close();
       }
     },
     isOpen: () => isOpen,

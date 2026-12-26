@@ -306,6 +306,9 @@ export function createR2Mock() {
         async text() {
           return new TextDecoder().decode(rec.bytes);
         },
+        async json() {
+          return JSON.parse(new TextDecoder().decode(rec.bytes));
+        },
       };
     },
     async head(key) {
@@ -1257,6 +1260,7 @@ export async function openPage(t, browser, server, opts = {}) {
       await page
         .waitForFunction(
           () => document.querySelector("#cabinet-frame")?.contentDocument?.body?.dataset?.state === "ready",
+          undefined,
           { timeout: 10_000 },
         )
         .catch(() => {});

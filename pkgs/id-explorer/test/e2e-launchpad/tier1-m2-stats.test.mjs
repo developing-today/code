@@ -562,7 +562,7 @@ describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
     );
 
     await page
-      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .waitForFunction(() => document.body.dataset.state === "ready", undefined, { timeout: 5000 })
       .catch(() => {});
     await page.waitForTimeout(400);
     const playerState = await page.evaluate(() => document.body.dataset.state);
@@ -591,7 +591,7 @@ describe("Tier 1 — M2 Usage Stats & Presence (Features #5–#10)", () => {
     );
 
     await page
-      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .waitForFunction(() => document.body.dataset.state === "ready", undefined, { timeout: 5000 })
       .catch(() => {});
     await page.waitForTimeout(400);
     const mid = (await server.getCatalog()).body.listings.find((x) => x.id === "sokoban");

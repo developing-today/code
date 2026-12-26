@@ -107,7 +107,7 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
     // Launch standalone player so presence increments opens & users, then leave on navigation.
     const playerTab = await openPage(t, browser, server, { path: "/try/player/?app=sokoban" });
     await playerTab.page
-      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .waitForFunction(() => document.body.dataset.state === "ready", undefined, { timeout: 5000 })
       .catch(() => {});
     await playerTab.page.waitForTimeout(400);
     await playerTab.page.goto(`${server.baseUrl}/try/store/?id=sokoban`, {
@@ -494,7 +494,7 @@ describe("Tier 4 — Real-World End-to-End Application Scenarios (T4-01 through 
         path: "/try/player/?app=sokoban",
       });
       await page
-        .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+        .waitForFunction(() => document.body.dataset.state === "ready", undefined, { timeout: 5000 })
         .catch(() => {});
       await page.waitForTimeout(400);
       assertNoPageErrors();

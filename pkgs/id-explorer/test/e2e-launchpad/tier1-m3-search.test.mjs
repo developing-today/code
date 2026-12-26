@@ -386,6 +386,7 @@ describe("Tier 1 — M3 Unified Search, Combobox, BM25, Semantic & Atlas (Featur
             new URL(location.href).searchParams.get("id") === "chess"
           );
         },
+        undefined,
         { timeout: 1500 },
       )
       .catch(() => {});

@@ -507,7 +507,7 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
       { path: "/try/player/?app=sokoban" },
     );
     await page
-      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .waitForFunction(() => document.body.dataset.state === "ready", undefined, { timeout: 5000 })
       .catch(() => {});
     await page.waitForTimeout(400);
 
@@ -547,7 +547,7 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
       { path: "/try/player/?app=sokoban" },
     );
     await page
-      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .waitForFunction(() => document.body.dataset.state === "ready", undefined, { timeout: 5000 })
       .catch(() => {});
     await page.waitForTimeout(300);
 
@@ -600,7 +600,7 @@ describe("Tier 2 — M2 Boundaries, Corner Cases & Robustness (Features #5–#10
       { path: "/try/player/?app=trip-cost" },
     );
     await page
-      .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+      .waitForFunction(() => document.body.dataset.state === "ready", undefined, { timeout: 5000 })
       .catch(() => {});
     await page.waitForTimeout(400);
 

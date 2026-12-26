@@ -483,6 +483,7 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
     await page
       .waitForFunction(
         () => new URL(location.href).searchParams.has("category"),
+        undefined,
         { timeout: 2000 },
       )
       .catch(() => {});
@@ -801,6 +802,7 @@ describe("Tier 1 — M1 Taxonomy & Catalog Pages (Features #1–#4)", () => {
           const sp = new URL(location.href).searchParams;
           return sp.has("tag") || sp.has("topic");
         },
+        undefined,
         { timeout: 2000 },
       )
       .catch(() => {});

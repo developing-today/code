@@ -763,7 +763,7 @@ function platformOptions() {
   for (const [label,value,matches] of availability) {
     if (data.listings.some(matches)) modes.append(new Option(label,value));
   }
-  for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort())
+  for (const host of [...new Set(data.listings.flatMap(x => asArray(x?.platforms).filter(p => typeof p === "string")))].sort())
     platforms.append(new Option(host,"host:"+host));
   const reviews = el("optgroup");
   reviews.label = "Session and trust";
@@ -834,23 +834,40 @@ function matches(x, query) {
   return trimmed.split(/\s+/).every(word => haystack.includes(word));
 }
 
+function sanitizeSemanticResults(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    const score = Number(item.score);
+    if (!id || !Number.isFinite(score) || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, score });
+  }
+  return out;
+}
+
 function rankCatalogQuery(candidates, query, surfaceKey, emptyComparator) {
   const trimmed = String(query ?? "").trim();
   if (!trimmed) return [...candidates].sort(emptyComparator);
   const normKey = trimmed.normalize("NFC").toLowerCase();
   const includeHidden = candidates.some(
-    x => Boolean(x?.hidden || x?.private || String(x?.visibility ?? "").trim().toLowerCase() === "private"),
+    x => Boolean(x?.hidden || x?.private || (typeof x?.visibility === "string" && x.visibility.trim().toLowerCase() === "private")),
   );
   const index = getSearchIndex(includeHidden);
   const allowed = new Set(candidates.map(x => x.id));
+  const candidateSet = new Set(candidates);
   const localHits = runCatalogSearch(index, trimmed, {
     filter: x => allowed.has(x.id),
     includeHidden,
   });
   const sem = semanticSurfaceState[surfaceKey];
   if (sem && sem.query === normKey && Array.isArray(sem.results) && sem.results.length > 0) {
-    const fused = fuseSearchResults(localHits, sem.results, 60, index);
-    return fused.filter(hit => hit.listing && allowed.has(hit.id)).map(hit => hit.listing);
+    const semClean = sanitizeSemanticResults(sem.results);
+    const fused = fuseSearchResults(localHits, semClean, 60, index);
+    return fused.filter(hit => hit.listing && candidateSet.has(hit.listing)).map(hit => hit.listing);
   }
   return localHits.map(hit => hit.listing).filter(Boolean);
 }
@@ -934,8 +951,9 @@ function scheduleSemanticSearch(surfaceKey, rawQuery, onReady) {
       if (!res.ok) return;
       const body = await res.json();
       if (state.controller !== controller || state.query !== normKey) return;
-      if (Array.isArray(body?.results) && body.results.length > 0) {
-        state.results = body.results;
+      const cleaned = sanitizeSemanticResults(body?.results);
+      if (cleaned.length > 0) {
+        state.results = cleaned;
         onReady?.();
       }
     } catch {
@@ -981,8 +999,10 @@ function getComboboxSuggestions(query, surfaceKey, filterPredicate) {
   const sem = semanticSurfaceState[surfaceKey];
   const normKey = String(query ?? "").trim().normalize("NFC").toLowerCase();
   if (sem && sem.query === normKey && Array.isArray(sem.results) && sem.results.length > 0) {
-    const fused = fuseSearchResults(base.apps, sem.results, 60, index)
-      .filter(hit => hit.listing && (!filterPredicate || filterPredicate(hit.listing)))
+    const catalogSet = new Set(entries());
+    const semClean = sanitizeSemanticResults(sem.results);
+    const fused = fuseSearchResults(base.apps, semClean, 60, index)
+      .filter(hit => hit.listing && catalogSet.has(hit.listing) && (!filterPredicate || filterPredicate(hit.listing)))
       .slice(0, 6);
     return { apps: fused, filters: base.filters };
   }
@@ -1511,7 +1531,7 @@ function listingOrder(mode, suggested=[]) {
   const rank = x=>x.namespace==="id" && order.has(x.id) ? order.get(x.id) : 100;
   const metric = ["active","users","downloads"].includes(mode) ? mode : "";
   return (a,b)=>{
-    const alpha = a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+    const alpha = String(a?.title ?? "").localeCompare(String(b?.title ?? "")) || String(a?.id ?? "").localeCompare(String(b?.id ?? ""));
     if (mode==="title") return alpha;
     if (metric) return safeNum(b[metric])-safeNum(a[metric]) || alpha;
     return rank(a)-rank(b) || Number(featuredListing(b))-Number(featuredListing(a)) ||
@@ -2073,6 +2093,7 @@ function renderDirectory() {
       directory.close();
       publisher = "";
       tab = "all";
+      clearIncompatibleAppFilters(x);
       $("#search").value = $("#platform").value = "";
       browse(x.id);
       if (direct) await launch(x,1);
@@ -2080,24 +2101,26 @@ function renderDirectory() {
     });
     row.dataset.id = x.id;
     const label = el("span");
-    const genreList = x.genres?.length ? x.genres : (x.primaryGenre ? [x.primaryGenre] : []);
+    const safeGenres = asArray(x.genres).filter(g => typeof g === "string" && g);
+    const genreList = safeGenres.length ? safeGenres : (typeof x.primaryGenre === "string" && x.primaryGenre ? [x.primaryGenre] : []);
     const genreHint = genreList.length ? " · "+genreList.slice(0,2).join(", ") : "";
     const info = el("small",category(x)+genreHint+" · ");
     info.append(hasCopy(x) ? "Saved here" : publisherName(x.namespace));
-    label.append(el("strong",x.title));
+    label.append(el("strong",String(x.title ?? "")));
     appendCardBadges(label, x);
     label.append(info);
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
     if (direct && ((isGame(x) && isGamesGroup) || mode)) {
       const info = el("a","Preview","directory-preview");
-      info.setAttribute("aria-label","Preview "+x.title);
+      info.setAttribute("aria-label","Preview "+String(x.title ?? ""));
       info.href = roomLink("?id="+encodeURIComponent(x.id)+(community ? "&community=1" : ""),x.id);
       info.onclick = event=>{
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         directory.close();
         tab = "all";
+        clearIncompatibleAppFilters(x);
         $("#search").value = "";
         $("#platform").value = mode;
         browse(x.id);
@@ -2185,6 +2208,7 @@ if ($("#directory-random")) {
     directory.close();
     publisher = "";
     tab = "all";
+    clearIncompatibleAppFilters(pick);
     $("#search").value = $("#platform").value = "";
     browse(pick.id);
     $("#detail").scrollIntoView({block:"start"});
@@ -2230,6 +2254,7 @@ directoryCombobox = createSearchCombobox({
     });
   },
   onSelectApp: (item) => {
+    if (!entries().includes(item)) return;
     cancelSemanticSearch("directory");
     cancelSemanticSearch("header");
     directory.close();
@@ -2918,7 +2943,7 @@ function browse(prefer = app.snapshot()) {
   renderDiscoveryChrome(picks);
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
-    (x=>!scope || x.platforms.includes(scope.slice(5)));
+    (x=>!scope || asArray(x?.platforms).includes(scope.slice(5)));
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
   library.hidden = tab !== "saved";
@@ -2959,7 +2984,7 @@ function browse(prefer = app.snapshot()) {
   );
   visible = rankCatalogQuery(candidates, query, "header", listingOrder(sort, picks.items));
   send("clear");
-  for (const x of visible) send("add\t" + x.id + "\t" + x.title.replace(/[\t\r\n]/g," "));
+  for (const x of visible) send("add\t" + x.id + "\t" + String(x.title ?? "").replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
   $("#all-apps").textContent = "All apps · "+entries().length;
   $("#all-apps").disabled = $("#games").disabled = false;
@@ -3250,7 +3275,7 @@ function show() {
   if (activeMechanic) url.searchParams.set("mechanic",activeMechanic);
   if (community) url.searchParams.set("community","1");
   if (!directory.open && !$("#modal").open) history.replaceState(null,"",roomLink(url.href,x.id));
-  const title = el("h1",x.title);
+  const title = el("h1",String(x.title ?? ""));
   title.id = "title";
   const body = el("div",null,"body");
   const builtIn = x.namespace === "id";
@@ -3278,10 +3303,10 @@ function show() {
     body.append(path);
   }
   body.append(el("p",x.description,"desc"));
-  const displayGenres = [...new Set([...(x.primaryGenre ? [x.primaryGenre] : []), ...(x.genres ?? [])].filter(g => isValidGenreFilterSlug(g)))];
-  const displayTopics = [...new Set((x.topics ?? []).filter(t => isValidTaxonomySlug(t)))];
-  const displayTags = [...new Set((x.tags ?? []).filter(t => isValidTaxonomySlug(t)))];
-  const displayMechanics = [...new Set((x.mechanics ?? []).filter(m => isValidTaxonomySlug(m)))];
+  const displayGenres = [...new Set([...(typeof x.primaryGenre === "string" && x.primaryGenre ? [x.primaryGenre] : []), ...asArray(x.genres)].filter(g => isValidGenreFilterSlug(g)))];
+  const displayTopics = [...new Set(asArray(x.topics).filter(t => isValidTaxonomySlug(t)))];
+  const displayTags = [...new Set(asArray(x.tags).filter(t => isValidTaxonomySlug(t)))];
+  const displayMechanics = [...new Set(asArray(x.mechanics).filter(m => isValidTaxonomySlug(m)))];
   if (displayGenres.length || displayTopics.length || displayTags.length || displayMechanics.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
     const chips = el("div",null,"meta-chips");
     if (x.qualityTier === "featured") chips.append(el("span","Featured","meta-chip warm"));
@@ -3405,7 +3430,7 @@ function show() {
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) {
-    if (builtIn && ["irc","phpbb","obsidian","checklist"].includes(x.id) && name === x.id && name !== x.title.toLowerCase()) continue;
+    if (builtIn && ["irc","phpbb","obsidian","checklist"].includes(x.id) && name === x.id && name !== String(x.title ?? "").toLowerCase()) continue;
     names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
   }
   for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
@@ -3481,7 +3506,8 @@ function show() {
   body.append(social);
   info.append(names);
   info.append(el("h2","Compatibility"));
-  const declared = x.namespace==="id" ? x.platforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : x.platforms;
+  const rawPlatforms = asArray(x.platforms).filter(name => typeof name === "string");
+  const declared = x.namespace==="id" ? rawPlatforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : rawPlatforms;
   if (declared.length) {
     const list = el("div",null,"tags runtimes");
     for (const name of declared) {
@@ -3497,8 +3523,10 @@ function show() {
     const caption = x.kind==="cartridge-machine" ? "Cartridge machine target" : "Fixture preview target";
     info.append(el("p",caption),list);
   }
+  const reqList = asArray(x.required).filter(k => typeof k === "string");
+  const optList = asArray(x.optional).filter(k => typeof k === "string");
   const compatRows = [
-    ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
+    ["Required",reqList.join(", ") || "None listed"],["Optional",optList.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ];
   if (x.namespace==="id" && (x.kind==="cartridge-machine" || x.kind==="fixture-subset")) {
@@ -3515,7 +3543,7 @@ function show() {
     ["audio",!!window.AudioContext],["webgl2",typeof WebGL2RenderingContext !== "undefined"],
     ["local storage",storageAvailable()],
   ]);
-  for (const [needs,reason] of [[x.required,"Missing requirement"],[x.optional,"Reduced functionality"]]) {
+  for (const [needs,reason] of [[reqList,"Missing requirement"],[optList,"Reduced functionality"]]) {
     const missing = needs.filter(k=>features.get(k.toLowerCase()) === false);
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
@@ -3527,7 +3555,7 @@ function show() {
   if (x.shards > 1) info.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
   if (x.sha256) info.append(el("small",x.filename+" · "+Number(x.size).toLocaleString()+" bytes · SHA-256 "+x.sha256,"path"));
   body.append(specs);
-  for (const page of x.pages) body.append(markdown(page));
+  for (const page of asArray(x.pages)) if (typeof page === "string") body.append(markdown(page));
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) (builtIn ? info : body).append(curation(x));
   if (compact) root.append(body);
@@ -3552,14 +3580,20 @@ async function refresh(id = app.snapshot()) {
     return;
   }
   data = latest;
+  cancelSemanticSearch();
   libraryState();
   platformOptions();
   if (directory.open) {
     populateDirectoryGenres(activeGenre);
     populateDirectoryTopics(activeTopic);
     populateDirectoryTags(activeTag);
+    renderDirectory();
+    directoryCombobox?.refresh();
+  } else {
+    directoryCombobox?.refresh();
   }
   browse(id);
+  headerCombobox?.refresh();
 }
 async function curate(command) {
   await api(command);
@@ -3613,11 +3647,25 @@ function groups() {
 function publish(existing) {
   publishForm($("#form"),data,async command=>{
     const {id} = await putRelease(command,api);
+    cancelSemanticSearch();
+    headerCombobox?.close();
+    directoryCombobox?.close();
     publisher = "";
     tab = "all";
+    activeMood = "";
+    activeGenre = "";
+    activeTopic = "";
+    activeTag = "";
+    activeMechanic = "";
+    if ($("#directory-genre")) $("#directory-genre").value = "";
+    if ($("#directory-topic")) $("#directory-topic").value = "";
+    if ($("#directory-tag")) $("#directory-tag").value = "";
+    if ($("#list-topic")) $("#list-topic").value = "";
+    if ($("#list-tag")) $("#list-tag").value = "";
     $("#search").value = $("#platform").value = "";
-    await refresh(id);
+    syncTaxonomyUrl();
     $("#modal").close();
+    await refresh(id);
     $("#title")?.scrollIntoView({block:"center"});
   },existing,async (command)=>{
     const result = await api(command);

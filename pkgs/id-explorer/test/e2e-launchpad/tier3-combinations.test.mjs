@@ -538,7 +538,7 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
         path: "/try/player/?app=trip-cost",
       });
       await page
-        .waitForFunction(() => document.body.dataset.state === "ready", { timeout: 5000 })
+        .waitForFunction(() => document.body.dataset.state === "ready", undefined, { timeout: 5000 })
         .catch(() => {});
       await page.waitForTimeout(400);
       assertNoPageErrors();

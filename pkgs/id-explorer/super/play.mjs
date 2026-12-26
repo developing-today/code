@@ -433,7 +433,9 @@ const CATEGORY_PRIMARY_GENRE = Object.freeze({
   'reference-tools': 'utility',
   'viewers-media': 'utility',
   platforms: 'platform',
+  'cartridge-machine': 'programming',
   'cartridge-machines': 'programming',
+  'fixture-subset': 'simulation',
   'examples-fixtures': 'simulation',
   tools: 'productivity',
   community: 'social',
@@ -477,7 +479,9 @@ function derivePrimaryGenre(o){
   const firstGenre=Array.isArray(o?.genres)&&typeof o.genres[0]==='string'?o.genres[0].trim().toLowerCase():''
   if(firstGenre)return firstGenre
   const cat=typeof o?.category==='string'?o.category.trim().toLowerCase():''
-  return Object.hasOwn(CATEGORY_PRIMARY_GENRE,cat)?CATEGORY_PRIMARY_GENRE[cat]:'arcade'
+  if(Object.hasOwn(CATEGORY_PRIMARY_GENRE,cat))return CATEGORY_PRIMARY_GENRE[cat]
+  const kind=typeof o?.kind==='string'?o.kind.trim().toLowerCase():''
+  return Object.hasOwn(CATEGORY_PRIMARY_GENRE,kind)?CATEGORY_PRIMARY_GENRE[kind]:'arcade'
 }
 export function catalog(listings){
   const first='rally driftline aurora-reach sky-courier asteroids comet-rally cave-copter bricks brass-darts artillery-wind checkers chess backgammon bridge battleship crank-castle burrow-bell dockyard-dash domino-topple falling-sand-lab garden freecell connect-four ant-colony-sim'.split(' ')
@@ -486,7 +490,7 @@ export function catalog(listings){
     if(o.namespace==='id'&&!o.hidden&&o.id!=='rally'&&o.id!=='super'&&/^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|system|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/.test(o.launch)){
       const item={id:o.id,title:o.title,launch:o.launch}
       for(const field of CATALOG_META_FIELDS) if(o[field]!==undefined) item[field]=o[field]
-      if(item.primaryGenre===undefined) item.primaryGenre=derivePrimaryGenre(o)
+      if(typeof item.primaryGenre!=='string'||!item.primaryGenre.trim()) item.primaryGenre=derivePrimaryGenre(o)
       items.set(o.id,item)
     }
   }

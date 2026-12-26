@@ -1455,16 +1455,25 @@ function clampInt(raw, fallback, min, max) {
 }
 
 function filterPublicListings(items) {
-  return (Array.isArray(items) ? items : []).filter(
-    (item) =>
-      item &&
-      typeof item === "object" &&
-      typeof item.id === "string" &&
-      item.id.length > 0 &&
-      !item.hidden &&
-      !item.private &&
-      String(item.visibility ?? "").toLowerCase() !== "private",
-  );
+  const seen = new Set();
+  const out = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.id !== "string" ||
+      item.id.length === 0 ||
+      seen.has(item.id) ||
+      item.hidden ||
+      item.private ||
+      (typeof item.visibility === "string" && item.visibility.trim().toLowerCase() === "private")
+    ) {
+      continue;
+    }
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
 }
 
 function isValidHttpsDoorUrl(raw) {
@@ -1503,7 +1512,9 @@ function sanitizeAtlasUrl(raw) {
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
+    if ((parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password) {
+      return parsed.href;
+    }
   } catch {}
   return "";
 }
@@ -1545,15 +1556,15 @@ export async function semanticSearchResponse(request, env, options = {}) {
 
   const model = options.model || SEMANTIC_EMBED_MODEL;
   const cache = options.vectorCache instanceof Map ? options.vectorCache : semanticVectorCache;
-  const publicListings = filterPublicListings(options.listings ?? seeds);
-  if (publicListings.length === 0) {
-    if (request.method === "HEAD") {
-      return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
-    }
-    return Response.json({ results: [], model }, { status: 200, headers: publicHeaders });
-  }
 
   try {
+    const publicListings = filterPublicListings(options.listings ?? seeds);
+    if (publicListings.length === 0) {
+      if (request.method === "HEAD") {
+        return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
+      }
+      return Response.json({ results: [], model }, { status: 200, headers: publicHeaders });
+    }
     const encoder = new TextEncoder();
     const docSpecs = await Promise.all(
       publicListings.map(async (listing) => {
