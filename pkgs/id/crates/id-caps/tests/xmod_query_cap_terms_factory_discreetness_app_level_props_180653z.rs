@@ -337,7 +337,7 @@ proptest! {
                 result,
                 Err(TermsServeError::ViewNamespace { ref cap, ref view })
                 if cap == "notes" && view == "other"
-            ));
+            ), "expected ViewNamespace notes/other");
         } else {
             let is_fresh = confirmed_at_ms
                 .is_some_and(|confirmed| now_ms.saturating_sub(confirmed) <= max_age_ms);
@@ -352,7 +352,7 @@ proptest! {
                 prop_assert!(matches!(
                     result,
                     Err(TermsServeError::Freshness(FreshnessRefusal::StaleProof { .. }))
-                ));
+                ), "expected StaleProof");
             }
         }
     }
@@ -394,7 +394,7 @@ proptest! {
             prop_assert!(matches!(
                 result,
                 Err(TermsServeError::Freshness(FreshnessRefusal::BehindToken { .. }))
-            ));
+            ), "expected BehindToken");
         } else {
             let Ok(served) = result else {
                 return Err(TestCaseError::fail("expected non-behind view to succeed"));
@@ -562,7 +562,7 @@ proptest! {
             let Ok(proof) = discreet else {
                 return Err(TestCaseError::fail("expected pure/ambient-read closure to be discreet"));
             };
-            prop_assert_eq!(proof.used, used_caps);
+            prop_assert_eq!(&proof.used, &used_caps);
             prop_assert_eq!(proof.declared, declared);
             // A discreet factory never has outward effects and always projects to a sense key.
             prop_assert!(!derived_level.outward);
