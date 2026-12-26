@@ -50,8 +50,8 @@ Hanabi inverts the usual projection. Every view is for one viewer, picked with `
 
 Declared in `app.toml` and implemented in `core/App.roc`:
 
-- **Manifest:** `id = "hanabi"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/hanabi` (`mode = "adapter"`, `wasm_bundle = "web/hanabi-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
-- **`wants`**: returns `"{}"` (no host subscriptions or capability requests).
+- **Manifest:** `id = "hanabi"`, `name = "Hanabi"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/hanabi` (`mode = "adapter"`, `wasm_bundle = "web/hanabi-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+- **`wants`**: `wants = |_model| "{}"` (`core/App.roc:186`, no host subscriptions or capability requests).
 - **`records`**: emits JSON with `app_id` (`"hanabi"`), `viewer`, `phase`, `score`, `grade` (the rating band once the game is over, else `"in_progress"`), `max_score` (best score still reachable), `cpu`, `fireworks`, `clues`, `fuses`, `deck_left`, `discards`, `journal`, `steps`, and `app_result` (`app_id`, `result_kind: "score"`, `players`, `outcome`: final score string when `phase == "over"`, else `"in_progress"`).
 - **`snapshot` / `restore`**: encodes JSON tagged `"v": "HANABI1"` with `viewer`, `phase`, `turn`, `clues`, `fuses`, `last_round`, `turns_left`, `seed`, `steps`, `cpu`, `last_msg`, `deck`, `stacks`, `discards`, `journal`, and `hands` (`card`, `c`, `n`). The `cpu` field is additive and optional on restore, so a HANABI1 snapshot from before solo play (no `cpu` field) still restores, with CPU partners off. `restore` validates `"HANABI1"`, 2 to 5 hands within `hand_size`, exact 50-card partition across deck/hands/discards/fireworks, `turn`, `clues <= 8`, `fuses <= 3`, and `phase` (`"play"` | `"over"`), falling back to `init(0)` on decode/version failure or `init(seed)` on invariant failure.
 
@@ -65,3 +65,7 @@ bash apps/hanabi/program/build.sh
 bash apps/hanabi/web/build.sh
 bash apps/hanabi/stdio/build.sh
 ```
+
+- `program/build.sh` builds `program/hanabi.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate` (`program/main.roc` exposes `App.program`).
+- `web/build.sh` builds `web/hanabi-web.wasm` with the same wasm32 build/optimize/strip/validate pipeline and checks `wasm_size_budget hanabi hanabi-web.wasm` (`web/main.roc` exposes `App.program`).
+- `stdio/build.sh` builds `stdio/hanabi-stdio` (`--target=x64musl`; `stdio/main.roc` exposes `App.stdio_program`).
