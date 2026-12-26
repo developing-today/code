@@ -65,6 +65,7 @@ pub fn encode(entropy: &[u8]) -> Result<String> {
 
 /// Decode a seed phrase back to its entropy, verifying every word
 /// against the wordlist and the trailing checksum against SHA-256.
+///
 /// Input is normalized the way a person pastes: any whitespace runs
 /// separate words, and case is folded (the wordlist is lowercase).
 pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {

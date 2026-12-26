@@ -66,6 +66,7 @@ pub struct DeletionEvidence {
 }
 
 /// Return the canonical audit actor for an authenticated Ed25519 signer.
+///
 /// Grant and decline callers pass this value as `actor`; the state machine
 /// checks it against both the evidence signing key and delivered key set.
 #[must_use]
@@ -74,7 +75,9 @@ pub fn authenticated_actor_id(key: &VerifyingKey) -> String {
 }
 
 /// Sign a delivery attestation with the server's trusted delivery-service
-/// key. The attestation binds the object, request, reason, and exact authority
+/// key.
+///
+/// The attestation binds the object, request, reason, and exact authority
 /// key set; a requester's own key cannot mint it unless configured as trusted.
 pub fn sign_request_delivery(
     object: ObjectId,
@@ -152,6 +155,7 @@ impl DeletionEvidence {
 }
 
 /// A reason-carrying request delivered to authority holders (#14232).
+///
 /// `delivered_to` stores the Ed25519 public keys resolved for the tag
 /// author, group admins, and server owners by the trusted delivery
 /// boundary. This state machine checks that a grant/decline signer is in

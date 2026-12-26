@@ -124,7 +124,9 @@ struct HolderState {
 
 const DEPRIORITISE_AT: i32 = -2;
 
-/// The scheduler for one blob fetch. Drive it with
+/// The scheduler for one blob fetch.
+///
+/// Drive it with
 /// [`Scheduler::assignments`] and feed outcomes back with
 /// [`Scheduler::apply`]; it is complete when [`Scheduler::is_complete`],
 /// and stalled on [`Scheduler::uncovered`] ranges when no holder can

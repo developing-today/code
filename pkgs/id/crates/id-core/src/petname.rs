@@ -363,7 +363,9 @@ pub fn fold(name: &str) -> String {
 
 /// The name's UTS #39 confusable skeleton, plus the petname-specific ASCII
 /// look-alike rules, so cross-script look-alikes and `PayPa1`/`PayPal` compare
-/// equal. The fold lowercases first, so capital `I` lands in the `i` class and
+/// equal.
+///
+/// The fold lowercases first, so capital `I` lands in the `i` class and
 /// maps to `l` with `1` and `|` (#2069); `8` maps to `b`, symmetric with the
 /// other mapped digits.
 #[must_use]
@@ -439,7 +441,9 @@ pub fn fingerprint(id: &str) -> String {
 }
 
 /// How each contact is shown: its petname if it has one, otherwise its
-/// alleged name marked unverified. Petnames that collide by skeleton
+/// alleged name marked unverified.
+///
+/// Petnames that collide by skeleton
 /// (look-alike) comparison get a fingerprint on both contacts, so a legacy
 /// stored name that `set` would now refuse still renders distinctly (#2069).
 #[must_use]

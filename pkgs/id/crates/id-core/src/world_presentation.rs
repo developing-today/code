@@ -171,6 +171,8 @@ impl WorldSurface {
     }
 }
 
+/// A validated `text/1` document.
+///
 /// A validated `text/1` document: UTF-8 lines, wrapped to `width` columns
 /// except for the one-grapheme overhang documented on [`TextSurface::with_width`]
 /// (a single grapheme can be wider than `width` and is never split).
@@ -392,7 +394,9 @@ impl ScreenSurface {
 }
 
 /// A versioned `scene/1` document: a bounded, flat list of named nodes
-/// with a closed shape set, positions and sizes. Guest input is data
+/// with a closed shape set, positions and sizes.
+///
+/// Guest input is data
 /// only: there are no mesh, material, script or URL fields — a renderer
 /// derives everything visual from the shape, position and size. The
 /// document shape is the struct shape, so a parsed scene round-trips
@@ -568,7 +572,9 @@ impl SceneSurface {
 }
 
 /// A versioned `audio/1` document: a bounded list of descriptive audio
-/// cues. Guest input is data only: a cue names a sound and describes it
+/// cues.
+///
+/// Guest input is data only: a cue names a sound and describes it
 /// (format, duration, repeat) — there are no embedded bytes, URL,
 /// script or gain fields, so a presenter resolves each cue id against
 /// the world's own assets and derives everything audible from the
@@ -763,7 +769,9 @@ impl AudioSurface {
 }
 
 /// A versioned `widget/1` document: a bounded list of descriptive
-/// controls. Guest input is data only: a control names a kind from a
+/// controls.
+///
+/// Guest input is data only: a control names a kind from a
 /// closed set and, where it acts, the id of a world action — there are
 /// no URLs, scripts or embedded payloads, so a presenter resolves each
 /// action id against the world's own actions and derives everything
@@ -948,7 +956,9 @@ impl WidgetSurface {
 }
 
 /// A versioned `media/1` document: a bounded list of descriptive media
-/// items. Guest input is data only: an item names a sort from a closed
+/// items.
+///
+/// Guest input is data only: an item names a sort from a closed
 /// set and the id of a world media artifact — there are no embedded
 /// bytes, URLs, scripts or mime strings, so a presenter resolves each
 /// artifact id against the world's own media artifacts and derives
@@ -1217,6 +1227,8 @@ impl ScreenPatch {
     }
 }
 
+/// Screen format version that carries semantic tags on its cells.
+///
 /// Screen format version that carries semantic tags on its cells
 /// (#14731 slice 5, decision on #14731 2026-11-26): Screen v1 stays
 /// byte-for-byte and semantically unchanged, and semantic tags exist
@@ -1292,7 +1304,9 @@ fn validate_tag_set(tags: &[String]) -> Result<()> {
 }
 
 /// One Screen v2 cell: exactly the Screen v1 cell fields, plus the
-/// cell's semantic tags. This is an explicit, separate representation
+/// cell's semantic tags.
+///
+/// This is an explicit, separate representation
 /// — `ScreenCell` itself gains no field, so strict Screen v1 decoding
 /// (which denies unknown fields) and v1 behaviour are untouched, and a
 /// v1 decoder rejects a tagged cell instead of silently dropping its
@@ -1365,7 +1379,9 @@ impl TaggedScreenCell {
 }
 
 /// A Screen v2 surface: a validated screen whose cells carry semantic
-/// tags. Construction goes through the same glyph/geometry validation
+/// tags.
+///
+/// Construction goes through the same glyph/geometry validation
 /// as Screen v1 (via [`ScreenSurface::from_cells`] on the base cells),
 /// plus tag validation on every cell.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -1499,7 +1515,9 @@ pub enum ResolveCellError {
 }
 
 /// One tagged cell after fallback resolution: the rendering-path
-/// record a presenter consumes. `dropped_tags` / `dropped_filters` are
+/// record a presenter consumes.
+///
+/// `dropped_tags` / `dropped_filters` are
 /// the deterministic diagnostic (source order for filters, sorted
 /// order for tags); `symbol` is the cell's own glyph, carried at every
 /// rung so no rung renders blank for this cell.

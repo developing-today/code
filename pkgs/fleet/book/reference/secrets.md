@@ -155,6 +155,19 @@ op_vault` / `$FLEET_OP_VAULT`). The `$FLEET_SECRETS_STORE` and
 `$FLEET_SECRETS_VAULT` variables are the flag fallbacks. Both stores
 verify the write by reading the name back before reporting success.
 
+### Scope prefix and 1Password field
+
+- **Prefix scope (`$FLEET_SECRETS_PREFIX` / `[secrets] prefix`):**
+  `$FLEET_SECRETS_PREFIX` overrides `[secrets] prefix` in `fleet.toml`
+  (empty or blank values count as unset). When set, secret names are
+  mapped under `<prefix>.<name>` using `.` as the separator; dotted
+  prefixes such as `team.42` are valid, and trailing `.` is rejected.
+- **1Password item field (`$FLEET_OP_FIELD` / `[secrets] op_field`):**
+  `$FLEET_OP_FIELD` overrides `[secrets] op_field` in `fleet.toml` and
+  defaults to `credential` (`OpSource::DEFAULT_FIELD`). A value that is
+  not a single valid secret-reference path segment disables the
+  1Password source rather than reading an unintended field.
+
 ### Exit codes
 
 - `0` — stored and verified.
