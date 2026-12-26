@@ -146,7 +146,8 @@ fn chain_remains_frozen_after_full_recovery() {
 }
 
 #[test]
-fn serde_round_trip_and_deny_unknown_fields_on_recovery_types() -> Result<(), Box<dyn std::error::Error>> {
+fn serde_round_trip_and_deny_unknown_fields_on_recovery_types()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut rec = ForkRecovery::new("author-alice", sample_proof(15));
     rec.record_removal(ManagerRemoval {
         issued_by: "manager-bob".to_owned(),
