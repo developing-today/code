@@ -26,13 +26,19 @@ fn unknown_peer_returns_none_and_defaults_estimate_to_max() {
     let history = SyncHistory::new();
     assert!(history.is_empty());
     assert_eq!(history.record(&TOPIC_A, &PEER_1), None);
-    assert_eq!(history.estimated_difference(&TOPIC_A, &PEER_1, 10_000), None);
+    assert_eq!(
+        history.estimated_difference(&TOPIC_A, &PEER_1, 10_000),
+        None
+    );
 
     let est = history.estimate(&TOPIC_A, &PEER_1, 100, 10_000);
     assert_eq!(est.chains, 100);
     assert_eq!(est.difference, u64::MAX);
     assert_eq!(est.last_completed_sync_ms, None);
-    assert_eq!(history.choose(&TOPIC_A, &PEER_1, 100, 10_000), SyncMethod::Log);
+    assert_eq!(
+        history.choose(&TOPIC_A, &PEER_1, 100, 10_000),
+        SyncMethod::Log
+    );
 }
 
 #[test]
@@ -83,11 +89,14 @@ fn first_and_second_sessions_establish_and_blend_ewma_divergence_rate() {
             method: SyncMethod::Log,
         },
     );
-    let expected_blended =
-        (200 * RATE_SCALE * RATE_WEIGHT_PER_THOUSAND + 100 * RATE_SCALE * (1_000 - RATE_WEIGHT_PER_THOUSAND))
-            / 1_000;
+    let expected_blended = (200 * RATE_SCALE * RATE_WEIGHT_PER_THOUSAND
+        + 100 * RATE_SCALE * (1_000 - RATE_WEIGHT_PER_THOUSAND))
+        / 1_000;
     assert_eq!(
-        history.record(&TOPIC_A, &PEER_1).unwrap().rate_per_hour_scaled,
+        history
+            .record(&TOPIC_A, &PEER_1)
+            .unwrap()
+            .rate_per_hour_scaled,
         Some(expected_blended)
     );
     assert_eq!(
@@ -119,7 +128,10 @@ fn backward_clock_and_zero_interval_sessions_preserve_safe_rate_behavior() {
             method: SyncMethod::Range,
         },
     );
-    let rate_before = history.record(&TOPIC_A, &PEER_1).unwrap().rate_per_hour_scaled;
+    let rate_before = history
+        .record(&TOPIC_A, &PEER_1)
+        .unwrap()
+        .rate_per_hour_scaled;
     assert_eq!(rate_before, Some(50 * RATE_SCALE));
 
     // Zero interval preserves prior rate without dividing by zero.
@@ -134,7 +146,10 @@ fn backward_clock_and_zero_interval_sessions_preserve_safe_rate_behavior() {
         },
     );
     assert_eq!(
-        history.record(&TOPIC_A, &PEER_1).unwrap().rate_per_hour_scaled,
+        history
+            .record(&TOPIC_A, &PEER_1)
+            .unwrap()
+            .rate_per_hour_scaled,
         rate_before
     );
 
