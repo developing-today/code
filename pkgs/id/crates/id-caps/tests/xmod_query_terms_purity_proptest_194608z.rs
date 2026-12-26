@@ -126,7 +126,7 @@ proptest! {
             if child_expiry > parent_expiry {
                 prop_assert!(matches!(res, Err(TermsAttenuateError::Expiry(_))));
             } else if !freshness_narrows(child_fresh, parent_fresh) {
-                prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. }), "expected LooserFreshness");
+                prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. })), "expected LooserFreshness");
             } else if !parent_mode.covers(child_mode) {
                 prop_assert_eq!(res, Err(TermsAttenuateError::WiderMode));
             } else {
@@ -178,7 +178,7 @@ proptest! {
             } else if !grant_mode.covers(req_mode) {
                 prop_assert_eq!(res.err(), Some(TermsServeError::LiveNotGranted));
             } else if !same_namespace {
-                prop_assert!(matches!(res, Err(TermsServeError::ViewNamespace { .. }), "expected ViewNamespace");
+                prop_assert!(matches!(res, Err(TermsServeError::ViewNamespace { .. })), "expected ViewNamespace");
             } else {
                 prop_assert!(res.is_ok());
                 if let Ok(served) = res {
