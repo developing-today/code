@@ -181,6 +181,7 @@ interface GhCall {
   method: string;
   url: string;
   body: string;
+  userAgent: string | null;
 }
 
 function makeGitHubStub(opts: {
@@ -192,7 +193,7 @@ function makeGitHubStub(opts: {
   const fetchFn = async (url: string, init?: RequestInit): Promise<Response> => {
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? init.body : "";
-    calls.push({ method, url, body });
+    calls.push({ method, url, body, userAgent: new Headers(init?.headers).get("user-agent") });
     const tokenMatch = /\/app\/installations\/(\d+)\/access_tokens$/.exec(url);
     if (tokenMatch) {
       return new Response(
@@ -292,6 +293,10 @@ describe("sync-queue dispatcher (#32397)", () => {
     expect(row?.status).toBe("running");
     expect(row?.last_dispatched_at).toBe(NOW_ISO);
     expect(db.dispatch.get("developing-today/code")).toMatchObject({ generation_seq: 7, run_id: null });
+    // GitHub 403s UA-less requests (proven live on #32398): every
+    // call the dispatcher made must carry the User-Agent.
+    expect(gh.calls.length).toBeGreaterThan(0);
+    expect(gh.calls.every((c) => c.userAgent === "github-ci-dispatcher")).toBe(true);
   });
 
   it("never dispatches repos outside the rehost workflow allowlist", async () => {

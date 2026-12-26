@@ -108,6 +108,13 @@ export interface GitHubAppConfig {
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
+/** GitHub 403s any request without a User-Agent ("Request forbidden
+ * by administrative rules"), and the Workers runtime's fetch sends
+ * none — proven live on the #32398 fleet-hosted surface, whose App
+ * token exchanges all failed 403 until the header was set. Every
+ * GitHub call below goes through the wrapped fetchFn that sets it. */
+export const GITHUB_USER_AGENT = "github-ci-dispatcher";
+
 /** Parse the App configuration from env; null when any piece is
  * absent or malformed (the dispatcher then no-ops). Mirrors the
  * fleet-hosted parseGitHubAppConfig contract. */
@@ -363,7 +370,12 @@ export async function runSyncDispatch(
     return summary;
   }
   summary.configured = true;
-  const fetchFn = opts.fetchFn ?? fetch;
+  const rawFetch = opts.fetchFn ?? fetch;
+  const fetchFn: FetchFn = (url, init) => {
+    const headers = new Headers(init?.headers);
+    if (!headers.has("user-agent")) headers.set("user-agent", GITHUB_USER_AGENT);
+    return rawFetch(url, { ...init, headers });
+  };
   const now = opts.now ?? new Date();
   const nowMs = now.getTime();
   const nowIso = queueNow(now);

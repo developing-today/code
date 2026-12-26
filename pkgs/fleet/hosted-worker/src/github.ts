@@ -1181,6 +1181,12 @@ export interface AppRotationOptions {
 }
 
 const GITHUB_API = "https://api.github.com";
+/** GitHub 403s any request without a User-Agent ("Request forbidden
+ * by administrative rules"), and the Workers runtime's fetch sends
+ * none — the #32398 live proof's token exchanges all failed 403
+ * until this header was set on every GitHub call (the bridge door
+ * already sends the same value, src/bridge.ts). */
+const GITHUB_USER_AGENT = "fleet-hosted";
 /** App JWTs may live at most 10 minutes; mint at 9, backdate iat a
  * minute for clock drift (GitHub's documented practice). */
 const APP_JWT_TTL_SECONDS = 540;
@@ -1234,7 +1240,15 @@ export class AppRotationGitHubWriter
 
   constructor(config: GitHubAppConfig, fetchFn?: FetchFn, now?: () => number, options: AppRotationOptions = {}) {
     this.config = config;
-    this.fetchFn = fetchFn ?? ((url, init) => fetch(url, init));
+    // Every GitHub call from this writer carries the User-Agent
+    // (see GITHUB_USER_AGENT): wrap the injected/default fetch once
+    // here so no call site can forget it.
+    const baseFetch = fetchFn ?? ((url, init) => fetch(url, init));
+    this.fetchFn = (url, init) => {
+      const headers = new Headers(init?.headers);
+      if (!headers.has("user-agent")) headers.set("user-agent", GITHUB_USER_AGENT);
+      return baseFetch(url, { ...init, headers });
+    };
     this.now = now ?? (() => Date.now());
     this.cache = options.cache ?? new MemoryEtagCache();
     this.sleepFn = options.sleepFn ?? null;
