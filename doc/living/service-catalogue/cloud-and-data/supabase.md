@@ -1,1 +1,0 @@
-../app-platforms/supabase.md

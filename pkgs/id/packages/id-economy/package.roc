@@ -1,1 +1,0 @@
-package [Currency, Trade, Auction] {}

@@ -1,1 +1,0 @@
-../cloud-and-data/aws.md

@@ -1,3 +1,0 @@
-program/*.wasm*
-web/*.wasm*
-stdio/*-stdio

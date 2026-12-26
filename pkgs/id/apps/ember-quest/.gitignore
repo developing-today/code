@@ -1,4 +1,0 @@
-*.wasm
-*.wasm.opt
-*.wasm.stripped
-*-stdio

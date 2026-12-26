@@ -1,4 +1,0 @@
-[toolchain]
-# Keep this standalone template in sync with the Rust manifest in its own
-# flake.lock. The monorepo's newer compiler is not available in that overlay.
-channel = "1.84.0"

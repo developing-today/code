@@ -1,7 +1,0 @@
-.terraform/
-terraform.tfstate
-terraform.tfstate.*
-*.tfplan
-creds.env
-backend-r2.hcl
-backend_override.tf

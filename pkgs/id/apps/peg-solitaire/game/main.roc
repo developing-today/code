@@ -1,2 +1,0 @@
-## Platform-agnostic peg-solitaire game package.
-package [Game] { lib: "../../../examples/roc-world/package.roc" }
