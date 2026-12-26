@@ -68,9 +68,17 @@ proptest! {
         prop_assert_eq!(decoded, vec![payload.clone()]);
 
         // General txt_packet round-trip under arbitrary valid label (case-insensitive query).
-        let txt_pkt = txt_packet(&key, &label, &[payload.as_slice()]).unwrap();
+        // The 1000-byte packet budget is shared with the record name, so
+        // the payload that fits shrinks as the label grows:
+        // `max_signed_announcement_bytes()` is sized for the fixed
+        // RECORD_LABEL ("_ida") announcement packet, not for arbitrary
+        // labels. Truncate to a budget that fits every generated label
+        // (label + 77 bytes of packet overhead + 255-chunk bytes <= 1000).
+        let txt_budget = 900_usize.saturating_sub(label.len());
+        let txt_payload = &payload[..payload.len().min(txt_budget)];
+        let txt_pkt = txt_packet(&key, &label, &[txt_payload]).unwrap();
         let extracted = txt_records(&txt_pkt, &key, &label.to_ascii_uppercase()).unwrap();
-        prop_assert_eq!(extracted, vec![payload]);
+        prop_assert_eq!(extracted, vec![txt_payload.to_vec()]);
 
         // Empty payload is always refused.
         prop_assert!(dns_packet(&key, &[]).is_err());
