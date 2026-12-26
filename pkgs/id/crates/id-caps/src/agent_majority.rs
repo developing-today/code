@@ -799,7 +799,10 @@ mod summary_surfaces {
 
     type Surfaces = BTreeMap<SurfaceId, SurfaceDelta>;
 
-    pub(super) fn serialize<S: Serializer>(map: &Surfaces, serializer: S) -> Result<S::Ok, S::Error> {
+    pub(super) fn serialize<S: Serializer>(
+        map: &Surfaces,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         if !serializer.is_human_readable() {
             return map.serialize(serializer);
         }
@@ -1689,14 +1692,24 @@ mod tests {
             through: T0,
             surfaces: BTreeMap::new(),
         };
-        assert_eq!(serde_json::to_value(&summary).unwrap()["surfaces"], serde_json::json!({}));
+        assert_eq!(
+            serde_json::to_value(&summary).unwrap()["surfaces"],
+            serde_json::json!({})
+        );
         let name = "work:α/1";
-        summary.surfaces.insert(SurfaceId::Board(name.into()), SurfaceDelta::default());
-        summary.surfaces.insert(SurfaceId::Document(name.into()), SurfaceDelta::default());
+        summary
+            .surfaces
+            .insert(SurfaceId::Board(name.into()), SurfaceDelta::default());
+        summary
+            .surfaces
+            .insert(SurfaceId::Document(name.into()), SurfaceDelta::default());
         let value = serde_json::to_value(&summary).unwrap();
         assert!(value["surfaces"]["board:work:α/1"].is_object());
         assert!(value["surfaces"]["document:work:α/1"].is_object());
-        assert_eq!(serde_json::from_value::<VisitorSummary>(value).unwrap(), summary);
+        assert_eq!(
+            serde_json::from_value::<VisitorSummary>(value).unwrap(),
+            summary
+        );
 
         let delta = serde_json::to_string(&SurfaceDelta::default()).unwrap();
         for entries in [
@@ -1721,7 +1734,10 @@ mod tests {
             at: T0,
         };
         let mut val = serde_json::to_value(&event).unwrap();
-        assert_eq!(serde_json::from_value::<VisitorEvent>(val.clone()).unwrap(), event);
+        assert_eq!(
+            serde_json::from_value::<VisitorEvent>(val.clone()).unwrap(),
+            event
+        );
         val.as_object_mut()
             .unwrap()
             .insert("extra_field".to_owned(), serde_json::json!(true));
@@ -1734,7 +1750,10 @@ mod tests {
             granted_at: T0,
         };
         let mut val = serde_json::to_value(&grant).unwrap();
-        assert_eq!(serde_json::from_value::<VisitorGrant>(val.clone()).unwrap(), grant);
+        assert_eq!(
+            serde_json::from_value::<VisitorGrant>(val.clone()).unwrap(),
+            grant
+        );
         val.as_object_mut()
             .unwrap()
             .insert("extra_field".to_owned(), serde_json::json!(true));
@@ -1747,7 +1766,10 @@ mod tests {
             stalled_items: BTreeSet::from([1]),
         };
         let mut val = serde_json::to_value(&delta).unwrap();
-        assert_eq!(serde_json::from_value::<SurfaceDelta>(val.clone()).unwrap(), delta);
+        assert_eq!(
+            serde_json::from_value::<SurfaceDelta>(val.clone()).unwrap(),
+            delta
+        );
         val.as_object_mut()
             .unwrap()
             .insert("extra_field".to_owned(), serde_json::json!(true));
@@ -1759,7 +1781,10 @@ mod tests {
             surfaces: BTreeMap::from([(SurfaceId::Board("work".to_owned()), delta)]),
         };
         let mut val = serde_json::to_value(&summary).unwrap();
-        assert_eq!(serde_json::from_value::<VisitorSummary>(val.clone()).unwrap(), summary);
+        assert_eq!(
+            serde_json::from_value::<VisitorSummary>(val.clone()).unwrap(),
+            summary
+        );
         val.as_object_mut()
             .unwrap()
             .insert("extra_field".to_owned(), serde_json::json!(true));
@@ -1773,7 +1798,10 @@ mod tests {
             display: "bot (agent, owner)".to_owned(),
         };
         let mut val = serde_json::to_value(&line).unwrap();
-        assert_eq!(serde_json::from_value::<PresenceLine>(val.clone()).unwrap(), line);
+        assert_eq!(
+            serde_json::from_value::<PresenceLine>(val.clone()).unwrap(),
+            line
+        );
         val.as_object_mut()
             .unwrap()
             .insert("extra_field".to_owned(), serde_json::json!(true));
@@ -1786,7 +1814,10 @@ mod tests {
             agents_by_owner: BTreeMap::from([(OWNER.to_owned(), vec!["bot".to_owned()])]),
         };
         let mut val = serde_json::to_value(&view).unwrap();
-        assert_eq!(serde_json::from_value::<PresenceView>(val.clone()).unwrap(), view);
+        assert_eq!(
+            serde_json::from_value::<PresenceView>(val.clone()).unwrap(),
+            view
+        );
         val.as_object_mut()
             .unwrap()
             .insert("extra_field".to_owned(), serde_json::json!(true));
