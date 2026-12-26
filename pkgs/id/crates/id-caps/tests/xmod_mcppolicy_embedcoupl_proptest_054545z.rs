@@ -61,7 +61,7 @@ proptest! {
         let vp = evaluate_embed(&host_pure, &child_pure, &[], &waived, &PROVIDER_REGISTRY);
         prop_assert_eq!(vp.kind, EmbedKind::ViewportOnly);
         prop_assert!(vp.admitted());
-        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }));
+        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate disclosure");
         prop_assert_eq!(vp.envelope_level, PurityLevel::L1Pure);
 
         // Declared channel => DataCoupled with Union disclosure.
@@ -69,7 +69,7 @@ proptest! {
         let dc = evaluate_embed(&host_pure, &child_pure, &channels, &waived, &PROVIDER_REGISTRY);
         prop_assert_eq!(dc.kind, EmbedKind::DataCoupled);
         prop_assert!(dc.admitted());
-        prop_assert!(matches!(dc.disclosure, EmbedDisclosure::Union { .. }));
+        prop_assert!(matches!(dc.disclosure, EmbedDisclosure::Union { .. }), "expected Union disclosure");
 
         // Unregistered provider fails closed into unannotated + UnannotatedProviders refusal.
         let names = BTreeSet::from([unreg.clone()]);
@@ -82,7 +82,7 @@ proptest! {
         prop_assert!(refused.refusals.iter().any(|r| matches!(
             r,
             EmbedRefusal::UnannotatedProviders { names } if names.contains(&unreg)
-        )));
+        )), "expected UnannotatedProviders refusal");
 
         // Uncertified scan on host or child fails closed with UncertifiedScan refusal.
         let mut uncert_child = CapabilityProfile::empty_pure();
@@ -92,7 +92,7 @@ proptest! {
         prop_assert!(refused_uncert.refusals.iter().any(|r| matches!(
             r,
             EmbedRefusal::UncertifiedScan { .. }
-        )));
+        )), "expected UncertifiedScan refusal");
     }
 
     #[test]
@@ -114,7 +114,8 @@ proptest! {
         for leg in &legs {
             let rendered = leg.to_string();
             prop_assert!(!rendered.is_empty());
-            prop_assert_eq!(CeilingLeg::from_detail(&rendered).as_ref(), Some(leg));
+            let parsed_leg = CeilingLeg::from_detail(&rendered);
+            prop_assert_eq!(parsed_leg.as_ref(), Some(leg));
         }
 
         prop_assert_eq!(AuditOutcome::Executed.refusal_code(), None);
@@ -192,7 +193,7 @@ proptest! {
             prop_assert!(matches!(
                 tamper_res,
                 Err(AuditError::HashMismatch { seq: 0 } | AuditError::BadSignature { seq: 0 })
-            ));
+            ), "expected audit chain rejection");
         }
     }
 }
