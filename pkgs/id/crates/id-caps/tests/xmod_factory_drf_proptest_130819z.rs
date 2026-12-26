@@ -18,7 +18,7 @@ use id_caps::quota_cap::{
     DrfScheduler, QuotaCapToken, ReclaimReason, ResourceVector,
 };
 use id_caps::used_caps::UsedCaps;
-use id_caps::world_caps::WANTS_VERSION;
+use id_caps::world_caps::{ImpurityKind, WANTS_VERSION};
 use id_core::jini_lease::{
     LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken, LocalLeaseWindow,
 };
@@ -142,8 +142,22 @@ proptest! {
             let proof = result.unwrap();
             prop_assert_eq!(proof.used, used.used().clone());
             prop_assert_eq!(proof.declared, declared);
-            let proj = sense_key_projection(&partition).unwrap();
-            prop_assert_eq!(proj.read_only.contains("time.now"), include_time);
+            // Sense-key projection is narrower than discreetness
+            // (factory_discreetness.rs `sense_key_projection`): only pure
+            // and AmbientRead capabilities project. `time.now` is
+            // Nondeterministic (world_caps purity table), which
+            // discreetness tolerates but a sense key cannot carry.
+            match sense_key_projection(&partition) {
+                Ok(proj) => {
+                    prop_assert!(!include_time);
+                    prop_assert_eq!(proj.read_only.contains("time.now"), include_time);
+                }
+                Err(refusal) => {
+                    prop_assert!(include_time);
+                    prop_assert_eq!(refusal.capability, "time.now");
+                    prop_assert_eq!(refusal.kind, ImpurityKind::Nondeterministic);
+                }
+            }
         }
     }
 
