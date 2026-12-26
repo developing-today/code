@@ -57,10 +57,11 @@ IETF SD-JWT replaces individual JSON claim values inside a signed JWT with salte
 3. [IETF Selective Disclosure for JWTs (SD-JWT)](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-selective-disclosure-jwt)
 4. [W3C CCG did:key Method Specification](https://w3c-ccg.github.io/did-key-spec/)
 5. [did-method-plc Specification and Reference Repository](https://github.com/did-method-plc/did-method-plc)
-- **Capabilities vs. identity**: Credentials prove *who* a holder is or *what* an issuer attested, whereas capabilities prove *authority to act* on a specific resource without ambient identity checks.
-| Identifier / Proof | Offline Verification | Key Rotation | Selective Disclosure | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| `did:key` | Yes (zero lookup) | No | N/A | Device keys, ephemeral peers, capability subjects |
-| `did:plc` | Cached log verification | Yes (signed op log) | N/A | Long-lived portable user/space identities |
-| VC 2.0 + SD-JWT | Yes (issuer key + status list) | Issuer-managed | Yes (per-claim salted hashes) | External attestations (org role, moderation badges) |
-| Object Capability Token | Yes (signature chain) | Via delegation/revocation | Attenuated scope | Fine-grained resource authorization inside ID |
+
+- **Capabilities vs. identity**: Credentials prove _who_ a holder is or _what_ an issuer attested, whereas capabilities prove _authority to act_ on a specific resource without ambient identity checks.
+  | Identifier / Proof | Offline Verification | Key Rotation | Selective Disclosure | Best Fit in ID |
+  | --- | --- | --- | --- | --- |
+  | `did:key` | Yes (zero lookup) | No | N/A | Device keys, ephemeral peers, capability subjects |
+  | `did:plc` | Cached log verification | Yes (signed op log) | N/A | Long-lived portable user/space identities |
+  | VC 2.0 + SD-JWT | Yes (issuer key + status list) | Issuer-managed | Yes (per-claim salted hashes) | External attestations (org role, moderation badges) |
+  | Object Capability Token | Yes (signature chain) | Via delegation/revocation | Attenuated scope | Fine-grained resource authorization inside ID |

@@ -1025,10 +1025,8 @@ mod tests {
             .is_err()
         );
         assert!(
-            serde_json::from_str::<WireTruncation>(
-                r#"{"bound":"depth","limit":1,"extra":0}"#
-            )
-            .is_err()
+            serde_json::from_str::<WireTruncation>(r#"{"bound":"depth","limit":1,"extra":0}"#)
+                .is_err()
         );
         assert!(
             serde_json::from_str::<WireResponse>(

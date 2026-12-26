@@ -5,9 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use id_sync::federation::slices::b07_conflict_report::{
-    VersionHeader, conflict_key,
-};
+use id_sync::federation::slices::b07_conflict_report::{VersionHeader, conflict_key};
 use id_sync::federation::slices::b08_sync_scope::{
     Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion, within_capacity,
 };

@@ -30,7 +30,9 @@ import reconcile_drive_patch_manifest as mod  # noqa: E402
 SCRIPT = SCRIPTS_DIR / "reconcile_drive_patch_manifest.py"
 
 
-def sample_manifest(*, status: str = "ready", merged_prs: list[int] | None = None) -> dict:
+def sample_manifest(
+    *, status: str = "ready", merged_prs: list[int] | None = None
+) -> dict:
     return {
         "schema_version": "2.0.0",
         "layout": "exchange-flat-v1",
@@ -114,7 +116,10 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
 
         ready = sample_manifest()
         landed = mod.transition_manifest(
-            ready, target_status="landed", merged_prs=[18198], landed_at="2026-12-01T15:24:04Z"
+            ready,
+            target_status="landed",
+            merged_prs=[18198],
+            landed_at="2026-12-01T15:24:04Z",
         )
         sup = mod.transition_manifest(
             landed, target_status="superseded", superseded_by="v2"
@@ -158,7 +163,9 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
                 ]
             )
             if mut == "patch_sha256":
-                after["patches"][rng.randrange(2)]["sha256"] = f"{rng.getrandbits(256):064x}"
+                after["patches"][rng.randrange(2)]["sha256"] = (
+                    f"{rng.getrandbits(256):064x}"
+                )
             elif mut == "patch_filename":
                 after["patches"][0]["filename"] = f"0001-tampered-{i}.patch"
             elif mut == "patch_commit":
@@ -185,29 +192,48 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
             root = Path(tmp)
             src = root / "MANIFEST.json"
             out = root / "MANIFEST.landed.json"
-            src.write_text(json.dumps(sample_manifest(), indent=2) + "\n", encoding="utf-8")
+            src.write_text(
+                json.dumps(sample_manifest(), indent=2) + "\n", encoding="utf-8"
+            )
 
             c_ok = subprocess.run(
                 [sys.executable, str(SCRIPT), "--check", str(src)],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(c_ok.returncode, 0, c_ok.stderr)
 
             tx = subprocess.run(
                 [
-                    sys.executable, str(SCRIPT),
-                    "--mark-landed", str(src),
-                    "--pr", "18198",
-                    "--landed-at", "2026-12-01T15:24:04Z",
-                    "--out", str(out),
+                    sys.executable,
+                    str(SCRIPT),
+                    "--mark-landed",
+                    str(src),
+                    "--pr",
+                    "18198",
+                    "--landed-at",
+                    "2026-12-01T15:24:04Z",
+                    "--out",
+                    str(out),
                 ],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(tx.returncode, 0, tx.stderr)
 
             vt = subprocess.run(
-                [sys.executable, str(SCRIPT), "--verify-transition", str(src), str(out)],
-                capture_output=True, text=True, check=False,
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--verify-transition",
+                    str(src),
+                    str(out),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(vt.returncode, 0, vt.stderr)
 
@@ -218,16 +244,49 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
                 ["--diag", "--check", str(src)],  # allow_abbrev=False
                 ["--allow-leg", "--check", str(src)],  # allow_abbrev=False
                 ["--plan-s", str(src)],  # allow_abbrev=False
-                ["--plan-f", "json", "--plan-superseded", str(src)],  # allow_abbrev=False
+                [
+                    "--plan-f",
+                    "json",
+                    "--plan-superseded",
+                    str(src),
+                ],  # allow_abbrev=False
                 ["--mark-landed", str(src), "--out", str(out)],  # missing --pr
                 ["--mark-landed", str(src), "--pr", "0", "--out", str(out)],
-                ["--mark-landed", str(src), "--pr", "18198"],  # missing --out/--in-place
+                [
+                    "--mark-landed",
+                    str(src),
+                    "--pr",
+                    "18198",
+                ],  # missing --out/--in-place
                 ["--check", str(src), "--pr", "18198"],
                 ["--check", str(src), "--allow-legacy-repair"],
                 ["--check", str(src), "--plan-format", "json"],
-                ["--mark-superseded", str(src), "--out", str(out)],  # missing --superseded-by
-                ["--mark-superseded", str(src), "--superseded-by", "v2", "--out", str(out), "--plan-format", "markdown"],
-                ["--mark-landed", str(src), "--pr", "18198", "--out", str(out), "--plan-format", "json"],
+                [
+                    "--mark-superseded",
+                    str(src),
+                    "--out",
+                    str(out),
+                ],  # missing --superseded-by
+                [
+                    "--mark-superseded",
+                    str(src),
+                    "--superseded-by",
+                    "v2",
+                    "--out",
+                    str(out),
+                    "--plan-format",
+                    "markdown",
+                ],
+                [
+                    "--mark-landed",
+                    str(src),
+                    "--pr",
+                    "18198",
+                    "--out",
+                    str(out),
+                    "--plan-format",
+                    "json",
+                ],
                 ["--verify-transition", str(src), str(out), "--in-place"],
                 ["--verify-transition", str(src), str(out), "--plan-format", "json"],
                 ["--plan-superseded", str(src), "--in-place"],
@@ -240,9 +299,13 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
             ):
                 bad = subprocess.run(
                     [sys.executable, str(SCRIPT), *bad_args],
-                    capture_output=True, text=True, check=False,
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
-                self.assertEqual(bad.returncode, 2, f"{bad_args}: {bad.stdout} {bad.stderr}")
+                self.assertEqual(
+                    bad.returncode, 2, f"{bad_args}: {bad.stdout} {bad.stderr}"
+                )
 
     def test_oracle_schema_drift_diagnostics(self) -> None:
         clean = sample_manifest()
@@ -257,7 +320,9 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
             "patches": [],
         }
         drift = mod.diagnose_manifest_schema(warshall_like)
-        self.assertTrue(any("schema_version" in d and "exchange-flat-v1" in d for d in drift))
+        self.assertTrue(
+            any("schema_version" in d and "exchange-flat-v1" in d for d in drift)
+        )
         self.assertTrue(any("layout missing" in d for d in drift))
         # Default strict validation remains unchanged (passes because immutable=True).
         self.assertEqual(mod.validate_manifest_state(warshall_like), [])
@@ -271,9 +336,16 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
         }
         drift_lp = mod.diagnose_manifest_schema(launchpad_like)
         self.assertTrue(any("immutable missing" in d for d in drift_lp))
-        self.assertTrue(any("base_sha missing" in d and "base_commit is present" in d for d in drift_lp))
+        self.assertTrue(
+            any(
+                "base_sha missing" in d and "base_commit is present" in d
+                for d in drift_lp
+            )
+        )
         # Default strict validation still rejects missing immutable.
-        self.assertTrue(any("immutable" in e for e in mod.validate_manifest_state(launchpad_like)))
+        self.assertTrue(
+            any("immutable" in e for e in mod.validate_manifest_state(launchpad_like))
+        )
 
     def test_oracle_allow_legacy_repair_preserves_original_fields(self) -> None:
         launchpad_like = {
@@ -356,7 +428,9 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
         self.assertEqual(w_after["schema_version"], "exchange-flat-v1")
         self.assertIn("exchange-flat-v1", w_after["legacy_repair_note"])
         self.assertEqual(
-            mod.validate_manifest_transition(warshall, w_after, allow_legacy_repair=True),
+            mod.validate_manifest_transition(
+                warshall, w_after, allow_legacy_repair=True
+            ),
             [],
         )
         # Mutating schema_version itself is forbidden even with allow_legacy_repair.
@@ -374,12 +448,18 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
                 {"id": "readme", "name": "README.md", "mimeType": "text/markdown"},
                 {"id": "landed", "name": "landed", "mimeType": folder_mime},
                 {"id": "superseded", "name": "superseded", "mimeType": folder_mime},
-                {"id": f"nonver-{trial}", "name": "unversioned-series", "mimeType": folder_mime},
+                {
+                    "id": f"nonver-{trial}",
+                    "name": "unversioned-series",
+                    "mimeType": folder_mime,
+                },
             ]
             stem_count = rng.randint(2, 8)
             for s_idx in range(stem_count):
                 stem = f"series-{trial}-{s_idx}"
-                vers = [rng.choice([1, 2, 3, 9, 10, 11]) for _ in range(rng.randint(1, 5))]
+                vers = [
+                    rng.choice([1, 2, 3, 9, 10, 11]) for _ in range(rng.randint(1, 5))
+                ]
                 for i, ver in enumerate(vers):
                     entries.append(
                         {
@@ -437,11 +517,36 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
             {"id": "rm", "name": "README.md", "mimeType": "text/markdown"},
             {"id": "ld", "name": "landed", "mimeType": folder_mime},
             {"id": "sp", "name": "superseded", "mimeType": folder_mime},
-            {"id": "a1", "name": "alpha-v1", "mimeType": folder_mime, "modifiedTime": "2026-12-24T01:00:00Z"},
-            {"id": "a2", "name": "alpha-v2", "mimeType": folder_mime, "modifiedTime": "2026-12-24T02:00:00Z"},
-            {"id": "a10", "name": "alpha-v10", "mimeType": folder_mime, "modifiedTime": "2026-12-24T03:00:00Z"},
-            {"id": "b1a", "name": "beta-v1", "mimeType": folder_mime, "modifiedTime": "2026-12-24T01:00:00Z"},
-            {"id": "b1b", "name": "beta-v1", "mimeType": folder_mime, "modifiedTime": "2026-12-24T02:00:00Z"},
+            {
+                "id": "a1",
+                "name": "alpha-v1",
+                "mimeType": folder_mime,
+                "modifiedTime": "2026-12-24T01:00:00Z",
+            },
+            {
+                "id": "a2",
+                "name": "alpha-v2",
+                "mimeType": folder_mime,
+                "modifiedTime": "2026-12-24T02:00:00Z",
+            },
+            {
+                "id": "a10",
+                "name": "alpha-v10",
+                "mimeType": folder_mime,
+                "modifiedTime": "2026-12-24T03:00:00Z",
+            },
+            {
+                "id": "b1a",
+                "name": "beta-v1",
+                "mimeType": folder_mime,
+                "modifiedTime": "2026-12-24T01:00:00Z",
+            },
+            {
+                "id": "b1b",
+                "name": "beta-v1",
+                "mimeType": folder_mime,
+                "modifiedTime": "2026-12-24T02:00:00Z",
+            },
         ]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -451,7 +556,9 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
 
             res_json = subprocess.run(
                 [sys.executable, str(SCRIPT), "--plan-superseded", str(lp)],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(res_json.returncode, 0, res_json.stderr)
             plan = json.loads(res_json.stdout)
@@ -464,16 +571,24 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
                 [c["folder_name"] for c in plan["candidates"]],
                 ["alpha-v1", "alpha-v2"],
             )
-            self.assertTrue(all(c["superseded_by"] == "alpha-v10" for c in plan["candidates"]))
+            self.assertTrue(
+                all(c["superseded_by"] == "alpha-v10" for c in plan["candidates"])
+            )
 
             res_md = subprocess.run(
                 [
-                    sys.executable, str(SCRIPT),
-                    "--plan-superseded", str(lp),
-                    "--plan-format", "markdown",
-                    "--out", str(md_out),
+                    sys.executable,
+                    str(SCRIPT),
+                    "--plan-superseded",
+                    str(lp),
+                    "--plan-format",
+                    "markdown",
+                    "--out",
+                    str(md_out),
                 ],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(res_md.returncode, 0, res_md.stderr)
             md_text = md_out.read_text(encoding="utf-8")
@@ -486,7 +601,9 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
                 wrapped = root / f"wrapped_{key}.json"
                 wrapped.write_text(json.dumps({key: listing}), encoding="utf-8")
                 self.assertEqual(
-                    mod.plan_superseded_folders(json.loads(wrapped.read_text(encoding="utf-8"))),
+                    mod.plan_superseded_folders(
+                        json.loads(wrapped.read_text(encoding="utf-8"))
+                    ),
                     plan,
                 )
 
@@ -504,8 +621,16 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
                 encoding="utf-8",
             )
             chk = subprocess.run(
-                [sys.executable, str(SCRIPT), "--check", str(legacy), "--diagnose-schema"],
-                capture_output=True, text=True, check=False,
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--check",
+                    str(legacy),
+                    "--diagnose-schema",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(chk.returncode, 1)
             self.assertIn("schema-drift: schema_version", chk.stderr)
@@ -515,31 +640,50 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
 
             tx = subprocess.run(
                 [
-                    sys.executable, str(SCRIPT),
-                    "--mark-superseded", str(legacy),
-                    "--superseded-by", "legacy-v2",
+                    sys.executable,
+                    str(SCRIPT),
+                    "--mark-superseded",
+                    str(legacy),
+                    "--superseded-by",
+                    "legacy-v2",
                     "--allow-legacy-repair",
                     "--diagnose-schema",
-                    "--out", str(legacy_out),
+                    "--out",
+                    str(legacy_out),
                 ],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(tx.returncode, 0, tx.stderr)
             self.assertIn("schema-drift:", tx.stderr)
 
             vt_fail = subprocess.run(
-                [sys.executable, str(SCRIPT), "--verify-transition", str(legacy), str(legacy_out)],
-                capture_output=True, text=True, check=False,
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--verify-transition",
+                    str(legacy),
+                    str(legacy_out),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(vt_fail.returncode, 1)
 
             vt_ok = subprocess.run(
                 [
-                    sys.executable, str(SCRIPT),
-                    "--verify-transition", str(legacy), str(legacy_out),
+                    sys.executable,
+                    str(SCRIPT),
+                    "--verify-transition",
+                    str(legacy),
+                    str(legacy_out),
                     "--allow-legacy-repair",
                 ],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(vt_ok.returncode, 0, vt_ok.stderr)
 
@@ -608,22 +752,34 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
             for bad_after in (a_drop, a_tamp):
                 res = subprocess.run(
                     [
-                        sys.executable, str(SCRIPT),
-                        "--verify-transition", str(b_path), str(bad_after),
+                        sys.executable,
+                        str(SCRIPT),
+                        "--verify-transition",
+                        str(b_path),
+                        str(bad_after),
                         "--allow-legacy-repair",
                     ],
-                    capture_output=True, text=True, check=False,
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
-                self.assertEqual(res.returncode, 1, f"{bad_after}: {res.stdout} {res.stderr}")
+                self.assertEqual(
+                    res.returncode, 1, f"{bad_after}: {res.stdout} {res.stderr}"
+                )
                 self.assertIn("legacy_repair_note", res.stderr)
 
             res_ok = subprocess.run(
                 [
-                    sys.executable, str(SCRIPT),
-                    "--verify-transition", str(b_path), str(a_ok),
+                    sys.executable,
+                    str(SCRIPT),
+                    "--verify-transition",
+                    str(b_path),
+                    str(a_ok),
                     "--allow-legacy-repair",
                 ],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
 
@@ -641,13 +797,40 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
             ["--mark-landed", "   ", "--pr", "1", "--out", missing],
             ["--mark-landed", missing, "--pr", "1", "--out", ""],
             ["--mark-landed", missing, "--pr", "1", "--out", "   "],
-            ["--mark-landed", missing, "--pr", "1", "--out", missing, "--superseded-by", ""],
-            ["--mark-landed", missing, "--pr", "1", "--out", missing, "--landed-at", ""],
+            [
+                "--mark-landed",
+                missing,
+                "--pr",
+                "1",
+                "--out",
+                missing,
+                "--superseded-by",
+                "",
+            ],
+            [
+                "--mark-landed",
+                missing,
+                "--pr",
+                "1",
+                "--out",
+                missing,
+                "--landed-at",
+                "",
+            ],
             ["--mark-superseded", "", "--superseded-by", "v2", "--out", missing],
             ["--mark-superseded", "   ", "--superseded-by", "v2", "--out", missing],
             ["--mark-superseded", missing, "--superseded-by", "   ", "--out", missing],
             ["--mark-superseded", missing, "--superseded-by", "v2", "--out", ""],
-            ["--mark-superseded", missing, "--superseded-by", "v2", "--out", missing, "--landed-at", ""],
+            [
+                "--mark-superseded",
+                missing,
+                "--superseded-by",
+                "v2",
+                "--out",
+                missing,
+                "--landed-at",
+                "",
+            ],
             ["--plan-superseded", ""],
             ["--plan-superseded", "   "],
             ["--plan-superseded", missing, "--out", ""],
@@ -659,10 +842,13 @@ class TestReconcileDrivePatchManifest(unittest.TestCase):
         ):
             res = subprocess.run(
                 [sys.executable, str(SCRIPT), *bad_args],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             self.assertEqual(
-                res.returncode, 2,
+                res.returncode,
+                2,
                 f"expected exit 2 for {bad_args}, got {res.returncode}: {res.stdout} {res.stderr}",
             )
 

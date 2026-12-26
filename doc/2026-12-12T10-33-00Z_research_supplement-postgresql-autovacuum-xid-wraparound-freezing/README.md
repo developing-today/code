@@ -56,10 +56,10 @@ Primary references:
 3. **Tune Per-Table Autovacuum on High-Churn Queue/Ledger Tables**: Lower
    `autovacuum_vacuum_scale_factor` and keep `VACUUM FULL` out of routine
    maintenance runbooks.
-| Operation / Parameter | Purpose & Lock Behavior | Operational Notes |
-| --- | --- | --- |
-| **Standard `VACUUM`** | Reclaims reusable space inside heap pages, updates planner stats (`ANALYZE`) and visibility map, freezes old tuples | Runs concurrently with `SELECT`/`INSERT`/`UPDATE`/`DELETE` (blocks DDL like `ALTER TABLE`) |
-| **`VACUUM FULL`** | Rewrites entire table to compact disk space | Acquires `ACCESS EXCLUSIVE` lock (blocks all reads and writes); avoid on live production tables |
-| **`autovacuum_freeze_max_age`** | Max transaction age of `pg_class.relfrozenxid` before forced anti-wraparound autovacuum | Launches anti-wraparound vacuum **even when autovacuum is globally disabled**; overridable per table via storage parameters |
-| **`vacuum_failsafe_age`** | Emergency threshold where vacuum disables cost-based delays and index cleanup | Prevents imminent wraparound outage on huge busy tables by running at full I/O speed |
-| **`autovacuum_multixact_freeze_max_age`** | Analogous freeze limit for `MultiXactId`s (`SELECT ... FOR SHARE` / FK locks) | Monitor `mxid_age(relminmxid)` alongside `age(relfrozenxid)` on FK-heavy workloads |
+   | Operation / Parameter | Purpose & Lock Behavior | Operational Notes |
+   | --- | --- | --- |
+   | **Standard `VACUUM`** | Reclaims reusable space inside heap pages, updates planner stats (`ANALYZE`) and visibility map, freezes old tuples | Runs concurrently with `SELECT`/`INSERT`/`UPDATE`/`DELETE` (blocks DDL like `ALTER TABLE`) |
+   | **`VACUUM FULL`** | Rewrites entire table to compact disk space | Acquires `ACCESS EXCLUSIVE` lock (blocks all reads and writes); avoid on live production tables |
+   | **`autovacuum_freeze_max_age`** | Max transaction age of `pg_class.relfrozenxid` before forced anti-wraparound autovacuum | Launches anti-wraparound vacuum **even when autovacuum is globally disabled**; overridable per table via storage parameters |
+   | **`vacuum_failsafe_age`** | Emergency threshold where vacuum disables cost-based delays and index cleanup | Prevents imminent wraparound outage on huge busy tables by running at full I/O speed |
+   | **`autovacuum_multixact_freeze_max_age`** | Analogous freeze limit for `MultiXactId`s (`SELECT ... FOR SHARE` / FK locks) | Monitor `mxid_age(relminmxid)` alongside `age(relfrozenxid)` on FK-heavy workloads |

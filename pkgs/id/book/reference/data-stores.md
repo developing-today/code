@@ -1,6 +1,6 @@
 # Data stores and schemas
 
-Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/event_types.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-events/src/event_store/mod.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/tags.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-sync/src/fileops.rs, https://github.com/developing-today/code/blob/main/pkgs/id/test-vectors/schema.json, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0001_tenancy_baseline.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0002_identity_link.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0003_d1_database_id.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0004_event_log_residency.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0005_tenant_worker_activation.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/identity-link.ts, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/migrations/0001_hosted_accounts.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/migrations/0002_legacy_hosted_accounts.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/migrations/0003_migration_leases.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/persistent-account-directory.ts, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/instance_persistence/store.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-core/src/idbundle_v2.rs
+Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/event_types.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-events/src/event_store/mod.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/tags.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-sync/src/fileops.rs, https://github.com/developing-today/code/blob/main/pkgs/id/test-vectors/schema.json, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0001_tenancy_baseline.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0002_identity_link.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0003_d1_database_id.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0004_event_log_residency.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0005_tenant_worker_activation.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/identity-link.ts, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/migrations/0001_hosted_accounts.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/migrations/0002_legacy_hosted_accounts.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/migrations/0003_migration_leases.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/references/migrations/0001_reference_record.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/persistent-account-directory.ts, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/instance_persistence/store.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-core/src/idbundle_v2.rs
 
 This chapter is the inventory of named, versioned formats a reader, operator or implementer will meet on disk or on the wire: about 35 of them. Paths are relative to the data directory unless stated; the data directory itself is covered in [Configuration and environment](configuration.md).
 
@@ -126,17 +126,21 @@ Ingest outcomes are `accepted`, `duplicate`, `fork`, `waiting` and `refused` —
 
 ### Event-kind constants
 
-About 25 `kind` values are named as constants across `id-store`, `id-events` and `id-core`:
+34 `kind` values are named as `*_KIND` constants across `id-store` (20), `id-events` (12), `id-sync` (1), and `id-worlds` (1):
 
 ```text
-chat.message.v1        chat.anchor.v1         document.put
-document.remove        media.put              media.remove
-note.create            note.revise            note.link
-tag.set                tag.clear              session.checkpoint
-identity               issuer.rotation        device.add
-device.revoke          attestation.genesis    attestation.claim
-attestation.witness_decision                 attestation.objection
-idset.writer           idset.rescind          chained.message
+chat.message.v1              chat.anchor.v1               chat.resolution.v1
+chat.proposal.v1             chat.proposal-rejection.v1   chat.proposal-withdrawal.v1
+talk.post.v1                 document.put                 document.remove
+media.put                    media.remove                 note.create
+note.revise                  note.set_access              note.link
+tag.set                      tag.clear                    session.checkpoint
+identity                     issuer.rotation              device.add
+device.revoke                attestation.genesis          attestation.claim
+attestation.witness_decision attestation.objection        attestation.audit_report
+attestation.receipt          attestation.closure          idset.writer
+idset.rescind                idset.view                   chained.message
+world.move
 ```
 
 In addition, the group operation kinds are carried by `id_events::groups` — group create, member and role operations, validated in the event store's resolve and ingest paths. The group commands that produce them are in [Groups, documents, claims and keys](cli-groups-identity.md).
@@ -267,6 +271,14 @@ The hosted Worker's `UserDO` (see [The hosted Worker API](hosted-worker.md)) use
 | `bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta`, `bridge_event_count`, `bridge_author_tops`, `bridge_author_tops_state`, `bridge_heads_version`, `bridge_log_offsets`, `bridge_consumer_groups`, `bridge_range_buckets`, `bridge_range_index_state`, `bridge_ws_sessions` | The bridge store: signed-object sync peer state (mirroring the native event store's table roles), trigger-maintained event counter (`bridge_event_count`), per-author highest-sequence index (`bridge_author_tops`, `bridge_author_tops_state`) and heads-change counter (`bridge_heads_version`), dense tenant-wide commit order and fan-out consumer-group cursors (`bridge_log_offsets`, `bridge_consumer_groups`, #22870), range-reconciliation index (`bridge_range_buckets`, `bridge_range_index_state`), and persisted bridge WebSocket session state (`bridge_ws_sessions`). |
 | `sync_coord`, `sync_coord_heads`                                                                                                                                                                                                                                                                       | Per-`(tenant_id, peer_id)` live sync session ownership and per-`(tenant_id, peer_id, author)` watermark rows (`sync_coord_heads`, #30582), committed alongside tenant data.                                                                                                                                                                                                                                                                |
 
+Three sibling SQLite-backed Durable Objects live in `pkgs/id/hosted-worker/src/` (`wrangler.toml` and `wrangler.deploy.toml`):
+
+| Durable Object | Migration | Tables | Role |
+| --- | --- | --- | --- |
+| `TenantOpsDO` (`TENANT_OPS`, `src/tenant-ops.ts`, #12797) | `v2` | `ops_meta`, `ops_journal`, `consumed_door_proofs` | Per-tenant provisioning lifecycle journal and single-use door proof ledger (plus local tenancy migrations in scaffold tests). |
+| `PublicPlaneDO` (`PUBLIC_PLANE`, `src/public-plane-do.ts`, #12807) | `v3` | `content_reference`, `reference_outbox`, `reference_index_entry`, `reference_index_cursor`, `reference_index_location`, `reference_index_reconciliation`, `gc_epoch`, `gc_candidate`, `gc_sequence`, `gc_audit`, `gc_erasure_note`, `publication_cdn_epoch`, `publish_index_entry` | Per-jurisdiction public reference store, derived index, publication CDN epoch, publish index, and GC sweeper state. |
+| `BlobHolderDO` (`BLOB_HOLDERS`, `src/blob-holder.ts`, #29536) | `v4` | `blob_holder_meta` plus `ReferenceStore` (`content_reference`, `reference_outbox`), `ReferenceIndex` (`reference_index_*`), and `GcSweeper` (`gc_*`) tables | Per-jurisdiction, two-hex-shard plaintext blob holder ledger (`<jurisdiction>:<two hex>`) for deferred R2 GC. |
+
 Two related proof-of-concept schemas, neither a production format:
 
 | Schema                           | Value                                                                                            |
@@ -324,6 +336,15 @@ Separate from the `TenantOpsDO` tenancy migrations above, `pkgs/id/hosted-worker
 | `0002_legacy_hosted_accounts.sql` (#3399) | `legacy_hosted_accounts` | `subject_key` (PK), 32-hex `binding_id` (UNIQUE), `classification` constrained to `'legacy-unrestricted'`. Intentionally carries no `jurisdiction` column so pre-existing accounts cannot be relabelled outside the migration procedure. |
 | `0003_migration_leases.sql` (#3404) | `migration_leases` | `subject_key` (PK), `owner`, monotonic fencing `token` (`>= 1`), `expires_ms` (`>= 0`); guards per-account migration steps so a coordinator that lost its lease cannot advance `hosted_accounts`. |
 
+## The hosted content reference schema (`references/migrations/`)
+
+Separate from both the central tenancy database and the account directory above, `pkgs/id/hosted-worker/references/migrations/0001_reference_record.sql` (#12803, component F / #9084 slice 1) runs in each tenant and public data-plane database to store authoritative content references and their GC/index outbox:
+
+| Table | Key columns & invariants |
+| --- | --- |
+| `content_reference` | `reference_id` (PK), `content_id` (64-hex SHA-256), `jurisdiction` (`'us'`, `'eu'`, `'fedramp'`), `sensitivity_tier` (`'public'`, `'tenant-private'`, `'tenant-restricted'`, `'staging'`), `class` (`'standard'`, `'restricted'`, `'publication'`), `created_by` (32-hex `binding_id`), `created_at`, nullable `tombstoned_at`. Partial unique index `content_reference_one_live` enforces at most one live reference per `(content_id, jurisdiction, sensitivity_tier, class, created_by)`; index `content_reference_by_content` supports partition-scoped lookup and GC mark scans. |
+| `reference_outbox` | `seq` (`INTEGER PRIMARY KEY AUTOINCREMENT`), `event_id` (UNIQUE), `event_type` (`'reference.created'` or `'reference.removed'`), `reference_id`, `content_id`, `jurisdiction`, `sensitivity_tier`, `class`, `actor`, `occurred_at`. Consumed at-least-once by the derived reference/location index (#12805) and GC worker (#12806). |
+
 ## Program bundles and world formats
 
 | Format                         | Magic / version                                                      |
@@ -360,6 +381,8 @@ Separate from the `TenantOpsDO` tenancy migrations above, `pkgs/id/hosted-worker
 | Journal reconciliation domains (`id-core::graph::journal_reconcile`)                 | NUL-terminated domains `id.journal-reconcile.{fork-proof-digest,branch-digest,report-digest,scope-digest,archived-receipt-digest,reintegration-plan-digest,resolution,resolution-id}.v1`.                                                                        |
 | Pre-flight synthesis media type & domains (`id-caps::session_synth`)                 | HTTP/Gemini JSON media type `application/vnd.id.preflight+json; version=1`, plus 5 NUL-terminated digest/signing domains.                                                                                                                                        |
 | Whole-node backup archive (`id-core::idbundle_v2`, `id-store::node_backup`, #22035) | Streaming `IDBUNDLE/2` (`.idb2`), media type `application/vnd.id.bundle.v2`, manifest entry `manifest.json` (`NODE_BACKUP_SCHEMA_V2 = "id.backup/v2"`), NUL-terminated digest domain `developing-today/id/node-backup-manifest/v2`, 64 KiB chunks (`IDBUNDLE_V2_CHUNK_BYTES`), 16 GiB default archive ceiling (`DEFAULT_MAX_ARCHIVE_BYTES`), and optional `BagIt` v1.0 companion (`bagit.txt`, `manifest-blake3.txt`, `tagmanifest-blake3.txt`). |
+| Journal maintenance gossip policy & peer exchange (`id-core::graph::journal_gossip_verify`, `id-sync::journal_gossip_exchange`, #27653, #32277, #32287) | Per-journal `JournalGossipVerifier` (`MAX_WAITING = 64`, `Verdict`, `check`, `take_promoted`) paired with transport-agnostic `GossipPeer` four-step `GossipMessage::{Summaries, Ids, Records, Want}` canonical postcard exchange (`ExchangeError`, `HandleReport`, `MAX_MESSAGE_BYTES = 1 << 20`, `MAX_IDS_PER_MESSAGE = 4_096`, `MAX_JOURNALS_PER_MESSAGE = 1_024`). |
+| Schema lens blob catalog (`id-store::lens_catalog`, #22021, #23177, #32223) | `LensCatalog` (`CATALOG_VERSION = 1`, `MAX_ENTRIES = 4096`, `CatalogEntry`, `CatalogError`, `publish`, `encode`, `decode`, `load_graph`) storing v1 lens plan wire bytes in any `BlobBackend` with a canonical CBOR catalog sorted by schema pair and BLAKE3/`plan_hash` verification on load. |
 
 ## Distributed lease conformance
 

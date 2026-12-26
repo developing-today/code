@@ -11,6 +11,7 @@
 //!   produce partial imports.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
@@ -434,7 +435,7 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
 fn hex_bytes(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
+        let _ = write!(out, "{byte:02x}");
     }
     out
 }
@@ -1300,7 +1301,8 @@ mod tests {
         let err = IdBundleV1::from_bytes_verified(&extra_envelope).unwrap_err();
         assert!(matches!(err, IdBundleError::DecodeError(_)), "{err:?}");
 
-        let bad_entry = r#"{"name":"a.txt","media_type":"text/plain","blake3":"00","bytes":[],"extra":1}"#;
+        let bad_entry =
+            r#"{"name":"a.txt","media_type":"text/plain","blake3":"00","bytes":[],"extra":1}"#;
         assert!(serde_json::from_str::<IdBundleEntry>(bad_entry).is_err());
     }
 }

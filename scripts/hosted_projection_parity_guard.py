@@ -7,17 +7,23 @@ and action sets are identical, error codes agree, changes are additive,
 and parity is proven by a conformance run against both editions — never
 asserted from one side alone.
 """
+
 import sys
+
 
 def validate(rec):
     f = []
     if rec.get("local_schema_version") != rec.get("hosted_schema_version"):
         f.append("hosted/local schema versions differ")
-    if set(rec.get("local_read_fields") or []) != set(rec.get("hosted_read_fields") or []):
+    if set(rec.get("local_read_fields") or []) != set(
+        rec.get("hosted_read_fields") or []
+    ):
         f.append("read field sets drift between editions")
     if set(rec.get("local_actions") or []) != set(rec.get("hosted_actions") or []):
         f.append("action sets drift between editions")
-    if set(rec.get("local_error_codes") or []) != set(rec.get("hosted_error_codes") or []):
+    if set(rec.get("local_error_codes") or []) != set(
+        rec.get("hosted_error_codes") or []
+    ):
         f.append("error codes drift between editions")
     if not rec.get("additive_only"):
         f.append("projection change is not additive-only")
@@ -29,15 +35,20 @@ def validate(rec):
         f.append("projection surface empty/missing")
     return f
 
-GOOD = {"local_schema_version": 3, "hosted_schema_version": 3,
-        "local_read_fields": ["id", "state", "fence"],
-        "hosted_read_fields": ["fence", "id", "state"],
-        "local_actions": ["claim", "release", "complete"],
-        "hosted_actions": ["complete", "claim", "release"],
-        "local_error_codes": ["stale_fence", "ineligible"],
-        "hosted_error_codes": ["ineligible", "stale_fence"],
-        "additive_only": True, "conformance_run_both_editions": True,
-        "semantic_drift_waived_without_record": False}
+
+GOOD = {
+    "local_schema_version": 3,
+    "hosted_schema_version": 3,
+    "local_read_fields": ["id", "state", "fence"],
+    "hosted_read_fields": ["fence", "id", "state"],
+    "local_actions": ["claim", "release", "complete"],
+    "hosted_actions": ["complete", "claim", "release"],
+    "local_error_codes": ["stale_fence", "ineligible"],
+    "hosted_error_codes": ["ineligible", "stale_fence"],
+    "additive_only": True,
+    "conformance_run_both_editions": True,
+    "semantic_drift_waived_without_record": False,
+}
 
 if __name__ == "__main__":
     assert validate(GOOD) == [], validate(GOOD)

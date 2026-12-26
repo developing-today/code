@@ -54,9 +54,9 @@ Verbose `next-hop` and `details` values can expose internal DNS names, private I
 
 - [RFC 9209: The Proxy-Status HTTP Response Header Field](https://www.rfc-editor.org/info/rfc9209/)
 - [Proxy-Status HTTP Header Reference -- http.dev](https://http.dev/proxy-status)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Ambiguous `502`/`504` triage across multi-hop proxies | Intermediaries omit structured error attribution | Emit `Proxy-Status` with standardized `error` tokens and `received-status` on proxy-generated failures |
-| Invalid or silently dropped `Proxy-Status` trailers | Streaming proxy sends trailer without a prior header member | Pre-declare the intermediary's member in the initial `Proxy-Status` header before sending trailer diagnostics |
-| Internal topology leakage to public clients | Edge reverse proxy forwards upstream `next-hop` / `details` verbatim | Strip or sanitize internal `Proxy-Status` entries at the external edge boundary while retaining them in internal telemetry |
-| Origin servers spoofing proxy diagnostics | Application layer emits `Proxy-Status` directly | Enforce RFC 9209 origin prohibition and strip untrusted upstream `Proxy-Status` headers at ingress |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Ambiguous `502`/`504` triage across multi-hop proxies | Intermediaries omit structured error attribution | Emit `Proxy-Status` with standardized `error` tokens and `received-status` on proxy-generated failures |
+  | Invalid or silently dropped `Proxy-Status` trailers | Streaming proxy sends trailer without a prior header member | Pre-declare the intermediary's member in the initial `Proxy-Status` header before sending trailer diagnostics |
+  | Internal topology leakage to public clients | Edge reverse proxy forwards upstream `next-hop` / `details` verbatim | Strip or sanitize internal `Proxy-Status` entries at the external edge boundary while retaining them in internal telemetry |
+  | Origin servers spoofing proxy diagnostics | Application layer emits `Proxy-Status` directly | Enforce RFC 9209 origin prohibition and strip untrusted upstream `Proxy-Status` headers at ingress |

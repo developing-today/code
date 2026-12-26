@@ -110,9 +110,10 @@ impl MuteList {
                 return Err(MuteListError::Malformed("bad reason length"));
             }
             if let Some(exp) = e.exp
-                && exp <= e.cts {
-                    return Err(MuteListError::Malformed("expiry not after creation"));
-                }
+                && exp <= e.cts
+            {
+                return Err(MuteListError::Malformed("expiry not after creation"));
+            }
         }
         Ok(())
     }
@@ -130,9 +131,10 @@ impl MuteList {
                 continue;
             }
             if let Some(exp) = e.exp
-                && exp <= now {
-                    continue;
-                }
+                && exp <= now
+            {
+                continue;
+            }
             best = match best {
                 None => Some(e),
                 Some(b) if e.cts > b.cts => Some(e),

@@ -56,7 +56,7 @@ Operators should also pin immutable digests (`@sha256:...`) for ML weights or co
 
 - Kubernetes Reference -- Volume Types (`image`): https://kubernetes.io/docs/reference/storage/volume-types/
 - Kubernetes v1.35 Documentation -- Volumes: https://v1-35.docs.kubernetes.io/docs/concepts/storage/volumes/
-| `pullPolicy` | Kubelet Behavior | Failure Mode |
-| --- | --- | --- |
-| `Always` | Always attempts to pull the OCI reference from the registry. | Pull failure transitions the Pod to `Failed`. |
-| `Never` | Never pulls; uses only locally cached layers/manifests on the node. | Missing layers or manifest transitions the Pod to `Failed`. |
+  | `pullPolicy` | Kubelet Behavior | Failure Mode |
+  | --- | --- | --- |
+  | `Always` | Always attempts to pull the OCI reference from the registry. | Pull failure transitions the Pod to `Failed`. |
+  | `Never` | Never pulls; uses only locally cached layers/manifests on the node. | Missing layers or manifest transitions the Pod to `Failed`. |

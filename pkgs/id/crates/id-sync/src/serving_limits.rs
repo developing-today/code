@@ -86,6 +86,7 @@ pub const RATE_WINDOW_MS: u64 = 60_000;
 /// downward from the defaults and the platform sets the ceilings
 /// ([`ShareServingLimits::effective`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ShareServingLimits {
     /// Maximum objects served in one reader fetch.
     pub max_objects_per_fetch: u64,
@@ -137,6 +138,7 @@ impl ShareServingLimits {
 /// type has no compiled-in default — a deployment constructs it
 /// explicitly from its own configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OwnerAggregateLimits {
     /// Maximum objects served across all of the owner's shares per
     /// window.
@@ -250,6 +252,7 @@ impl FetchCap {
 /// including when the page lands exactly on a cap with nothing left
 /// over, which is a completion, not a cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FetchPage {
     /// Index of the page's first object within the snapshot cut.
     pub start: u64,
@@ -355,7 +358,7 @@ pub fn plan_fetch(object_sizes: &[u64], from: u64, limits: &ShareServingLimits) 
 /// a reader (and the owner's accounting surface) can match on them
 /// across versions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ServingRefusal {
     /// The reader is over the share's request-rate cap; retry after
     /// the named delay (milliseconds until the window opens).
@@ -507,6 +510,34 @@ impl RateLimiter {
         self.windows
             .retain(|_, w| now_ms < w.start_ms.saturating_add(RATE_WINDOW_MS));
     }
+
+    /// Number of currently retained `(share, reader)` rate windows.
+    /// Useful for memory-footprint telemetry and prune-cadence tuning.
+    #[must_use]
+    pub fn tracked_windows(&self) -> usize {
+        self.windows.len()
+    }
+
+    /// Non-mutating remaining request headroom in the active rate window
+    /// for `(share, reader)`. Returns `limits.max_requests_per_minute`
+    /// when no live window exists or the previous window has expired.
+    #[must_use]
+    pub fn remaining_requests(
+        &self,
+        share: &str,
+        reader: &str,
+        limits: &ShareServingLimits,
+        now_ms: u64,
+    ) -> u32 {
+        let live = self
+            .windows
+            .get(&(share.to_owned(), reader.to_owned()))
+            .filter(|w| now_ms < w.start_ms.saturating_add(RATE_WINDOW_MS));
+        match live {
+            Some(window) => limits.max_requests_per_minute.saturating_sub(window.count),
+            None => limits.max_requests_per_minute,
+        }
+    }
 }
 
 /// One owner's aggregate budget window across all their shares.
@@ -622,6 +653,52 @@ impl OwnerAggregateTracker {
             now_ms < w.start_ms.saturating_add(window_ms) || in_flight.contains_key(owner)
         });
     }
+
+    /// Number of currently retained per-owner aggregate budget windows.
+    #[must_use]
+    pub fn tracked_windows(&self) -> usize {
+        self.windows.len()
+    }
+
+    /// Current number of in-flight fetches recorded for `owner`.
+    #[must_use]
+    pub fn in_flight_count(&self, owner: &str) -> u32 {
+        self.in_flight.get(owner).copied().unwrap_or(0)
+    }
+
+    /// Remaining concurrent-fetch headroom for `owner` under the
+    /// configured [`OwnerAggregateLimits::max_concurrent_fetches`].
+    #[must_use]
+    pub fn remaining_concurrent_fetches(&self, owner: &str) -> u32 {
+        self.limits
+            .max_concurrent_fetches
+            .saturating_sub(self.in_flight_count(owner))
+    }
+
+    /// Non-mutating remaining `(objects, bytes)` aggregate budget for
+    /// `owner` at `now_ms`. Returns full window limits when no live
+    /// window exists or the prior window has expired.
+    #[must_use]
+    pub fn remaining_budget(&self, owner: &str, now_ms: u64) -> (u64, u64) {
+        let live = self
+            .windows
+            .get(owner)
+            .filter(|w| now_ms < w.start_ms.saturating_add(self.limits.window_ms));
+        match live {
+            Some(window) => (
+                self.limits
+                    .max_objects_per_window
+                    .saturating_sub(window.objects),
+                self.limits
+                    .max_bytes_per_window
+                    .saturating_sub(window.bytes),
+            ),
+            None => (
+                self.limits.max_objects_per_window,
+                self.limits.max_bytes_per_window,
+            ),
+        }
+    }
 }
 
 /// The serving gate: the composition the serving path calls per
@@ -700,6 +777,45 @@ impl ServingGate {
     pub fn prune(&mut self, now_ms: u64) {
         self.rate_limiter.prune(now_ms);
         self.owner_aggregate.prune(now_ms);
+    }
+
+    /// Number of currently retained per-(share, reader) rate windows.
+    #[must_use]
+    pub fn tracked_rate_windows(&self) -> usize {
+        self.rate_limiter.tracked_windows()
+    }
+
+    /// Number of currently retained per-owner aggregate windows.
+    #[must_use]
+    pub fn tracked_owner_windows(&self) -> usize {
+        self.owner_aggregate.tracked_windows()
+    }
+
+    /// Current in-flight fetch count for `owner`.
+    #[must_use]
+    pub fn owner_in_flight_count(&self, owner: &str) -> u32 {
+        self.owner_aggregate.in_flight_count(owner)
+    }
+
+    /// Non-mutating remaining `(objects, bytes)` aggregate budget for
+    /// `owner` at `now_ms`.
+    #[must_use]
+    pub fn owner_remaining_budget(&self, owner: &str, now_ms: u64) -> (u64, u64) {
+        self.owner_aggregate.remaining_budget(owner, now_ms)
+    }
+
+    /// Non-mutating remaining request headroom in the active rate window
+    /// for `(share, reader)` at `now_ms`.
+    #[must_use]
+    pub fn remaining_requests(
+        &self,
+        share: &str,
+        reader: &str,
+        limits: &ShareServingLimits,
+        now_ms: u64,
+    ) -> u32 {
+        self.rate_limiter
+            .remaining_requests(share, reader, limits, now_ms)
     }
 }
 
@@ -1062,6 +1178,45 @@ mod tests {
     }
 
     #[test]
+    fn observability_queries_report_headroom_concurrency_and_pruning() {
+        let mut gate = ServingGate::new(owner_limits(10, 1_000, 2));
+        let lim = limits(4, 500, 3);
+        let sizes = [100, 150];
+
+        assert_eq!(gate.tracked_rate_windows(), 0);
+        assert_eq!(gate.tracked_owner_windows(), 0);
+        assert_eq!(gate.owner_in_flight_count("owner"), 0);
+        assert_eq!(gate.owner_remaining_budget("owner", 0), (10, 1_000));
+        assert_eq!(gate.remaining_requests("share", "reader", &lim, 0), 3);
+
+        gate.begin_owner_fetch("owner").unwrap();
+        assert_eq!(gate.owner_in_flight_count("owner"), 1);
+
+        let page = gate
+            .serve_fetch("owner", "share", "reader", &sizes, 0, &lim, 1_000)
+            .unwrap();
+        assert_eq!(page.objects, 2);
+        assert_eq!(gate.tracked_rate_windows(), 1);
+        assert_eq!(gate.tracked_owner_windows(), 1);
+        assert_eq!(gate.owner_remaining_budget("owner", 1_000), (8, 750));
+        assert_eq!(gate.remaining_requests("share", "reader", &lim, 1_000), 2);
+
+        // Once the window expires, non-mutating headroom queries reflect full capacity.
+        assert_eq!(gate.owner_remaining_budget("owner", 61_000), (10, 1_000));
+        assert_eq!(gate.remaining_requests("share", "reader", &lim, 61_000), 3);
+
+        // Pruning while in-flight retains owner window; ending fetch lets prune reclaim it.
+        gate.prune(61_000);
+        assert_eq!(gate.tracked_rate_windows(), 0);
+        assert_eq!(gate.tracked_owner_windows(), 1);
+
+        gate.end_owner_fetch("owner");
+        assert_eq!(gate.owner_in_flight_count("owner"), 0);
+        gate.prune(61_000);
+        assert_eq!(gate.tracked_owner_windows(), 0);
+    }
+
+    #[test]
     fn fetch_page_and_refusal_query_helpers() {
         let lim = limits(2, 1_000, 10);
         let page = plan_fetch(&[10, 20, 30], 0, &lim);
@@ -1091,6 +1246,45 @@ mod tests {
         assert_eq!(
             ServingRefusal::OwnerConcurrencyExceeded.retry_after_ms(),
             None
+        );
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_serving_limits_wire_types() {
+        let valid_share = ShareServingLimits::v1_defaults();
+        let share_json = serde_json::to_string(&valid_share).unwrap();
+        let roundtrip: ShareServingLimits = serde_json::from_str(&share_json).unwrap();
+        assert_eq!(roundtrip, valid_share);
+
+        assert!(
+            serde_json::from_str::<ShareServingLimits>(
+                r#"{"max_objects_per_fetch":100,"max_bytes_per_fetch":1024,"max_requests_per_minute":10,"bypass_ceiling":true}"#,
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<OwnerAggregateLimits>(
+                r#"{"max_objects_per_window":100,"max_bytes_per_window":1024,"window_ms":60000,"max_concurrent_fetches":4,"unlimited":true}"#,
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<FetchPage>(
+                r#"{"start":0,"objects":1,"bytes":10,"capped_by":null,"resume_from":null,"override_cap":true}"#,
+            )
+            .is_err()
+        );
+        let valid_refusal = ServingRefusal::RateLimited { retry_after_ms: 42 };
+        let refusal_json = serde_json::to_string(&valid_refusal).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ServingRefusal>(&refusal_json).unwrap(),
+            valid_refusal
+        );
+        assert!(
+            serde_json::from_str::<ServingRefusal>(
+                r#"{"rate_limited":{"retry_after_ms":42,"bypass_rate_limit":true}}"#,
+            )
+            .is_err()
         );
     }
 }

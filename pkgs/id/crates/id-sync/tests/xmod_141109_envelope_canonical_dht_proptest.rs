@@ -7,8 +7,8 @@ use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 
 use id_sync::canonical_envelope::{
-    AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION,
-    EnvelopeFieldsV1, PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor,
+    AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION, EnvelopeFieldsV1,
+    PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor,
 };
 use id_sync::dht::DhtPolicy;
 use id_sync::envelope::{Envelope, EnvelopeKind};

@@ -3,8 +3,8 @@ id = "joust-flap"
 name = "Joust Flap"
 version = "0.1.0"
 description = "Flap a mount around a lava arena and unseat enemy riders from above. Grab their eggs before they hatch, dodge the lava troll and clear three waves."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "arcade"
+genres = ["arcade", "action", "platform"]
 
 [program]
 kind = "roc-world"

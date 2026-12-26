@@ -33,4 +33,61 @@ bash stdio/build.sh
 
 ## Manifest metadata
 
-`app.toml` declares `[app]` (`id = "http-request-craft"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/http-request-craft"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/http-request-craft-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 30 inline `expect` checks verify request composition, RFC 9110 validation, and code generation.
+`app.toml` declares `[app]` (`id = "http-request-craft"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/http-request-craft"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/http-request-craft-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 55 inline `expect` checks verify request composition, RFC 9110 validation, code generation, and full winning/losing challenge campaigns.
+
+## Challenge mode
+
+Type `play` for an 8-round arcade challenge over this tool's subject
+matter: guess the exact whole-number answer (`guess <n>` or a bare
+number; `+`/`-`/`up`/`down` move the pick, `guess` commits it), three
+tries a round (only two from round 5), three lives a campaign, streaks
+and surviving lives raise the award, and the score earns an S-F grade
+in every state (a scoreless loss is F, 300+ on a loss is D). The seed varies the questions, and only winning escalates:
+`next` after a win starts a harder campaign (fewer lives, shifted
+questions), while `next` after a loss retries the same campaign. One
+`hint` a round adds 15 debt (capped at 30, paid from the next correct
+award, and never forgiven: debt survives losing a life, `quit`,
+`next`/`play`, `reset`, and snapshots); hints are qualitative and
+never state figures. `score` shows progress, `quit` abandons a live
+campaign as a recorded loss (or returns to the tool from a finished
+one), and finished campaigns mint nothing. The tool — `example`
+included — and `reset` are paused during a live round; `reset`
+afterwards clears the workspace but preserves the seed, escalation
+cycle, and unpaid hint debt. Junk, unknown, and wrong-arity input (tool
+and challenge alike) is rejected with a loud `ERROR:` and zero state
+change — no try, rev, history, or result movement — a failed round
+never reveals its answer, and `GOAL`/`DANGER`/`SCORE:`/`GRADE:` labels
+are on screen in every state (idle, live, won, lost). Commands are case-insensitive and may be
+typed bracketed. The declared state-aware button row — idle
+`Buttons: [example] [play] [score] [help]`, live
+`Buttons: [guess] [+] [-] [up] [down] [hint] [score] [quit] [help]`
+(`[hint]` drops out once used or capped), finished
+`Buttons: [next] [score] [quit] [help]` — drives the same commands from
+the default-controls deck, auto text box, or Quake terminal, so a
+button-only win is reachable. Challenge state persists in snapshots
+(seed/cycle/debt are additive fields after the legacy eight, and the
+full-width U64 seed round-trips exactly); legacy
+snapshots without a game field restore idle, legacy eight-field games
+restore with hint debt and win escalation normalized, inconsistent game
+fields are dropped to idle without losing the workspace, and forged
+numeric fields clamp to jointly reachable, earnable states (a short
+streak caps both score and lives, debt rounds up to a real 0/15/30
+step, scores floor to a multiple of 5). Button labels alone play to
+completion both ways, as do typed commands.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program` via `Panel.keep_status`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program` via `Panel.keep_status`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

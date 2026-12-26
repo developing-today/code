@@ -6,14 +6,20 @@ Latitude 1 to 70 degrees, offset 0 to 60 degrees east. Invalid entries leave the
 
 Workspace commands (powered by `id-utility-kit`): `seasons`, `ascii` (escape-free `<= 78`-column view), `preset save <name>`, `preset load <name>`, `preset del <name>`, `preset defaults` (featured presets: `tropical`, `temperate`, `northern`), `presets`, `history`, `history clear`, `pin a [seq]`, `pin b [seq]`, `pins clear`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
 
+## Arcade challenge
+
+Type `play` (or tap **play**) to start an 8-job solar campaign: each job gives a latitude and asks for the winter or summer tilt in degrees, or an offset east of the time-zone meridian and asks for the solar-noon shift in minutes, and you must answer exactly. The rules are the calculator's: winter tilt is latitude + 15, summer tilt is latitude - 15 (never below zero), year-round tilt is the latitude, and solar noon shifts 4 minutes earlier per degree east. Jobs escalate from latitude 40 in winter (55 degrees) through summer tilts and noon shifts to 15 degrees east of the meridian (a 60-minute shift). The seed variant (`seed % 4`) and the round shift every job input by `((seed % 4) + round - 1) % 6`, so seed 0 round 1 is the original campaign and memorised answers stop working on other seeds and later rounds.
+
+You get 3 tries per job and 3 lives per campaign in round 1: three misses on one job cost a life and retry it, and losing the last life ends the campaign. A correct answer scores `50 + 25 x job + 25 x unused tries + 10 x streak + 25 x (round - 1)`, minus any hint debt paid; a miss costs 10 points. Final grades run D (under 700) through C/B/A to S (1800+). Commit an answer with `answer <n>`, a bare number, or `+` / `-` to set your pick then `answer`. The view shows a verbatim, state-aware button row (for example `Buttons: [answer] [+] [-] [hint] [quit] [reset]` mid-job, `Buttons: [play] [reset]` idle, `Buttons: [next] [play] [quit] [reset]` after a win or loss; `[hint]` disappears at the cap and `[undo]` appears once a move can be taken back), and the button deck, typed commands and terminal all drive those same commands. `hint` gives up to 3 staged hints per job attempt; each adds 15 points of debt, paid out of the next award and kept through `undo`, `quit`, `reset` and retry, so hints are never free. `undo` restores position only - it never refunds tries, lives, score, hints or debt, and cannot revive a finished campaign. `score` shows the standings, `next` after a win or loss escalates to a harder round (round 2+ allows 2 tries per job, round 3+ only 2 lives, with shifted inputs and a round bonus) while `play` there restarts round 1, and `quit` leaves the game keeping the round and debt. Junk or malformed commands are answered with a usage/unknown notice and change nothing. The calculator and workspace are paused mid-job - quit first - using the calculator after a win or loss clears the campaign, and `example` bypasses the pause and clears it too. Campaign state rides in a `game ...` suffix on the snapshot, with seed/round/debt in an additive ` x2 <seed> <debt> <round>` suffix emitted only when non-default, so older snapshots without either restore exactly as before; snapshots describing unreachable campaign states (impossible score/streak/lives/tries, a win off job 8, bad debt) fall back cleanly.
+
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the canonical snapshot string (`plan <lat> <offset>`); malformed snapshots fall back cleanly to the initial state.
+Use `example` to try it and `reset` to clear the campaign back to round 1 - reset keeps your plan, workspace, seed variant and unpaid hint debt. Each host uses the same pure Roc program and requests no permissions. A host can save the canonical snapshot string (`plan <lat> <offset>`); malformed snapshots fall back cleanly to the initial state.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
 ```sh
-roc test core/main.roc        # 21 expect checks in core/App.roc
+roc test core/main.roc        # 28 expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

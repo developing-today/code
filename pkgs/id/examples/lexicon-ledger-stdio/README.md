@@ -35,3 +35,14 @@ Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
 [`smoke.py`](smoke.py) (prints `ID_LEXICON_LEDGER_NATIVE_OK`,
 `ID_LEXICON_LEDGER_EDITIONS_OK`, `ID_LEXICON_LEDGER_CHECKPOINT_OK`, and
 `ID_LEXICON_LEDGER_BUNDLE_OK`).
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+- Distinct from the Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).

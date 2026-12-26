@@ -62,15 +62,15 @@
 - **Dedupe evidence**: `#21551`–`#21554` build starter conformance apps; the 33-transition renderer-independent transcript suite (`research-playbook.md`) is un-issued.
 - **Acceptance sketch**:
   1. Author the 6 scenarios (33 transitions) as declarative transcripts and run them in CI against reference guests.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0251` | 3 | **Clustered -> Packet W4-C** | Concurrent world sessions via a client-side coordinator managing multiple worlds/servers from one client. |
-| `IDEA-0254` | 3 | **Clustered -> Packet W4-B** | Dynamic user functions and v1 hot-swap inside worlds (`#5964` compile pipeline, `#5996` hot-swap decision). |
-| `IDEA-0260` | 3 | **Clustered -> Packet W4-A** | `id world dev` local authoring loop against real seams (`#558`). |
-| `IDEA-0263` | 3 | **Clustered -> Packet W4-C** | Multi-touch input in world session gesture subset (currently refused as `multi_touch_deferred` in `gesture.rs:27`). |
-| `IDEA-0264` | 3 | **Clustered -> Packet W4-B** | Per-user function mapping for bot battles, strategy hot-switching, and human+AI composition under fuel-budget fairness. |
-| `IDEA-0266` | 3 | **Clustered -> Packet W4-C** | Portable world surfaces under controlled execution profiles bounding surface actions. |
-| `IDEA-0267` | 3 | **Clustered -> Packet W4-C** | Presentation fallback resolver choosing between rungs (`presentation_policy.rs:35`). |
-| `IDEA-0275` | 3 | **Clustered -> Packet W4-D** | Six-app transcript suite (33 hand-authored transitions checked independently of guest or renderer). |
-| `IDEA-0277` | 3 | **Clustered -> Packet W4-A** | `id world dev` save-to-active latency optimization (`5366ms` measured vs `3000ms` p95 target in `world_dev.rs:46`, `#5541`). |
-| `IDEA-0456` | 3 | **Clustered -> Packet W4-A** | Time-travel debugging from journals (deterministic replay as a developer tool for world/app authors). |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0251` | 3 | **Clustered -> Packet W4-C** | Concurrent world sessions via a client-side coordinator managing multiple worlds/servers from one client. |
+     | `IDEA-0254` | 3 | **Clustered -> Packet W4-B** | Dynamic user functions and v1 hot-swap inside worlds (`#5964` compile pipeline, `#5996` hot-swap decision). |
+     | `IDEA-0260` | 3 | **Clustered -> Packet W4-A** | `id world dev` local authoring loop against real seams (`#558`). |
+     | `IDEA-0263` | 3 | **Clustered -> Packet W4-C** | Multi-touch input in world session gesture subset (currently refused as `multi_touch_deferred` in `gesture.rs:27`). |
+     | `IDEA-0264` | 3 | **Clustered -> Packet W4-B** | Per-user function mapping for bot battles, strategy hot-switching, and human+AI composition under fuel-budget fairness. |
+     | `IDEA-0266` | 3 | **Clustered -> Packet W4-C** | Portable world surfaces under controlled execution profiles bounding surface actions. |
+     | `IDEA-0267` | 3 | **Clustered -> Packet W4-C** | Presentation fallback resolver choosing between rungs (`presentation_policy.rs:35`). |
+     | `IDEA-0275` | 3 | **Clustered -> Packet W4-D** | Six-app transcript suite (33 hand-authored transitions checked independently of guest or renderer). |
+     | `IDEA-0277` | 3 | **Clustered -> Packet W4-A** | `id world dev` save-to-active latency optimization (`5366ms` measured vs `3000ms` p95 target in `world_dev.rs:46`, `#5541`). |
+     | `IDEA-0456` | 3 | **Clustered -> Packet W4-A** | Time-travel debugging from journals (deterministic replay as a developer tool for world/app authors). |

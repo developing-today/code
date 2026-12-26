@@ -41,12 +41,12 @@
 ## 6. Primary Sources
 
 - Rust Standard Library, `std::sync::atomic::AtomicPtr`: https://doc.rust-lang.org/std/sync/atomic/type.AtomicPtr.html
-| Method | Semantics & Notes |
-| --- | --- |
-| `load(order)` / `store(ptr, order)` | Atomic read/write of `*mut T`; `load` forbids `Release`/`AcqRel`, `store` forbids `Acquire`/`AcqRel`. |
-| `swap(ptr, order)` | Atomically replaces the pointer and returns the previous `*mut T` (commonly paired with `AcqRel` for ownership handoff). |
-| `compare_exchange(current, new, success, failure)` | Strong CAS: fails only if the stored pointer does not equal `current`; compares pointer addresses. |
-| `compare_exchange_weak(current, new, success, failure)` | Weak CAS: may fail spuriously on LL/SC architectures (ARM/RISC-V); preferred inside retry loops. |
-| `fetch_update(set_order, fetch_order, f)` | Ergonomic CAS retry loop applying closure `f(*mut T) -> Option<*mut T>`. |
-| `fetch_ptr_add(val, order)` / `fetch_ptr_sub(val, order)` | Atomically offsets the pointer by `val * size_of::<T>()` bytes while preserving pointer provenance. |
-| `fetch_byte_add` / `fetch_and` / `fetch_or` / `fetch_xor` | Provenance-preserving byte-offset and low-bit tagging operations (useful for tagged pointers on aligned allocations). |
+  | Method | Semantics & Notes |
+  | --- | --- |
+  | `load(order)` / `store(ptr, order)` | Atomic read/write of `*mut T`; `load` forbids `Release`/`AcqRel`, `store` forbids `Acquire`/`AcqRel`. |
+  | `swap(ptr, order)` | Atomically replaces the pointer and returns the previous `*mut T` (commonly paired with `AcqRel` for ownership handoff). |
+  | `compare_exchange(current, new, success, failure)` | Strong CAS: fails only if the stored pointer does not equal `current`; compares pointer addresses. |
+  | `compare_exchange_weak(current, new, success, failure)` | Weak CAS: may fail spuriously on LL/SC architectures (ARM/RISC-V); preferred inside retry loops. |
+  | `fetch_update(set_order, fetch_order, f)` | Ergonomic CAS retry loop applying closure `f(*mut T) -> Option<*mut T>`. |
+  | `fetch_ptr_add(val, order)` / `fetch_ptr_sub(val, order)` | Atomically offsets the pointer by `val * size_of::<T>()` bytes while preserving pointer provenance. |
+  | `fetch_byte_add` / `fetch_and` / `fetch_or` / `fetch_xor` | Provenance-preserving byte-offset and low-bit tagging operations (useful for tagged pointers on aligned allocations). |

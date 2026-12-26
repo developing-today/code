@@ -35,6 +35,9 @@ fn legacy_payload_without_ranges_field_defaults_to_empty() {
     let mut value = serde_json::to_value(&ann).unwrap();
     value.as_object_mut().unwrap().remove("ranges");
     let decoded: HolderAnnouncement = serde_json::from_value(value).unwrap();
-    assert_eq!(decoded.ranges, [] as [(iroh_blobs::Hash, id_core::holders::HeldRanges); 0]);
+    assert_eq!(
+        decoded.ranges,
+        [] as [(iroh_blobs::Hash, id_core::holders::HeldRanges); 0]
+    );
     assert_eq!(decoded.hashes, vec![Hash::from([9u8; 32])]);
 }

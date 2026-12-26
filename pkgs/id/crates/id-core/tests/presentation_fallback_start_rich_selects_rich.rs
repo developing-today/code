@@ -73,5 +73,8 @@ fn resolve_from_rich_selects_rich_with_no_dropped_semantics() {
     assert_eq!(resolved.rung, Rung::Rich);
     assert_eq!(resolved.art, RenderedArt::Asset(parse_asset("hero@1")));
     assert_eq!(resolved.dropped_tags, [] as [std::string::String; 0]);
-    assert_eq!(resolved.dropped_filters, [] as [id_core::presentation_asset::FilterRef; 0]);
+    assert_eq!(
+        resolved.dropped_filters,
+        [] as [id_core::presentation_asset::FilterRef; 0]
+    );
 }

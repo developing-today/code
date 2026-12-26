@@ -136,9 +136,7 @@ fn normalize_host(req_host: &str) -> String {
 pub fn plan_bundle(req: &PublishPlanRequest) -> Result<PublishPlan> {
     let bundle = load_bundle(&req.bundle)?;
     let host = normalize_host(&req.host);
-    if host.is_empty()
-        || host.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
+    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(crate::error::CertError::validation(
             "publish host must be non-empty without whitespace or control characters",
         ));

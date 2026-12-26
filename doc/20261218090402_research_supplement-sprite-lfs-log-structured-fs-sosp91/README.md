@@ -23,4 +23,4 @@ Rosenblum and Ousterhout observed three converging trends: CPU speeds were outpa
 ### 3. Fast Crash Recovery
 
 - Instead of scanning the entire disk (`fsck`), Sprite LFS loads the latest consistent **checkpoint region** and performs **roll-forward** along the log tail from the checkpoint to recover recently written data and metadata in seconds.
-- **Primary Source**: M. Rosenblum and J. K. Ousterhout, "The Design and Implementation of a Log-Structured File System," *Proceedings of the 13th ACM SOSP* (1991) and *ACM Transactions on Computer Systems* 10(1), pp. 26-52 (Feb. 1992): https://web.stanford.edu/~ouster/cgi-bin/papers/lfs.pdf
+- **Primary Source**: M. Rosenblum and J. K. Ousterhout, "The Design and Implementation of a Log-Structured File System," _Proceedings of the 13th ACM SOSP_ (1991) and _ACM Transactions on Computer Systems_ 10(1), pp. 26-52 (Feb. 1992): https://web.stanford.edu/~ouster/cgi-bin/papers/lfs.pdf

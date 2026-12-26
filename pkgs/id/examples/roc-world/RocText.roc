@@ -60,8 +60,15 @@ RocText := {}.{
 
 	## Map ASCII `A`..`Z` to `a`..`z`; every other byte is unchanged.
 	lowercase : Str -> Str
-	lowercase = |text|
-		text_of(List.map(Str.to_utf8(text), |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte }))
+	lowercase = |text| text_of(lowercase_bytes(Str.to_utf8(text)))
+
+	## `lowercase` for bytes: ASCII `A`..`Z` become `a`..`z`.
+	lowercase_bytes : List(U8) -> List(U8)
+	lowercase_bytes = |bytes| List.map(bytes, lower_byte)
+
+	## One byte, with ASCII `A`..`Z` mapped to `a`..`z`.
+	lower_byte : U8 -> U8
+	lower_byte = |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte }
 
 	## Map ASCII `a`..`z` to `A`..`Z`; every other byte is unchanged.
 	uppercase : Str -> Str
@@ -341,6 +348,8 @@ RocText := {}.{
 expect RocText.trim("  \t hello \r\n ") == "hello"
 expect RocText.trim(" \t\n ") == ""
 expect RocText.lowercase("AbC-123") == "abc-123"
+expect RocText.lowercase_bytes([65, 90, 97, 64, 91, 200]) == [97, 122, 97, 64, 91, 200]
+expect RocText.lower_byte(77) == 109
 expect RocText.uppercase("AbC-123") == "ABC-123"
 expect RocText.starts_with("id://graph/1", "id://")
 expect !RocText.starts_with("id", "id://")

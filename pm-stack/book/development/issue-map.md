@@ -4,11 +4,11 @@
 
 **198 core issues and 237 broad issues were open at 2026-12-24 22:10 UTC.** The [full PM Stack inventory](issue-map-2026-12-24.json) gives titles, links, priority, membership, parent, queue status and native blockers for each open issue. Use it for current work. The November 30 tracker tables and December 15 filing counts below are historical.
 
-| Scope | Open Nov 30 | Open Dec 24 | High / normal / low | Internal open dependencies | All open dependencies into scope |
-| --- | ---: | ---: | --- | ---: | ---: |
-| Strict `epic/pm-stack` | 161 | 134 | 21 / 103 / 10 | 113 | 118 |
-| Core | 238 | 198 | 44 / 135 / 19 | 134 | 139 |
-| Broad | 285 | 237 | 51 / 159 / 27 | 146 | 147 |
+| Scope                  | Open Nov 30 | Open Dec 24 | High / normal / low | Internal open dependencies | All open dependencies into scope |
+| ---------------------- | ----------: | ----------: | ------------------- | -------------------------: | -------------------------------: |
+| Strict `epic/pm-stack` |         161 |         134 | 21 / 103 / 10       |                        113 |                              118 |
+| Core                   |         238 |         198 | 44 / 135 / 19       |                        134 |                              139 |
+| Broad                  |         285 |         237 | 51 / 159 / 27       |                        146 |                              147 |
 
 The core union includes the seven PM labels listed in the November scope table, titles containing `pm-orchestration` or starting with `CF-` followed by digits, and [#13844](https://github.com/developing-today/code/issues/13844), [#13871](https://github.com/developing-today/code/issues/13871), [#14866](https://github.com/developing-today/code/issues/14866). Broad adds 39 issues carrying `epic/fleet-orchestration`. No broad issue has critical priority. [#14866](https://github.com/developing-today/code/issues/14866) now has high priority. The only open blocker outside the broad union is [#21729](https://github.com/developing-today/code/issues/21729) blocking [#9990](https://github.com/developing-today/code/issues/9990).
 

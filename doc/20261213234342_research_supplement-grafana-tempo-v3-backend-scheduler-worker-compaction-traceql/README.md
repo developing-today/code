@@ -39,8 +39,8 @@ This supplement synthesizes Grafana Tempo v3's architectural shift from legacy `
 - [Compaction (`backend-scheduler` & `backend-worker`) -- Grafana Tempo Documentation](https://grafana.com/docs/tempo/latest/reference-tempo-architecture/components/compaction/)
 - [Command Line Flags & Targets -- Grafana Tempo Documentation](https://grafana.com/docs/tempo/latest/set-up-for-tracing/setup-tempo/command-line-flags/)
 - [Version 3.1 Release Notes -- Grafana Tempo Documentation](https://grafana.com/docs/tempo/latest/release-notes/v3-1/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Upgrade failure from Tempo v2 to v3 | Invoking removed `-target=ingester`, `-target=compactor`, or `-target=scalable-single-binary` targets | Migrate deployment manifests to `block-builder`, `live-store`, `backend-scheduler`, and `backend-worker` targets and validate with `--config.verify` |
-| Excessive object-storage LIST/GET costs in multi-tenant clusters | Leaving the `backend-worker` tenant ring disabled so every worker polls every tenant's blocklist | Enable the `backend-worker` ring to shard tenant blocklist polling and monitor blocklist length via the `Tempo - Backend Work` dashboard |
-| Premature compaction of freshly flushed vParquet5 blocks | Dropping the `no-compact` marker during block copy/flush | Keep Tempo updated (v3.1+ preserves `no-compact` on vParquet5 copies) and alert on failed/retried compaction jobs |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Upgrade failure from Tempo v2 to v3 | Invoking removed `-target=ingester`, `-target=compactor`, or `-target=scalable-single-binary` targets | Migrate deployment manifests to `block-builder`, `live-store`, `backend-scheduler`, and `backend-worker` targets and validate with `--config.verify` |
+  | Excessive object-storage LIST/GET costs in multi-tenant clusters | Leaving the `backend-worker` tenant ring disabled so every worker polls every tenant's blocklist | Enable the `backend-worker` ring to shard tenant blocklist polling and monitor blocklist length via the `Tempo - Backend Work` dashboard |
+  | Premature compaction of freshly flushed vParquet5 blocks | Dropping the `no-compact` marker during block copy/flush | Keep Tempo updated (v3.1+ preserves `no-compact` on vParquet5 copies) and alert on failed/retried compaction jobs |

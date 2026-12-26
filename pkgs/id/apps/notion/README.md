@@ -8,13 +8,18 @@ Multi-platform Roc workspace & structured database pages app (`roc-world`, `roc-
 - Structured database rows with status filters and numeric point rollups.
 - Idempotent markdown / external-ID import.
 - Composable `id-layout` sidebar + workspace view rendered as Semantic JSON v1.
-- Escape-free `roc-stdio` line protocol (`page`, `open <page_id>`, `block`, `row`, `filter`, `import`, `list`, `quit`).
+- Escape-free `roc-stdio` line protocol (`page`, `open <page_id>`, `block`, `row`, `filter`, `import`, `list`, `challenge`, `quit`).
+- Challenge mode: a 6-round escalating quiz about this workspace's own behaviour (see below).
 
 Use a page ID from the workspace sidebar (for example `p1`) to select that page with `open p1` or `{"kind":"OpenPage","page_id":"p1"}`. Block commands without an explicit JSON page ID write to the selected page.
 
+## Challenge mode
+
+Type `challenge` (or press `[Challenge]` in the idle view; JSON: `{"kind":"challenge"}`) to start a 6-round multiple-choice quiz about this app's own commands and behaviour — block kinds, page-title fallbacks, database rollups, idempotent import, the active page, and markdown block parsing. Rounds are worth 100/150/200/250/300/400 points, plus 25 per current streak on a correct answer. Answer with `answer <n>` or a bare `1`-`4` (JSON: `{"kind":"answer","n":2}`); the HUD shows level, round, score, banked score, lives, streak and correct count, with the button row `[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]`. A wrong answer costs 1 of 3 lives and advances (`DANGER: last life!` warns at 1 life; running out loses at once). `hint` costs 25 points, once per round. Finishing round 6 with at least 4/6 correct wins, graded S (6/6), A (5/6), B (4/6 with score >= 600) or C. After game over, `next` banks the score into a harder run (level +1: +50 points per question, answer positions rotated, lives restored to 3); mid-game `next` just prompts you to answer first. `challenge off` or `quit` while playing exits back to the workspace. When no challenge is active, records and snapshots are byte-identical to the pre-challenge format and legacy `NOT1` snapshots restore exactly; challenge state is only serialized (as `ch_*` fields) while a run is active.
+
 ## Platforms and build
 
-`app.toml` (`id = "notion"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "collaboration"]`, web route `/notion`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["notes", "layout.self"]`, and `wasm_bundle = "web/notion-web.wasm"`. In `core/App.roc`, `wants` subscribes to `["notes"]` (`{"v":1,"subscribe":["notes"],"requests":[]}`, without emitting runtime `layout.self` requests) and defines 6 `expect` checks.
+`app.toml` (`id = "notion"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "collaboration"]`, web route `/notion`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["notes", "layout.self"]`, and `wasm_bundle = "web/notion-web.wasm"`. In `core/App.roc`, `wants` subscribes to `["notes"]` (`{"v":1,"subscribe":["notes"],"requests":[]}`, without emitting runtime `layout.self` requests) and defines 9 `expect` checks.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

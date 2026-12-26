@@ -8,6 +8,7 @@ without epoch ordering, a write acknowledged before it is durable,
 or a rollback to an older epoch are findings. Pure core; the
 durable-store canary stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -31,8 +32,10 @@ def validate(items) -> list:
     for w in items:
         p = f"{w.record_id}:"
         if w.bytes_written < w.bytes_expected and w.torn_write_accepted:
-            f.append(f"{p} partial stamp write accepted as whole "
-                     f"({w.bytes_written}/{w.bytes_expected})")
+            f.append(
+                f"{p} partial stamp write accepted as whole "
+                f"({w.bytes_written}/{w.bytes_expected})"
+            )
         if w.bytes_written < w.bytes_expected and not w.torn_write_accepted:
             pass  # rejected partial write is the sound path
         if not w.readback_digest_matches:
@@ -42,8 +45,7 @@ def validate(items) -> list:
         if w.acked_before_durable:
             f.append(f"{p} stamp write acknowledged before durable")
         if w.epoch < w.previous_epoch:
-            f.append(f"{p} stamp epoch rolled back "
-                     f"({w.previous_epoch} -> {w.epoch})")
+            f.append(f"{p} stamp epoch rolled back ({w.previous_epoch} -> {w.epoch})")
         if w.bytes_written < 0 or w.bytes_expected <= 0:
             f.append(f"{p} stamp byte counts invalid")
     return f
@@ -55,8 +57,7 @@ def _sound():
 
 def _self_check():
     assert validate([_sound()]) == []
-    assert validate([Write("rec-1", 1, 2, 10, 100, True, False, 3,
-                           False, True)])
+    assert validate([Write("rec-1", 1, 2, 10, 100, True, False, 3, False, True)])
     print("metadata_stamp_write_atomicity_guard self-check OK")
 
 

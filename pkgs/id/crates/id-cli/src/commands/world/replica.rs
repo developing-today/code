@@ -192,8 +192,7 @@ pub(super) async fn cmd_replica(
 }
 
 fn parse_admission_lease(bytes: &[u8]) -> Result<SignedAdmissionLease> {
-    id_core::json_unique::from_slice_without_duplicate_keys(bytes)
-        .map_err(anyhow::Error::from)
+    id_core::json_unique::from_slice_without_duplicate_keys(bytes).map_err(anyhow::Error::from)
 }
 
 #[cfg(test)]

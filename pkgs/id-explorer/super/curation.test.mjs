@@ -256,3 +256,33 @@ test('Live store and cached listings put real race controls in the arcade, never
   assert.ok(!selectGames(catalog([]),null).some(g=>raceIds.includes(g.id)),
     'the offline shell must not invent a race page without a listing')
 })
+
+test('Pass 6 M3 oracle • all packaged category=game titles pass hasArcadeControls, arcade tier outranks warehouse, and bare terminals stay blocked',async()=>{
+  const {readFile}=await import('node:fs/promises')
+  const {hasArcadeControls}=await import('./arcade-games.mjs')
+  const {richnessScore}=await import('./curation.mjs')
+  const {layoutForStation}=await import('./tube.mjs')
+  const packaged=JSON.parse(await readFile(new URL('../src/packaged.json',import.meta.url),'utf8'))
+  const games=packaged.filter(row=>row.category==='game')
+  assert.ok(games.length>=223,`expected >=223 packaged games, got ${games.length}`)
+  const missing=games.filter(row=>!hasArcadeControls(row)).map(row=>row.id)
+  assert.deepEqual(missing,[],'every packaged category=game title must pass hasArcadeControls')
+  assert.equal(hasArcadeControls({id:'unknown-terminal-game',surface:'text'}),false)
+  assert.equal(hasArcadeControls({id:'tetromino-well',mode:'cli'}),false)
+  const featured=richnessScore({id:'a',surface:'text',category:'game',qualityTier:'featured'})
+  const arcade=richnessScore({id:'b',surface:'text',category:'game',qualityTier:'arcade'})
+  const warehouse=richnessScore({id:'c',surface:'text',category:'game',qualityTier:'warehouse'})
+  assert.ok(featured.total>arcade.total&&arcade.total>warehouse.total,'qualityTier must order featured > arcade > warehouse')
+  const picks=['tetromino-well','missile-command','street-brawler','deck-delver','joust-flap']
+  const pool=picks.map(id=>entry(id))
+  const chosen=selectGames(pool,picks)
+  for(const id of picks) assert.ok(chosen.some(g=>g.id===id),`expected ${id} eligible for front arcade`)
+  for(let x=0;x<32;x++){
+    for(const [dx,dy] of layoutForStation({x,y:0})){
+      assert.ok(Math.abs(dy)>=180,`row-zero station (${x},0) cabinet dy=${dy} encroaches on dashed lane y=-132`)
+      assert.ok(Math.abs(dy)<=815,`row-zero station (${x},0) cabinet dy=${dy} exceeds north wall`)
+      assert.ok(Math.abs(dx)>=150&&Math.abs(dx)<=825)
+    }
+  }
+})
+

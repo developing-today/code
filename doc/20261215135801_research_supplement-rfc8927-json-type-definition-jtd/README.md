@@ -40,13 +40,13 @@ RFC 8927 enforces strict structural rules on `discriminator` schemas so tagged u
 
 - Validate JTD schemas against the RFC 8927 CDDL meta-schema before running codegen so mixed-form objects or nested `definitions` fail fast.
 - Reject `discriminator` mappings where any variant declares `"nullable": true` or shadows the discriminator tag field.
-| Form | Structural Role |
-| --- | --- |
-| `empty` | Matches any JSON value (may still carry `nullable` and `metadata`). |
-| `ref` | References a named schema in the root schema's `definitions` map. |
-| `type` | Primitive scalar (`boolean`, `string`, `timestamp`, `float32`, `float64`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`). |
-| `enum` | Closed set of string literals. |
-| `elements` | Homogeneous JSON array whose items match a single subschema. |
-| `properties` | Struct/record object with `properties`, `optionalProperties`, and optional `additionalProperties`. |
-| `values` | Homogeneous dictionary/map from string keys to values matching a single subschema. |
-| `discriminator` | Tagged union keyed by a string discriminator property with a `mapping` table of object schemas. |
+  | Form | Structural Role |
+  | --- | --- |
+  | `empty` | Matches any JSON value (may still carry `nullable` and `metadata`). |
+  | `ref` | References a named schema in the root schema's `definitions` map. |
+  | `type` | Primitive scalar (`boolean`, `string`, `timestamp`, `float32`, `float64`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`). |
+  | `enum` | Closed set of string literals. |
+  | `elements` | Homogeneous JSON array whose items match a single subschema. |
+  | `properties` | Struct/record object with `properties`, `optionalProperties`, and optional `additionalProperties`. |
+  | `values` | Homogeneous dictionary/map from string keys to values matching a single subschema. |
+  | `discriminator` | Tagged union keyed by a string discriminator property with a `mapping` table of object schemas. |

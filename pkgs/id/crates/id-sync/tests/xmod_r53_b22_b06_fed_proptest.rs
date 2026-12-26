@@ -19,7 +19,13 @@ use id_sync::federation::slices::b32_ingest_gate::{
 };
 use proptest::prelude::*;
 
-fn make_query(origin_key: &SigningKey, nonce: [u8; 32], issued_at: u64, ttl: u64, max_hops: u32) -> OriginQuery {
+fn make_query(
+    origin_key: &SigningKey,
+    nonce: [u8; 32],
+    issued_at: u64,
+    ttl: u64,
+    max_hops: u32,
+) -> OriginQuery {
     OriginQuery::sign(
         origin_key,
         nonce,

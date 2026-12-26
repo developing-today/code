@@ -65,8 +65,8 @@ HTTP Datagrams and the Capsule Protocol (RFC 9297).
   https://www.rfc-editor.org/info/rfc9298/
 - IETF RFC 9297 -- HTTP Datagrams and the Capsule Protocol (August 2022):
   https://www.rfc-editor.org/info/rfc9297/
-| HTTP Version | Negotiation Mechanism | Success Response & Framing |
-| --- | --- | --- |
-| **HTTP/3** | Extended `CONNECT` with `:protocol = connect-udp` (after server advertises Extended CONNECT `SETTINGS`) | `2xx` response with `Capsule-Protocol: ?1`; UDP packets carried natively in unreliable QUIC `DATAGRAM` frames (no TCP head-of-line blocking) |
-| **HTTP/2** | Extended `CONNECT` with `:protocol = connect-udp` | `2xx` response with `Capsule-Protocol: ?1`; UDP packets encapsulated in `DATAGRAM` capsules on the HTTP/2 stream (fallback over TCP) |
-| **HTTP/1.1** | `GET` with `Connection: Upgrade`, `Upgrade: connect-udp`, `Capsule-Protocol: ?1` | `101 Switching Protocols`; UDP packets encapsulated in `DATAGRAM` capsules |
+  | HTTP Version | Negotiation Mechanism | Success Response & Framing |
+  | --- | --- | --- |
+  | **HTTP/3** | Extended `CONNECT` with `:protocol = connect-udp` (after server advertises Extended CONNECT `SETTINGS`) | `2xx` response with `Capsule-Protocol: ?1`; UDP packets carried natively in unreliable QUIC `DATAGRAM` frames (no TCP head-of-line blocking) |
+  | **HTTP/2** | Extended `CONNECT` with `:protocol = connect-udp` | `2xx` response with `Capsule-Protocol: ?1`; UDP packets encapsulated in `DATAGRAM` capsules on the HTTP/2 stream (fallback over TCP) |
+  | **HTTP/1.1** | `GET` with `Connection: Upgrade`, `Upgrade: connect-udp`, `Capsule-Protocol: ?1` | `101 Switching Protocols`; UDP packets encapsulated in `DATAGRAM` capsules |

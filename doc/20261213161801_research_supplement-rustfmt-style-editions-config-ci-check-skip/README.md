@@ -40,8 +40,8 @@ This supplement synthesizes `rustfmt` configuration semantics, `style_edition` v
 - [Configuring `rustfmt` -- Rust Project Documentation](https://rust-lang.github.io/rustfmt/)
 - [`rustfmt` Style Edition -- The Rust Edition Guide (Rust 2024)](https://doc.rust-lang.org/edition-guide/rust-2024/rustfmt-style-edition.html)
 - [`rust-lang/rustfmt` -- GitHub Repository](https://github.com/rust-lang/rustfmt)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Editor format-on-save fights `cargo fmt --check` in CI | Editor invokes `rustfmt` directly (defaulting to edition/style_edition `2015`) while CI runs `cargo fmt` | Explicitly set `edition` and `style_edition` in `rustfmt.toml` / `.rustfmt.toml` at workspace root |
-| CI breakage on stable toolchain upgrades | Adding unstable `rustfmt.toml` options without gating on a pinned nightly toolchain | Keep workspace `rustfmt.toml` strictly on stable options, or document and pin the exact nightly toolchain used in CI |
-| Overbroad formatting suppression | Placing `#[rustfmt::skip]` on entire modules instead of individual tables/macros | Scope `#[rustfmt::skip]` to the smallest expression/item or use `#[rustfmt::skip::macros(...)]` |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Editor format-on-save fights `cargo fmt --check` in CI | Editor invokes `rustfmt` directly (defaulting to edition/style_edition `2015`) while CI runs `cargo fmt` | Explicitly set `edition` and `style_edition` in `rustfmt.toml` / `.rustfmt.toml` at workspace root |
+  | CI breakage on stable toolchain upgrades | Adding unstable `rustfmt.toml` options without gating on a pinned nightly toolchain | Keep workspace `rustfmt.toml` strictly on stable options, or document and pin the exact nightly toolchain used in CI |
+  | Overbroad formatting suppression | Placing `#[rustfmt::skip]` on entire modules instead of individual tables/macros | Scope `#[rustfmt::skip]` to the smallest expression/item or use `#[rustfmt::skip::macros(...)]` |

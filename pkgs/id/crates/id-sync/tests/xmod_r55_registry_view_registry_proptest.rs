@@ -3,9 +3,7 @@
 //! (Run 55, Refs #4406).
 
 use ed25519_dalek::SigningKey;
-use id_sync::announcement::{
-    Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::registry::{Registry, SignedRegistryList};
 use id_sync::registry_view::{
     DetailError, RegistryFilter, SHORT_ID_CHARS, detail, normalized_name, query, statements,

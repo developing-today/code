@@ -693,9 +693,10 @@ impl AdCache {
             return false;
         };
         if let Some(cur) = &self.current
-            && ad.sequence <= cur.advertisement.sequence {
-                return false;
-            }
+            && ad.sequence <= cur.advertisement.sequence
+        {
+            return false;
+        }
         self.current = Some(signed);
         true
     }
@@ -1107,9 +1108,11 @@ pub fn parse_bootstrap_hints(txt_records: &[String]) -> BootstrapHints {
                     hints.well_known_hosts.push(host.to_owned());
                 }
             } else if let Some(base) = token.strip_prefix("rendezvous=")
-                && !base.is_empty() && !hints.rendezvous_bases.iter().any(|b| b == base) {
-                    hints.rendezvous_bases.push(base.to_owned());
-                }
+                && !base.is_empty()
+                && !hints.rendezvous_bases.iter().any(|b| b == base)
+            {
+                hints.rendezvous_bases.push(base.to_owned());
+            }
         }
     }
     hints
@@ -1332,22 +1335,14 @@ mod substrate_tests {
         assert!(wk_dup.fetch(&subject()).is_none());
 
         // Inject a duplicate nested key inside transports[0].
-        let dup_nested = base.replacen(
-            "\"priority\":30",
-            "\"priority\":30,\"priority\":1",
-            1,
-        );
+        let dup_nested = base.replacen("\"priority\":30", "\"priority\":30,\"priority\":1", 1);
         let rv_dup = RendezvousSubstrate::new("https://rendezvous.example", move |_url: &str| {
             Some(dup_nested.as_bytes().to_vec())
         });
         assert!(rv_dup.fetch(&subject()).is_none());
 
         // Inject an unknown field inside transports[0].
-        let unk_entry = base.replacen(
-            "\"priority\":30",
-            "\"priority\":30,\"rogue_hint\":true",
-            1,
-        );
+        let unk_entry = base.replacen("\"priority\":30", "\"priority\":30,\"rogue_hint\":true", 1);
         let wk_unk = WellKnownSubstrate::new("id.example.com", move |_url: &str| {
             Some(unk_entry.as_bytes().to_vec())
         });

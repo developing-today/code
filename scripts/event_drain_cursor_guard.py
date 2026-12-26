@@ -11,6 +11,7 @@ the drain and the coverage-reconcile importer never create
 twin tasks.  Pure decision core; the runner stays with the
 umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -38,38 +39,44 @@ def validate(passes) -> list:
             findings.append(
                 f"{p.pass_id}: cursor drain:{p.kind} advances "
                 f"forward only ({p.cursor_before} -> "
-                f"{p.cursor_after})")
+                f"{p.cursor_after})"
+            )
         if p.cursor_after > p.high_water_at_start:
             findings.append(
                 f"{p.pass_id}: cursor never advances past "
                 f"the high water read at drain start "
-                f"({p.high_water_at_start})")
+                f"({p.high_water_at_start})"
+            )
         if p.failed and p.cursor_after != p.last_fully_handled:
             findings.append(
                 f"{p.pass_id}: a failed drain resumes from "
                 f"the last fully handled row "
                 f"({p.last_fully_handled}), cursor at "
-                f"{p.cursor_after}")
+                f"{p.cursor_after}"
+            )
         if not p.failed and p.cursor_after < p.high_water_at_start:
             findings.append(
                 f"{p.pass_id}: a completed drain reaches the "
-                f"start high water ({p.high_water_at_start})")
+                f"start high water ({p.high_water_at_start})"
+            )
         seen = set()
         for key in p.dedupe_keys:
             if not key.startswith(DEDUPE_PREFIXES):
                 findings.append(
                     f"{p.pass_id}: dedupe key {key!r} must be "
                     f"gh:<repo>#<n>, ci:<repo>:<run_id> or "
-                    f"mention:<comment_id>")
+                    f"mention:<comment_id>"
+                )
             if key in seen:
                 findings.append(
-                    f"{p.pass_id}: duplicate dedupe key "
-                    f"{key!r} would create twin tasks")
+                    f"{p.pass_id}: duplicate dedupe key {key!r} would create twin tasks"
+                )
             seen.add(key)
         if p.kind == "issue_new" and not p.triage_via_aggregator_route:
             findings.append(
                 f"{p.pass_id}: issue_new triage goes through "
-                f"the aggregator's existing route")
+                f"the aggregator's existing route"
+            )
     return findings
 
 

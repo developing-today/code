@@ -6,16 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use id_worlds::world_doctor::{
-    ABSURD_FUTURE_NOW_MS, DoctorInputs, Severity, check_clock, run,
-};
-use id_worlds::world_storage::{
-    JOURNAL_FILE, MODULES_DIR, StorageError, WalkLimits, inventory,
-};
+use id_worlds::world_doctor::{ABSURD_FUTURE_NOW_MS, DoctorInputs, Severity, check_clock, run};
+use id_worlds::world_storage::{JOURNAL_FILE, MODULES_DIR, StorageError, WalkLimits, inventory};
 use id_worlds::world_template::{
-    RoleDefinition, SourcedCredential, SourcedRole, SourcedUserDatum,
-    TEMPLATE_FORMAT_VERSION, TemplateError, TemplateSource, export_template,
-    retained_entries, stripped_entries,
+    RoleDefinition, SourcedCredential, SourcedRole, SourcedUserDatum, TEMPLATE_FORMAT_VERSION,
+    TemplateError, TemplateSource, export_template, retained_entries, stripped_entries,
 };
 use proptest::prelude::*;
 
@@ -29,10 +24,8 @@ impl ScopedTempDir {
     fn new(label: &str) -> Result<Self, String> {
         let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
-        let path = std::env::temp_dir()
-            .join(format!("id-worlds-w18-{label}-{pid}-{seq}"));
-        fs::create_dir_all(&path)
-            .map_err(|err| format!("failed to create temp dir: {err}"))?;
+        let path = std::env::temp_dir().join(format!("id-worlds-w18-{label}-{pid}-{seq}"));
+        fs::create_dir_all(&path).map_err(|err| format!("failed to create temp dir: {err}"))?;
         Ok(Self { path })
     }
 

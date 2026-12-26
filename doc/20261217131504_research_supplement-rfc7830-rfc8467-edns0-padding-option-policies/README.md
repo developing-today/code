@@ -32,9 +32,9 @@ RFC 7830 intentionally omits padding-length selection. RFC 8467 (October 2018; M
 - **Encrypted Transport Only**: Padding provides traffic-analysis mitigation only when paired with encrypted transport (DoT, DoH, DoQ); adding padding over cleartext UDP/TCP wastes bandwidth and risks fragmentation without hiding query content.
 - **Covert Channel Awareness**: Because RFC 7830 requires receivers to accept arbitrary non-zero padding bytes, security monitors should note that non-zero padding payloads could be abused as a covert channel on untrusted links.
 - **DNSSEC Size Shifts**: RFC 8467 notes that wider adoption of DNSSEC-validating clients alters response-size distributions, so operators should periodically review block-length parameters against empirical packet-size telemetry.
-| Strategy | Mechanism | RFC 8467 Assessment |
-| --- | --- | --- |
-| **Block-Length Padding** | Pad messages to the next multiple of a fixed block size (e.g., 128 octets for queries, 468 octets for responses). | **RECOMMENDED**: Strongly collapses message-size cardinality with modest bandwidth overhead; keep block size below path MTU to avoid fragmentation. |
-| **Maximal-Length Padding** | Pad every message to the maximum negotiated protocol message size. | **NOT RECOMMENDED**: Maximizes size confidentiality but incurs prohibitive bandwidth and buffer cost. |
-| **Random-Length / Random-Block Padding** | Add random padding bytes or randomize block multiples. | Higher implementation complexity; requires empirical analysis and may still leak length bounds over repeated queries. |
-| **No Padding / Fixed-Length Padding** | Omit padding or add a constant number of bytes to every packet. | **Not sensible** (Appendix A): Fixed-length padding shifts all sizes by a constant offset and leaks exact original lengths. |
+  | Strategy | Mechanism | RFC 8467 Assessment |
+  | --- | --- | --- |
+  | **Block-Length Padding** | Pad messages to the next multiple of a fixed block size (e.g., 128 octets for queries, 468 octets for responses). | **RECOMMENDED**: Strongly collapses message-size cardinality with modest bandwidth overhead; keep block size below path MTU to avoid fragmentation. |
+  | **Maximal-Length Padding** | Pad every message to the maximum negotiated protocol message size. | **NOT RECOMMENDED**: Maximizes size confidentiality but incurs prohibitive bandwidth and buffer cost. |
+  | **Random-Length / Random-Block Padding** | Add random padding bytes or randomize block multiples. | Higher implementation complexity; requires empirical analysis and may still leak length bounds over repeated queries. |
+  | **No Padding / Fixed-Length Padding** | Omit padding or add a constant number of bytes to every packet. | **Not sensible** (Appendix A): Fixed-length padding shifts all sizes by a constant offset and leaks exact original lengths. |

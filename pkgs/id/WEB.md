@@ -118,43 +118,28 @@ web/
 crates/id-web/src/
 ├── lib.rs                # Crate root and public module exports
 ├── routes.rs, routes/    # Router construction (Explorer, per-app, program-only) and file CRUD handlers
-├── lib.rs                # Router construction (Explorer, per-app, program-only)
-├── routes.rs, routes/    # Axum route handlers (file CRUD, tags, rename, copy)
 ├── security.rs           # Host allow-list, Origin check, token gate (every route)
-├── collab.rs, collab_steps.rs # WebSocket collaboration server and Rust step validator
 ├── collab.rs, collab/    # WebSocket collaboration server
 ├── collab_steps.rs       # Rust ProseMirror step validator
-├── collab.rs             # WebSocket collaboration server
 ├── tags_ws.rs            # WebSocket tag change broadcast
 ├── world_ws.rs           # World session bridge WebSocket and HTTPS session fallback
-├── world_locks.rs        # World lock and tag HTTP routes (/api/world/{world}/locks*, /tags*)
-├── world_ws.rs           # World session bridge WebSocket + HTTPS fallback
-├── world_locks.rs        # World lock and subject tag HTTP routes
-├── world_ws.rs           # World session bridge WebSocket & HTTP routes
-├── world_locks.rs        # World admission locks & tag routes (#21488)
-├── world_ws.rs           # World session bridge WebSocket
+├── world_ws_profile.rs   # id.postcard.v1 profile negotiation and TLV enforcement for world_ws
+├── world_locks.rs        # World admission locks and subject tag HTTP routes (/api/world/{world}/locks*, /tags*)
 ├── templates.rs          # HTML template rendering
 ├── assets.rs             # rust-embed static serving
 ├── content_mode.rs       # Content type detection
 ├── markdown.rs, markdown/ # Markdown rendering with syntax highlighting
 ├── home.rs               # Home page and feed
-├── default_home/, default_home_routes/ # Default home, hosting console, and app surface routes
-├── default_home/, default_home_routes/ # Default-home app, stream, viewer, and compat routes
-├── default_home/, default_home_routes/ # Default home & app surface routers
+├── default_home/, default_home_routes/ # Default home, hosting console, viewer, and app surface routes
 ├── explore.rs            # Script-free directory explorer (/explore)
-├── registry.rs           # Signed registry read routes (/api/registry/*)
+├── registry.rs           # Signed public registry read routes (/api/registry/*)
 ├── gallery.rs            # Program gallery routes (/api/gallery/*)
-├── registry.rs           # Public registry list routes (/api/registry/*)
-├── login_http.rs         # Optional keyless-custody CBOR login router (not in default router)
-├── gallery.rs            # Program gallery routes
-├── registry.rs           # Public registry endpoint routes (#18467)
 ├── runs.rs               # POST /v1/runs: argv parity, SSE output, app loader
 ├── sessions.rs           # /v1/sessions: event log, input frames, replay, socket
 ├── presentation.rs       # App assets, offline bundles, single-file HTML
 ├── groups.rs             # Groups page
 ├── identity.rs           # Web client identity routes
-├── login_http.rs         # Browser login HTTP surface
-├── login_http.rs         # HTTP login helpers
+├── login_http.rs         # Optional keyless-custody CBOR login router (not in default router)
 ├── admission.rs          # Admission checks
 ├── idempotency.rs        # Idempotency key handling
 ├── problem.rs            # RFC 9457 Problem Details responses
@@ -168,21 +153,17 @@ crates/id-web/src/
 e2e/
 ├── playwright.config.ts        # 3-mode config: local / nix sandbox / VM test
 └── tests/
-    ├── explorer-small-screen.spec.ts  # 1 small-screen explorer layout test
-    ├── file-batch.spec.ts             # 2 bulk file operation tests
-    ├── offline-drafts.spec.ts         # 2 offline draft persistence tests
-    ├── offline-service-worker.spec.ts # 3 service worker offline-shell tests
     ├── autosave.spec.ts               # 7 autosave tests
     ├── basic.spec.ts                  # 20 UI fundamental tests
     ├── editor-features.spec.ts        # 49 editor feature tests (syntax, lines, wrap, search, etc.)
-    ├── explorer-small-screen.spec.ts  # 1 small-screen file explorer test
-    ├── file-batch.spec.ts             # 2 batch file operation tests
+    ├── explorer-small-screen.spec.ts  # 1 small-screen explorer layout test
+    ├── file-batch.spec.ts             # 2 bulk file operation tests
     ├── file-create-ready.spec.ts      # 2 file creation readiness tests
     ├── file-operations.spec.ts        # 20 tag CRUD, rename, copy, delete, search, theme tests
     ├── hosting-persistence.spec.ts    # 1 hosting persistence test
     ├── navigation.spec.ts             # 17 settings, peers, SPA nav, browser history tests
-    ├── offline-drafts.spec.ts         # 2 offline draft tests
-    ├── offline-service-worker.spec.ts # 3 offline service worker tests
+    ├── offline-drafts.spec.ts         # 1 offline draft persistence test
+    ├── offline-service-worker.spec.ts # 3 service worker offline-shell tests
     ├── route-helpers.ts               # Shared Playwright route helpers
     └── websocket.spec.ts              # 22 WS + collaboration tests
 ```
@@ -366,9 +347,7 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/api/restore`             | POST      | Restore deleted file (404 if missing, 409 if not deleted) |
 | `/api/hard-delete`         | POST      | Permanently delete file                                   |
 | `/api/upload`              | POST      | Image upload (multipart, route-scoped body limit)         |
-| `/api/blobs/upload`        | POST      | Streaming blob upload (body limit disabled, O(1) RAM)     |
-| `/api/blobs/upload`        | POST      | Streaming blob upload (`DefaultBodyLimit::disable()`)     |
-| `/api/blobs/upload`        | POST      | Streaming blob upload (body limit disabled)               |
+| `/api/blobs/upload`        | POST      | Streaming blob upload (`DefaultBodyLimit::disable()`, O(1) RAM) |
 | `/api/images`              | GET       | Image listing, paged                                      |
 | `/api/tags`                | GET       | Get tags for a file                                       |
 | `/api/tags`                | POST      | Set a tag                                                 |
@@ -379,9 +358,21 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/api/identity/name`       | POST      | Update the identity display name                          |
 | `/api/seitan/invite`       | POST      | Seitan admission: create an invite                        |
 | `/api/seitan/admit`        | POST      | Seitan admission: admit with an invite                    |
-| `/sw.js`                   | GET       | Offline-shell service worker (#13918)                     |
 | `/sw.js`                   | GET       | Offline-shell service worker (#13918), root scope         |
 | `/assets/{*path}`          | GET       | Static assets                                             |
+
+### Backup API (`IDBUNDLE/2`)
+
+Mounted by `crates/id-web/src/default_home_routes/persistence_backup/` (`verify` and `restore` cap raw `IDBUNDLE/2` HTTP uploads at 16 MiB):
+
+| Route                            | Method | Description                                                                            |
+| -------------------------------- | ------ | -------------------------------------------------------------------------------------- |
+| `/api/backup/create`             | POST   | Create a verified `IDBUNDLE/2` backup archive                                          |
+| `/api/backup/list`               | GET    | List stored backup archives                                                            |
+| `/api/backup/{backup_id}/download` | GET  | Download a stored `IDBUNDLE/2` backup archive                                          |
+| `/api/backup/{backup_id}`        | DELETE | Delete a stored backup archive                                                         |
+| `/api/backup/verify`             | POST   | Verify an uploaded `IDBUNDLE/2` archive (optional `?store=1` to persist in catalog)    |
+| `/api/backup/restore`            | POST   | Atomically restore an `IDBUNDLE/2` archive (optional `?no_auto_pin=1` host sovereignty) |
 
 ### World bridge
 

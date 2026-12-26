@@ -13,17 +13,17 @@
 //! `tests/android_dependency_boundary.rs` check enforces that boundary;
 //! keep it green when changing dependencies.
 //!
-//! Exported modules:
-//! - [`session`]: transport-free authenticated client session against a
-//!   test world.
-//! - [`enrollment`]: slice-2 Android Keystore/StrongBox storage posture
-//!   and secret-lifetime spike types (`#15842`).
-//! - [`journal`]: slice-3 local journal (the existing `LocalEvents`
+//! Exported modules cover:
+//! - [`session`]: transport-free challenge/response authenticated
+//!   client session against a test world;
+//! - [`enrollment`]: Slice 2 Android Keystore/StrongBox storage-posture
+//!   spike types (`#7938` child `#15842`);
+//! - [`journal`]: Slice 3 local journal (the existing `LocalEvents`
 //!   store, no second schema) and reconnect sync over the existing
 //!   range-sync seam, with a save shown as synchronized only after a
-//!   clean session confirms the peer holds it.
-//! - [`supervisor`]: foreground scheduler for a whole, explicitly shared
-//!   journal.
+//!   clean session confirms the peer holds it;
+//! - [`supervisor`]: foreground scheduler for a whole, explicitly
+//!   shared journal.
 //!
 //! No world hosting, remote-drive integration, recovery semantics,
 //! phone-provider surfaces, push service, or background-presence promise

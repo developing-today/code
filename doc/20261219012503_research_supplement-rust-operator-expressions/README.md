@@ -33,11 +33,12 @@ Signed integers in Rust always use two's complement representation. Arithmetic o
 1. **Never assume `-C overflow-checks=no` eliminates arithmetic panics**: signed `MIN / -1` and `MIN % -1` still panic unconditionally; guard divisor/dividend or use `checked_div`/`checked_rem`.
 2. **Use `&raw const` / `&raw mut` instead of `&expr as *const _`** whenever taking pointers to packed struct fields or uninitialized memory to avoid UB from creating an invalid intermediate reference.
 3. **Prefer `checked_*` / `saturating_*` / `wrapping_*` at protocol boundaries** so release-mode wrapping never silently corrupts lengths, sequence numbers, or offsets.
-  - The Rust Reference, *Operator expressions*, https://doc.rust-lang.org/reference/expressions/operator-expr.html
-  - The Rust Reference, *Behavior not considered unsafe* (Integer overflow), https://doc.rust-lang.org/reference/behavior-not-considered-unsafe.html
-| Operation | Overflow Condition | Behavior with `-C overflow-checks=no` |
-| --- | --- | --- |
-| `+`, `*`, binary `-` | Result outside `[T::MIN, T::MAX]`. | Wraps in two's complement. |
-| Unary `-` | Applied to `T::MIN` of a signed integer (except standalone/grouped literal expressions). | Leaves value unchanged (`T::MIN`). |
-| `/` and `%` | `T::MIN / -1` or `T::MIN % -1` for signed integers. | **Still panics** even when `-C overflow-checks` is disabled (for legacy/CPU trap reasons). |
-| `<<` and `>>` | RHS `>= bit_width(LHS)` or negative RHS. | Masks shift count (in release) / panics (with overflow checks). |
+
+- The Rust Reference, _Operator expressions_, https://doc.rust-lang.org/reference/expressions/operator-expr.html
+- The Rust Reference, _Behavior not considered unsafe_ (Integer overflow), https://doc.rust-lang.org/reference/behavior-not-considered-unsafe.html
+  | Operation | Overflow Condition | Behavior with `-C overflow-checks=no` |
+  | --- | --- | --- |
+  | `+`, `*`, binary `-` | Result outside `[T::MIN, T::MAX]`. | Wraps in two's complement. |
+  | Unary `-` | Applied to `T::MIN` of a signed integer (except standalone/grouped literal expressions). | Leaves value unchanged (`T::MIN`). |
+  | `/` and `%` | `T::MIN / -1` or `T::MIN % -1` for signed integers. | **Still panics** even when `-C overflow-checks` is disabled (for legacy/CPU trap reasons). |
+  | `<<` and `>>` | RHS `>= bit_width(LHS)` or negative RHS. | Masks shift count (in release) / panics (with overflow checks). |

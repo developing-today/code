@@ -209,8 +209,8 @@ fn core_conformance_kit_emits_exact_28_case_matrix_for_shipped_declarations() ->
             13
         );
 
-        let json =
-            serde_json::to_string(&first).map_err(|err| format!("serialize report failed: {err}"))?;
+        let json = serde_json::to_string(&first)
+            .map_err(|err| format!("serialize report failed: {err}"))?;
         let decoded: ConformanceReport = serde_json::from_str(&json)
             .map_err(|err| format!("deserialize report failed: {err}"))?;
         assert_eq!(decoded, first);
@@ -297,8 +297,7 @@ fn conformance_report_all_passed_and_exact_matrix_fail_closed() {
 
 #[test]
 fn unregistered_offered_capability_fails_declaration_matrix_case() {
-    let mut decl =
-        roc_world_platform_declaration(ProviderIdentity([21_u8; 32]), 1, 1_700_000_000);
+    let mut decl = roc_world_platform_declaration(ProviderIdentity([21_u8; 32]), 1, 1_700_000_000);
     decl.offered_capabilities
         .push("nonexistent.cap.probe".to_owned());
 

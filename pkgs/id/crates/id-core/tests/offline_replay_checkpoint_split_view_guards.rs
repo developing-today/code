@@ -11,9 +11,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_core::content_id::raw_content_id;
-use id_core::graph::checkpoint_split_view::{
-    HeadComparison, compare_checkpoint_heads,
-};
+use id_core::graph::checkpoint_split_view::{HeadComparison, compare_checkpoint_heads};
 use id_core::graph::journal::{JournalCheckpoint, WitnessAttestation};
 use id_core::id_shape::DIGEST_BYTES;
 use id_core::signed_envelope::EnvelopeId;
@@ -50,11 +48,23 @@ fn attest(mut cp: JournalCheckpoint, witnesses: &[&SigningKey]) -> JournalCheckp
 #[test]
 fn split_view_rejects_cross_journal_confusion_even_with_shared_witnesses() {
     let shared_witness = witness(11);
-    let a = attest(checkpoint(b"journal-alpha", 8, b"e8-a", 1), &[&shared_witness]);
-    let b = attest(checkpoint(b"journal-beta", 8, b"e8-b", 2), &[&shared_witness]);
+    let a = attest(
+        checkpoint(b"journal-alpha", 8, b"e8-a", 1),
+        &[&shared_witness],
+    );
+    let b = attest(
+        checkpoint(b"journal-beta", 8, b"e8-b", 2),
+        &[&shared_witness],
+    );
 
-    assert_eq!(compare_checkpoint_heads(&a, &b), HeadComparison::DifferentJournals);
-    assert_eq!(compare_checkpoint_heads(&b, &a), HeadComparison::DifferentJournals);
+    assert_eq!(
+        compare_checkpoint_heads(&a, &b),
+        HeadComparison::DifferentJournals
+    );
+    assert_eq!(
+        compare_checkpoint_heads(&b, &a),
+        HeadComparison::DifferentJournals
+    );
 }
 
 #[test]
@@ -120,16 +130,26 @@ fn split_view_filters_forged_and_corrupted_witness_attestations() {
 #[test]
 fn split_view_deduplicates_repeated_witness_attestations() {
     let equivocator = witness(31);
-    let mut a = attest(checkpoint(b"journal-dup", 6, b"e6-a", 0x30), &[&equivocator]);
+    let mut a = attest(
+        checkpoint(b"journal-dup", 6, b"e6-a", 0x30),
+        &[&equivocator],
+    );
     let dup = a.witness_sigs[0];
     a.witness_sigs.push(dup);
-    let b = attest(checkpoint(b"journal-dup", 6, b"e6-b", 0x31), &[&equivocator]);
+    let b = attest(
+        checkpoint(b"journal-dup", 6, b"e6-b", 0x31),
+        &[&equivocator],
+    );
 
     let HeadComparison::SplitView(proof) = compare_checkpoint_heads(&a, &b) else {
         panic!("expected SplitView");
     };
     assert_eq!(proof.equivocating_witnesses.len(), 1);
-    assert!(proof.equivocating_witnesses.contains(&equivocator.verifying_key().to_bytes()));
+    assert!(
+        proof
+            .equivocating_witnesses
+            .contains(&equivocator.verifying_key().to_bytes())
+    );
 }
 
 #[test]
@@ -138,7 +158,10 @@ fn split_view_distinguishes_metadata_differences_from_history_divergence() {
     let mut meta_only = base.clone();
     meta_only.prev_checkpoint_id = Some(eid(b"prev-cp-8"));
     meta_only.state_snapshot = Some(eid(b"snapshot-9"));
-    assert_eq!(compare_checkpoint_heads(&base, &meta_only), HeadComparison::Agree);
+    assert_eq!(
+        compare_checkpoint_heads(&base, &meta_only),
+        HeadComparison::Agree
+    );
 
     let acc_diff = checkpoint(b"journal-meta", 9, b"e9", 0x45);
     assert!(matches!(

@@ -4,7 +4,6 @@ PoC for developing-today/code#2271 (from the #2057 design): run one example
 world **unmodified** in a Worker isolate (workerd / Durable Object with a
 SQLite journal) and prove **journal equality** against the native wasmtime
 host (`pkgs/id/crates/id-worlds/src/sandbox.rs`): per-step `(view, records, snapshot)` +
-host (`pkgs/id/src/sandbox.rs`): per-step `(view, records, snapshot)` +
 snapshot hash over an identical scripted input sequence, including a forced
 cold start mid-sequence.
 
@@ -50,17 +49,12 @@ evolution only, never on execution-budget behaviour.
   import wrangler's `CompiledWasm` `.wasm` binding as a `WebAssembly.Module`)
   with a one-shot post-update view failure and asserts the next step, single
   journal row, and cold-start restore contain only the successful event. Run
-  all four smoke checks with `npm run smoke`, or only this regression with
-  `npm run post-update-failure` (Node ≥ 22, no install needed for the smokes;
-  `package.json` also provides `npm run do-cold-start` and `npm run typecheck`).
-  `WorldObject` directly with a one-shot post-update view failure and asserts
-  the next step, single journal row, and cold-start restore contain only the
-  successful event. Run all four smokes (`counter-smoke.mjs`,
-  `participant-clamp.mjs`, `post-update-failure.mjs`,
-  `participant-validation.mjs`) with `npm run smoke`, or only this regression
-  with `npm run post-update-failure` (Node ≥ 22, no install needed for the
-  smokes). Other `package.json` scripts: `npm run dev` (`wrangler dev`),
-  `npm run typecheck` (`tsc --noEmit`), and `npm run do-cold-start`.
+  all four smokes (`counter-smoke.mjs`, `participant-clamp.mjs`,
+  `post-update-failure.mjs`, `participant-validation.mjs`) with
+  `npm run smoke`, or only this regression with `npm run post-update-failure`
+  (Node ≥ 22, no install needed for the smokes). Other `package.json` scripts:
+  `npm run dev` (`wrangler dev`), `npm run typecheck` (`tsc --noEmit`), and
+  `npm run do-cold-start`.
 
 - `smoke/compiled-wasm-loader.mjs` — Node ESM loader hook used by
   `smoke/post-update-failure.mjs` so Node can import Wrangler's `CompiledWasm`

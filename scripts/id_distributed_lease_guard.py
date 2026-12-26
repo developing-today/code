@@ -9,6 +9,7 @@ explicit cancellation, optional delegated renewal service. Local user
 ownership and local petnames are permanently non-expiring and must
 never be leased.
 """
+
 import sys
 
 LEASED_SCOPES = {"capability", "grant", "session", "namespace"}

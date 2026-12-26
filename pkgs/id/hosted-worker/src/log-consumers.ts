@@ -279,7 +279,12 @@ export class LogConsumers {
 
   /** Extend a live lease held by `member` so long-running batches do not
    * expire mid-flight and trigger duplicate redelivery. */
-  async renew(group: string, member: string, leaseId: string, leaseMs = DEFAULT_LEASE_MS): Promise<RenewResult> {
+  async renew(
+    group: string,
+    member: string,
+    leaseId: string,
+    leaseMs = DEFAULT_LEASE_MS,
+  ): Promise<RenewResult> {
     checkGroup(group);
     checkMember(member);
     if (!Number.isSafeInteger(leaseMs) || leaseMs < 1 || leaseMs > MAX_LEASE_MS) {
@@ -382,7 +387,9 @@ export class LogConsumers {
   async summary(): Promise<ConsumerFleetSummary> {
     const [head, rows] = await Promise.all([
       this.log.logHead(),
-      this.sql.all(`SELECT committed, lease_until FROM bridge_consumer_groups`),
+      this.sql.all(
+        `SELECT committed, lease_until FROM bridge_consumer_groups`,
+      ),
     ]);
     const now = this.now();
     let activeLeaseCount = 0;
@@ -403,6 +410,39 @@ export class LogConsumers {
       maxLag,
       head,
     };
+  }
+
+  /** Delete a decommissioned consumer group so its frozen cursor no longer
+   * inflates fleet lag metrics. Returns true when a group was removed. */
+  async deleteGroup(group: string): Promise<boolean> {
+    checkGroup(group);
+    if ((await this.row(group)) === null) return false;
+    await this.sql.run(`DELETE FROM bridge_consumer_groups WHERE group_id = ?`, group);
+    return true;
+  }
+
+  /** Return consumer groups with lag >= `minLag`, ordered by highest lag first
+   * then group_id ascending, capped to `limit` (1..MAX_POLL) for operator triage. */
+  async laggingGroups(minLag = 1, limit = MAX_POLL): Promise<GroupState[]> {
+    if (!Number.isSafeInteger(minLag) || minLag < 0) {
+      throw new ConsumerError("invalid_offset", "minLag must be a non-negative safe integer");
+    }
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_POLL) {
+      throw new ConsumerError("invalid_limit", `limit must be 1..${MAX_POLL}`);
+    }
+    const [head, rows] = await Promise.all([
+      this.log.logHead(),
+      this.sql.all(
+        `SELECT group_id, committed, lease_id, lease_holder, lease_until, lease_from, lease_to
+           FROM bridge_consumer_groups`,
+      ),
+    ]);
+    const now = this.now();
+    return rows
+      .map((r) => this.describe(String(r.group_id), toRow(r), head, now))
+      .filter((state) => state.lag >= minLag)
+      .sort((a, b) => b.lag - a.lag || (a.group < b.group ? -1 : a.group > b.group ? 1 : 0))
+      .slice(0, limit);
   }
 
   private describe(group: string, row: GroupRow, head: number, now = this.now()): GroupState {

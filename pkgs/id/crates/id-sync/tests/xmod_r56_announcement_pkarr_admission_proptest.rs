@@ -6,9 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id_sync::admission::{BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN};
-use id_sync::announcement::{
-    Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::announcement_pkarr::{
     DEFAULT_LIFETIME_SECONDS, MAX_DNS_PACKET_BYTES, PkarrItem, Publisher, RECORD_LABEL,
     announcement_records, dns_packet, dns_packet_len, max_signed_announcement_bytes, resolve,

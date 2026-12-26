@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b659` (`code-producer-seat`)
 - **Track / Cells**: Track G (`G871-G873`)
-- **Primary Source**: IETF RFC 9622, *An Abstract Application Programming Interface (API) for Transport Services* (TAPS, January 2025) -- https://www.rfc-editor.org/info/rfc9622/
+- **Primary Source**: IETF RFC 9622, _An Abstract Application Programming Interface (API) for Transport Services_ (TAPS, January 2025) -- https://www.rfc-editor.org/info/rfc9622/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

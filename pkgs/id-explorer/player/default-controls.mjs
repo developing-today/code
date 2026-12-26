@@ -18,8 +18,9 @@
 // terminal position are remembered in localStorage.
 
 import { DEFAULT_NAV_KEYS, getHoldMode, HOLD_MODE_KEY, HOLD_MODES, installHold, setHoldMode } from "./hold.mjs";
+import { getPadStyle, PAD_STYLE_KEY, setPadStyle } from "./virtual-stick.mjs";
 
-export { DEFAULT_NAV_KEYS, getHoldMode, HOLD_MODE_KEY, HOLD_MODES, setHoldMode };
+export { DEFAULT_NAV_KEYS, getHoldMode, getPadStyle, HOLD_MODE_KEY, HOLD_MODES, PAD_STYLE_KEY, setHoldMode, setPadStyle };
 
 export const DECK_POSITION_KEY = "id-player-deck-position";
 export const TERMINAL_POSITION_KEY = "id-player-terminal-position";
@@ -74,7 +75,138 @@ export function defaultDeck({ adapted = false, kind = "text", utility = false, t
     ...CORE.map(([key, label, name]) => ({ key, label, name, group: "core", repeat: false })),
     ...declared.map(([key, label]) => ({ key, label, name: label, group: "declared", repeat: false })),
   ];
-  return { keys, declared: declared.map(([key]) => key), textBox: true, terminal: true, holdModeKey: HOLD_MODE_KEY };
+  return {
+    keys,
+    declared: declared.map(([key]) => key),
+    textBox: true,
+    terminal: true,
+    holdModeKey: HOLD_MODE_KEY,
+    padStyleKey: PAD_STYLE_KEY,
+    stickMode: "4way",
+  };
+}
+
+const DIRECTIONAL_DECK_EXCLUSIONS = new Set([
+  "abyss-ledger",
+  "pacifism",
+  "asteroids",
+  "bricks",
+  "paddle-ball",
+  "space-invaders",
+  "trio-drop",
+  "light-trails",
+  "loomdeep",
+  "chip8",
+  "basalt-borough",
+  "rhythm-lanes",
+  "dockyard-dash",
+  "lantern-karts",
+  "crank-castle",
+  "slipstream-sleds",
+]);
+
+/**
+ * Classify a set of button entries `[{ key, label }]` into a directional
+ * joystick/D-pad specification (`4way` or `2way-x`), or `null` when the
+ * pad should keep its flat/split layout.
+ */
+export function classifyDirectionalDeck(
+  entries,
+  { id = "", holdCapable = false, isDefaultDeck = false } = {},
+) {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  if (id && DIRECTIONAL_DECK_EXCLUSIONS.has(id)) return null;
+
+  const byKey = new Map();
+  for (const entry of entries) {
+    const key = typeof entry?.key === "string" ? entry.key : "";
+    if (!key || byKey.has(key)) continue;
+    byKey.set(key, String(entry?.label ?? "").trim());
+  }
+
+  if (
+    byKey.has("ArrowUp") &&
+    byKey.has("ArrowLeft") &&
+    byKey.has("ArrowDown") &&
+    byKey.has("ArrowRight")
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "ArrowUp", w: "ArrowLeft", s: "ArrowDown", e: "ArrowRight" },
+      dirKeys: ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"],
+    };
+  }
+
+  if (
+    byKey.has("w") &&
+    byKey.has("a") &&
+    byKey.has("s") &&
+    byKey.has("d") &&
+    /^(↑|up|north|tilt up)$/i.test(byKey.get("w")) &&
+    /^(↓|down|south|tilt down)$/i.test(byKey.get("s"))
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "w", w: "a", s: "s", e: "d" },
+      dirKeys: ["w", "a", "s", "d"],
+    };
+  }
+
+  if (
+    byKey.has("u") &&
+    byKey.has("l") &&
+    byKey.has("d") &&
+    byKey.has("r") &&
+    id === "sokoban"
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "u", w: "l", s: "d", e: "r" },
+      dirKeys: ["u", "l", "d", "r"],
+    };
+  }
+
+  if (
+    byKey.has("h") &&
+    byKey.has("j") &&
+    byKey.has("k") &&
+    byKey.has("l")
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "k", w: "h", s: "j", e: "l" },
+      dirKeys: ["k", "h", "j", "l"],
+    };
+  }
+
+  if (
+    byKey.has("walk-n") &&
+    byKey.has("walk-w") &&
+    byKey.has("walk-s") &&
+    byKey.has("walk-e")
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "w", w: "a", s: "s", e: "d" },
+      dirKeys: ["walk-n", "walk-w", "walk-s", "walk-e"],
+    };
+  }
+
+  if (
+    (holdCapable || isDefaultDeck) &&
+    byKey.has("a") &&
+    byKey.has("d") &&
+    /^(←|left|west|tilt left|lane left|previous)$/i.test(byKey.get("a")) &&
+    /^(→|right|east|tilt right|lane right|next)$/i.test(byKey.get("d"))
+  ) {
+    return {
+      mode: "2way-x",
+      map: { w: "a", e: "d" },
+      dirKeys: ["a", "d"],
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -90,6 +222,175 @@ export function installDefaultHold(pad, send, active = () => true, options = {})
   });
 }
 
+/**
+ * Compose a lifecycle cancellation callback for a default-deck pad so game-over,
+ * pause, modal, seat-change, and rebuild paths cancel both `installDefaultHold`
+ * repeats and any paired virtual stick or arcade controls.
+ */
+export function composeDeckCancelHold(cancelDeckHold, virtualStick = null, arcadeControls = null) {
+  const cancel = () => {
+    try { arcadeControls?.cancel?.(); } catch {}
+    try { cancelDeckHold?.(); } catch {}
+    try { virtualStick?.reset?.(); } catch {}
+  };
+  cancel.destroy = () => {
+    try { arcadeControls?.destroy?.(); } catch {}
+    try { cancelDeckHold?.destroy?.(); } catch {}
+    try { virtualStick?.destroy?.(); } catch {}
+  };
+  return cancel;
+}
+
+function buildKeyLabelMap(availableKeys) {
+  const labels = new Map();
+  if (!availableKeys) return labels;
+  try {
+    for (const item of availableKeys) {
+      if (typeof item === "string") continue;
+      if (Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "string") {
+        const key = item[0].trim().toLowerCase();
+        const label = item[1].trim();
+        if (key && label) labels.set(key, label);
+      } else if (item && typeof item === "object" && typeof item.key === "string" && typeof item.label === "string") {
+        const key = item.key.trim().toLowerCase();
+        const label = item.label.trim();
+        if (key && label) labels.set(key, label);
+      }
+    }
+  } catch {
+    // Non-iterable or malformed availableKeys simply leaves default labels.
+  }
+  return labels;
+}
+
+/**
+ * Normalize raw keyboard-centric control hints into touch-friendly phrasing
+ * when on-screen touch controls are active, leaving desktop hints intact.
+ *
+ * Pure and idempotent: safe for null/undefined/non-string input, preserves
+ * non-hint prose, and never emits broken punctuation or "undefined"/"null".
+ */
+function stripKeyboardParentheticals(text) {
+  let out = "";
+  let i = 0;
+  const re = /\(Keyboard:/gi;
+  while (i < text.length) {
+    re.lastIndex = i;
+    const m = re.exec(text);
+    if (!m) {
+      out += text.slice(i);
+      break;
+    }
+    let start = m.index;
+    while (start > i && (text[start - 1] === " " || text[start - 1] === "\t")) start--;
+    out += text.slice(i, start);
+    let end = m.index + m[0].length;
+    let depth = 1;
+    while (end < text.length && depth > 0) {
+      const ch = text[end++];
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+    }
+    // Consume a single trailing period (not an ellipsis like "...").
+    if (text[end] === "." && text[end + 1] !== ".") end++;
+    i = end;
+  }
+  return out;
+}
+
+export function normalizeControlsHint(text, { touch = false, availableKeys = null } = {}) {
+  if (typeof text !== "string") return "";
+  if (!touch) return text;
+  if (!text.trim()) return "";
+
+  const labels = buildKeyLabelMap(availableKeys);
+  const labelFor = (key, fallback) => labels.get(String(key).toLowerCase()) || fallback;
+
+  const rules = [
+    [/\s*B auto is for practice in the terminal\.?/gi, ""],
+    [/\bX starts the engine and X again cuts it\b/gi, () => `Hold or tap ${labelFor("x", "Engine")} to climb; release or tap again to fall`],
+    [/\bX toggles the engine\b/gi, () => `Tap ${labelFor("x", "Engine")} to toggle thrust`],
+    [/\[X engine\]/gi, () => `[${labelFor("x", "Engine")}]`],
+    [/\[V level\]/gi, () => `[${labelFor("v", "Level")}]`],
+    [/\[V skill\]/gi, () => `[${labelFor("v", "Skill")}]`],
+    [/\bWASD steers A\b/gi, "Left buttons steer A"],
+    [/\bIJKL steers B\b/gi, "Right buttons steer B"],
+    [/\bUse W\/S for the left paddle and I\/K for the right\b/gi, "Use the left buttons for the left paddle and the right buttons for the right"],
+    [/\bUse WASD to\b/gi, "Use the directional buttons to"],
+    [/\bUse arrow keys to\b/gi, "Use the arrow buttons to"],
+    [/\bArrow keys (move|steer)\b/gi, (_, verb) => `Arrow buttons ${verb}`],
+    [/\bWASD (moves|steers)\b/gi, (_, verb) => `Directional buttons ${verb}`],
+    [/\bA\/D move,\s*W rotates,\s*S descends and X drops\b/gi, () => `Tap Left/Right to move, ${labelFor("w", "Rotate")} to turn, ${labelFor("s", "Down")} to descend, and ${labelFor("x", "Drop")} to drop`],
+    [/\bQ\/E shift\b/gi, () => `Tap ${labelFor("q", "Q")}/${labelFor("e", "E")} to shift`],
+    [/\bA\/D steer\+go\b/gi, "Left/Right steer and go"],
+    [/\bA\/D steer\b/gi, "Tap Left/Right to steer"],
+    [/\bA\/D move\b/gi, "Tap Left/Right to move"],
+    [/\bW rotates\b/gi, () => `Tap ${labelFor("w", "Rotate")} to turn`],
+    [/\bS descends\b/gi, () => `Tap ${labelFor("s", "Down")} to descend`],
+    [/\bX drops\b/gi, () => `Tap ${labelFor("x", "Drop")} to drop`],
+    [/\bW go\b/gi, () => `${labelFor("w", "Go")} to accelerate`],
+    [/\bS brake\b/gi, () => `${labelFor("s", "Brake")} to slow down`],
+    [/\bX boost\b/gi, () => `${labelFor("x", "Boost")} for speed`],
+    [/\bX engine\b/gi, () => `Tap ${labelFor("x", "Engine")}`],
+    [/\bV (level|skill) before play\b/gi, (_, kind) => `Choose ${labelFor("v", kind[0].toUpperCase() + kind.slice(1).toLowerCase())} before play`],
+    [/\bPress Enter to ([a-z]+)\b/gi, (_, verb) => {
+      const lbl = labelFor("enter", "Confirm");
+      return lbl.toLowerCase() === verb.toLowerCase() ? `Tap ${lbl}` : `Tap ${lbl} to ${verb}`;
+    }],
+    [/\bPress Enter\b/gi, "Tap the button"],
+    [/\bPress Space to ([a-z]+)\b/gi, (_, verb) => `Tap ${labelFor(" ", "Action")} to ${verb}`],
+    [/\bPress ([A-Z0-9]) to ([a-z]+)\b/gi, (_, key, verb) => `Tap ${labelFor(key, key.toUpperCase())} to ${verb}`],
+  ];
+
+  // Single-pass unified alternation prevents later rules from rewriting custom availableKeys labels.
+  const compiled = [];
+  let nextGroup = 1;
+  for (const [re, replacement] of rules) {
+    const captureCount = new RegExp(`${re.source}|`).exec("").length - 1;
+    compiled.push({ start: nextGroup, count: captureCount, replacement });
+    nextGroup += 1 + captureCount;
+  }
+  const combinedRe = new RegExp(rules.map(([re]) => `(${re.source})`).join("|"), "gi");
+
+  let out = stripKeyboardParentheticals(text).replace(combinedRe, (...args) => {
+    const match = args[0];
+    const offset = args[args.length - 2];
+    const src = args[args.length - 1];
+    for (const rule of compiled) {
+      if (args[rule.start] === undefined) continue;
+      const subArgs = [match, ...args.slice(rule.start + 1, rule.start + 1 + rule.count)];
+      const result = typeof rule.replacement === "function"
+        ? rule.replacement(...subArgs)
+        : rule.replacement;
+      if (result === "") return "";
+      const before = src.slice(0, offset);
+      const after = src.slice(offset + match.length);
+      if (/^Tap\s+/i.test(result) && /\bTap\s+$/i.test(before)) return match;
+      const suffixMatch = result.match(/(\s+(?:to\s+(?:climb; release or tap again to fall|toggle thrust|accelerate|slow down|shift|move|steer|turn|descend|drop|[a-z]+)|for\s+speed))$/i);
+      if (suffixMatch && after.toLowerCase().startsWith(suffixMatch[1].toLowerCase())) {
+        return match;
+      }
+      return result;
+    }
+    return match;
+  });
+
+  // Clean line-by-line while preserving deliberate newlines and double-space columns.
+  out = out
+    .split("\n")
+    .map(line => line
+      .replace(/[ \t]{3,}/g, "  ")
+      .replace(/\s+([,.;:!?])/g, "$1")
+      .replace(/([,;:!?])(?:\s*[,.;:!?])+/g, "$1")
+      .replace(/^\s*[,;:]\s*/, "")
+      .replace(/[,;:]\s*$/, "")
+      .trim())
+    .filter((line, i, arr) => line.length > 0 || (i > 0 && i < arr.length - 1))
+    .join("\n")
+    .trim();
+
+  return out || "Tap the controls below to play.";
+}
 
 /**
  * Re-parse declared actions from a fresh paint. Games declare actions
@@ -111,11 +412,12 @@ export function declaredDeckUpdate(current, text, taken = []) {
  * Consecutive identical views collapse; trims are named in the text.
  */
 export function createTranscript(limit = 1000) {
+  const cap = Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : 1000;
   const entries = [];
   let trimmed = 0;
   const push = entry => {
     entries.push(entry);
-    while (entries.length > limit) { entries.shift(); trimmed++; }
+    while (entries.length > cap) { entries.shift(); trimmed++; }
   };
   return {
     command(text) {
@@ -258,24 +560,56 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
   place(lastPos);
 
   let drag = null;
-  bar.addEventListener("pointerdown", event => {
-    if (event.target.closest?.("button") || event.button > 0) return;
-    const rect = panel.getBoundingClientRect();
-    drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
-    bar.setPointerCapture?.(event.pointerId);
-  });
-  bar.addEventListener("pointermove", event => {
-    if (drag) place({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });
-  });
-  const drop = () => {
+  const onDragMove = event => {
     if (!drag) return;
-    drag = null;
-    const rect = panel.getBoundingClientRect();
-    const at = place({ x: rect.left, y: rect.top });
-    store.set(TERMINAL_POSITION_KEY, JSON.stringify(at));
+    const pid = event.pointerId ?? 0;
+    if (pid !== drag.id) return;
+    place({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });
   };
-  bar.addEventListener("pointerup", drop);
-  bar.addEventListener("pointercancel", drop);
+  const detachDragListeners = () => {
+    win?.removeEventListener?.("pointermove", onDragMove);
+    win?.removeEventListener?.("pointerup", onDragEnd);
+    win?.removeEventListener?.("pointercancel", onDragEnd);
+    win?.removeEventListener?.("blur", onDragCancel);
+    win?.removeEventListener?.("pagehide", onDragCancel);
+    doc?.removeEventListener?.("visibilitychange", onDragVisibility);
+  };
+  const drop = (persist = true) => {
+    if (!drag) return;
+    const pid = drag.id;
+    drag = null;
+    detachDragListeners();
+    try { bar.releasePointerCapture?.(pid); } catch {}
+    if (persist) {
+      const rect = panel.getBoundingClientRect();
+      const at = place({ x: rect.left, y: rect.top });
+      store.set(TERMINAL_POSITION_KEY, JSON.stringify(at));
+    }
+  };
+  const onDragEnd = event => {
+    if (!drag) return;
+    if (event && event.pointerId !== undefined && event.pointerId !== drag.id) return;
+    drop(true);
+  };
+  const onDragCancel = () => drop(true);
+  const onDragVisibility = () => { if (doc?.hidden) drop(true); };
+  bar.addEventListener("pointerdown", event => {
+    if (drag || event.target.closest?.("button") || event.button > 0) return;
+    const rect = panel.getBoundingClientRect();
+    const pid = event.pointerId ?? 0;
+    drag = { id: pid, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+    win?.addEventListener?.("pointermove", onDragMove);
+    win?.addEventListener?.("pointerup", onDragEnd);
+    win?.addEventListener?.("pointercancel", onDragEnd);
+    win?.addEventListener?.("blur", onDragCancel);
+    win?.addEventListener?.("pagehide", onDragCancel);
+    doc?.addEventListener?.("visibilitychange", onDragVisibility);
+    try { bar.setPointerCapture?.(pid); } catch {}
+  });
+  bar.addEventListener("pointermove", onDragMove);
+  bar.addEventListener("pointerup", onDragEnd);
+  bar.addEventListener("pointercancel", onDragEnd);
+  bar.addEventListener("lostpointercapture", onDragEnd);
 
   // Full transcript, not a view tail: commands, whole responses, and
   // every distinct painted view (via note()), copyable and capped.
@@ -349,7 +683,7 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
       place(parseTerminalPosition(store.get(TERMINAL_POSITION_KEY)) ?? lastPos);
       input.focus?.({ preventScroll: true });
     } else {
-      drag = null;
+      drop(false);
       detachOpenListeners();
       if (wasOpen) {
         const target = opener && opener.isConnected ? opener : lastOpener;
@@ -369,7 +703,7 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
     panel,
     get open() { return !panel.hidden; },
     destroy() {
-      drag = null;
+      drop(false);
       detachOpenListeners();
       panel.remove();
     },

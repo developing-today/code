@@ -835,9 +835,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
         errors.append("both --formulas-json and --ops-json must be supplied together")
     elif args.formulas_json is not None and args.ops_json is not None:
         if not args.formulas_json.strip() or not args.ops_json.strip():
-            errors.append(
-                "--formulas-json and --ops-json must be non-empty file paths"
-            )
+            errors.append("--formulas-json and --ops-json must be non-empty file paths")
         else:
             formulas_map = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
             ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))

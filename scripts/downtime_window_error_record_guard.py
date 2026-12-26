@@ -6,6 +6,7 @@ published accuracy record must carry predicted and realized windows,
 start/end/overlap errors derived from them (not asserted), an as-of
 moment before the episode, and a link into the accuracy ledger.
 """
+
 from __future__ import annotations
 
 
@@ -66,7 +67,8 @@ def _good() -> dict:
 
 def main() -> int:
     assert validate(_good()) == []
-    bad = _good(); bad["as_of"] = 15.0
+    bad = _good()
+    bad["as_of"] = 15.0
     assert any("lookahead" in f for f in validate(bad))
     print("downtime_window_error_record_guard self-check ok")
     return 0

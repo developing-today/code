@@ -35,4 +35,4 @@ When a Pod specifies `spec.volumes[*].ephemeral.volumeClaimTemplate`, the kube-c
   2. Verify pre-existing PVC name collision (owned by another resource or unowned) prevents hijacking and emits a conflict event.
   3. Verify CSI ephemeral volume mount rejects a `CSIDriver` whose `volumeLifecycleModes` omits `Ephemeral`.
   4. Verify `emptyDir.medium: Memory` enforces container memory limits rather than disk `ephemeral-storage` limits.
-- **Primary Source**: Kubernetes Documentation, *Ephemeral Volumes* -- https://kubernetes.io/docs/concepts/storage/ephemeral-volumes/
+- **Primary Source**: Kubernetes Documentation, _Ephemeral Volumes_ -- https://kubernetes.io/docs/concepts/storage/ephemeral-volumes/

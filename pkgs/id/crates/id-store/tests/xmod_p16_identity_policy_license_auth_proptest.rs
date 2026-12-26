@@ -7,9 +7,7 @@
 use id_store::identity::{
     IDENTITY_KIND, age_lower_bound_ms, display_identity, is_identity_kind, pseudonym,
 };
-use id_store::license_evidence::{
-    LicenseDetection, LicenseEvidence, LicenseEvidenceStatus,
-};
+use id_store::license_evidence::{LicenseDetection, LicenseEvidence, LicenseEvidenceStatus};
 use id_store::note_checkpoints::{GroupRoles, NoteAccess, NoteRole};
 use id_store::read_authority::{ReadDefaults, ReadLevel, resolve_read, role_for};
 use proptest::prelude::*;

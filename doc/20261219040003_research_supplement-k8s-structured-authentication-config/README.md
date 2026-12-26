@@ -28,6 +28,6 @@ Each `JWTAuthenticator` evaluates tokens through three declarative stages using 
 
 - Always include `userValidationRules` rejecting `system:` usernames and groups on external OIDC authenticators to prevent privilege escalation into built-in cluster roles.
 - Explicitly set `username.claim` and `username.prefix` when migrating from legacy `--oidc-*` flags, since no implicit `sub` fallback applies.
-  - Kubernetes Reference Documentation, *Authenticating*: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
-  - Kubernetes API Reference, *kube-apiserver Configuration (v1)*: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1/
-  - Kubernetes API Reference, *kube-apiserver Configuration (v1beta1)*: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1beta1/
+  - Kubernetes Reference Documentation, _Authenticating_: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
+  - Kubernetes API Reference, _kube-apiserver Configuration (v1)_: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1/
+  - Kubernetes API Reference, _kube-apiserver Configuration (v1beta1)_: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1beta1/

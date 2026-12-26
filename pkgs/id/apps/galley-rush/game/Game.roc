@@ -23,6 +23,7 @@ Model : {
     streak : U64,
     best_streak : U64,
     notice : Str,
+    solo : Bool,
 }
 
 Game := {}. {
@@ -65,22 +66,47 @@ init = |seed| {
     streak: 0,
     best_streak: 0,
     notice: "",
+    solo: Bool.False,
 }
 
 ## No clock subscription: every key, touch or line command is one manual step.
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    event = RocText.trim(raw)
-    if event == "reset" or event == "RESET" or event == "r" or event == "R" {
-        init(model.seed)
-    } else if model.done {
+    event = canonical(raw)
+    if event == "" {
+        # Empty line / keepalive: never drops a pending claim or a paid hint.
         model
-    } else if event == "tab" or event == "next" or event == "p" {
+    } else if event == "reset" or event == "r" {
+        { ..init(model.seed), solo: model.solo }
+    } else if model.done and (event == "next" or event == "n") {
+        { ..init(model.seed + 1), solo: model.solo }
+    } else if model.done {
+        # Pointer presses/drags stay silent; typed play gets directions.
+        if Str.starts_with(event, "{") { model }
+        else { { ..model, notice: "Service complete — [Next] new shift or [Reset] replay this seed." } }
+    } else if event == "next" or event == "n" {
+        { ..model, notice: "Next shift unlocks after ticket ${round_limit.to_str()} — finish this service first." }
+    } else if event == "solo" or event == "duo" {
+        # Cook mode is setup, not a mid-shift dodge: solo's CPU is reliable
+        # early but foolable in rush rounds, so switching after ticket one
+        # would let a player take both halves of the bargain.
+        if model.baked > 0 or model.claim_a != claim_none or model.claim_b != claim_none {
+            { ..model, notice: "Cook mode locks once service starts — [Reset] to change it." }
+        } else if event == "duo" {
+            { ..model, solo: Bool.False, notice: "Two cooks: both lock a dish." }
+        } else {
+            { ..model, solo: !model.solo, notice: if model.solo { "Two cooks: both lock a dish." } else { "Solo: the CPU cook locks with you (rush clues can fool it)." } }
+        }
+    } else if event == "hint" or event == "h" {
+        if Str.contains(model.notice, "Hint:") { model }
+        else if model.points < 25 { { ..model, notice: "Hint costs 25 pts — you have ${model.points.to_str()}. Match a ticket first." } }
+        else { { ..model, points: model.points - 25, notice: "Hint: ${ticket_clue(ticket(model))} means ${recipe_name(ticket(model))}. (-25 pts)" } }
+    } else if event == "tab" or event == "swap" or event == "p" {
         # A cook who has locked a dish is done until the round settles.
         if model.claim_a == claim_none and model.claim_b == claim_none {
             { ..model, active: 1 - model.active }
         } else {
-            model
+            { ..model, notice: "A cook already locked — the other cook must choose Soup, Stew or Tart." }
         }
     } else {
         command = named_claim(event)
@@ -94,13 +120,23 @@ update = |model, _pid, raw| {
                 pointer_recipe = click_recipe(event)
                 if pointer_recipe <= 2 {
                     record_claim(model, model.active, pointer_recipe)
-                } else {
+                } else if Str.starts_with(event, "{") {
                     model
+                } else {
+                    { ..model, notice: "Choose Soup, Stew or Tart (0/1/2), Tab swaps cook, Hint helps." }
                 }
             }
         }
     }
 }
+
+## The CPU cook reads the ticket name in early rounds and the clue in
+## rush rounds, where one seed in three fools it into the next dish.
+cpu_recipe : Model -> U64
+cpu_recipe = |model|
+    if model.round < 5 { ticket(model) }
+    else if (model.seed + model.round) % 3 == 0 { (ticket(model) + 1) % 3 }
+    else { ticket(model) }
 
 record_claim : Model, U64, U64 -> Model
 record_claim = |model, cook, recipe| {
@@ -108,12 +144,14 @@ record_claim = |model, cook, recipe| {
         model
     } else if cook == 0 and model.claim_a == claim_none {
         after_a = { ..model, claim_a: recipe, active: 1 }
-        settle(after_a)
+        if model.solo { settle({ ..after_a, claim_b: cpu_recipe(model) }) } else { settle(after_a) }
     } else if cook == 1 and model.claim_b == claim_none {
         after_b = { ..model, claim_b: recipe, active: 0 }
-        settle(after_b)
+        if model.solo { settle({ ..after_b, claim_a: cpu_recipe(model) }) } else { settle(after_b) }
+    } else if cook == 0 {
+        { ..model, notice: "Cook A already locked — Cook B, choose Soup, Stew or Tart." }
     } else {
-        model
+        { ..model, notice: "Cook B already locked — Cook A, choose Soup, Stew or Tart." }
     }
 }
 
@@ -151,6 +189,13 @@ settle = |model| {
 ticket : Model -> U64
 ticket = |model| (model.seed + model.round - 1) % 3
 
+## Buttons are typed verbatim by hosts, so "[Soup]", "SOUP" and "soup"
+## must all mean the same dish; likewise [Reset]/[Swap]/[Hint]/[Solo].
+## Canonical form is trimmed, lowercased and bracket-free. Pointer JSON
+## keys/values are already lowercase, so it passes through unharmed.
+canonical : Str -> Str
+canonical = |raw| RocText.text_of(List.keep_if(List.map(Str.to_utf8(RocText.trim(raw)), |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte }), |byte| byte != 91 and byte != 93))
+
 parse_recipe : Str -> U64
 parse_recipe = |event|
     if event == "0" or event == "soup" or event == "Soup" {
@@ -165,17 +210,17 @@ parse_recipe = |event|
 
 named_claim : Str -> { valid : Bool, cook : U64, recipe : U64 }
 named_claim = |event| {
-    if event == "a 0" or event == "a soup" or event == "A soup" {
+    if event == "a 0" or event == "a0" or event == "a soup" or event == "A soup" {
         { valid: Bool.True, cook: 0, recipe: 0 }
-    } else if event == "a 1" or event == "a stew" or event == "A stew" {
+    } else if event == "a 1" or event == "a1" or event == "a stew" or event == "A stew" {
         { valid: Bool.True, cook: 0, recipe: 1 }
-    } else if event == "a 2" or event == "a tart" or event == "A tart" {
+    } else if event == "a 2" or event == "a2" or event == "a tart" or event == "A tart" {
         { valid: Bool.True, cook: 0, recipe: 2 }
-    } else if event == "b 0" or event == "b soup" or event == "B soup" {
+    } else if event == "b 0" or event == "b0" or event == "b soup" or event == "B soup" {
         { valid: Bool.True, cook: 1, recipe: 0 }
-    } else if event == "b 1" or event == "b stew" or event == "B stew" {
+    } else if event == "b 1" or event == "b1" or event == "b stew" or event == "B stew" {
         { valid: Bool.True, cook: 1, recipe: 1 }
-    } else if event == "b 2" or event == "b tart" or event == "B tart" {
+    } else if event == "b 2" or event == "b2" or event == "b tart" or event == "B tart" {
         { valid: Bool.True, cook: 1, recipe: 2 }
     } else {
         { valid: Bool.False, cook: 0, recipe: claim_none }
@@ -196,16 +241,45 @@ click_recipe = |event| match RocJson.decode(event) {
     Err(_) => claim_none
 }
 
+goal_line : Model -> Str
+goal_line = |model| {
+    left = round_limit - model.baked
+    if model.score + left < 6 { "Goal: match 6/${round_limit.to_str()} — DANGER: out of reach, play for points." }
+    else if model.score + left == 6 { "Goal: match 6/${round_limit.to_str()} — DANGER: every remaining ticket must match." }
+    else { "Goal: match 6/${round_limit.to_str()} tickets to save the service." }
+}
+
+
+## Declared buttons are state-aware and every label works verbatim:
+## no [Swap]/[Solo] once a cook has locked or service has started, and
+## the mode button names the mode it switches to ([Solo] vs [Duo]).
+buttons_line : Model -> Str
+buttons_line = |model|
+    if model.done {
+        "Buttons: [Next] [Reset]"
+    } else if model.claim_a != claim_none or model.claim_b != claim_none or model.baked > 0 {
+        if model.claim_a == claim_none and model.claim_b == claim_none {
+            "Buttons: [Soup] [Stew] [Tart] [Swap] [Hint] [Reset]"
+        } else {
+            "Buttons: [Soup] [Stew] [Tart] [Hint] [Reset]"
+        }
+    } else if model.solo {
+        "Buttons: [Soup] [Stew] [Tart] [Swap] [Hint] [Duo] [Reset]"
+    } else {
+        "Buttons: [Soup] [Stew] [Tart] [Swap] [Hint] [Solo] [Reset]"
+    }
+
 view : Model -> Str
 view = |model| {
     if model.done {
-        "GALLEY RUSH — service complete\nBaked: ${model.baked.to_str()}  matched tickets: ${model.score.to_str()}  burned: ${model.burnt.to_str()}  points: ${model.points.to_str()}  best streak: ${model.best_streak.to_str()}  grade: ${grade(model)}\n${result_summary(model)}\nPress R to reset."
+        "${if model.score >= 6 { "YOU WIN" } else { "YOU LOSE" }} — GALLEY RUSH service complete\nBaked: ${model.baked.to_str()}  matched tickets: ${model.score.to_str()}  burned: ${model.burnt.to_str()}  points: ${model.points.to_str()}  best streak: ${model.best_streak.to_str()}  grade: ${grade(model)}\n${result_summary(model)}\n${buttons_line(model)}  ([Next] new shift, [Reset] replay this seed)"
     } else {
         ticket_name = if model.round >= 5 { "clue: ${ticket_clue(ticket(model))} (rush round — name it from the clue)" } else { recipe_name(ticket(model)) }
         a_status = if model.claim_a == claim_none { "ready" } else { "locked" }
         b_status = if model.claim_b == claim_none { "ready" } else { "locked" }
         active_name = if model.active == 0 { "Cook A" } else { "Cook B" }
-        "GALLEY RUSH — Round ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${ticket_name}  |  oven: one dish per round\n[0] Soup    [1] Stew    [2] Tart    [Tab] swap cook    [R] reset\nCook A: ${a_status}    Cook B: ${b_status}\n${active_name}, choose 0/1/2 (Tab swaps cooks)\nMatched: ${model.score.to_str()}  Burned: ${model.burnt.to_str()}  Points: ${model.points.to_str()}  Streak: ${model.streak.to_str()}\n${model.notice}"
+        mode = if model.solo { "Solo (CPU cook)" } else { "Two cooks" }
+        "GALLEY RUSH — Round ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${ticket_name}  |  oven: one dish per round\n[0] Soup    [1] Stew    [2] Tart    [Tab] swap cook    [R] reset    Hint: 25 pts\n${buttons_line(model)}\nCook A: ${a_status}    Cook B: ${b_status}    Mode: ${mode}\n${active_name}, choose 0/1/2 (Tab swaps cooks)\nMatched: ${model.score.to_str()}  Burned: ${model.burnt.to_str()}  Points: ${model.points.to_str()}  Streak: ${model.streak.to_str()}\n${goal_line(model)}\n${model.notice}"
     }
 }
 
@@ -218,12 +292,17 @@ layout = |model, width, _height|
 compact_view : Model -> Str
 compact_view = |model|
     if model.done {
-        "Galley Rush complete\nMatched ${model.score.to_str()}  Burned ${model.burnt.to_str()}\nPress R to reset."
+        "${if model.score >= 6 { "YOU WIN" } else { "YOU LOSE" }} — Galley Rush complete\nMatched ${model.score.to_str()}  Burned ${model.burnt.to_str()}  Points ${model.points.to_str()}  grade: ${grade(model)}\n${result_summary(model)}\n${buttons_line(model)}"
     } else {
+        # Same rush clue, goal/danger and notice as the full view: a narrow
+        # layout must not leak the dish name or hide why input was refused.
+        # The recipe row stays on line 3 (y=2) for touch clicks.
+        ticket_name = if model.round >= 5 { "clue: ${ticket_clue(ticket(model))} (rush round)" } else { recipe_name(ticket(model)) }
         a_status = if model.claim_a == claim_none { "ready" } else { "locked" }
         b_status = if model.claim_b == claim_none { "ready" } else { "locked" }
         active_name = if model.active == 0 { "Cook A" } else { "Cook B" }
-        "Galley Rush ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${recipe_name(ticket(model))}\n0 Soup  1 Stew  2 Tart\nA ${a_status}  B ${b_status}\n${active_name}: choose 0/1/2\nMatched ${model.score.to_str()}  Burned ${model.burnt.to_str()}\nR resets"
+        mode = if model.solo { "Solo" } else { "Two cooks" }
+        "Galley Rush ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${ticket_name}\n0 Soup  1 Stew  2 Tart\nA ${a_status}  B ${b_status}  ${mode}\n${active_name}: choose 0/1/2\nMatched ${model.score.to_str()}  Burned ${model.burnt.to_str()}  Points ${model.points.to_str()}  Streak ${model.streak.to_str()}\n${goal_line(model)}\n${model.notice}\n${buttons_line(model)}"
     }
 
 wants : Model -> Str
@@ -277,7 +356,7 @@ records = |model| encode_or_crash(
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
-        { key: "version", value: RocJson.Number("2") },
+        { key: "version", value: RocJson.Number("3") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "round", value: RocJson.Number(model.round.to_str()) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
@@ -289,6 +368,7 @@ snapshot = |model| encode_or_crash(
         { key: "points", value: RocJson.Number(model.points.to_str()) },
         { key: "streak", value: RocJson.Number(model.streak.to_str()) },
         { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
+        { key: "solo", value: RocJson.Number(if model.solo { "1" } else { "0" }) },
     ]),
 )
 
@@ -304,13 +384,17 @@ restore = |text| match RocJson.decode(text) {
         claim_a = u64_field(doc, "claim_a")
         claim_b = u64_field(doc, "claim_b")
         active = u64_field(doc, "active")
-        points = if version == 2 { u64_field(doc, "points") } else { 0 }
-        streak = if version == 2 { u64_field(doc, "streak") } else { 0 }
-        best_streak = if version == 2 { u64_field(doc, "best_streak") } else { 0 }
+        points = if version >= 2 { u64_field(doc, "points") } else { 0 }
+        streak = if version >= 2 { u64_field(doc, "streak") } else { 0 }
+        best_streak = if version >= 2 { u64_field(doc, "best_streak") } else { 0 }
+        solo = version == 3 and u64_field(doc, "solo") == 1
         done = baked == round_limit
         valid = Str.count_utf8_bytes(text) <= 384
-            and (version == 1 or version == 2)
-            and points <= 2000 and streak <= round_limit and best_streak <= round_limit and best_streak >= streak
+            and (version == 1 or version == 2 or version == 3)
+            and (version != 3 or u64_field(doc, "solo") <= 1)
+            and points <= (if score == 0 { 0 } else { 100 * score + 25 * score * (score - 1) / 2 })
+            and streak <= score and best_streak <= score and best_streak >= streak
+            and (!solo or (claim_a == claim_none and claim_b == claim_none))
             and seed <= seed_limit
             and round >= 1 and round <= round_limit
             and score <= round_limit and burnt <= round_limit
@@ -326,7 +410,7 @@ restore = |text| match RocJson.decode(text) {
         if !valid {
             init(0)
         } else {
-            { seed, round, score, burnt, baked, claim_a, claim_b, active, done, points, streak, best_streak, notice: "" }
+            { seed, round, score, burnt, baked, claim_a, claim_b, active, done, points, streak, best_streak, notice: "", solo }
         }
     }
     Err(_) => init(0)
@@ -454,4 +538,122 @@ expect {
         and Str.contains(view(play(0, ["a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup"])), "clue: hearty")
         and play(0, ["a tart", "b tart"]).streak == 0
         and Str.contains(play(0, ["a tart", "b tart"]).notice, "Burned")
+}
+
+# Lane UB: solo CPU cook, next shift, hint, goal/danger, invalid feedback.
+expect {
+    solo_game = update(init(0), 1, "solo")
+    one = update(solo_game, 1, "soup")
+    solo_game.solo and one.baked == 1 and one.score == 1 and one.round == 2
+        and restore(snapshot(one)) == { ..one, notice: "" }
+        and update(one, 1, "reset").solo
+}
+expect {
+    finished = play(0, ["a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup", "a stew", "b stew"])
+    nxt = update(finished, 1, "next")
+    finished.done and nxt.seed == 1 and !nxt.done and nxt.round == 1
+        and update(init(0), 1, "next").active == 0
+        and Str.contains(view(finished), "[Next] new shift")
+}
+expect Str.contains(update(init(0), 1, "hint").notice, "Hint costs 25")
+    and update(init(0), 1, "hint").points == 0
+expect {
+    earned = play(0, ["a soup", "b soup"])
+    hinted = update(earned, 1, "[Hint]")
+    earned.points == 100 and hinted.points == 75
+        and Str.contains(hinted.notice, "Hint: hearty means Stew")
+        and update(hinted, 1, "HINT") == hinted
+}
+expect Str.contains(update(init(0), 1, "pizza").notice, "Choose Soup")
+    and Str.contains(view(init(0)), "Goal: match 6/8")
+    and Str.contains(view(play(0, ["a tart", "b tart", "a soup", "b soup", "a tart", "b tart"])), "DANGER")
+
+# Arcade pass: every declared button works verbatim, capitals and brackets
+# included, and the mode button names the mode it switches to.
+expect {
+    swapped = update(init(0), 1, "[Swap]")
+    soloed = update(init(0), 1, "[Solo]")
+    duoed = update(soloed, 1, "[Duo]")
+    swapped.active == 1 and soloed.solo and !duoed.solo
+        and update(init(0), 1, "SOUP").claim_a == 0
+        and update(init(0), 1, "A SOUP").claim_a == 0
+        and update(init(0), 1, "[B 1]").claim_b == 1
+        and update(init(0), 1, "[Tab]").active == 1
+        and update(init(0), 1, "[0]").claim_a == 0
+        and Str.contains(view(init(0)), "Buttons: [Soup] [Stew] [Tart] [Swap] [Hint] [Solo] [Reset]")
+        and Str.contains(view(soloed), "[Duo]")
+}
+
+# Arcade pass: refused input explains itself instead of dropping silently;
+# cook mode locks after ticket one; empty keepalives drop nothing.
+expect {
+    one = update(init(0), 1, "a soup")
+    repeat = update(one, 1, "a stew")
+    swap_locked = update(one, 1, "[Swap]")
+    mode_locked = update(play(0, ["a soup", "b soup"]), 1, "solo")
+    one.claim_a == 0 and repeat.claim_a == 0 and repeat.baked == 0
+        and Str.contains(repeat.notice, "already locked")
+        and Str.contains(swap_locked.notice, "already locked")
+        and Str.contains(mode_locked.notice, "locks once") and !mode_locked.solo
+        and Str.contains(view(one), "Buttons: [Soup] [Stew] [Tart] [Hint] [Reset]")
+        and update(one, 1, "") == one
+        and Str.contains(update(init(0), 1, "next").notice, "unlocks")
+}
+
+# Arcade pass: compact layout keeps the rush clue (no leaked dish name),
+# the goal/danger line and the declared buttons.
+expect {
+    rush = play(0, ["a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup"])
+    compact = layout(rush, 40, 16)
+    rush.round == 5 and Str.contains(compact, "clue: hearty")
+        and Str.contains(compact, "Ticket: Stew") == Bool.False
+        and Str.contains(compact, "Goal: match 6/8")
+        and Str.contains(compact, "Buttons:")
+}
+
+# Arcade pass WIN completion: a perfect shift typed through the declared
+# buttons/capitals wins, grades S, and [Next]/[Reset] work verbatim after.
+expect {
+    won = play(0, ["[Soup]", "SOUP", "[Stew]", "stew", "[Tart]", "tart", "soup", "Soup", "stew", "Stew", "tart", "Tart", "soup", "soup", "stew", "stew"])
+    won.done and won.score == 8 and won.burnt == 0 and grade(won) == "S"
+        and Str.contains(view(won), "YOU WIN")
+        and Str.contains(view(won), "Buttons: [Next] [Reset]")
+        and Str.contains(layout(won, 40, 16), "YOU WIN")
+        and Str.contains(records(won), "\"outcome\":\"service_saved\"")
+        and update(won, 1, "[Next]").seed == 1 and !update(won, 1, "[Next]").done
+        and update(won, 1, "[Reset]").seed == 0 and !update(won, 1, "[Reset]").done
+        and Str.contains(update(won, 1, "soup").notice, "Service complete")
+}
+
+# Arcade pass LOSE completion: disagreeing on every ticket burns all eight,
+# grades C, records service_failed, and restart still works verbatim.
+expect {
+    lost = play(0, ["a soup", "b stew", "a soup", "b stew", "a soup", "b stew", "a soup", "b stew", "a soup", "b stew", "a soup", "b stew", "a soup", "b stew", "a soup", "b stew"])
+    lost.done and lost.score == 0 and lost.burnt == 8 and lost.points == 0 and grade(lost) == "C"
+        and Str.contains(view(lost), "YOU LOSE")
+        and Str.contains(layout(lost, 40, 16), "Buttons: [Next] [Reset]")
+        and Str.contains(records(lost), "\"outcome\":\"service_failed\"")
+        and update(lost, 1, "Next").seed == 1 and update(lost, 1, "Next").round == 1
+        and update(lost, 1, "Reset").seed == 0 and update(lost, 1, "Reset").burnt == 0
+}
+
+# Arcade pass solo WIN completion: the CPU is fooled once in the rush
+# rounds (7/8 still saves the service) and reset/next keep the solo setup.
+expect {
+    solo_won = play(0, ["[Solo]", "soup", "stew", "tart", "soup", "stew", "tart", "soup", "stew"])
+    solo_won.done and solo_won.solo and solo_won.score == 7 and solo_won.burnt == 1
+        and Str.contains(view(solo_won), "YOU WIN")
+        and update(solo_won, 1, "[Next]").solo
+        and update(solo_won, 1, "[Reset]").solo
+        and restore(snapshot(solo_won)) == { ..solo_won, notice: "" }
+}
+
+# Arcade pass: tampered saves cannot mint points or park a solo claim,
+# while a legacy version-1 save still restores as two-cook.
+expect {
+    minted = restore("{\"version\":3,\"seed\":0,\"round\":1,\"score\":0,\"burnt\":0,\"baked\":0,\"claim_a\":9,\"claim_b\":9,\"active\":0,\"points\":2000,\"streak\":0,\"best_streak\":0,\"solo\":0}")
+    parked = restore("{\"version\":3,\"seed\":0,\"round\":1,\"score\":0,\"burnt\":0,\"baked\":0,\"claim_a\":0,\"claim_b\":9,\"active\":1,\"points\":0,\"streak\":0,\"best_streak\":0,\"solo\":1}")
+    legacy = restore("{\"version\":1,\"seed\":5,\"round\":2,\"score\":1,\"burnt\":0,\"baked\":1,\"claim_a\":9,\"claim_b\":9,\"active\":0}")
+    minted == init(0) and parked == init(0)
+        and legacy.seed == 5 and legacy.round == 2 and legacy.score == 1 and !legacy.solo
 }

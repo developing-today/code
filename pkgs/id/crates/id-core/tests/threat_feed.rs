@@ -781,7 +781,10 @@ fn a_clear_suppresses_only_from_a_strictly_higher_rank() {
     equal.list(1, vec![clear], T0);
     let decision = equal.decide(&domain("x.example"), T0 + 1, &LocalLists::default());
     assert_eq!(decision.action, LocalAction::Block);
-    assert_eq!(decision.suppressed, [] as [id_core::threat_feed::EntryId; 0]);
+    assert_eq!(
+        decision.suppressed,
+        [] as [id_core::threat_feed::EntryId; 0]
+    );
 }
 
 #[test]

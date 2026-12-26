@@ -122,6 +122,36 @@ WorkspaceCommands := {}.{
         }
     }
 
+    ## `pin a` or `pin b` pins the current calculation, `pin a <seq>` or
+    ## `pin b <seq>` pins history entry `seq`, and `pin clear` empties both
+    ## slots. `current` is the current calculation's save, empty when there
+    ## is none, and `entry_of(current)` is the entry to pin for it.
+    pin_history = |model, words, current, entry_of| {
+        slot = word(words, 1)
+        if List.len(words) == 2 and slot == "clear" {
+            { ..model, workspace: Workspace.clear_slots(model.workspace), ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
+        } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
+            seq = sequence(word(words, 2))
+            label = if slot == "a" { "A" } else { "B" }
+            if seq == 0 {
+                { ..model, ok: Bool.False, extra_lines: [], message: "Enter a positive history sequence number after pin ${slot}." }
+            } else {
+                match Workspace.pin_recent(model.workspace, if slot == "a" { SlotA } else { SlotB }, seq) {
+                    Err(HistoryEntryNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "History entry #${seq.to_str()} not found." }
+                    Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned #${seq.to_str()} to slot ${label}." }
+                }
+            }
+        } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a <seq>, pin b <seq>, or pin clear." }
+        } else if current == "" {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
+        } else if slot == "a" {
+            { ..model, workspace: Workspace.pin_slot_a(model.workspace, entry_of(current)), ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
+        } else {
+            { ..model, workspace: Workspace.pin_slot_b(model.workspace, entry_of(current)), ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
+        }
+    }
+
     ## `compare` lists both slots, and whether they hold the same input once
     ## both are pinned.
     compare = |model, words| {
@@ -166,6 +196,17 @@ WorkspaceCommands := {}.{
                 Ok(workspace) => restore(model, workspace, if workspace.active.input == "" { "Redid to empty state." } else { "Redid to ${workspace.active.input}." })
             }
         }
+    }
+}
+
+## A history sequence number of one to six digits, or 0 for anything else.
+sequence : Str -> U64
+sequence = |text| {
+    bytes = Str.to_utf8(text)
+    if List.is_empty(bytes) or List.len(bytes) > 6 or !List.all(bytes, |b| b >= 48 and b <= 57) {
+        0
+    } else {
+        List.fold(bytes, 0, |acc, b| acc * 10 + (b - 48).to_u64())
     }
 }
 

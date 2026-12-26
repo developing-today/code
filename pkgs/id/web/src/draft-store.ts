@@ -172,12 +172,15 @@ export function showDraftQuotaNotice(doc: Document, evictedCount: number, latest
     notice.className = "alert alert-warning";
     doc.body.prepend(notice);
   }
-  const removed = evictedCount === 1
-    ? "This browser removed 1 older local draft."
-    : "This browser removed " + evictedCount + " older local drafts.";
-  notice.textContent = removed + (latestSaved
-    ? " Your latest draft was saved on this device."
-    : " Your latest draft could not be saved on this device.");
+  const removed =
+    evictedCount === 1
+      ? "This browser removed 1 older local draft."
+      : "This browser removed " + evictedCount + " older local drafts.";
+  notice.textContent =
+    removed +
+    (latestSaved
+      ? " Your latest draft was saved on this device."
+      : " Your latest draft could not be saved on this device.");
 }
 
 export class DraftStore {

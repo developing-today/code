@@ -16,8 +16,8 @@ fn open_entries_batch_matches_single_open_entry_across_chunk_sizes() {
     let dispatch = ProfileDispatch::default();
 
     assert_eq!(
-        open_entries_batch(Vec::new(), &dispatch)
-            .unwrap(), [] as [id_core::graph::journal::OpenedJournalEntry; 0]
+        open_entries_batch(Vec::new(), &dispatch).unwrap(),
+        [] as [id_core::graph::journal::OpenedJournalEntry; 0]
     );
 
     let mut prev = journal_id;

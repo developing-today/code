@@ -413,7 +413,7 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 tmp,
                 cfg_text='{\n  "disabled_providers": ["meta"]\n}\n',
                 gatherer_text=(
-                    'const EXPLICIT_ASK_DISABLE_GATES: Readonly<Record<string, string>> = {\n'
+                    "const EXPLICIT_ASK_DISABLE_GATES: Readonly<Record<string, string>> = {\n"
                     '  meta: "META_RENEWAL_DISABLED",\n'
                     "};\n"
                     'const EXPLICIT_ASK_PROVIDERS = ["meta", "deepseek"];\n'
@@ -432,7 +432,9 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 ]
             )
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertIn("Config drift OK (gated): disabled provider 'meta'", res.stdout)
+            self.assertIn(
+                "Config drift OK (gated): disabled provider 'meta'", res.stdout
+            )
             self.assertIn("deepseek", res.stdout)
             self.assertEqual(res.stderr, "")
 
@@ -528,7 +530,13 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 ),
             )
             res = run_gate(
-                ["--check-config-drift", "--config", str(cfg), "--gatherer", str(gatherer)]
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
             )
             self.assertEqual(res.returncode, 0, res.stderr)
 
@@ -553,7 +561,13 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
             )
             res_warn = run_gate(
-                ["--check-config-drift", "--config", str(cfg), "--gatherer", str(gatherer)]
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
             )
             self.assertEqual(res_warn.returncode, 0, res_warn.stderr)
             self.assertIn("::warning::", res_warn.stderr)
@@ -570,7 +584,9 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                     str(gatherer),
                 ]
             )
-            self.assertEqual(res_strict.returncode, 1, (res_strict.stdout, res_strict.stderr))
+            self.assertEqual(
+                res_strict.returncode, 1, (res_strict.stdout, res_strict.stderr)
+            )
             self.assertIn("--strict-warnings", res_strict.stderr)
 
     def test_tos_warning_clears_when_provider_is_disabled(self):
@@ -625,7 +641,13 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 gatherer_text="export const NOTHING = [];\n",
             )
             res_no_g = run_gate(
-                ["--check-config-drift", "--config", str(cfg), "--gatherer", f"{tmp}/missing.ts"]
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    f"{tmp}/missing.ts",
+                ]
             )
             self.assertEqual(res_no_g.returncode, 2)
             res_no_u = run_gate(
@@ -641,7 +663,13 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
             )
             self.assertEqual(res_no_u.returncode, 2)
             res_bad_g = run_gate(
-                ["--check-config-drift", "--config", str(cfg), "--gatherer", str(gatherer)]
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
             )
             self.assertEqual(res_bad_g.returncode, 2)
             self.assertIn("EXPLICIT_ASK_PROVIDERS", res_bad_g.stderr)
@@ -689,7 +717,9 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                     ]
                 )
                 self.assertEqual(
-                    res.returncode, 1, f"fixture {idx} bypassed gate: {res.stdout} {res.stderr}"
+                    res.returncode,
+                    1,
+                    f"fixture {idx} bypassed gate: {res.stdout} {res.stderr}",
                 )
                 self.assertIn("unconditionally polled", res.stderr)
 
@@ -732,7 +762,7 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                     "  'meta',\n"
                     "  'foo',\n"
                     "  'a\\]b',\n"
-                    "  \"it's\",\n"
+                    '  "it\'s",\n'
                     "  `static-tpl`,\n"
                     "];\n"
                 ),
@@ -781,8 +811,12 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 ]
             )
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertIn("Config drift OK (gated): disabled provider 'meta'", res.stdout)
-            self.assertIn("Config drift OK (gated): disabled provider 'foo'", res.stdout)
+            self.assertIn(
+                "Config drift OK (gated): disabled provider 'meta'", res.stdout
+            )
+            self.assertIn(
+                "Config drift OK (gated): disabled provider 'foo'", res.stdout
+            )
 
         # Unterminated block comment in TS must fail closed (exit 2).
         with tempfile.TemporaryDirectory(prefix="retirement-drift-unterm-") as tmp:
@@ -792,7 +826,13 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 gatherer_text='/* unterminated\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
             )
             res = run_gate(
-                ["--check-config-drift", "--config", str(cfg), "--gatherer", str(gatherer)]
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
             )
             self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
 
@@ -892,7 +932,9 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
             "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\\\n",
         ]
         for idx, unit_text in enumerate(bad_units):
-            with tempfile.TemporaryDirectory(prefix="retirement-drift-unit-bad-") as tmp:
+            with tempfile.TemporaryDirectory(
+                prefix="retirement-drift-unit-bad-"
+            ) as tmp:
                 cfg, gatherer, unit = self._write_fixture(
                     tmp,
                     cfg_text='{"disabled_providers": ["meta"]}\n',
@@ -942,12 +984,16 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                     ]
                 )
                 self.assertEqual(
-                    res.returncode, 0, f"good unit {idx} failed: {unit_text!r} {res.stderr}"
+                    res.returncode,
+                    0,
+                    f"good unit {idx} failed: {unit_text!r} {res.stderr}",
                 )
 
         # Malformed/unterminated quotes or continuations must fail closed (exit 2).
         for idx, unit_text in enumerate(malformed_units):
-            with tempfile.TemporaryDirectory(prefix="retirement-drift-unit-malformed-") as tmp:
+            with tempfile.TemporaryDirectory(
+                prefix="retirement-drift-unit-malformed-"
+            ) as tmp:
                 cfg, gatherer, unit = self._write_fixture(
                     tmp,
                     cfg_text='{"disabled_providers": ["meta"]}\n',
@@ -979,10 +1025,10 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
         # IDs on line 2+ of a paragraph, and `/* ... */` block comments, while
         # ignoring fake comments inside JSON strings and LEAVES headers.
         warning_configs = [
-            "{\n  // `badprov` (code#9999):\n  // Do NOT re-enable this provider.\n  \"disabled_providers\": []\n}\n",
-            "{\n  // 2026-12-01 (code#9999):\n  // \"badprov\" was disabled for Terms of Service violation.\n  // Do NOT re-enable.\n  \"disabled_providers\": []\n}\n",
-            "{\n  /* \"badprov\": Do NOT re-enable this provider. */\n  \"disabled_providers\": []\n}\n",
-            "{\n  /*\n   * 2026-12-01 (code#9999):\n   * `badprov` permanently disabled.\n   */\n  \"disabled_providers\": []\n}\n",
+            '{\n  // `badprov` (code#9999):\n  // Do NOT re-enable this provider.\n  "disabled_providers": []\n}\n',
+            '{\n  // 2026-12-01 (code#9999):\n  // "badprov" was disabled for Terms of Service violation.\n  // Do NOT re-enable.\n  "disabled_providers": []\n}\n',
+            '{\n  /* "badprov": Do NOT re-enable this provider. */\n  "disabled_providers": []\n}\n',
+            '{\n  /*\n   * 2026-12-01 (code#9999):\n   * `badprov` permanently disabled.\n   */\n  "disabled_providers": []\n}\n',
         ]
         for idx, cfg_text in enumerate(warning_configs):
             with tempfile.TemporaryDirectory(prefix="retirement-drift-tos-") as tmp:
@@ -992,10 +1038,20 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                     gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
                 )
                 res_warn = run_gate(
-                    ["--check-config-drift", "--config", str(cfg), "--gatherer", str(gatherer)]
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                    ]
                 )
-                self.assertEqual(res_warn.returncode, 0, f"cfg {idx}: {res_warn.stderr}")
-                self.assertIn("::warning::", res_warn.stderr, f"cfg {idx} missed warning")
+                self.assertEqual(
+                    res_warn.returncode, 0, f"cfg {idx}: {res_warn.stderr}"
+                )
+                self.assertIn(
+                    "::warning::", res_warn.stderr, f"cfg {idx} missed warning"
+                )
                 self.assertIn("badprov", res_warn.stderr, f"cfg {idx} missed badprov")
 
                 res_strict = run_gate(
@@ -1044,7 +1100,13 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
             )
             res = run_gate(
-                ["--check-config-drift", "--config", str(cfg), "--gatherer", str(gatherer)]
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("other", res.stderr)
@@ -1063,7 +1125,9 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
                 ),
                 unit_text="",
             )
-            unit.write_bytes(b"[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n# \xff\xfe\n")
+            unit.write_bytes(
+                b"[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n# \xff\xfe\n"
+            )
             res = run_gate(
                 [
                     "--check-config-drift",

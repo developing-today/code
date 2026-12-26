@@ -378,6 +378,53 @@ Selection := {}.{
             }
         }
     }
+
+    ## Construct a single-row selection at `row` when `row < total`, or `Empty` otherwise.
+    select_single : U64, U64 -> [Empty, Selected(Range)]
+    select_single = |total, row| {
+        if row >= total {
+            Empty
+        } else {
+            Selected({ anchor: row, cursor: row })
+        }
+    }
+
+    ## Expand an active selection outward by `delta` rows on both ends, clamped to
+    ## `[0, total - 1]` while preserving its extension direction.
+    expand_by : U64, [Empty, Selected(Range)], U64 -> [Empty, Selected(Range)]
+    expand_by = |total, current, delta| match Selection.resize(total, current) {
+        Empty => Empty
+        Selected(span) => {
+            lo = if span.anchor <= span.cursor { span.anchor } else { span.cursor }
+            hi = if span.anchor <= span.cursor { span.cursor } else { span.anchor }
+            new_lo = if delta >= lo { 0 } else { lo - delta }
+            room = (total - 1) - hi
+            new_hi = if delta >= room { total - 1 } else { hi + delta }
+            if span.anchor <= span.cursor {
+                Selected({ anchor: new_lo, cursor: new_hi })
+            } else {
+                Selected({ anchor: new_hi, cursor: new_lo })
+            }
+        }
+    }
+
+    ## Return the half-open intersection of the normalized selection with `[start, end)`,
+    ## or `{ start: 0, end: 0 }` when disjoint or empty.
+    intersection_bounds : U64, [Empty, Selected(Range)], U64, U64 -> Bounds
+    intersection_bounds = |total, current, start, end| {
+        if start >= end {
+            { start: 0, end: 0 }
+        } else {
+            span = Selection.bounds(total, current)
+            lo = if span.start > start { span.start } else { start }
+            hi = if span.end < end { span.end } else { end }
+            if lo >= hi {
+                { start: 0, end: 0 }
+            } else {
+                { start: lo, end: hi }
+            }
+        }
+    }
 }
 
 remove_endpoint : U64, U64, U64, U64 -> U64
@@ -488,3 +535,19 @@ expect Selection.shift(5, Empty, Down, 2) == Empty
 expect spans(Selection.shift(10, Selected({ anchor: 2, cursor: 4 }), Down, 3), 5, 7)
 expect spans(Selection.shift(10, Selected({ anchor: 2, cursor: 4 }), Down, 99), 7, 9)
 expect spans(Selection.shift(10, Selected({ anchor: 4, cursor: 2 }), Up, 99), 2, 0)
+expect Selection.select_single(0, 0) == Empty
+expect Selection.select_single(5, 5) == Empty
+expect spans(Selection.select_single(5, 3), 3, 3)
+expect Selection.expand_by(10, Empty, 2) == Empty
+expect spans(Selection.expand_by(10, Selected({ anchor: 3, cursor: 5 }), 2), 1, 7)
+expect spans(Selection.expand_by(10, Selected({ anchor: 5, cursor: 3 }), 99), 9, 0)
+expect {
+    b_empty = Selection.intersection_bounds(10, Empty, 2, 6)
+    b_disjoint = Selection.intersection_bounds(10, Selected({ anchor: 1, cursor: 2 }), 5, 8)
+    b_partial = Selection.intersection_bounds(10, Selected({ anchor: 2, cursor: 6 }), 4, 9)
+    b_inv = Selection.intersection_bounds(10, Selected({ anchor: 2, cursor: 6 }), 5, 5)
+    b_empty.start == 0 and b_empty.end == 0
+        and b_disjoint.start == 0 and b_disjoint.end == 0
+        and b_partial.start == 4 and b_partial.end == 7
+        and b_inv.start == 0 and b_inv.end == 0
+}

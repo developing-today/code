@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 80" width="64" height="80" role="img" aria-label="Ember Quest">
+  <rect x="6" y="4" width="52" height="72" rx="6" fill="#1b2620" stroke="#4f6d4a" stroke-width="2.5"/>
+  <rect x="10" y="8" width="44" height="11" rx="2" fill="#ffc94c"/>
+  <text x="32" y="16" text-anchor="middle" font-family="ui-monospace,monospace" font-size="6.1" font-weight="800" fill="#23140d">EMBER QUEST</text>
+  <rect x="12" y="21" width="40" height="27" rx="3" fill="#121a1d" stroke="#d8864e" stroke-width="1.5"/>
+  <!-- Crest shield silhouette -->
+  <path d="M21 24 H43 V34 Q43 43 32 46 Q21 43 21 34 Z" fill="#20805b" stroke="#ffc94c" stroke-width="1.5"/>
+  <!-- Golden triad crown / ember crest -->
+  <polygon points="32,26 28,32 36,32" fill="#fff191"/>
+  <polygon points="27,33 23.5,39 30.5,39" fill="#ffc94c"/>
+  <polygon points="37,33 33.5,39 40.5,39" fill="#ffc94c"/>
+  <!-- Crossed Hero Sword -->
+  <rect x="31" y="25" width="2" height="17" fill="#e8f4ff"/>
+  <rect x="27" y="38" width="10" height="2" rx="0.5" fill="#d8864e"/>
+  <rect x="31" y="40" width="2" height="4" fill="#905041"/>
+  <!-- Warm ember glow -->
+  <circle cx="17" cy="26" r="2.2" fill="#ff8837"/>
+  <circle cx="17" cy="26" r="1.0" fill="#fff191"/>
+  <circle cx="47" cy="26" r="2.2" fill="#ff8837"/>
+  <circle cx="47" cy="26" r="1.0" fill="#fff191"/>
+  <!-- Control deck -->
+  <rect x="10" y="51" width="44" height="9" rx="2" fill="#3b2621"/>
+  <rect x="16" y="53" width="6" height="5" rx="1" fill="#15182f"/>
+  <rect x="18" y="52.5" width="2" height="6" fill="#d8e3f0"/>
+  <rect x="15.5" y="54.5" width="7" height="2" fill="#d8e3f0"/>
+  <circle cx="35" cy="55.5" r="2.4" fill="#e44948"/>
+  <circle cx="42" cy="55.5" r="2.4" fill="#ffc94c"/>
+  <circle cx="48.5" cy="55.5" r="1.9" fill="#5bbaf8"/>
+  <!-- Coin door -->
+  <rect x="24" y="63" width="16" height="9" rx="1.5" fill="#0d1118" stroke="#d8864e" stroke-width="1.2"/>
+  <rect x="28.5" y="65" width="2.2" height="5" fill="#ff8837"/>
+  <rect x="33.3" y="65" width="2.2" height="5" fill="#ff8837"/>
+</svg>

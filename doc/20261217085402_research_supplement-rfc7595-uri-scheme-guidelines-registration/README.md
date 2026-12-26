@@ -49,8 +49,9 @@ RFC 7595 Section 7.4 trims the registration template to five core fields (moving
 - `Change controller` (plus `References` and optional `Notes`)
 
 For `Permanent` requests, applicants circulate the proposal for community review (four weeks is recommended), address feedback, and submit to IANA, which marks the entry `Pending Review` while the Designated Expert decides whether to accept as `Permanent`, suggest `Provisional`, or escalate for IETF/IESG review.
-| Status | IANA Policy | Intended Use | Specification Requirement |
-| :--- | :--- | :--- | :--- |
-| **Permanent** | Expert Review (IESG approval for IETF Standards Track) | Standards and long-lived, broadly interoperable Internet schemes | Full public specification REQUIRED; meets all Section 3 criteria |
-| **Provisional** | First Come First Served | Deployed, experimental, or community schemes needing collision avoidance | Full specification optional; lightweight template sufficient |
-| **Historical** | Expert Review (IESG approval to move Permanent -> Historical) | Deprecated, obsolete, or superseded schemes preserved for reference | Documented reason for retirement / non-use |
+
+| Status          | IANA Policy                                                   | Intended Use                                                             | Specification Requirement                                        |
+| :-------------- | :------------------------------------------------------------ | :----------------------------------------------------------------------- | :--------------------------------------------------------------- |
+| **Permanent**   | Expert Review (IESG approval for IETF Standards Track)        | Standards and long-lived, broadly interoperable Internet schemes         | Full public specification REQUIRED; meets all Section 3 criteria |
+| **Provisional** | First Come First Served                                       | Deployed, experimental, or community schemes needing collision avoidance | Full specification optional; lightweight template sufficient     |
+| **Historical**  | Expert Review (IESG approval to move Permanent -> Historical) | Deprecated, obsolete, or superseded schemes preserved for reference      | Documented reason for retirement / non-use                       |

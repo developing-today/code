@@ -247,7 +247,10 @@ pub fn load_service_settings(
                 c.name
             ));
         }
-        if seen_tokens.iter().any(|existing| secure_eq(existing, &c.token)) {
+        if seen_tokens
+            .iter()
+            .any(|existing| secure_eq(existing, &c.token))
+        {
             return Err(format!(
                 "duplicate client token in service config for client: {}",
                 c.name
@@ -462,7 +465,6 @@ impl ServeSettings {
             .cloned()
     }
 }
-
 
 #[cfg(test)]
 mod tests {

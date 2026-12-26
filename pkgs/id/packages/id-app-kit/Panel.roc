@@ -133,6 +133,58 @@ Panel := {}.{
         }
     }
 
+    ## Append the panel's status line to a snapshot body. The world host
+    ## trims a journal only when a restored probe publishes the same
+    ## records, and Panel records carry `message` and `ok`, so a snapshot
+    ## without them can never checkpoint. The status goes on one line after
+    ## the body: `1` or `0` for `ok`, then the message with backslashes and
+    ## line breaks escaped. Plain text keeps JSON code out of web bundles.
+    with_status : Str, Str, Bool -> Str
+    with_status = |body, message, ok| {
+        flag = if ok { "1 " } else { "0 " }
+        escaped = Str.join_with(List.map(Str.split_on(message, "\\"), |piece| Str.join_with(Str.split_on(piece, "\n"), "\\n")), "\\\\")
+        Str.concat(Str.concat(Str.concat(body, status_marker), flag), escaped)
+    }
+
+    ## Wrap an app's program so its snapshot keeps the status line. The
+    ## app's own snapshot and restore stay as they are and become the body;
+    ## the model must have `message` and `ok` fields, as Panel apps do.
+    ## A restore whose body does not restore exactly keeps the app's own
+    ## result, so older and malformed snapshots behave as before.
+    keep_status = |program| {
+        ..program,
+        snapshot: |model| with_status((program.snapshot)(model), model.message, model.ok),
+        restore: |snapshot_text| {
+            parts = split_status(snapshot_text)
+            restored = (program.restore)(parts.body)
+            if parts.has_status and (program.snapshot)(restored) == parts.body {
+                { ..restored, message: parts.message, ok: parts.ok }
+            } else {
+                restored
+            }
+        },
+    }
+
+    ## Split a snapshot written by `with_status` into its body and status.
+    ## Older snapshots, with no status line, come back whole as the body
+    ## with `has_status` false.
+    split_status : Str -> { body : Str, has_status : Bool, message : Str, ok : Bool }
+    split_status = |snapshot_text| {
+        parts = Str.split_on(snapshot_text, status_marker)
+        n = List.len(parts)
+        whole = { body: snapshot_text, has_status: Bool.False, message: "", ok: Bool.True }
+        status = List.last(parts) ?? ""
+        flag = Str.starts_with(status, "1 ") or Str.starts_with(status, "0 ")
+        if n < 2 or !flag {
+            whole
+        } else {
+            body = Str.join_with(List.take_first(parts, n - 1), status_marker)
+            escaped = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(status), 2))
+            message = Str.join_with(List.map(Str.split_on(escaped, "\\\\"), |piece| Str.join_with(Str.split_on(piece, "\\n"), "\n")), "\\")
+            { body: body, has_status: Bool.True, message: message, ok: Str.starts_with(status, "1 ") }
+        }
+    }
+
     ## Keep the existing records schema and the empty-object encoding fallback.
     records : Data -> Str
     records = |data| encode_records(data, ReadOnly)
@@ -142,6 +194,10 @@ Panel := {}.{
     editable_records : Data, Entry -> Str
     editable_records = |data, entry| encode_records(data, Editable(entry))
 }
+
+## Separates a snapshot body from the status line `with_status` appends.
+status_marker : Str
+status_marker = "\n#status "
 
 encode_records : Panel.Data, [ReadOnly, Editable(Panel.Entry)] -> Str
 encode_records = |data, mode| {

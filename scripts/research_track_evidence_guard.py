@@ -23,7 +23,9 @@ def check(record: dict) -> list[str]:
         if not cand.get("dedupe_checked"):
             findings.append(f"candidate {cand.get('title')} filed without dedupe check")
         if cand.get("duplicate_of") and not cand.get("merged_into_existing"):
-            findings.append(f"candidate {cand.get('title')} duplicates {cand['duplicate_of']}")
+            findings.append(
+                f"candidate {cand.get('title')} duplicates {cand['duplicate_of']}"
+            )
     agg = record.get("aggregation") or {}
     if agg and not agg.get("dissent_preserved"):
         findings.append("aggregation flattens dissent/conflicts")
@@ -35,7 +37,9 @@ def check(record: dict) -> list[str]:
     aggregated = set(agg.get("candidate_ids", []))
     for item in record.get("build_out", []):
         if item.get("candidate_id") not in aggregated:
-            findings.append(f"build-out {item.get('candidate_id')} not from aggregation")
+            findings.append(
+                f"build-out {item.get('candidate_id')} not from aggregation"
+            )
     for phase in record.get("phases_complete", []):
         if not phase.get("landed_evidence"):
             findings.append(f"phase {phase.get('name')} complete on self-report only")

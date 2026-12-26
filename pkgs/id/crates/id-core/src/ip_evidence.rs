@@ -143,9 +143,10 @@ pub fn signals_for(
     }
     let mut signals = vec![lookup(observation.socket_ip)];
     if let Some(forwarded) = observation.forwarded_for
-        && trust.trusts(&observation.socket_ip) {
-            signals.push(lookup(forwarded));
-        }
+        && trust.trusts(&observation.socket_ip)
+    {
+        signals.push(lookup(forwarded));
+    }
     signals
 }
 

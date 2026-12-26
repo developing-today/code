@@ -34,9 +34,9 @@ RFC 9258 enforces strict cryptographic separation when deriving an IPSK from an 
 - Reject any importer invocation targeting `(D)TLS 1.2` or older protocol identifiers.
 - Verify that `context` carries role/identity disambiguation without embedding sensitive cleartext payloads.
 - Confirm TLS 1.3 key-schedule tests distinguish `"imp binder"` from `"ext binder"` and `"res binder"` and fail closed on mismatched importer usage.
-| Field | Purpose and Wire Constraints |
-| --- | --- |
-| `external_identity` | Opaque identifier of the provisioned EPSK. |
-| `context` | Application-supplied binding context; sent in cleartext on the wire unless protected by Encrypted Client Hello (ECH), so it must not carry sensitive data. |
-| `target_protocol` | Target protocol version (for example, `0x0304` for TLS 1.3 / QUICv1); importers MUST NOT derive IPSKs for (D)TLS 1.2 or earlier. |
-| `target_kdf` | Target HKDF algorithm identifier (for example, `HKDF_SHA256 = 0x0001`). |
+  | Field | Purpose and Wire Constraints |
+  | --- | --- |
+  | `external_identity` | Opaque identifier of the provisioned EPSK. |
+  | `context` | Application-supplied binding context; sent in cleartext on the wire unless protected by Encrypted Client Hello (ECH), so it must not carry sensitive data. |
+  | `target_protocol` | Target protocol version (for example, `0x0304` for TLS 1.3 / QUICv1); importers MUST NOT derive IPSKs for (D)TLS 1.2 or earlier. |
+  | `target_kdf` | Target HKDF algorithm identifier (for example, `HKDF_SHA256 = 0x0001`). |

@@ -44,8 +44,8 @@ This supplement synthesizes Rust's `std::ops::ControlFlow<B, C = ()>` vocabulary
 ## 5. Sources
 
 - [ControlFlow in `std::ops` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/ops/enum.ControlFlow.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Confusing generic parameter order (`B` vs. `C`) | Assuming `ControlFlow` puts the normal/continue type first like `Result<T, E>` | Remember `ControlFlow<B, C = ()>` puts `Break` first so single-parameter `ControlFlow<B>` defaults `Continue` to `()` |
-| Misleading error telemetry when using `Result` for search hits | Returning `Err(found_item)` from `try_for_each` / `try_fold` solely to trigger `?` short-circuiting | Return `ControlFlow::Break(found_item)` instead of `Err(...)` whenever early exit is a normal control-flow outcome |
-| Ambiguous visitor callbacks (`FnMut(&Node) -> bool`) | Callers guessing whether `true` means "continue" or "stop" | Expose `FnMut(&Node) -> ControlFlow<B>` in public traversal/visitor APIs |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Confusing generic parameter order (`B` vs. `C`) | Assuming `ControlFlow` puts the normal/continue type first like `Result<T, E>` | Remember `ControlFlow<B, C = ()>` puts `Break` first so single-parameter `ControlFlow<B>` defaults `Continue` to `()` |
+  | Misleading error telemetry when using `Result` for search hits | Returning `Err(found_item)` from `try_for_each` / `try_fold` solely to trigger `?` short-circuiting | Return `ControlFlow::Break(found_item)` instead of `Err(...)` whenever early exit is a normal control-flow outcome |
+  | Ambiguous visitor callbacks (`FnMut(&Node) -> bool`) | Callers guessing whether `true` means "continue" or "stop" | Expose `FnMut(&Node) -> ControlFlow<B>` in public traversal/visitor APIs |

@@ -49,7 +49,7 @@ proptest! {
         let mut object_pauses = 0u64;
         let mut byte_pauses = 0u64;
 
-        prop_assert!(!metrics.has_recorded_events());
+        prop_assert!(!metrics.has_refusals());
         prop_assert_eq!(budget.remaining_objects(), max_objects);
         prop_assert_eq!(budget.remaining_bytes(), max_bytes);
 
@@ -93,12 +93,12 @@ proptest! {
         prop_assert_eq!(metrics.receive_pause_count(ReceivePause::ByteLimit), byte_pauses);
         prop_assert_eq!(metrics.total_pauses(), object_pauses + byte_pauses);
         prop_assert_eq!(metrics.total_events(), object_pauses + byte_pauses);
-        prop_assert_eq!(metrics.has_recorded_events(), object_pauses + byte_pauses > 0);
+        prop_assert_eq!(metrics.has_refusals(), object_pauses + byte_pauses > 0);
         prop_assert_eq!(metrics.snapshot(), metrics);
 
         metrics.reset();
         prop_assert_eq!(metrics, ReceiveHeadroomMetrics::new());
-        prop_assert!(!metrics.has_recorded_events());
+        prop_assert!(!metrics.has_refusals());
     }
 
     #[test]

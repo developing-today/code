@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import lib.Pointer
 
@@ -55,7 +56,7 @@ deal = |seed, requested| {
     distribution = if List.len(target_letters) == 0 { Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZ") } else { target_letters }
     placed = place_words(blank, words, seed, 0, [])
     filled = List.map_with_index(placed.board, |cell, i|
-        if cell == 0 { byte_at(distribution, (seed % List.len(distribution) + i) % List.len(distribution)) } else { cell })
+        if cell == 0 { RocText.byte_at(distribution, (seed % List.len(distribution) + i) % List.len(distribution)) } else { cell })
     board = bytes_to_str(filled, empty_board)
     {
         seed: seed,
@@ -86,6 +87,7 @@ select_attempt : Model, U64, U64 -> Model
 select_attempt = |model, start, finish| {
     next = select_path(model, start, finish)
     if List.len(next.found) > List.len(model.found) { next }
+    else if already_found(model, start, finish) { model }
     else if !model.won and List.len(path_cells(start, finish)) >= 2 {
         { ..model, mistakes: model.mistakes + 1, anchor: 100, selected: [] }
     } else { model }
@@ -169,7 +171,18 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
 path_word : Str, List(U64) -> Str
 path_word = |board, cells| {
     letters = Str.to_utf8(board)
-    bytes_to_str(List.map(cells, |cell| byte_at(letters, cell)), "")
+    bytes_to_str(List.map(cells, |cell| RocText.byte_at(letters, cell)), "")
+}
+
+## True when the path spells a word the player already found, either way
+## round. Finding it again scores nothing and costs nothing.
+already_found : Model, U64, U64 -> Bool
+already_found = |model, start, finish| {
+    cells = path_cells(start, finish)
+    reversed = reverse_cells(cells)
+    forward = path_word(model.board, cells)
+    backward = path_word(model.board, reversed)
+    List.any(model.placements, |p| List.contains(model.found, p.word) and (p.cells == cells or p.cells == reversed or p.word == forward or p.word == backward))
 }
 
 select_path : Model, U64, U64 -> Model
@@ -229,7 +242,7 @@ view = |model| {
     rows = List.map_with_index(List.repeat("", 10), |_v, row| {
         cells = List.map_with_index(List.repeat("", 10), |_u, col| {
             index = row * 10 + col
-            letter = bytes_to_str([byte_at(Str.to_utf8(model.board), index)], "?")
+            letter = bytes_to_str([RocText.byte_at(Str.to_utf8(model.board), index)], "?")
             if List.contains(model.selected, index) { "[${letter}]" } else if model.cursor == index { "(${letter})" } else { " ${letter} " }
         })
         Str.join_with(cells, "")
@@ -305,7 +318,7 @@ restore = |text| match RocJson.decode(text) {
         base = deal(seed, requested_words)
         unique_found = List.len(unique_strings(found)) == List.len(found)
         paths_valid = List.all(found, |w| List.contains(base.words, w))
-        selection_valid = anchor_selection_valid(base, selected, anchor, found)
+        selection_valid = anchor_selection_valid(base, selected, anchor, found) or (anchor == 100 and hints > 0 and valid_hint_selection(base, found, selected))
         complete = List.len(found) == List.len(base.words)
         fields_valid = List.all(["version", "seed", "requested_words", "words", "found", "selected", "anchor", "history", "won"], |key| has_field(doc, key))
         arrays_valid = List.all(["requested_words", "words", "found", "selected", "history"], |key| has_array_field(doc, key))
@@ -355,9 +368,9 @@ find_placement = |board, word, origin, attempt| {
         cells = placement_cells(start, direction, List.len(Str.to_utf8(word)))
         word_bytes = Str.to_utf8(word)
         fits = List.len(cells) == List.len(word_bytes) and List.all(List.map_with_index(cells, |cell, i| {cell:cell, i:i}), |pair|
-            byte_at(board, pair.cell) == 0 or byte_at(board, pair.cell) == byte_at(word_bytes, pair.i))
+            RocText.byte_at(board, pair.cell) == 0 or RocText.byte_at(board, pair.cell) == RocText.byte_at(word_bytes, pair.i))
         if fits {
-            next_board = List.fold(List.map_with_index(cells, |cell, i| {cell:cell, letter:byte_at(word_bytes, i)}), board, |acc, pair|
+            next_board = List.fold(List.map_with_index(cells, |cell, i| {cell:cell, letter:RocText.byte_at(word_bytes, i)}), board, |acc, pair|
                 match List.set(acc, pair.cell, pair.letter) { Ok(next) => next Err(_) => acc })
             { board: next_board, placement: { word: word, start: start, direction: direction, cells: cells }, ok: Bool.True }
         } else {
@@ -399,6 +412,13 @@ concat_bytes = |chunks| List.fold(chunks, [], |acc, chunk| List.concat(acc, chun
 unique_strings : List(Str) -> List(Str)
 unique_strings = |items| List.fold(items, [], |acc, item| if List.contains(acc, item) { acc } else { List.append(acc, item) })
 
+# A hint highlights the first unfound word without starting a two-tap selection.
+valid_hint_selection : Model, List(Str), List(U64) -> Bool
+valid_hint_selection = |model, found, selected| match List.find_first(model.placements, |p| !List.contains(found, p.word)) {
+    Ok(placement) => selected == [placement.start]
+    Err(_) => Bool.False
+}
+
 anchor_selection_valid : Model, List(U64), U64, List(Str) -> Bool
 anchor_selection_valid = |model, selected, anchor, found|
     if anchor < 100 { selected == [anchor] }
@@ -430,8 +450,6 @@ strings_field_valid = |json, key| match RocJson.as_array(RocJson.get_or_null(jso
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
 numbers_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, number_value) Err(_) => [] }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
 trim = |text| Str.trim(text)
@@ -454,7 +472,7 @@ expect {
 expect List.len(fixture.words) == 2 and List.len(fixture.placements) == 2
 expect List.all(Str.to_utf8(fixture.board), |letter| List.contains(Str.to_utf8("CATDOG"), letter))
 expect List.all(fixture.placements, |p| List.len(p.cells) == List.len(Str.to_utf8(p.word)))
-expect List.all(fixture.placements, |p| List.all(List.map_with_index(p.cells, |cell, i| {cell:cell, i:i}), |pair| byte_at(Str.to_utf8(fixture.board), pair.cell) == byte_at(Str.to_utf8(p.word), pair.i)))
+expect List.all(fixture.placements, |p| List.all(List.map_with_index(p.cells, |cell, i| {cell:cell, i:i}), |pair| RocText.byte_at(Str.to_utf8(fixture.board), pair.cell) == RocText.byte_at(Str.to_utf8(p.word), pair.i)))
 expect select_path(fixture, (List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).start, List.last((List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).cells) ?? 100).found == ["CAT"]
 expect select_path(fixture, 0, 99) == fixture
 expect select_path(fixture, 100, 101) == fixture
@@ -526,7 +544,7 @@ expect {
 expect {
     hinted = update(fixture, 0, "hint")
     target = List.first(fixture.placements) ?? { word: "", start: 100, direction: 0, cells: [] }
-    hinted.hints == 1 and hinted.selected == [target.start] and hinted.cursor == target.start
+    restore(snapshot(hinted)) == hinted and hinted.hints == 1 and hinted.selected == [target.start] and hinted.cursor == target.start
 }
 expect {
     missed = update(fixture, 0, "select 0 9")
@@ -545,4 +563,14 @@ expect {
 expect {
     played = update(update(fixture, 0, "hint"), 0, "select 0 9")
     restore(snapshot(played)) == played and Str.contains(view(fixture), "[Hint]")
+}
+
+# Re-selecting a found word, either way round, costs no mistake (#32066 nightly).
+expect {
+    g = deal(73, ["ROCKET", "PLANET", "ORBIT", "COMET", "STAR"])
+    p = List.first(g.placements) ?? { word: "", start: 0, direction: 0, cells: [] }
+    finish = List.last(p.cells) ?? 0
+    found = update(g, 1, "select ${p.start.to_str()} ${finish.to_str()}")
+    again = update(found, 1, "select ${finish.to_str()} ${p.start.to_str()}")
+    List.len(found.found) == 1 and again == found
 }

@@ -50,8 +50,8 @@ As documented in the Harmonia analysis, CRAQ delivers near-linear read scaling o
 
 - [Theory and Applications of State Machine Replication in Distributed Databases -- Emerald](https://www.emerald.com/ftdbs/article/16/1/1/1359061/Theory-and-applications-of-state-machine)
 - [Harmonia: Near-Linear Scalability for Replicated Storage with In-Network Conflict Detection -- NSF PAR](https://par.nsf.gov/servlets/purl/10169216)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Tail node saturates under read-heavy traffic | Classical Chain Replication routes 100% of linearizable reads to the tail | Adopt CRAQ dirty/clean versioning so uncontended reads scale across all `f + 1` chain members |
-| Stale read on in-flight write in CRAQ | Serving a `dirty` object locally without checking the tail's committed version | Require non-tail nodes to query the tail's latest committed version whenever an object has an unacknowledged `dirty` entry |
-| Lost reverse-ack leaves key permanently `dirty` | Dropped write-completion/ack message never clears the dirty flag | Reconcile dirty entries on subsequent committed acks or periodic tail-version checkpoints |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Tail node saturates under read-heavy traffic | Classical Chain Replication routes 100% of linearizable reads to the tail | Adopt CRAQ dirty/clean versioning so uncontended reads scale across all `f + 1` chain members |
+  | Stale read on in-flight write in CRAQ | Serving a `dirty` object locally without checking the tail's committed version | Require non-tail nodes to query the tail's latest committed version whenever an object has an unacknowledged `dirty` entry |
+  | Lost reverse-ack leaves key permanently `dirty` | Dropped write-completion/ack message never clears the dirty flag | Reconcile dirty entries on subsequent committed acks or periodic tail-version checkpoints |

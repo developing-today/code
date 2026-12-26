@@ -37,7 +37,7 @@ This supplement synthesizes path-joining, Windows prefix/root handling, and comp
 ## 5. Sources
 
 - [`std::path::Path` -- Rust Standard Library Documentation](https://doc.rust-lang.org/beta/std/path/struct.Path.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| False containment match (`/srv/app-secret` matching `/srv/app`) | Using `str::starts_with` instead of component-aware path methods | Always use `Path::starts_with` or `Path::strip_prefix` on normalized/canonical `Path` values |
-| Symlink escape outside sandbox directory | Performing lexical `..` cleanup without resolving on-disk symlinks | Resolve real filesystem paths (`fs::canonicalize` or `openat2` / `O_NOFOLLOW` strategies) before authorizing file access |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | False containment match (`/srv/app-secret` matching `/srv/app`) | Using `str::starts_with` instead of component-aware path methods | Always use `Path::starts_with` or `Path::strip_prefix` on normalized/canonical `Path` values |
+  | Symlink escape outside sandbox directory | Performing lexical `..` cleanup without resolving on-disk symlinks | Resolve real filesystem paths (`fs::canonicalize` or `openat2` / `O_NOFOLLOW` strategies) before authorizing file access |

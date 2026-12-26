@@ -191,6 +191,7 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   }));
   const choices = $(".actions");
   const begin = document.createElement("button");
+  begin.type = "button";
   if (android) {
     choices.replaceChildren();
     if (!step) {
@@ -214,6 +215,7 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   }
   if (android || location.protocol==="https:") {
     const device=document.createElement("button"), note=document.createElement("p");
+    device.type="button";
     device.id="device-id";
     device.className=android && !step ? "" : "primary";
     device.textContent="Checking this device…";
@@ -288,6 +290,7 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
       } catch {
         if (!mount.isConnected || !modal.open) return;
         const retry=document.createElement("button");
+        retry.type="button";
         retry.textContent="Retry Google sign-in";
         retry.onclick=connect;
         mount.replaceChildren(retry);
@@ -341,6 +344,7 @@ function panel(title) {
   error.role = "alert";
   const button = (id,title,action,onError)=>{
     const b = add("button",title);
+    b.type = "button";
     b.id = id;
     b.onclick = async ()=>{
       b.disabled = true;
@@ -814,6 +818,7 @@ export async function approveSameMachineLink(ticket, owner) {
   };
 
   const approveBtn = document.createElement("button");
+  approveBtn.type = "button";
   approveBtn.id = "same-machine-approve";
   approveBtn.className = "primary";
   approveBtn.textContent = "Yes, approve link";

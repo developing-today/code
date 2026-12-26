@@ -19,6 +19,10 @@
 //! layout kinds — including the six non-interactive runtime kinds
 //! (`code`, `pre`, `divider`, `panel`, `split`, `status-bar`) —
 //! intentionally resolve to [`DEFAULT_STATES`] (`&["default"]`).
+//!
+//! ABI drift audit (`2026-12-26T05:05:17Z`): pure Rust GUI state-set table with no C FFI
+//! exports or Roc host shims; verified free of drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 /// The state set of a kind with no interaction states of its own:
 /// only the default state exists to cover.
@@ -38,10 +42,6 @@ pub const STATE_SETS: &[(&str, &[&str])] = &[
     (
         "field",
         &["default", "hover", "focus", "active", "disabled", "error"],
-    ),
-    (
-        "preference",
-        &["default", "hover", "focus", "active", "disabled"],
     ),
     ("link", &["default", "hover", "focus", "active", "disabled"]),
     ("tab", &["default", "hover", "focus", "active", "disabled"]),

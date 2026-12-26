@@ -84,8 +84,12 @@ fn build_chain(
     let mut prev = genesis.id;
     let mut acc = genesis_chain_acc(&genesis.id);
     for seq in 1..=(count as u64) {
-        let skip_prev = expected_skip_target(seq)
-            .map(|skip_seq| (skip_seq, entries[usize::try_from(skip_seq - 1).expect("idx")].id));
+        let skip_prev = expected_skip_target(seq).map(|skip_seq| {
+            (
+                skip_seq,
+                entries[usize::try_from(skip_seq - 1).expect("idx")].id,
+            )
+        });
         let payload = JournalPayload::InlineCbor(
             encode_canonical(&Value::Text(format!("entry-{seq}"))).expect("encode cbor"),
         );
@@ -349,11 +353,17 @@ fn witness_handover_idempotency_and_conflicting_epoch_rejection() {
 
     assert!(matches!(
         maint.apply_witness_handover(&h1).expect("apply h1"),
-        HandoverOutcome::Applied { active_epoch: 1, .. }
+        HandoverOutcome::Applied {
+            active_epoch: 1,
+            ..
+        }
     ));
     assert!(matches!(
         maint.apply_witness_handover(&h1).expect("replay h1"),
-        HandoverOutcome::AlreadyApplied { active_epoch: 1, .. }
+        HandoverOutcome::AlreadyApplied {
+            active_epoch: 1,
+            ..
+        }
     ));
 
     let conflicting = WitnessHandoverCheckpoint::sign(

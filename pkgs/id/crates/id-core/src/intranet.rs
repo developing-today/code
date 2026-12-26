@@ -95,6 +95,7 @@ impl NetworkMechanism {
 /// strongly the identity was established. The assertion's contents
 /// are not carried here — the boundary judges issuer and assurance.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IdpAssertionEvidence {
     /// The issuing IdP, matched against the declaration's issuers.
     pub issuer: String,
@@ -196,6 +197,7 @@ impl StepUpEvent {
 /// duration with a non-empty event set is invalid — a duration must
 /// be stated, never implied.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StepUpPolicy {
     /// Events that require step-up. Empty means no step-up, ever.
     pub events: BTreeSet<StepUpEvent>,
@@ -235,6 +237,7 @@ pub enum ConsentModel {
 /// exact value behind assertions of one claim kind. No rule, no
 /// value — for anyone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PrivacyRule {
     /// The claim kind the rule covers.
     pub claim_kind: String,
@@ -244,6 +247,7 @@ pub struct PrivacyRule {
 
 /// The declaration's escrow configuration (§6.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EscrowPolicy {
     /// The selected consent model. `None` authorizes no proxy use.
     pub consent: Option<ConsentModel>,
@@ -264,6 +268,7 @@ impl EscrowPolicy {
 /// The break-glass capability's declaration (§6.5): separately
 /// opted in, with the named role allowed to use it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BreakGlassPolicy {
     /// The role permitted to break glass, named by the declaration.
     pub role: String,
@@ -275,6 +280,7 @@ pub struct BreakGlassPolicy {
 /// fields for. `boundary` and `version` tie every decision and
 /// audit record back to the boundary declaration in force.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IntranetDeclaration {
     /// The boundary declaration this configures.
     pub boundary: DeclarationId,
@@ -355,7 +361,11 @@ impl IntranetDeclaration {
         if self.overlay_peers.iter().any(std::string::String::is_empty) {
             return Err(IntranetError::EmptyIdentity("overlay peer"));
         }
-        if self.mtls_identities.iter().any(std::string::String::is_empty) {
+        if self
+            .mtls_identities
+            .iter()
+            .any(std::string::String::is_empty)
+        {
             return Err(IntranetError::EmptyIdentity("mTLS identity"));
         }
         if self.idp_issuers.iter().any(std::string::String::is_empty) {
@@ -631,16 +641,17 @@ pub fn gate_generic_activity(
     }
 
     let predicate = evaluate_network(declaration, point, evidence);
-    let mut outcome = adapt(&predicate, declaration.failure, evidence.ip_only());
-    if matches!(predicate, PredicateResult::Satisfied { .. })
+    let outcome = if matches!(predicate, PredicateResult::Satisfied { .. })
         && !step_up_live
         && step_up_trigger.is_some_and(|e| declaration.step_up.events.contains(&e))
     {
-        outcome = FrameworkOutcome::StepUp {
+        FrameworkOutcome::StepUp {
             placement: Vec::new(),
             assurance: Vec::new(),
-        };
-    }
+        }
+    } else {
+        adapt(&predicate, declaration.failure, evidence.ip_only())
+    };
     let log_entry = if matches!(outcome, FrameworkOutcome::Allow) {
         None
     } else {
@@ -692,6 +703,7 @@ fn evidence_classes(evidence: &NetworkEvidence) -> Vec<EvidenceClass> {
 /// One completed step-up, as logged (§6.3: step-ups are logged —
 /// the event, the window it granted, and the declaration version).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StepUpLogEntry {
     /// The subject that stepped up.
     pub subject: String,
@@ -796,6 +808,7 @@ impl StepUpState {
 /// kind, graded and attributed — never a raw value. There is no
 /// value field; that absence is the privacy rule's enforcement.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Assertion {
     /// The user the assertion is about.
     pub subject: String,
@@ -817,6 +830,7 @@ pub struct Assertion {
 /// level, issuer, recipient, declaration version, opaque reference,
 /// subject and time. No raw values — no field can hold one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EscrowAuditEntry {
     /// The user the assertion was about (their visibility view).
     pub subject: String,
@@ -925,6 +939,7 @@ impl Escrow {
 /// [`BreakGlass::use_by`]; there is no other constructor path a
 /// caller can take, and no automatic fallback produces one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BreakGlassUse {
     /// Who broke glass.
     pub actor: String,
@@ -940,6 +955,7 @@ pub struct BreakGlassUse {
 /// surfaced to admins — `loud` is always true and is part of the
 /// record, so a quiet break-glass entry cannot be represented).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BreakGlassLogEntry {
     /// Who broke glass.
     pub actor: String,
@@ -1477,5 +1493,91 @@ mod tests {
         });
         assert!(policy.value_disclosure_authorized("member of group G", "auditor"));
         assert!(!policy.value_disclosure_authorized("member of group G", "anyone-else"));
+    }
+
+    #[test]
+    fn intranet_wire_structs_reject_unknown_fields() {
+        fn assert_rejects_extra<T>(value: &T, extra_key: &str)
+        where
+            T: serde::Serialize + serde::de::DeserializeOwned,
+        {
+            let mut json = serde_json::to_value(value).unwrap();
+            json.as_object_mut()
+                .unwrap()
+                .insert(extra_key.to_owned(), serde_json::json!(true));
+            assert!(
+                serde_json::from_value::<T>(json).is_err(),
+                "expected deserialization to reject unknown field `{extra_key}`"
+            );
+        }
+
+        let decl = declaration();
+        assert_rejects_extra(&decl, "bypass_boundary");
+        assert_rejects_extra(&decl.step_up, "skip_step_up");
+        assert_rejects_extra(&decl.escrow, "allow_raw_value");
+        assert_rejects_extra(
+            &IdpAssertionEvidence {
+                issuer: "idp.example".to_owned(),
+                assurance: AssuranceLevel::OrgAttested,
+            },
+            "raw_token",
+        );
+        assert_rejects_extra(
+            &PrivacyRule {
+                claim_kind: "member".to_owned(),
+                reader: "auditor".to_owned(),
+            },
+            "wildcard",
+        );
+        assert_rejects_extra(
+            &BreakGlassPolicy {
+                role: "secops".to_owned(),
+            },
+            "silent",
+        );
+        assert_rejects_extra(
+            &StepUpLogEntry {
+                subject: "alice".to_owned(),
+                event: StepUpEvent::AdminAction,
+                at: 100,
+                expires_at: 700,
+                declaration_version: 3,
+            },
+            "forged",
+        );
+        let a = assertion();
+        assert_rejects_extra(&a, "raw_value");
+        assert_rejects_extra(
+            &EscrowAuditEntry {
+                subject: a.subject.clone(),
+                claim_kind: a.claim_kind.clone(),
+                assurance: a.assurance,
+                issuer: a.issuer.clone(),
+                recipient: a.recipient.clone(),
+                declaration_version: 3,
+                opaque_ref: a.opaque_ref.clone(),
+                at: 100,
+            },
+            "raw_value",
+        );
+        assert_rejects_extra(
+            &BreakGlassUse {
+                actor: "bob".to_owned(),
+                role: "secops".to_owned(),
+                at: 100,
+                declaration_version: 3,
+            },
+            "quiet",
+        );
+        assert_rejects_extra(
+            &BreakGlassLogEntry {
+                actor: "bob".to_owned(),
+                role: "secops".to_owned(),
+                at: 100,
+                declaration_version: 3,
+                loud: true,
+            },
+            "suppress_alert",
+        );
     }
 }

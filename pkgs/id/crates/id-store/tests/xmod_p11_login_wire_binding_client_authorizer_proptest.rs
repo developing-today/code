@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use id_core::login_binding::AuthAccount;
+use id_store::LoginHttpClient;
 use id_store::login_authorizer::{LoginAuthorizer, LoginRequest, LoginResponse, LoginRoute};
 use id_store::login_binding::LoginBindingStore;
-use id_store::LoginHttpClient;
 use id_store::login_wire::{
     MAX_BODY_BYTES, decode_request, decode_response, encode_request, encode_response,
 };

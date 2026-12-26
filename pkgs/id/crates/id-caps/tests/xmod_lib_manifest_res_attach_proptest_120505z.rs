@@ -21,10 +21,12 @@ struct MapRegistry {
 
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.entries.get(manifest_hash).map(|(manifest, deps)| RegistryEntry {
-            manifest,
-            dependencies: deps.as_slice(),
-        })
+        self.entries
+            .get(manifest_hash)
+            .map(|(manifest, deps)| RegistryEntry {
+                manifest,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 

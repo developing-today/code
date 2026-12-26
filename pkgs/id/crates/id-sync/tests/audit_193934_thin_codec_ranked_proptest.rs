@@ -9,8 +9,8 @@ use id_sync::protocol::ranked::{FindWindow, MAX_FIND_ROWS, RankedFind};
 use id_sync::thin_codec::{
     THIN_MAX_FRAME_BYTES, ThinCodecError, ThinMessage, decode_thin_frame, encode_thin_frame,
 };
-use iroh_blobs::{BlobFormat, Hash};
 use iroh_blobs::api::tags::TagInfo;
+use iroh_blobs::{BlobFormat, Hash};
 use proptest::prelude::*;
 
 fn make_tag(name: &str, hash_byte: u8) -> TagInfo {

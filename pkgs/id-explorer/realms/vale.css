@@ -877,11 +877,17 @@ html[data-id-theme][data-id-theme] #valeGate {
   color: #fff3d4;
 }
 html[data-id-theme][data-id-theme] #valeGame :is(button.primary, #valeAct),
-html[data-id-theme][data-id-theme] #valeGame :is(button.primary, #valeAct):hover,
 html[data-id-theme][data-id-theme] #valeGate #playVale {
   color: #30270f;
   background: linear-gradient(#ffdf8b, #eeb95c);
   border-color: #ffd983;
+}
+@media (hover: hover) {
+  html[data-id-theme][data-id-theme] #valeGame :is(button.primary, #valeAct):hover {
+    color: #30270f;
+    background: linear-gradient(#ffdf8b, #eeb95c);
+    border-color: #ffd983;
+  }
 }
 html[data-id-theme][data-id-theme] #valeGame :focus-visible,
 html[data-id-theme][data-id-theme] #valeGate :focus-visible {

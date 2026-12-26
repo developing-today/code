@@ -65,7 +65,7 @@ Operational failure modes:
    trigram indexes with `CREATE INDEX CONCURRENTLY`, and raise
    `maintenance_work_mem` during initial builds because GIN build time is highly
    sensitive to available sort memory.
-| Index Method | Operator Class | Lookup Behavior | Update Cost | Best Workload Fit |
-| --- | --- | --- | --- | --- |
-| **GIN** | `gin_trgm_ops` | Exact inverted posting lists; fast reads | Slower direct updates unless `fastupdate = on` | Read-heavy substring/fuzzy search |
-| **GiST** | `gist_trgm_ops` | Lossy bitmap signature (`siglen`, default 12 bytes); heap recheck required | Faster updates; supports KNN `ORDER BY col <-> q` | Write-heavy tables or top-K nearest-match ranking |
+   | Index Method | Operator Class | Lookup Behavior | Update Cost | Best Workload Fit |
+   | --- | --- | --- | --- | --- |
+   | **GIN** | `gin_trgm_ops` | Exact inverted posting lists; fast reads | Slower direct updates unless `fastupdate = on` | Read-heavy substring/fuzzy search |
+   | **GiST** | `gist_trgm_ops` | Lossy bitmap signature (`siglen`, default 12 bytes); heap recheck required | Faster updates; supports KNN `ORDER BY col <-> q` | Write-heavy tables or top-K nearest-match ranking |

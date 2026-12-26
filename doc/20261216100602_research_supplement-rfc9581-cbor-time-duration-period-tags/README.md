@@ -41,14 +41,14 @@ Tag `1003` wraps a 2- or 3-element array of unwrapped extended-time / duration m
 
 - RFC 9581: CBOR Tags for Time, Duration, and Period: https://www.rfc-editor.org/info/rfc9581/
 - IANA CBOR Tags Registry: https://www.iana.org/assignments/cbor-tags
-| Tag | CBOR Major Type | Semantics |
-| --- | --- | --- |
-| `1001` | Map (major type 5) | **Extended time**: epoch-anchored instant with timescale, precision, IXDTF hints, and clock quality metadata. |
-| `1002` | Map (major type 5) | **Duration**: elapsed interval in SI seconds (structurally identical to tag `1001`, without an implied epoch). |
-| Key | Semantics | Notes |
-| --- | --- | --- |
-| `1`, `4`, `5` | Base time value (CBOR tag 1, decimal fraction tag 4, or bigfloat tag 5) | At most one base time key per extended time map. |
-| `13` / `-13` | Timescale (critical / elective) | `0` = UTC (POSIX epoch); `1` = TAI (PTP epoch, 1970-01-01T00:00:00 TAI per IEEE 1588). |
-| `-3`, `-6`, `-9`, `-12`, `-15`, `-18` | Sub-second integer precision | Milliseconds (`-3`), microseconds (`-6`), nanoseconds (`-9`), picoseconds (`-12`), femtoseconds (`-15`), attoseconds (`-18`). |
-| `10` / `-10`, `11` / `-11` | IXDTF Time Zone Hint & Suffix Info (critical / elective) | Carries RFC 9557 (IXDTF) time zone and calendar suffixes. |
-| `-2`, `-4`, `-5`, `-7`, `-8` | Clock quality metadata | Clock Class (`-2`), Clock Accuracy (`-4`), Offset-Scaled Log Variance (`-5`), Uncertainty (`-7`), Guarantee (`-8`). |
+  | Tag | CBOR Major Type | Semantics |
+  | --- | --- | --- |
+  | `1001` | Map (major type 5) | **Extended time**: epoch-anchored instant with timescale, precision, IXDTF hints, and clock quality metadata. |
+  | `1002` | Map (major type 5) | **Duration**: elapsed interval in SI seconds (structurally identical to tag `1001`, without an implied epoch). |
+  | Key | Semantics | Notes |
+  | --- | --- | --- |
+  | `1`, `4`, `5` | Base time value (CBOR tag 1, decimal fraction tag 4, or bigfloat tag 5) | At most one base time key per extended time map. |
+  | `13` / `-13` | Timescale (critical / elective) | `0` = UTC (POSIX epoch); `1` = TAI (PTP epoch, 1970-01-01T00:00:00 TAI per IEEE 1588). |
+  | `-3`, `-6`, `-9`, `-12`, `-15`, `-18` | Sub-second integer precision | Milliseconds (`-3`), microseconds (`-6`), nanoseconds (`-9`), picoseconds (`-12`), femtoseconds (`-15`), attoseconds (`-18`). |
+  | `10` / `-10`, `11` / `-11` | IXDTF Time Zone Hint & Suffix Info (critical / elective) | Carries RFC 9557 (IXDTF) time zone and calendar suffixes. |
+  | `-2`, `-4`, `-5`, `-7`, `-8` | Clock quality metadata | Clock Class (`-2`), Clock Accuracy (`-4`), Offset-Scaled Log Variance (`-5`), Uncertainty (`-7`), Guarantee (`-8`). |

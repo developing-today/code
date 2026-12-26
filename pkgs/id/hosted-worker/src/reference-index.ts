@@ -846,4 +846,54 @@ export class ReferenceIndex {
       latestDriftRatio: latest ? latest.driftRatio : null,
     };
   }
+
+  /**
+   * Indexed O(1) fast-path probe for whether `contentId` currently has at
+   * least one live reference, without hydrating referencing DBs or locations.
+   */
+  hasLiveReference(contentId: string): boolean {
+    const cid = parseContentId(contentId);
+    const row = this.sql
+      .exec(
+        "SELECT 1 AS found FROM reference_index_entry WHERE content_id = ? AND live = 1 LIMIT 1",
+        cid,
+      )
+      .toArray()[0];
+    return row !== undefined;
+  }
+
+  /**
+   * Single-query aggregate count of fresh content IDs that currently have zero
+   * live references, for GC backlog telemetry without materializing candidate IDs.
+   */
+  countUnreferencedContent(): number {
+    const row = this.sql
+      .exec(
+        `SELECT COUNT(DISTINCT l.content_id) AS n
+         FROM reference_index_location l
+         WHERE l.state = 'fresh'
+           AND NOT EXISTS (
+             SELECT 1 FROM reference_index_entry e
+             WHERE e.content_id = l.content_id AND e.live = 1
+           )`,
+      )
+      .toArray()[0];
+    const count = Number(row?.n ?? 0);
+    return Number.isFinite(count) && count > 0 ? count : 0;
+  }
+
+  /**
+   * Snapshot all persisted per-database outbox cursors in one query for
+   * partition lag monitoring.
+   */
+  allCursors(): Map<string, number> {
+    const rows = this.sql
+      .exec("SELECT db_id, last_seq FROM reference_index_cursor ORDER BY db_id")
+      .toArray();
+    const out = new Map<string, number>();
+    for (const row of rows) {
+      out.set(String(row.db_id), Number(row.last_seq));
+    }
+    return out;
+  }
 }

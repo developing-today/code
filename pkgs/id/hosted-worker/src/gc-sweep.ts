@@ -147,6 +147,14 @@ export interface GcSweepSummary {
   deletionRate: number;
 }
 
+/** Summary returned by {@link GcSweeper.noteReferencedBatch}. */
+export interface GcBatchRescueResult {
+  /** Deduplicated, sorted content IDs cleared from `candidate` to `live`. */
+  cleared: string[];
+  /** Deduplicated, sorted content IDs that were not in `candidate` state. */
+  unchanged: string[];
+}
+
 /** Single-pass SQL count breakdown of `gc_candidate` states at a given instant. */
 export interface GcBacklogCounts {
   candidateDue: number;
@@ -609,7 +617,9 @@ export class GcSweeper {
       fenced: 0,
       deleted: 0,
     };
-    const rows = this.sql.exec("SELECT state, COUNT(*) AS n FROM gc_candidate GROUP BY state").toArray();
+    const rows = this.sql
+      .exec("SELECT state, COUNT(*) AS n FROM gc_candidate GROUP BY state")
+      .toArray();
     for (const row of rows) {
       const state = String(row.state) as CandidateState;
       if (state in counts) counts[state] = Number(row.n);
@@ -622,9 +632,47 @@ export class GcSweeper {
     const now = opts.now ?? new Date().toISOString();
     const nowIso = new Date(parseTime(now, "now")).toISOString();
     const rows = this.sql
-      .exec("SELECT COUNT(*) AS n FROM gc_candidate WHERE state = 'candidate' AND grace_until <= ?", nowIso)
+      .exec(
+        "SELECT COUNT(*) AS n FROM gc_candidate WHERE state = 'candidate' AND grace_until <= ?",
+        nowIso,
+      )
       .toArray();
     return rows.length > 0 ? Number(rows[0].n) : 0;
+  }
+
+  /**
+   * List active GC candidates whose grace deadline has elapsed at `now`,
+   * ordered oldest-deadline-first using `idx_gc_candidate_state_grace`.
+   * When `limit` is provided, bounds SQLite row reads to `O(limit)`.
+   */
+  listDueCandidates(opts: { now?: string; limit?: number } = {}): CandidateRow[] {
+    const now = opts.now ?? new Date().toISOString();
+    const nowIso = new Date(parseTime(now, "now")).toISOString();
+    if (opts.limit !== undefined && (!Number.isSafeInteger(opts.limit) || opts.limit < 1)) {
+      throw new FailClosed(400, "gc_invalid_limit", "due candidate limit must be a positive safe integer");
+    }
+    if (opts.limit !== undefined) {
+      return this.sql
+        .exec(
+          `SELECT * FROM gc_candidate
+           WHERE state = 'candidate' AND grace_until <= ?
+           ORDER BY grace_until, content_id
+           LIMIT ?`,
+          nowIso,
+          opts.limit,
+        )
+        .toArray()
+        .map(toCandidate);
+    }
+    return this.sql
+      .exec(
+        `SELECT * FROM gc_candidate
+         WHERE state = 'candidate' AND grace_until <= ?
+         ORDER BY grace_until, content_id`,
+        nowIso,
+      )
+      .toArray()
+      .map(toCandidate);
   }
 
   /** Return active candidates whose grace deadline has elapsed at `now`, ordered
@@ -806,5 +854,59 @@ export class GcSweeper {
       deleted: Number(row.deleted ?? 0),
       total: Number(row.total ?? 0),
     };
+  }
+
+  /**
+   * Batch candidate-rescue helper: validates and deduplicates every content ID
+   * up front before mutating, then clears active `candidate` rows to `live` in
+   * deterministic sorted order.
+   */
+  noteReferencedBatch(contentIds: readonly string[], opts: { now?: string } = {}): GcBatchRescueResult {
+    const now = opts.now ?? new Date().toISOString();
+    parseTime(now, "now");
+    const uniqueIds = [...new Set(contentIds.map((raw) => parseContentId(raw)))].sort();
+    const cleared: string[] = [];
+    const unchanged: string[] = [];
+    for (const id of uniqueIds) {
+      const c = this.candidate(id);
+      if (c?.state === "candidate") {
+        this.setState(id, "live", now);
+        cleared.push(id);
+      } else {
+        unchanged.push(id);
+      }
+    }
+    return { cleared, unchanged };
+  }
+
+  /**
+   * Prunes terminal `deleted` rows older than `olderThan` from `gc_candidate`
+   * so long-lived partitions keep the candidate table bounded without touching
+   * active, fenced, live, or `gc_audit` records.
+   */
+  pruneDeletedCandidates(opts: { olderThan: string; limit?: number }): number {
+    const cutoffIso = new Date(parseTime(opts.olderThan, "olderThan")).toISOString();
+    if (opts.limit !== undefined && (!Number.isSafeInteger(opts.limit) || opts.limit < 1)) {
+      throw new FailClosed(400, "gc_invalid_limit", "prune limit must be a positive safe integer");
+    }
+    const rows =
+      opts.limit !== undefined
+        ? this.sql
+            .exec(
+              "SELECT content_id FROM gc_candidate WHERE state = 'deleted' AND updated_at < ? ORDER BY updated_at, content_id LIMIT ?",
+              cutoffIso,
+              opts.limit,
+            )
+            .toArray()
+        : this.sql
+            .exec(
+              "SELECT content_id FROM gc_candidate WHERE state = 'deleted' AND updated_at < ? ORDER BY updated_at, content_id",
+              cutoffIso,
+            )
+            .toArray();
+    for (const row of rows) {
+      this.sql.exec("DELETE FROM gc_candidate WHERE content_id = ? AND state = 'deleted'", String(row.content_id));
+    }
+    return rows.length;
   }
 }

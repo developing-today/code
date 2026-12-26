@@ -50,12 +50,7 @@ impl Reauthorizer for AlwaysAllow {
     }
 }
 
-fn signed_envelope(
-    signer: &str,
-    tenant: &str,
-    key: &SigningKey,
-    payload: &[u8],
-) -> Envelope {
+fn signed_envelope(signer: &str, tenant: &str, key: &SigningKey, payload: &[u8]) -> Envelope {
     let body = Body {
         domain: DOMAIN.to_owned(),
         context: tenant.to_owned(),

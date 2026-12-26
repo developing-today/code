@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b659` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E871-E873`)
-- **Primary Source**: IRTF RFC 9620, *Guidelines for Human Rights Protocol and Architecture Considerations* (G. Grover, N. ten Oever, HRPC RG, Informational, September 2024) -- https://www.rfc-editor.org/info/rfc9620/
+- **Primary Source**: IRTF RFC 9620, _Guidelines for Human Rights Protocol and Architecture Considerations_ (G. Grover, N. ten Oever, HRPC RG, Informational, September 2024) -- https://www.rfc-editor.org/info/rfc9620/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

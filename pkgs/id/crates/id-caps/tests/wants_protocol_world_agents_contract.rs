@@ -14,7 +14,9 @@ use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_caps::agent_quota_ledger::QuotaLedgerStore;
 use id_caps::mcp_bridge::{BridgeSession, ToolAction, v1_tool_definitions};
-use id_caps::mcp_policy::{CapabilityCeiling, PolicyOutcome, PolicyRefusal, Quota, RefusalKind, RoleGrant};
+use id_caps::mcp_policy::{
+    CapabilityCeiling, PolicyOutcome, PolicyRefusal, Quota, RefusalKind, RoleGrant,
+};
 use id_caps::owner_review::{ReviewError, ReviewQueue};
 use id_caps::role_config::{QuotaClass, ReviewPolicy};
 use id_caps::world_agents::{
@@ -79,7 +81,9 @@ fn world_agents_constants_and_serde_wire_contract() -> Result<(), String> {
         return Err(format!("unexpected EVENT_AGENT_LEAVE: {EVENT_AGENT_LEAVE}"));
     }
 
-    let caps = ConcurrencyCaps::none().with("participant", 2).with("editor", 1);
+    let caps = ConcurrencyCaps::none()
+        .with("participant", 2)
+        .with("editor", 1);
     if caps.cap("participant") != Some(2)
         || caps.cap("editor") != Some(1)
         || caps.cap("observer").is_some()
@@ -134,7 +138,9 @@ fn world_agents_constants_and_serde_wire_contract() -> Result<(), String> {
         let rt: JoinRefusal = serde_json::from_value(value)
             .map_err(|err| format!("failed to deserialize JoinRefusal: {err}"))?;
         if rt != refusal {
-            return Err(format!("JoinRefusal roundtrip mismatch: {rt:?} != {refusal:?}"));
+            return Err(format!(
+                "JoinRefusal roundtrip mismatch: {rt:?} != {refusal:?}"
+            ));
         }
         let rendered = format!("{refusal}");
         if rendered.is_empty() {
@@ -226,7 +232,10 @@ fn world_agents_join_refusal_precedence_and_caps_update_contract() -> Result<(),
         )
         .map_err(|err| format!("expected AGENT_A join to succeed: {err}"))?;
     if world.holding("participant") != 1 {
-        return Err(format!("expected holding == 1, got {}", world.holding("participant")));
+        return Err(format!(
+            "expected holding == 1, got {}",
+            world.holding("participant")
+        ));
     }
 
     // 4. AlreadyPresent takes precedence over RoleAtCap for the same agent key.
@@ -283,7 +292,10 @@ fn world_agents_join_refusal_precedence_and_caps_update_contract() -> Result<(),
         )
         .map_err(|err| format!("expected AGENT_B join after cap raise: {err}"))?;
     if world.holding("participant") != 2 {
-        return Err(format!("expected holding == 2, got {}", world.holding("participant")));
+        return Err(format!(
+            "expected holding == 2, got {}",
+            world.holding("participant")
+        ));
     }
 
     // Verify monotonic event seqs 0..N on world.events().
@@ -331,8 +343,7 @@ fn world_agents_isolation_refresh_and_leave_rejoin_contract() -> Result<(), Stri
     }
 
     // Absent agent calls return NotPresent.
-    if world.act(&AGENT_C, "screen.read", &json!({}), NOW)
-        != Err(NotPresent { agent_key: AGENT_C })
+    if world.act(&AGENT_C, "screen.read", &json!({}), NOW) != Err(NotPresent { agent_key: AGENT_C })
     {
         return Err("act for absent agent must return NotPresent".to_owned());
     }
@@ -348,20 +359,26 @@ fn world_agents_isolation_refresh_and_leave_rejoin_contract() -> Result<(), Stri
         .act(&AGENT_A, "world.join", &json!({ "capability": "c-a" }), NOW)
         .map_err(|err| format!("AGENT_A world.join failed: {err}"))?;
     if !matches!(join_a, PolicyOutcome::Executed(_)) {
-        return Err(format!("expected Executed for AGENT_A world.join: {join_a:?}"));
+        return Err(format!(
+            "expected Executed for AGENT_A world.join: {join_a:?}"
+        ));
     }
     let join_b = world
         .act(&AGENT_B, "world.join", &json!({ "capability": "c-b" }), NOW)
         .map_err(|err| format!("AGENT_B world.join failed: {err}"))?;
     if !matches!(join_b, PolicyOutcome::Executed(_)) {
-        return Err(format!("expected Executed for AGENT_B world.join: {join_b:?}"));
+        return Err(format!(
+            "expected Executed for AGENT_B world.join: {join_b:?}"
+        ));
     }
 
     let chat_ok = world
         .act(&AGENT_B, "chat.post", &json!({ "text": "hi" }), NOW)
         .map_err(|err| format!("AGENT_B chat.post failed: {err}"))?;
     if !matches!(chat_ok, PolicyOutcome::Executed(ToolAction::SendFrame(_))) {
-        return Err(format!("expected SendFrame for AGENT_B chat.post: {chat_ok:?}"));
+        return Err(format!(
+            "expected SendFrame for AGENT_B chat.post: {chat_ok:?}"
+        ));
     }
 
     // Owner-side refresh_ceiling removes chat.post for AGENT_B alone.
@@ -378,7 +395,12 @@ fn world_agents_isolation_refresh_and_leave_rejoin_contract() -> Result<(), Stri
         .map_err(|err| format!("refresh_ceiling unexpectedly refused: {err:?}"))?;
 
     let chat_refused = world
-        .act(&AGENT_B, "chat.post", &json!({ "text": "blocked" }), NOW + 1)
+        .act(
+            &AGENT_B,
+            "chat.post",
+            &json!({ "text": "blocked" }),
+            NOW + 1,
+        )
         .map_err(|err| format!("AGENT_B post-refresh act failed: {err}"))?;
     if !matches!(
         chat_refused,
@@ -387,7 +409,9 @@ fn world_agents_isolation_refresh_and_leave_rejoin_contract() -> Result<(), Stri
             ..
         })
     ) {
-        return Err(format!("expected Ceiling refusal after refresh: {chat_refused:?}"));
+        return Err(format!(
+            "expected Ceiling refusal after refresh: {chat_refused:?}"
+        ));
     }
 
     // Leave hands back the ledger and returns audit events; rejoin preserves spend.
@@ -450,8 +474,14 @@ fn world_agents_owner_review_and_absent_error_contract() -> Result<(), String> {
     let sub_args = json!({ "event_classes": ["chat_posted"] });
 
     // Offering review for an absent agent returns Err(NotPresent).
-    if world.offer_review(&mut queue, &AGENT_C, &policy, "screen.subscribe", &sub_args, NOW)
-        != Err(NotPresent { agent_key: AGENT_C })
+    if world.offer_review(
+        &mut queue,
+        &AGENT_C,
+        &policy,
+        "screen.subscribe",
+        &sub_args,
+        NOW,
+    ) != Err(NotPresent { agent_key: AGENT_C })
     {
         return Err("offer_review for absent agent must return NotPresent".to_owned());
     }
@@ -478,7 +508,14 @@ fn world_agents_owner_review_and_absent_error_contract() -> Result<(), String> {
     }
 
     let req_id = world
-        .offer_review(&mut queue, &AGENT_A, &policy, "screen.subscribe", &sub_args, NOW + 1)
+        .offer_review(
+            &mut queue,
+            &AGENT_A,
+            &policy,
+            "screen.subscribe",
+            &sub_args,
+            NOW + 1,
+        )
         .map_err(|err| format!("offer_review NotPresent: {err}"))?
         .map_err(|err| format!("offer_review refused: {err:?}"))?;
 
@@ -486,7 +523,9 @@ fn world_agents_owner_review_and_absent_error_contract() -> Result<(), String> {
         .approve_review(&mut queue, req_id, "owner-1", NOW + 2)
         .map_err(|err| format!("approve_review failed: {err:?}"))?;
     if !matches!(approved, PolicyOutcome::Executed(ToolAction::SendFrame(_))) {
-        return Err(format!("expected Executed SendFrame on approval: {approved:?}"));
+        return Err(format!(
+            "expected Executed SendFrame on approval: {approved:?}"
+        ));
     }
 
     let review = world.review(8);
@@ -494,7 +533,10 @@ fn world_agents_owner_review_and_absent_error_contract() -> Result<(), String> {
         .agent(&AGENT_A)
         .ok_or_else(|| "missing AGENT_A in WorldReview".to_owned())?;
     if summary.owner_approved != 1 {
-        return Err(format!("expected owner_approved == 1, got {}", summary.owner_approved));
+        return Err(format!(
+            "expected owner_approved == 1, got {}",
+            summary.owner_approved
+        ));
     }
 
     // Queue another request, then have AGENT_A leave -> approve_review must fail with AgentNotPresent.
@@ -502,7 +544,14 @@ fn world_agents_owner_review_and_absent_error_contract() -> Result<(), String> {
         .act(&AGENT_A, "screen.subscribe", &sub_args, NOW + 3)
         .map_err(|err| format!("second refusal act failed: {err}"))?;
     let late_id = world
-        .offer_review(&mut queue, &AGENT_A, &policy, "screen.subscribe", &sub_args, NOW + 3)
+        .offer_review(
+            &mut queue,
+            &AGENT_A,
+            &policy,
+            "screen.subscribe",
+            &sub_args,
+            NOW + 3,
+        )
         .map_err(|err| format!("late offer_review NotPresent: {err}"))?
         .map_err(|err| format!("late offer_review refused: {err:?}"))?;
     let _ = world
@@ -510,7 +559,9 @@ fn world_agents_owner_review_and_absent_error_contract() -> Result<(), String> {
         .map_err(|err| format!("AGENT_A leave failed: {err}"))?;
 
     if world.approve_review(&mut queue, late_id, "owner-1", NOW + 5)
-        != Err(ReviewError::AgentNotPresent { request_id: late_id })
+        != Err(ReviewError::AgentNotPresent {
+            request_id: late_id,
+        })
     {
         return Err("approve_review after agent leave must return AgentNotPresent".to_owned());
     }

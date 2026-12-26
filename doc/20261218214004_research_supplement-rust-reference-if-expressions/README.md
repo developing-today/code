@@ -30,5 +30,5 @@ An `if` expression (`ExpressionWithBlock`) evaluates a condition (`Expression` e
   2. Verify `fn f(c: bool) -> ! { if c { loop {} } else { loop {} } }` compiles as diverging (`!`), while omitting `else` fails because the `if` expression has type `()`.
   3. Verify `if let Some(x) = opt && x > 0` compiles under Rust 2024 edition with `x` in scope in the second operand, and rejects unparenthesized `if let Some(x) = opt && a || b`.
   4. Verify `if let E::X(n) | E::Y(n) = v` binds `n` identically across both variants and skips the body when `v` is `E::Z(_)`.
-- **Primary Source**: The Rust Reference, *`if` expressions* -- https://doc.rust-lang.org/reference/expressions/if-expr.html
+- **Primary Source**: The Rust Reference, _`if` expressions_ -- https://doc.rust-lang.org/reference/expressions/if-expr.html
   An `if` without an `else` arm whose condition does not diverge evaluates to `()`, NOT `!`, even if the `then` block diverges.

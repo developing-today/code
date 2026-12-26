@@ -5,8 +5,7 @@
 
 use id_caps::constitution::{Charter, Power, Proposal, Tally};
 use id_worlds::world::{
-    JOURNAL_VERSION_CONSTITUTION, JournalEntry, WorldCore, WorldLimits,
-    journal_version_required_by,
+    JOURNAL_VERSION_CONSTITUTION, JournalEntry, WorldCore, WorldLimits, journal_version_required_by,
 };
 use proptest::prelude::*;
 

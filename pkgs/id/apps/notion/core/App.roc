@@ -14,6 +14,12 @@ import kit.Commands
 ## - Idempotent markdown/external-ID import (deduplicating by `external_id`).
 ## - Composable `id-layout` sidebar + workspace canvas adapting across breakpoints.
 ## - Escape-free `roc-stdio` line protocol (`page`, `block`, `row`, `filter`, `import`, `list`, `quit`).
+## - Challenge mode (`challenge`): a 6-round escalating quiz derived from this
+##   app's own commands/behaviour; `answer <n>` or bare `1`-`4`, `hint` (-25,
+##   once per round), 3 lives, streak scoring, win at >=4/6 with an S/A/B/C
+##   grade, `next` after game over banks the score into a harder run, and
+##   `challenge off` / `quit` exits. Idle records/snapshots are byte-identical
+##   to the pre-challenge format; legacy snapshots restore exactly.
 
 Block : {
     kind : Str,
@@ -45,6 +51,26 @@ Model : {
     last_payload : Str,
     outcome : Str,
     stdio_reply : Str,
+    ch_active : Bool,
+    ch_over : Bool,
+    ch_won : Bool,
+    ch_round : U64,
+    ch_level : U64,
+    ch_score : I64,
+    ch_banked : I64,
+    ch_lives : U64,
+    ch_streak : U64,
+    ch_correct : U64,
+    ch_hint_used : Bool,
+    ch_msg : Str,
+}
+
+ChalQuestion : {
+    prompt : Str,
+    options : List(Str),
+    answer : U64,
+    hint : Str,
+    points : U64,
 }
 
 App := {}.{
@@ -81,6 +107,18 @@ init = |_seed| {
     last_payload: "",
     outcome: "init",
     stdio_reply: "READY notion",
+    ch_active: Bool.False,
+    ch_over: Bool.False,
+    ch_won: Bool.False,
+    ch_round: 0,
+    ch_level: 1,
+    ch_score: 0,
+    ch_banked: 0,
+    ch_lives: 3,
+    ch_streak: 0,
+    ch_correct: 0,
+    ch_hint_used: Bool.False,
+    ch_msg: "",
 }
 
 stdio_init : U64 -> Model
@@ -93,31 +131,39 @@ update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_jso
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "CreatePage" or kind == "page" {
-        title = str_field(doc, "title")
-        ext_id = str_field(doc, "external_id")
-        pol = str_field(doc, "policy")
+        title = RocJson.get_string_or(doc, "title", "")
+        ext_id = RocJson.get_string_or(doc, "external_id", "")
+        pol = RocJson.get_string_or(doc, "policy", "")
         add_page_idempotent(model, ext_id, if title == "" { "Untitled" } else { title }, if pol == "private" { "private" } else { "public" }, [])
     } else if kind == "OpenPage" or kind == "open" {
-        open_page(model, str_field(doc, "page_id"))
+        open_page(model, RocJson.get_string_or(doc, "page_id", ""))
     } else if kind == "AddBlock" or kind == "block" {
-        pid_str = str_field(doc, "page_id")
+        pid_str = RocJson.get_string_or(doc, "page_id", "")
         target_id = if pid_str == "" { model.active_page } else { pid_str }
-        bkind = normalize_block_kind(str_field(doc, "block_kind"))
-        btext = str_field(doc, "text")
+        bkind = normalize_block_kind(RocJson.get_string_or(doc, "block_kind", ""))
+        btext = RocJson.get_string_or(doc, "text", "")
         add_block(model, target_id, { kind: bkind, text: btext })
     } else if kind == "AddRow" or kind == "row" {
-        title = str_field(doc, "title")
-        status = str_field(doc, "status")
+        title = RocJson.get_string_or(doc, "title", "")
+        status = RocJson.get_string_or(doc, "status", "")
         pts = RocJson.get_number_u64_or(doc, "points", 0)
         add_row(model, title, if status == "" { "open" } else { status }, pts)
     } else if kind == "Filter" or kind == "filter" {
-        { ..model, filter_status: str_field(doc, "status"), outcome: "filtered" }
+        { ..model, filter_status: RocJson.get_string_or(doc, "status", ""), outcome: "filtered" }
+    } else if kind == "challenge" {
+        if RocJson.get_string_or(doc, "arg", "") == "off" { chal_exit(model) } else { chal_start_cmd(model) }
+    } else if kind == "answer" {
+        if model.ch_active { chal_answer(model, RocJson.get_digits_u64_or(doc, "n", 19, 0)) } else { chal_no_challenge(model) }
+    } else if kind == "hint" {
+        if model.ch_active { chal_hint(model) } else { chal_no_challenge(model) }
+    } else if kind == "next" {
+        if model.ch_active { chal_next(model) } else { chal_no_challenge(model) }
     } else if kind == "ImportMarkdown" or kind == "import_md" {
-        title = str_field(doc, "title")
-        ext_id = str_field(doc, "external_id")
-        md = str_field(doc, "markdown")
+        title = RocJson.get_string_or(doc, "title", "")
+        ext_id = RocJson.get_string_or(doc, "external_id", "")
+        md = RocJson.get_string_or(doc, "markdown", "")
         blocks = parse_md_blocks(md)
         add_page_idempotent(model, ext_id, if title == "" { "Imported" } else { title }, "public", blocks)
     } else {
@@ -141,7 +187,28 @@ stdio_view = |model| Line.format_line(model.stdio_reply)
 apply_line_cmd : Model, Str -> Model
 apply_line_cmd = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
-    match cmd.command {
+    arg0 = Line.arg(cmd, 0) ?? ""
+    if cmd.command == "challenge" {
+        if arg0 == "off" {
+            chal_exit(model)
+        } else {
+            chal_start_cmd(model)
+        }
+    } else if model.ch_active and cmd.command == "quit" {
+        chal_exit(model)
+    } else if model.ch_active and cmd.command == "answer" {
+        chal_answer(model, chal_parse_choice(arg0))
+    } else if model.ch_active and (cmd.command == "1" or cmd.command == "2" or cmd.command == "3" or cmd.command == "4") {
+        chal_answer(model, chal_parse_choice(cmd.command))
+    } else if cmd.command == "answer" or cmd.command == "hint" or cmd.command == "next" {
+        if !model.ch_active {
+            chal_no_challenge(model)
+        } else if cmd.command == "hint" {
+            chal_hint(model)
+        } else {
+            chal_next(model)
+        }
+    } else match cmd.command {
         "" => model
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "page" => {
@@ -228,9 +295,303 @@ apply_line_cmd = |model, raw_line| {
         "help" => {
             ..model,
             outcome: "help",
-            stdio_reply: "COMMANDS: page <title> | open <page_id> | block <id> <kind> <text> | row <title> <status> <pts> | filter <status> | import <ext_id> <md> | list | quit",
+            stdio_reply: if model.ch_active { chal_hud_text(model) } else { "COMMANDS: page <title> | open <page_id> | block <id> <kind> <text> | row <title> <status> <pts> | filter <status> | import <ext_id> <md> | list | challenge | quit" },
         }
         _ => { ..model, outcome: "unknown", stdio_reply: "ERR: unknown_command" }
+    }
+}
+
+# --- Challenge mode --------------------------------------------------------
+# 6 escalating rounds about this app's own behaviour. Correct: base points
+# (100/150/200/250/300/400, +50 per extra level) + 25 per current streak.
+# Wrong: -1 of 3 lives and advance. Hint: -25 once per round. Win at >=4/6.
+# `next` after game over banks the score into a harder run (level+1: more
+# points, answer positions rotated). Idle state adds nothing to records or
+# snapshots, so both stay byte-identical to the pre-challenge format.
+
+chal_questions : List(ChalQuestion)
+chal_questions = [
+    {
+        prompt: "Which block kinds does this workspace preserve as typed blocks?",
+        options: ["heading, todo, bullet and code", "heading, todo, bullet and text", "heading, quote, table and text", "todo, bullet, text and image"],
+        answer: 2,
+        hint: "Any other block_kind is normalized to plain text.",
+        points: 100,
+    },
+    {
+        prompt: "A JSON CreatePage command with an empty title creates a page titled what?",
+        options: ["Untitled", "Imported", "p1", "It is rejected with ERR: missing_title"],
+        answer: 1,
+        hint: "Imported is the fallback for markdown import, not CreatePage.",
+        points: 150,
+    },
+    {
+        prompt: "Rows Alpha (open, 3), Beta (open, 5) and Done (done, 8) are filtered to status open. What is the rollup?",
+        options: ["3", "16", "5", "8"],
+        answer: 4,
+        hint: "Only the two open rows count toward the filtered rollup.",
+        points: 200,
+    },
+    {
+        prompt: "The same ImportMarkdown external_id is imported twice. What happens?",
+        options: ["Two pages are created", "The first page is replaced", "The second import is an idempotent-skip and one page remains", "The second import errors"],
+        answer: 3,
+        hint: "Import deduplicates by external_id.",
+        points: 250,
+    },
+    {
+        prompt: "After open p1, an AddBlock JSON command with no page_id writes its block where?",
+        options: ["To a newly created page", "To the active page p1", "Nowhere, it is page-not-found", "To every page"],
+        answer: 2,
+        hint: "A missing JSON page_id falls back to the selected page.",
+        points: 300,
+    },
+    {
+        prompt: "Markdown import of a heading line followed by a dash item line creates which blocks?",
+        options: ["text then todo", "heading then todo", "heading then text", "heading then bullet"],
+        answer: 4,
+        hint: "A dash alone is a bullet; a dash with a checkbox is a todo.",
+        points: 400,
+    },
+]
+
+chal_parse_choice : Str -> U64
+chal_parse_choice = |s| match s {
+    "1" => 1
+    "2" => 2
+    "3" => 3
+    "4" => 4
+    _ => 0
+}
+
+chal_question_at : U64 -> ChalQuestion
+chal_question_at = |round| {
+    fallback = { prompt: "", options: ["", "", "", ""], answer: 1, hint: "", points: 0 }
+    if round >= 1 and round <= 6 { List.get(chal_questions, round - 1) ?? fallback } else { fallback }
+}
+
+chal_shift_of : U64 -> U64
+chal_shift_of = |level| {
+    raw = if level == 0 { 0 } else { level - 1 }
+    if raw >= 12 { 0 } else if raw >= 8 { raw - 8 } else if raw >= 4 { raw - 4 } else { raw }
+}
+
+chal_correct_pos : ChalQuestion, U64 -> U64
+chal_correct_pos = |q, shift| if q.answer > shift { q.answer - shift } else { q.answer + 4 - shift }
+
+chal_option_at : ChalQuestion, U64, U64 -> Str
+chal_option_at = |q, pos, shift| {
+    idx = if pos + shift > 4 { pos + shift - 4 } else { pos + shift }
+    List.get(q.options, idx - 1) ?? ""
+}
+
+chal_grade_of : U64, I64 -> Str
+chal_grade_of = |correct, score|
+    if correct >= 6 { "S" } else if correct == 5 { "A" } else if score >= 600 { "B" } else { "C" }
+
+chal_button_row : Str
+chal_button_row = "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]"
+
+chal_hud_text : Model -> Str
+chal_hud_text = |model| {
+    shown_round = if model.ch_round > 6 { 6 } else { model.ch_round }
+    head = "CHALLENGE Lv${U64.to_str(model.ch_level)} Round ${U64.to_str(shown_round)}/6 Score ${I64.to_str(model.ch_score)} Banked ${I64.to_str(model.ch_banked)} Lives ${U64.to_str(model.ch_lives)} Streak ${U64.to_str(model.ch_streak)} Correct ${U64.to_str(model.ch_correct)}/6"
+    danger = if model.ch_lives == 1 and !model.ch_over { " DANGER: last life!" } else { "" }
+    msg = if model.ch_msg == "" { "" } else { "${model.ch_msg} " }
+    if model.ch_over {
+        banner = if model.ch_won {
+            grade = chal_grade_of(model.ch_correct, model.ch_score)
+            "*** CHALLENGE WON *** Grade: ${grade} Correct ${U64.to_str(model.ch_correct)}/6 Score ${I64.to_str(model.ch_score)} Lives left ${U64.to_str(model.ch_lives)}. Type next to bank your score into a harder run, or challenge off to exit."
+        } else {
+            "*** CHALLENGE LOST *** Correct ${U64.to_str(model.ch_correct)}/6 (need 4) Score ${I64.to_str(model.ch_score)}. Type next to bank your score into a harder run, or challenge off to exit."
+        }
+        "${msg}${head} ${banner} ${chal_button_row}"
+    } else {
+        q = chal_question_at(model.ch_round)
+        shift = chal_shift_of(model.ch_level)
+        o1 = chal_option_at(q, 1, shift)
+        o2 = chal_option_at(q, 2, shift)
+        o3 = chal_option_at(q, 3, shift)
+        o4 = chal_option_at(q, 4, shift)
+        "${msg}${head}${danger} Q${U64.to_str(model.ch_round)}: ${q.prompt} 1) ${o1} 2) ${o2} 3) ${o3} 4) ${o4} ${chal_button_row}"
+    }
+}
+
+chal_no_challenge : Model -> Model
+chal_no_challenge = |model| { ..model, outcome: "challenge-idle", stdio_reply: "ERR: no_challenge (type challenge to start) [Challenge]" }
+
+chal_start_cmd : Model -> Model
+chal_start_cmd = |model| {
+    if model.ch_active and !model.ch_over {
+        { ..model, stdio_reply: chal_hud_text(model) }
+    } else if model.ch_over {
+        chal_start(model, 1, model.ch_banked + model.ch_score)
+    } else {
+        chal_start(model, 1, 0)
+    }
+}
+
+chal_start : Model, U64, I64 -> Model
+chal_start = |model, level, banked| {
+    m1 = {
+        ..model,
+        ch_active: Bool.True,
+        ch_over: Bool.False,
+        ch_won: Bool.False,
+        ch_round: 1,
+        ch_level: level,
+        ch_score: 0,
+        ch_banked: banked,
+        ch_lives: 3,
+        ch_streak: 0,
+        ch_correct: 0,
+        ch_hint_used: Bool.False,
+        ch_msg: if level > 1 { "Harder run! Answers rotated, +50 pts per question." } else { "Challenge started! Win with at least 4/6." },
+        outcome: "challenge-started",
+    }
+    { ..m1, stdio_reply: chal_hud_text(m1) }
+}
+
+chal_exit : Model -> Model
+chal_exit = |model| {
+    ..model,
+    ch_active: Bool.False,
+    ch_over: Bool.False,
+    ch_won: Bool.False,
+    ch_round: 0,
+    ch_level: 1,
+    ch_score: 0,
+    ch_banked: 0,
+    ch_lives: 3,
+    ch_streak: 0,
+    ch_correct: 0,
+    ch_hint_used: Bool.False,
+    ch_msg: "",
+    outcome: "challenge-off",
+    stdio_reply: "CHALLENGE_OFF [Challenge]",
+}
+
+chal_answer : Model, U64 -> Model
+chal_answer = |model, n| {
+    if model.ch_over {
+        { ..model, stdio_reply: chal_hud_text(model) }
+    } else if n < 1 or n > 4 {
+        { ..model, outcome: "challenge-bad-answer", stdio_reply: "ERR: answer 1-4 ${chal_button_row}" }
+    } else {
+        q = chal_question_at(model.ch_round)
+        shift = chal_shift_of(model.ch_level)
+        right = chal_correct_pos(q, shift)
+        if n == right {
+            gained = (q.points + (model.ch_level - 1) * 50 + model.ch_streak * 25).to_i64_wrap()
+            chal_advance({
+                ..model,
+                ch_score: model.ch_score + gained,
+                ch_streak: model.ch_streak + 1,
+                ch_correct: model.ch_correct + 1,
+                ch_msg: "Correct! +${I64.to_str(gained)}.",
+                outcome: "challenge-correct",
+            })
+        } else {
+            chal_advance({
+                ..model,
+                ch_lives: if model.ch_lives == 0 { 0 } else { model.ch_lives - 1 },
+                ch_streak: 0,
+                ch_msg: "Wrong. Correct answer was ${U64.to_str(right)}. -1 life.",
+                outcome: "challenge-wrong",
+            })
+        }
+    }
+}
+
+chal_advance : Model -> Model
+chal_advance = |model| {
+    next_round = model.ch_round + 1
+    dead = model.ch_lives == 0
+    done = dead or next_round > 6
+    won = !dead and model.ch_correct >= 4
+    m1 = {
+        ..model,
+        ch_round: next_round,
+        ch_hint_used: Bool.False,
+        ch_over: done,
+        ch_won: if done { won } else { Bool.False },
+        outcome: if done and won { "challenge-won" } else if done { "challenge-lost" } else { model.outcome },
+    }
+    { ..m1, stdio_reply: chal_hud_text(m1) }
+}
+
+chal_hint : Model -> Model
+chal_hint = |model| {
+    if model.ch_over {
+        { ..model, stdio_reply: chal_hud_text(model) }
+    } else if model.ch_hint_used {
+        m1 = { ..model, ch_msg: "Hint already used this round (no charge).", outcome: "challenge-hint" }
+        { ..m1, stdio_reply: chal_hud_text(m1) }
+    } else {
+        q = chal_question_at(model.ch_round)
+        m1 = {
+            ..model,
+            ch_score: model.ch_score - 25,
+            ch_hint_used: Bool.True,
+            ch_msg: "Hint (-25): ${q.hint}",
+            outcome: "challenge-hint",
+        }
+        { ..m1, stdio_reply: chal_hud_text(m1) }
+    }
+}
+
+chal_next : Model -> Model
+chal_next = |model| {
+    if model.ch_over {
+        banked = model.ch_banked + model.ch_score
+        m1 = chal_start(model, model.ch_level + 1, banked)
+        m2 = { ..m1, ch_msg: "Banked ${I64.to_str(model.ch_score)} (total ${I64.to_str(banked)}). Harder run Lv${U64.to_str(model.ch_level + 1)}!", outcome: "challenge-next" }
+        { ..m2, stdio_reply: chal_hud_text(m2) }
+    } else {
+        m1 = { ..model, ch_msg: "Answer the current question first.", outcome: "challenge-next" }
+        { ..m1, stdio_reply: chal_hud_text(m1) }
+    }
+}
+
+chal_suffix : Model -> Str
+chal_suffix = |model| {
+    if !model.ch_active {
+        ""
+    } else {
+        over = if model.ch_over { "true" } else { "false" }
+        won = if model.ch_won { "true" } else { "false" }
+        hint_used = if model.ch_hint_used { "true" } else { "false" }
+        score_j = Line.json_quote(I64.to_str(model.ch_score))
+        banked_j = Line.json_quote(I64.to_str(model.ch_banked))
+        msg_j = Line.json_quote(model.ch_msg)
+        ",\"ch_active\":true,\"ch_over\":${over},\"ch_won\":${won},\"ch_round\":${U64.to_str(model.ch_round)},\"ch_level\":${U64.to_str(model.ch_level)},\"ch_score\":${score_j},\"ch_banked\":${banked_j},\"ch_lives\":${U64.to_str(model.ch_lives)},\"ch_streak\":${U64.to_str(model.ch_streak)},\"ch_correct\":${U64.to_str(model.ch_correct)},\"ch_hint_used\":${hint_used},\"ch_msg\":${msg_j}"
+    }
+}
+
+chal_digit_i64 : U8 -> I64
+chal_digit_i64 = |b| match b {
+    48 => 0
+    49 => 1
+    50 => 2
+    51 => 3
+    52 => 4
+    53 => 5
+    54 => 6
+    55 => 7
+    56 => 8
+    _ => 9
+}
+
+chal_parse_i64_digits : List(U8) -> I64
+chal_parse_i64_digits = |bytes|
+    List.fold(bytes, 0, |acc, b| if b >= 48 and b <= 57 and acc <= 999999999 { acc * 10 + chal_digit_i64(b) } else { acc })
+
+chal_parse_i64 : Str -> I64
+chal_parse_i64 = |text| {
+    if Str.starts_with(text, "-") {
+        0 - chal_parse_i64_digits(List.drop_first(Str.to_utf8(text), 1))
+    } else {
+        chal_parse_i64_digits(Str.to_utf8(text))
     }
 }
 
@@ -365,6 +726,35 @@ layout = |model, width, _height| {
     db_table = Ui.table("Database (rollup=${U64.to_str(rollup)})", List.concat([header_row], data_rows))
 
     canvas = Ui.panel("Workspace Page ${model.active_page}", List.concat(active_blocks, [db_table]))
+    chal_section = if model.ch_active {
+        Ui.section("Challenge", [Ui.text(chal_hud_text(model)), Ui.note(chal_button_row)])
+    } else {
+        Ui.section("Challenge", [Ui.note("[Challenge] Type challenge for a 6-round quiz about this workspace: answer <n> or 1-4, hint -25, 3 lives, win at 4/6.")])
+    }
+    chal_actions = if model.ch_active and !model.ch_over {
+        [
+            Ui.action("answer_1", "answer 1", "Answer 1"),
+            Ui.action("answer_2", "answer 2", "Answer 2"),
+            Ui.action("answer_3", "answer 3", "Answer 3"),
+            Ui.action("answer_4", "answer 4", "Answer 4"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
+            Ui.action("help", "help", "Help"),
+        ]
+    } else if model.ch_active {
+        [
+            Ui.action("next", "next", "Next"),
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("help", "help", "Help"),
+        ]
+    } else {
+        [
+            Ui.action("new_page", "page", "New Page"),
+            Ui.action("add_row", "row", "Add Row"),
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("help", "help", "Help"),
+        ]
+    }
 
     body = match bp {
         SM => Ui.section("Notion Compact", [canvas, sidebar_node])
@@ -376,8 +766,8 @@ layout = |model, width, _height| {
     )
     doc = Ui.doc(
         "Notion Workspace",
-        Ui.document([Ui.page("Notion Workspace", [body, status])]),
-        [Ui.action("new_page", "page", "New Page"), Ui.action("add_row", "row", "Add Row")],
+        Ui.document([Ui.page("Notion Workspace", [body, chal_section, status])]),
+        chal_actions,
     )
     Ui.render_json(doc)
 }
@@ -393,7 +783,8 @@ records = |model| {
     rollup = rollup_points(matched)
     pages_j = Str.join_with(List.map(model.pages, encode_page), ",")
     rows_j = Str.join_with(List.map(matched, encode_row), ",")
-    "{\"app_id\":\"notion\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_page\":${Line.json_quote(model.active_page)},\"filter_status\":${Line.json_quote(model.filter_status)},\"rollup_total\":${U64.to_str(rollup)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]}"
+    suffix = chal_suffix(model)
+    "{\"app_id\":\"notion\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_page\":${Line.json_quote(model.active_page)},\"filter_status\":${Line.json_quote(model.filter_status)},\"rollup_total\":${U64.to_str(rollup)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
 }
 
 encode_block : Block -> Str
@@ -414,50 +805,65 @@ snapshot : Model -> Str
 snapshot = |model| {
     pages_j = Str.join_with(List.map(model.pages, encode_page), ",")
     rows_j = Str.join_with(List.map(model.rows, encode_row), ",")
-    "{\"v\":\"NOT1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]}"
+    suffix = chal_suffix(model)
+    "{\"v\":\"NOT1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
 }
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "NOT1" {
+        if RocJson.get_string_or(doc, "v", "") != "NOT1" {
             init(0)
         } else {
             pages = List.map(RocJson.get_array_or(doc, "pages", []), |item| {
-                id: str_field(item, "id"),
-                external_id: str_field(item, "external_id"),
-                title: str_field(item, "title"),
-                policy: str_field(item, "policy"),
+                id: RocJson.get_string_or(item, "id", ""),
+                external_id: RocJson.get_string_or(item, "external_id", ""),
+                title: RocJson.get_string_or(item, "title", ""),
+                policy: RocJson.get_string_or(item, "policy", ""),
                 blocks: List.map(RocJson.get_array_or(item, "blocks", []), |b| {
-                    kind: str_field(b, "kind"),
-                    text: str_field(b, "text"),
+                    kind: RocJson.get_string_or(b, "kind", ""),
+                    text: RocJson.get_string_or(b, "text", ""),
                 }),
             })
             rows = List.map(RocJson.get_array_or(doc, "rows", []), |item| {
-                id: str_field(item, "id"),
-                title: str_field(item, "title"),
-                status: str_field(item, "status"),
+                id: RocJson.get_string_or(item, "id", ""),
+                title: RocJson.get_string_or(item, "title", ""),
+                status: RocJson.get_string_or(item, "status", ""),
                 points: RocJson.get_number_u64_or(item, "points", 0),
             })
-            {
+            restored_base = {
                 pages: pages,
-                active_page: str_field(doc, "active"),
+                active_page: RocJson.get_string_or(doc, "active", ""),
                 rows: rows,
-                filter_status: str_field(doc, "filter"),
+                filter_status: RocJson.get_string_or(doc, "filter", ""),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
-                outcome: str_field(doc, "outcome"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY notion",
+                ch_active: RocJson.get_bool_or(doc, "ch_active", Bool.False),
+                ch_over: RocJson.get_bool_or(doc, "ch_over", Bool.False),
+                ch_won: RocJson.get_bool_or(doc, "ch_won", Bool.False),
+                ch_round: RocJson.get_digits_u64_or(doc, "ch_round", 19, 0),
+                ch_level: RocJson.get_digits_u64_or(doc, "ch_level", 19, 1),
+                ch_score: chal_parse_i64(RocJson.get_string_or(doc, "ch_score", "")),
+                ch_banked: chal_parse_i64(RocJson.get_string_or(doc, "ch_banked", "")),
+                ch_lives: RocJson.get_digits_u64_or(doc, "ch_lives", 19, 3),
+                ch_streak: RocJson.get_digits_u64_or(doc, "ch_streak", 19, 0),
+                ch_correct: RocJson.get_digits_u64_or(doc, "ch_correct", 19, 0),
+                ch_hint_used: RocJson.get_bool_or(doc, "ch_hint_used", Bool.False),
+                ch_msg: RocJson.get_string_or(doc, "ch_msg", ""),
+            }
+            if restored_base.ch_active {
+                { ..restored_base, stdio_reply: chal_hud_text(restored_base) }
+            } else {
+                restored_base
             }
         }
 }
 
 # --- Shared helpers --------------------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 first_word_of : Str -> Str
 first_word_of = |s| RocText.split_first_word(s).first
@@ -465,9 +871,6 @@ first_word_of = |s| RocText.split_first_word(s).first
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|
     if n == 0 { fallback } else if n > 65535 { 65535.U32 } else { n.to_u32_wrap() }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -535,4 +938,85 @@ expect {
     and Str.contains(view(back), "second-page-content")
     and !Str.contains(view(back), "after-reopen-content")
     and restore(snapshot(appended)).active_page == "p1"
+}
+
+expect {
+    # Challenge WIN: hint (-25 once/round) + all 6 correct = grade S;
+    # next banks into a harder rotated run.
+    m0 = stdio_update(stdio_init(0), "challenge")
+    m1 = stdio_update(m0, "answer 2")
+    m2 = stdio_update(m1, "hint")
+    m2b = stdio_update(m2, "hint")
+    m3 = stdio_update(m2b, "1")
+    m4 = stdio_update(m3, "answer 4")
+    m5 = stdio_update(m4, "3")
+    m6 = stdio_update(m5, "answer 2")
+    m7 = stdio_update(m6, "4")
+    m8 = stdio_update(m7, "next")
+    m9 = stdio_update(m8, "answer 1")
+    Str.contains(stdio_view(m0), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and Str.contains(view(m0), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and Str.contains(stdio_view(m0), "CHALLENGE Lv1 Round 1/6")
+    and m1.ch_score == 100 and m2.ch_score == 75 and m2b.ch_score == 75
+    and m7.ch_over and m7.ch_won and m7.ch_correct == 6 and m7.ch_score == 1750
+    and Str.contains(stdio_view(m7), "CHALLENGE WON")
+    and Str.contains(stdio_view(m7), "Grade: S")
+    and m8.ch_level == 2 and m8.ch_banked == 1750 and m8.ch_round == 1 and m8.ch_lives == 3
+    and m9.ch_correct == 1 and m9.ch_score == 150
+}
+
+expect {
+    # Win at exactly 4/6 (grade B), and lose by running out of lives.
+    w1 = stdio_update(stdio_init(0), "challenge")
+    w2 = stdio_update(w1, "2")
+    w3 = stdio_update(w2, "1")
+    w4 = stdio_update(w3, "4")
+    w5 = stdio_update(w4, "3")
+    w6 = stdio_update(w5, "1")
+    w7 = stdio_update(w6, "1")
+    l1 = stdio_update(stdio_init(0), "challenge")
+    l2 = stdio_update(l1, "answer 1")
+    l3 = stdio_update(l2, "answer 2")
+    l4 = stdio_update(l3, "answer 1")
+    l5 = stdio_update(l4, "next")
+    l6 = stdio_update(l5, "challenge off")
+    l7 = stdio_update(stdio_update(stdio_init(0), "challenge"), "quit")
+    w7.ch_won and w7.ch_correct == 4 and w7.ch_score == 850 and w7.ch_lives == 1
+    and Str.contains(stdio_view(w7), "Grade: B")
+    and l2.ch_lives == 2 and l3.ch_lives == 1
+    and Str.contains(stdio_view(l3), "DANGER: last life!")
+    and Str.contains(view(l3), "DANGER: last life!")
+    and l4.ch_over and !l4.ch_won and l4.ch_lives == 0
+    and Str.contains(stdio_view(l4), "CHALLENGE LOST")
+    and l5.ch_level == 2 and l5.ch_round == 1 and l5.ch_lives == 3
+    and !l6.ch_active and !l7.ch_active
+    and stdio_view(stdio_update(stdio_init(0), "quit")) == "BYE"
+    and stdio_view(stdio_update(stdio_init(0), "1")) == "ERR: unknown_command"
+    and Str.contains(stdio_view(stdio_update(stdio_init(0), "answer 1")), "no_challenge")
+    and Str.contains(stdio_view(stdio_update(stdio_init(0), "help")), "challenge")
+}
+
+expect {
+    # Snapshot round-trip mid-challenge; idle + legacy formats byte-identical.
+    legacy = "{\"v\":\"NOT1\",\"events\":0,\"lp\":0,\"pl\":\"\",\"active\":\"\",\"filter\":\"\",\"outcome\":\"init\",\"pages\":[],\"rows\":[]}"
+    restored_legacy = restore(legacy)
+    idle = stdio_update(stdio_init(0), "page Inbox")
+    c1 = stdio_update(idle, "challenge")
+    c2 = stdio_update(c1, "answer 2")
+    c3 = stdio_update(c2, "hint")
+    restored = restore(snapshot(c3))
+    j1 = update(init(0), 1, "{\"kind\":\"challenge\"}")
+    j2 = update(j1, 1, "{\"kind\":\"answer\",\"n\":2}")
+    snapshot(restored_legacy) == legacy
+    and !restored_legacy.ch_active
+    and !(Str.contains(snapshot(idle), "ch_active"))
+    and !(Str.contains(records(idle), "ch_active"))
+    and Str.contains(view(idle), "[Challenge]")
+    and restored.ch_active and restored.ch_round == 2 and restored.ch_score == 75
+    and restored.ch_lives == 3 and restored.ch_correct == 1 and restored.ch_hint_used
+    and List.len(restored.pages) == 1
+    and Str.contains(view(restored), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and snapshot(restored) == snapshot(c3)
+    and records(restored) == records(c3)
+    and j2.ch_active and j2.ch_round == 2 and j2.ch_score == 100
 }

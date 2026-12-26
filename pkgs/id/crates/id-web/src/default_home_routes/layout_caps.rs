@@ -1749,9 +1749,6 @@ mod serde_tests {
             "[package]\nname = \"demo\"\n[app]\npurity = \"pure\"\nextra = true\n[platforms]\npermissions = [\"layout.self\"]\n",
         )
         .unwrap();
-        assert_eq!(
-            parsed.app.and_then(|a| a.purity).as_deref(),
-            Some("pure")
-        );
+        assert_eq!(parsed.app.and_then(|a| a.purity).as_deref(), Some("pure"));
     }
 }

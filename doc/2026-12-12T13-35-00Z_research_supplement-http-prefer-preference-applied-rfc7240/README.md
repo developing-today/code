@@ -64,10 +64,10 @@ Primary references:
 3. **Emit `Preference-Applied` and `Vary: Prefer` Whenever Behavior Changes**:
    Make honored preferences explicit in logs and cache keys so intermediaries
    and callers can reason unambiguously about server behavior.
-| Preference Token | Client Intent | Server Response Pattern |
-| --- | --- | --- |
-| **`respond-async`** | Client prefers asynchronous processing over blocking until completion | Server MAY return `202 Accepted` with a status/monitor URL (`Location`) instead of blocking |
-| **`return=minimal`** | Client prefers a minimal response (e.g., `204 No Content`) after a state-changing request | Avoids serializing and transmitting full resource bodies on `PUT`/`PATCH`/`POST` |
-| **`return=representation`** | Client prefers the full updated resource representation in the response body | Saves a follow-up `GET` round-trip when the client needs server-computed fields |
-| **`wait=<delta-seconds>`** | Upper bound (seconds) the client is willing to wait before an async or fallback response | Often combined with `respond-async` (`Prefer: respond-async, wait=10`) |
-| **`handling=strict` / `handling=lenient`** | Advises whether the server should reject minor syntactic/semantic issues or process them leniently | Useful for API migrations and schema-validation strictness toggles |
+   | Preference Token | Client Intent | Server Response Pattern |
+   | --- | --- | --- |
+   | **`respond-async`** | Client prefers asynchronous processing over blocking until completion | Server MAY return `202 Accepted` with a status/monitor URL (`Location`) instead of blocking |
+   | **`return=minimal`** | Client prefers a minimal response (e.g., `204 No Content`) after a state-changing request | Avoids serializing and transmitting full resource bodies on `PUT`/`PATCH`/`POST` |
+   | **`return=representation`** | Client prefers the full updated resource representation in the response body | Saves a follow-up `GET` round-trip when the client needs server-computed fields |
+   | **`wait=<delta-seconds>`** | Upper bound (seconds) the client is willing to wait before an async or fallback response | Often combined with `respond-async` (`Prefer: respond-async, wait=10`) |
+   | **`handling=strict` / `handling=lenient`** | Advises whether the server should reject minor syntactic/semantic issues or process them leniently | Useful for API migrations and schema-validation strictness toggles |

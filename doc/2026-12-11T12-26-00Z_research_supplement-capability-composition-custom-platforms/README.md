@@ -45,14 +45,14 @@ Track D §4.3 highlights a crucial subtlety of capability composition: **two ind
 - **S3:** Linux Programmer's Manual — _`openat2(2)`_: <https://man7.org/linux/man-pages/man2/openat2.2.html>
 - **S4:** FreeBSD Manual Pages — _`capsicum(4)`_: <https://www.freebsd.org/cgi/man.cgi?query=capsicum&sektion=4>
 - **S5:** Bytecode Alliance — _`cap-std` (Capability-based version of the Rust standard library)_: <https://github.com/bytecodealliance/cap-std>
-| Mechanism | Enforcement Layer | Key Confinement Primitive | Symlink / Escape Defense | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **`openat2(2)`** | Linux kernel syscall | `RESOLVE_BENEATH`, `RESOLVE_IN_ROOT`, `RESOLVE_NO_SYMLINKS` | Rejects `..` escapes, absolute symlinks, and procfs magic links atomically in kernel | S3 |
-| **Landlock LSM** | Unprivileged Linux sandbox | Ruleset restricting file-hierarchy and TCP port actions per process tree | Irreversibly narrows ambient filesystem/network rights without root privileges | S2 |
-| **Capsicum** | FreeBSD kernel capability mode | `cap_enter(2)` + `cap_rights_limit(2)` on pre-opened file descriptors | Disables global path namespaces completely; only pre-held FDs remain usable | S4 |
-| **`cap-std`** | Portable Rust library | `Dir`-relative APIs using `openat2` / Capsicum / manual component resolution | Eliminates ambient `std::fs::File::open` in Rust host code | S5 |
-- **S1:** Bytecode Alliance — *The WebAssembly Component Model: Worlds*: <https://component-model.bytecodealliance.org/design/worlds.html>
-- **S2:** Linux Kernel Documentation — *Landlock: unprivileged access control*: <https://docs.kernel.org/userspace-api/landlock.html>
-- **S3:** Linux Programmer's Manual — *`openat2(2)`*: <https://man7.org/linux/man-pages/man2/openat2.2.html>
-- **S4:** FreeBSD Manual Pages — *`capsicum(4)`*: <https://www.freebsd.org/cgi/man.cgi?query=capsicum&sektion=4>
-- **S5:** Bytecode Alliance — *`cap-std` (Capability-based version of the Rust standard library)*: <https://github.com/bytecodealliance/cap-std>
+  | Mechanism | Enforcement Layer | Key Confinement Primitive | Symlink / Escape Defense | Source |
+  | :--- | :--- | :--- | :--- | :--- |
+  | **`openat2(2)`** | Linux kernel syscall | `RESOLVE_BENEATH`, `RESOLVE_IN_ROOT`, `RESOLVE_NO_SYMLINKS` | Rejects `..` escapes, absolute symlinks, and procfs magic links atomically in kernel | S3 |
+  | **Landlock LSM** | Unprivileged Linux sandbox | Ruleset restricting file-hierarchy and TCP port actions per process tree | Irreversibly narrows ambient filesystem/network rights without root privileges | S2 |
+  | **Capsicum** | FreeBSD kernel capability mode | `cap_enter(2)` + `cap_rights_limit(2)` on pre-opened file descriptors | Disables global path namespaces completely; only pre-held FDs remain usable | S4 |
+  | **`cap-std`** | Portable Rust library | `Dir`-relative APIs using `openat2` / Capsicum / manual component resolution | Eliminates ambient `std::fs::File::open` in Rust host code | S5 |
+- **S1:** Bytecode Alliance — _The WebAssembly Component Model: Worlds_: <https://component-model.bytecodealliance.org/design/worlds.html>
+- **S2:** Linux Kernel Documentation — _Landlock: unprivileged access control_: <https://docs.kernel.org/userspace-api/landlock.html>
+- **S3:** Linux Programmer's Manual — _`openat2(2)`_: <https://man7.org/linux/man-pages/man2/openat2.2.html>
+- **S4:** FreeBSD Manual Pages — _`capsicum(4)`_: <https://www.freebsd.org/cgi/man.cgi?query=capsicum&sektion=4>
+- **S5:** Bytecode Alliance — _`cap-std` (Capability-based version of the Rust standard library)_: <https://github.com/bytecodealliance/cap-std>

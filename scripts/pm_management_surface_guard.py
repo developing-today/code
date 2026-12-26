@@ -9,9 +9,16 @@ the surface starts only after phases 1-4 close and the P0/P1
 migration preconditions are verified.
 """
 
-COMPONENTS = {"aggregator", "fleet-feed", "dashboard",
-              "orchestration", "dispatch", "usage-hub"}
+COMPONENTS = {
+    "aggregator",
+    "fleet-feed",
+    "dashboard",
+    "orchestration",
+    "dispatch",
+    "usage-hub",
+}
 ACTIONS = {"inspect", "pause", "repair"}
+
 
 def evaluate(snap):
     f = []
@@ -38,19 +45,27 @@ def evaluate(snap):
         f.append("pause-bypasses-single-writer")
     return f
 
+
 def _self_check():
-    ok = {"components_covered": sorted(COMPONENTS),
-          "actions": sorted(ACTIONS), "single_surface": True,
-          "schema_map_matches_live": True,
-          "single_writer_respected": True,
-          "repair_actions_documented": True, "started": True,
-          "phases_1_to_4_closed": True,
-          "p0_backup_legs_verified": True, "p1_schema_vetted": True,
-          "pause_bypasses_writer": False}
+    ok = {
+        "components_covered": sorted(COMPONENTS),
+        "actions": sorted(ACTIONS),
+        "single_surface": True,
+        "schema_map_matches_live": True,
+        "single_writer_respected": True,
+        "repair_actions_documented": True,
+        "started": True,
+        "phases_1_to_4_closed": True,
+        "p0_backup_legs_verified": True,
+        "p1_schema_vetted": True,
+        "pause_bypasses_writer": False,
+    }
     assert evaluate(ok) == []
     assert "started-before-phases-1-to-4-closed" in evaluate(
-        dict(ok, phases_1_to_4_closed=False))
+        dict(ok, phases_1_to_4_closed=False)
+    )
     print("pm_management_surface_guard self-check OK")
+
 
 if __name__ == "__main__":
     _self_check()

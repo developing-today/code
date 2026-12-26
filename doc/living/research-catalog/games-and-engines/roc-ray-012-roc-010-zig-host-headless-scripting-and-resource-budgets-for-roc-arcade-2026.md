@@ -35,6 +35,7 @@ app [Model, program] {
 ```
 
 An application exports a `Model` type and a three-callback `program = { init!, update!, render! }` record:
+
 - `init! : App.Init(Model, [])` configures window title/dimensions and initializes `Model`.
 - `update! : Model, App.Input(Msg), App.Io => Try(Model, [Exit(I64)])` reads devices (mouse, keyboard, dropped files) and executes host I/O or async coroutine tasks.
 - `render! : Model, Draw.Frame => Try({}, [Exit(I64)])` issues 2D draw commands (`frame.clear!`, `frame.circle!`, sprites, procedural audio/pixels) without arbitrary I/O capabilities.
@@ -45,28 +46,28 @@ Since release `0.10.0` (Sep 28, 2026), RocRay expanded beyond simple frame drawi
 
 One of RocRay's strongest engineering patterns is embedding deterministic test harnesses and telemetry directly into the platform host via `--host-*` CLI flags (stripped by the host before the Roc app inspects its arguments; unrecognized `--host-*` flags fail fast) ([RocRay Reference](https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/reference.adoc)):
 
-| Flag / Env Var | Function | Relevance to ROC Arcade CI |
-| :--- | :--- | :--- |
-| `--host-headless` / `--host-headless-frames=N` | Runs N cycles without opening a window, GPU context, or audio device. | Enables zero-display Nix/Linux CI smoke tests (`./main --host-headless --host-headless-frames=3`) across every catalog cartridge. |
-| `--host-keys=SCRIPT` | Holds or taps (`~`) keys on exact cycles (e.g., `3:S,4:LEFT+X,10:32`, `3:SPACE~`). | Deterministic replay & automated arcade gameplay verification using the exact real-window input path. |
-| `--host-text=SCRIPT` / `--host-drops=SCRIPT` / `--host-close=CYCLE` | Injects typed text, file-drop events (`input.dropped`), and window-close requests on named cycles. | Covers high-score entry, cartridge/asset drop handlers, and clean shutdown contracts. |
-| `--host-debug-allocator` | Enables Zig's stack-tracing allocator in Debug builds to catch host leaks. | Validates zero host-side memory leaks across cartridge reset/reload cycles. |
-| `--host-stats-record` / `--host-stats-detail=summary\|standard\|full` | Records an **Observatory** performance capture (buffer 1–4096 MiB, default 32 MiB; max 4096 MiB). | Frame-time and allocation regression profiling for arcade cartridges. |
-| `ROC_RAY_TRACE_TASKS` / `ROC_RAY_ALLOC_STATS` | Logs task lifecycle (spawn/queue/park/resume/deliver) and per-cycle bytes/calls allocated & freed (broken out for `update!`). | Directly surfaces per-frame allocation spikes inside `update!` that cause frame pacing jitter. |
+| Flag / Env Var                                                        | Function                                                                                                                      | Relevance to ROC Arcade CI                                                                                                        |
+| :-------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| `--host-headless` / `--host-headless-frames=N`                        | Runs N cycles without opening a window, GPU context, or audio device.                                                         | Enables zero-display Nix/Linux CI smoke tests (`./main --host-headless --host-headless-frames=3`) across every catalog cartridge. |
+| `--host-keys=SCRIPT`                                                  | Holds or taps (`~`) keys on exact cycles (e.g., `3:S,4:LEFT+X,10:32`, `3:SPACE~`).                                            | Deterministic replay & automated arcade gameplay verification using the exact real-window input path.                             |
+| `--host-text=SCRIPT` / `--host-drops=SCRIPT` / `--host-close=CYCLE`   | Injects typed text, file-drop events (`input.dropped`), and window-close requests on named cycles.                            | Covers high-score entry, cartridge/asset drop handlers, and clean shutdown contracts.                                             |
+| `--host-debug-allocator`                                              | Enables Zig's stack-tracing allocator in Debug builds to catch host leaks.                                                    | Validates zero host-side memory leaks across cartridge reset/reload cycles.                                                       |
+| `--host-stats-record` / `--host-stats-detail=summary\|standard\|full` | Records an **Observatory** performance capture (buffer 1–4096 MiB, default 32 MiB; max 4096 MiB).                             | Frame-time and allocation regression profiling for arcade cartridges.                                                             |
+| `ROC_RAY_TRACE_TASKS` / `ROC_RAY_ALLOC_STATS`                         | Logs task lifecycle (spawn/queue/park/resume/deliver) and per-cycle bytes/calls allocated & freed (broken out for `update!`). | Directly surfaces per-frame allocation spikes inside `update!` that cause frame pacing jitter.                                    |
 
 ## 3. Host Resource Budgets & Failure Semantics
 
 Rather than trusting application code with unbounded allocations, RocRay's Zig host enforces explicit ceilings on every stateful subsystem and returns typed errors to Roc code ([RocRay Reference](https://github.com/lukewilliamboswell/roc-ray/blob/main/docs/reference.adoc)):
 
-| Subsystem | Verified Host Limit | Behavior on Limit Breach |
-| :--- | :--- | :--- |
-| **File Reads** | `16 MiB` default; up to `64 MiB` via `read_bytes_with!` | Returns `TooLarge` (> requested limit) or `LimitExceedsMax` (> 64 MiB). |
-| **Byte Delivery Slots** | `32` shared slots (file reads, dir listings, capture readbacks) | Returns `Busy` (caller can retry once a slot frees). |
-| **Whole-File Working Buffers** | `512 MiB` total in-progress + retained by Roc lists/slices | Returns `Busy` (reserves max working storage up front, charges actual size on delivery). |
-| **Queued Payloads** | `256 KiB` per payload | Returns `TooLarge` or `BufferFull`. |
-| **HTTP Client** | `30s` deadline; `8 MiB` default / `64 MiB` max body; `256 MiB` total working budget (reserves 2x per in-flight limit); max `3` redirects | Returns `HttpErr(Busy)` before network I/O if budget reservation unavailable; fails oversized decoded bodies cleanly. |
-| **SQLite Queries** | `1,000,000` cells; `16 MiB` text/blob default (up to `64 MiB`) | Refuses query rather than silently truncating results. |
-| **Declared Permissions** | `64` permission declarations | Enforced at host boundary across `files`, `http`, `udp`, `sqlite`, `cmd`. |
+| Subsystem                      | Verified Host Limit                                                                                                                      | Behavior on Limit Breach                                                                                              |
+| :----------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| **File Reads**                 | `16 MiB` default; up to `64 MiB` via `read_bytes_with!`                                                                                  | Returns `TooLarge` (> requested limit) or `LimitExceedsMax` (> 64 MiB).                                               |
+| **Byte Delivery Slots**        | `32` shared slots (file reads, dir listings, capture readbacks)                                                                          | Returns `Busy` (caller can retry once a slot frees).                                                                  |
+| **Whole-File Working Buffers** | `512 MiB` total in-progress + retained by Roc lists/slices                                                                               | Returns `Busy` (reserves max working storage up front, charges actual size on delivery).                              |
+| **Queued Payloads**            | `256 KiB` per payload                                                                                                                    | Returns `TooLarge` or `BufferFull`.                                                                                   |
+| **HTTP Client**                | `30s` deadline; `8 MiB` default / `64 MiB` max body; `256 MiB` total working budget (reserves 2x per in-flight limit); max `3` redirects | Returns `HttpErr(Busy)` before network I/O if budget reservation unavailable; fails oversized decoded bodies cleanly. |
+| **SQLite Queries**             | `1,000,000` cells; `16 MiB` text/blob default (up to `64 MiB`)                                                                           | Refuses query rather than silently truncating results.                                                                |
+| **Declared Permissions**       | `64` permission declarations                                                                                                             | Enforced at host boundary across `files`, `http`, `udp`, `sqlite`, `cmd`.                                             |
 
 ## 4. Trade-Offs, Gaps & Cross-Platform / Wasm / Android Implications
 

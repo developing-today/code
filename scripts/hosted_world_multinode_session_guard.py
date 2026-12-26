@@ -8,6 +8,7 @@ preserves session membership, and p2p behavior equals hosted
 behavior (Phase 14 principles, #1240). The hosted instance is a
 backstop, never a requirement.
 """
+
 from __future__ import annotations
 
 MAX_REPLICA_LAG_S = 30.0
@@ -58,8 +59,10 @@ def _good() -> dict:
             {"node_id": "home", "role": "replica", "lag_s": 2.0},
         ],
         "migration": {
-            "world_id_before": "w1", "world_id_after": "w1",
-            "membership_preserved": True, "source_still_primary": False,
+            "world_id_before": "w1",
+            "world_id_after": "w1",
+            "membership_preserved": True,
+            "source_still_primary": False,
         },
         "local_first": True,
     }
@@ -67,7 +70,8 @@ def _good() -> dict:
 
 def main() -> int:
     assert validate(_good()) == []
-    bad = _good(); bad["hosted_required"] = True
+    bad = _good()
+    bad["hosted_required"] = True
     assert any("backstop" in f for f in validate(bad))
     print("hosted_world_multinode_session_guard self-check ok")
     return 0

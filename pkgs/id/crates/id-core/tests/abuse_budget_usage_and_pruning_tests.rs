@@ -64,7 +64,14 @@ fn budget_usage_decays_and_pruning_evicts_only_idle_state() {
             .all(|(_, _, u)| u.bytes == 0)
     );
     assert_eq!(eval.prune_budget_state(5_000), 2);
-    assert_eq!(eval.budget_usage(5_000), [] as [(id_core::abuse::BudgetScope, id_core::abuse::BudgetLimit, id_core::abuse::BudgetUsage); 0]);
+    assert_eq!(
+        eval.budget_usage(5_000),
+        [] as [(
+            id_core::abuse::BudgetScope,
+            id_core::abuse::BudgetLimit,
+            id_core::abuse::BudgetUsage
+        ); 0]
+    );
 
     assert_eq!(eval.prune_counters(5_000, 1_000), 1);
 }

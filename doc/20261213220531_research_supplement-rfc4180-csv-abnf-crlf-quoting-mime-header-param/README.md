@@ -38,8 +38,8 @@ This supplement synthesizes the formal Comma-Separated Values (`CSV`) grammar, q
 ## 5. Sources
 
 - [RFC 4180: Common Format and MIME Type for Comma-Separated Values (CSV) Files -- RFC Editor](https://www.rfc-editor.org/info/rfc4180/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent record corruption on embedded newlines | Splitting CSV inputs with naive `line.split(",")` or line-by-line iterators before quote parsing | Always parse with a state-machine RFC 4180 CSV parser that handles multi-line quoted fields |
-| Data corruption from backslash-escaped quotes | Emitting `\"` instead of `""` inside quoted fields | Strictly escape internal double quotes as `""` and reject or normalize non-RFC escape modes explicitly |
-| Accidental whitespace stripping or header misinterpretation | Trimming unquoted field spaces or guessing whether row 1 is a header | Preserve literal spaces per RFC 4180 and declare `text/csv; header=present` (or `absent`) on HTTP/MIME transfers |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent record corruption on embedded newlines | Splitting CSV inputs with naive `line.split(",")` or line-by-line iterators before quote parsing | Always parse with a state-machine RFC 4180 CSV parser that handles multi-line quoted fields |
+  | Data corruption from backslash-escaped quotes | Emitting `\"` instead of `""` inside quoted fields | Strictly escape internal double quotes as `""` and reject or normalize non-RFC escape modes explicitly |
+  | Accidental whitespace stripping or header misinterpretation | Trimming unquoted field spaces or guessing whether row 1 is a header | Preserve literal spaces per RFC 4180 and declare `text/csv; header=present` (or `absent`) on HTTP/MIME transfers |

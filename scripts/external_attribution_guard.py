@@ -8,6 +8,7 @@ attribution names its source, and there is no second activity
 classifier or duplicate writer. Pure core; live authority wiring
 stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -29,8 +30,10 @@ def validate(items) -> list:
     for it in items:
         p = f"{it.event}:"
         if not it.origin_certain and it.classified_as != "uncertain":
-            f.append(f"{p} uncertain origin classified as "
-                     f"{it.classified_as!r}, not 'uncertain'")
+            f.append(
+                f"{p} uncertain origin classified as "
+                f"{it.classified_as!r}, not 'uncertain'"
+            )
         if it.classified_as == "attributed":
             if not it.principal:
                 f.append(f"{p} attributed without a principal")
@@ -39,20 +42,32 @@ def validate(items) -> list:
         if it.external_source is not None and not it.external_source:
             f.append(f"{p} external attribution with empty source")
         if it.classifier_count != 1:
-            f.append(f"{p} {it.classifier_count} activity classifiers; "
-                     f"exactly one canonical classifier")
+            f.append(
+                f"{p} {it.classifier_count} activity classifiers; "
+                f"exactly one canonical classifier"
+            )
         if it.writer_count != 1:
-            f.append(f"{p} {it.writer_count} writers; no duplicate "
-                     f"writer")
+            f.append(f"{p} {it.writer_count} writers; no duplicate writer")
     return f
 
 
 def _self_check():
     assert validate([Attribution("e1")]) == []
     assert validate([Attribution("e1", origin_certain=False)])
-    assert validate([Attribution("e1", origin_certain=False,
-                                  classified_as="uncertain",
-                                  principal=None, operation=None)]) == []
+    assert (
+        validate(
+            [
+                Attribution(
+                    "e1",
+                    origin_certain=False,
+                    classified_as="uncertain",
+                    principal=None,
+                    operation=None,
+                )
+            ]
+        )
+        == []
+    )
     assert validate([Attribution("e1", classifier_count=2)])
     print("external_attribution_guard self-check OK")
 

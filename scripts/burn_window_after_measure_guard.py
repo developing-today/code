@@ -7,6 +7,7 @@ background-traffic precondition is checked first: if peak traffic is
 still ~nil the honest outcome is reporting that, not forcing a
 before/after comparison out of noise.
 """
+
 from __future__ import annotations
 
 MIN_AFTER_DAYS = 14
@@ -27,7 +28,9 @@ def evaluate(record: dict) -> list[str]:
     peak = record.get("peak_background_attempts")
     if isinstance(peak, (int, float)) and peak <= 4:
         if record.get("comparison_claimed"):
-            findings.append("before/after comparison claimed despite ~nil peak traffic (noise)")
+            findings.append(
+                "before/after comparison claimed despite ~nil peak traffic (noise)"
+            )
         if not record.get("nil_peak_reported"):
             findings.append("~nil peak traffic not honestly reported")
         return findings
@@ -40,14 +43,25 @@ def evaluate(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    nil_peak = {"after_window_days": 14, "before_snapshot_recorded": True,
-                "grouping": "window_class", "peak_precondition_checked": True,
-                "peak_background_attempts": 2, "nil_peak_reported": True}
+    nil_peak = {
+        "after_window_days": 14,
+        "before_snapshot_recorded": True,
+        "grouping": "window_class",
+        "peak_precondition_checked": True,
+        "peak_background_attempts": 2,
+        "nil_peak_reported": True,
+    }
     assert evaluate(nil_peak) == []
-    good = {"after_window_days": 21, "before_snapshot_recorded": True,
-            "grouping": "window_class", "peak_precondition_checked": True,
-            "peak_background_attempts": 400, "comparison_claimed": True,
-            "median_cost_per_1m_peak": 0.5, "failover_rate_compared": True}
+    good = {
+        "after_window_days": 21,
+        "before_snapshot_recorded": True,
+        "grouping": "window_class",
+        "peak_precondition_checked": True,
+        "peak_background_attempts": 400,
+        "comparison_claimed": True,
+        "median_cost_per_1m_peak": 0.5,
+        "failover_rate_compared": True,
+    }
     assert evaluate(good) == []
     assert evaluate({}) != []
     print("burn_window_after_measure_guard self-check OK")

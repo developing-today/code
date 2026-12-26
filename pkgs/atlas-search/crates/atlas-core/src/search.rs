@@ -956,13 +956,7 @@ pub fn run_get_chunk_scoped(
     // provenance) exactly as on the unscoped path: the scope
     // narrows what may be served, it never widens the caller's
     // ceiling.
-    run_get_chunk_with_context(
-        backend,
-        chunk_id,
-        0,
-        DisclosureContext::LocalOwner,
-        grant,
-    )
+    run_get_chunk_with_context(backend, chunk_id, 0, DisclosureContext::LocalOwner, grant)
 }
 
 fn details_map(backend: &dyn SearchBackend, ids: &[i64]) -> Result<HashMap<i64, ChunkDetail>> {
@@ -1091,7 +1085,10 @@ fn entry_chunk_extras(
     // contexts gate it on the served chunk's own classification
     // via the disclosure pass that admitted the chunk, and
     // span-filter it per sibling chunk (#12624).
-    if opts.with_message && opts.context != DisclosureContext::PublicSurface && opts.launchpad.is_none() {
+    if opts.with_message
+        && opts.context != DisclosureContext::PublicSurface
+        && opts.launchpad.is_none()
+    {
         entry.insert(
             "message".into(),
             message_obj(backend, d, opts.context, grant, record)?,
@@ -2166,8 +2163,7 @@ mod launchpad_tests {
         // The pool bound the Launchpad door runs under: the
         // widest SQL pre-filter, with the scope predicate as the
         // deciding rule at the boundary.
-        Filters::new(vec![], vec![], vec![], vec![], "secret-bearing", None, None)
-            .expect("filters")
+        Filters::new(vec![], vec![], vec![], vec![], "secret-bearing", None, None).expect("filters")
     }
 
     fn served_ids(out: &Json) -> Vec<i64> {
@@ -2230,8 +2226,7 @@ mod launchpad_tests {
         let scope = LaunchpadScope::new(ALICE).expect("valid identity");
         let own = run_get_chunk_scoped(&LaunchpadStub, 3, &scope, Sensitivity::Sensitive);
         assert!(own.is_ok(), "Alice's own private chunk serves: {own:?}");
-        let public =
-            run_get_chunk_scoped(&LaunchpadStub, 1, &scope, Sensitivity::Sensitive);
+        let public = run_get_chunk_scoped(&LaunchpadStub, 1, &scope, Sensitivity::Sensitive);
         assert!(public.is_ok(), "public GitHub serves: {public:?}");
         for id in [4, 5, 6, 9] {
             let miss = run_get_chunk_scoped(&LaunchpadStub, id, &scope, Sensitivity::Sensitive);

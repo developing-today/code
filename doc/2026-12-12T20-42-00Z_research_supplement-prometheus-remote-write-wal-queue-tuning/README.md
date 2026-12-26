@@ -69,10 +69,10 @@ and hashes series across dynamically scaled shards:
   https://prometheus.io/docs/specs/prw/remote_write_spec/
 - Prometheus Best Practices -- Remote Write Tuning:
   https://prometheus.io/docs/practices/remote_write/
-| Receiver HTTP Status | Sender Behavior | Rationale |
-| --- | --- | --- |
-| **`2xx`** | Treat write as succeeded; do not retry | Normal commit path |
-| **`4xx` (except `429`)** | **MUST NOT retry** | Prevents poison-pill batches or malformed payloads from permanently wedging the queue |
-| **`429 Too Many Requests`** | **MAY retry** (with backoff) | Signals receiver rate limiting; retrying risks sender lag if the backend cannot keep up |
-| **`5xx`** | **SHOULD retry** (with exponential backoff) | Transient server-side error; preserves durability during backend restarts or outages |
-  WAL reader, samples cannot be appended to *any* shard and throughput stops.
+  | Receiver HTTP Status | Sender Behavior | Rationale |
+  | --- | --- | --- |
+  | **`2xx`** | Treat write as succeeded; do not retry | Normal commit path |
+  | **`4xx` (except `429`)** | **MUST NOT retry** | Prevents poison-pill batches or malformed payloads from permanently wedging the queue |
+  | **`429 Too Many Requests`** | **MAY retry** (with backoff) | Signals receiver rate limiting; retrying risks sender lag if the backend cannot keep up |
+  | **`5xx`** | **SHOULD retry** (with exponential backoff) | Transient server-side error; preserves durability during backend restarts or outages |
+  WAL reader, samples cannot be appended to _any_ shard and throughput stops.

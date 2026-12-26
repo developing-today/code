@@ -24,8 +24,7 @@ use id_caps::quota_cap::{
 use id_caps::world_limits::DEFAULT_WORLD_TOTAL_MEMORY_BYTES;
 use id_core::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
 use id_core::jini_lease::{
-    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken,
-    LocalLeaseWindow,
+    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken, LocalLeaseWindow,
 };
 use proptest::prelude::*;
 
@@ -65,8 +64,7 @@ fn mint_lease(
     nonce: u64,
 ) -> Result<LeaseToken, String> {
     let issuer_pk = grantor.verifying_key().to_bytes();
-    let lease_id =
-        LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "hub", nonce);
+    let lease_id = LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "hub", nonce);
     let digest_byte = u8::try_from(nonce % 251).unwrap_or(1);
     let grant = LeaseGrant {
         version: LEASE_WIRE_VERSION,
@@ -106,12 +104,14 @@ fn constants_and_resource_dimension_wire_contract() -> Result<(), String> {
             ResourceDimension::IngressBandwidthBps,
             "ingress_bandwidth_bps",
         ),
-        (ResourceDimension::EgressBandwidthBps, "egress_bandwidth_bps"),
+        (
+            ResourceDimension::EgressBandwidthBps,
+            "egress_bandwidth_bps",
+        ),
         (ResourceDimension::ConcurrentSlots, "concurrent_slots"),
     ];
     assert_eq!(ResourceDimension::ALL.len(), expected_wire.len());
-    for (dim, (expected_dim, expected_str)) in
-        ResourceDimension::ALL.into_iter().zip(expected_wire)
+    for (dim, (expected_dim, expected_str)) in ResourceDimension::ALL.into_iter().zip(expected_wire)
     {
         assert_eq!(dim, expected_dim);
         assert_eq!(dim.as_str(), expected_str);
@@ -272,8 +272,8 @@ fn quota_cap_token_chain_cbor_and_effective_leaf_expiry_contract() -> Result<(),
         Err(QuotaCapError::Cbor(CborError::TrailingBytes))
     );
 
-    let Value::Map(mut null_entries) = decode_canonical(&root_cbor)
-        .map_err(|err| format!("decode_canonical failed: {err}"))?
+    let Value::Map(mut null_entries) =
+        decode_canonical(&root_cbor).map_err(|err| format!("decode_canonical failed: {err}"))?
     else {
         return Err("expected CBOR map".to_owned());
     };
@@ -453,8 +453,20 @@ fn drf_scheduler_fairness_over_release_and_reclamation_contract() -> Result<(), 
     assert_eq!(sched.pool_allocated(), ResourceVector::ZERO);
     assert!(sched.conservation_invariant_holds());
 
-    let lease_a = mint_lease(&grantor, holder_a.verifying_key().to_bytes(), 10_000, 1, 101)?;
-    let lease_b = mint_lease(&grantor, holder_b.verifying_key().to_bytes(), 20_000, 1, 102)?;
+    let lease_a = mint_lease(
+        &grantor,
+        holder_a.verifying_key().to_bytes(),
+        10_000,
+        1,
+        101,
+    )?;
+    let lease_b = mint_lease(
+        &grantor,
+        holder_b.verifying_key().to_bytes(),
+        20_000,
+        1,
+        102,
+    )?;
     let win_a = lease_a
         .anchor_local(1_000)
         .map_err(|err| format!("anchor_local A failed: {err}"))?;

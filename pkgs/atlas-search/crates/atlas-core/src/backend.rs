@@ -86,10 +86,7 @@ pub trait SearchBackend {
     /// that cannot read the generic label store reports every
     /// chunk ownerless, and ownerless chunks are never served as
     /// own data (fail closed).
-    fn chunk_owners(
-        &self,
-        _ids: &[i64],
-    ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+    fn chunk_owners(&self, _ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<String>>> {
         Ok(std::collections::HashMap::new())
     }
 
@@ -163,10 +160,7 @@ impl<T: SearchBackend + ?Sized> SearchBackend for Box<T> {
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
         (**self).chunk_details(ids)
     }
-    fn chunk_owners(
-        &self,
-        ids: &[i64],
-    ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+    fn chunk_owners(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<String>>> {
         (**self).chunk_owners(ids)
     }
     fn chunk_ids_by_hash(&self, canonical_hash: &str) -> Result<Vec<i64>> {

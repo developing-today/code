@@ -373,8 +373,7 @@ pub fn check_surface(
         subject: subject.to_owned(),
         min_assurance: effective
             .minimum_assurance
-            .map(assurance_to_residency)
-            .unwrap_or(ResidencyAssurance::SelfDeclared),
+            .map_or(ResidencyAssurance::SelfDeclared, assurance_to_residency),
     };
     let (placement, assurance) = match evaluate_declared(&declaration, claims, now, verifier) {
         crate::residency::AssuredDecision::Allow => return allow,

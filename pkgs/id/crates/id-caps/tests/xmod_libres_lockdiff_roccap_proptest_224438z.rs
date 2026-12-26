@@ -44,10 +44,7 @@ impl MapRegistry {
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
         let manifest = self.manifests.get(manifest_hash)?;
-        let dependencies = self
-            .deps
-            .get(manifest_hash)
-            .map_or(&[][..], Vec::as_slice);
+        let dependencies = self.deps.get(manifest_hash).map_or(&[][..], Vec::as_slice);
         Some(RegistryEntry {
             manifest,
             dependencies,
@@ -55,11 +52,7 @@ impl ManifestRegistry for MapRegistry {
     }
 }
 
-fn make_manifest(
-    name: &str,
-    hash: &str,
-    reqs: Vec<(&str, Option<u32>)>,
-) -> LibraryManifest {
+fn make_manifest(name: &str, hash: &str, reqs: Vec<(&str, Option<u32>)>) -> LibraryManifest {
     LibraryManifest {
         name: name.to_owned(),
         version: "1.0.0".to_owned(),
@@ -115,7 +108,9 @@ fn arb_lock_expr() -> impl Strategy<Value = LockExpr> {
         any::<bool>().prop_map(LockExpr::Const),
         Just(LockExpr::Role("member".to_owned())),
         Just(LockExpr::Tag("verified".to_owned())),
-        Just(LockExpr::Not(Box::new(LockExpr::Tag("verified".to_owned())))),
+        Just(LockExpr::Not(Box::new(LockExpr::Tag(
+            "verified".to_owned()
+        )))),
         Just(LockExpr::AllOf(vec![
             LockExpr::Role("member".to_owned()),
             LockExpr::Tag("verified".to_owned()),

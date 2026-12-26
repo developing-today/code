@@ -32,16 +32,17 @@ When a line contains a syntax or semantic error, `pg_hba_file_rules` emits a row
 ## 3. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the PostgreSQL documentation URLs resolve.
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `rule_number` | `int4` | Sequential evaluation order for valid rules, or `NULL` if the line failed to parse. |
-| `file_name` | `text` | File containing the rule. |
-| `line_number` | `int4` | Line number within `file_name`. |
-| `type` | `text` | Connection type (`local`, `host`, `hostssl`, `hostnossl`, `hostgssenc`, `hostnogssenc`). |
-| `database` | `text[]` | Target database name(s) or `all`. |
-| `user_name` | `text[]` | Target user/group name(s) or `all`. |
-| `address` | `text` | Hostname, IP address, `all`, `samehost`, `samenet`, or `NULL` for `local`. |
-| `netmask` | `text` | IP address mask, or `NULL` when not applicable. |
-| `auth_method` | `text` | Configured authentication method. |
-| `options` | `text[]` | Method-specific options, if any. |
-| `error` | `text` | Non-null diagnostic message explaining why the line could not be processed. |
+
+| Column        | Type     | Semantics                                                                                |
+| ------------- | -------- | ---------------------------------------------------------------------------------------- |
+| `rule_number` | `int4`   | Sequential evaluation order for valid rules, or `NULL` if the line failed to parse.      |
+| `file_name`   | `text`   | File containing the rule.                                                                |
+| `line_number` | `int4`   | Line number within `file_name`.                                                          |
+| `type`        | `text`   | Connection type (`local`, `host`, `hostssl`, `hostnossl`, `hostgssenc`, `hostnogssenc`). |
+| `database`    | `text[]` | Target database name(s) or `all`.                                                        |
+| `user_name`   | `text[]` | Target user/group name(s) or `all`.                                                      |
+| `address`     | `text`   | Hostname, IP address, `all`, `samehost`, `samenet`, or `NULL` for `local`.               |
+| `netmask`     | `text`   | IP address mask, or `NULL` when not applicable.                                          |
+| `auth_method` | `text`   | Configured authentication method.                                                        |
+| `options`     | `text[]` | Method-specific options, if any.                                                         |
+| `error`       | `text`   | Non-null diagnostic message explaining why the line could not be processed.              |

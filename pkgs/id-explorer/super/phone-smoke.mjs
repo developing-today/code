@@ -193,7 +193,7 @@ async function verify(browser,url){
   }finally{await context.close()}
 }
 
-// Keep a real finger down through the end of the two-line startup notice.
+// Keep a real finger down while the reception hint is up.
 // The stationary camera and the original world point are independent oracles.
 async function noticeWalk(browser,url){
   const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:'block'})
@@ -215,7 +215,6 @@ async function noticeWalk(browser,url){
     const before=await point()
     assert.ok(before.hit)
     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:before.x,y:before.y,id:1}]})
-    await page.waitForFunction(h=>document.querySelector('#hint').offsetHeight<h,before.h)
     await page.waitForTimeout(600)
     const after=await point()
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
@@ -227,7 +226,7 @@ async function noticeWalk(browser,url){
     console.log('NOTICE',JSON.stringify({before,after,feet}))
     assert.ok(Math.hypot(feet[0]+725,feet[1]-3050)<4,'tap missed the pressed tile')
     assert.ok(Math.hypot(before.x-after.x,before.y-after.y)<=1,'the notice moved the camera')
-    console.log('PASS • steady reception through hint expiry and held floor tap')
+    console.log('PASS • steady reception through a held floor tap')
     await page.locator('#menu').tap()
     await page.getByRole('button',{name:'Walk to…',exact:true}).tap()
     const directory=page.locator('#content')

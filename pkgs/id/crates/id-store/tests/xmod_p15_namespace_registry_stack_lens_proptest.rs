@@ -25,8 +25,7 @@ fn visible_ascii(min: usize, max: usize) -> impl Strategy<Value = String> {
 }
 
 fn path_segment() -> impl Strategy<Value = String> {
-    prop::collection::vec(b'a'..=b'z', 1..=16)
-        .prop_map(|bytes| String::from_utf8(bytes).unwrap())
+    prop::collection::vec(b'a'..=b'z', 1..=16).prop_map(|bytes| String::from_utf8(bytes).unwrap())
 }
 
 proptest! {

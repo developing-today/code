@@ -30,16 +30,16 @@ Three tiers — `user` < `mod` < `super` — granted per scope:
 
 ## BusyBox-style conveniences
 
-| Command | Tier | Does |
-| --- | --- | --- |
-| `/help` | user | Lists only commands the caller may run here |
-| `/whoami` | user | Identity, tier and scope in this context |
-| `/alias list\|set\|unset` | user | Manage your aliases (below) |
-| `/set <key> <value>` / `/get <key>` | user | Your settings (e.g. `chat-position bottom`) |
-| `/set @<cabinet> <key> <value>` | mod | Cabinet settings, in a cabinet you moderate |
-| `/mute <user>` | mod | Forwards to the moderation hook for this scope |
-| `/block <message-id>` | mod | Forwards to the moderation hook for this scope |
-| `/grant`, `/revoke` | super | Manage grants |
+| Command                             | Tier  | Does                                           |
+| ----------------------------------- | ----- | ---------------------------------------------- |
+| `/help`                             | user  | Lists only commands the caller may run here    |
+| `/whoami`                           | user  | Identity, tier and scope in this context       |
+| `/alias list\|set\|unset`           | user  | Manage your aliases (below)                    |
+| `/set <key> <value>` / `/get <key>` | user  | Your settings (e.g. `chat-position bottom`)    |
+| `/set @<cabinet> <key> <value>`     | mod   | Cabinet settings, in a cabinet you moderate    |
+| `/mute <user>`                      | mod   | Forwards to the moderation hook for this scope |
+| `/block <message-id>`               | mod   | Forwards to the moderation hook for this scope |
+| `/grant`, `/revoke`                 | super | Manage grants                                  |
 
 `/mute` and `/block` only gate and forward; the moderation effects and
 chat-log sync are Lane QN's hooks, injected as `moderation: { mute, block }`.

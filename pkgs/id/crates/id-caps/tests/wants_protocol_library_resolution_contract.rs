@@ -52,7 +52,11 @@ impl MemoryRegistry {
     fn insert(&mut self, manifest: LibraryManifest, dependencies: &[&str]) {
         self.deps.insert(
             manifest.hash.clone(),
-            dependencies.iter().copied().map(ToOwned::to_owned).collect(),
+            dependencies
+                .iter()
+                .copied()
+                .map(ToOwned::to_owned)
+                .collect(),
         );
         self.manifests.insert(manifest.hash.clone(), manifest);
     }
@@ -134,7 +138,10 @@ fn diamond_closure_deduplicates_visits_sorts_requirements_and_merges_pins() {
 #[test]
 fn cycle_and_self_cycle_refusals_name_cycle_and_clear_requirements() -> Result<(), String> {
     let mut reg = MemoryRegistry::default();
-    reg.insert(sample_manifest("entry", "h-entry", &[("RocCap", None)]), &["h-a"]);
+    reg.insert(
+        sample_manifest("entry", "h-entry", &[("RocCap", None)]),
+        &["h-a"],
+    );
     reg.insert(sample_manifest("a", "h-a", &[]), &["h-b"]);
     reg.insert(sample_manifest("b", "h-b", &[]), &["h-a"]);
     reg.insert(sample_manifest("self", "h-self", &[]), &["h-self"]);
@@ -147,7 +154,14 @@ fn cycle_and_self_cycle_refusals_name_cycle_and_clear_requirements() -> Result<(
         Some(ResolutionRefusal::Cycle { cycle }) => cycle,
         other => return Err(format!("expected Cycle refusal, got {other:?}")),
     };
-    assert_eq!(cycle, &vec!["a (h-a)".to_owned(), "b (h-b)".to_owned(), "a (h-a)".to_owned()]);
+    assert_eq!(
+        cycle,
+        &vec![
+            "a (h-a)".to_owned(),
+            "b (h-b)".to_owned(),
+            "a (h-a)".to_owned()
+        ]
+    );
 
     let self_cycle = resolve_import(&reg, &registry_request("h-self"), None);
     assert_eq!(

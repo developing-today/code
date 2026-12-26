@@ -31,8 +31,10 @@ button.id-person {
   font-weight: 700;
   overflow-wrap: anywhere;
 }
-.id-person:hover {
-  background: color-mix(in srgb, currentColor 8%, transparent);
+@media (hover: hover) {
+  .id-person:hover {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
 }
 .id-person small,
 .id-preview code {

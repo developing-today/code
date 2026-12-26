@@ -18,9 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_sync::canonical_envelope::{
-    CanonicalEnvelopeV1, ReplyRouteV1, check_reply_route_floor,
-};
+use id_sync::canonical_envelope::{CanonicalEnvelopeV1, ReplyRouteV1, check_reply_route_floor};
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
 };

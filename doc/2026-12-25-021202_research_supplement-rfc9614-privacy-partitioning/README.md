@@ -7,16 +7,16 @@
 
 ## 1. Executive Summary
 
-RFC 9614 formalizes the architectural principle of **privacy partitioning** -- selectively spreading protocol data, metadata, and transport connections across multiple independent contexts and parties so no single entity can link *who a user is* (identity/IP/address) with *what the user does* (application content or target).
+RFC 9614 formalizes the architectural principle of **privacy partitioning** -- selectively spreading protocol data, metadata, and transport connections across multiple independent contexts and parties so no single entity can link _who a user is_ (identity/IP/address) with _what the user does_ (application content or target).
 
 ## 2. Context Separation Patterns & Threat Boundaries
 
 1. **Cooperating vs. Unaware Servers**:
    - **CONNECT-style Proxying (e.g., MASQUE)**: Works with servers unaware of privacy contexts, requiring additional intermediaries to maintain strong separation.
    - **Oblivious HTTP (OHTTP, RFC 9458)**: Assumes cooperating servers and uses both encryption and connection separation across three distinct contexts:
-     - *Client-to-Target context*: Inner HTTP messages encrypted end-to-end between Client and Gateway (visible to Client, Gateway, Target).
-     - *Client-to-Gateway context*: Encrypted messages visible to the Relay, which cannot decrypt them.
-     - *Transport contexts*: Separate Client-to-Relay and Relay-to-Gateway TCP/TLS connections; multiplexing many Clients over a single Relay-to-Gateway connection expands the anonymity set by sharing the Relay's pseudonym.
+     - _Client-to-Target context_: Inner HTTP messages encrypted end-to-end between Client and Gateway (visible to Client, Gateway, Target).
+     - _Client-to-Gateway context_: Encrypted messages visible to the Relay, which cannot decrypt them.
+     - _Transport contexts_: Separate Client-to-Relay and Relay-to-Gateway TCP/TLS connections; multiplexing many Clients over a single Relay-to-Gateway connection expands the anonymity set by sharing the Relay's pseudonym.
 2. **Interactive vs. Unidirectional Flows**:
    - Unidirectional telemetry (e.g., PPM metrics collection) can run even after clients disconnect; Privacy Pass can be interactive or non-interactive depending on token caching; CONNECT proxying and OHTTP require bidirectional interactive exchange.
 3. **Methodology & Correlation Limits (Section 4)**:

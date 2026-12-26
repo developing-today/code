@@ -150,6 +150,28 @@ export async function queryRunsPublicRank(db, { appId, settingsHash = null, scor
   return { rank: higher + 1, totalPlayers };
 }
 
+/**
+ * Aggregate completed public replays per app from D1 `runs_public`.
+ * Returns a Map<string, number> mapping `app_id` to ended public replay count.
+ */
+export async function publicReplayCounts(db) {
+  const counts = new Map();
+  if (!db || typeof db.prepare !== "function") return counts;
+  if (typeof db.batch === "function") await initD1(db);
+  const stmt = db.prepare(
+    "SELECT app_id, COUNT(*) AS replays FROM runs_public WHERE status = 'ended' GROUP BY app_id",
+  );
+  const res = await stmt.all();
+  const rows = Array.isArray(res?.results) ? res.results : Array.isArray(res) ? res : [];
+  for (const row of rows) {
+    if (typeof row?.app_id === "string" && row.app_id && !isPoolApp(row.app_id)) {
+      const n = Number(row.replays ?? 0);
+      if (Number.isSafeInteger(n) && n > 0) counts.set(row.app_id, n);
+    }
+  }
+  return counts;
+}
+
 function createDoTables(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS run_heads (
     run_id TEXT PRIMARY KEY,
@@ -312,9 +334,10 @@ function validateStartHeader(body) {
     }
   }
   const isPool = isPoolApp(raw.appId);
-  const publicGraph = isPool ? false : (raw.consent?.publicGraph ?? true);
+  const privateArchive = raw.consent?.privateArchive ?? true;
+  const publicGraph = isPool ? false : (privateArchive && raw.consent?.publicGraph !== false);
   const consent = {
-    privateArchive: raw.consent?.privateArchive ?? true,
+    privateArchive,
     publicGraph,
     ...(raw.consent?.replicate === true && publicGraph ? { replicate: true } : {}),
   };
@@ -1132,7 +1155,14 @@ export async function serveRuns(state, env, request) {
           .exec("SELECT h.*, a.proof_json FROM run_heads h LEFT JOIN run_attestations a ON a.run_id = h.run_id WHERE h.run_id = ?", header.runId)
           .toArray()[0];
         if (existing) {
-          if (existing.header_json === headerJson && Boolean(existing.pinned) === Boolean(pinned)) {
+          // A fresh export marks the run offline as soon as any recorded
+          // frame goes offline. Allow an explicit resume of the original
+          // online header, without rewriting it or the recorded trust tier.
+          // Offline frames still set the sticky bit in advanceHeadState.
+          const resumingOnlineStart = payload.body.resumeOffline === true && header.offline &&
+            existing.header_json === canonicalRunJson({ ...header, offline: false });
+          if ((existing.header_json === headerJson || resumingOnlineStart) &&
+              Boolean(existing.pinned) === Boolean(pinned)) {
             return { ok: true, duplicate: true, run: summarizeRow(existing), row: existing, evictedRunIds: [], retiredR2: false };
           }
           return { conflict: true };

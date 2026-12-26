@@ -8,6 +8,7 @@ it is partial, names its leaf coverage, and is never served as
 authoritative/complete. Tree depth follows L = ceil(log_F(N)).
 Pure core; live aggregators stay with the umbrella.
 """
+
 from __future__ import annotations
 
 import math
@@ -55,28 +56,37 @@ def validate(items) -> list:
             f.append(f"{p} total leaves must be positive")
             continue
         if not 0 <= it.responded_leaves <= it.total_leaves:
-            f.append(f"{p} responded leaves {it.responded_leaves} "
-                     f"outside 0..{it.total_leaves}")
-        if it.error_leaves < 0 or \
-                it.responded_leaves + it.error_leaves > it.total_leaves:
+            f.append(
+                f"{p} responded leaves {it.responded_leaves} "
+                f"outside 0..{it.total_leaves}"
+            )
+        if (
+            it.error_leaves < 0
+            or it.responded_leaves + it.error_leaves > it.total_leaves
+        ):
             f.append(f"{p} responded+error leaves exceed total")
         if it.deadline_ms <= 0:
             f.append(f"{p} deadline must be positive (timeout-bounded)")
         elif it.elapsed_ms > it.deadline_ms * (1 + DEADLINE_SLACK):
-            f.append(f"{p} elapsed {it.elapsed_ms}ms exceeded deadline "
-                     f"{it.deadline_ms}ms beyond slack")
+            f.append(
+                f"{p} elapsed {it.elapsed_ms}ms exceeded deadline "
+                f"{it.deadline_ms}ms beyond slack"
+            )
         if it.elapsed_ms < 0:
             f.append(f"{p} elapsed cannot be negative")
         actual = coverage(it)
         if it.coverage_ratio is None:
             f.append(f"{p} leaf-coverage telemetry missing")
         elif abs(it.coverage_ratio - actual) > COVERAGE_TOLERANCE:
-            f.append(f"{p} coverage ratio {it.coverage_ratio} does not "
-                     f"match responded/total {actual:.3f}")
+            f.append(
+                f"{p} coverage ratio {it.coverage_ratio} does not "
+                f"match responded/total {actual:.3f}"
+            )
         incomplete = it.responded_leaves < it.total_leaves
         if incomplete and not it.partial:
-            f.append(f"{p} incomplete coverage served as complete "
-                     f"(partial not reported)")
+            f.append(
+                f"{p} incomplete coverage served as complete (partial not reported)"
+            )
         if it.partial and not incomplete:
             f.append(f"{p} partial claimed but coverage is full")
         if it.partial and it.authoritative:
@@ -85,14 +95,17 @@ def validate(items) -> list:
             f.append(f"{p} partial result does not name stragglers")
         missing = it.total_leaves - it.responded_leaves
         if it.missing_leaves is not None and it.missing_leaves != missing:
-            f.append(f"{p} missing leaves {it.missing_leaves} != "
-                     f"total-responded {missing}")
+            f.append(
+                f"{p} missing leaves {it.missing_leaves} != total-responded {missing}"
+            )
         if it.fanout < 2:
             f.append(f"{p} fanout must be at least 2")
         elif it.depth != expected_depth(it.total_leaves, it.fanout):
-            f.append(f"{p} depth {it.depth} != ceil(log_{it.fanout}"
-                     f"({it.total_leaves})) = "
-                     f"{expected_depth(it.total_leaves, it.fanout)}")
+            f.append(
+                f"{p} depth {it.depth} != ceil(log_{it.fanout}"
+                f"({it.total_leaves})) = "
+                f"{expected_depth(it.total_leaves, it.fanout)}"
+            )
     return f
 
 
@@ -100,8 +113,14 @@ def self_check() -> None:
     good = FanoutReport("agg")
     assert validate([good]) == [], validate([good])
     partial = FanoutReport(
-        "agg", responded_leaves=80, partial=True, coverage_ratio=0.8,
-        missing_leaves=20, authoritative=False, elapsed_ms=500.0)
+        "agg",
+        responded_leaves=80,
+        partial=True,
+        coverage_ratio=0.8,
+        missing_leaves=20,
+        authoritative=False,
+        elapsed_ms=500.0,
+    )
     assert validate([partial]) == [], validate([partial])
     bad = FanoutReport("agg", responded_leaves=80, coverage_ratio=1.0)
     assert validate([bad]), "incomplete-as-complete must be flagged"

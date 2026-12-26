@@ -50,8 +50,8 @@ A JWK Set is a JSON object with a `"keys"` array of JWK objects. Key parameters 
 - [RFC 7517: JSON Web Key (JWK) -- RFC Editor](https://www.rfc-editor.org/info/rfc7517/)
 - [RFC 9278: JWK Thumbprint URI (referencing RFC 7638) -- RFC Editor](https://www.rfc-editor.org/info/rfc9278/)
 - [What Is a JWKS? JSON Web Key Sets Explained -- SuperTokens](https://supertokens.com/blog/understanding-jwks)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Cache-busting DoS against `jwks_uri` | Verifier unconditionally refetches `jwks_uri` on every unrecognized `kid` | Rate-limit / cooldown `jwks_uri` refreshes and cap negative-cache misses |
-| Private key exposure in public JWKS | Serializing full keypair structs directly into the `keys` array | Strip private/symmetric fields (`d`, `p`, `q`, `k`) at serialization and add a CI check rejecting them |
-| Ambiguous or colliding `kid` across rotations | Reusing static `kid` strings or allowing arbitrary non-URI-safe values | Derive `kid` from the RFC 7638 SHA-256 JWK Thumbprint so every distinct key gets a unique, deterministic ID |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Cache-busting DoS against `jwks_uri` | Verifier unconditionally refetches `jwks_uri` on every unrecognized `kid` | Rate-limit / cooldown `jwks_uri` refreshes and cap negative-cache misses |
+  | Private key exposure in public JWKS | Serializing full keypair structs directly into the `keys` array | Strip private/symmetric fields (`d`, `p`, `q`, `k`) at serialization and add a CI check rejecting them |
+  | Ambiguous or colliding `kid` across rotations | Reusing static `kid` strings or allowing arbitrary non-URI-safe values | Derive `kid` from the RFC 7638 SHA-256 JWK Thumbprint so every distinct key gets a unique, deterministic ID |

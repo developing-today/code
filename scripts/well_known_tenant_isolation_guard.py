@@ -11,6 +11,7 @@ case folding) must not smuggle a tenant route into the
 reserved space.  Pure decision core; live router wiring
 stays with the umbrella.
 """
+
 from __future__ import annotations
 
 import re
@@ -26,7 +27,7 @@ _SUFFIX = re.compile(r"^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$")
 class Route:
     route_id: str
     path: str
-    owner: str = "origin"          # "origin" | "tenant"
+    owner: str = "origin"  # "origin" | "tenant"
     tenant_id: str = ""
     suffix_registered: bool = True
     exception_documented: bool = False
@@ -55,7 +56,8 @@ def validate(routes) -> list:
         if ".." in segments or "." in segments[1:]:
             findings.append(
                 f"{route.route_id}: dot segments in {route.path!r} "
-                f"can normalise into the reserved prefix")
+                f"can normalise into the reserved prefix"
+            )
             continue
         lowered = path.lower()
         touches = PREFIX in lowered or lowered.rstrip("/") == "/.well-known"
@@ -65,46 +67,54 @@ def validate(routes) -> list:
             findings.append(
                 f"{route.route_id}: /.well-known/ is root-only "
                 f"(RFC 8615); nested {route.path!r} collides with "
-                f"origin-wide metadata semantics")
+                f"origin-wide metadata semantics"
+            )
             continue
-        suffix = path[len(PREFIX):].split("/")[0]
+        suffix = path[len(PREFIX) :].split("/")[0]
         if not _SUFFIX.match(suffix):
             findings.append(
                 f"{route.route_id}: well-known suffix {suffix!r} "
-                f"must be a single lowercase registered token")
+                f"must be a single lowercase registered token"
+            )
         if route.owner != "origin":
             findings.append(
                 f"{route.route_id}: /.well-known/{suffix} is "
                 f"origin-owned; tenant {route.tenant_id or '?'} "
-                f"may not claim origin-wide metadata")
+                f"may not claim origin-wide metadata"
+            )
         if route.tenant_uploadable:
             findings.append(
                 f"{route.route_id}: unprivileged uploads must "
-                f"never write under /.well-known/")
+                f"never write under /.well-known/"
+            )
         if route.overrides_origin_metadata:
             findings.append(
                 f"{route.route_id}: route shadows existing "
-                f"origin metadata at /.well-known/{suffix}")
+                f"origin metadata at /.well-known/{suffix}"
+            )
         if not route.suffix_registered and not route.exception_documented:
             findings.append(
                 f"{route.route_id}: suffix {suffix!r} is not an "
                 f"IANA-registered well-known suffix and carries "
-                f"no documented exception")
+                f"no documented exception"
+            )
         prior = claimed.setdefault(suffix, route.route_id)
         if prior != route.route_id:
             findings.append(
                 f"{route.route_id}: /.well-known/{suffix} already "
-                f"claimed by {prior}; duplicate registration")
+                f"claimed by {prior}; duplicate registration"
+            )
     return findings
 
 
 def _self_check() -> None:
-    ok = [Route("r1", "/.well-known/security.txt"),
-          Route("r2", "/tenant/app", owner="tenant", tenant_id="t1")]
+    ok = [
+        Route("r1", "/.well-known/security.txt"),
+        Route("r2", "/tenant/app", owner="tenant", tenant_id="t1"),
+    ]
     assert validate(ok) == []
     assert validate([Route("r3", "/t/.well-known/x", owner="tenant")])
-    assert validate([Route("r4", "/.well-known/x", owner="tenant",
-                           tenant_id="t1")])
+    assert validate([Route("r4", "/.well-known/x", owner="tenant", tenant_id="t1")])
     print("well_known_tenant_isolation_guard self-check ok")
 
 

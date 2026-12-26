@@ -84,7 +84,7 @@ try {
   await page.getByRole('button',{name:'Pause recording'}).waitFor()
   await tap('Clear records')
   await tap('Confirm clear')
-  await page.getByText(/Personal scores cleared/).waitFor()
+  await page.getByText(/Local score cache cleared/).waitFor()
   assert.deepEqual(errors,[])
   console.log('PASS · generated cabinet, tap and keyboard, pace, pause, manual step, retry, finish, replay, save and clear')
 } finally {

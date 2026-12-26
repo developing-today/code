@@ -120,7 +120,10 @@ fn serve_error_classes_and_display_messages_are_stable() {
     };
     assert_eq!(
         not_in_set.to_string(),
-        format!("kept digest {} is not in the cap's path set", "ab".repeat(32))
+        format!(
+            "kept digest {} is not in the cap's path set",
+            "ab".repeat(32)
+        )
     );
     assert_eq!(
         PathAttenuateError::LaterExpiry {
@@ -151,13 +154,24 @@ fn serve_error_classes_and_display_messages_are_stable() {
 #[test]
 fn unrelated_graph_mutations_do_not_invalidate_per_graph_frontier_pin() {
     let q7_opt = query_named(7, "s");
-    assert!(q7_opt.is_some(), "valid variable name should construct query");
-    let Some(q7) = q7_opt else { return; };
+    assert!(
+        q7_opt.is_some(),
+        "valid variable name should construct query"
+    );
+    let Some(q7) = q7_opt else {
+        return;
+    };
     let snap_before = base_snapshot();
     let cap = QueryCap::issue_for_snapshot(graph(7), &q7, &snap_before, 1_000);
-    let path_cap_res = QueryPathCap::issue_for_snapshot(graph(7), std::slice::from_ref(&q7), &snap_before, 1_000);
-    assert!(path_cap_res.is_ok(), "non-empty query slice should issue QueryPathCap");
-    let Ok(path_cap) = path_cap_res else { return; };
+    let path_cap_res =
+        QueryPathCap::issue_for_snapshot(graph(7), std::slice::from_ref(&q7), &snap_before, 1_000);
+    assert!(
+        path_cap_res.is_ok(),
+        "non-empty query slice should issue QueryPathCap"
+    );
+    let Ok(path_cap) = path_cap_res else {
+        return;
+    };
 
     // Mutate unrelated graph 8 by adding another assertion.
     let snap_graph8_mutated = Snapshot::new(vec![
@@ -204,10 +218,14 @@ fn unrelated_graph_mutations_do_not_invalidate_per_graph_frontier_pin() {
 fn serve_refusal_precedence_and_engine_graph_isolation() {
     let q7_opt = query_named(7, "s");
     assert!(q7_opt.is_some(), "valid variable name should construct q7");
-    let Some(q7) = q7_opt else { return; };
+    let Some(q7) = q7_opt else {
+        return;
+    };
     let q8_opt = query_named(8, "s");
     assert!(q8_opt.is_some(), "valid variable name should construct q8");
-    let Some(q8) = q8_opt else { return; };
+    let Some(q8) = q8_opt else {
+        return;
+    };
     let snap = base_snapshot();
     let mut cap = QueryCap::issue_for_snapshot(graph(7), &q7, &snap, 1_000);
     cap.frontier_pin = Frontier([0xee_u8; 32]);
@@ -241,13 +259,19 @@ fn serve_refusal_precedence_and_engine_graph_isolation() {
 fn query_path_cap_deduplicates_queries_and_enforces_attenuation_precedence() {
     let q1_opt = query_named(7, "a");
     assert!(q1_opt.is_some(), "valid variable name should construct q1");
-    let Some(q1) = q1_opt else { return; };
+    let Some(q1) = q1_opt else {
+        return;
+    };
     let q2_opt = query_named(7, "b");
     assert!(q2_opt.is_some(), "valid variable name should construct q2");
-    let Some(q2) = q2_opt else { return; };
+    let Some(q2) = q2_opt else {
+        return;
+    };
     let q3_opt = query_named(7, "c");
     assert!(q3_opt.is_some(), "valid variable name should construct q3");
-    let Some(q3) = q3_opt else { return; };
+    let Some(q3) = q3_opt else {
+        return;
+    };
     let snap = base_snapshot();
 
     // Empty issuance is refused.
@@ -263,8 +287,13 @@ fn query_path_cap_deduplicates_queries_and_enforces_attenuation_precedence() {
         &snap,
         1_000,
     );
-    assert!(path_cap_res.is_ok(), "non-empty query slice should issue QueryPathCap");
-    let Ok(path_cap) = path_cap_res else { return; };
+    assert!(
+        path_cap_res.is_ok(),
+        "non-empty query slice should issue QueryPathCap"
+    );
+    let Ok(path_cap) = path_cap_res else {
+        return;
+    };
     assert_eq!(
         path_cap.query_digests,
         BTreeSet::from([q1.digest(), q2.digest()])
@@ -294,8 +323,13 @@ fn query_path_cap_deduplicates_queries_and_enforces_attenuation_precedence() {
 
     // Duplicate digests in `keep` collapse cleanly; equal expiry is permitted.
     let attenuated_res = path_cap.attenuate(&[q1.digest(), q1.digest()], 1_000);
-    assert!(attenuated_res.is_ok(), "valid subset and equal expiry should succeed");
-    let Ok(attenuated) = attenuated_res else { return; };
+    assert!(
+        attenuated_res.is_ok(),
+        "valid subset and equal expiry should succeed"
+    );
+    let Ok(attenuated) = attenuated_res else {
+        return;
+    };
     assert_eq!(attenuated.query_digests, BTreeSet::from([q1.digest()]));
     assert_eq!(attenuated.expires_at, 1_000);
     assert!(attenuated.names(&q1));
@@ -306,10 +340,17 @@ fn query_path_cap_deduplicates_queries_and_enforces_attenuation_precedence() {
 fn query_path_cap_from_cap_matches_single_cap_fields_and_behaviour() {
     let q7_opt = query_named(7, "s");
     assert!(q7_opt.is_some(), "valid variable name should construct q7");
-    let Some(q7) = q7_opt else { return; };
+    let Some(q7) = q7_opt else {
+        return;
+    };
     let q7_alt_opt = query_named(7, "t");
-    assert!(q7_alt_opt.is_some(), "valid variable name should construct q7_alt");
-    let Some(q7_alt) = q7_alt_opt else { return; };
+    assert!(
+        q7_alt_opt.is_some(),
+        "valid variable name should construct q7_alt"
+    );
+    let Some(q7_alt) = q7_alt_opt else {
+        return;
+    };
     let snap = base_snapshot();
     let single = QueryCap::issue_for_snapshot(graph(7), &q7, &snap, 1_000);
     let path = QueryPathCap::from_cap(&single);
@@ -328,10 +369,14 @@ fn query_path_cap_from_cap_matches_single_cap_fields_and_behaviour() {
 fn serve_budgeted_checks_cap_first_and_rejects_zero_budget() {
     let q7_opt = query_named(7, "s");
     assert!(q7_opt.is_some(), "valid variable name should construct q7");
-    let Some(q7) = q7_opt else { return; };
+    let Some(q7) = q7_opt else {
+        return;
+    };
     let q8_opt = query_named(8, "s");
     assert!(q8_opt.is_some(), "valid variable name should construct q8");
-    let Some(q8) = q8_opt else { return; };
+    let Some(q8) = q8_opt else {
+        return;
+    };
     let snap = base_snapshot();
     let cap = QueryCap::issue_for_snapshot(graph(7), &q7, &snap, 1_000);
 
@@ -394,7 +439,9 @@ fn serve_budgeted_checks_cap_first_and_rejects_zero_budget() {
 fn classified_serve_withholds_remote_s3_for_single_and_path_caps() {
     let q7_opt = query_named(7, "s");
     assert!(q7_opt.is_some(), "valid variable name should construct q7");
-    let Some(q7) = q7_opt else { return; };
+    let Some(q7) = q7_opt else {
+        return;
+    };
     let snap = base_snapshot();
     let single = QueryCap::issue_for_snapshot(graph(7), &q7, &snap, 1_000);
     let path = QueryPathCap::from_cap(&single);

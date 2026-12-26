@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use id_worlds::program_bundle::ProgramIdentity;
 use id_worlds::world::JournalEntry;
-use id_worlds::world_store::{{FileJournal, world_bound_to_partition}};
+use id_worlds::world_store::{FileJournal, world_bound_to_partition};
 use id_worlds::world_template::{
     RoleDefinition, SourcedCredential, SourcedRole, SourcedUserDatum, TEMPLATE_FORMAT_VERSION,
     TemplateError, TemplateImportError, TemplateSource, export_template, import_template,

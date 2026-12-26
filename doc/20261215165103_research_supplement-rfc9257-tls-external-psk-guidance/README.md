@@ -24,4 +24,4 @@ RFC 9257 specifies operational and cryptographic security guidance for **externa
 ## 4. Spec-Gen and Verification Implications
 
 - Protocol specifications relying on TLS 1.3 external PSKs should enforce per-logical-node-pair key scoping, require namespace separation between external and resumption PSK identities, pair external PSKs with `psk_dhe_ke` unless hardware constraints explicitly justify `psk_ke`, and combine with RFC 9258 (External PSK Importer) when binding a single base key across multiple hash/protocol contexts.
-- **Primary Reference**: R. Housley, J. Hoyland, M. Sethi, C. A. Wood, *Guidance for External Pre-Shared Key (PSK) Usage in TLS*, IETF RFC 9257, July 2022 (`https://www.rfc-editor.org/info/rfc9257/`).
+- **Primary Reference**: R. Housley, J. Hoyland, M. Sethi, C. A. Wood, _Guidance for External Pre-Shared Key (PSK) Usage in TLS_, IETF RFC 9257, July 2022 (`https://www.rfc-editor.org/info/rfc9257/`).

@@ -750,15 +750,24 @@ html[data-id-theme][data-id-theme] body {
   background-color: #0a131e;
   color: #f2f5fc;
 }
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: #8fe7c5;
 }
-html[data-id-theme][data-id-theme] body button.primary,
-html[data-id-theme][data-id-theme] body button.primary:hover {
+html[data-id-theme][data-id-theme] body button.primary {
   background: #7bdfb8;
   border-color: #a6f6d7;
   border-bottom-color: #389f83;
   color: #092920;
+}
+@media (hover: hover) {
+  html[data-id-theme][data-id-theme] body button.primary:hover {
+    background: #7bdfb8;
+    border-color: #a6f6d7;
+    border-bottom-color: #389f83;
+    color: #092920;
+  }
 }
 html[data-id-theme][data-id-theme] body :focus-visible {
   outline: 3px solid #94c9fb;

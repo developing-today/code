@@ -18,4 +18,5 @@ Developed at Vrije Universiteit (VU) and CWI in Amsterdam, Amoeba 4.0 presents a
 ## 3. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the IEEE Computer and Cornell PDF URLs resolve.
-  - S. J. Mullender, G. van Rossum, A. S. Tanenbaum, R. van Renesse, and H. van Staveren, "Amoeba: A Distributed Operating System for the 1990s," *IEEE Computer*, vol. 23, no. 5, pp. 44-53, May 1990 (<https://www.computer.org/csdl/magazine/co/1990/05/r5044/13rRUyYjK7e>)
+
+- S. J. Mullender, G. van Rossum, A. S. Tanenbaum, R. van Renesse, and H. van Staveren, "Amoeba: A Distributed Operating System for the 1990s," _IEEE Computer_, vol. 23, no. 5, pp. 44-53, May 1990 (<https://www.computer.org/csdl/magazine/co/1990/05/r5044/13rRUyYjK7e>)

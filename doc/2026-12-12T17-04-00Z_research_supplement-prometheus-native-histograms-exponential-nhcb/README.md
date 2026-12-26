@@ -55,10 +55,10 @@ dynamic exponential buckets.
   https://prometheus.io/docs/specs/native_histograms/
 - Prometheus Best Practices -- Histograms and Summaries:
   https://prometheus.io/docs/practices/histograms/
-| Property | Native Histogram | Classic Histogram | Summary |
-| --- | --- | --- | --- |
-| **Time Series per Label Set** | **1** (single composite histogram sample) | `N_buckets + 2` (`_bucket`, `_sum`, `_count`) | `N_quantiles + 2` |
-| **Bucket Configuration** | Dynamic exponential buckets defined by resolution schema (no upfront `le` guessing) | Static manual `le` boundaries required at instrumentation time | Preconfigured phi-quantiles & sliding window |
-| **Cross-Instance Aggregation** | Always aggregatable in PromQL (schemas align automatically) | Aggregatable only if every instance uses identical `le` boundaries | **Not aggregatable** |
-| **Quantile Error Bound** | Bounded by configured exponential schema resolution | Bounded by width of the bucket containing the quantile | Low, but fixed to preconfigured quantiles |
-  *Native Histograms with Custom Buckets (NHCB)* on ingestion, capturing the
+  | Property | Native Histogram | Classic Histogram | Summary |
+  | --- | --- | --- | --- |
+  | **Time Series per Label Set** | **1** (single composite histogram sample) | `N_buckets + 2` (`_bucket`, `_sum`, `_count`) | `N_quantiles + 2` |
+  | **Bucket Configuration** | Dynamic exponential buckets defined by resolution schema (no upfront `le` guessing) | Static manual `le` boundaries required at instrumentation time | Preconfigured phi-quantiles & sliding window |
+  | **Cross-Instance Aggregation** | Always aggregatable in PromQL (schemas align automatically) | Aggregatable only if every instance uses identical `le` boundaries | **Not aggregatable** |
+  | **Quantile Error Bound** | Bounded by configured exponential schema resolution | Bounded by width of the bucket containing the quantile | Low, but fixed to preconfigured quantiles |
+  _Native Histograms with Custom Buckets (NHCB)_ on ingestion, capturing the

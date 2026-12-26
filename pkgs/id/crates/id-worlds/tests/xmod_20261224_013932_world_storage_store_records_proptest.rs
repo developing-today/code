@@ -4,9 +4,7 @@
 use id_worlds::program_publish_state::RECORD_KEY_PREFIX;
 use id_worlds::world::{JournalEntry, Records};
 use id_worlds::world_records::program_publish_facts;
-use id_worlds::world_storage::{
-    JOURNAL_FILE, MODULES_DIR, StorageError, WalkLimits, inventory,
-};
+use id_worlds::world_storage::{JOURNAL_FILE, MODULES_DIR, StorageError, WalkLimits, inventory};
 use id_worlds::world_store::{FileJournal, JOURNAL_ACK_BATCH_SIZE, world_bound_to_partition};
 use proptest::prelude::*;
 use std::fs;

@@ -542,10 +542,10 @@ mod tests {
         let round_trip: OrdererState = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(round_trip.is_welcomed(), state.is_welcomed());
 
-        value
-            .as_object_mut()
-            .unwrap()
-            .insert("injected_policy_override".to_owned(), serde_json::json!(true));
+        value.as_object_mut().unwrap().insert(
+            "injected_policy_override".to_owned(),
+            serde_json::json!(true),
+        );
         let err = serde_json::from_value::<OrdererState>(value).unwrap_err();
         assert!(err.to_string().contains("unknown field"), "{err}");
 
@@ -562,6 +562,32 @@ mod tests {
         assert!(
             content_err.to_string().contains("unknown field"),
             "{content_err}"
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn envelope_content_and_orderer_state_reject_unknown_fields() {
+        let env_err = serde_json::from_str::<Envelope>(r#"{"injected":true}"#).unwrap_err();
+        assert!(env_err.to_string().contains("unknown field"), "{env_err}");
+
+        let ctrl_err =
+            serde_json::from_str::<Content>(r#"{"Control":{"injected":true}}"#).unwrap_err();
+        assert!(ctrl_err.to_string().contains("unknown field"), "{ctrl_err}");
+
+        let app_err =
+            serde_json::from_str::<Content>(r#"{"Application":{"injected":true}}"#).unwrap_err();
+        assert!(app_err.to_string().contains("unknown field"), "{app_err}");
+
+        let state_err = serde_json::from_str::<OrdererState>(r#"{"injected":true}"#).unwrap_err();
+        assert!(
+            state_err.to_string().contains("unknown field"),
+            "{state_err}"
         );
     }
 }

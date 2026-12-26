@@ -1063,9 +1063,7 @@ fn model(grants: &[MGrant], r: &MRequest) -> Result<Option<(usize, bool)>, &'sta
             if c.perms & !g.perms != 0 {
                 return Err("permission_exceeded");
             }
-            if !c.prefixes.iter().all(|p| m_covers(&g.prefixes, p))
-                || c.nb < g.nb
-                || c.exp > g.exp
+            if !c.prefixes.iter().all(|p| m_covers(&g.prefixes, p)) || c.nb < g.nb || c.exp > g.exp
             {
                 return Err("scope_exceeded");
             }

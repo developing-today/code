@@ -277,9 +277,12 @@ function glint(c,x,y,color) {
 
 // Use the isolated face transform from the same immutable edition-2/3 generator
 // as the profile editor. No player-supplied markup reaches the SVG parser.
-function faceImage(profiles,id,variant,hue,palette) {
-  const traits=profiles.decodePortrait(variant)??profiles.portraitFor(id)
-  const source=profiles.portraitSVG(id,traits,hue,palette)
+function faceImage(profiles,id,variant,hue,palette,view='front',predecoded=undefined) {
+  const traits=predecoded!==undefined?predecoded:(profiles.decodePortrait(variant)??profiles.portraitFor(id))
+  if(view==='back'&&typeof profiles.portraitBackSVG!=='function') return null
+  const source=view==='back'
+    ? profiles.portraitBackSVG(id,traits,hue,palette)
+    : profiles.portraitSVG(id,traits,hue,palette)
   const svg=new DOMParser().parseFromString(source,'image/svg+xml').documentElement
   const face=svg.querySelector('.id-portrait-effect')?.previousElementSibling
   if(face?.localName!=='g' || !face.hasAttribute('transform')) return null
@@ -497,17 +500,22 @@ export function art(api,onReady) {
     if(!sprite || shouldRetry) {
       const n=sprite?.n??seed(id)
       const retries=sprite?.retries??0
-      let head=null,failed=false,source=''
+      let head=null,headBack=null,failed=false,source='',backSource=''
       if(profiles && (!variant || variant.startsWith('p2:') || variant.startsWith('p3:'))) {
         try {
-          const face=faceImage(profiles,id,variant,p.hue,p.palette)
+          const decodedTraits=profiles.decodePortrait(variant)??profiles.portraitFor(id)
+          const face=faceImage(profiles,id,variant,p.hue,p.palette,'front',decodedTraits)
           if(face) { head=face.img; source=face.src } else failed=true
+          try {
+            const back=faceImage(profiles,id,variant,p.hue,p.palette,'back',decodedTraits)
+            if(back) { headBack=back.img; backSource=back.src }
+          } catch {}
         } catch { failed=true }
       }
       const primary=p.color||coatOverride||neon[n%neon.length],trim=trimOverride||neon[(n>>>8)%neon.length]
       const nextRetries=failed?retries+1:retries
       const ready=!!head || (!failed && !!profiles) || nextRetries>=5
-      sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+RETRY_DELAY_MS:0}
+      sprite={head,headBack,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+RETRY_DELAY_MS:0}
       remember(key,sprite,drawn)
       if(head && typeof head==='object' && ('onerror' in head || 'onload' in head)) {
         const ref=sprite
@@ -530,9 +538,27 @@ export function art(api,onReady) {
           else if(typeof api?.wake==='function') api.wake()
         }
       }
+      if(headBack && typeof headBack==='object' && ('onerror' in headBack || 'onload' in headBack)) {
+        const ref=sprite
+        let backSettled=false
+        const failBack=()=>{
+          if(backSettled || ref.headBack!==headBack || portraits.get(key)!==ref) return
+          backSettled=true
+          ref.headBack=null
+        }
+        if('onerror' in headBack) headBack.onerror=failBack
+        if('onload' in headBack) headBack.onload=()=>{
+          if(backSettled || ref.headBack!==headBack || portraits.get(key)!==ref) return
+          if(('complete' in headBack && !headBack.complete) || ('naturalWidth' in headBack && !headBack.naturalWidth)) return failBack()
+          backSettled=true
+          if(typeof onReady==='function') onReady()
+          else if(typeof api?.wake==='function') api.wake()
+        }
+      }
       if(head && source) head.src=source
+      if(headBack && backSource) headBack.src=backSource
     }
-    const {head,n}=sprite
+    const {head,headBack,n}=sprite
     const syncState=p.syncState??'live', isStale=syncState!=='live'
     const primary=isStale?'#7f828d':(p.color||coatOverride||neon[n%neon.length])
     const trim=isStale?'#b2b5be':(trimOverride||neon[(n>>>8)%neon.length])
@@ -546,6 +572,7 @@ export function art(api,onReady) {
     const seatFacing=seat&&['n','s','e','w'].includes(p.seat?.facing)?p.seat.facing:'s'
     const seatBack=seat&&seatFacing==='n'
     const seatSide=seat&&(seatFacing==='e'||seatFacing==='w')
+    const showBack=seatBack||(!seat&&!fall&&p.facing==='n')
     const jump=seat?0:Math.max(0,p.jump||0),buzz=p.drunk||0
     const beat=pose?.waveSin??Math.sin(ms/124)
     const walking=p.moving&&!seat&&!fall&&!jump&&!dance
@@ -566,7 +593,7 @@ export function art(api,onReady) {
     c.beginPath()
     c.ellipse(0,seat?-7*s:0,(fall?22:seat?18:13)*s,5*s,0,0,Math.PI*2)
     c.fill()
-    const faceSign=seatSide?(seatFacing==='w'?-1:1):seatBack?1:(p.face===-1?-1:1)
+    const faceSign=seatSide?(seatFacing==='w'?-1:1):showBack?1:(p.face===-1?-1:1)
     c.scale(faceSign*s,s)
     if(seat){
       if(seatBack)backLegs(c,trim,inkTone)
@@ -598,7 +625,7 @@ export function art(api,onReady) {
       box(c,-8,-12,16,4,'#12163566')
       box(c,-8,-18,16,2,trim)
     }
-    if(seatBack){
+    if(showBack){
       box(c,-1,-19,2,11,'#12163555')
     } else if(!seatSide){
       if(n%3===1) box(c,-2,-18,4,9,ivory)
@@ -646,8 +673,12 @@ export function art(api,onReady) {
       c.restore()
     }
     c.translate(seatSide?2:1,-1)
-    if(seatBack) backHead(c,n,primary,trim,inkTone)
-    else if(head?.complete && head.naturalWidth) {
+    if(showBack) {
+      if(headBack?.complete && headBack.naturalWidth) {
+        c.imageSmoothingEnabled=true
+        c.drawImage(headBack,-20,-49,40,40)
+      } else backHead(c,n,primary,trim,inkTone)
+    } else if(head?.complete && head.naturalWidth) {
       c.imageSmoothingEnabled=true
       c.drawImage(head,-20,-49,40,40)
     } else fallback(c,n,primary,trim,ms,inkTone)
@@ -665,7 +696,7 @@ export function art(api,onReady) {
       }
       c.restore()
     }
-    if(!seatBack&&buzz>.03) {
+    if(!showBack&&buzz>.03) {
       box(c,-9,-25,5,2,'#ff6e78')
       box(c,5,-25,5,2,'#ff6e78')
       if(buzz>.45) glint(c,14,-40+Math.round(beat*3),'#ffe883')

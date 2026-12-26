@@ -18,15 +18,15 @@ Four concrete engineering choices make Vircon32 directly instructive for **ROC A
 
 ## Vircon32 Hardware Contract vs. Sibling Fantasy Consoles
 
-| Attribute | Vircon32 (Frozen 32-Bit Spec) | WASM-4 | Picotron (Beta 0.3) | ROC Arcade Design Implication |
-| :--- | :--- | :--- | :--- | :--- |
-| **CPU & Word Size** | 15 MHz 32-bit, 1 instr/cycle, float support | Wasm32 host-driven 60 Hz | Lua 5.4, 8 MIPS budget | Predictable 1-instr/cycle timing lets low-power ARM/Pi 4 hosts run full speed ([Vircon32 Home](https://www.vircon32.com/)) |
-| **RAM Model** | 16 MB RAM (32-bit word granularity) | 64 KB linear memory | 64-bit workstation RAM | Word-addressed 32-bit granularity simplifies VM implementation at the cost of memory density ([Vircon32 FAQ](https://www.vircon32.com/faq.html)) |
-| **Display & GPU** | **640×360 (16:9)** true color; 2D rotation/scaling/alpha; **no direct VRAM access** | 160×160, 4-color MMIO framebuffer | 480×270, 64-color | Command-only 2D GPU cleanly decouples game logic from OpenGL/GLES/wgpu backends |
-| **Audio (SPU)** | **16 sample-based CD-quality stereo channels**; no direct sample RAM access | 4-channel synth | PFX6416 synth | Sample-based channel API avoids per-sample callback jitter in guest code |
-| **Cartridge & Saves** | Single-file `.v32` ROM up to **2.5 GB**; **1 MB memory cards** (`game_signature` `int[20]`) | 64 KB `.wasm` + 1 KB disk | 256 KB `.p64.png` + POD filesystem | Explicit memory-card signature headers prevent cross-cartridge save corruption ([memcard.h](https://www.vircon32.com/api/memcard.html)) |
-| **Controls & Netplay** | 4 gamepads (D-Pad + 6 buttons + Start); **no native networking** | 4 gamepads + built-in rollback | Keyboard/mouse/gamepad | Closed offline console keeps spec simple; netplay requires host-level determinism (untested in `vircon32-libretro`) |
-| **Toolchain & License** | C subset, ASM (`v32as`), community C++ (`v32cxx`) & Lua; **BSD-3-Clause / CC BY 4.0** | Any Wasm32 lang (Rust/Zig/C/Roc) | Lua 5.4 (proprietary) | Permissive BSD-3 + CC BY 4.0 + public test ROMs enable clean-room host validation ([Test ROMs](https://www.vircon32.com/testroms.html)) |
+| Attribute               | Vircon32 (Frozen 32-Bit Spec)                                                               | WASM-4                            | Picotron (Beta 0.3)                | ROC Arcade Design Implication                                                                                                                    |
+| :---------------------- | :------------------------------------------------------------------------------------------ | :-------------------------------- | :--------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CPU & Word Size**     | 15 MHz 32-bit, 1 instr/cycle, float support                                                 | Wasm32 host-driven 60 Hz          | Lua 5.4, 8 MIPS budget             | Predictable 1-instr/cycle timing lets low-power ARM/Pi 4 hosts run full speed ([Vircon32 Home](https://www.vircon32.com/))                       |
+| **RAM Model**           | 16 MB RAM (32-bit word granularity)                                                         | 64 KB linear memory               | 64-bit workstation RAM             | Word-addressed 32-bit granularity simplifies VM implementation at the cost of memory density ([Vircon32 FAQ](https://www.vircon32.com/faq.html)) |
+| **Display & GPU**       | **640×360 (16:9)** true color; 2D rotation/scaling/alpha; **no direct VRAM access**         | 160×160, 4-color MMIO framebuffer | 480×270, 64-color                  | Command-only 2D GPU cleanly decouples game logic from OpenGL/GLES/wgpu backends                                                                  |
+| **Audio (SPU)**         | **16 sample-based CD-quality stereo channels**; no direct sample RAM access                 | 4-channel synth                   | PFX6416 synth                      | Sample-based channel API avoids per-sample callback jitter in guest code                                                                         |
+| **Cartridge & Saves**   | Single-file `.v32` ROM up to **2.5 GB**; **1 MB memory cards** (`game_signature` `int[20]`) | 64 KB `.wasm` + 1 KB disk         | 256 KB `.p64.png` + POD filesystem | Explicit memory-card signature headers prevent cross-cartridge save corruption ([memcard.h](https://www.vircon32.com/api/memcard.html))          |
+| **Controls & Netplay**  | 4 gamepads (D-Pad + 6 buttons + Start); **no native networking**                            | 4 gamepads + built-in rollback    | Keyboard/mouse/gamepad             | Closed offline console keeps spec simple; netplay requires host-level determinism (untested in `vircon32-libretro`)                              |
+| **Toolchain & License** | C subset, ASM (`v32as`), community C++ (`v32cxx`) & Lua; **BSD-3-Clause / CC BY 4.0**       | Any Wasm32 lang (Rust/Zig/C/Roc)  | Lua 5.4 (proprietary)              | Permissive BSD-3 + CC BY 4.0 + public test ROMs enable clean-room host validation ([Test ROMs](https://www.vircon32.com/testroms.html))          |
 
 ## Deep Technical Audit
 
@@ -35,6 +35,7 @@ Four concrete engineering choices make Vircon32 directly instructive for **ROC A
 Because Vircon32's GPU and SPU expose **no direct pixel or audio-buffer memory**, games interact solely through standardized C/ASM register and command APIs (`video.h` texture regions, blending modes, transform parameters; `audio.h` channel state and playback commands) ([Vircon32 C API](https://www.vircon32.com/api.html)).
 
 In [vircon32-libretro](https://github.com/vircon32/vircon32-libretro), this produces an instructive trade-off:
+
 - **Rewind Budget:** Saving and restoring a 640×360×32bpp GPU framebuffer (~921 KB uncompressed per frame) would inflate rewind buffers and add GPU readback stalls. The core deliberately excludes screen contents from savestates so 60 FPS rewinding remains viable on embedded hardware.
 - **Dirty-Redraw Edge Case:** Games that only issue draw calls on input events (e.g., turn-based puzzle games) display the pre-load screen immediately after loading a savestate until the player presses a button.
 - **Takeaway for ROC Arcade:** If a ROC Arcade host supports rewind or instant savestate loads without serializing GPU framebuffers, the host contract should **mandate a pure `render(state)` pass on every state restore** (which is automatic in Roc's functional `Model -> DrawList` architecture!).
@@ -42,6 +43,7 @@ In [vircon32-libretro](https://github.com/vircon32/vircon32-libretro), this prod
 ### 2. Cross-Platform GPU Backends, Android & Embedded Targets
 
 [vircon32-libretro](https://github.com/vircon32/vircon32-libretro) targets OpenGL 3.0+ on desktop and OpenGL ES 2.0/3.0 on mobile/SBCs:
+
 - **Android:** CMake cross-builds automatically select OpenGL ES 3.0 (`vircon32_libretro.so` under RetroArch on Android phones and handhelds).
 - **Raspberry Pi 4 / Embedded Linux:** Building without `-DENABLE_OPENGLES3=1` compiles cleanly but **fails at runtime** on Pi 4—a concrete reminder to enforce explicit GLES/wgpu backend feature checks in CI for ARM Linux targets.
 - **Web / Browser Play:** Community builds compile Vircon32 games to browser-playable compilations (keyboard required; touch controls not built in) ([Vircon32 Home](https://www.vircon32.com/)).
@@ -50,6 +52,7 @@ In [vircon32-libretro](https://github.com/vircon32/vircon32-libretro), this prod
 ### 3. Ecosystem Health & Late-2026 Activity
 
 Vircon32 remains actively maintained in late 2026:
+
 - [vircon32/ComputerSoftware](https://github.com/vircon32/ComputerSoftware) landed BSD desktop/dev-tool support and integrated the `v32as` assembler submodule into `ExtendedDevTools` in late December 2026.
 - `vircon32-libretro` reached **`v1.7`**, integrated into Batocera's late-2026 builds alongside AmberELEC, ArkOS, and EmuELEC ([Batocera Changelog](https://github.com/batocera-linux/batocera.linux/blob/master/batocera-Changelog.md?plain=1)).
 - Community tooling extends beyond the official C subset compiler—for example, [wedge1020/v32cxx](https://github.com/wedge1020/v32cxx) transpiles C++ into Vircon32 C, and new community games (including 4-player arcade titles and pseudo-3D/DOOM ports) continued shipping through late 2026 ([Vircon32 Games](https://www.vircon32.com/games.html)).

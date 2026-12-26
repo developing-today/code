@@ -93,6 +93,9 @@ fn supersede_folds_same_author_flags_forks_and_ignores_cross_author() {
     let root = frame.node("v1").unwrap();
     assert_eq!(root.shows, "v2a");
     assert_eq!(root.badges, vec!["edited".to_owned(), "fork".to_owned()]);
-    assert_eq!(frame.edges, [] as [id_core::graph::link_display::FrameEdge; 0]);
+    assert_eq!(
+        frame.edges,
+        [] as [id_core::graph::link_display::FrameEdge; 0]
+    );
     assert_eq!(frame.ignored_supersedes, vec!["s_bad".to_owned()]);
 }

@@ -49,8 +49,8 @@ PostgreSQL 17 introduced dedicated server-start GUCs (replacing fixed compile-ti
 - [Documentation 19.4: Resource Consumption -- PostgreSQL](https://www.postgresql.org/docs/current/runtime-config-resource.html)
 - [Documentation 26.4: Hot Standby -- PostgreSQL](https://www.postgresql.org/docs/current/hot-standby.html)
 - [PostgreSQL 17.0 Release Notes -- PostgreSQL](https://www.postgresql.org/docs/release/17.0/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Sudden throughput cliff under concurrent queries | A single transaction executes >64 `SAVEPOINT`s or PL/pgSQL `EXCEPTION` blocks (e.g., per-row upsert loop), overflowing the 64-subxid cache into `pg_subtrans` | Replace `EXCEPTION WHEN unique_violation` loops with `INSERT ... ON CONFLICT DO UPDATE/NOTHING` and avoid nested ORM savepoints inside bulk loops |
-| Hot standby startup / snapshot stalls | Long-running write transaction on primary holds >64 subtransactions open | Keep write transactions short and cap subtransaction depth well below 64 per transaction |
-| SLRU thrashing on legacy workloads with unavoidable subxacts/row locks | Undersized `pg_subtrans` or `pg_multixact` SLRU caches | Monitor `pg_stat_slru` evictions and tune `subtransaction_buffers` / `multixact_member_buffers` on PostgreSQL 17+ |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Sudden throughput cliff under concurrent queries | A single transaction executes >64 `SAVEPOINT`s or PL/pgSQL `EXCEPTION` blocks (e.g., per-row upsert loop), overflowing the 64-subxid cache into `pg_subtrans` | Replace `EXCEPTION WHEN unique_violation` loops with `INSERT ... ON CONFLICT DO UPDATE/NOTHING` and avoid nested ORM savepoints inside bulk loops |
+  | Hot standby startup / snapshot stalls | Long-running write transaction on primary holds >64 subtransactions open | Keep write transactions short and cap subtransaction depth well below 64 per transaction |
+  | SLRU thrashing on legacy workloads with unavoidable subxacts/row locks | Undersized `pg_subtrans` or `pg_multixact` SLRU caches | Monitor `pg_stat_slru` evictions and tune `subtransaction_buffers` / `multixact_member_buffers` on PostgreSQL 17+ |

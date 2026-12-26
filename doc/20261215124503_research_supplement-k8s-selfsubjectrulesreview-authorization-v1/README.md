@@ -31,5 +31,5 @@ Kubernetes API documentation explicitly warns that `SelfSubjectRulesReview` **MU
 
 - Kubernetes API Reference, _SelfSubjectRulesReview (`authorization.k8s.io/v1`)_: https://kubernetes.io/docs/reference/kubernetes-api/definitions/self-subject-rules-review-v1-authorization/
 - OKD API Reference, _SelfSubjectRulesReview [`authorization.k8s.io/v1`]_: https://docs.okd.io/4.20/rest_api/authorization_apis/selfsubjectrulesreview-authorization-k8s-io-v1.html
-- Kubernetes API Reference, *SelfSubjectRulesReview (`authorization.k8s.io/v1`)*: https://kubernetes.io/docs/reference/kubernetes-api/definitions/self-subject-rules-review-v1-authorization/
-- OKD API Reference, *SelfSubjectRulesReview [`authorization.k8s.io/v1`]*: https://docs.okd.io/4.20/rest_api/authorization_apis/selfsubjectrulesreview-authorization-k8s-io-v1.html
+- Kubernetes API Reference, _SelfSubjectRulesReview (`authorization.k8s.io/v1`)_: https://kubernetes.io/docs/reference/kubernetes-api/definitions/self-subject-rules-review-v1-authorization/
+- OKD API Reference, _SelfSubjectRulesReview [`authorization.k8s.io/v1`]_: https://docs.okd.io/4.20/rest_api/authorization_apis/selfsubjectrulesreview-authorization-k8s-io-v1.html

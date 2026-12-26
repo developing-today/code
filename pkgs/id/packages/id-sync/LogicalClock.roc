@@ -285,6 +285,44 @@ LogicalClock := {}.{
         Err(Empty) => 0
         Ok(range) => range.latest.tick - range.earliest.tick
     }
+
+    ## True when every adjacent pair in `stamps` satisfies `precedes_or_equal`.
+    is_non_decreasing : List(Stamp) -> Bool
+    is_non_decreasing = |stamps| {
+        init : { prev : [None, Some(Stamp)], ok : Bool }
+        init = { prev: None, ok: Bool.True }
+        state = List.fold(stamps, init, |acc, stamp| {
+            if !acc.ok {
+                acc
+            } else {
+                match acc.prev {
+                    None => { prev: Some(stamp), ok: Bool.True }
+                    Some(prior) => { prev: Some(stamp), ok: precedes_or_equal(prior, stamp) }
+                }
+            }
+        })
+        state.ok
+    }
+
+    ## Saturating companion to `reserve`: rejects `count == 0` with `Err(EmptyBatch)`
+    ## and saturates `first` and `last` at `U64` max instead of failing on exhaustion.
+    reserve_saturating : Stamp, U64 -> Try({ first : Stamp, last : Stamp }, [EmptyBatch])
+    reserve_saturating = |local, count| {
+        if count == 0 {
+            Err(EmptyBatch)
+        } else {
+            Ok({
+                first: advance_saturating(local),
+                last: advance_by_saturating(local, count),
+            })
+        }
+    }
+
+    ## True when `stamp` strictly follows every stamp in `others` under the total order.
+    is_newer_than_all : Stamp, List(Stamp) -> Bool
+    is_newer_than_all = |stamp, others| {
+        List.all(others, |other| is_after(stamp, other))
+    }
 }
 
 expect {
@@ -499,4 +537,31 @@ expect {
         and LogicalClock.tick_span([]) == 0
         and LogicalClock.tick_span([local]) == 0
         and LogicalClock.tick_span([r1, local, LogicalClock.from_tick(19, 3)]) == 15
+}
+expect {
+    s1 = LogicalClock.from_tick(4, 2)
+    s2 = LogicalClock.from_tick(4, 7)
+    s3 = LogicalClock.from_tick(9, 1)
+    near_max = LogicalClock.from_tick(18446744073709551614, 5)
+    res_empty = match LogicalClock.reserve_saturating(s1, 0) {
+        Err(EmptyBatch) => Bool.True
+        _ => Bool.False
+    }
+    res_ok = match LogicalClock.reserve_saturating(s1, 3) {
+        Ok(r) => r.first.tick == 5 and r.last.tick == 7 and r.last.writer == 2
+        Err(_) => Bool.False
+    }
+    res_sat = match LogicalClock.reserve_saturating(near_max, 10) {
+        Ok(r) => r.first.tick == 18446744073709551615 and r.last.tick == 18446744073709551615 and r.last.writer == 5
+        Err(_) => Bool.False
+    }
+    LogicalClock.is_non_decreasing([])
+        and LogicalClock.is_non_decreasing([s1, s1, s2, s3])
+        and !LogicalClock.is_non_decreasing([s1, s3, s2])
+        and res_empty
+        and res_ok
+        and res_sat
+        and LogicalClock.is_newer_than_all(s1, [])
+        and LogicalClock.is_newer_than_all(s3, [s1, s2])
+        and !LogicalClock.is_newer_than_all(s2, [s1, s2])
 }

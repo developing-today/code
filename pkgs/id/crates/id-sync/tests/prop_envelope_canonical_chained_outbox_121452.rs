@@ -3,8 +3,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
-    AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION,
-    EnvelopeFieldsV1, PayloadV1, ReplyRouteV1,
+    AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION, EnvelopeFieldsV1,
+    PayloadV1, ReplyRouteV1,
 };
 use id_sync::chained_message::{
     ChainedContent, ChainedEnvelope, DedupeSet, RelayRefusal, RelayedMessage, relay_refusal,
@@ -12,6 +12,10 @@ use id_sync::chained_message::{
 use id_sync::envelope::{Envelope, EnvelopeKind};
 use id_sync::envelope_outbox::{Finish, Outbox, Outcome, Payload};
 use proptest::prelude::*;
+
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
 
 fn hex_key(key: &SigningKey) -> String {
     key.verifying_key()
@@ -43,11 +47,11 @@ proptest! {
             min_security_tier: tier,
             correlation: Some(vec![0x42, 0x99]),
         };
-        let encoded_route = route.encode().expect("reply route encodes");
-        let decoded_route = ReplyRouteV1::decode(&encoded_route).expect("reply route decodes");
+        let encoded_route = route.encode().map_err(failed("reply route encodes"))?;
+        let decoded_route = ReplyRouteV1::decode(&encoded_route).map_err(failed("reply route decodes"))?;
         prop_assert_eq!(&decoded_route, &route);
-        let route_hash = route.hash().expect("reply route hashes");
-        prop_assert_eq!(decoded_route.hash().expect("decoded hashes"), route_hash);
+        let route_hash = route.hash().map_err(failed("reply route hashes"))?;
+        prop_assert_eq!(decoded_route.hash().map_err(failed("decoded hashes"))?, route_hash);
 
         let fields = EnvelopeFieldsV1 {
             env_version: ENV_VERSION,
@@ -69,9 +73,9 @@ proptest! {
             payload: PayloadV1::Inline(body),
         };
 
-        let signed = fields.sign(&key).expect("canonical envelope signs");
-        let wire = signed.encode().expect("canonical envelope encodes");
-        let decoded = CanonicalEnvelopeV1::decode(&wire).expect("canonical envelope decodes");
+        let signed = fields.sign(&key).map_err(failed("canonical envelope signs"))?;
+        let wire = signed.encode().map_err(failed("canonical envelope encodes"))?;
+        let decoded = CanonicalEnvelopeV1::decode(&wire).map_err(failed("canonical envelope decodes"))?;
         prop_assert_eq!(&decoded, &signed);
         prop_assert!(decoded.verify().is_ok());
 
@@ -102,18 +106,18 @@ proptest! {
             ChainedContent::Inline { bytes: payload },
             at,
         )
-        .expect("chained envelope signs");
+        .map_err(failed("chained envelope signs"))?;
         prop_assert!(env.verify().is_ok());
-        let id_before = env.message_id().expect("message id computes");
+        let id_before = env.message_id().map_err(failed("message id computes"))?;
 
         let mut relayed = RelayedMessage::new(env.clone());
-        prop_assert_eq!(relayed.message_id().expect("relayed id"), id_before.clone());
+        prop_assert_eq!(relayed.message_id().map_err(failed("relayed id"))?, id_before.clone());
         prop_assert_eq!(relay_refusal(&relayed.hops, &relay_id, 4), None);
 
         relayed
             .append_hop(&relay_key, at.saturating_add(10))
-            .expect("hop appends");
-        prop_assert_eq!(relayed.message_id().expect("id invariant across hops"), id_before);
+            .map_err(failed("hop appends"))?;
+        prop_assert_eq!(relayed.message_id().map_err(failed("id invariant across hops"))?, id_before);
         prop_assert!(relayed.check_hops().is_ok());
         prop_assert_eq!(
             relay_refusal(&relayed.hops, &relay_id, 4),
@@ -125,8 +129,8 @@ proptest! {
         );
 
         let mut dedupe = DedupeSet::with_capacity(8);
-        prop_assert!(dedupe.observe(&env).expect("first observe"));
-        prop_assert!(!dedupe.observe(&env).expect("duplicate observe"));
+        prop_assert!(dedupe.observe(&env).map_err(failed("first observe"))?);
+        prop_assert!(!dedupe.observe(&env).map_err(failed("duplicate observe"))?);
         prop_assert_eq!(dedupe.len(), 1);
     }
 
@@ -164,22 +168,22 @@ proptest! {
             None,
             at,
         )
-        .expect("friend envelope signs");
+        .map_err(failed("friend envelope signs"))?;
         prop_assert!(env.verify().is_ok());
 
-        let dir = tempfile::tempdir().expect("tempdir creates");
-        let mut outbox = Outbox::open(dir.path().join("outbox.jsonl")).expect("outbox opens");
+        let dir = tempfile::tempdir().map_err(failed("tempdir creates"))?;
+        let mut outbox = Outbox::open(dir.path().join("outbox.jsonl")).map_err(failed("outbox opens"))?;
         let target = iroh::SecretKey::from_bytes(&other_seed).public().to_string();
         let key = Payload::Envelope(env.clone()).key(&target);
-        outbox.enqueue(&target, env.clone()).expect("first enqueue");
+        outbox.enqueue(&target, env.clone()).map_err(failed("first enqueue"))?;
         let dup = outbox.enqueue(&target, env);
         prop_assert!(dup.is_err(), "duplicate enqueue must be refused: {dup:?}");
         prop_assert!(outbox.due(at).contains(&key));
 
         outbox
             .record(&key, at.saturating_add(5), Outcome::Delivered)
-            .expect("record delivered");
-        let entry = outbox.entry(&key).expect("entry retained");
+            .map_err(failed("record delivered"))?;
+        let entry = outbox.entry(&key).ok_or_else(|| TestCaseError::fail("entry retained"))?;
         prop_assert_eq!(entry.finish, Some(Finish::Delivered));
         prop_assert!(!outbox.due(at.saturating_add(10)).contains(&key));
     }

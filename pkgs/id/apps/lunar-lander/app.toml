@@ -3,8 +3,8 @@ id = "lunar-lander"
 name = "Lunar Lander"
 version = "0.1.0"
 description = "Fixed-point Q16.16 descent lander with tilt rotation, directional thrust, wind gusts, authored terrain heightfields, scored landing pads, and multi-stage progression."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "arcade"
+genres = ["arcade", "simulation"]
 
 [program]
 kind = "roc-world"

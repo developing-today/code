@@ -8,6 +8,7 @@ model ids, or a stale inventory presented as fresh are findings —
 the gap between the model list and usage stays visible instead of
 silent. Pure core; live providers stay with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass, field
 
@@ -32,8 +33,7 @@ def validate(items) -> list:
         p = f"{inv.provider}:"
         vanished = set(inv.previous_models) - set(inv.models)
         if vanished and not inv.vanished_warned:
-            f.append(f"{p} models vanished without warning "
-                     f"{sorted(vanished)}")
+            f.append(f"{p} models vanished without warning {sorted(vanished)}")
         if not inv.models and inv.presented_healthy:
             f.append(f"{p} empty model inventory presented as healthy")
         if not inv.known_provider:
@@ -41,8 +41,7 @@ def validate(items) -> list:
         if len(set(inv.models)) != len(inv.models):
             f.append(f"{p} duplicate model ids in inventory")
         if inv.age_s > MAX_INVENTORY_AGE_S and inv.presented_fresh:
-            f.append(f"{p} stale model inventory ({inv.age_s}s) "
-                     f"presented as fresh")
+            f.append(f"{p} stale model inventory ({inv.age_s}s) presented as fresh")
         if inv.age_s < 0:
             f.append(f"{p} inventory age cannot be negative")
     return f
@@ -54,8 +53,9 @@ def _sound():
 
 def _self_check():
     assert validate([_sound()]) == []
-    assert validate([Inventory("provider-x", (), ("model-a",), False,
-                               True, False, 99999, True)])
+    assert validate(
+        [Inventory("provider-x", (), ("model-a",), False, True, False, 99999, True)]
+    )
     print("provider_model_inventory_diff_guard self-check OK")
 
 

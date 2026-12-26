@@ -116,7 +116,8 @@ fn doctor_run_emits_six_checks_in_fixed_order() {
 }
 
 #[test]
-fn doctor_validate_journal_file_handles_valid_truncated_and_invalid_headers() -> anyhow::Result<()> {
+fn doctor_validate_journal_file_handles_valid_truncated_and_invalid_headers() -> anyhow::Result<()>
+{
     let dir = tempfile::tempdir()?;
 
     // Valid Created header + trailing unterminated append (ignored like FileJournal::open).
@@ -150,7 +151,8 @@ fn doctor_validate_journal_file_handles_valid_truncated_and_invalid_headers() ->
 
 #[cfg(unix)]
 #[tokio::test]
-async fn node_control_debug_redacts_key_and_handles_requests_without_panicking() -> anyhow::Result<()> {
+async fn node_control_debug_redacts_key_and_handles_requests_without_panicking()
+-> anyhow::Result<()> {
     use std::sync::Arc;
 
     use ed25519_dalek::SigningKey;

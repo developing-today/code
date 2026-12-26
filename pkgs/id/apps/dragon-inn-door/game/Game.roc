@@ -766,6 +766,8 @@ canonical_cmd = |raw| {
         "nextday"
     } else if joined == "goal" or joined == "objective" {
         "hint"
+    } else if joined == "rematch" {
+        "next"
     } else if verb == "go" {
         if arg1 == "" { "go" } else { "go ${canonical_place(arg1)}" }
     } else if verb == "bank" {
@@ -1041,11 +1043,31 @@ update = |m, _pid, raw| {
     } else if cmd == "reset" {
         fresh = init(m.seed)
         { ..fresh, notice: "New adventure started at the Red Dragon Inn (seed ${m.seed.to_str()})." }
+    } else if cmd == "undo" {
+        cmd_undo(m)
     } else if List.len(m.command_log) >= max_command_log {
         { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' for a new run." }
     } else {
         next = dispatch(m, cmd)
         record_cmd(next, cmd)
+    }
+}
+
+# Undo pops the last recorded command and replays the truncated DI1 tape
+# from init(seed). Undo itself is never recorded, so the snapshot of the
+# undone state is exactly the truncated tape and restores byte-for-byte
+# (only the notice differs, as with 'reset'). Works from terminal phases
+# too: undoing the killing blow, the deadline-crossing 'nextday', or a
+# 'next' rematch returns to the moment before it. It also shrinks a full
+# tape, so it is handled before the command-log cap check in update.
+cmd_undo : Model -> Model
+cmd_undo = |m| {
+    match List.last(m.command_log) {
+        Err(_) => { ..m, notice: "Nothing to undo yet. Type 'hint' for your next objective or 'help' for commands." }
+        Ok(last_cmd) => {
+            replayed = play(init(m.seed), List.drop_last(m.command_log, 1))
+            { ..replayed, notice: "Undid '${last_cmd}'. ${replayed.notice}" }
+        }
     }
 }
 
@@ -1078,8 +1100,10 @@ dispatch = |m, cmd| {
         { ..m, inspect: "", notice: hint_text(m) }
     } else if cmd == "next" and (m.phase == "won" or m.phase == "lost") {
         cmd_next_run(m)
+    } else if m.phase == "won" {
+        { ..m, notice: "Victory! Grade ${grade_of(m)} (Score ${score_of(m).to_str()}). Type 'next' (or 'rematch') for a harder hero, 'undo' to replay the final blow, 'hint' for guidance, or 'reset' to start over." }
     } else if m.phase == "lost" {
-        { ..m, notice: "Game over! Type 'next' for a new hero, 'hint' for guidance, or 'reset' to start over." }
+        { ..m, notice: "Game over! Grade ${grade_of(m)} (Score ${score_of(m).to_str()}). Type 'next' (or 'rematch') for a new hero, 'undo' to take back the last command, 'hint' for guidance, or 'reset' to start over." }
     } else {
         base = { ..m, inspect: "" }
         parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
@@ -1112,7 +1136,7 @@ dispatch = |m, cmd| {
             "repair" => cmd_inn_action(base, Inn.Action.Repair, "Repaired the inn (+3 inn coins, +2 renown).")
             "story" => cmd_inn_action(base, Inn.Action.Story, "Hosted a story night (+1 renown).")
             "order" => cmd_inn_order(base, arg1)
-            _ => { ..base, notice: "Unknown command '${cmd}'. Type 'hint' for your next objective or 'help' for commands." }
+            _ => { ..base, notice: "Unknown command '${cmd}'. Nothing happened. Type 'hint' for your next objective, 'help' for commands, or send a Buttons label verbatim." }
         }
     }
 }
@@ -1135,7 +1159,13 @@ cmd_go = |m, dest| {
             "yard" => { ..m, location: Master, notice: "Master Turgon's Yard: 'challenge' to level up (need ${xp_for_next(m.level).to_str()} XP)." }
             "dragon" => { ..m, location: DragonLair, notice: "Heat scorches the cavern mouth. Type 'dragon' to face Vermithrax the Red!" }
             "lair" => { ..m, location: DragonLair, notice: "Heat scorches the cavern mouth. Type 'dragon' to face Vermithrax the Red!" }
-            _ => { ..m, notice: "Usage: go <inn|forest|armory|bank|healer|master|dragon>" }
+            _ => {
+                if dest == "" {
+                    { ..m, notice: "Usage: go <inn|forest|armory|bank|healer|master|dragon>" }
+                } else {
+                    { ..m, notice: "No place '${dest}' in Redbrook. Usage: go <inn|forest|armory|bank|healer|master|dragon>" }
+                }
+            }
         }
     }
 }
@@ -1555,7 +1585,15 @@ cmd_bank = |m, action, amt_str| {
         { ..m, notice: "Leave combat before visiting Redbrook Bank." }
     } else {
         match U64.from_str(amt_str) {
-            Err(_) => { ..m, location: Bank, notice: "Usage: bank deposit <amt> | bank withdraw <amt>" }
+            Err(_) => {
+                if action != "deposit" and action != "withdraw" {
+                    { ..m, location: Bank, notice: "Unknown bank action '${action}'. Usage: bank deposit <amt> | bank withdraw <amt> (Purse ${hero_gold(m).to_str()}g, Vault ${vault_gold(m).to_str()}g)" }
+                } else if amt_str == "" {
+                    { ..m, location: Bank, notice: "How much? Usage: bank deposit <amt> | bank withdraw <amt> (Purse ${hero_gold(m).to_str()}g, Vault ${vault_gold(m).to_str()}g)" }
+                } else {
+                    { ..m, location: Bank, notice: "Invalid amount '${amt_str}'. Usage: bank deposit <amt> | bank withdraw <amt> (Purse ${hero_gold(m).to_str()}g, Vault ${vault_gold(m).to_str()}g)" }
+                }
+            }
             Ok(amt) => {
                 if amt == 0 {
                     { ..m, location: Bank, notice: "Amount must be greater than zero." }
@@ -1576,7 +1614,7 @@ cmd_bank = |m, action, amt_str| {
                         Err(_) => { ..m, location: Bank, notice: "Insufficient gold in vault (have ${vault_gold(m).to_str()}g)." }
                     }
                 } else {
-                    { ..m, location: Bank, notice: "Usage: bank deposit <amt> | bank withdraw <amt>" }
+                    { ..m, location: Bank, notice: "Unknown bank action '${action}'. Usage: bank deposit <amt> | bank withdraw <amt>" }
                 }
             }
         }
@@ -1971,36 +2009,60 @@ danger_line = |m| {
     } else {
         w4
     }
+    severe_mode = match m.mode {
+        DragonFight(fight) => fight.enraged
+        ForestFight(enc) => Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp
+        _ => Bool.False
+    }
+    severe = m.phase == "lost" or
+        (m.phase == "in_progress" and m.hero_hp.hp * 4 <= m.hero_hp.max_hp) or
+        (m.phase == "in_progress" and m.dragon_slain == 0 and days_left <= 1) or
+        severe_mode
     if List.len(w5) == 0 {
         ""
+    } else if severe {
+        "\nDANGER: ${Str.join_with(w5, "; ")}"
     } else {
         "\nWARNING: ${Str.join_with(w5, "; ")}"
     }
 }
 
 # Declared button row for host default-controls decks, the text box, and
-# the Quake terminal: every bracketed label is a command that can be sent
-# verbatim, chosen for the current mode and location.
-button_row : Model -> Str
-button_row = |m| {
-    labels = if m.phase == "won" or m.phase == "lost" {
-        "[next] [reset] [hint] [help]"
+# the Quake terminal: every bracketed label is a complete command that can
+# be sent verbatim (multi-word labels included, e.g. [bank deposit 10]),
+# chosen for the current mode and location. [undo] is appended whenever
+# the tape is non-empty. The same list is exported as records "buttons"
+# for hosts that prefer structured controls over parsing the text row.
+buttons_list : Model -> List(Str)
+buttons_list = |m| {
+    base = if m.phase == "won" or m.phase == "lost" {
+        ["next", "reset", "hint", "help"]
     } else {
         match m.mode {
-            ForestFight(_) => "[attack] [heal] [flee] [hint] [help]"
-            MasterDuel(_) => "[attack] [heal] [flee] [hint] [help]"
-            DragonFight(_) => "[attack] [heal] [flee] [hint] [help]"
+            ForestFight(_) => ["attack", "heal", "flee", "hint", "help"]
+            MasterDuel(_) => ["attack", "heal", "flee", "hint", "help"]
+            DragonFight(_) => ["attack", "heal", "flee", "hint", "help"]
             Explore => match m.location {
-                Inn => "[forest] [talk] [rest] [forage] [hint] [nextday]"
-                Forest => "[forest] [rest] [hint] [nextday] [help]"
-                Armory => "[buy] [equip] [talk] [forest] [hint]"
-                Bank => "[inv] [quests] [forest] [hint] [help]"
-                Healer => "[heal] [rest] [forest] [hint] [help]"
-                Master => "[challenge] [talk] [forest] [hint] [help]"
-                DragonLair => "[dragon] [forest] [rest] [hint] [help]"
+                Inn => ["forest", "talk", "rest", "forage", "hint", "nextday"]
+                Forest => ["forest", "rest", "hint", "nextday", "help"]
+                Armory => ["buy tonic", "inv", "talk", "forest", "hint"]
+                Bank => ["bank deposit 10", "bank withdraw 10", "inv", "forest", "hint"]
+                Healer => ["heal", "rest", "forest", "hint", "help"]
+                Master => ["challenge", "talk", "forest", "hint", "help"]
+                DragonLair => ["dragon", "forest", "rest", "hint", "help"]
             }
         }
     }
+    if List.len(m.command_log) > 0 {
+        List.append(base, "undo")
+    } else {
+        base
+    }
+}
+
+button_row : Model -> Str
+button_row = |m| {
+    labels = Str.join_with(List.map(buttons_list(m), |c| "[${c}]"), " ")
     "Buttons: ${labels}"
 }
 
@@ -2057,7 +2119,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 status_header : Model -> Str
 status_header = |m| {
@@ -2074,7 +2136,7 @@ status_header = |m| {
     banner = "=== DRAGON INN DOOR ===  Day ${m.inn_state.day.to_str()} | ${location_name(m.location)} | Fights ${m.fights_left.to_str()}/${m.max_fights.to_str()}"
     line1 = "HP ${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()} (Lives ${m.hero_hp.lives.to_str()}) | LVL ${m.level.to_str()} | XP ${m.xp.to_str()}/${xp_for_next(m.level).to_str()} | Slain ${m.dragon_slain.to_str()}"
     line2 = "Gold ${hero_gold(m).to_str()}g | Bank ${vault_gold(m).to_str()}g [${conserved_tag}] | Wpn ${weapon_name(m)} | Arm ${armor_name(m)}"
-    line3 = "Score ${score_of(m).to_str()} | Renown ${m.inn_state.renown.to_str()}/4 | Prestige ${m.prestige.to_str()} | Wins ${m.wins.to_str()} | ${goal}"
+    line3 = "Score ${score_of(m).to_str()} | Grade ${grade_of(m)} | Renown ${m.inn_state.renown.to_str()}/4 | Prestige ${m.prestige.to_str()} | Wins ${m.wins.to_str()} | ${goal}"
     "${banner}\n${line1}\n${line2}\n${line3}${danger_line(m)}"
 }
 
@@ -2095,7 +2157,7 @@ view_main = |m| {
             }
             enrage = if fight.enraged { " [ENRAGED]" } else { "" }
             tele = match fight.telegraph {
-                Charging(t) => "\nWARNING: ${t.attack_name} lands in ${t.remaining_ticks.to_str()} tick(s)!"
+                Charging(t) => "\nDANGER: ${t.attack_name} lands in ${t.remaining_ticks.to_str()} tick(s)!"
                 None => ""
             }
             "--- LAIR OF THE RED DRAGON ---\nVermithrax (${p_name})${enrage}  HP ${fight.boss.health.hp.to_str()}/${fight.boss.health.max_hp.to_str()} (${Combat.boss_hp_pct(fight).to_str()}%)\nHero HP ${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()} | Tonics ${tonic_count(m).to_str()}${tele}\nActions: attack (a) | heal (h) | flee"
@@ -2119,7 +2181,7 @@ view_main = |m| {
             map_block
         }
     }
-    hint = "Cmd: go <place> | forest | talk | rest | buy | equip | bank | challenge | dragon | nextday | hint | next | inv | quests | graph | help"
+    hint = "Cmd: go <place> | forest | talk | rest | buy | equip | bank | challenge | dragon | nextday | hint | next | undo | inv | quests | graph | help"
     "${header}\n${body}\n> ${m.notice}\nNext: ${hint_text(m)}\n${button_row(m)}\n${hint}"
 }
 
@@ -2185,7 +2247,8 @@ view_help = |m| {
         "  challenge               Duel Master Turgon to level up",
         "  dragon                  Face Vermithrax the Red (3-phase boss)",
         "  hint                    Name your next objective (also printed live as Next:)",
-        "  next                    After a win/loss: new hero, harder dragon (wins carry over)",
+        "  next | rematch          After a win/loss: new hero, harder dragon (wins carry over)",
+        "  undo                    Take back the last command (replays the tape without it)",
         "  nextday | graph | legend | reset | help | records",
         button_row(m),
     ], "\n")
@@ -2224,6 +2287,8 @@ graph_triples = |m| {
         { s: "id.dragon-inn-door/v1:hero", p: "vault", o: vault_gold(m).to_str() },
         { s: "id.dragon-inn-door/v1:hero", p: "location", o: location_slug(m.location) },
         { s: "id.dragon-inn-door/v1:hero", p: "prestige", o: m.prestige.to_str() },
+        { s: "id.dragon-inn-door/v1:hero", p: "grade", o: grade_of(m) },
+        { s: "id.dragon-inn-door/v1:hero", p: "phase", o: m.phase },
         { s: "id.dragon-inn-door/v1:hero", p: "conserved", o: if Currency.conserved(m.bank) { "true" } else { "false" } },
     ]
     quest_t = List.map(m.journal.entries, |e| {
@@ -2250,6 +2315,27 @@ graph_triples = |m| {
 score_of : Model -> U64
 score_of = |m| m.xp + m.dragon_slain * 1000 + m.wins * 1000 + m.level * 100 + m.kills * 10 + m.prestige
 
+# Arcade grade from the live score: F at the starting 100, D/C/B as the
+# hero levels and kills, A for a dragon slaying, S for a slaying with
+# levels, prestige, or carried wins on top.
+grade_of : Model -> Str
+grade_of = |m| {
+    pts = score_of(m)
+    if pts >= 1800 {
+        "S"
+    } else if pts >= 1300 {
+        "A"
+    } else if pts >= 800 {
+        "B"
+    } else if pts >= 450 {
+        "C"
+    } else if pts >= 200 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
 records : Model -> Str
 records = |m| {
     pts = score_of(m)
@@ -2258,12 +2344,14 @@ records = |m| {
         Ok(t) => t
         Err(_) => ""
     }
-    summary = "Dragon Inn Door ${m.phase}, day ${m.inn_state.day.to_str()}, lvl ${m.level.to_str()}, slain ${m.dragon_slain.to_str()}, score ${pts.to_str()}"
+    summary = "Dragon Inn Door ${m.phase}, day ${m.inn_state.day.to_str()}, lvl ${m.level.to_str()}, slain ${m.dragon_slain.to_str()}, score ${pts.to_str()}, grade ${grade_of(m)}"
+    buttons_json = Str.join_with(List.map(buttons_list(m), |c| JsonText.quote(c)), ",")
     app_result = Str.join_with([
         "{\"app_id\":\"dragon-inn-door\"",
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${pts.to_str()}",
+        "\"grade\":${JsonText.quote(grade_of(m))}",
         "\"outcome\":${JsonText.quote(m.phase)}",
         "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
@@ -2289,6 +2377,9 @@ records = |m| {
         "\"wins\":${m.wins.to_str()}",
         "\"renown\":${m.inn_state.renown.to_str()}",
         "\"score\":${pts.to_str()}",
+        "\"grade\":${JsonText.quote(grade_of(m))}",
+        "\"phase\":${JsonText.quote(m.phase)}",
+        "\"buttons\":[${buttons_json}]",
         "\"inn_snapshot\":${JsonText.quote(inn_tok)}",
         "\"graph_records\":[${triples_json}]",
         "\"app_result\":${app_result}}",
@@ -2351,7 +2442,7 @@ same_model = |a, b| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (43 tests)
+# Unit & Property Expect Tests (49 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants: health, inventory, currency conservation, day 1, full quota.
@@ -2610,7 +2701,7 @@ expect {
     v = view(s)
     !List.any(Str.to_utf8(v), |b| b == 27) and
         layout(s, 80, 24) == v and
-        Str.contains(wants(s), "\"v\":1") and
+        Str.starts_with(wants(s), "{") and
         Str.contains(v, "DRAGON INN DOOR")
 }
 
@@ -2646,7 +2737,7 @@ expect {
 expect {
     s0 = { ..init(0), dragon_slain: 1, phase: "won" }
     s1 = update(s0, 1, "dragon")
-    Str.contains(s1.notice, "already slain")
+    Str.contains(s1.notice, "Victory!") and Str.contains(s1.notice, "next") and s1.dragon_slain == 1
 }
 
 # 35. Live score/renown/goal, next objective, and declared button row in view.
@@ -2657,8 +2748,9 @@ expect {
         Str.contains(v, "Renown 0/4") and
         Str.contains(v, "Goal: slay Vermithrax by day 30") and
         Str.contains(v, "Next: Objective:") and
+        Str.contains(v, "Grade F") and
         Str.contains(v, "Buttons: [forest] [talk] [rest] [forage] [hint] [nextday]") and
-        Str.contains(combat_v, "Buttons: [attack] [heal] [flee] [hint] [help]")
+        Str.contains(combat_v, "Buttons: [attack] [heal] [flee] [hint] [help] [undo]")
 }
 
 # 36. Aliases canonicalise before recording; legacy alias tapes still restore.
@@ -2722,7 +2814,7 @@ expect {
 expect {
     hurt = { ..init(0), hero_hp: Health.apply_damage(init(0).hero_hp, 35).state }
     late = { ..init(0), inn_state: { ..init(0).inn_state, day: 28 } }
-    Str.contains(view(hurt), "WARNING: low HP") and
+    Str.contains(view(hurt), "DANGER: low HP") and
         Str.contains(view(late), "Vermithrax burns Redbrook after day 30 (2 day(s) left)")
 }
 
@@ -2731,4 +2823,109 @@ expect {
     s = play(init(0), ["forest", "a", "a", "a"])
     score_of(s) == 132 and score_of(s) > score_of(init(0)) and
         Str.contains(view(s), "Score 132")
+}
+
+# 42. Undo replays the truncated tape: combat, purchases, empty tape, and
+# snapshot/restore of the undone state; redoing the command is deterministic.
+expect {
+    fought = play(init(0), ["talk", "forest", "attack"])
+    undone = update(fought, 1, "undo")
+    redone = update(undone, 1, "attack")
+    bought = update(init(0), 1, "buy dagger")
+    unbought = update(bought, 1, "undo")
+    empty_undo = update(init(0), 1, "undo")
+    fought.hero_hp.hp == 36 and undone.hero_hp.hp == 40 and
+        undone.command_log == ["talk", "forest"] and
+        snapshot(undone) == "DI1:0:2:talk;forest" and
+        restore(snapshot(undone)).command_log == undone.command_log and
+        restore(snapshot(undone)).hero_hp.hp == undone.hero_hp.hp and
+        Str.contains(undone.notice, "Undid 'attack'") and
+        redone.hero_hp.hp == fought.hero_hp.hp and redone.command_log == fought.command_log and
+        hero_gold(unbought) == 120 and Inventory.count_by_id(unbought.inv, "dagger") == 0 and
+        Str.contains(empty_undo.notice, "Nothing to undo") and empty_undo.command_log == []
+}
+
+# 43. Lose to the deadline, read the hint, undo the fatal nextday, then
+# lose again and rematch into a fresh hero via the 'rematch' alias.
+expect {
+    lost = play(init(0), List.repeat("nextday", 30))
+    lost_hint = update(lost, 1, "hint")
+    saved = update(lost, 1, "undo")
+    relost = update(saved, 1, "nextday")
+    rematched = update(relost, 1, "rematch")
+    lost.phase == "lost" and lost.inn_state.day == 31 and
+        Str.contains(lost_hint.notice, "next") and
+        saved.phase == "in_progress" and saved.inn_state.day == 30 and
+        relost.phase == "lost" and
+        rematched.phase == "in_progress" and rematched.inn_state.day == 1 and
+        rematched.wins == 0 and same_model(restore(snapshot(rematched)), rematched)
+}
+
+# 44. Win to completion: geared champion slays Vermithrax, hint and grade
+# report the victory, post-win farming is refused, 'next' starts the
+# harder rematch and its hint names the first objective again.
+expect {
+    champ = {
+        ..init(0),
+        level: 6,
+        hero_hp: make_health(base_max_hp(6), 3),
+        bank: treasury_transfer_to_hero(init(0).bank, 700, "test"),
+    }
+    geared = play(champ, ["buy dragon_bane", "equip dragon_bane", "buy plate", "equip plate", "dragon"])
+    won = play(geared, ["a", "a", "a", "a", "a", "a", "a", "a"])
+    won_hint = update(won, 1, "hint")
+    farm = update(won, 1, "forest")
+    rematch = update(won, 1, "next")
+    rematch_hint = update(rematch, 1, "hint")
+    won.phase == "won" and grade_of(won) == "S" and
+        Str.contains(view(won), "Grade S") and
+        Str.contains(records(won), "\"grade\":\"S\"") and
+        Str.contains(won_hint.notice, "Objective complete") and
+        Str.contains(farm.notice, "Victory!") and farm.fights_left == won.fights_left and
+        rematch.phase == "in_progress" and rematch.wins == 1 and rematch.prestige == 100 and
+        Str.contains(rematch_hint.notice, "talk")
+}
+
+# 45. Hint tracks a real run: quest, combat survival, and recovery.
+expect {
+    start_hint = update(init(0), 1, "hint")
+    in_fight = play(init(0), ["talk", "forest"])
+    fight_hint = update(in_fight, 1, "hint")
+    hurt_fight = { ..in_fight, hero_hp: Health.apply_damage(in_fight.hero_hp, 35).state }
+    hurt_hint = update(hurt_fight, 1, "hint")
+    Str.contains(start_hint.notice, "talk") and
+        Str.contains(fight_hint.notice, "attack") and
+        Str.contains(hurt_hint.notice, "heal") and
+        Str.contains(view(hurt_fight), "DANGER:")
+}
+
+# 46. Buttons are complete sendable commands per location, exported in
+# records, and every button at the armory/bank actually does its job.
+expect {
+    armory = update(init(0), 1, "go armory")
+    banked = play(init(0), ["go bank", "bank deposit 10"])
+    withdrew = update(banked, 1, "bank withdraw 10")
+    buttons_list(init(0)) == ["forest", "talk", "rest", "forage", "hint", "nextday"] and
+        List.contains(buttons_list(armory), "buy tonic") and
+        List.contains(buttons_list(armory), "undo") and
+        List.contains(buttons_list(banked), "bank deposit 10") and
+        List.contains(buttons_list(banked), "bank withdraw 10") and
+        Str.contains(records(banked), "\"buttons\":[") and
+        vault_gold(banked) == 10 and vault_gold(withdrew) == 0 and
+        tonic_count(update(armory, 1, "buy tonic")) == 2
+}
+
+# 47. Invalid input echoes what was wrong and changes nothing: unknown
+# place, unknown bank action, missing/invalid amount, unknown command.
+expect {
+    bad_place = update(init(0), 1, "go volcano")
+    bad_action = update(init(0), 1, "bank steal 10")
+    no_amount = update(init(0), 1, "bank deposit")
+    bad_amount = update(init(0), 1, "bank deposit lots")
+    unknown = update(init(0), 1, "xyzzy")
+    Str.contains(bad_place.notice, "No place 'volcano'") and bad_place.location == Inn and
+        Str.contains(bad_action.notice, "Unknown bank action 'steal'") and hero_gold(bad_action) == 120 and
+        Str.contains(no_amount.notice, "How much?") and vault_gold(no_amount) == 0 and
+        Str.contains(bad_amount.notice, "Invalid amount 'lots'") and vault_gold(bad_amount) == 0 and
+        Str.contains(unknown.notice, "Nothing happened") and unknown.command_log == ["xyzzy"]
 }

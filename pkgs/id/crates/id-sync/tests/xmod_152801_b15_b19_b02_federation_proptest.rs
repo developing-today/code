@@ -4,13 +4,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::{BTreeMap, BTreeSet};
 use id_sync::federation::slices::b20_request_identity::RequestId;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b02_key_revocation::{
-    Decision, DenyReason, RecordStatus, RevocationError, RevocationReason, RevocationRecord,
-    RevocationRegistry, RevocationSubject, RevalidationEvidence,
+    Decision, DenyReason, RecordStatus, RevalidationEvidence, RevocationError, RevocationReason,
+    RevocationRecord, RevocationRegistry, RevocationSubject,
 };
 use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
 use id_sync::federation::slices::b15_peer_priority::{

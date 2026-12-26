@@ -62,11 +62,11 @@ Primary references:
 3. **Pair With `Cache-Control: no-store` on Authenticated Endpoints**: Treat
    `Clear-Site-Data` as defense-in-depth cleanup, not a substitute for
    preventing sensitive responses from entering caches in the first place.
-| Directive (Must Be Quoted) | Browser Action | Scope & Caveat |
-| --- | --- | --- |
-| **`"cache"`** | Removes locally cached HTTP responses for the response origin | Affects the browser's private HTTP cache only; does **not** purge shared/CDN caches |
-| **`"cookies"`** | Removes all cookies and HTTP auth credentials | Affects the **entire registrable domain**, including sibling subdomains (e.g., `app.example.com` clears `stage.example.com`) |
-| **`"storage"`** | Clears `localStorage`, `sessionStorage`, `IndexedDB`, FileSystem API data, and unregisters Service Workers for the origin | Origin-scoped; stops background Service Workers from serving stale cached views |
-| **`"executionContexts"`** | Reloads all open browsing contexts (tabs/iframes) for the origin | Prevents stale in-memory SPA state from persisting in background tabs after sign-out |
-| **`"prefetchCache"` / `"prerenderCache"`** | Clears Speculation Rules prefetches / prerenders scoped to the referrer origin | Must send both directives when clearing both prefetch and prerender speculations |
-| **`"*"`** | Clears all supported data types (including future additions) | Broadest wipe; includes `"cookies"` registrable-domain side effect |
+   | Directive (Must Be Quoted) | Browser Action | Scope & Caveat |
+   | --- | --- | --- |
+   | **`"cache"`** | Removes locally cached HTTP responses for the response origin | Affects the browser's private HTTP cache only; does **not** purge shared/CDN caches |
+   | **`"cookies"`** | Removes all cookies and HTTP auth credentials | Affects the **entire registrable domain**, including sibling subdomains (e.g., `app.example.com` clears `stage.example.com`) |
+   | **`"storage"`** | Clears `localStorage`, `sessionStorage`, `IndexedDB`, FileSystem API data, and unregisters Service Workers for the origin | Origin-scoped; stops background Service Workers from serving stale cached views |
+   | **`"executionContexts"`** | Reloads all open browsing contexts (tabs/iframes) for the origin | Prevents stale in-memory SPA state from persisting in background tabs after sign-out |
+   | **`"prefetchCache"` / `"prerenderCache"`** | Clears Speculation Rules prefetches / prerenders scoped to the referrer origin | Must send both directives when clearing both prefetch and prerender speculations |
+   | **`"*"`** | Clears all supported data types (including future additions) | Broadest wipe; includes `"cookies"` registrable-domain side effect |

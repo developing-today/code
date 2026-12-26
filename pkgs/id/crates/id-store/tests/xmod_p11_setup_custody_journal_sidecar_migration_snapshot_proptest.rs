@@ -5,10 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use id_core::canonical_cbor::Value;
 use ed25519_dalek::SigningKey;
-use id_core::id_shape::{ContentId, HashProfile};
+use id_core::canonical_cbor::Value;
 use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_store::setup_custody::FileKeyCustody;
 use id_store::setup_journal::{DirGenesisPublisher, GENESIS_RECORD_EXTENSION};
 use id_store::sidecar_migration::{

@@ -56,9 +56,9 @@ The Rust Performance Book stresses benchmarking realistic workloads end-to-end a
 3. [iai-callgrind Repository](https://github.com/iai-callgrind/iai-callgrind)
 4. [Valgrind Callgrind Manual](https://valgrind.org/docs/manual/cl-manual.html)
 5. [The Rust Performance Book: Benchmarking](https://nnethercote.github.io/perf-book/benchmarking.html)
-| Benchmark Tier | Tooling | Target Signal & Cadence |
-| :--- | :--- | :--- |
-| PR regression gate (CPU/alloc) | `iai-callgrind` on Linux CI | Exact instructions, L1/LL cache misses, heap allocs; alert on >2% regression |
-| Local micro-optimization | `criterion.rs` (`cargo bench`) | Real wall-clock throughput and variance on developer hardware |
-| End-to-end macrobenchmarks | Dedicated harness (journal replay, sync, HTTP/WS load) | p50/p95/p99 latency and peak RSS on nightly/release runners |
-| Hygiene guardrail | `std::hint::black_box` + fixed seeds | Eliminates dead-code folding and random-input drift across commits |
+   | Benchmark Tier | Tooling | Target Signal & Cadence |
+   | :--- | :--- | :--- |
+   | PR regression gate (CPU/alloc) | `iai-callgrind` on Linux CI | Exact instructions, L1/LL cache misses, heap allocs; alert on >2% regression |
+   | Local micro-optimization | `criterion.rs` (`cargo bench`) | Real wall-clock throughput and variance on developer hardware |
+   | End-to-end macrobenchmarks | Dedicated harness (journal replay, sync, HTTP/WS load) | p50/p95/p99 latency and peak RSS on nightly/release runners |
+   | Hygiene guardrail | `std::hint::black_box` + fixed seeds | Eliminates dead-code folding and random-input drift across commits |

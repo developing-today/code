@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9545 - Path Segment Identifier in MPLS-Based Segment Routing Networks
 
 - **Batch / Track**: `21513-b653` / Track G (`G862-G864`)
-- **Primary Source**: IETF RFC 9545, *Path Segment Identifier in MPLS-Based Segment Routing Networks* (Proposed Standard, SPRING Working Group, Routing Area, W. Cheng, H. Li, C. Li, R. Gandhi, R. Zigler, February 2024, DOI `10.17487/RFC9545`)
+- **Primary Source**: IETF RFC 9545, _Path Segment Identifier in MPLS-Based Segment Routing Networks_ (Proposed Standard, SPRING Working Group, Routing Area, W. Cheng, H. Li, C. Li, R. Gandhi, R. Zigler, February 2024, DOI `10.17487/RFC9545`)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9545/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

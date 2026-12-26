@@ -32,5 +32,7 @@ Clients query the server's `renewalInfo` endpoint for a certificate and receive 
 ## 4. Replacement Tracking and Operational Value
 
 Clients can include replacement metadata in new ACME orders so the CA knows when an incident-affected certificate has been safely superseded and can be revoked promptly without causing client outages, and can tie renewals to External Account Binding (EAB) contracts.
-- **Primary Source**: A. Gable, IETF RFC 9773 (June 2025), *Automated Certificate Management Environment (ACME) Renewal Information (ARI) Extension* (`https://www.rfc-editor.org/info/rfc9773/`)
-1. **Mass-revocation events**: A CA must revoke affected certificates within strict compliance deadlines (e.g., 24 hours) and needs clients to renew *before* revocation occurs.
+
+- **Primary Source**: A. Gable, IETF RFC 9773 (June 2025), _Automated Certificate Management Environment (ACME) Renewal Information (ARI) Extension_ (`https://www.rfc-editor.org/info/rfc9773/`)
+
+1. **Mass-revocation events**: A CA must revoke affected certificates within strict compliance deadlines (e.g., 24 hours) and needs clients to renew _before_ revocation occurs.

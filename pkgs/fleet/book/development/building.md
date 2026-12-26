@@ -105,7 +105,7 @@ Feature sets are defined in `crates/fleet/Cargo.toml` under `[features]`: `defau
 
 ### The toolchain pin
 
-`pkgs/fleet/rust-toolchain.toml` pins channel `1.99.1` with components `rustfmt` and `clippy` and profile `default`. Its header warns: do not delete the file — it is required for Nix builds — and a channel bump may cause rustc itself to build, so check that nixpkgs has the new channel cached before committing a bump. The nightly CI workflow installs this same pin; see [Testing](testing.md).
+`pkgs/fleet/rust-toolchain.toml` pins channel `1.99.1` with components `rustfmt` and `clippy` and profile `minimal`. Its header warns: do not delete the file — it is required for Nix builds — and a channel bump may cause rustc itself to build, so check that nixpkgs has the new channel cached before committing a bump. The nightly CI workflow installs this same pin; see [Testing](testing.md).
 
 `crates/fleet/build.rs` bakes the version facts into the binary: `FLEET_SOURCE_REV` (from the environment, else `git rev-parse`, else the honest string `unknown` — the Nix sandbox has no `.git`) and `FLEET_DERIVED_VERSION` (derived, never hand-maintained, from `git describe` over `fleet/v*` tags via the shared derivation in `src/derived_version.rs`, with fallbacks).
 

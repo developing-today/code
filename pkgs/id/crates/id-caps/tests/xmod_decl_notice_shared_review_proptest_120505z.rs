@@ -11,14 +11,12 @@ use id_caps::cap_notice::{
     uncomputable_notice,
 };
 use id_caps::declaration::{
-    CURRENT_FORMAT_VERSION, ContractVersion, DeclarationRegistry, DeclarationScope,
-    LifecycleState, Provenance, ProviderDeclaration, ProviderIdentity, SignedManifest, TtlClass,
+    CURRENT_FORMAT_VERSION, ContractVersion, DeclarationRegistry, DeclarationScope, LifecycleState,
+    Provenance, ProviderDeclaration, ProviderIdentity, SignedManifest, TtlClass,
 };
 use id_caps::mcp_policy::Quota;
 use id_caps::role_config::RoleRegistry;
-use id_caps::shared_review::{
-    OfferRefusal, SURFACE_ACT_CHARGE, SharedEditQueue, SharedOp,
-};
+use id_caps::shared_review::{OfferRefusal, SURFACE_ACT_CHARGE, SharedEditQueue, SharedOp};
 use id_caps::work_surfaces::{
     EditOp, ItemDraft, Priority, ReviewState, SurfaceActor, SurfaceId, WorkSurfaces,
 };

@@ -7,6 +7,7 @@ blocks, drops/reindexes of production indexes likewise, a lock_timeout
 must bound the wait, and a left-behind INVALID index must have an
 automatic DROP INDEX CONCURRENTLY / REINDEX INDEX CONCURRENTLY recovery.
 """
+
 import sys
 
 
@@ -19,13 +20,12 @@ def validate(record):
             if not stmt.get("concurrently"):
                 findings.append(f"{kind} on production without CONCURRENTLY")
             if stmt.get("concurrently") and stmt.get("in_transaction"):
-                findings.append(
-                    f"{kind} CONCURRENTLY inside a transaction block")
+                findings.append(f"{kind} CONCURRENTLY inside a transaction block")
     if not record.get("lock_timeout_ms"):
         findings.append("no lock_timeout bounds the index build wait")
-    if record.get("invalid_index_possible") and \
-            record.get("invalid_index_recovery") not in (
-                "drop_concurrently", "reindex_concurrently"):
+    if record.get("invalid_index_possible") and record.get(
+        "invalid_index_recovery"
+    ) not in ("drop_concurrently", "reindex_concurrently"):
         findings.append("INVALID index left behind has no concurrent recovery")
     if record.get("unique_index") and not record.get("duplicate_check_first"):
         findings.append("unique index built without prior duplicate check")
@@ -35,8 +35,12 @@ def validate(record):
 def _good():
     return {
         "statements": [
-            {"kind": "create_index", "production": True,
-             "concurrently": True, "in_transaction": False},
+            {
+                "kind": "create_index",
+                "production": True,
+                "concurrently": True,
+                "in_transaction": False,
+            },
         ],
         "lock_timeout_ms": 5000,
         "invalid_index_possible": True,
@@ -49,8 +53,14 @@ def _good():
 def main():
     assert validate(_good()) == []
     bad = _good()
-    bad["statements"] = [{"kind": "create_index", "production": True,
-                          "concurrently": False, "in_transaction": True}]
+    bad["statements"] = [
+        {
+            "kind": "create_index",
+            "production": True,
+            "concurrently": False,
+            "in_transaction": True,
+        }
+    ]
     assert validate(bad), "blocking index build must be flagged"
     print("pg_concurrent_index_guard self-check OK")
     return 0

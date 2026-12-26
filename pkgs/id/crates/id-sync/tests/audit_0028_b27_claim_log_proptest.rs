@@ -346,8 +346,12 @@ fn b27_equal_max_statement_boundary_and_event_kind_invariants() {
     let alice = make_key([1_u8; 32]);
     let bob = make_key([2_u8; 32]);
     let mut registry = BindingRegistry::new();
-    registry.bind("alice", alice.verifying_key().to_bytes()).unwrap();
-    registry.bind("bob", bob.verifying_key().to_bytes()).unwrap();
+    registry
+        .bind("alice", alice.verifying_key().to_bytes())
+        .unwrap();
+    registry
+        .bind("bob", bob.verifying_key().to_bytes())
+        .unwrap();
 
     let mut log = ClaimLog::new();
     let claim_id = [10_u8; 32];

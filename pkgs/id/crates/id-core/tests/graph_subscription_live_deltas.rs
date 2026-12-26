@@ -206,14 +206,20 @@ fn unchanged_results_send_nothing_and_unreadable_changes_do_not_move_the_waterma
     hidden.push(fact(2, 9, "eve", "likes", "x"));
     sub.update(&Snapshot::new(hidden), &policy, &profile)
         .unwrap();
-    assert_eq!(sub.poll(), [] as [id_core::graph::subscription::SubEvent; 0]);
+    assert_eq!(
+        sub.poll(),
+        [] as [id_core::graph::subscription::SubEvent; 0]
+    );
     assert_eq!(sub.watermark(), start);
 
     let mut noise = base();
     noise.push(fact(1, 9, "alice", "knows", "bob"));
     sub.update(&Snapshot::new(noise), &policy, &profile)
         .unwrap();
-    assert_eq!(sub.poll(), [] as [id_core::graph::subscription::SubEvent; 0]);
+    assert_eq!(
+        sub.poll(),
+        [] as [id_core::graph::subscription::SubEvent; 0]
+    );
     assert_ne!(sub.watermark().frontier, start.frontier);
 }
 

@@ -52,8 +52,7 @@ fn export_bundle(
         http_fetch_sources: &[],
         level: None,
     };
-    export(payload, spec, key)
-        .map_err(|err| TestCaseError::fail(format!("export failed: {err}")))
+    export(payload, spec, key).map_err(|err| TestCaseError::fail(format!("export failed: {err}")))
 }
 
 proptest! {

@@ -42,9 +42,9 @@ Operators verify activation from inside a container via `cat /proc/self/uid_map`
 
 - Kubernetes Enhancements -- KEP-127 (Support User Namespaces): https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/127-user-namespaces/README.md
 - Kubernetes 1.36 User Namespaces GA Analysis: https://www.vcluster.com/blog/kubernetes-1-36-user-namespaces-are-finally-ga-and-why-it-ma
-| Constraint / Boundary | Behavior under `hostUsers: false` |
-| --- | --- |
-| **Immutability** | `pod.spec.hostUsers` is immutable on a running Pod; rollout changes require recreating Pods via a controller (`Deployment`, `StatefulSet`). |
-| **Unsupported volume types** | Volume types lacking idmapped mount support (such as raw block devices, and variable NFS server/kernel combinations) fail pod creation or require testing. |
-| **Host capabilities & `/proc`** | `CAP_SYS_MODULE` (loading kernel modules) and host `/proc` or `/sys` inspection do not work; node-exporter or kernel-module DaemonSets must stay outside `hostUsers: false`. |
-| **Shared host kernel** | User namespaces drastically shrink container-escape and `CAP_NET_ADMIN` blast radius, but pods still share the host kernel (unlike micro-VM runtimes such as Kata Containers). |
+  | Constraint / Boundary | Behavior under `hostUsers: false` |
+  | --- | --- |
+  | **Immutability** | `pod.spec.hostUsers` is immutable on a running Pod; rollout changes require recreating Pods via a controller (`Deployment`, `StatefulSet`). |
+  | **Unsupported volume types** | Volume types lacking idmapped mount support (such as raw block devices, and variable NFS server/kernel combinations) fail pod creation or require testing. |
+  | **Host capabilities & `/proc`** | `CAP_SYS_MODULE` (loading kernel modules) and host `/proc` or `/sys` inspection do not work; node-exporter or kernel-module DaemonSets must stay outside `hostUsers: false`. |
+  | **Shared host kernel** | User namespaces drastically shrink container-escape and `CAP_NET_ADMIN` blast radius, but pods still share the host kernel (unlike micro-VM runtimes such as Kata Containers). |

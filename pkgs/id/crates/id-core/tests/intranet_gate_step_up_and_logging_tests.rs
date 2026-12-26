@@ -47,8 +47,7 @@ fn base_declaration() -> IntranetDeclaration {
         required: BTreeSet::new(),
         ip_ranges: vec!["10.0.0.0/8".to_owned()],
         overlay_peers: std::iter::once("peer-alice".to_owned()).collect(),
-        mtls_identities: std::iter::once("spiffe://corp.example/alice".to_owned())
-            .collect(),
+        mtls_identities: std::iter::once("spiffe://corp.example/alice".to_owned()).collect(),
         idp_issuers: std::iter::once("idp.corp.example".to_owned()).collect(),
         idp_min_assurance: AssuranceLevel::OrgAttested,
         failure: FailureBehaviour::Deny,

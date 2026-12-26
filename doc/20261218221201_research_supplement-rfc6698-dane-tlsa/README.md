@@ -32,5 +32,5 @@ RFC 6698 defines the DNS `TLSA` resource record (RRtype `52`, class-independent)
   2. Verify usage `0`/`1` rejects a matching TLSA record when PKIX chain validation fails, whereas usage `3` (`DANE-EE`) accepts a matching self-signed certificate without a local CA anchor.
   3. Verify selector `1` (`SubjectPublicKeyInfo`) succeeds across certificate renewals that reuse the same key pair, while selector `0` requires an exact certificate match.
   4. Verify a TLSA RRset containing two records (current + next) accepts a TLS handshake matching either record and rejects a handshake matching neither.
-- **Primary Source**: P. Hoffman and J. Schlyter, *The DNS-Based Authentication of Named Entities (DANE) Transport Layer Security (TLS) Protocol: TLSA*, RFC 6698 (August 2012) -- https://www.rfc-editor.org/info/rfc6698/
-  - Usages `0` and `1` require standard PKIX chain validation to a locally trusted CA *in addition* to matching the TLSA record.
+- **Primary Source**: P. Hoffman and J. Schlyter, _The DNS-Based Authentication of Named Entities (DANE) Transport Layer Security (TLS) Protocol: TLSA_, RFC 6698 (August 2012) -- https://www.rfc-editor.org/info/rfc6698/
+  - Usages `0` and `1` require standard PKIX chain validation to a locally trusted CA _in addition_ to matching the TLSA record.

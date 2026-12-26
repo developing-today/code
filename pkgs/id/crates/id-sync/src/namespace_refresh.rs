@@ -19,9 +19,20 @@
 //!   with its age, and with [`Staleness::Stale`] once that age passes the
 //!   binding's lease, so callers never present a stale binding as fresh.
 //!
+//! - **Signed snapshots.** [`SignedSnapshot`] is a curated namespace
+//!   snapshot as one immutable blob: canonical CBOR of the registry, a
+//!   generation and the sorted bindings, named by its BLAKE3 digest and
+//!   signed by the registry key. Any CDN, bucket or iroh-blobs peer can
+//!   serve it, because [`SnapshotHolder::admit`] checks the digest, the
+//!   signature and that the generation moves forward before it replaces
+//!   what a hub holds.
+//!
 //! Times are caller-supplied milliseconds; nothing here reads a clock.
 
 use std::collections::BTreeMap;
+
+use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
+use id_core::canonical_cbor::{Value, decode_canonical, encode_canonical};
 
 const JITTER_CONTEXT: &str = "id-sync/namespace-refresh/jitter/v1";
 
@@ -181,6 +192,211 @@ pub fn offline_answer<V: Clone>(last: Option<&Verified<V>>, now: u64) -> Option<
     })
 }
 
+/// Largest snapshot blob a hub admits, in bytes.
+pub const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
+/// Snapshot encoding version.
+pub const SNAPSHOT_VERSION: u64 = 1;
+const SNAPSHOT_SIGNING_CONTEXT: &[u8] = b"id-sync/namespace-snapshot/v1\0";
+
+/// One curated namespace snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamespaceSnapshot {
+    /// The registry it belongs to.
+    pub registry: String,
+    /// Strictly increasing per registry.
+    pub generation: u64,
+    /// Name to binding bytes.
+    pub bindings: BTreeMap<String, Vec<u8>>,
+}
+
+/// Why a snapshot was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotError {
+    /// The blob is larger than [`MAX_SNAPSHOT_BYTES`].
+    TooLarge,
+    /// The blob's digest is not the name it was fetched by.
+    DigestMismatch,
+    /// The signature does not verify under the registry key.
+    BadSignature,
+    /// The blob is not a canonical snapshot encoding.
+    Malformed,
+    /// The snapshot is for another registry.
+    WrongRegistry,
+    /// The generation is not newer than the one held.
+    NotNewer,
+}
+
+impl std::fmt::Display for SnapshotError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TooLarge => "snapshot too large",
+            Self::DigestMismatch => "snapshot digest does not match its name",
+            Self::BadSignature => "snapshot signature does not verify",
+            Self::Malformed => "snapshot is not canonical",
+            Self::WrongRegistry => "snapshot belongs to another registry",
+            Self::NotNewer => "snapshot generation is not newer",
+        })
+    }
+}
+
+impl std::error::Error for SnapshotError {}
+
+/// A snapshot as published: the blob, its digest name and the signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedSnapshot {
+    /// Canonical CBOR of the snapshot.
+    pub blob: Vec<u8>,
+    /// BLAKE3 of `blob`: the name it is served under.
+    pub digest: [u8; 32],
+    /// Ed25519 over the signing context and `digest`.
+    pub signature: [u8; 64],
+}
+
+fn snapshot_message(digest: &[u8; 32]) -> Vec<u8> {
+    let mut message = SNAPSHOT_SIGNING_CONTEXT.to_vec();
+    message.extend_from_slice(digest);
+    message
+}
+
+impl NamespaceSnapshot {
+    fn to_value(&self) -> Value {
+        Value::Array(vec![
+            Value::UInt(SNAPSHOT_VERSION),
+            Value::Text(self.registry.clone()),
+            Value::UInt(self.generation),
+            Value::Array(
+                self.bindings
+                    .iter()
+                    .map(|(name, binding)| {
+                        Value::Array(vec![
+                            Value::Text(name.clone()),
+                            Value::Bytes(binding.clone()),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ])
+    }
+
+    fn from_value(value: Value) -> Option<Self> {
+        let Value::Array(items) = value else {
+            return None;
+        };
+        let [
+            Value::UInt(SNAPSHOT_VERSION),
+            Value::Text(registry),
+            Value::UInt(generation),
+            Value::Array(entries),
+        ] = items.as_slice()
+        else {
+            return None;
+        };
+        let mut bindings = BTreeMap::new();
+        let mut previous: Option<&String> = None;
+        for entry in entries {
+            let Value::Array(pair) = entry else {
+                return None;
+            };
+            let [Value::Text(name), Value::Bytes(binding)] = pair.as_slice() else {
+                return None;
+            };
+            if previous.is_some_and(|last| name <= last) {
+                return None;
+            }
+            previous = Some(name);
+            bindings.insert(name.clone(), binding.clone());
+        }
+        Some(Self {
+            registry: registry.clone(),
+            generation: *generation,
+            bindings,
+        })
+    }
+
+    /// Encodes, names and signs the snapshot with the registry key.
+    ///
+    /// # Errors
+    ///
+    /// [`SnapshotError::Malformed`] if the encoder refuses it, or
+    /// [`SnapshotError::TooLarge`] past [`MAX_SNAPSHOT_BYTES`].
+    pub fn sign(&self, key: &SigningKey) -> Result<SignedSnapshot, SnapshotError> {
+        let blob = encode_canonical(&self.to_value()).map_err(|_error| SnapshotError::Malformed)?;
+        if blob.len() > MAX_SNAPSHOT_BYTES {
+            return Err(SnapshotError::TooLarge);
+        }
+        let digest = *blake3::hash(&blob).as_bytes();
+        let signature = key.sign(&snapshot_message(&digest)).to_bytes();
+        Ok(SignedSnapshot {
+            blob,
+            digest,
+            signature,
+        })
+    }
+}
+
+/// The snapshot a hub serves for one registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotHolder {
+    registry: String,
+    key: VerifyingKey,
+    held: Option<NamespaceSnapshot>,
+}
+
+impl SnapshotHolder {
+    /// A holder for `registry`, trusting snapshots signed by `key`.
+    #[must_use]
+    pub const fn new(registry: String, key: VerifyingKey) -> Self {
+        Self {
+            registry,
+            key,
+            held: None,
+        }
+    }
+
+    /// The snapshot held, if any.
+    #[must_use]
+    pub const fn held(&self) -> Option<&NamespaceSnapshot> {
+        self.held.as_ref()
+    }
+
+    /// Admits a snapshot fetched under the name `expected_digest` from
+    /// any mirror. Nothing changes on refusal.
+    ///
+    /// # Errors
+    ///
+    /// [`SnapshotError`] naming the first check that failed.
+    pub fn admit(
+        &mut self,
+        expected_digest: &[u8; 32],
+        signed: &SignedSnapshot,
+    ) -> Result<&NamespaceSnapshot, SnapshotError> {
+        if signed.blob.len() > MAX_SNAPSHOT_BYTES {
+            return Err(SnapshotError::TooLarge);
+        }
+        let digest = *blake3::hash(&signed.blob).as_bytes();
+        if digest != *expected_digest || digest != signed.digest {
+            return Err(SnapshotError::DigestMismatch);
+        }
+        let signature = Signature::from_bytes(&signed.signature);
+        self.key
+            .verify_strict(&snapshot_message(&digest), &signature)
+            .map_err(|_error| SnapshotError::BadSignature)?;
+        let value = decode_canonical(&signed.blob).map_err(|_error| SnapshotError::Malformed)?;
+        let snapshot = NamespaceSnapshot::from_value(value).ok_or(SnapshotError::Malformed)?;
+        if snapshot.registry != self.registry {
+            return Err(SnapshotError::WrongRegistry);
+        }
+        if self
+            .held
+            .as_ref()
+            .is_some_and(|held| snapshot.generation <= held.generation)
+        {
+            return Err(SnapshotError::NotNewer);
+        }
+        Ok(self.held.insert(snapshot))
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -230,6 +446,66 @@ mod tests {
             offline_answer(Some(&last), 1_500).unwrap().staleness,
             Staleness::Stale { age_ms: 500 }
         );
+    }
+
+    fn snapshot(generation: u64) -> NamespaceSnapshot {
+        NamespaceSnapshot {
+            registry: "atlas".to_owned(),
+            generation,
+            bindings: [
+                ("home".to_owned(), vec![1, 2]),
+                ("work".to_owned(), vec![3]),
+            ]
+            .into_iter()
+            .collect(),
+        }
+    }
+
+    #[test]
+    fn signed_snapshot_admits_from_any_mirror_and_only_moves_forward() {
+        let key = SigningKey::from_bytes(&[5; 32]);
+        let mut holder = SnapshotHolder::new("atlas".to_owned(), key.verifying_key());
+        let first = snapshot(1).sign(&key).unwrap();
+        assert_eq!(holder.admit(&first.digest, &first).unwrap(), &snapshot(1));
+        assert_eq!(
+            holder.admit(&first.digest, &first),
+            Err(SnapshotError::NotNewer)
+        );
+        let second = snapshot(2).sign(&key).unwrap();
+        assert_eq!(holder.admit(&second.digest, &second).unwrap().generation, 2);
+        let older = snapshot(1).sign(&key).unwrap();
+        assert_eq!(
+            holder.admit(&older.digest, &older),
+            Err(SnapshotError::NotNewer)
+        );
+        assert_eq!(holder.held().unwrap().generation, 2);
+    }
+
+    #[test]
+    fn tampered_or_foreign_snapshots_are_refused() {
+        let key = SigningKey::from_bytes(&[5; 32]);
+        let other = SigningKey::from_bytes(&[6; 32]);
+        let mut holder = SnapshotHolder::new("atlas".to_owned(), key.verifying_key());
+        let signed = snapshot(1).sign(&key).unwrap();
+        let mut tampered = signed.clone();
+        *tampered.blob.last_mut().unwrap() ^= 1;
+        assert_eq!(
+            holder.admit(&signed.digest, &tampered),
+            Err(SnapshotError::DigestMismatch)
+        );
+        let forged = snapshot(1).sign(&other).unwrap();
+        assert_eq!(
+            holder.admit(&forged.digest, &forged),
+            Err(SnapshotError::BadSignature)
+        );
+        let mut foreign = snapshot(1);
+        foreign.registry = "elsewhere".to_owned();
+        let foreign = foreign.sign(&key).unwrap();
+        assert_eq!(
+            holder.admit(&foreign.digest, &foreign),
+            Err(SnapshotError::WrongRegistry)
+        );
+        assert_eq!(holder.held(), None);
     }
 
     proptest! {

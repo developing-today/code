@@ -40,11 +40,11 @@ _er.<qtype>.<qname-labels>.<ede-code>._er.<agent-domain>
 - **Cascading-Error Guard**: Resolving the report QNAME itself could encounter DNS errors; resolvers MUST enforce a maximum expense or recursion depth limit to prevent infinite reporting cascades.
 - **Validation and Anti-Spoofing**: Resolvers MUST validate responses from the monitoring agent with no special exemptions and SHOULD transmit reports over TCP (RFC 7766) or other connection-oriented transports (or RFC 7873 DNS authentication tokens) to resist source-address spoofing.
 - **Privacy**: Resolvers SHOULD use QNAME minimization (RFC 9156) when sending error reports, and operators should note that reports can reveal local resolver misconfigurations such as stale DNSSEC trust anchors.
-| Segment | Encoding Rule |
-|---|---|
-| Leading `_er` | Literal label `"_er"` marking the start of the report payload. |
-| `<qtype>` | Decimal QTYPE value from the failing query (e.g., `1` for `A`; multiple QTYPEs ordered and hyphen-separated such as `1-28`). |
-| `<qname-labels>` | Non-null labels of the subject query name that triggered the error. |
-| `<ede-code>` | Decimal Extended DNS Error (RFC 8914) code in a single label. |
-| Delimiter `_er` | Literal label `"_er"` separating the report metadata from the agent domain. |
-| `<agent-domain>` | Domain name received from the authoritative server's EDNS0 `Report-Channel` option. |
+  | Segment | Encoding Rule |
+  |---|---|
+  | Leading `_er` | Literal label `"_er"` marking the start of the report payload. |
+  | `<qtype>` | Decimal QTYPE value from the failing query (e.g., `1` for `A`; multiple QTYPEs ordered and hyphen-separated such as `1-28`). |
+  | `<qname-labels>` | Non-null labels of the subject query name that triggered the error. |
+  | `<ede-code>` | Decimal Extended DNS Error (RFC 8914) code in a single label. |
+  | Delimiter `_er` | Literal label `"_er"` separating the report metadata from the agent domain. |
+  | `<agent-domain>` | Domain name received from the authoritative server's EDNS0 `Report-Channel` option. |

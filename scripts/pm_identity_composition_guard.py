@@ -11,10 +11,12 @@ live re-resolution; an unresolvable tenant jurisdiction
 role_grant scope is honoured cross-tenant.  Pure decision
 core; the deployment stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
 JURISDICTIONS = ("us", "eu", "fedramp")
+
 
 @dataclass(frozen=True)
 class Composition:
@@ -30,33 +32,50 @@ class Composition:
     denial_recorded: bool = True
     role_scope_honoured_cross_tenant: bool = True
 
+
 def validate(comps) -> list:
     findings = []
     for c in comps:
         if not c.browser_oauth_from_repo_composition:
-            findings.append(f"{c.comp_id}: BROWSER_OAUTH is supplied by a composition in this repo")
+            findings.append(
+                f"{c.comp_id}: BROWSER_OAUTH is supplied by a composition in this repo"
+            )
         if c.test_double_in_production:
             findings.append(f"{c.comp_id}: production composition is not a test double")
         if c.unauthenticated_gets_data or c.unbound_gets_data:
-            findings.append(f"{c.comp_id}: unauthenticated or unbound request receives no PM data")
+            findings.append(
+                f"{c.comp_id}: unauthenticated or unbound request receives no PM data"
+            )
         if c.no_live_roles_gets_data:
-            findings.append(f"{c.comp_id}: no live role_grant rows for the served tenant means no PM data")
+            findings.append(
+                f"{c.comp_id}: no live role_grant rows for the served tenant means no PM data"
+            )
         if not c.revocation_within_one_request:
-            findings.append(f"{c.comp_id}: revocation lands within one request (live re-resolution)")
+            findings.append(
+                f"{c.comp_id}: revocation lands within one request (live re-resolution)"
+            )
         if c.jurisdiction not in JURISDICTIONS:
-            findings.append(f"{c.comp_id}: jurisdiction {c.jurisdiction!r} must be one of {JURISDICTIONS}")
+            findings.append(
+                f"{c.comp_id}: jurisdiction {c.jurisdiction!r} must be one of {JURISDICTIONS}"
+            )
         if not c.unresolvable_jurisdiction_fails_closed:
-            findings.append(f"{c.comp_id}: unresolvable jurisdiction fails closed with no data")
+            findings.append(
+                f"{c.comp_id}: unresolvable jurisdiction fails closed with no data"
+            )
         if not c.denial_recorded:
             findings.append(f"{c.comp_id}: jurisdiction denial is recorded")
         if not c.role_scope_honoured_cross_tenant:
-            findings.append(f"{c.comp_id}: role_grant scope is honoured for a tenant other than the Worker's own")
+            findings.append(
+                f"{c.comp_id}: role_grant scope is honoured for a tenant other than the Worker's own"
+            )
     return findings
+
 
 def _self_check() -> None:
     assert validate([Composition("c1")]) == []
     assert validate([Composition("c2", jurisdiction="moon")])
     print("pm_identity_composition_guard self-check ok")
+
 
 if __name__ == "__main__":
     _self_check()

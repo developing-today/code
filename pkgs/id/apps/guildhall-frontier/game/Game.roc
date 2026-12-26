@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import rpg.Health
 import rpg.Inventory
@@ -38,7 +39,7 @@ Game := {}.{
     stdio_program = {
         init: init,
         update: |m, line| {
-            if trim_str(line) == "records" {
+            if ascii_lower_str(trim_str(line)) == "records" {
                 { ..m, show_records: Bool.True }
             } else {
                 next = update(m, 1, line)
@@ -69,6 +70,7 @@ EscrowedItem : {
     listing_id : U64,
     item_id : Str,
     qty : U64,
+    recipient : Str,
 }
 
 HistoryEntry : {
@@ -97,6 +99,7 @@ Model : {
     boss : Combat.BossFight,
     boss_defeats : U64,
     duel : [None, Active(Combat.DuelState)],
+    duel_stake : U64,
     last_team_battle : [None, Report(TeamReport)],
     groups : List(Group.State),
     chat : Chat.State,
@@ -583,14 +586,17 @@ init_boss = |seed, tier| {
         { item_id: "relic_shard", min_qty: 2, max_qty: 4, drop_chance_pct: 100 },
         { item_id: "runeblade", min_qty: 1, max_qty: 1, drop_chance_pct: 35 },
     ]
-    match Combat.init_boss_fight(boss_unit, [vanguard_ally], phases, if tier >= 3 { 10 } else { 12 }, loot, seed) {
+    # Enrage tightens every tier (12,11,10,... floor 7): escalation is
+    # not just bigger stats, later tiers also give fewer safe rounds.
+    enrage = if tier >= 6 { 7 } else if tier == 0 { 12 } else { 13 - tier }
+    match Combat.init_boss_fight(boss_unit, [vanguard_ally], phases, enrage, loot, seed) {
         Ok(fight) => fight
         Err(_) => {
             boss: boss_unit,
             party: [vanguard_ally],
             phases,
             current_phase: 1,
-            enrage_tick: if tier >= 3 { 10 } else { 12 },
+            enrage_tick: enrage,
             enraged: Bool.False,
             tick: 0,
             telegraph: None,
@@ -641,6 +647,7 @@ init = |seed| {
         boss: init_boss(norm_seed + 1337, 1),
         boss_defeats: 0,
         duel: None,
+        duel_stake: 0,
         last_team_battle: None,
         groups: [],
         chat: Chat.empty(50, { window_ms: 5000, max_messages: 5 }),
@@ -658,48 +665,43 @@ update = |m, seat, raw_line| {
     # snapshot history only ever holds canonical commands and replaying a
     # snapshot reproduces the exact same history (and model).
     line = canonical_cmd(trim_str(raw_line))
-    if line == "" {
-        m
-    } else if line == "reset" {
-        # Only a registered adventurer can wipe the world.
-        match find_player_by_seat(m.players, seat) {
-            Ok(_) => init(m.seed)
-            Err(_) => { ..m, notice: "Register first: only a registered adventurer can reset the world." }
-        }
+    recorded = { ..m, clock_ms: m.clock_ms + 1200, history: List.append(m.history, { seat, cmd: line }) }
+    tokens = split_words(line)
+    cmd = ascii_lower_str(List.get(tokens, 0) ?? "")
+    args = List.drop_first(tokens, 1)
+    if bad_arity(cmd, args) {
+        { ..recorded, notice: "Rejected: '${line}' has missing or extra arguments - nothing was done. Try: help" }
     } else {
-        recorded = { ..m, clock_ms: m.clock_ms + 1200, history: List.append(m.history, { seat, cmd: line }) }
-        tokens = split_words(line)
-        cmd = ascii_lower_str(List.get(tokens, 0) ?? "")
-        args = List.drop_first(tokens, 1)
-        match cmd {
-            "register" => cmd_register(recorded, seat, args)
-            "travel" => cmd_travel(recorded, seat, args)
-            "talk" => cmd_talk(recorded, seat, args)
-            "buy" => cmd_buy(recorded, seat, args)
-            "quest" => cmd_quest(recorded, seat, args)
-            "quests" => cmd_quest(recorded, seat, ["list"])
-            "inv" => cmd_inv(recorded, seat)
-            "use" => cmd_use(recorded, seat, args)
-            "equip" => cmd_equip(recorded, seat, args)
-            "unequip" => cmd_unequip(recorded, seat, args)
-            "trade" => cmd_trade(recorded, seat, args)
-            "ah" => cmd_ah(recorded, seat, args)
-            "boss" => cmd_boss(recorded, seat, args)
-            "duel" => cmd_duel(recorded, seat, args)
-            "team" => cmd_team(recorded, seat, args)
-            "guild" => cmd_group(recorded, seat, Guild, args)
-            "party" => cmd_group(recorded, seat, Party, args)
-            "say" => cmd_say(recorded, seat, args)
-            "dm" => cmd_dm(recorded, seat, args)
-            "chat" => cmd_chat_view(recorded, seat, args)
-            "tick" => cmd_tick(recorded, args)
-            "status" => cmd_status(recorded, seat)
-            "hint" => cmd_hint(recorded, seat)
-            "next" => cmd_next(recorded, seat)
-            "who" => cmd_who(recorded)
-            "help" => { ..recorded, notice: help_text }
-            _ => { ..recorded, notice: "Unknown command '${cmd}'. Try: help" }
-        }
+    match cmd {
+        "register" => cmd_register(recorded, seat, args)
+        "travel" => cmd_travel(recorded, seat, args)
+        "talk" => cmd_talk(recorded, seat, args)
+        "buy" => cmd_buy(recorded, seat, args)
+        "quest" => cmd_quest(recorded, seat, args)
+        "quests" => cmd_quest(recorded, seat, ["list"])
+        "inv" => cmd_inv(recorded, seat)
+        "use" => cmd_use(recorded, seat, args)
+        "equip" => cmd_equip(recorded, seat, args)
+        "unequip" => cmd_unequip(recorded, seat, args)
+        "trade" => cmd_trade(recorded, seat, args)
+        "ah" => cmd_ah(recorded, seat, args)
+        "boss" => cmd_boss(recorded, seat, args)
+        "duel" => cmd_duel(recorded, seat, args)
+        "team" => cmd_team(recorded, seat, args)
+        "guild" => cmd_group(recorded, seat, Guild, args)
+        "party" => cmd_group(recorded, seat, Party, args)
+        "say" => cmd_say(recorded, seat, args)
+        "dm" => cmd_dm(recorded, seat, args)
+        "chat" => cmd_chat_view(recorded, seat, args)
+        "tick" => cmd_tick(recorded, seat, args)
+        "status" => cmd_status(recorded, seat)
+        "hint" => cmd_hint(recorded, seat)
+        "next" => cmd_next(recorded, seat)
+        "restart" => cmd_restart(recorded, seat)
+        "who" => cmd_who(recorded)
+        "help" => { ..recorded, notice: help_text }
+        _ => { ..recorded, notice: "Unknown command '${cmd}'. Try: help" }
+    }
     }
 }
 
@@ -711,23 +713,82 @@ canonical_cmd = |line| {
     cmd = ascii_lower_str(List.get(tokens, 0) ?? "")
     args = List.drop_first(tokens, 1)
     rest = if List.len(args) == 0 { "" } else { " ${Str.join_with(args, " ")}" }
+    # Zero-argument aliases only fire with no arguments: "atk junk" is
+    # rejected as unknown instead of silently attacking, likewise
+    # "reset junk" must never restart the world.
+    no_args = List.len(args) == 0
     match cmd {
-        "h" => "help"
-        "?" => "help"
-        "look" => "status"
-        "s" => "status"
-        "i" => "inv"
-        "inventory" => "inv"
-        "quests" => "quest list"
-        "q" => if List.len(args) == 0 { "quest list" } else { "quest${rest}" }
+        "" => "hint"
+        "reset" => if no_args { "restart" } else { line }
+        "retry" => if no_args { "next" } else { line }
+        "continue" => if no_args { "next" } else { line }
+        "flee" => if no_args { "travel town-square" } else { line }
+        "bag" => if no_args { "inv" } else { line }
+        "h" => if no_args { "help" } else { line }
+        "?" => if no_args { "help" } else { line }
+        "look" => if no_args { "status" } else { line }
+        "s" => if no_args { "status" } else { line }
+        "i" => if no_args { "inv" } else { line }
+        "inventory" => if no_args { "inv" } else { line }
+        "quests" => if no_args { "quest list" } else { line }
+        "q" => if no_args { "quest list" } else { "quest${rest}" }
         "go" => "travel${rest}"
-        "atk" => "boss attack"
-        "attack" => "boss attack"
-        "fight" => "boss attack"
-        "heal" => "use health_potion"
-        "potion" => "use health_potion"
-        "n" => "next"
-        _ => line
+        "atk" => if no_args { "boss attack" } else { line }
+        "attack" => if no_args { "boss attack" } else { line }
+        "fight" => if no_args { "boss attack" } else { line }
+        "heal" => if no_args { "use health_potion" } else { line }
+        "potion" => if no_args { "use health_potion" } else { line }
+        "n" => if no_args { "next" } else { line }
+        _ => {
+            # Canonicalise command (and subcommand) case in the recorded
+            # history so "BOSS Attack" / "Quest LIST" replay identically;
+            # argument case (handles, chat, guild names) is preserved.
+            sub_cmds = ["boss", "duel", "trade", "ah", "quest", "guild", "party", "team"]
+            if List.any(sub_cmds, |c| c == cmd) and List.len(args) > 0 {
+                tail = List.drop_first(args, 1)
+                tail_str = if List.len(tail) == 0 { "" } else { " ${Str.join_with(tail, " ")}" }
+                "${cmd} ${ascii_lower_str(List.get(args, 0) ?? "")}${tail_str}"
+            } else {
+                "${cmd}${rest}"
+            }
+        }
+    }
+}
+
+# Exact-arity validation: extra or missing arguments are rejected with a
+# notice and no state change, instead of being silently ignored (so
+# "restart junk", "boss attack junk", "duel accept junk" do nothing).
+# Free-form tails (say/dm/guild create/travel zone words) stay open.
+bad_arity : Str, List(Str) -> Bool
+bad_arity = |cmd, args| {
+    n = List.len(args)
+    sub = ascii_lower_str(List.get(args, 0) ?? "")
+    sub2 = ascii_lower_str(List.get(args, 1) ?? "")
+    match cmd {
+        "hint" => n != 0
+        "next" => n != 0
+        "restart" => n != 0
+        "status" => n != 0
+        "who" => n != 0
+        "help" => n != 0
+        "inv" => n != 0
+        "register" => n < 1 or n > 2
+        "talk" => n != 1
+        "buy" => n < 1 or n > 2
+        "use" => n != 1
+        "equip" => n != 1
+        "unequip" => n != 1
+        "tick" => n > 1
+        "chat" => n > 1
+        "boss" => n > 1
+        "team" => n > 1
+        "quest" => if sub == "accept" or sub == "progress" or sub == "complete" { n != 2 } else { n > 1 }
+        "duel" => if sub == "challenge" { n < 2 or n > 3 } else { n != 1 }
+        "trade" => if sub == "open" { n != 2 } else if sub == "offer" { if sub2 == "item" { n < 3 or n > 4 } else { n != 3 } } else if sub == "confirm" { n < 1 or n > 2 } else { n != 1 }
+        "ah" => if sub == "list" { n < 4 or n > 6 } else if sub == "bid" { n != 3 } else if sub == "buyout" or sub == "cancel" { n != 2 } else if sub == "settle" or sub == "search" { n > 2 } else { n != 1 }
+        "guild" => if sub == "create" { n < 2 } else if sub == "invite" or sub == "join" { n != 2 } else if sub == "ready" { n < 1 or n > 2 } else { n != 1 }
+        "party" => if sub == "create" { n < 2 } else if sub == "invite" or sub == "join" { n != 2 } else if sub == "ready" { n < 1 or n > 2 } else { n != 1 }
+        _ => Bool.False
     }
 }
 
@@ -750,19 +811,22 @@ next_objective_hint = |m, p| {
     base = if m.boss.status == Defeated {
         "Victory! Run next to face the harder Tier ${U64.to_str(m.boss_defeats + 1)} Colossus, or quest progress slay_colossus to claim the quest reward."
     } else if m.boss.status == PartyWiped {
-        "The party fell. Run boss reset to revive at full HP and retry Tier ${U64.to_str(m.boss_defeats + 1)}."
+        "DEFEAT: the party fell. Run next to revive at full HP and retry Tier ${U64.to_str(m.boss_defeats + 1)}, or restart to reset the world keeping your setup."
     } else {
         match List.find_first(p.journal.entries, |e| e.status == Active) {
             Ok(entry) => match List.find_first(entry.objectives, |o| o.progress < o.required) {
                 Ok(obj) => "Quest '${entry.def.id}': next objective is ${objective_hint(obj.id)}."
                 Err(_) => "Quest '${entry.def.id}' objectives are done: run quest progress ${entry.def.id} to claim the reward."
             }
-            Err(_) => match List.find_first(p.journal.entries, |e| e.status == Available) {
+            Err(_) => match List.find_first(p.journal.entries, |e| e.status == Available and e.def.id == "slay_colossus") {
+                Ok(entry) => "Accept the next quest: quest accept ${entry.def.id} (${entry.def.title})."
+                Err(_) => match List.find_first(p.journal.entries, |e| e.status == Available) {
                 Ok(entry) => "Accept the next quest: quest accept ${entry.def.id} (${entry.def.title})."
                 Err(_) => if p.zone == zone_citadel {
                     "All quests done: boss attack to topple the Tier ${U64.to_str(m.boss_defeats + 1)} Colossus."
                 } else {
                     "All quests done: travel citadel-gate, then boss attack."
+                }
                 }
             }
         }
@@ -786,7 +850,10 @@ heal_player_full = |p| { ..p, health: make_health(p.health.max_hp, p.health.max_
 respawn_boss : Model, Str -> Model
 respawn_boss = |m, notice| {
     healed = List.map(m.players, heal_player_full)
-    fresh = List.fold(healed, init_boss(m.seed + m.tick + m.boss_defeats + 1, m.boss_defeats + 1), |b, p| ensure_party_member(b, p))
+    # Seed depends only on world seed + tier: tick-spamming before
+    # 'next' cannot reroll the loot table, and a wipe retry is the
+    # same fight the party just learned.
+    fresh = List.fold(healed, init_boss(m.seed + m.boss_defeats * 7919 + 1337, m.boss_defeats + 1), |b, p| ensure_party_member(b, p))
     { ..m, players: healed, boss: fresh, notice }
 }
 
@@ -804,6 +871,29 @@ cmd_next = |m, seat| match find_player_by_seat(m.players, seat) {
     }
 }
 
+# Restart preserves setup (seats/handles/classes) but resets world progress.
+# It is recorded in history (reset canonicalises to restart), so snapshot
+# replay reproduces it exactly; legacy snapshots contain no reset entry
+# (the old reset wiped history), so GF1 restore is unchanged for them.
+cmd_restart : Model, U64 -> Model
+cmd_restart = |m, seat| match find_player_by_seat(m.players, seat) {
+    Err(_) => { ..m, notice: "Register first: only a registered adventurer can restart the world." }
+    Ok(_) => {
+        escrow_busy = (match m.duel { Active(_) => Bool.True, None => Bool.False }) or
+            List.any(m.trades, |t| t.phase != Executed and t.phase != Cancelled) or
+            List.any(m.auction.listings, |l| l.status == Active)
+        if escrow_busy {
+            { ..m, notice: "Restart refused: a duel, open trade, or active auction listing still holds escrow. Finish/cancel/settle it first, then restart (setup is preserved either way)." }
+        } else {
+        replayed = List.fold(m.players, init(m.seed), |acc, p| {
+            update(acc, p.seat, "register ${p.profile.handle} ${ascii_lower_str(Identity.archetype_label(p.profile.archetype))}")
+        })
+        names = Str.join_with(List.map(m.players, |p| "@${p.profile.handle}"), ", ")
+        { ..replayed, history: m.history, notice: "Restarted: world reset to Tier 1 with setup preserved (${names}). GOAL: quest accept frontier_welcome, gear up, slay the Ashen Colossus. Run hint." }
+        }
+    }
+}
+
 # --- Character Registration ---
 
 cmd_register : Model, U64, List(Str) -> Model
@@ -813,7 +903,7 @@ cmd_register = |m, seat, args| {
     if raw_handle == "" {
         { ..m, notice: "Usage: register <handle> <warrior|ranger|mage|rogue|cleric|artificer>" }
     } else {
-        match Identity.archetype_from_str(raw_class) {
+        match Identity.archetype_from_str(ascii_lower_str(raw_class)) {
             Err(_) => { ..m, notice: "Unknown class '${raw_class}'. Choose warrior|ranger|mage|rogue|cleric|artificer." }
             Ok(archetype) => {
                 norm = Identity.normalize_handle(raw_handle)
@@ -918,10 +1008,10 @@ cmd_talk = |m, seat, args| match find_player_by_seat(m.players, seat) {
         match find_npc(m.npcs, npc_id) {
             Err(_) => { ..m, notice: "NPC '${npc_id}' not found. NPCs: herald, quartermaster, broker, scout, warden, master." }
             Ok(npc) => {
-                if npc.def.default_location != p.zone {
-                    { ..m, notice: "${npc.def.name} is at ${zone_label(npc.def.default_location)}, not ${zone_label(p.zone)}. Travel there to talk." }
-                } else {
                 scheduled = Npc.advance_to_tick(npc, m.tick)
+                if scheduled.current_location != p.zone {
+                    { ..m, notice: "${npc.def.name} is at ${zone_label(scheduled.current_location)}, not ${zone_label(p.zone)}. Travel there to talk." }
+                } else {
                 ctx : Npc.WorldContext
                 ctx = { tick: m.tick, flags: p.journal.flags }
                 match Npc.talk(scheduled, ctx) {
@@ -951,6 +1041,8 @@ cmd_use = |m, seat, args| match find_player_by_seat(m.players, seat) {
         item_id = ascii_lower_str(List.get(args, 0) ?? "")
         if item_id != "health_potion" {
             { ..m, notice: "Usage: use health_potion" }
+        } else if p.health.hp == 0 {
+            { ..m, notice: "You have fallen and cannot drink a potion. Run next after the fight ends (or restart) to revive." }
         } else if Inventory.count_by_id(p.inventory, "health_potion") == 0 {
             { ..m, notice: "No health_potion in your bag. Buy one from the quartermaster." }
         } else if p.health.hp >= p.health.max_hp {
@@ -974,7 +1066,9 @@ cmd_buy = |m, seat, args| match find_player_by_seat(m.players, seat) {
     Ok(p) => {
         item_id = ascii_lower_str(List.get(args, 0) ?? "")
         qty = parse_positive_u64(List.get(args, 1) ?? "1", 1)
-        if item_id == "" {
+        if bad_num_arg(args, 1) or (List.get(args, 1) ?? "1") == "0" or qty > 100 {
+            { ..m, notice: "Usage: buy <item> [qty] - qty must be a positive whole number (max 100)." }
+        } else if item_id == "" {
             { ..m, notice: "Usage: buy <item> [qty]" }
         } else {
             match find_vendor_for_item(m.npcs, item_id, p.zone) {
@@ -1180,7 +1274,9 @@ cmd_trade = |m, seat, args| match find_player_by_seat(m.players, seat) {
         match sub {
             "open" => {
                 peer = Identity.normalize_handle(List.get(args, 1) ?? "")
-                if !has_player_handle(m.players, peer) {
+                if match find_active_trade_for(m.trades, p.profile.handle) { Ok(_) => Bool.True, Err(_) => Bool.False } or match find_active_trade_for(m.trades, peer) { Ok(_) => Bool.True, Err(_) => Bool.False } {
+                    { ..m, notice: "A trade is already open for one of you; finish or trade cancel it first." }
+                } else if !has_player_handle(m.players, peer) {
                     { ..m, notice: "Peer '@${peer}' is not registered." }
                 } else {
                     match Trade.open(m.next_trade_id, p.profile.handle, peer) {
@@ -1222,21 +1318,33 @@ cmd_trade_offer = |m, p, args| match find_active_trade_for(m.trades, p.profile.h
         next_offer_res = match kind {
             "gold" => {
                 amt = parse_u64(List.get(args, 1) ?? "0", 0)
-                Ok({ ..current, currency: gold_code, amount: amt })
+                if bad_num_arg(args, 1) or amt > Currency.balance_of(m.auction.bank, p.profile.handle, gold_code) {
+                    Err("Offer rejected: amount must be a whole number you can cover (have ${U64.to_str(Currency.balance_of(m.auction.bank, p.profile.handle, gold_code))} GOLD).")
+                } else {
+                    Ok({ ..current, currency: gold_code, amount: amt })
+                }
             }
             "gems" => {
                 amt = parse_u64(List.get(args, 1) ?? "0", 0)
-                Ok({ ..current, currency: gems_code, amount: amt })
+                if bad_num_arg(args, 1) or amt > Currency.balance_of(m.auction.bank, p.profile.handle, gems_code) {
+                    Err("Offer rejected: amount must be a whole number you can cover (have ${U64.to_str(Currency.balance_of(m.auction.bank, p.profile.handle, gems_code))} GEMS).")
+                } else {
+                    Ok({ ..current, currency: gems_code, amount: amt })
+                }
             }
             "shards" => {
                 amt = parse_u64(List.get(args, 1) ?? "0", 0)
-                Ok({ ..current, currency: shards_code, amount: amt })
+                if bad_num_arg(args, 1) or amt > Currency.balance_of(m.auction.bank, p.profile.handle, shards_code) {
+                    Err("Offer rejected: amount must be a whole number you can cover in SHARDS.")
+                } else {
+                    Ok({ ..current, currency: shards_code, amount: amt })
+                }
             }
             "item" => {
                 item_id = ascii_lower_str(List.get(args, 1) ?? "")
                 qty = parse_positive_u64(List.get(args, 2) ?? "1", 1)
-                if item_id == "" {
-                    Err("Usage: trade offer item <id> [qty]")
+                if item_id == "" or bad_num_arg(args, 2) or (List.get(args, 2) ?? "1") == "0" or qty > Inventory.count_by_id(p.inventory, item_id) {
+                    Err("Offer rejected: usage trade offer item <id> [qty] with qty you actually hold (${U64.to_str(Inventory.count_by_id(p.inventory, item_id))} in bag).")
                 } else {
                     without = List.keep_if(current.items, |it| it.item_id != item_id)
                     Ok({ ..current, items: List.append(without, { item_id, qty }) })
@@ -1423,8 +1531,15 @@ cmd_ah = |m, seat, args| {
             Err(_) => { ..m, notice: "Register first: register <handle> <class>" }
             Ok(p) => cmd_ah_cancel(m, p, List.drop_first(args, 1))
         }
-        "settle" => cmd_ah_settle(m, List.get(args, 1) ?? "")
-        _ => { ..m, notice: "Usage: ah list <item> <start> <buyout> [currency] | ah bid <id> <amt> | ah buyout <id> | ah settle [id] | ah search [tag] | ah cancel <id>" }
+        "settle" => match find_player_by_seat(m.players, seat) {
+            Err(_) => { ..m, notice: "Register first: only a registered adventurer can settle auctions." }
+            Ok(_) => if bad_num_arg(args, 1) { { ..m, notice: "Usage: ah settle [listing-id]" } } else { cmd_ah_settle(m, List.get(args, 1) ?? "") }
+        }
+        "claim" => match find_player_by_seat(m.players, seat) {
+            Err(_) => { ..m, notice: "Register first: register <handle> <class>" }
+            Ok(p) => cmd_ah_claim(m, p)
+        }
+        _ => { ..m, notice: "Usage: ah list <item> <start> <buyout> [currency] | ah bid <id> <amt> | ah buyout <id> | ah settle [id] | ah search [tag] | ah cancel <id> | ah claim" }
     }
 }
 
@@ -1435,7 +1550,9 @@ cmd_ah_list = |m, p, args| {
     buyout_price = parse_u64(List.get(args, 2) ?? "0", 0)
     currency = ascii_upper_str(List.get(args, 3) ?? gold_code)
     duration = parse_positive_u64(List.get(args, 4) ?? "10", 10)
-    match lookup_item(item_id) {
+    if bad_num_arg(args, 1) or bad_num_arg(args, 2) or bad_num_arg(args, 4) or (List.get(args, 4) ?? "10") == "0" or duration > 1000 or start_price > 1000000 or buyout_price > 1000000 {
+        { ..m, notice: "Usage: ah list <item> <start> <buyout> [currency] [duration] - whole numbers, prices max 1000000, duration max 1000 ticks." }
+    } else match lookup_item(item_id) {
         Err(_) => { ..m, notice: "Unknown item '${item_id}'." }
         Ok(def) => match Inventory.remove_item(p.inventory, item_id, 1) {
             Err(_) => { ..m, notice: "You do not have '${item_id}' in your bag to list." }
@@ -1460,7 +1577,7 @@ cmd_ah_list = |m, p, args| {
                     Err(_) => { ..m, notice: "Failed to create listing." }
                     Ok(res) => {
                         esc : EscrowedItem
-                        esc = { listing_id: res.listing.id, item_id, qty: 1 }
+                        esc = { listing_id: res.listing.id, item_id, qty: 1, recipient: "" }
                         updated_p = { ..p, inventory: next_inv }
                         {
                             ..m,
@@ -1480,7 +1597,9 @@ cmd_ah_bid : Model, PlayerState, List(Str) -> Model
 cmd_ah_bid = |m, p, args| {
     listing_id = parse_u64(List.get(args, 0) ?? "0", 0)
     amount = parse_u64(List.get(args, 1) ?? "0", 0)
-    match Auction.place_bid(m.auction, listing_id, p.profile.handle, amount, m.tick) {
+    if bad_num_arg(args, 0) or bad_num_arg(args, 1) {
+        { ..m, notice: "Usage: ah bid <listing-id> <amount> (whole numbers)." }
+    } else match Auction.place_bid(m.auction, listing_id, p.profile.handle, amount, m.tick) {
         Err(ListingNotFound) => { ..m, notice: "Listing #${U64.to_str(listing_id)} not found." }
         Err(ListingNotActive) => { ..m, notice: "Listing #${U64.to_str(listing_id)} is not active." }
         Err(ListingEnded) => { ..m, notice: "Listing #${U64.to_str(listing_id)} has ended; run ah settle." }
@@ -1507,7 +1626,15 @@ cmd_ah_bid = |m, p, args| {
 cmd_ah_buyout : Model, PlayerState, List(Str) -> Model
 cmd_ah_buyout = |m, p, args| {
     listing_id = parse_u64(List.get(args, 0) ?? "0", 0)
-    match Auction.buyout(m.auction, listing_id, p.profile.handle, m.tick) {
+    listing_item = match List.find_first(m.auction.listings, |l| l.id == listing_id) {
+        Ok(l) => l.item_id
+        Err(_) => ""
+    }
+    if bad_num_arg(args, 0) {
+        { ..m, notice: "Usage: ah buyout <listing-id>" }
+    } else if listing_item != "" and !can_accept_item(p.inventory, listing_item) {
+        { ..m, notice: "Your bag cannot hold '${listing_item}' (full/overweight/unique). Free space before ah buyout so the item is not lost." }
+    } else match Auction.buyout(m.auction, listing_id, p.profile.handle, m.tick) {
         Err(ListingNotFound) => { ..m, notice: "Listing #${U64.to_str(listing_id)} not found." }
         Err(ListingNotActive) => { ..m, notice: "Listing #${U64.to_str(listing_id)} is not active." }
         Err(BuyoutNotAvailable) => { ..m, notice: "Listing #${U64.to_str(listing_id)} has no buyout price." }
@@ -1521,7 +1648,7 @@ cmd_ah_buyout = |m, p, args| {
                 auction: settlement.house,
                 players: after_deliver.players,
                 escrowed_items: after_deliver.remaining,
-                notice: "@${p.profile.handle} bought out #${U64.to_str(listing_id)} for ${U64.to_str(settlement.sale_price)} ${settlement.listing.currency} (fee ${U64.to_str(settlement.sale_fee)}, seller net ${U64.to_str(settlement.seller_proceeds)}).",
+                notice: "@${p.profile.handle} bought out #${U64.to_str(listing_id)} for ${U64.to_str(settlement.sale_price)} ${settlement.listing.currency} (fee ${U64.to_str(settlement.sale_fee)}, seller net ${U64.to_str(settlement.seller_proceeds)}).${if after_deliver.delivered { "" } else { " Item held in escrow - free bag space, then ah claim." }}",
             }
         }
     }
@@ -1530,7 +1657,15 @@ cmd_ah_buyout = |m, p, args| {
 cmd_ah_cancel : Model, PlayerState, List(Str) -> Model
 cmd_ah_cancel = |m, p, args| {
     listing_id = parse_u64(List.get(args, 0) ?? "0", 0)
-    match Auction.cancel_listing(m.auction, listing_id, p.profile.handle) {
+    listing_item = match List.find_first(m.auction.listings, |l| l.id == listing_id) {
+        Ok(l) => l.item_id
+        Err(_) => ""
+    }
+    if bad_num_arg(args, 0) {
+        { ..m, notice: "Usage: ah cancel <listing-id>" }
+    } else if listing_item != "" and !can_accept_item(p.inventory, listing_item) {
+        { ..m, notice: "Your bag cannot hold '${listing_item}' right now. Free space before ah cancel so the item is not lost." }
+    } else match Auction.cancel_listing(m.auction, listing_id, p.profile.handle) {
         Err(HasBids) => { ..m, notice: "Cannot cancel listing #${U64.to_str(listing_id)} with active bids." }
         Err(Unauthorized) => { ..m, notice: "Only the seller may cancel listing #${U64.to_str(listing_id)}." }
         Err(_) => { ..m, notice: "Cannot cancel listing #${U64.to_str(listing_id)}." }
@@ -1541,7 +1676,7 @@ cmd_ah_cancel = |m, p, args| {
                 auction: next_house,
                 players: after_deliver.players,
                 escrowed_items: after_deliver.remaining,
-                notice: "Cancelled listing #${U64.to_str(listing_id)}; item returned to @${p.profile.handle}.",
+                notice: "Cancelled listing #${U64.to_str(listing_id)}; item returned to @${p.profile.handle}.${if after_deliver.delivered { "" } else { " (Held in escrow - free bag space, then ah claim.)" }}",
             }
         }
     }
@@ -1561,7 +1696,7 @@ cmd_ah_settle = |m, id_str| {
     } else {
         res = List.fold(
             settle_ids,
-            { house: m.auction, players: m.players, escrowed: m.escrowed_items, settled: 0.U64, last_err: "" },
+            { house: m.auction, players: m.players, escrowed: m.escrowed_items, settled: 0.U64, held: 0.U64, last_err: "" },
             |acc, lid| match Auction.settle_expired(acc.house, lid, m.tick) {
                 Err(NotExpired) => { ..acc, last_err: "Listing #${U64.to_str(lid)} has not expired yet." }
                 Err(_) => { ..acc, last_err: "Listing #${U64.to_str(lid)} cannot be settled." }
@@ -1569,12 +1704,12 @@ cmd_ah_settle = |m, id_str| {
                     recipient = if s.winner == "" { s.listing.seller } else { s.winner }
                     won_flag = s.winner != ""
                     del = deliver_escrowed_item(acc.players, acc.escrowed, lid, recipient, won_flag)
-                    { house: s.house, players: del.players, escrowed: del.remaining, settled: acc.settled + 1, last_err: "" }
+                    { house: s.house, players: del.players, escrowed: del.remaining, settled: acc.settled + 1, held: if del.delivered { acc.held } else { acc.held + 1 }, last_err: "" }
                 }
             },
         )
         msg = if res.settled > 0 {
-            "Settled ${U64.to_str(res.settled)} expired auction listing(s)."
+            "Settled ${U64.to_str(res.settled)} expired auction listing(s).${if res.held > 0 { " ${U64.to_str(res.held)} item(s) held in escrow for a full bag - owner: free space, then ah claim." } else { "" }}"
         } else {
             res.last_err
         }
@@ -1588,13 +1723,19 @@ cmd_ah_settle = |m, id_str| {
     }
 }
 
-deliver_escrowed_item : List(PlayerState), List(EscrowedItem), U64, Str, Bool -> { players : List(PlayerState), remaining : List(EscrowedItem) }
+deliver_escrowed_item : List(PlayerState), List(EscrowedItem), U64, Str, Bool -> { players : List(PlayerState), remaining : List(EscrowedItem), delivered : Bool }
 deliver_escrowed_item = |players, escrowed, listing_id, recipient, mark_won| {
     found = List.find_first(escrowed, |e| e.listing_id == listing_id)
-    remaining = List.keep_if(escrowed, |e| e.listing_id != listing_id)
-    next_players = match found {
-        Err(_) => players
-        Ok(esc) => List.map(players, |p| {
+    recipient_can = match found {
+        Err(_) => Bool.False
+        Ok(esc) => match find_player_by_handle(players, recipient) {
+            Err(_) => Bool.False
+            Ok(rp) => Inventory.count_by_id(add_item_by_id(rp.inventory, esc.item_id, esc.qty), esc.item_id) > Inventory.count_by_id(rp.inventory, esc.item_id)
+        }
+    }
+    if recipient_can {
+        esc = match found { Ok(e) => e, Err(_) => { listing_id, item_id: "", qty: 0, recipient } }
+        next_players = List.map(players, |p| {
             if p.profile.handle == recipient {
                 {
                     ..p,
@@ -1605,8 +1746,35 @@ deliver_escrowed_item = |players, escrowed, listing_id, recipient, mark_won| {
                 p
             }
         })
+        { players: next_players, remaining: List.keep_if(escrowed, |e| e.listing_id != listing_id), delivered: Bool.True }
+    } else {
+        # Bag full/overweight/unique (or recipient gone): keep the item in
+        # escrow tagged for its owner instead of silently deleting it;
+        # they recover it with ah claim after freeing space.
+        held = List.map(escrowed, |e| if e.listing_id == listing_id { { ..e, recipient } } else { e })
+        { players, remaining: held, delivered: Bool.False }
     }
-    { players: next_players, remaining }
+}
+
+can_accept_item : Inventory.State, Str -> Bool
+can_accept_item = |inv, item_id| Inventory.count_by_id(add_item_by_id(inv, item_id, 1), item_id) > Inventory.count_by_id(inv, item_id)
+
+cmd_ah_claim : Model, PlayerState -> Model
+cmd_ah_claim = |m, p| {
+    owed = List.keep_if(m.escrowed_items, |e| e.recipient == p.profile.handle)
+    if List.len(owed) == 0 {
+        { ..m, notice: "No escrowed auction items are waiting for @${p.profile.handle}." }
+    } else {
+        res = List.fold(owed, { players: m.players, escrowed: m.escrowed_items, claimed: 0.U64 }, |acc, e| {
+            del = deliver_escrowed_item(acc.players, acc.escrowed, e.listing_id, p.profile.handle, Bool.False)
+            { players: del.players, escrowed: del.remaining, claimed: if del.delivered { acc.claimed + 1 } else { acc.claimed } }
+        })
+        if res.claimed > 0 {
+            { ..m, players: res.players, escrowed_items: res.escrowed, notice: "Claimed ${U64.to_str(res.claimed)} escrowed auction item(s) for @${p.profile.handle}." }
+        } else {
+            { ..m, notice: "Your bag still cannot hold the escrowed item(s). Free space, then ah claim." }
+        }
+    }
 }
 
 # --- Combat: Boss Fights, 1v1 Duels, Team Battles ---
@@ -1623,11 +1791,13 @@ cmd_boss = |m, seat, args| {
             }
             {
                 ..m,
-                notice: "Boss: ${m.boss.boss.name} HP ${U64.to_str(m.boss.boss.health.hp)}/${U64.to_str(m.boss.boss.health.max_hp)} (${U64.to_str(pct)}%) Phase ${U64.to_str(m.boss.current_phase)} (${phase_name}) Status: ${boss_status_label(m.boss.status)}",
+                notice: "Boss: ${m.boss.boss.name} HP ${U64.to_str(m.boss.boss.health.hp)}/${U64.to_str(m.boss.boss.health.max_hp)} shield ${U64.to_str(m.boss.boss.health.shield)}/${U64.to_str(m.boss.boss.health.max_shield)} (${U64.to_str(pct)}%) Phase ${U64.to_str(m.boss.current_phase)} (${phase_name}) Status: ${boss_status_label(m.boss.status)}",
             }
         }
         "reset" => {
-            if m.boss.status == Active {
+            if match find_player_by_seat(m.players, seat) { Err(_) => Bool.True, Ok(_) => Bool.False } {
+                { ..m, notice: "Register first: only a registered adventurer can reset the boss." }
+            } else if m.boss.status == Active {
                 { ..m, notice: "The Colossus still stands (${U64.to_str(m.boss.boss.health.hp)} HP). Finish the fight before 'boss reset'." }
             } else {
                 respawn_boss(m, "A fresh Tier ${U64.to_str(m.boss_defeats + 1)} Ashen Colossus rises at the Citadel Gate! The party is healed to full.")
@@ -1678,6 +1848,8 @@ cmd_boss = |m, seat, args| {
                                     { ..pl, journal: j1 }
                                 }
                             })
+                            loot_held = List.fold(combined.fight.dropped_loot, 0.U64, |acc, l| acc + (Inventory.count_by_id(loot_inv, l.item_id) - Inventory.count_by_id(updated_p0.inventory, l.item_id)))
+                            loot_total = List.fold(combined.fight.dropped_loot, 0.U64, |acc, l| acc + l.quantity)
                             bounty = if m.boss_defeats == 0 { 200 } else { 0 }
                             next_bank = transfer_safe(m.auction.bank, gold_code, treasury_account, p.profile.handle, bounty, "boss:bounty")
                             {
@@ -1686,7 +1858,18 @@ cmd_boss = |m, seat, args| {
                                 boss_defeats: m.boss_defeats + 1,
                                 players: rewarded_players,
                                 auction: { ..m.auction, bank: next_bank },
-                                notice: "@${p.profile.handle} dealt ${U64.to_str(res.damage)}${companion_msg} and SLEW the Ashen Colossus! +${U64.to_str(bounty)} GOLD${if bounty == 0 { " (bounty already claimed)" } else { "" }}, Loot: ${Str.join_with(loot_names, ", ")}. VICTORY - the gate stands open! Run next for the harder Tier ${U64.to_str(m.boss_defeats + 2)} Colossus (party healed), or quest progress slay_colossus.",
+                                notice: "@${p.profile.handle} dealt ${U64.to_str(res.damage)}${companion_msg} and SLEW the Ashen Colossus! +${U64.to_str(bounty)} GOLD${if bounty == 0 { " (bounty already claimed)" } else { "" }}, Loot: ${Str.join_with(loot_names, ", ")}${if loot_held < loot_total { " (bag full: some loot could not be carried)" } else { "" }}. VICTORY - the gate stands open! Score ${U64.to_str(total_score(m) + 500)} Grade ${grade_for(total_score(m) + 500, m.boss_defeats + 1)}. Run next for the harder Tier ${U64.to_str(m.boss_defeats + 2)} Colossus (party healed), or quest progress slay_colossus.",
+                            }
+                        } else if combined.fight.status == PartyWiped {
+                            synced_players = List.map(m.players, |pl| match List.find_first(combined.fight.party, |c| c.id == pl.profile.handle) {
+                                Ok(c) => { ..pl, health: c.health }
+                                Err(_) => if pl.profile.handle == p.profile.handle { updated_p0 } else { pl }
+                            })
+                            {
+                                ..m,
+                                boss: combined.fight,
+                                players: synced_players,
+                                notice: "DEFEAT: the party was wiped by the Tier ${U64.to_str(m.boss_defeats + 1)} Ashen Colossus. Score ${U64.to_str(total_score(m))} Grade ${grade_for(total_score(m), m.boss_defeats)}. Run next to revive at full HP and retry, or restart to reset keeping your setup.",
                             }
                         } else {
                             with_tele = match combined.fight.telegraph {
@@ -1712,25 +1895,57 @@ cmd_boss = |m, seat, args| {
                             # The Vanguard also mends a lone adventurer each round,
                             # so solo HP loss is a race the player can actually win
                             # (potions still matter in later phases/tiers).
-                            mended = if solo and synced_p0.health.hp > 0 {
+                            vanguard_alive = List.any(after_tick.party, |c| c.id == "vanguard" and c.health.hp > 0)
+                            mended = if solo and vanguard_alive and synced_p0.health.hp > 0 {
                                 healed = Health.heal(synced_p0.health, 12)
                                 { ..synced_p0, health: healed.state }
                             } else {
                                 synced_p0
                             }
-                            final_fight = { ..after_tick, party: List.map(after_tick.party, |c| if c.id == p.profile.handle { { ..c, health: mended.health } } else { c }) }
-                            danger_msg = if mended.health.hp * 4 <= mended.health.max_hp {
+                            # Enrage pressure: past the enrage round the Colossus
+                            # burns the attacker harder every round, so stalling
+                            # or heal-looping a fight you cannot finish loses.
+                            burn = if after_tick.tick >= after_tick.enrage_tick { 8 + (after_tick.tick - after_tick.enrage_tick) * 4 } else { 0 }
+                            burned_hp = if burn >= mended.health.hp { 0 } else { mended.health.hp - burn }
+                            burned = { ..mended, health: { ..mended.health, hp: burned_hp, alive: burned_hp > 0 } }
+                            final_fight0 = { ..after_tick, party: List.map(after_tick.party, |c| if c.id == p.profile.handle { { ..c, health: burned.health } } else { c }) }
+                            # Sync every adventurer from the party, not just the
+                            # attacker, so boss damage to others is not erased.
+                            synced_all = List.map(m.players, |pl| match List.find_first(final_fight0.party, |c| c.id == pl.profile.handle) {
+                                Ok(c) => if pl.profile.handle == p.profile.handle { burned } else { { ..pl, health: c.health } }
+                                Err(_) => if pl.profile.handle == p.profile.handle { burned } else { pl }
+                            })
+                            # All adventurers down is a defeat even if the CPU
+                            # Vanguard still stands - never a dead-end.
+                            wiped = List.all(synced_all, |pl| pl.health.hp == 0)
+                            final_fight = if wiped { { ..final_fight0, status: PartyWiped } } else { final_fight0 }
+                            danger_msg = if wiped {
+                                ""
+                            } else if burned.health.hp * 4 <= burned.health.max_hp {
                                 " DANGER: your HP is low - use health_potion!"
+                            } else if burn > 0 {
+                                " DANGER: ENRAGED - the Colossus burns you for ${U64.to_str(burn)} each round and rising. Finish it or fall!"
+                            } else if final_fight.enrage_tick <= final_fight.tick + 2 {
+                                " DANGER: enrage in ${U64.to_str(final_fight.enrage_tick - final_fight.tick)} round(s) - burn damage starts then!"
                             } else if final_fight.current_phase >= 3 {
                                 " DANGER: Cataclysmic Surge phase - finish it or heal!"
                             } else {
                                 ""
                             }
-                            {
-                                ..m,
-                                boss: final_fight,
-                                players: replace_player(m.players, mended),
-                                notice: "@${p.profile.handle} struck Ashen Colossus for ${U64.to_str(res.damage)} dmg (HP ${U64.to_str(final_fight.boss.health.hp)}/${U64.to_str(final_fight.boss.health.max_hp)}).${companion_msg}${phase_msg}${danger_msg}",
+                            if wiped {
+                                {
+                                    ..m,
+                                    boss: final_fight,
+                                    players: synced_all,
+                                    notice: "DEFEAT: @${p.profile.handle} struck for ${U64.to_str(res.damage)}${companion_msg} but the party fell to the Tier ${U64.to_str(m.boss_defeats + 1)} Ashen Colossus (boss HP ${U64.to_str(final_fight.boss.health.hp)}/${U64.to_str(final_fight.boss.health.max_hp)}). Score ${U64.to_str(total_score(m))} Grade ${grade_for(total_score(m), m.boss_defeats)}. Run next to revive at full HP and retry, or restart to reset keeping your setup.",
+                                }
+                            } else {
+                                {
+                                    ..m,
+                                    boss: final_fight,
+                                    players: synced_all,
+                                    notice: "@${p.profile.handle} struck Ashen Colossus for ${U64.to_str(res.damage)} dmg (HP ${U64.to_str(final_fight.boss.health.hp)}/${U64.to_str(final_fight.boss.health.max_hp)}, shield ${U64.to_str(final_fight.boss.health.shield)}/${U64.to_str(final_fight.boss.health.max_shield)}).${companion_msg}${phase_msg}${danger_msg}",
+                                }
                             }
                         }
                     }
@@ -1751,17 +1966,22 @@ cmd_duel = |m, seat, args| match find_player_by_seat(m.players, seat) {
             "challenge" => {
                 peer_handle = Identity.normalize_handle(List.get(args, 1) ?? "")
                 stake = parse_u64(List.get(args, 2) ?? "0", 0)
+                if bad_num_arg(args, 2) {
+                    { ..m, notice: "Usage: duel challenge <peer> [stake] - stake must be a whole number." }
+                } else
                 match find_player_by_handle(m.players, peer_handle) {
                     Err(_) => { ..m, notice: "Opponent '@${peer_handle}' not found." }
                     Ok(opp) => {
                         if opp.profile.handle == p.profile.handle {
                             { ..m, notice: "Cannot duel yourself." }
+                        } else if p.health.hp == 0 or opp.health.hp == 0 {
+                            { ..m, notice: "A fallen adventurer cannot duel. Revive via next/restart first." }
                         } else if stake > Currency.balance_of(m.auction.bank, p.profile.handle, gold_code) or stake > Currency.balance_of(m.auction.bank, opp.profile.handle, gold_code) {
                             { ..m, notice: "Duel stake ${U64.to_str(stake)} GOLD exceeds a duelist's balance; challenge rejected." }
                         } else if match m.duel { Active(d) => d.outcome == Pending, None => Bool.False } {
                             { ..m, notice: "A duel is already in progress; finish it first." }
                         } else {
-                            match Combat.new_duel(player_to_combatant(p), player_to_combatant(opp), stake, 10, m.seed + m.tick) {
+                            match Combat.new_duel(player_to_combatant(p), player_to_combatant(opp), stake, 10, m.seed + p.wins + p.losses + opp.wins + opp.losses) {
                                 Err(_) => { ..m, notice: "Could not start duel." }
                                 Ok(d0) => {
                                     d1 = match Combat.duel_set_ready(d0, Challenger, Bool.True) {
@@ -1771,6 +1991,7 @@ cmd_duel = |m, seat, args| match find_player_by_seat(m.players, seat) {
                                     {
                                         ..m,
                                         duel: Active(d1),
+                                        duel_stake: stake,
                                         notice: "@${p.profile.handle} challenged @${opp.profile.handle} to a duel (stake ${U64.to_str(stake)} GOLD). Opponent runs 'duel accept'.",
                                     }
                                 }
@@ -1784,6 +2005,8 @@ cmd_duel = |m, seat, args| match find_player_by_seat(m.players, seat) {
                 Active(d) => {
                     if p.profile.handle != d.opponent.id {
                         { ..m, notice: "Only @${d.opponent.id} can accept this duel." }
+                    } else if Currency.balance_of(m.auction.bank, d.challenger.id, gold_code) < m.duel_stake or Currency.balance_of(m.auction.bank, d.opponent.id, gold_code) < m.duel_stake {
+                        { ..m, notice: "Duel stake ${U64.to_str(m.duel_stake)} GOLD can no longer be covered by both duelists; challenge stands - duel cancel to withdraw it." }
                     } else {
                         d1 = match Combat.duel_set_ready(d, Opponent, Bool.True) {
                             Ok(x) => x
@@ -1792,9 +2015,16 @@ cmd_duel = |m, seat, args| match find_player_by_seat(m.players, seat) {
                         match Combat.duel_start(d1) {
                             Err(_) => { ..m, notice: "Could not start duel." }
                             Ok(started) => {
-                                ..m,
-                                duel: Active(started),
-                                notice: "Duel started: @${started.challenger.id} vs @${started.opponent.id}! Use 'duel attack' or 'duel forfeit'.",
+                                # Escrow both stakes up front so the loser cannot
+                                # spend the stake away mid-duel.
+                                b1 = transfer_safe(m.auction.bank, gold_code, d.challenger.id, escrow_account, m.duel_stake, "duel:escrow")
+                                b2 = transfer_safe(b1, gold_code, d.opponent.id, escrow_account, m.duel_stake, "duel:escrow")
+                                {
+                                    ..m,
+                                    duel: Active(started),
+                                    auction: { ..m.auction, bank: b2 },
+                                    notice: "Duel started: @${started.challenger.id} vs @${started.opponent.id} (stakes ${U64.to_str(m.duel_stake)} GOLD each escrowed)! Use 'duel attack' or 'duel forfeit'. Arena sport: duel wounds do not carry into the world.",
+                                }
                             }
                         }
                     }
@@ -1823,6 +2053,18 @@ cmd_duel = |m, seat, args| match find_player_by_seat(m.players, seat) {
                     }
                 }
             }
+            "cancel" => match m.duel {
+                None => { ..m, notice: "No active duel challenge to cancel." }
+                Active(d) => {
+                    if p.profile.handle != d.challenger.id and p.profile.handle != d.opponent.id {
+                        { ..m, notice: "Only a duelist can cancel this challenge." }
+                    } else if d.status != Lobby {
+                        { ..m, notice: "Duel already started; use duel forfeit to concede (escrowed stakes pay the winner)." }
+                    } else {
+                        { ..m, duel: None, duel_stake: 0, notice: "Duel challenge @${d.challenger.id} vs @${d.opponent.id} cancelled; no stakes were escrowed." }
+                    }
+                }
+            }
             "status" => match m.duel {
                 None => { ..m, notice: "No duel in progress." }
                 Active(d) => {
@@ -1830,7 +2072,7 @@ cmd_duel = |m, seat, args| match find_player_by_seat(m.players, seat) {
                     notice: "Duel: @${d.challenger.id} (${U64.to_str(d.challenger.health.hp)} HP) vs @${d.opponent.id} (${U64.to_str(d.opponent.health.hp)} HP) Round ${U64.to_str(d.round)} [${duel_status_label(d.status)}]",
                 }
             }
-            _ => { ..m, notice: "Usage: duel challenge <peer> [stake] | accept | attack | forfeit | status" }
+            _ => { ..m, notice: "Usage: duel challenge <peer> [stake] | accept | attack | forfeit | cancel | status" }
         }
     }
 }
@@ -1845,8 +2087,9 @@ finalize_or_update_duel = |m, d| match d.outcome {
     Resolved(out) => {
         winner_id = if out.winner == Challenger { d.challenger.id } else { d.opponent.id }
         loser_id = if out.winner == Challenger { d.opponent.id } else { d.challenger.id }
-        next_bank = if out.stake_paid > 0 {
-            transfer_safe(m.auction.bank, gold_code, loser_id, winner_id, out.stake_paid, "duel:stake")
+        # Both stakes were escrowed at accept; winner takes the pot.
+        next_bank = if m.duel_stake > 0 {
+            transfer_safe(m.auction.bank, gold_code, escrow_account, winner_id, m.duel_stake * 2, "duel:stake")
         } else {
             m.auction.bank
         }
@@ -1862,25 +2105,30 @@ finalize_or_update_duel = |m, d| match d.outcome {
         {
             ..m,
             duel: None,
+            duel_stake: 0,
             players: next_players,
             auction: { ..m.auction, bank: next_bank },
-            notice: "Duel over! Winner: @${winner_id} (stake paid: ${U64.to_str(out.stake_paid)} GOLD).",
+            notice: "Duel over! Winner: @${winner_id} (pot paid from escrow: ${U64.to_str(m.duel_stake * 2)} GOLD).",
         }
     }
 }
 
 cmd_team : Model, U64, List(Str) -> Model
-cmd_team = |m, _seat, args| {
+cmd_team = |m, seat, args| {
     sub = ascii_lower_str(List.get(args, 0) ?? "battle")
-    if sub != "battle" {
+    caller = find_player_by_seat(m.players, seat)
+    if match caller { Err(_) => Bool.True, Ok(_) => Bool.False } {
+        { ..m, notice: "Register first: register <handle> <class> (a lone adventurer is joined by the Guild Vanguard)." }
+    } else if match caller { Ok(cp) => cp.health.hp == 0, Err(_) => Bool.False } {
+        { ..m, notice: "You have fallen and cannot join a team battle. Revive via next/restart first." }
+    } else if sub != "battle" {
         { ..m, notice: "Usage: team battle" }
     } else {
-        alpha = if List.len(m.players) == 0 {
-            [vanguard_ally]
-        } else if List.len(m.players) == 1 {
-            List.append(List.map(m.players, player_to_combatant), vanguard_ally)
+        living = List.keep_if(m.players, |pl| pl.health.hp > 0)
+        alpha = if List.len(living) == 1 {
+            List.append(List.map(living, player_to_combatant), vanguard_ally)
         } else {
-            List.map(m.players, player_to_combatant)
+            List.map(living, player_to_combatant)
         }
         match Combat.new_team_battle(alpha, raider_squad, 12, m.seed + m.tick) {
             Err(_) => { ..m, notice: "Could not initialize team battle." }
@@ -1940,6 +2188,9 @@ cmd_group = |m, seat, kind, args| match find_player_by_seat(m.players, seat) {
             }
             "invite" => {
                 target = Identity.normalize_handle(List.get(args, 1) ?? "")
+                if !has_player_handle(m.players, target) {
+                    { ..m, notice: "@${target} is not registered; cannot invite a ghost." }
+                } else
                 match find_group_for_member(m.groups, p.profile.handle, kind) {
                     Err(_) => { ..m, notice: "You are not in a ${klabel}." }
                     Ok(g) => match Group.invite(g, p.profile.handle, target) {
@@ -1978,7 +2229,10 @@ cmd_group = |m, seat, kind, args| match find_player_by_seat(m.players, seat) {
             }
             "ready" => {
                 flag_word = ascii_lower_str(List.get(args, 1) ?? "on")
-                is_ready = flag_word != "off" and flag_word != "no"
+                is_ready = flag_word == "on" or flag_word == "yes" or flag_word == "true"
+                if !(is_ready or flag_word == "off" or flag_word == "no" or flag_word == "false") {
+                    { ..m, notice: "Usage: ${klabel} ready [on|off]" }
+                } else
                 match find_group_for_member(m.groups, p.profile.handle, kind) {
                     Err(_) => { ..m, notice: "You are not in a ${klabel}." }
                     Ok(g) => {
@@ -2021,8 +2275,12 @@ cmd_say = |m, seat, args| match find_player_by_seat(m.players, seat) {
     Ok(p) => {
         chan_name = ascii_lower_str(List.get(args, 0) ?? "")
         body = Str.join_with(List.drop_first(args, 1), " ")
-        if body == "" {
+        if body == "" or !(chan_name == "global" or chan_name == "trade" or chan_name == "zone" or chan_name == "room" or chan_name == "guild" or chan_name == "party") {
             { ..m, notice: "Usage: say <global|trade|zone|guild|party> <msg>" }
+        } else if chan_name == "guild" and (match find_group_for_member(m.groups, p.profile.handle, Guild) { Err(_) => Bool.True, Ok(_) => Bool.False }) {
+            { ..m, notice: "You are not in a guild; guild chat was NOT broadcast. Join one with guild join <id>." }
+        } else if chan_name == "party" and (match find_group_for_member(m.groups, p.profile.handle, Party) { Err(_) => Bool.True, Ok(_) => Bool.False }) {
+            { ..m, notice: "You are not in a party; party chat was NOT broadcast. Join one with party join <id>." }
         } else {
             channel = resolve_channel(m, p, chan_name)
             match Chat.post(m.chat, { channel, sender: p.profile.handle, body, timestamp_ms: m.clock_ms, reply_to: Err(NoParent) }) {
@@ -2031,7 +2289,14 @@ cmd_say = |m, seat, args| match find_player_by_seat(m.players, seat) {
                 Ok(res) => {
                     ..m,
                     chat: res.state,
-                    notice: "[${Chat.channel_label(channel)}] @${p.profile.handle}: ${res.message.body}",
+                    # The view/notice is shared by every seat: only public
+                    # channels echo their body there. Zone/guild/party
+                    # bodies stay in their channel (read via chat <ch>).
+                    notice: if chan_name == "global" or chan_name == "trade" {
+                        "[${Chat.channel_label(channel)}] @${p.profile.handle}: ${res.message.body}"
+                    } else {
+                        "[${Chat.channel_label(channel)}] @${p.profile.handle} posted a message."
+                    },
                 }
             }
         }
@@ -2048,6 +2313,8 @@ cmd_dm = |m, seat, args| match find_player_by_seat(m.players, seat) {
             { ..m, notice: "Usage: dm <handle> <msg>" }
         } else if target == p.profile.handle {
             { ..m, notice: "Cannot DM yourself." }
+        } else if !has_player_handle(m.players, target) {
+            { ..m, notice: "@${target} is not registered; DM not sent." }
         } else {
             channel = Chat.dm_channel(p.profile.handle, target)
             match Chat.post(m.chat, { channel, sender: p.profile.handle, body, timestamp_ms: m.clock_ms, reply_to: Err(NoParent) }) {
@@ -2057,7 +2324,7 @@ cmd_dm = |m, seat, args| match find_player_by_seat(m.players, seat) {
                 Ok(res) => {
                     ..m,
                     chat: res.state,
-                    notice: "[DM -> @${target}] @${p.profile.handle}: ${res.message.body}",
+                    notice: "[DM -> @${target}] message sent by @${p.profile.handle} (body stays private).",
                 }
             }
         }
@@ -2069,6 +2336,13 @@ cmd_chat_view = |m, seat, args| match find_player_by_seat(m.players, seat) {
     Err(_) => { ..m, notice: "Register first: register <handle> <class>" }
     Ok(p) => {
         chan_name = ascii_lower_str(List.get(args, 0) ?? "global")
+        if !(chan_name == "global" or chan_name == "trade" or chan_name == "zone" or chan_name == "room" or chan_name == "guild" or chan_name == "party") {
+            { ..m, notice: "Usage: chat [global|trade|zone|guild|party]" }
+        } else if chan_name == "guild" and (match find_group_for_member(m.groups, p.profile.handle, Guild) { Err(_) => Bool.True, Ok(_) => Bool.False }) {
+            { ..m, notice: "You are not in a guild; there is no guild channel to read." }
+        } else if chan_name == "party" and (match find_group_for_member(m.groups, p.profile.handle, Party) { Err(_) => Bool.True, Ok(_) => Bool.False }) {
+            { ..m, notice: "You are not in a party; there is no party channel to read." }
+        } else {
         channel = resolve_channel(m, p, chan_name)
         msgs = Chat.visible_messages(m.chat, p.profile.handle, channel)
         if List.len(msgs) == 0 {
@@ -2076,6 +2350,7 @@ cmd_chat_view = |m, seat, args| match find_player_by_seat(m.players, seat) {
         } else {
             parts = List.map(msgs, |msg| "@${msg.sender}: ${msg.body}")
             { ..m, notice: "[${Chat.channel_label(channel)}] ${Str.join_with(parts, " | ")}" }
+        }
         }
     }
 }
@@ -2099,16 +2374,45 @@ resolve_channel = |m, p, raw| match ascii_lower_str(raw) {
 
 # --- Tick / Status / Who ---
 
-cmd_tick : Model, List(Str) -> Model
-cmd_tick = |m, args| {
-    steps = parse_positive_u64(List.get(args, 0) ?? "1", 1)
-    next_tick = m.tick + steps
-    next_npcs = List.map(m.npcs, |n| Npc.advance_to_tick(n, next_tick))
-    { ..m, tick: next_tick, npcs: next_npcs, notice: "World tick advanced to ${U64.to_str(next_tick)}." }
+cmd_tick : Model, U64, List(Str) -> Model
+cmd_tick = |m, seat, args| {
+    if match find_player_by_seat(m.players, seat) { Err(_) => Bool.True, Ok(_) => Bool.False } {
+        { ..m, notice: "Register first: only a registered adventurer can advance world time." }
+    } else if bad_num_arg(args, 0) or (List.get(args, 0) ?? "1") == "0" {
+        { ..m, notice: "Usage: tick [n] - n must be a positive whole number (max 100 per command)." }
+    } else {
+        raw_steps = parse_positive_u64(List.get(args, 0) ?? "1", 1)
+        steps = if raw_steps > 100 { 100 } else { raw_steps }
+        next_tick = m.tick + steps
+        next_npcs = List.map(m.npcs, |n| Npc.advance_to_tick(n, next_tick))
+        { ..m, tick: next_tick, npcs: next_npcs, notice: "World tick advanced to ${U64.to_str(next_tick)}.${if raw_steps > 100 { " (capped at 100 steps per command)" } else { "" }}" }
+    }
 }
 
+capped_u64 : U64, U64 -> U64
+capped_u64 = |n, cap| if n > cap { cap } else { n }
+
 player_score : PlayerState -> U64
-player_score = |p| p.journal.total_xp + p.boss_damage + p.trades_completed * 50 + p.wins * 100
+# Trades earn no score, and every farmable component is capped: duel
+# forfeit-wins vs an alt, auction wash buyouts, and boss damage from
+# repeated wipe retries can each contribute only a bounded amount, so
+# grade S still requires actually defeating higher tiers.
+player_score = |p| p.journal.total_xp + capped_u64(p.boss_damage, 1000) + capped_u64(p.wins, 3) * 100 + capped_u64(p.auctions_won, 4) * 25
+
+grade_for : U64, U64 -> Str
+grade_for = |score, defeats| {
+    if defeats >= 3 or score >= 3000 {
+        "S"
+    } else if defeats >= 1 and score >= 1000 {
+        "A"
+    } else if score >= 700 {
+        "B"
+    } else if score >= 300 {
+        "C"
+    } else {
+        "D"
+    }
+}
 
 cmd_status : Model, U64 -> Model
 cmd_status = |m, seat| match find_player_by_seat(m.players, seat) {
@@ -2138,7 +2442,7 @@ cmd_who = |m| {
 }
 
 help_text : Str
-help_text = "Goal: quest, gear up, slay the Ashen Colossus at the Citadel Gate, then next for a harder tier. Solo: the Guild Vanguard fights and mends beside a lone adventurer. Cmds: register <h> <class> | hint | next | travel <zone> | talk <npc> | buy <item> [n] | use health_potion | status | quest list|accept|progress | inv | equip <item> | unequip <slot> | trade open|offer|lock|confirm|cancel | ah list|bid|buyout|settle|search | boss status|attack|reset | duel challenge|accept|attack|forfeit | team battle | guild create|invite|join|ready | say <ch> <msg> | dm <h> <msg> | tick [n] | aliases: atk, go <zone>, q, i, s, heal, n"
+help_text = "GOAL: quest, gear up, slay the Ashen Colossus at the Citadel Gate, then next for a harder tier. Solo: the Guild Vanguard fights and mends beside a lone adventurer. Cmds: register <h> <class> | hint | next | travel <zone> | talk <npc> | buy <item> [n] | use health_potion | status | quest list|accept|progress | inv | equip <item> | unequip <slot> | trade open|offer|lock|confirm|cancel | ah list|bid|buyout|settle|search|claim | boss status|attack|reset | duel challenge|accept|attack|forfeit|cancel | team battle | guild create|invite|join|ready | say <ch> <msg> | dm <h> <msg> | tick [n] | restart (reset world, keep setup; refused while escrow is live) | extra arguments are rejected, nothing silently ignored | aliases: atk, go <zone>, q, i, s, heal, n, bag, flee, retry"
 
 # --- Views, Wants & Records JSON ---
 
@@ -2157,6 +2461,8 @@ danger_line = |m| {
         "Danger: none - the gate stands open. Run next for the harder Tier ${U64.to_str(m.boss_defeats + 1)} Colossus."
     } else if m.boss.status == PartyWiped {
         "DANGER: party wiped! Run boss reset (or next) to revive at full HP and retry."
+    } else if m.boss.tick + 2 >= m.boss.enrage_tick {
+        "DANGER: enrage ${if m.boss.tick >= m.boss.enrage_tick { "ACTIVE - burn damage rises every round" } else { "in ${U64.to_str(m.boss.enrage_tick - m.boss.tick)} round(s)" }}! Finish the Colossus or heal now."
     } else if telegraphed {
         "DANGER: Ash Meteor telegraphed! Heal with use health_potion or finish the Colossus now."
     } else if low_hp {
@@ -2173,16 +2479,37 @@ danger_line = |m| {
 buttons_line : Model -> Str
 buttons_line = |m| {
     # Button row declared in view text for host default-controls; every
-    # bracketed label is a complete, valid command as-is.
-    if List.len(m.players) == 0 {
+    # bracketed label is a complete, valid command as-is, chosen for the
+    # current state (no potion button with no potion / full HP, quest
+    # accept button when a quest is waiting, duel/claim buttons when
+    # those are live).
+    base = if List.len(m.players) == 0 {
         "Buttons: [register hero warrior] [hint] [help]"
     } else if m.boss.status != Active {
-        "Buttons: [next] [status] [hint] [quest list]"
-    } else if List.any(m.players, |p| p.zone == zone_citadel) {
-        "Buttons: [boss attack] [use health_potion] [hint] [status]"
+        "Buttons: [next] [restart] [status] [hint] [quest list]"
+    } else if List.any(m.players, |p| p.zone == zone_citadel and p.health.hp > 0) {
+        hurt_with_potion = List.any(m.players, |p| p.zone == zone_citadel and p.health.hp > 0 and p.health.hp < p.health.max_hp and Inventory.count_by_id(p.inventory, "health_potion") > 0)
+        if hurt_with_potion {
+            "Buttons: [boss attack] [use health_potion] [hint] [status] [travel town-square]"
+        } else {
+            "Buttons: [boss attack] [hint] [status] [travel town-square]"
+        }
     } else {
-        "Buttons: [hint] [status] [quest list] [travel citadel-gate] [boss status]"
+        accept_btn = match List.get(m.players, 0) {
+            Ok(p0) => match List.find_first(p0.journal.entries, |e| e.status == Available) {
+                Ok(entry) => if List.any(p0.journal.entries, |e| e.status == Active) { "[quest list]" } else { "[quest accept ${entry.def.id}]" }
+                Err(_) => "[quest list]"
+            }
+            Err(_) => "[quest list]"
+        }
+        "Buttons: [hint] [status] ${accept_btn} [travel citadel-gate] [boss status]"
     }
+    duel_btn = match m.duel {
+        None => ""
+        Active(d) => if d.status == Lobby { " [duel accept] [duel cancel]" } else { " [duel attack] [duel forfeit]" }
+    }
+    claim_btn = if List.any(m.escrowed_items, |e| e.recipient != "") { " [ah claim]" } else { "" }
+    "${base}${duel_btn}${claim_btn}"
 }
 
 view_hint_line : Model -> Str
@@ -2208,9 +2535,9 @@ view = |m| {
     Str.join_with(
         [
             "GUILDHALL FRONTIER  tick=${U64.to_str(m.tick)}  seed=${U64.to_str(m.seed)}  ledger=${conserved}",
-            "Score: ${U64.to_str(total_score(m))} | Goal: quest, gear up, slay the Tier ${U64.to_str(m.boss_defeats + 1)} Ashen Colossus at the Citadel Gate, then next for a harder tier (defeats: ${U64.to_str(m.boss_defeats)})${if List.len(m.players) == 1 { " | Solo: Guild Vanguard (CPU companion) fights and mends beside you" } else { "" }}",
+            "Score: ${U64.to_str(total_score(m))} | Grade: ${grade_for(total_score(m), m.boss_defeats)} | GOAL: quest, gear up, slay the Tier ${U64.to_str(m.boss_defeats + 1)} Ashen Colossus at the Citadel Gate, then next for a harder tier (defeats: ${U64.to_str(m.boss_defeats)})${if List.len(m.players) == 1 { " | Solo: Guild Vanguard (CPU companion) fights and mends beside you" } else { "" }}",
             "Zones: ${Str.join_with(all_zones, " | ")}",
-            "Boss: ${m.boss.boss.name} HP ${U64.to_str(m.boss.boss.health.hp)}/${U64.to_str(m.boss.boss.health.max_hp)} (P${U64.to_str(m.boss.current_phase)}, ${boss_status_label(m.boss.status)}) | Defeats: ${U64.to_str(m.boss_defeats)}",
+            "Boss: ${m.boss.boss.name} HP ${U64.to_str(m.boss.boss.health.hp)}/${U64.to_str(m.boss.boss.health.max_hp)} shield ${U64.to_str(m.boss.boss.health.shield)}/${U64.to_str(m.boss.boss.health.max_shield)} (P${U64.to_str(m.boss.current_phase)}, ${boss_status_label(m.boss.status)}, round ${U64.to_str(m.boss.tick)}/${U64.to_str(m.boss.enrage_tick)} to enrage) | Defeats: ${U64.to_str(m.boss_defeats)}",
             danger_line(m),
             view_hint_line(m),
             "Market: ${U64.to_str(active_ah)} active AH | ${U64.to_str(open_trades)} open trades | ${U64.to_str(List.len(m.groups))} groups | ${U64.to_str(List.len(m.chat.messages))} msgs",
@@ -2241,13 +2568,13 @@ records = |m| {
     fees_collected = Currency.balance_of(m.auction.bank, fee_account, gold_code)
     trades_done = List.count_if(m.trades, |t| t.phase == Executed)
     conserved = if Currency.conserved(m.auction.bank) { "true" } else { "false" }
-    outcome = if m.boss_defeats > 0 { "victory" } else { "in_progress" }
+    outcome = if m.boss.status == PartyWiped { "defeat" } else if m.boss_defeats > 0 { "victory" } else { "in_progress" }
     summary = "Guildhall Frontier: ${U64.to_str(List.len(m.players))} players, ${U64.to_str(active_ah)} active AH, ${U64.to_str(trades_done)} trades, boss HP ${U64.to_str(m.boss.boss.health.hp)}/${U64.to_str(m.boss.boss.health.max_hp)}"
     app_result = "{\"app_id\":\"guildhall-frontier\",\"result_kind\":\"match\",\"players\":[${Str.join_with(player_names, ",")}],\"score\":${U64.to_str(score_total)},\"outcome\":\"${outcome}\",\"summary\":${quote_json(summary)}}"
     market_json = "{\"active_listings\":${U64.to_str(active_ah)},\"settled_sales\":${U64.to_str(sold_ah)},\"fee_pool_gold\":${U64.to_str(fees_collected)},\"trades_executed\":${U64.to_str(trades_done)},\"currency_conserved\":${conserved}}"
     groups_json = Str.join_with(List.map(m.groups, Group.encode_group_json), ",")
     graph_json = build_graph_json(m)
-    "{\"app_id\":\"guildhall-frontier\",\"seed\":${U64.to_str(m.seed)},\"tick\":${U64.to_str(m.tick)},\"active_players\":[${Str.join_with(players_json, ",")}],\"market_summary\":${market_json},\"boss_hp\":${U64.to_str(m.boss.boss.health.hp)},\"boss_max_hp\":${U64.to_str(m.boss.boss.health.max_hp)},\"boss_phase\":${U64.to_str(m.boss.current_phase)},\"boss_status\":\"${boss_status_label(m.boss.status)}\",\"boss_defeats\":${U64.to_str(m.boss_defeats)},\"boss_tier\":${U64.to_str(m.boss_defeats + 1)},\"groups\":[${groups_json}],\"chat_count\":${U64.to_str(List.len(m.chat.messages))},\"graph\":${graph_json},\"app_result\":${app_result}}"
+    "{\"app_id\":\"guildhall-frontier\",\"seed\":${U64.to_str(m.seed)},\"tick\":${U64.to_str(m.tick)},\"active_players\":[${Str.join_with(players_json, ",")}],\"market_summary\":${market_json},\"boss_hp\":${U64.to_str(m.boss.boss.health.hp)},\"boss_max_hp\":${U64.to_str(m.boss.boss.health.max_hp)},\"boss_phase\":${U64.to_str(m.boss.current_phase)},\"boss_status\":\"${boss_status_label(m.boss.status)}\",\"boss_defeats\":${U64.to_str(m.boss_defeats)},\"boss_tier\":${U64.to_str(m.boss_defeats + 1)},\"grade\":\"${grade_for(score_total, m.boss_defeats)}\",\"groups\":[${groups_json}],\"chat_count\":${U64.to_str(List.len(m.chat.messages))},\"graph\":${graph_json},\"app_result\":${app_result}}"
 }
 
 build_graph_json : Model -> Str
@@ -2297,19 +2624,28 @@ restore = |raw| {
                     init(seed)
                 } else {
                     entries = Str.split_on(body, ";")
-                    List.fold(entries, init(seed), |acc, entry| {
+                    # Forged snapshots are clamped: at most 10000 entries
+                    # replay, seats above 999 and over-long commands are
+                    # skipped. Ordinary (legacy GF1) snapshots are far
+                    # below these bounds and restore unchanged.
+                    folded = List.fold(entries, { model: init(seed), count: 0.U64 }, |acc, entry| {
                         colon = find_first_byte(Str.to_utf8(entry), 58)
                         match colon {
                             Err(_) => acc
                             Ok(pos) => {
                                 bs = Str.to_utf8(entry)
-                                seat_str = as_str(List.sublist(bs, { start: 0, len: pos }))
-                                cmd_enc = as_str(List.drop_first(bs, pos + 1))
+                                seat_str = RocText.text_of(List.sublist(bs, { start: 0, len: pos }))
+                                cmd_enc = RocText.text_of(List.drop_first(bs, pos + 1))
                                 seat = parse_u64(seat_str, 1)
-                                update(acc, seat, decode_snap_cmd(cmd_enc))
+                                if acc.count >= 10000 or seat > 999 or List.len(Str.to_utf8(cmd_enc)) > 1000 {
+                                    acc
+                                } else {
+                                    { model: update(acc.model, seat, decode_snap_cmd(cmd_enc)), count: acc.count + 1 }
+                                }
                             }
                         }
                     })
+                    folded.model
                 }
             }
         }
@@ -2325,7 +2661,7 @@ encode_snap_cmd = |text| {
         else if b == 10 { List.concat(acc, [37, 48, 65]) } # \n -> %0A
         else { List.append(acc, b) }
     })
-    as_str(out)
+    RocText.text_of(out)
 }
 
 decode_snap_cmd : Str -> Str
@@ -2347,7 +2683,7 @@ decode_snap_cmd = |text| {
             { out: List.append(acc.out, b), skip: 0, idx: acc.idx + 1 }
         }
     })
-    as_str(res.out)
+    RocText.text_of(res.out)
 }
 
 # --- Pure Helpers ---
@@ -2542,33 +2878,24 @@ parse_positive_u64 = |s, fallback| {
 }
 
 split_words : Str -> List(Str)
-split_words = |text| List.keep_if(Str.split_on(trim_str(text), " "), |part| part != "")
+split_words = |text| List.keep_if(Str.split_on(RocText.text_of(List.map(Str.to_utf8(trim_str(text)), |b| if b == 9 { 32 } else { b })), " "), |part| part != "")
 
 trim_str : Str -> Str
 trim_str = |text| {
     bs = Str.to_utf8(text)
-    start = List.fold_until(bs, 0.U64, |i, b| if is_ws(b) { Continue(i + 1) } else { Break(i) })
+    start = List.fold_until(bs, 0.U64, |i, b| if RocText.is_space(b) { Continue(i + 1) } else { Break(i) })
     end = List.fold(bs, { idx: 0.U64, last: 0.U64 }, |acc, b| {
-        next_last = if is_ws(b) { acc.last } else { acc.idx + 1 }
+        next_last = if RocText.is_space(b) { acc.last } else { acc.idx + 1 }
         { idx: acc.idx + 1, last: next_last }
     }).last
-    if start >= end { "" } else { as_str(List.sublist(bs, { start, len: end - start })) }
+    if start >= end { "" } else { RocText.text_of(List.sublist(bs, { start, len: end - start })) }
 }
-
-is_ws : U8 -> Bool
-is_ws = |b| b == 32 or b == 9 or b == 10 or b == 13
 
 ascii_lower_str : Str -> Str
-ascii_lower_str = |s| as_str(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+ascii_lower_str = |s| RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 ascii_upper_str : Str -> Str
-ascii_upper_str = |s| as_str(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
-
-as_str : List(U8) -> Str
-as_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
+ascii_upper_str = |s| RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 find_first_byte : List(U8), U8 -> Try(U64, [NotFound])
 find_first_byte = |bs, target| {
@@ -2595,11 +2922,43 @@ quote_json = |text| {
             List.append(out, b)
         }
     })
-    as_str(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 hex_nibble : U8 -> U8
 hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
+
+# True when an optional numeric argument is present but not a whole number.
+bad_num_arg : List(Str), U64 -> Bool
+bad_num_arg = |args, idx| match List.get(args, idx) {
+    Err(_) => Bool.False
+    Ok(raw) => match U64.from_str(trim_str(raw)) {
+        Ok(_) => Bool.False
+        Err(_) => Bool.True
+    }
+}
+
+repeat_cmd : Model, U64, Str, U64 -> Model
+repeat_cmd = |m, seat, cmd, times| {
+    if times == 0 {
+        m
+    } else {
+        repeat_cmd(update(m, seat, cmd), seat, cmd, times - 1)
+    }
+}
+
+# Drive a boss campaign to a terminal defeat: attack while active, next
+# after each victory (harder tier), stop on party wipe. Fuel-bounded.
+fight_until_wipe : Model, U64, U64 -> Model
+fight_until_wipe = |m, seat, fuel| {
+    if fuel == 0 or m.boss.status == PartyWiped {
+        m
+    } else if m.boss.status == Defeated {
+        fight_until_wipe(update(m, seat, "next"), seat, fuel - 1)
+    } else {
+        fight_until_wipe(update(m, seat, "boss attack"), seat, fuel - 1)
+    }
+}
 
 run_script : Model, List({ seat : U64, cmd : Str }) -> Model
 run_script = |start, steps| List.fold(steps, start, |acc, s| update(acc, s.seat, s.cmd))
@@ -2765,7 +3124,7 @@ expect {
     }
     dm_msgs = Chat.visible_messages(m1.chat, "bob", Chat.dm_channel("alice", "bob"))
     guild_ready and List.len(m1.chat.messages) == 3 and List.len(dm_msgs) == 1 and
-        Str.contains(m1.notice, "Secret trade tip")
+        !Str.contains(m1.notice, "Secret trade tip") and Str.contains(m1.notice, "DM")
 }
 
 # Oracle: records emits valid JSON via RocJson with app_result, graph, market_summary, and
@@ -2845,7 +3204,7 @@ expect {
                 Str.contains(struck.notice, "Guild Vanguard strikes") and
                 struck.boss.boss.health.hp < struck.boss.boss.health.max_hp and
                 Str.contains(view(struck), "Score:") and
-                Str.contains(view(struck), "Goal:") and
+                Str.contains(view(struck), "GOAL:") and
                 (Str.contains(view(struck), "DANGER:") or Str.contains(view(struck), "Danger:")) and
                 Str.contains(view(struck), "Buttons: [boss attack]") and
                 Str.contains(view(struck), "Hint:")
@@ -2889,6 +3248,252 @@ expect {
         revived.boss.status == Active and
         (match find_player_by_seat(revived.players, 1) {
             Ok(p) => p.health.hp == p.health.max_hp
+            Err(_) => Bool.False
+        })
+}
+
+# Win to completion (solo): quest chain, gear up, repeat boss attack until
+# the Tier 1 Colossus falls; grade/GOAL/buttons show, next preserves setup
+# (handle, gear, gold) and spawns a harder tier; snapshot replay is exact.
+expect {
+    geared = run_script(init(7), [
+        { seat: 1, cmd: "register alice warrior" },
+        { seat: 1, cmd: "quest accept frontier_welcome" },
+        { seat: 1, cmd: "talk herald" },
+        { seat: 1, cmd: "travel market-exchange" },
+        { seat: 1, cmd: "quest progress frontier_welcome" },
+        { seat: 1, cmd: "quest accept woods_patrol" },
+        { seat: 1, cmd: "travel whispering-woods" },
+        { seat: 1, cmd: "talk scout" },
+        { seat: 1, cmd: "quest progress woods_patrol" },
+        { seat: 1, cmd: "quest accept slay_colossus" },
+        { seat: 1, cmd: "equip iron_sword" },
+        { seat: 1, cmd: "equip leather_vest" },
+        { seat: 1, cmd: "travel citadel-gate" },
+    ])
+    won = repeat_cmd(geared, 1, "boss attack", 20)
+    claimed = update(won, 1, "quest progress slay_colossus")
+    harder = update(claimed, 1, "next")
+    won.boss.status == Defeated and won.boss_defeats == 1 and
+        Str.contains(claimed.notice, "Completed") and
+        Str.contains(view(won), "GOAL:") and Str.contains(view(won), "Grade:") and
+        Str.contains(view(won), "Buttons: [next] [restart]") and
+        harder.boss.status == Active and
+        harder.boss.boss.health.max_hp > won.boss.boss.health.max_hp and
+        restore(snapshot(harder)) == harder and
+        (match find_player_by_seat(harder.players, 1) {
+            Ok(p) => p.profile.handle == "alice" and p.health.hp == p.health.max_hp and
+                Inventory.get_slot(p.inventory.equipment, Weapon) != Empty and
+                Currency.balance_of(harder.auction.bank, "alice", gold_code) >= 500
+            Err(_) => Bool.False
+        })
+}
+
+# Lose to completion: escalating tiers (plus enrage burn) eventually wipe the
+# solo party - a reachable DEFEAT terminal state, not a dead-end - and next
+# revives at full HP preserving handle and gear.
+expect {
+    geared = run_script(init(7), [
+        { seat: 1, cmd: "register alice warrior" },
+        { seat: 1, cmd: "equip iron_sword" },
+        { seat: 1, cmd: "equip leather_vest" },
+        { seat: 1, cmd: "travel citadel-gate" },
+    ])
+    wiped = fight_until_wipe(geared, 1, 400)
+    revived = update(wiped, 1, "next")
+    wiped.boss.status == PartyWiped and
+        Str.contains(wiped.notice, "DEFEAT") and
+        Str.contains(view(wiped), "DANGER:") and
+        Str.contains(view(wiped), "Buttons: [next] [restart]") and
+        Str.contains(records(wiped), "\"outcome\":\"defeat\"") and
+        revived.boss.status == Active and
+        restore(snapshot(revived)) == revived and
+        (match find_player_by_seat(revived.players, 1) {
+            Ok(p) => p.profile.handle == "alice" and p.health.hp == p.health.max_hp and
+                Inventory.get_slot(p.inventory.equipment, Weapon) != Empty
+            Err(_) => Bool.False
+        })
+}
+
+# Restart/reset preserves setup, capital aliases work, unknown words never
+# decompose into single-key commands, and invalid numbers/channels/ghosts
+# get feedback instead of silent defaults.
+expect {
+    m1 = run_script(init(7), [
+        { seat: 1, cmd: "register alice warrior" },
+        { seat: 2, cmd: "register bob mage" },
+        { seat: 1, cmd: "travel citadel-gate" },
+        { seat: 1, cmd: "boss attack" },
+    ])
+    restarted = update(m1, 1, "RESET")
+    unknown = update(m1, 1, "bossattack")
+    gibberish = update(m1, 1, "zzzz")
+    bad_tick = update(m1, 1, "tick banana")
+    bad_buy = update(m1, 1, "buy iron_helm 0")
+    bad_chan = update(m1, 1, "say nowhere hello")
+    ghost_dm = update(m1, 1, "dm nobody hello")
+    blank = update(m1, 1, "")
+    List.len(restarted.players) == 2 and restarted.boss_defeats == 0 and
+        restarted.boss.boss.health.hp == restarted.boss.boss.health.max_hp and
+        Str.contains(restarted.notice, "setup preserved") and
+        restore(snapshot(restarted)) == restarted and
+        Str.contains(unknown.notice, "Unknown command") and unknown.boss.boss.health.hp == m1.boss.boss.health.hp and
+        Str.contains(gibberish.notice, "Unknown command") and
+        Str.contains(bad_tick.notice, "Usage: tick") and bad_tick.tick == m1.tick and
+        Str.contains(bad_buy.notice, "qty") and
+        Str.contains(bad_chan.notice, "Usage: say") and
+        Str.contains(ghost_dm.notice, "not registered") and
+        Str.contains(blank.notice, "Hint:")
+}
+
+# Duel stakes escrow at accept (loser cannot spend them away), challenge can
+# be cancelled before accept, and un-coverable trade offers are rejected.
+expect {
+    m1 = run_script(init(7), [
+        { seat: 1, cmd: "register alice warrior" },
+        { seat: 2, cmd: "register bob mage" },
+        { seat: 1, cmd: "duel challenge bob 25" },
+    ])
+    cancelled = update(m1, 1, "duel cancel")
+    accepted = run_script(m1, [{ seat: 2, cmd: "duel accept" }])
+    escrowed = Currency.balance_of(accepted.auction.bank, "alice", gold_code) == 475 and
+        Currency.balance_of(accepted.auction.bank, "bob", gold_code) == 475 and
+        Currency.balance_of(accepted.auction.bank, escrow_account, gold_code) == 50
+    settled = update(accepted, 1, "duel forfeit")
+    rich_offer = run_script(m1, [
+        { seat: 1, cmd: "trade open bob" },
+        { seat: 1, cmd: "trade offer gold 99999" },
+    ])
+    (match cancelled.duel { None => Bool.True, Active(_) => Bool.False }) and
+        escrowed and
+        Currency.balance_of(settled.auction.bank, "bob", gold_code) == 525 and
+        Currency.balance_of(settled.auction.bank, escrow_account, gold_code) == 0 and
+        Currency.conserved(settled.auction.bank) and
+        Str.contains(rich_offer.notice, "Offer rejected")
+}
+
+# Second pass: exact arity + case canonicalisation. Extra arguments and
+# junk-suffixed aliases are rejected with a notice and no state change;
+# capitalised commands/subcommands work and record canonically; tabs
+# separate words; unregistered seats cannot tick/settle; guild chat by a
+# non-member is not broadcast to global; buttons are state-aware.
+expect {
+    m1 = run_script(init(7), [
+        { seat: 1, cmd: "register alice warrior" },
+        { seat: 2, cmd: "register bob mage" },
+    ])
+    quest_btn = Str.contains(view(m1), "[quest accept frontier_welcome]")
+    at_gate = update(m1, 1, "travel citadel-gate")
+    no_dead_potion_btn = Str.contains(view(at_gate), "Buttons: [boss attack]") and
+        !Str.contains(view(at_gate), "[use health_potion]")
+    shouted = update(at_gate, 1, "BOSS\tAttack")
+    atk_junk = update(at_gate, 1, "atk junk")
+    restart_junk = update(at_gate, 1, "restart junk")
+    boss_junk = update(at_gate, 1, "boss attack junk")
+    ghost_tick = update(m1, 9, "tick 5")
+    ghost_settle = update(m1, 9, "ah settle")
+    guild_leak = update(m1, 1, "say guild secret plans")
+    # Alice is unequipped and Bob's presence means no Vanguard strike, so
+    # her single hit is absorbed by the Colossus shield (30 at Tier 1):
+    # HP alone does not move, HP+shield does. Junk commands chip neither.
+    shouted.boss.boss.health.hp + shouted.boss.boss.health.shield < at_gate.boss.boss.health.hp + at_gate.boss.boss.health.shield and
+        Str.contains(shouted.notice, "struck Ashen Colossus") and
+        (match List.get(shouted.history, List.len(shouted.history) - 1) {
+            Ok(h) => h.cmd == "boss attack"
+            Err(_) => Bool.False
+        }) and
+        Str.contains(atk_junk.notice, "Unknown command") and atk_junk.boss.boss.health.hp + atk_junk.boss.boss.health.shield == at_gate.boss.boss.health.hp + at_gate.boss.boss.health.shield and
+        Str.contains(restart_junk.notice, "Rejected") and List.len(restart_junk.players) == 2 and restart_junk.boss.boss.health.hp + restart_junk.boss.boss.health.shield == at_gate.boss.boss.health.hp + at_gate.boss.boss.health.shield and
+        Str.contains(boss_junk.notice, "Rejected") and boss_junk.boss.boss.health.hp + boss_junk.boss.boss.health.shield == at_gate.boss.boss.health.hp + at_gate.boss.boss.health.shield and
+        Str.contains(ghost_tick.notice, "Register first") and ghost_tick.tick == m1.tick and
+        Str.contains(ghost_settle.notice, "Register first") and
+        Str.contains(guild_leak.notice, "NOT broadcast") and List.len(guild_leak.chat.messages) == List.len(m1.chat.messages) and
+        quest_btn and no_dead_potion_btn
+}
+
+# Second pass: farmable score components are capped, restart refuses to
+# destroy live escrow, enrage tightens per tier, and forged snapshot
+# entries (oversized seat) are clamped while legacy entries replay.
+expect {
+    m1 = run_script(init(7), [
+        { seat: 1, cmd: "register alice warrior" },
+        { seat: 2, cmd: "register bob mage" },
+    ])
+    farmed = match find_player_by_seat(m1.players, 1) {
+        Ok(p) => player_score({ ..p, wins: 30, auctions_won: 30, boss_damage: 9999 })
+        Err(_) => 0
+    }
+    trading = update(m1, 1, "trade open bob")
+    refused = update(trading, 1, "restart")
+    freed = run_script(trading, [{ seat: 1, cmd: "trade cancel" }, { seat: 1, cmd: "restart" }])
+    forged = restore("GF1|7|1000:register eve warrior;1:register alice warrior")
+    farmed == 1400 and
+        Str.contains(refused.notice, "Restart refused") and
+        (match find_active_trade_for(refused.trades, "alice") { Ok(_) => Bool.True, Err(_) => Bool.False }) and
+        Str.contains(freed.notice, "setup preserved") and List.len(freed.players) == 2 and
+        init_boss(1, 1).enrage_tick == 12 and init_boss(1, 4).enrage_tick == 9 and init_boss(1, 9).enrage_tick == 7 and
+        List.len(forged.players) == 1 and
+        (match find_player_by_seat(forged.players, 1) {
+            Ok(p) => p.profile.handle == "alice"
+            Err(_) => Bool.False
+        })
+}
+
+# Second pass: NPC talk follows the schedule (Herald is at the Market
+# Exchange on ticks 15-19), and a fallen adventurer cannot self-revive
+# with a potion, duel, or join a team battle.
+expect {
+    m1 = run_script(init(7), [
+        { seat: 1, cmd: "register alice warrior" },
+        { seat: 2, cmd: "register bob mage" },
+        { seat: 1, cmd: "tick 14" },
+    ])
+    herald_gone = update(m1, 1, "talk herald")
+    herald_found = run_script(m1, [{ seat: 1, cmd: "travel market-exchange" }, { seat: 1, cmd: "talk herald" }])
+    dead = match find_player_by_seat(m1.players, 1) {
+        Ok(p) => { ..m1, players: replace_player(m1.players, { ..p, health: { ..p.health, hp: 0, alive: Bool.False } }) }
+        Err(_) => m1
+    }
+    Str.contains(herald_gone.notice, "Market Exchange") and
+        Str.contains(herald_found.notice, "Herald Lyra") and
+        Str.contains(update(dead, 1, "use health_potion").notice, "fallen") and
+        Str.contains(update(dead, 1, "duel challenge bob").notice, "fallen") and
+        Str.contains(update(dead, 1, "team battle").notice, "fallen")
+}
+
+# Campaign to completion, win then lose in one continuous solo run:
+# quest chain -> Tier 1 victory (grade/GOAL/buttons) -> next -> harder
+# tiers with tightening enrage eventually wipe the party (DEFEAT, not a
+# dead-end) -> next revives with setup preserved; snapshot replay exact.
+expect {
+    geared = run_script(init(7), [
+        { seat: 1, cmd: "register alice warrior" },
+        { seat: 1, cmd: "quest accept frontier_welcome" },
+        { seat: 1, cmd: "talk herald" },
+        { seat: 1, cmd: "travel market-exchange" },
+        { seat: 1, cmd: "quest progress frontier_welcome" },
+        { seat: 1, cmd: "quest accept woods_patrol" },
+        { seat: 1, cmd: "travel whispering-woods" },
+        { seat: 1, cmd: "talk scout" },
+        { seat: 1, cmd: "quest progress woods_patrol" },
+        { seat: 1, cmd: "quest accept slay_colossus" },
+        { seat: 1, cmd: "equip iron_sword" },
+        { seat: 1, cmd: "equip leather_vest" },
+        { seat: 1, cmd: "travel citadel-gate" },
+    ])
+    won = repeat_cmd(geared, 1, "boss attack", 20)
+    tier2 = update(won, 1, "next")
+    wiped = fight_until_wipe(tier2, 1, 400)
+    revived = update(wiped, 1, "next")
+    won.boss.status == Defeated and won.boss_defeats == 1 and
+        Str.contains(view(won), "GOAL:") and Str.contains(view(won), "Grade:") and
+        tier2.boss.status == Active and tier2.boss.enrage_tick == 11 and
+        wiped.boss.status == PartyWiped and wiped.boss_defeats >= 1 and
+        Str.contains(wiped.notice, "DEFEAT") and
+        Str.contains(view(wiped), "DANGER:") and Str.contains(view(wiped), "Buttons: [next] [restart]") and
+        revived.boss.status == Active and restore(snapshot(revived)) == revived and
+        (match find_player_by_seat(revived.players, 1) {
+            Ok(p) => p.profile.handle == "alice" and p.health.hp == p.health.max_hp
             Err(_) => Bool.False
         })
 }

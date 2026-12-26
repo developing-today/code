@@ -9,6 +9,7 @@ dated price, durability and source metadata, and never evaluates
 recall or recommends shards. Pure core; live cloud run stays with
 the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -38,16 +39,13 @@ def validate(items) -> list:
             if not it.credentials_approved:
                 f.append(f"{p} cloud run without approved credentials")
             if it.spend_cap_usd is None or it.spend_cap_usd <= 0:
-                f.append(f"{p} cloud run without a finite positive "
-                         f"spend cap")
+                f.append(f"{p} cloud run without a finite positive spend cap")
             if not it.region:
                 f.append(f"{p} cloud run without a named region")
             if not it.corpus_digest:
-                f.append(f"{p} cloud run without a corpus "
-                         f"snapshot/digest")
+                f.append(f"{p} cloud run without a corpus snapshot/digest")
         if it.fixture_only and it.cloud_calls:
-            f.append(f"{p} fixture-only run made {it.cloud_calls} "
-                     f"cloud calls")
+            f.append(f"{p} fixture-only run made {it.cloud_calls} cloud calls")
         if not it.raw_measurements:
             f.append(f"{p} evidence without raw measurements")
         if not it.price_dated:

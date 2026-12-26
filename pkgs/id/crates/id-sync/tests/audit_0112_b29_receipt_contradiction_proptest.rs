@@ -385,12 +385,18 @@ fn b29_constants_and_telemetry_labels_are_injective() {
         Verdict::Contradiction(ContradictionCase::DivergentCommitments),
         Verdict::InsufficientEvidence(InsufficientReason::Consistent),
         Verdict::InsufficientEvidence(InsufficientReason::NoCounterpart),
-        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::ObjectDigest)),
+        Verdict::InsufficientEvidence(InsufficientReason::Dimension(
+            MismatchDimension::ObjectDigest,
+        )),
         Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Scope)),
         Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Policy)),
         Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Interval)),
-        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::Authorization)),
-        Verdict::InsufficientEvidence(InsufficientReason::Dimension(MismatchDimension::ClaimSemantics)),
+        Verdict::InsufficientEvidence(InsufficientReason::Dimension(
+            MismatchDimension::Authorization,
+        )),
+        Verdict::InsufficientEvidence(InsufficientReason::Dimension(
+            MismatchDimension::ClaimSemantics,
+        )),
     ]
     .iter()
     .map(|v| v.label())

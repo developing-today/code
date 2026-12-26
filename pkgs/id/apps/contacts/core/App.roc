@@ -29,6 +29,10 @@ import lib.RocJson
 ## - `export <petname>` or `export all`: vCard 4.0
 ## - `import`: then paste vCard lines; `END:VCARD` adds the card and
 ##   `cancel` stops
+## - `play` (or `challenge`): arcade challenge, a six-round recall and
+##   petname-rules quiz over a seeded fictional book (never your own
+##   contacts); `answer <text>` (or `guess`), `hint` (-25 pts from the
+##   round award), `next`, `quit`. Three tries a round, three lives.
 
 Suggestion : { from : Str, name : Str }
 
@@ -48,8 +52,27 @@ Model : {
     importing : Bool,
     card : List(Str),
     steps : U64,
+    challenge : Challenge,
     last_msg : Str,
 }
+
+## Arcade challenge state. `phase` is "off" while inactive (the tool,
+## its view and its snapshot are then exactly as before), otherwise
+## "ask", "between" (round resolved, awaiting `next`), "won" or "lost".
+Challenge : {
+    phase : Str,
+    round : U64,
+    score : U64,
+    streak : U64,
+    lives : U64,
+    tries : U64,
+    hinted : Bool,
+    hints : U64,
+    correct : U64,
+}
+
+ch_off : Challenge
+ch_off = { phase: "off", round: 0, score: 0, streak: 0, lives: 3, tries: 3, hinted: Bool.False, hints: 0, correct: 0 }
 
 max_contacts : U64
 max_contacts = 500
@@ -94,9 +117,12 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { contacts: [], selected: "", importing: Bool.False, card: [], steps: 0, last_msg: "READY contacts" }
+init = |_seed| { contacts: [], selected: "", importing: Bool.False, card: [], steps: 0, challenge: ch_off, last_msg: "READY contacts" }
 
 ## ---- update ----------------------------------------------------------------
+
+help_text : Str
+help_text = "Commands: add <key> <petname> | rename <old> <new> | suggest <petname> <from> <name> | who <key> | show <petname> | list | find <text> | verify <petname> <fp> | unverify <petname> | email|phone|note <petname> <text> | remove <petname> | export <petname|all> | import | reset | clear | help"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -123,7 +149,14 @@ update = |model, _pid, raw_ev| {
             "note" => set_field(model, lower(arg0), "note", rest_after(line, 2))
             "remove" => remove(model, lower(arg0))
             "export" => export(model, lower(arg0))
-            "import" => next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.True, card: [], steps: 0, last_msg: "" }, "IMPORT paste vCard lines; END:VCARD adds the card, cancel stops")
+            "play" | "challenge" => ch_start(model)
+            "answer" | "guess" => ch_answer(model, rest_after(line, 1))
+            "hint" => ch_hint(model)
+            "next" => ch_next(model)
+            "quit" => ch_quit(model)
+            "import" => next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.True, card: [], steps: 0, challenge: model.challenge, last_msg: "" }, "IMPORT paste vCard lines; END:VCARD adds the card, cancel stops")
+            "help" | "usage" => say(model, help_text)
+            "reset" | "clear" => init(0)
             _ => say(model, "ERROR unknown command ${cmd.command}")
         }
     }
@@ -136,6 +169,7 @@ say = |model, msg| {
     importing: model.importing,
     card: model.card,
     steps: model.steps + 1,
+    challenge: model.challenge,
     last_msg: msg,
 }
 
@@ -147,6 +181,7 @@ next = |model, changed, msg| {
     importing: changed.importing,
     card: changed.card,
     steps: model.steps + 1,
+    challenge: changed.challenge,
     last_msg: msg,
 }
 
@@ -157,6 +192,7 @@ with_contacts = |model, contacts, selected, msg| {
     importing: model.importing,
     card: model.card,
     steps: model.steps + 1,
+    challenge: model.challenge,
     last_msg: msg,
 }
 
@@ -439,22 +475,22 @@ import_line : Model, Str -> Model
 import_line = |model, line| {
     upper_name = upper(property_name(line))
     if lower(line) == "cancel" {
-        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, last_msg: "" }, "IMPORT cancelled")
+        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, challenge: model.challenge, last_msg: "" }, "IMPORT cancelled")
     } else if upper(line) == "END:VCARD" {
         finish_import(model, model.card)
     } else if line == "" or upper_name == "BEGIN" or upper_name == "VERSION" {
         next(model, model, "IMPORT ${List.len(model.card).to_str()} lines")
     } else if List.len(model.card) >= max_card_lines {
-        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, last_msg: "" }, "ERROR the vCard is too long; import stopped")
+        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, challenge: model.challenge, last_msg: "" }, "ERROR the vCard is too long; import stopped")
     } else {
         card = List.append(model.card, line)
-        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.True, card, steps: 0, last_msg: "" }, "IMPORT ${List.len(card).to_str()} lines")
+        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.True, card, steps: 0, challenge: model.challenge, last_msg: "" }, "IMPORT ${List.len(card).to_str()} lines")
     }
 }
 
 finish_import : Model, List(Str) -> Model
 finish_import = |model, card| {
-    stopped = { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, last_msg: "" }
+    stopped = { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, challenge: model.challenge, last_msg: "" }
     key = lower(Str.trim(card_value(card, "X-ID-KEY")))
     fn_name = sanitize_petname(card_value(card, "FN"))
     nicknames = List.keep_if(List.map(Str.split_on(card_raw(card, "NICKNAME"), ","), |n| clip(Str.trim(unescape(n)))), |n| n != "")
@@ -478,7 +514,7 @@ finish_import = |model, card| {
                     note: if note == "" { existing.note } else { note },
                 }
                 with_nicks = List.fold(nicknames, merged, |c, n| add_suggestion(c, { from: "vcard", name: n }))
-                next(model, { contacts: replace(model.contacts, with_nicks), selected: existing.petname, importing: Bool.False, card: [], steps: 0, last_msg: "" }, "MERGED vCard into ${existing.petname}; your petname kept")
+                next(model, { contacts: replace(model.contacts, with_nicks), selected: existing.petname, importing: Bool.False, card: [], steps: 0, challenge: model.challenge, last_msg: "" }, "MERGED vCard into ${existing.petname}; your petname kept")
             }
             Err(_) => {
                 if List.len(model.contacts) >= max_contacts {
@@ -489,7 +525,7 @@ finish_import = |model, card| {
                     ## A verification claim in someone else's file is not yours.
                     fresh = { key, petname, suggested: [], verified: Bool.False, email, phone, note }
                     with_nicks = List.fold(nicknames, fresh, |c, n| add_suggestion(c, { from: "vcard", name: n }))
-                    next(model, { contacts: List.append(model.contacts, with_nicks), selected: petname, importing: Bool.False, card: [], steps: 0, last_msg: "" }, "IMPORTED ${petname} ${fingerprint(key)} (unverified)")
+                    next(model, { contacts: List.append(model.contacts, with_nicks), selected: petname, importing: Bool.False, card: [], steps: 0, challenge: model.challenge, last_msg: "" }, "IMPORTED ${petname} ${fingerprint(key)} (unverified)")
                 }
             }
         }
@@ -631,6 +667,202 @@ skip_words = |bytes, idx, n| {
     }
 }
 
+
+## ---- arcade challenge --------------------------------------------------------
+##
+## A six-round campaign over a seeded fictional book (mira, theo, priya,
+## bob -- invented entries, never the player's own contacts, which the
+## challenge neither reads nor changes). Rounds escalate from plain
+## recall to the petname rules themselves: suggestions never outrank
+## your petname, clashes, fingerprints, verification, and why an imported
+## verification claim is ignored. Three tries per round; exhausting them
+## costs one of three lives. A hint costs 25 points from that round's
+## award. Correct answers build a streak worth +10 per link. Finish
+## round six with a life left to win, graded S/A/B/C/D by score; lose
+## the last life and the campaign ends at once.
+
+ChRound : { clue : Str, answer : Str, alt : Str, hint_text : Str, points : U64 }
+
+ch_rounds : List(ChRound)
+ch_rounds = [
+    {
+        clue: "Recall: the seeded book lists mira (mira@example.org, chess club captain), theo (telescope nights), priya (garden rota) and bob. Whose email is mira@example.org and who captains chess? Answer their petname.",
+        answer: "mira",
+        alt: "",
+        hint_text: "the chess captain's petname is also the part before the @ in that email",
+        points: 100,
+    },
+    {
+        clue: "Sam suggests calling theo \"Teddy\". The name shown for theo's key is your petname or Sam's suggestion? Answer the name shown.",
+        answer: "theo",
+        alt: "",
+        hint_text: "your petname always wins over names other people suggest",
+        points: 150,
+    },
+    {
+        clue: "Mira's key starts k7x9m2p4q8r3s6t1. Type the first eight fingerprint characters, in groups of four, as the other device would show them.",
+        answer: "k7x9m2p4",
+        alt: "",
+        hint_text: "two groups of four, joined by a dash, from the start of the key",
+        points: 200,
+    },
+    {
+        clue: "Eve suggests calling a stranger's key \"mira\", which is already your petname for a different key. What one word does the book flag that as?",
+        answer: "clash",
+        alt: "warning",
+        hint_text: "a look-alike borrowing a trusted name is flagged as a c----",
+        points: 250,
+    },
+    {
+        clue: "To verify a contact you type leading fingerprint characters read from their device. At least how many must match?",
+        answer: "8",
+        alt: "eight",
+        hint_text: "a single digit: more than four, fewer than twelve",
+        points: 300,
+    },
+    {
+        clue: "An imported vCard for priya claims X-ID-VERIFIED:true. After import, priya's verification state is what?",
+        answer: "unverified",
+        alt: "notverified",
+        hint_text: "a verification claim in someone else's file is not yours",
+        points: 400,
+    },
+]
+
+ch_buttons : Str
+ch_buttons = "[Play] [Answer] [Hint] [Next] [Quit]"
+
+ch_round_at : U64 -> ChRound
+ch_round_at = |round| List.get(ch_rounds, if round == 0 { 0 } else { round - 1 }) ?? { clue: "", answer: "", alt: "", hint_text: "", points: 0 }
+
+ch_with : Model, Challenge, Str -> Model
+ch_with = |model, challenge, msg| {
+    contacts: model.contacts,
+    selected: model.selected,
+    importing: model.importing,
+    card: model.card,
+    steps: model.steps + 1,
+    challenge,
+    last_msg: msg,
+}
+
+ch_status : Challenge -> Str
+ch_status = |c| "CHALLENGE round ${c.round.to_str()}/6 score ${c.score.to_str()} streak ${c.streak.to_str()} lives ${c.lives.to_str()} tries ${c.tries.to_str()}"
+
+ch_danger : Challenge -> Str
+ch_danger = |c| {
+    if c.phase == "ask" and c.tries == 1 {
+        "\nDANGER: last try this round -- miss and you lose a life"
+    } else if (c.phase == "ask" or c.phase == "between") and c.lives == 1 {
+        "\nDANGER: one life left"
+    } else {
+        ""
+    }
+}
+
+ch_prompt : Challenge -> Str
+ch_prompt = |c| {
+    r = ch_round_at(c.round)
+    "${ch_status(c)} for ${r.points.to_str()} pts\n${r.clue}\nanswer <text> | hint (-25 pts) | quit\n${ch_buttons}${ch_danger(c)}"
+}
+
+ch_grade : U64 -> Str
+ch_grade = |score| {
+    if score >= 1300 { "S" } else if score >= 1000 { "A" } else if score >= 700 { "B" } else if score >= 400 { "C" } else { "D" }
+}
+
+ch_start : Model -> Model
+ch_start = |model| {
+    c = { phase: "ask", round: 1, score: 0, streak: 0, lives: 3, tries: 3, hinted: Bool.False, hints: 0, correct: 0 }
+    ch_with(model, c, "=== CONTACTS CHALLENGE === six rounds over a seeded fictional book; your own book is untouched. 3 tries a round, 3 lives, hint costs 25 pts.\n${ch_prompt(c)}")
+}
+
+ch_norm : Str -> Str
+ch_norm = |text| strip_separators(lower(Str.trim(text)))
+
+ch_answer : Model, Str -> Model
+ch_answer = |model, text| {
+    c = model.challenge
+    if c.phase == "off" {
+        say(model, "ERROR no challenge running; type play to start")
+    } else if c.phase == "between" {
+        say(model, "ERROR round ${c.round.to_str()} is resolved; type next\n${ch_buttons}")
+    } else if c.phase == "won" or c.phase == "lost" {
+        say(model, "ERROR the challenge is over; type play to run it again or quit\n${ch_buttons}")
+    } else if ch_norm(text) == "" {
+        say(model, "ERROR usage: answer <text>\n${ch_buttons}")
+    } else {
+        r = ch_round_at(c.round)
+        guess = ch_norm(text)
+        if guess == ch_norm(r.answer) or (r.alt != "" and guess == ch_norm(r.alt)) {
+            award = r.points + c.streak * 10 - (if c.hinted { 25 } else { 0 })
+            done = { phase: "between", round: c.round, score: c.score + award, streak: c.streak + 1, lives: c.lives, tries: c.tries, hinted: c.hinted, hints: c.hints, correct: c.correct + 1 }
+            if c.round >= 6 {
+                won = { phase: "won", round: done.round, score: done.score, streak: done.streak, lives: done.lives, tries: done.tries, hinted: done.hinted, hints: done.hints, correct: done.correct }
+                ch_with(model, won, "CORRECT +${award.to_str()} pts\n=== CHALLENGE WIN === grade ${ch_grade(won.score)} score ${won.score.to_str()} correct ${won.correct.to_str()}/6 lives ${won.lives.to_str()} hints ${won.hints.to_str()}\ntype play to run it again, quit to return to the book\n${ch_buttons}")
+            } else {
+                ch_with(model, done, "CORRECT +${award.to_str()} pts -- streak ${done.streak.to_str()}\n${ch_status(done)}\ntype next for round ${(c.round + 1).to_str()}\n${ch_buttons}${ch_danger(done)}")
+            }
+        } else {
+            tries = c.tries - 1
+            if tries > 0 {
+                hurt = { phase: "ask", round: c.round, score: c.score, streak: 0, lives: c.lives, tries, hinted: c.hinted, hints: c.hints, correct: c.correct }
+                ch_with(model, hurt, "WRONG \"${Str.trim(text)}\" -- streak lost, ${tries.to_str()} ${if tries == 1 { "try" } else { "tries" }} left\n${ch_prompt(hurt)}")
+            } else {
+                lives = c.lives - 1
+                if lives == 0 {
+                    lost = { phase: "lost", round: c.round, score: c.score, streak: 0, lives, tries: 0, hinted: c.hinted, hints: c.hints, correct: c.correct }
+                    ch_with(model, lost, "WRONG -- out of tries; the answer was ${r.answer}\n=== CHALLENGE LOSE === out of lives on round ${c.round.to_str()}/6 score ${lost.score.to_str()} correct ${lost.correct.to_str()}/6\ntype play to try again, quit to return to the book\n${ch_buttons}")
+                } else if c.round >= 6 {
+                    won = { phase: "won", round: c.round, score: c.score, streak: 0, lives, tries: 0, hinted: c.hinted, hints: c.hints, correct: c.correct }
+                    ch_with(model, won, "WRONG -- out of tries; the answer was ${r.answer}, and a life is lost\n=== CHALLENGE WIN === you reached the end with ${lives.to_str()} ${if lives == 1 { "life" } else { "lives" }} left; grade ${ch_grade(won.score)} score ${won.score.to_str()} correct ${won.correct.to_str()}/6\ntype play to run it again, quit to return to the book\n${ch_buttons}")
+                } else {
+                    hurt = { phase: "between", round: c.round, score: c.score, streak: 0, lives, tries: 0, hinted: c.hinted, hints: c.hints, correct: c.correct }
+                    ch_with(model, hurt, "WRONG -- out of tries; the answer was ${r.answer}, and a life is lost\n${ch_status(hurt)}\ntype next for round ${(c.round + 1).to_str()}\n${ch_buttons}${ch_danger(hurt)}")
+                }
+            }
+        }
+    }
+}
+
+ch_hint : Model -> Model
+ch_hint = |model| {
+    c = model.challenge
+    if c.phase != "ask" {
+        say(model, "ERROR hints are for a live round; type play to start\n${ch_buttons}")
+    } else if c.hinted {
+        say(model, "HINT already used this round (no extra cost): ${ch_round_at(c.round).hint_text}\n${ch_buttons}${ch_danger(c)}")
+    } else {
+        hinted = { phase: c.phase, round: c.round, score: c.score, streak: c.streak, lives: c.lives, tries: c.tries, hinted: Bool.True, hints: c.hints + 1, correct: c.correct }
+        ch_with(model, hinted, "HINT (-25 pts from this round's award): ${ch_round_at(c.round).hint_text}\n${ch_status(hinted)}\n${ch_buttons}${ch_danger(hinted)}")
+    }
+}
+
+ch_next : Model -> Model
+ch_next = |model| {
+    c = model.challenge
+    if c.phase == "between" {
+        fresh = { phase: "ask", round: c.round + 1, score: c.score, streak: c.streak, lives: c.lives, tries: 3, hinted: Bool.False, hints: c.hints, correct: c.correct }
+        ch_with(model, fresh, ch_prompt(fresh))
+    } else if c.phase == "ask" {
+        say(model, "ERROR answer round ${c.round.to_str()} first (or quit)\n${ch_buttons}")
+    } else if c.phase == "won" or c.phase == "lost" {
+        say(model, "ERROR the challenge is over; type play to run it again or quit\n${ch_buttons}")
+    } else {
+        say(model, "ERROR no challenge running; type play to start")
+    }
+}
+
+ch_quit : Model -> Model
+ch_quit = |model| {
+    c = model.challenge
+    if c.phase == "off" {
+        say(model, "ERROR no challenge running; type play to start")
+    } else {
+        ch_with(model, ch_off, "CHALLENGE QUIT score ${c.score.to_str()} correct ${c.correct.to_str()}/6 -- back to the book, untouched")
+    }
+}
+
 ## ---- views -----------------------------------------------------------------
 
 view : Model -> Str
@@ -643,6 +875,11 @@ layout = |model, _w, _h| {
     } else {
         List.map(model.contacts, |c| Ui.item_text("${c.petname} ${fingerprint(c.key)}${if c.verified { " verified" } else { "" }}"))
     }
+    challenge_card = if model.challenge.phase == "off" {
+        []
+    } else {
+        [Ui.card("Challenge", [Ui.text(ch_status(model.challenge)), Ui.text(ch_buttons)])]
+    }
     detail = match by_petname(model.contacts, model.selected) {
         Ok(c) => [Ui.card(c.petname, List.map(detail_lines(model.contacts, c), Ui.text))]
         Err(_) => []
@@ -654,15 +891,30 @@ layout = |model, _w, _h| {
                 Ui.text("Your petnames always win; names others suggest are marked as theirs."),
                 Ui.card("Book", [Ui.list("unordered", items)]),
             ],
-            List.concat(detail, [Ui.text("Status: ${model.last_msg}")]),
+            List.concat(challenge_card, List.concat(detail, [Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)])),
         )),
     ])
     Ui.render_json(
-        Ui.doc("Contacts", root, [
-            Ui.action("list", "list", "List contacts"),
-            Ui.action("export", "export all", "Export all as vCard"),
-            Ui.action("import", "import", "Import a vCard"),
-        ]),
+        Ui.doc("Contacts", root, List.concat(
+            [
+                Ui.action("list", "list", "List contacts"),
+                Ui.action("export", "export all", "Export all as vCard"),
+                Ui.action("import", "import", "Import a vCard"),
+                Ui.action("reset", "reset", "Reset contacts"),
+                Ui.action("help", "help", "Show help"),
+            ],
+            if model.challenge.phase == "off" {
+                []
+            } else {
+                [
+                    Ui.action("play", "play", "Play challenge"),
+                    Ui.action("answer", "answer", "Answer"),
+                    Ui.action("hint", "hint", "Hint (-25 pts)"),
+                    Ui.action("next", "next", "Next round"),
+                    Ui.action("quit", "quit", "Quit challenge"),
+                ]
+            },
+        )),
     )
 }
 
@@ -670,7 +922,12 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     mode = if model.importing { " importing" } else { "" }
     header = "CONTACTS ${List.len(model.contacts).to_str()}${mode}"
-    Line.format_lines(List.concat([header], Str.split_on(model.last_msg, "\n")))
+    challenge_lines = if model.challenge.phase == "off" {
+        []
+    } else {
+        [ch_status(model.challenge), ch_buttons]
+    }
+    Line.format_lines(List.concat(List.concat([header], Str.split_on(model.last_msg, "\n")), challenge_lines))
 }
 
 ## ---- records, snapshot, restore ----------------------------------------------
@@ -711,14 +968,73 @@ records = |model| encode_or_empty(
 wants : Model -> Str
 wants = |_model| "{}"
 
+## While the challenge is off the snapshot is byte-identical to the
+## pre-challenge format; a live (or finished) challenge rides along in
+## its own object, and a legacy snapshot without one restores off.
 snapshot : Model -> Str
-snapshot = |model| encode_or_empty(
-    RocJson.Object([
+snapshot = |model| {
+    base = [
         { key: "steps", value: RocJson.Number(model.steps.to_str()) },
         { key: "selected", value: RocJson.String(model.selected) },
         { key: "contacts", value: RocJson.Array(List.map(model.contacts, contact_json)) },
-    ]),
-)
+    ]
+    c = model.challenge
+    fields = if c.phase == "off" {
+        base
+    } else {
+        List.append(base, {
+            key: "challenge",
+            value: RocJson.Object([
+                { key: "phase", value: RocJson.String(c.phase) },
+                { key: "round", value: RocJson.Number(c.round.to_str()) },
+                { key: "score", value: RocJson.Number(c.score.to_str()) },
+                { key: "streak", value: RocJson.Number(c.streak.to_str()) },
+                { key: "lives", value: RocJson.Number(c.lives.to_str()) },
+                { key: "tries", value: RocJson.Number(c.tries.to_str()) },
+                { key: "hinted", value: RocJson.Bool(c.hinted) },
+                { key: "hints", value: RocJson.Number(c.hints.to_str()) },
+                { key: "correct", value: RocJson.Number(c.correct.to_str()) },
+            ]),
+        })
+    }
+    encode_or_empty(RocJson.Object(fields))
+}
+
+ch_cap : U64, U64 -> U64
+ch_cap = |n, cap| if n > cap { cap } else { n }
+
+## A restored challenge is re-checked and clamped the way the book is;
+## anything unrecognised (including a legacy snapshot) restores off.
+ch_restore : RocJson -> Challenge
+ch_restore = |doc| match RocJson.get(doc, "challenge") {
+    Err(_) => ch_off
+    Ok(v) => {
+        phase = str_field(v, "phase")
+        if phase != "ask" and phase != "between" and phase != "won" and phase != "lost" {
+            ch_off
+        } else {
+            round = RocJson.get_number_u64_or(v, "round", 1)
+            lives = ch_cap(RocJson.get_number_u64_or(v, "lives", 3), 3)
+            {
+                phase: if (phase == "ask" or phase == "between") and lives == 0 { "lost" } else { phase },
+                round: if round == 0 { 1 } else { ch_cap(round, 6) },
+                score: ch_cap(RocJson.get_number_u64_or(v, "score", 0), 10000),
+                streak: ch_cap(RocJson.get_number_u64_or(v, "streak", 0), 6),
+                lives,
+                tries: ch_cap(RocJson.get_number_u64_or(v, "tries", 3), 3),
+                hinted: match RocJson.get(v, "hinted") {
+                    Ok(b) => match RocJson.as_bool(b) {
+                        Ok(flag) => flag
+                        Err(_) => Bool.False
+                    }
+                    Err(_) => Bool.False
+                },
+                hints: ch_cap(RocJson.get_number_u64_or(v, "hints", 0), 6),
+                correct: ch_cap(RocJson.get_number_u64_or(v, "correct", 0), 6),
+            }
+        }
+    }
+}
 
 ## Restore re-checks every contact the way `add` would, so a damaged or
 ## hand-edited snapshot cannot smuggle in a duplicate key or petname.
@@ -757,6 +1073,7 @@ restore = |text| match RocJson.decode(text) {
             importing: Bool.False,
             card: [],
             steps: RocJson.get_number_u64_or(doc, "steps", 0),
+            challenge: ch_restore(doc),
             last_msg: "RESTORED ${List.len(contacts).to_str()} contacts",
         }
     }
@@ -857,3 +1174,69 @@ expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect Str.contains(view(run(["add ${alice} alice", "show alice"])), "fingerprint k7x9-m2p4-q8r3-s6t1 unverified")
 expect !Line.has_escape(stdio_view(run(["add ${alice} alice", "note alice \u(001b)[31mred"])))
 expect Str.contains(records(run(["add ${alice} alice"])), "\"petname\":\"alice\"")
+
+## UX conformance oracle: help/usage preserve state without leaking across mutations; reset/clear restore init(0); semantic view exposes help and reset.
+expect {
+    m_added = run(["add ${alice} alice", "verify alice k7x9-m2p4"])
+    m_help = update(m_added, 1, "help")
+    m_usage = update(m_added, 1, "usage")
+    m_after = update(m_help, 1, "list")
+    m_reset = update(m_added, 1, "reset")
+    m_clear = update(m_added, 1, "clear")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and m_help.contacts == m_added.contacts
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and m_reset.contacts == []
+    and m_reset.selected == ""
+    and m_reset.last_msg == "READY contacts"
+    and m_clear.contacts == []
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
+}
+
+## Arcade challenge: a clean sweep wins with grade S (100+160+220+280+340+450).
+expect {
+    m = run(["play", "answer mira", "next", "answer theo", "next", "answer k7x9-m2p4", "next", "guess clash", "next", "answer 8", "next", "answer unverified"])
+    m.challenge.phase == "won" and m.challenge.score == 1550 and m.challenge.correct == 6 and Str.contains(m.last_msg, "CHALLENGE WIN") and Str.contains(m.last_msg, "grade S")
+}
+## Three failed rounds spend all three lives and lose, with DANGER on the way.
+expect {
+    hurt = run(["challenge", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope"])
+    m = run(["challenge", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope"])
+    Str.contains(hurt.last_msg, "DANGER") and hurt.challenge.lives == 1
+    and m.challenge.phase == "lost" and m.challenge.lives == 0 and Str.contains(m.last_msg, "CHALLENGE LOSE")
+}
+## A hint costs 25 points from the round award; wrong answers spend tries.
+expect {
+    wrong = run(["play", "answer theo"])
+    m = run(["play", "hint", "answer mira"])
+    Str.contains(wrong.last_msg, "WRONG") and wrong.challenge.tries == 2 and wrong.challenge.streak == 0
+    and Str.contains(msg_of(["play", "hint"]), "HINT (-25 pts")
+    and m.challenge.score == 75 and m.challenge.hints == 1 and Str.contains(m.last_msg, "CORRECT +75 pts")
+}
+## Challenge state round-trips through snapshot; the book is untouched by play.
+expect {
+    m = run(["add ${alice} alice", "play", "answer mira", "next", "hint"])
+    r = restore(snapshot(m))
+    r.challenge == m.challenge and r.contacts == m.contacts and snapshot(r) == snapshot(m)
+    and Str.contains(snapshot(m), "\"challenge\"")
+}
+## Legacy snapshots carry no challenge and restore off; inactive stays legacy.
+expect {
+    legacy = restore("{\"steps\":2,\"selected\":\"\",\"contacts\":[]}")
+    legacy.challenge.phase == "off"
+    and !Str.contains(snapshot(init(0)), "challenge")
+    and !Str.contains(view(init(0)), "[Play]")
+    and !Str.contains(stdio_view(init(0)), "[Play]")
+}
+## Active challenge shows the button row on both views; quit returns to legacy.
+expect {
+    m = run(["add ${alice} alice", "play"])
+    q = update(m, 1, "quit")
+    Str.contains(view(m), "[Play] [Answer] [Hint] [Next] [Quit]")
+    and Str.contains(stdio_view(m), "[Play] [Answer] [Hint] [Next] [Quit]")
+    and q.challenge.phase == "off" and List.len(q.contacts) == 1
+    and !Str.contains(snapshot(q), "challenge")
+    and Str.contains(msg_of(["play", "next"]), "ERROR answer round 1 first")
+}

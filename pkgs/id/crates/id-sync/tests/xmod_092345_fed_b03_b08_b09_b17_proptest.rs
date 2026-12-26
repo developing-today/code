@@ -13,8 +13,8 @@ use id_sync::federation::slices::b03_replay_guard::{
     FreshnessWindow, PresentedEvent, ReplayError, ReplayGuard,
 };
 use id_sync::federation::slices::b08_sync_scope::{
-    DivergenceKind, Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion,
-    plan_exchange, within_capacity,
+    DivergenceKind, Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion, plan_exchange,
+    within_capacity,
 };
 use id_sync::federation::slices::b09_anti_entropy::{
     Inventory, diverged_objects, divergence, object_digest,

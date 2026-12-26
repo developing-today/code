@@ -56,9 +56,11 @@ dependents (checked against `pkgs/id/Cargo.toml` and `crates/*/Cargo.toml` at
 | `id-android-remote`, `id-pcap`                                                                                 | Internal (non-default)    | Workspace members, not default members: Android remote-drive Iroh session bridge (`id-android-remote`) and ID-PCAP-v1 phase capture archive library (`id-pcap`); no workspace dependents.                                                                                                                                                                                                                |
 | `id-bevy-bridge`, `id-bevy-presenter`                                                                          | Internal (Bevy PoC)       | Workspace members, not default members: Bevy projection bridge (`id-bevy-bridge`, depended on by `id-bevy-presenter`) and Bevy presenter-client reference app (`id-bevy-presenter`).                                                                                                                                                                                                                     |
 
-Standalone firmware (`firmware/`), examples (`examples/`), and benchmarks
-(`benchmarks`) are not public API. Vendored crates (`vendor/p2panda-sync`,
-`vendor/p2panda-encryption`) are third-party code.
+Standalone firmware (`firmware/`), examples (`examples/`, including the four
+non-default `examples/flock-*` workspace members), and benchmarks (`benchmarks`)
+are not public API. Vendored crates (`vendor/p2panda-sync`,
+`vendor/p2panda-encryption`, `vendor/kdl`) are third-party code excluded from
+the workspace.
 
 Rustdoc coverage on public items is about 99% in `id-core` and the root
 crate. `missing_docs = "warn"` is set in both `Cargo.toml` files. DES-3: this chapter's module map once followed the pre-split single-crate layout and pointed at paths that no longer exist; it now follows the workspace layout at `06450991e33` (`crates/id-cli/src/cli/`, `crates/id-sync/src/protocol.rs`, `crates/id-store/src/store.rs`, `crates/id-core/src/tuple.rs`, `crates/id-web/src/`, `web/src/`).
@@ -81,14 +83,16 @@ Implements the command handlers the parser dispatches to; see [Command Layer](#c
 
 Defines the P2P request/response protocol between nodes. Uses Iroh's RPC mechanism with custom `MetaRequest`/`MetaResponse` types serialized as postcard-encoded bytes. The ALPN is `/iroh-meta/3` (`META_ALPN`).
 
-Key message types:
+Key message types (`MetaRequest`, 21 variants):
 
-- `Put`/`Get` — file transfer
+- `Put`/`PutReplacing`/`Get`/`Send` — file registration, atomic hash-based replacement (#20214), lookup, and server-to-server transfer (#5345)
 - `List` — enumerate remote files
-- `Find`/`Search` — pattern-based file lookup
+- `Find`/`FindWindow` — ranked name/hash lookup and bounded window or count queries
 - `Rename`/`Copy`/`Delete` — file management
-- `SetTag`/`DelTag`/`GetTags`/`SearchTags` — metadata operations (SearchTags uses structured query syntax)
-- `MigrateTags` — add name/file auto-tags to all existing files
+- `SetTag`/`DelTag`/`GetTags`/`SearchTags` — metadata operations (`SearchTags` uses structured query syntax)
+- `MigrateTags` — add `name`/`file` auto-tags to all existing files
+- `ListPeers`/`Whoami`/`AbuseCounters` — gossip peer discovery, node identity and write-gate check, and read-only per-endpoint abuse counters
+- `Publish`/`Unpublish`/`ListPublications` — operator-only dynamic world publications (#2147)
 
 ### Store (`crates/id-store/src/store.rs`)
 
@@ -358,10 +362,10 @@ The project uses Nix flakes for reproducible builds:
 
 ### Build Variants
 
-| Variant | Feature Flag | Assets Required | Output       |
-| ------- | ------------ | --------------- | ------------ |
-| `lib`   | (none)       | No              | CLI binary   |
-| `web`   | `web`        | `web/dist/`     | CLI + web UI |
+| Variant | Feature Flags (`composition/variants.toml`) | Assets Required | Output       |
+| ------- | ------------------------------------------- | --------------- | ------------ |
+| `lib`   | `sandbox-exec`, `world-state` (root default) | No              | CLI binary   |
+| `web`   | `web`, `sandbox-exec`, `ssh`, `world-state` | `web/dist/`     | CLI + web UI |
 
 The build script (`scripts/build.sh`) tracks the current variant beside its Cargo artifacts: under `CARGO_TARGET_DIR` when set (including a broker-leased shared target), or under `target/` otherwise.
 
@@ -380,41 +384,4 @@ The build script (`scripts/build.sh`) tracks the current variant beside its Carg
 
 Test totals are deliberately not stated: a count is a measurement of one run on one date, and this file records it with its date or not at all. To produce a current count for one layer, run its command and record the summary line with the date and the commit.
 
-Standalone examples (`examples/`, including the four non-default `examples/flock-*` workspace members) and benchmarks (`benchmarks`) are not
-public API. Vendored crates (`vendor/p2panda-sync`, `vendor/p2panda-encryption`, `vendor/kdl`)
-are third-party code excluded from the workspace.
-| Crate                                                                                                          | Classification                 | Notes                                                                                                                                                                                                                                                    |
-| -------------------------------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id` (root, `src/`)                                                                                            | Public facade and binary       | Re-exports the workspace API at historical `id::` paths; command parsing and dispatch are implemented in `id-cli`.                                                                                                                                       |
-| `id-core`                                                                                                      | Shared core                    | Depended on by 18 sibling crates and the root. The facade re-exports a selected subset; it also includes `admission_gate`, `migration_control`, `petname`, `world_presentation`, and feature-gated `qr`. See `src/lib.rs` for the authoritative list.    |
-| `id-caps`, `id-store`, `id-events`, `id-groups`, `id-sync`, `id-worlds`, `id-directory`, `id-web`, `id-grants` | Internal                       | Used only by sibling crates and the root. `id-grants` implements selective-sharing grants (units, subjects, operations, delegation, revocation).                                                                                                         |
-| `id-cli`                                                                                                       | Internal (binary)              | Only the root depends on it.                                                                                                                                                                                                                             |
-| `id-config`                                                                                                    | Internal                       | Production dependency of `id-client`; the facade also lists it as a dev-dependency for invariant tests (`tests/config_invariants.rs`).                                                                                                                   |
-| `id-currency-registry`, `id-transport-nats`                                                                    | Internal                       | Only the root depends on them. `id-transport-nats` provides a NATS JetStream-shaped ordered-stream adapter behind the message-stream port (contract proof only, no NATS client).                                                                         |
-| `id-render`                                                                                                    | Internal compiler library      | Rendering-pipeline compiler core: semantic-markup parsing and vocabulary validation, with composition/lowering/emission stages. Depended on by `id-web`, `id-platform-html`, `id-platform-gopher`, and `id-platform-gemini`.                             |
-| `id-platform-html`, `id-platform-gopher`, `id-platform-gemini`                                                 | Internal platform servers      | Standalone semantic HTML5 + WASM, RFC 1436 Gopher, and TLS Gemini (`gemini://`) platform servers for pure Roc apps; depended on by `id-cli` (and `id-platform-html` by the Gopher and Gemini platforms).                                                 |
-| `id-import-notion`, `id-import-local`, `id-import-atproto`                                                     | Internal importer libraries    | Default workspace members for Notion, local text companion, and read-only AT Protocol (`did:plc`/`did:web`, CAR/MST) intake manifests and ingest. Nothing in the workspace depends on them.                                                              |
-| `id-client`, `id-pg`, `id-bridge-irc`                                                                          | Internal integration libraries | Default workspace members for the native Android client facade (`id-client`), Postgres-over-HTTP (PostgREST) adapter (`id-pg`), and IRC reference bridge core (`id-bridge-irc`). Nothing in the workspace depends on them.                               |
-| `id-native-shell`, `id-hw-shell`, `id-tui-shell`                                                               | Internal (app, non-default)    | Workspace members, but not default members; nothing depends on them. `id-native-shell` and `id-hw-shell` production-depend on the facade (`id-native-shell` rejects `--help` and unknown flags; it has no `--version` option); `id-tui-shell` is the TUI shell. |
-| `id-pcap`, `id-android-remote`, `id-bevy-bridge`, `id-bevy-presenter`                                          | Internal (non-default)         | Non-default workspace members for ID-PCAP-v1 phase captures (`id-pcap`), Android Iroh remote-drive bridge (`id-android-remote`), and Bevy world projection bridge and 2D presenter-client (`id-bevy-bridge`, depended on by `id-bevy-presenter`).          |
-| `firmware` (`pkgs/id/firmware/`)                                                                               | Internal (non-default)         | Non-default workspace member: ESP32 firmware skeleton speaking the closed-subset protocol against the `FakeBroker` conformance harness.                                                                                                                  |
-| Variant | Feature Flags (`composition/variants.toml`) | Assets Required | Output       |
-| ------- | ------------------------------------------- | --------------- | ------------ |
-| `lib`   | `sandbox-exec`, `world-state` (root default) | No              | CLI binary   |
-| `web`   | `web`, `sandbox-exec`, `ssh`, `world-state` | `web/dist/`     | CLI + web UI |
-| Crate | Classification | Notes |
-| --- | --- | --- |
-| `id` (root, `src/`) | Public facade and binary | Re-exports the workspace API at historical `id::` paths; command parsing and dispatch are implemented in `id-cli`. |
-| `id-core` | Shared core | Depended on by 18 sibling crates and the root. The facade re-exports a selected subset; it also includes `admission_gate`, `migration_control`, `petname`, `world_presentation`, and feature-gated `qr`. See `src/lib.rs` for the authoritative list. |
-| `id-caps`, `id-store`, `id-events`, `id-groups`, `id-sync`, `id-worlds`, `id-directory`, `id-web`, `id-grants` | Internal | Core platform libraries used by sibling crates and the root (`id-grants` provides the selective-sharing grant model). |
-| `id-cli` | Internal (binary) | Only the root depends on it. |
-| `id-config` | Internal | Production dependency of `id-client`; also listed as a root dev-dependency for invariant tests (`tests/config_invariants.rs`). |
-| `id-currency-registry`, `id-transport-nats` | Internal | Root dependencies (`id-transport-nats` is the in-memory NATS JetStream-shaped message-stream port contract model). |
-| `id-render` | Internal compiler library | Rendering-pipeline compiler core (semantic-markup parsing, vocabulary validation, composition/lowering/emission); depended on by `id-platform-html`, `id-platform-gopher`, `id-platform-gemini`, and `id-web`. |
-| `id-platform-html`, `id-platform-gopher`, `id-platform-gemini` | Internal platform servers | Standalone protocol servers and web-compat gateways for pure Roc apps; depended on by `id-cli` (with `id-platform-gemini` and `id-platform-gopher` also depending on `id-platform-html`). |
-| `id-client` | Internal client facade | Client-only Rust facade for the native Android client v1; depends only on client-safe leaves (`id-core`, `id-caps`, `id-config`, `id-store`, `id-events`, `id-groups`, `id-sync`, `id-directory`). |
-| `id-native-shell`, `id-hw-shell`, `id-tui-shell` | Internal shell apps | Workspace members, not default members; nothing depends on them. `id-native-shell` and `id-hw-shell` depend on the root facade (`id-native-shell` rejects `--help` and unknown flags and has no `--version`); `id-tui-shell` is the text-native terminal shell. |
-| `id-android-remote`, `id-bevy-bridge`, `id-bevy-presenter` | Internal non-default clients | Workspace members, not default members: Iroh Android remote-drive bridge (`id-android-remote`) and Bevy world projection bridge/presenter (`id-bevy-presenter` depends on `id-bevy-bridge`). |
-| `id-bridge-irc`, `id-pcap`, `id-pg` | Internal integrations | IRC reference bridge core (`id-bridge-irc`), ID-PCAP-v1 phase-capture archive library (`id-pcap`), and PostgREST foreign data-store adapter (`id-pg`). |
-| `id-import-notion`, `id-import-local`, `id-import-atproto` | Internal importer libraries | Maintained importers for Notion manifests, local text companions, and read-only AT Protocol repositories; nothing depends on them. |
 `just test-nix` (`nix flake check`, 50 checks on `x86_64-linux` when measured on 2026-11-23 by the method above) runs everything — all test layers above are included. See [`doc/testing-architecture`](../../doc/2026-03-29T00-00-00Z_reference_testing_architecture/2026-03-29T00-00-00Z_reference_testing_architecture.md) for the complete testing reference.

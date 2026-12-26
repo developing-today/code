@@ -63,16 +63,16 @@
 - **Dedupe evidence**: Checked open `id-worlds` issues (`#21542` covers two-plane ECS execution, not the Cells B3/S23 snapshot-recreation fixture).
 - **Acceptance sketch**:
   1. Add the B3/S23 blinker integration test asserting bit-identical generations before and after snapshot + ECS recreation.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0033` | 2 | **Clustered -> Packet Y3-A** | Adapter certification fixture pack (`#5814` §7): pinned fixtures for frame schema, version negotiation, carrier framing, WSS/HTTPS, WebRTC/TCP-TLS/IPC, relay/auth. |
-| `IDEA-0189` | 3 | **Clustered -> Packet Y3-B** | Evaluate alternative privacy/mesh transports beyond iroh (`nym`, `Veilid`, `Tor`, `Mycelium`, `Yggdrasil`, `tinc`, `headscale`/`tailscale`). |
-| `IDEA-0191` | 3 | **Flagged: open research direction** | BitTorrent-style chunk retrieval for large graph objects — explicitly marked "not adopted and not shipped"; evaluate against `bao-tree` (`IDEA-0643`) before filing. |
-| `IDEA-0194` | 3 | **Clustered -> Packet Y3-D** | Cells deterministic cellular simulation (B3/S23 blinker fixture reproducing identical generations after snapshot, ECS recreation, and stepping). |
-| `IDEA-0203` | 3 | **Clustered -> Packet Y3-B** | Live MCP client/server surface for agents (stdio/HTTP server endpoint, transport, 1-to-1 MCP/bridge/world session binding, `#6300`). |
-| `IDEA-0217` | 3 | **Clustered -> Packet Y3-A** | Transport negotiation and fallback ordering with deadlines, budgets, and per-peer memory (`#5791`, zero probing theatre). |
-| `IDEA-0460` | 3 | **Clustered -> Packet Y3-A** | Implement `CarrierMode::HttpsLongPoll` (30s RFC 6202 timeout using existing unused keepalive frame). |
-| `IDEA-0573` | 2 | **Deduped -> open `#21531`** | WGPS Confidential Sync (PIO + 3D-RBSR) and CapTP pipelining (`/id-captp/1`) over iroh 1.x is verbatim `#21531`. |
-| `IDEA-0594` | 2 | **Deduped -> open `#21548`** | Canonical wire-invariant envelope (`ID-ENV/1`) over `#5808` postcard schema with signed asymmetric `reply_route` is verbatim `#21548`. |
-| `IDEA-0595` | 2 | **Clustered -> Packet Y3-B** | Long-tail transport adapter wave (live MQTT v5, MCP wire daemon, IRCv3, Tor v3, Noise/Veilid, SMTP/IMAP, ActivityPub/ATProto under `config/transport-adapters/registry.json`). |
-| `IDEA-0644` | 3 | **Clustered -> Packet Y3-C** | Low-latency live audio and voice transport over QUIC Opus / Media over QUIC (MoQ) with WebRTC bridge and explicit recording-consent disclosure. |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0033` | 2 | **Clustered -> Packet Y3-A** | Adapter certification fixture pack (`#5814` §7): pinned fixtures for frame schema, version negotiation, carrier framing, WSS/HTTPS, WebRTC/TCP-TLS/IPC, relay/auth. |
+     | `IDEA-0189` | 3 | **Clustered -> Packet Y3-B** | Evaluate alternative privacy/mesh transports beyond iroh (`nym`, `Veilid`, `Tor`, `Mycelium`, `Yggdrasil`, `tinc`, `headscale`/`tailscale`). |
+     | `IDEA-0191` | 3 | **Flagged: open research direction** | BitTorrent-style chunk retrieval for large graph objects — explicitly marked "not adopted and not shipped"; evaluate against `bao-tree` (`IDEA-0643`) before filing. |
+     | `IDEA-0194` | 3 | **Clustered -> Packet Y3-D** | Cells deterministic cellular simulation (B3/S23 blinker fixture reproducing identical generations after snapshot, ECS recreation, and stepping). |
+     | `IDEA-0203` | 3 | **Clustered -> Packet Y3-B** | Live MCP client/server surface for agents (stdio/HTTP server endpoint, transport, 1-to-1 MCP/bridge/world session binding, `#6300`). |
+     | `IDEA-0217` | 3 | **Clustered -> Packet Y3-A** | Transport negotiation and fallback ordering with deadlines, budgets, and per-peer memory (`#5791`, zero probing theatre). |
+     | `IDEA-0460` | 3 | **Clustered -> Packet Y3-A** | Implement `CarrierMode::HttpsLongPoll` (30s RFC 6202 timeout using existing unused keepalive frame). |
+     | `IDEA-0573` | 2 | **Deduped -> open `#21531`** | WGPS Confidential Sync (PIO + 3D-RBSR) and CapTP pipelining (`/id-captp/1`) over iroh 1.x is verbatim `#21531`. |
+     | `IDEA-0594` | 2 | **Deduped -> open `#21548`** | Canonical wire-invariant envelope (`ID-ENV/1`) over `#5808` postcard schema with signed asymmetric `reply_route` is verbatim `#21548`. |
+     | `IDEA-0595` | 2 | **Clustered -> Packet Y3-B** | Long-tail transport adapter wave (live MQTT v5, MCP wire daemon, IRCv3, Tor v3, Noise/Veilid, SMTP/IMAP, ActivityPub/ATProto under `config/transport-adapters/registry.json`). |
+     | `IDEA-0644` | 3 | **Clustered -> Packet Y3-C** | Low-latency live audio and voice transport over QUIC Opus / Media over QUIC (MoQ) with WebRTC bridge and explicit recording-consent disclosure. |

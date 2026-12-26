@@ -10,19 +10,19 @@ from the graph and the users profiles chat forums comments apps
 and so on." Key factor, 15:59 CST: **"atlas has classification
 built in — you should expand on that."**
 
-So this filter is a *policy over the existing classification*, not
+So this filter is a _policy over the existing classification_, not
 a new tagging scheme. Nothing here invents a parallel label.
 
 ## 1. The classification that already exists
 
-| Built-in piece | Where | What it says about a chunk |
-| --- | --- | --- |
-| Sensitivity ladder | `atlas-core/src/filters.rs` (`Sensitivity`), stored on chunks / session labels | `public` (shareable) < `internal` (personal) < `private` (local-only) < `sensitive` (secret-bearing). Missing/unknown resolves to `sensitive` — fail closed (`disclosure.rs::chunk_classification`). |
-| Exclusion disposition | `classification.rs` (`ClassificationDisposition`) | `excluded_personal_life` is ineligible in **every** disclosure context, including the owner's own local surface. |
-| Store / tier model | `atlas_manifest` per shard; `atlas-core/src/shards` (`Tier`) | Every shard is a store in a tier: `public`, `internal`, or `secret` (`atlas-core-<tier>-<topic>-<nn>`). The hosted surface's `personal` ceiling never opens the secret tier (`atlas-core-secret-*`). |
-| Manifest dimensions | `classification_manifest` + `generic_labels` (#6228) | A store's manifest declares filter dimensions; `generic_list` dimensions are stamped per session and matched by decoded element, never string matching. Built-in dimensions: kind, client, topics, projects, created_at. |
-| Disclosure contexts | `disclosure.rs` (#12404) | Destination-side ceilings that intersect the caller's grant at the output boundary: fleet-internal ≤ private, hosted-per-user ≤ internal, public-surface ≤ public, local-owner ≤ sensitive. |
-| Corpus scope | `Filters.corpora` (#16880) | Staging-unit ids, enforced at shard selection (filter-before-rank), echoed as `effective_corpora`, and part of every cache key. |
+| Built-in piece        | Where                                                                          | What it says about a chunk                                                                                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sensitivity ladder    | `atlas-core/src/filters.rs` (`Sensitivity`), stored on chunks / session labels | `public` (shareable) < `internal` (personal) < `private` (local-only) < `sensitive` (secret-bearing). Missing/unknown resolves to `sensitive` — fail closed (`disclosure.rs::chunk_classification`).                     |
+| Exclusion disposition | `classification.rs` (`ClassificationDisposition`)                              | `excluded_personal_life` is ineligible in **every** disclosure context, including the owner's own local surface.                                                                                                         |
+| Store / tier model    | `atlas_manifest` per shard; `atlas-core/src/shards` (`Tier`)                   | Every shard is a store in a tier: `public`, `internal`, or `secret` (`atlas-core-<tier>-<topic>-<nn>`). The hosted surface's `personal` ceiling never opens the secret tier (`atlas-core-secret-*`).                     |
+| Manifest dimensions   | `classification_manifest` + `generic_labels` (#6228)                           | A store's manifest declares filter dimensions; `generic_list` dimensions are stamped per session and matched by decoded element, never string matching. Built-in dimensions: kind, client, topics, projects, created_at. |
+| Disclosure contexts   | `disclosure.rs` (#12404)                                                       | Destination-side ceilings that intersect the caller's grant at the output boundary: fleet-internal ≤ private, hosted-per-user ≤ internal, public-surface ≤ public, local-owner ≤ sensitive.                              |
+| Corpus scope          | `Filters.corpora` (#16880)                                                     | Staging-unit ids, enforced at shard selection (filter-before-rank), echoed as `effective_corpora`, and part of every cache key.                                                                                          |
 
 ## 2. Drew's three classes, in classification terms
 
@@ -30,11 +30,11 @@ A Launchpad search (destination: the signed-in user's own
 Launchpad) may return a chunk **iff** its effective classification
 satisfies exactly one of:
 
-| Class | Predicate over built-in classification |
-| --- | --- |
-| **public-github** | source class = GitHub **and** sensitivity = `public` |
-| **graph-internal** | source class = ID graph **and** sensitivity ≤ `internal` |
-| **own** | stamped owner = the requesting user's graph identity **and** sensitivity ≤ `private` |
+| Class              | Predicate over built-in classification                                               |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| **public-github**  | source class = GitHub **and** sensitivity = `public`                                 |
+| **graph-internal** | source class = ID graph **and** sensitivity ≤ `internal`                             |
+| **own**            | stamped owner = the requesting user's graph identity **and** sensitivity ≤ `private` |
 
 …**and** it is not `excluded_personal_life`, **and** its
 sensitivity is not `sensitive`. The secret tier is excluded twice
@@ -54,7 +54,7 @@ classification; see §3).
 
 ## 3. The expansion: ownership as a classification dimension
 
-The built-in classification does not record *whose* a session or
+The built-in classification does not record _whose_ a session or
 chunk is. That is the one gap, and it is filled by expanding the
 classification itself (#30923), through the manifest system's own
 mechanism:
@@ -127,7 +127,7 @@ all derive from the one filtered candidate set.
   shape as the existing hosted-per-user path. Hardening —
   id-hosted-issued identity tokens the door verifies instead of an
   app assertion — is recorded on #30921 as follow-on; it changes
-  who may *assert* an identity, never what Atlas *enforces* for
+  who may _assert_ an identity, never what Atlas _enforces_ for
   one.
 
 ## 5. Fail-closed edge cases (the negative-test list)
@@ -136,7 +136,7 @@ all derive from the one filtered candidate set.
    fails; source classes don't admit private → **withheld**.
 2. User B's internal forum post in the graph — admitted, and that
    is correct: graph-internal is a named class; the exclusion in
-   Drew's spec is other users' *private* content.
+   Drew's spec is other users' _private_ content.
 3. A secret-tier chunk, however it reached the candidate pool
    (mis-tiered store, stale cache) → sensitivity `sensitive` →
    **withheld**.

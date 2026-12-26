@@ -28,7 +28,9 @@ struct MapStillSource {
 
 impl StillSource for MapStillSource {
     fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
-        self.blobs.get(content).map(|bytes| Cow::Borrowed(bytes.as_slice()))
+        self.blobs
+            .get(content)
+            .map(|bytes| Cow::Borrowed(bytes.as_slice()))
     }
 }
 

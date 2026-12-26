@@ -8,7 +8,11 @@ Use the image width and height in whole pixels from 1 to 999999, then the printa
 
 Both layouts preserve the original aspect ratio. Crop percentages express the total removed from the named dimension across both edges. Size and loss estimates round to hundredths. Density rounds down to whole pixels per inch. All comparisons use exact input ratios before rounding.
 
-The web, world and line hosts share the same pure Roc logic. Use `example` to load the sample or `reset` to clear it. A snapshot stores the last valid command in normalized form. Rejected inputs retain that save.
+The web, world and line hosts share the same pure Roc logic. Use `example` to load the sample or `reset` to clear it — `reset` asks for a confirming second `reset` before it wipes the calculation, workspace and any game, and any other command cancels. Command words are case-insensitive (`Challenge`, `HINT`, `Print ...` all work; preset names keep their case), and every rejected command explains what was wrong. A snapshot stores the last valid command in normalized form. Rejected inputs retain that save.
+
+## Challenge mode
+
+Type `challenge` for six escalating rounds of print math: fit resolution, fitted height, crop loss, fill resolution, pixels needed for a target ppi, and a hard fill resolution. The view declares a state-aware `Buttons:` row of exact commands the parser accepts — while a round is unanswered it offers three `answer <n>` buttons (so the game is playable button-only), plus `hint` while a hint is still buyable, `help` and `reset`; after answering it offers `next`. You can also answer with a whole number (`answer 360` or just `360`); fitted heights and crop losses are answered in hundredths (6.67 in = `667`, 16.67% = `1667`). Correct answers earn 100–350 points (more on later runs) plus a streak bonus; wrong answers cost 50 points and one of three lives, with a DANGER warning on the last life. `hint` gives the formula and a range and costs 30 points from the round's award (or adds 30 to the wrong-answer penalty), so it is never free at a low score. `next` advances after answering, and after game over it starts a harder run with different numbers; typing `challenge` mid-game asks for confirmation before abandoning the run for the next one, and the host seed offsets the starting run, so there is no single memorisable order. Four or more wins is a win, graded S/A/B/C/D/F. While a round is unanswered the calculator and workspace are locked and any loaded calculation is hidden, so the sample or a preset cannot leak the answer; they unlock once the round is answered, and snapshots preserve a game in progress (forged snapshots that describe unreachable scores, lives or wins are rejected).
 
 ## Workspace commands
 
@@ -20,7 +24,7 @@ The web, world and line hosts share the same pure Roc logic. Use `example` to lo
 
 ## Platforms and build
 
-`app.toml` (`id = "print-fit"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/print-fit`) declares all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, and `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 14 inline `expect` checks).
+`app.toml` (`id = "print-fit"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/print-fit`) declares all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, and `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 32 inline `expect` checks).
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
@@ -30,3 +34,20 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

@@ -88,19 +88,19 @@
 - **Acceptance sketch**:
   1. Add visibility-scope declarations to asset slot bindings and enforce zero-broadcast for `local-only` bindings.
   2. Enforce `WriterSet` trust filtering on `opt-in-peers` fetches and expose viewer override toggles.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Landed Code |
-| --- | --- | --- | --- |
-| `IDEA-0070` | 3 | **Clustered -> Packet C4-D** | Group-commit batching for world journal durable-append ceiling (~193 appends/s unbatched vs 2,000 appends/s target). |
-| `IDEA-0071` | 3 | **Clustered -> Packet C4-E** | Hostable-by-anyone portable import (independent host verifies chain, negotiates capabilities, serves peer without central backstop). |
-| `IDEA-0078` | 3 | **Clustered -> Packet C4-C** | Program update apply act, migration probe, apply-time quota re-check, install event, and signed bundle changelog metadata (`#8546` remainder). |
-| `IDEA-0084` | 3 | **Clustered -> Packet C4-B** | World capability ceilings with operator CLI controls (not config-only). |
-| `IDEA-0085` | 3 | **Clustered -> Packet C4-C** | World function host crash recovery, in-flight draining on swap, per-function budgets, and persistence. |
-| `IDEA-0086` | 3 | **Clustered -> Packet C4-B** | World isolation modes and named file-scoped cross-world writes. |
-| `IDEA-0556` | 2 | **Deduped -> open `#21498`** | Isolated `fs.scoped` (`cap-std`/`openat2`) and `fs.host.explicit` escape hatch is already filed as `#21498`. |
-| `IDEA-0582` | 2 | **Deduped -> open `#21498`** | Compound-risk `fs.scoped` + `http.fetch` exfiltration disclosure is already filed as part of `#21498`. |
-| `IDEA-0607` | 3 | **Clustered -> Packet C4-F** | Three-scope asset substitution visibility rules (`local-only`, `opt-in-peers`, `world-broadcast`) and viewer overrides. |
-| `IDEA-0615` | 2 | **Clustered -> Packet C4-A** | Partially landed in `id-caps/src/composition_purity.rs` (1,795 lines) & closed `#18744`; finish 6-level `PurityLevel` lattice mapping across all production providers. |
-| `IDEA-0619` | 3 | **Clustered -> Packet C4-A** | Level 5 (`FetchImpure`) declarative `[[purity.fetch_allow]]` manifest policy & optional fetch-response recording (`id-caps/src/http_fetch_url.rs`). |
-| `IDEA-0621` | 3 | **Clustered -> Packet C4-A** | `app.toml` / `world.toml` `purity_level` schema, `used_caps` admission gate, and transposition invariance. |
-| `IDEA-0622` | 3 | **Clustered -> Packet C4-A** | Static & runtime `Embed` non-interference and shared-channel breach detector (Breach Conditions B1–B3). |
-| `IDEA-0653` | 3 | **Clustered -> Packet C4-A** | Purity-envelope regression gate and per-slot diff badges for embedded worlds (`WorldPurityVector`). |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Landed Code |
+     | --- | --- | --- | --- |
+     | `IDEA-0070` | 3 | **Clustered -> Packet C4-D** | Group-commit batching for world journal durable-append ceiling (~193 appends/s unbatched vs 2,000 appends/s target). |
+     | `IDEA-0071` | 3 | **Clustered -> Packet C4-E** | Hostable-by-anyone portable import (independent host verifies chain, negotiates capabilities, serves peer without central backstop). |
+     | `IDEA-0078` | 3 | **Clustered -> Packet C4-C** | Program update apply act, migration probe, apply-time quota re-check, install event, and signed bundle changelog metadata (`#8546` remainder). |
+     | `IDEA-0084` | 3 | **Clustered -> Packet C4-B** | World capability ceilings with operator CLI controls (not config-only). |
+     | `IDEA-0085` | 3 | **Clustered -> Packet C4-C** | World function host crash recovery, in-flight draining on swap, per-function budgets, and persistence. |
+     | `IDEA-0086` | 3 | **Clustered -> Packet C4-B** | World isolation modes and named file-scoped cross-world writes. |
+     | `IDEA-0556` | 2 | **Deduped -> open `#21498`** | Isolated `fs.scoped` (`cap-std`/`openat2`) and `fs.host.explicit` escape hatch is already filed as `#21498`. |
+     | `IDEA-0582` | 2 | **Deduped -> open `#21498`** | Compound-risk `fs.scoped` + `http.fetch` exfiltration disclosure is already filed as part of `#21498`. |
+     | `IDEA-0607` | 3 | **Clustered -> Packet C4-F** | Three-scope asset substitution visibility rules (`local-only`, `opt-in-peers`, `world-broadcast`) and viewer overrides. |
+     | `IDEA-0615` | 2 | **Clustered -> Packet C4-A** | Partially landed in `id-caps/src/composition_purity.rs` (1,795 lines) & closed `#18744`; finish 6-level `PurityLevel` lattice mapping across all production providers. |
+     | `IDEA-0619` | 3 | **Clustered -> Packet C4-A** | Level 5 (`FetchImpure`) declarative `[[purity.fetch_allow]]` manifest policy & optional fetch-response recording (`id-caps/src/http_fetch_url.rs`). |
+     | `IDEA-0621` | 3 | **Clustered -> Packet C4-A** | `app.toml` / `world.toml` `purity_level` schema, `used_caps` admission gate, and transposition invariance. |
+     | `IDEA-0622` | 3 | **Clustered -> Packet C4-A** | Static & runtime `Embed` non-interference and shared-channel breach detector (Breach Conditions B1–B3). |
+     | `IDEA-0653` | 3 | **Clustered -> Packet C4-A** | Purity-envelope regression gate and per-slot diff badges for embedded worlds (`WorldPurityVector`). |

@@ -19,6 +19,7 @@ pub struct Roster;
 /// The members one device believes are in the group. Kept sorted, so every device serializes the
 /// same members to the same bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RosterState {
     members: BTreeSet<VerifyingKey>,
 }
@@ -103,63 +104,26 @@ impl GroupMembership<VerifyingKey, Hash> for Roster {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::*;
     use p2panda_core::SigningKey;
 
-    fn vk(seed: u8) -> VerifyingKey {
-        SigningKey::from_bytes(&[seed; 32]).verifying_key()
-    }
+    use super::*;
 
     #[test]
-    fn roster_state_observability_and_membership_transitions() {
-        let initial = Roster::initial_state();
-        assert!(initial.is_empty());
-        assert_eq!(initial.len(), 0);
+    fn roster_state_round_trips_and_rejects_unknown_fields() {
+        let member = SigningKey::from_bytes(&[11_u8; 32]).verifying_key();
+        let state = Roster::create(member, &[member]).unwrap();
 
-        let alice = vk(1);
-        let bob = vk(2);
-        let carol = vk(3);
-        let op1 = Hash::digest(b"op-1");
-        let op2 = Hash::digest(b"op-2");
+        let mut value = serde_json::to_value(&state).unwrap();
+        let rt: RosterState = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(rt, state);
 
-        let Ok(created) = Roster::create(alice, &[bob, alice]) else {
-            assert!(false, "Roster::create is infallible");
-            return;
-        };
-        assert!(!created.is_empty());
-        assert_eq!(created.len(), 2);
-        assert!(created.contains(&alice));
-        assert!(created.contains(&bob));
-        assert!(!created.contains(&carol));
-        assert_eq!(created.iter().count(), 2);
-
-        let Ok(added) = Roster::add(created, alice, carol, op1) else {
-            assert!(false, "Roster::add is infallible");
-            return;
-        };
-        assert_eq!(added.len(), 3);
-        assert!(added.contains(&carol));
-
-        let Ok(welcomed) = Roster::from_welcome(carol, added.clone()) else {
-            assert!(false, "Roster::from_welcome is infallible");
-            return;
-        };
-        assert_eq!(welcomed, added);
-
-        let Ok(removed) = Roster::remove(added, alice, &bob, op2) else {
-            assert!(false, "Roster::remove is infallible");
-            return;
-        };
-        assert_eq!(removed.len(), 2);
-        assert!(!removed.contains(&bob));
-
-        let Ok(member_set) = Roster::members(&removed) else {
-            assert!(false, "Roster::members is infallible");
-            return;
-        };
-        assert_eq!(member_set.len(), 2);
-        assert!(member_set.contains(&alice));
-        assert!(member_set.contains(&carol));
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("shadow_member".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<RosterState>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
     }
 }

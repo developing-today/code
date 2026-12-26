@@ -8,6 +8,7 @@ failures alert, consumers are notified on lock/unlock transitions
 plaintext secret ever lands in the audit record. Pure core; the
 live keyring stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -31,17 +32,25 @@ def validate(items) -> list:
     for a in items:
         p = f"{a.keyring}:"
         if a.attempts_recorded < a.attempts_total:
-            f.append(f"{p} unlock attempts unrecorded "
-                     f"({a.attempts_recorded}/{a.attempts_total})")
+            f.append(
+                f"{p} unlock attempts unrecorded "
+                f"({a.attempts_recorded}/{a.attempts_total})"
+            )
         if not a.sequence_gapless:
             f.append(f"{p} audit sequence has gaps")
         if a.consecutive_failures >= MAX_UNALERTED_FAILURES and not a.failure_alerted:
-            f.append(f"{p} {a.consecutive_failures} consecutive unlock failures must alert")
+            f.append(
+                f"{p} {a.consecutive_failures} consecutive unlock failures must alert"
+            )
         if not a.consumers_notified:
             f.append(f"{p} consumers must be notified on lock/unlock transition")
         if a.plaintext_in_record:
             f.append(f"{p} plaintext secret in audit record")
-        if a.attempts_recorded < 0 or a.attempts_total < 0 or a.consecutive_failures < 0:
+        if (
+            a.attempts_recorded < 0
+            or a.attempts_total < 0
+            or a.consecutive_failures < 0
+        ):
             f.append(f"{p} counts cannot be negative")
     return f
 

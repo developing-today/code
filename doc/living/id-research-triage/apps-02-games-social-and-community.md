@@ -75,19 +75,19 @@
 - **Problem statement**: Hardware-constrained embedded presenters need concrete reference slices carrying the touch/rotary verb vocabulary over the semantic surface contract.
 - **Acceptance criteria**:
   1. Deliver the reference embedded presenter slices with documented resource budgets and verb mappings.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0363` | 3 | **Clustered -> Packet A2-B** | Causal history (`History::Causal`) and message-level `Recent` windows for chat (currently narrowing to key epochs / from-join). |
-| `IDEA-0364` | 3 | **Clustered -> Packet A2-B** | Chat v1 (`#2051`) with durable anchors (typed links and durable part selectors into other objects). |
-| `IDEA-0365` | 3 | **Clustered -> Packet A2-D** | Colony oracle: exact one-ore conservation under duplicate committed event delivery. |
-| `IDEA-0366` | 3 | **Clustered -> Packet A2-C** | Curated-board submissions: board-scoped intake role, signed post + intake decision, reversible signed unadmit. |
-| `IDEA-0367` | 3 | **Clustered -> Packet A2-F** | Embedded presenter slices (ESP32 round-panel glance card, Tanmatsu AppFS, e-paper ambient cards, rotary-knob touch verbs). |
-| `IDEA-0372` | 3 | **Clustered -> Packet A2-E** | Mind Map oracle: stable-ID acyclic tree convergence under concurrent opposing parent moves and non-reparenting cross-links. |
-| `IDEA-0374` | 3 | **Clustered -> Packet A2-D** | Orbit Arcade oracle: tick-ordered shooting so pause/resume/frame drops never mint shots and hosts agree on first hit. |
-| `IDEA-0375` | 3 | **Clustered -> Packet A2-C** | Playable board posts with succession saves (pinned package version, reproducible branches, attributable late-arrival forks). |
-| `IDEA-0376` | 3 | **Clustered -> Packet A2-E** | Sketch redo as fresh attributed object (copy-own-stroke with new ID/provenance immune to delayed undo replay). |
-| `IDEA-0377` | 3 | **Clustered -> Packet A2-E** | Sketch offline undo of immutable strokes (exact ordered point list convergence under duplicate delivery). |
-| `IDEA-0485` | 2 | **Deduped -> open `#21455`** | Hidden-information games as privacy witness (poker-class) is covered by `#21455`. |
-| `IDEA-0486` | 2 | **Deduped -> open `#21460` / `#21458`** | Live-query apps over scoped, journaled graph subscriptions are covered by `#21460` and `#21458`. |
-| `IDEA-0490` | 2 | **Clustered -> Packet A2-A** | End-to-end research gatherer as the first real phase-record citizen (`IDEA-0475`). |
-| `IDEA-0603` | 3 | **Deduped -> open `#21553`** | Board, dice, and real-time multiplayer arcade conformance gap games are verbatim `#21553`. |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0363` | 3 | **Clustered -> Packet A2-B** | Causal history (`History::Causal`) and message-level `Recent` windows for chat (currently narrowing to key epochs / from-join). |
+     | `IDEA-0364` | 3 | **Clustered -> Packet A2-B** | Chat v1 (`#2051`) with durable anchors (typed links and durable part selectors into other objects). |
+     | `IDEA-0365` | 3 | **Clustered -> Packet A2-D** | Colony oracle: exact one-ore conservation under duplicate committed event delivery. |
+     | `IDEA-0366` | 3 | **Clustered -> Packet A2-C** | Curated-board submissions: board-scoped intake role, signed post + intake decision, reversible signed unadmit. |
+     | `IDEA-0367` | 3 | **Clustered -> Packet A2-F** | Embedded presenter slices (ESP32 round-panel glance card, Tanmatsu AppFS, e-paper ambient cards, rotary-knob touch verbs). |
+     | `IDEA-0372` | 3 | **Clustered -> Packet A2-E** | Mind Map oracle: stable-ID acyclic tree convergence under concurrent opposing parent moves and non-reparenting cross-links. |
+     | `IDEA-0374` | 3 | **Clustered -> Packet A2-D** | Orbit Arcade oracle: tick-ordered shooting so pause/resume/frame drops never mint shots and hosts agree on first hit. |
+     | `IDEA-0375` | 3 | **Clustered -> Packet A2-C** | Playable board posts with succession saves (pinned package version, reproducible branches, attributable late-arrival forks). |
+     | `IDEA-0376` | 3 | **Clustered -> Packet A2-E** | Sketch redo as fresh attributed object (copy-own-stroke with new ID/provenance immune to delayed undo replay). |
+     | `IDEA-0377` | 3 | **Clustered -> Packet A2-E** | Sketch offline undo of immutable strokes (exact ordered point list convergence under duplicate delivery). |
+     | `IDEA-0485` | 2 | **Deduped -> open `#21455`** | Hidden-information games as privacy witness (poker-class) is covered by `#21455`. |
+     | `IDEA-0486` | 2 | **Deduped -> open `#21460` / `#21458`** | Live-query apps over scoped, journaled graph subscriptions are covered by `#21460` and `#21458`. |
+     | `IDEA-0490` | 2 | **Clustered -> Packet A2-A** | End-to-end research gatherer as the first real phase-record citizen (`IDEA-0475`). |
+     | `IDEA-0603` | 3 | **Deduped -> open `#21553`** | Board, dice, and real-time multiplayer arcade conformance gap games are verbatim `#21553`. |

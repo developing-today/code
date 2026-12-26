@@ -41,8 +41,8 @@ This supplement synthesizes Kubernetes object ownership, finalizer-gated deletio
 
 - [Garbage Collection -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/architecture/garbage-collection/)
 - [Owners and Dependents -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent deletion or stuck GC of cross-namespace resources | Setting `ownerReferences` across namespaces or from a cluster-scoped object to a namespaced owner | Never use cross-namespace `ownerReferences`; monitor `OwnerRefInvalidNamespace` events and use controller finalizers for cross-namespace cleanup |
-| Objects stuck permanently in `Terminating` state | Controller managing a custom `metadata.finalizers` entry is removed or crashed before clearing its finalizer | Ensure finalizer controllers are HA and idempotent; avoid adding finalizers without an active reconciliation loop |
-| Premature parent recreation colliding with live children | Relying on default `Background` deletion when children hold exclusive external resources | Use `Foreground` cascading deletion with `blockOwnerDeletion: true` when children must terminate before the owner disappears |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent deletion or stuck GC of cross-namespace resources | Setting `ownerReferences` across namespaces or from a cluster-scoped object to a namespaced owner | Never use cross-namespace `ownerReferences`; monitor `OwnerRefInvalidNamespace` events and use controller finalizers for cross-namespace cleanup |
+  | Objects stuck permanently in `Terminating` state | Controller managing a custom `metadata.finalizers` entry is removed or crashed before clearing its finalizer | Ensure finalizer controllers are HA and idempotent; avoid adding finalizers without an active reconciliation loop |
+  | Premature parent recreation colliding with live children | Relying on default `Background` deletion when children hold exclusive external resources | Use `Foreground` cascading deletion with `blockOwnerDeletion: true` when children must terminate before the owner disappears |

@@ -2,11 +2,26 @@
 // has, and semantic-fallback.mjs supplies verified fallback descriptors and
 // safe schema-driven resolution for every remaining default_surface="semantic" app.
 import { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs } from "./semantic-fallback.mjs";
-import { jobCommands } from "./tools.mjs";
+import { jobCommands, safeText } from "./tools.mjs";
 
 export { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs };
 
 let formSeq = 0;
+
+function safeErrorMessage(err, fallback = "Command failed.") {
+  if (err === null || err === undefined) return fallback;
+  try {
+    if (typeof err === "string") return err.trim() || fallback;
+    if (typeof err === "object") {
+      const msg = safeText(err.message, "").trim();
+      if (msg && msg !== "[object Object]") return msg;
+    }
+    const text = safeText(err, "").trim();
+    return text && text !== "[object Object]" ? text : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function isCoarsePointer() {
   try {
@@ -18,9 +33,15 @@ function isCoarsePointer() {
 
 /** The kind of input that suits a field's starting value. */
 export function fieldType(field) {
-  const { start, colour, options, large } = field && typeof field === "object" ? field : {};
-  const text = start === null || start === undefined ? "" : String(start);
-  if (options) return "select";
+  let start, colour, options, large;
+  if (field && typeof field === "object") {
+    try { start = field.start; } catch { start = undefined; }
+    try { colour = field.colour; } catch { colour = false; }
+    try { options = field.options; } catch { options = undefined; }
+    try { large = field.large; } catch { large = false; }
+  }
+  const text = safeText(start);
+  if (Array.isArray(options) && options.length > 0) return "select";
   if (large) return "textarea";
   if (colour) return "color";
   if (/^\d{4}-\d\d-\d\d$/.test(text)) return "date";
@@ -38,11 +59,11 @@ function control(field, value, inputId) {
   if (type === "select") {
     node.replaceChildren(...field.options.map(({ value: option, name }) => new Option(name, option)));
   } else if (type === "textarea") {
-    const startText = field.start === null || field.start === undefined ? "" : String(field.start);
+    const startText = safeText(field.start);
     node.rows = Math.min(6, Math.max(2, startText.split("\n").length));
   } else if (type === "number") {
     // A number field drops what it cannot parse, so keep text and only ask for the number keys.
-    const startText = field.start === null || field.start === undefined ? "" : String(field.start);
+    const startText = safeText(field.start);
     node.type = "text";
     node.inputMode = startText.startsWith("-") ? "text" : "decimal";
   } else {
@@ -58,7 +79,7 @@ function control(field, value, inputId) {
   }
   if (!field.optional && type !== "select") node.setAttribute("aria-required", "true");
   node.setAttribute("autocapitalize", "off");
-  node.value = value === null || value === undefined ? "" : String(value);
+  node.value = safeText(value);
   return node;
 }
 
@@ -69,10 +90,113 @@ function control(field, value, inputId) {
 function validateJob(job, values) {
   for (let i = 0; i < job.fields.length; i++) {
     const field = job.fields[i];
-    if (field.optional || field.options) continue;
-    const raw = values[i] === null || values[i] === undefined ? "" : String(values[i]);
+    if (field.optional || (Array.isArray(field.options) && field.options.length > 0)) continue;
+    const raw = safeText(values[i]);
     if (!raw.trim()) {
       return { index: i, message: `Enter ${field.label}.` };
+    }
+  }
+  return null;
+}
+
+/**
+ * Collect 1-tap quick-action buttons across all single-field enum jobs.
+ */
+export function collectQuickActions(jobs, source = "fallback") {
+  if (!Array.isArray(jobs) || jobs.length === 0) return [];
+  const actions = [];
+  const seen = new Set();
+  for (const job of jobs) {
+    if (!job || !Array.isArray(job.fields) || job.fields.length !== 1) continue;
+    const field = job.fields[0];
+    if (!Array.isArray(field?.options) || field.options.length === 0) continue;
+    const isBare =
+      Array.isArray(job.commands) &&
+      job.commands.length === 1 &&
+      Array.isArray(job.commands[0]) &&
+      job.commands[0].length === 1 &&
+      job.commands[0][0] === 0;
+    if (isBare) {
+      if (field.options.length > 8) continue;
+    } else if (source === "fallback") {
+      if (field.options.length > 6) continue;
+    } else {
+      continue;
+    }
+    for (const opt of field.options) {
+      const value = safeText(opt?.value).trim();
+      if (!value) continue;
+      const commands = jobCommands(job, [value]).filter(cmd => safeText(cmd).trim().length > 0);
+      if (!commands.length) continue;
+      const key = commands.join("\n");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rawName = (typeof opt?.name === "string" ? opt.name.trim() : "") || value;
+      const pretty = rawName.replace(/^./, c => c.toUpperCase());
+      const label = !isBare && /^\d+$/.test(rawName) && job.name
+        ? `${job.name}: ${rawName}`
+        : pretty;
+      actions.push({ label, commands, command: commands[0] });
+    }
+  }
+  return actions;
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Recover the form job and values that reproduce a committed tool command.
+ * The round-trip through jobCommands is the oracle; ambiguous or unsupported
+ * command shapes leave the form at its documented starting values.
+ */
+function restoredJob(jobs, command) {
+  if (!Array.isArray(jobs) || typeof command !== "string" || !command) return null;
+  for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {
+    const job = jobs[jobIndex];
+    for (const pieces of Array.isArray(job?.commands) ? job.commands : []) {
+      if (!Array.isArray(pieces)) continue;
+      const seen = new Set();
+      const pattern = [];
+      let usable = true;
+      let previousWasField = false;
+      for (const piece of pieces) {
+        if (typeof piece !== "number" || !Number.isInteger(piece)) {
+          const literal = safeText(piece);
+          pattern.push(escapeRegExp(literal));
+          if (literal) previousWasField = false;
+          continue;
+        }
+        const field = job.fields?.[piece];
+        if (!field || field.lines || previousWasField) { usable = false; break; }
+        if (seen.has(piece)) pattern.push(`\\k<f${piece}>`);
+        else {
+          seen.add(piece);
+          pattern.push(`(?<f${piece}>[\\s\\S]*?)`);
+        }
+        previousWasField = true;
+      }
+      if (!usable || !seen.size) continue;
+      let match;
+      try { match = new RegExp(`^${pattern.join("")}$`).exec(command); }
+      catch { continue; }
+      if (!match) continue;
+      const values = job.fields.map(field => safeText(field?.start));
+      let valid = true;
+      for (const index of seen) {
+        const value = match.groups?.[`f${index}`];
+        const options = job.fields[index]?.options;
+        if (Array.isArray(options) && options.length &&
+            !options.some(option => safeText(option?.value) === value)) {
+          valid = false;
+          break;
+        }
+        values[index] = value;
+      }
+      if (!valid) continue;
+      const rebuilt = jobCommands(job, values);
+      if (rebuilt.length === 1 && rebuilt[0] === command) return { index: jobIndex, values };
     }
   }
   return null;
@@ -89,6 +213,9 @@ export function createToolForm(id, send, options = {}) {
 
   const { jobs, source } = resolved;
   const filled = jobs.map(job => job.fields.map(field => field.start));
+  const restored = restoredJob(jobs, options?.initialCommand);
+  const initialIndex = restored?.index ?? 0;
+  if (restored) filled[initialIndex] = restored.values;
   const instanceId = `tool-form-${++formSeq}`;
   const errorId = `${instanceId}-error`;
   const outputId = `${instanceId}-output`;
@@ -120,7 +247,7 @@ export function createToolForm(id, send, options = {}) {
   outputBox.className = "tool-form-output";
   outputBox.setAttribute("aria-live", "polite");
   outputBox.hidden = !options?.showOutput && !options?.initialOutput;
-  if (options?.initialOutput) outputBox.textContent = String(options.initialOutput);
+  if (options?.initialOutput) outputBox.textContent = safeText(options.initialOutput);
 
   function setError(message, invalidNode) {
     const text = typeof message === "string" ? message.trim() : "";
@@ -143,15 +270,17 @@ export function createToolForm(id, send, options = {}) {
   }
 
   function setOutput(text) {
-    const value = text === null || text === undefined ? "" : String(text);
+    const value = safeText(text);
     outputBox.textContent = value;
     outputBox.hidden = !value && !options?.showOutput;
   }
 
-  let current = 0;
+  let current = initialIndex;
+  let submitSeq = 0;
   let fieldNodes = [];
 
   function show(index) {
+    submitSeq++;
     current = index;
     setError("");
     [...tabs.children].forEach((tab, i) => tab.setAttribute("aria-pressed", String(i === index)));
@@ -166,10 +295,12 @@ export function createToolForm(id, send, options = {}) {
       label.htmlFor = inputId;
       name.textContent = field.label + (field.optional ? " (optional)" : "");
       if (field.large) label.className = "wide";
-      node.addEventListener("input", () => {
+      const syncValue = () => {
         filled[index][i] = node.value;
         if (!errorBox.hidden) setError("");
-      });
+      };
+      node.addEventListener("input", syncValue);
+      node.addEventListener("change", syncValue);
       fieldNodes.push(node);
       label.append(name, node);
       return label;
@@ -185,6 +316,7 @@ export function createToolForm(id, send, options = {}) {
     reset.className = "tool-reset";
     reset.textContent = "Reset";
     reset.addEventListener("click", () => {
+      submitSeq++;
       filled[current] = job.fields.map(field => field.start);
       setError("");
       setOutput(options?.initialOutput ?? "");
@@ -203,19 +335,8 @@ export function createToolForm(id, send, options = {}) {
     tabs.append(tab);
   });
 
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    const job = jobs[current];
-    const invalid = validateJob(job, filled[current]);
-    if (invalid) {
-      setError(invalid.message, fieldNodes[invalid.index]);
-      return;
-    }
-    const commands = jobCommands(job, filled[current]).filter(cmd => String(cmd).trim().length > 0);
-    if (!commands.length) {
-      setError("Enter a value before submitting.", fieldNodes[0]);
-      return;
-    }
+  function dispatchCommands(commands) {
+    const seq = ++submitSeq;
     setError("");
     if (isCoarsePointer()) document.activeElement?.blur?.();
     if (typeof send !== "function") return;
@@ -224,25 +345,64 @@ export function createToolForm(id, send, options = {}) {
       if (result && typeof result.then === "function") {
         Promise.resolve(result).then(
           resolved => {
+            if (seq !== submitSeq) return;
             if (resolved !== undefined && resolved !== null && typeof resolved !== "object") {
               setOutput(resolved);
             }
           },
           err => {
-            setError(err instanceof Error ? err.message : String(err));
+            if (seq !== submitSeq) return;
+            setError(safeErrorMessage(err));
           },
         );
-      } else if (result !== undefined && result !== null && typeof result !== "object") {
+      } else if (seq === submitSeq && result !== undefined && result !== null && typeof result !== "object") {
         setOutput(result);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (seq === submitSeq) setError(safeErrorMessage(err));
     }
+  }
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    fieldNodes.forEach((node, i) => {
+      if (node) filled[current][i] = node.value;
+    });
+    const job = jobs[current];
+    const invalid = validateJob(job, filled[current]);
+    if (invalid) {
+      submitSeq++;
+      setError(invalid.message, fieldNodes[invalid.index]);
+      return;
+    }
+    const commands = jobCommands(job, filled[current]).filter(cmd => safeText(cmd).trim().length > 0);
+    if (!commands.length) {
+      submitSeq++;
+      setError("Enter a value before submitting.", fieldNodes[0]);
+      return;
+    }
+    dispatchCommands(commands);
   });
 
+  const quickActions = collectQuickActions(jobs, source);
+  if (quickActions.length > 0) {
+    const quickBar = document.createElement("div");
+    quickBar.className = "tool-quick-actions";
+    quickBar.setAttribute("role", "group");
+    quickBar.setAttribute("aria-label", "Quick actions");
+    for (const action of quickActions) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = action.label;
+      btn.dataset.quickCommand = action.command;
+      btn.addEventListener("click", () => dispatchCommands(action.commands));
+      quickBar.append(btn);
+    }
+    root.append(quickBar);
+  }
   if (jobs.length > 1) root.append(tabs);
   root.append(form, errorBox, outputBox);
-  show(0);
+  show(initialIndex);
 
   root.setError = setError;
   root.clearError = () => setError("");

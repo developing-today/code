@@ -61,9 +61,9 @@ both north-south ingress and east-west service mesh (GAMMA).
   https://gateway-api.sigs.k8s.io/docs/concepts/security/
 - Kubernetes Gateway API -- Implementer's Guide (`GatewayClass`, `HTTPRoute`, `ReferenceGrant`):
   https://gateway-api.sigs.k8s.io/guides/implementers-guide/
-| Resource | Owner Persona | Responsibility |
-| --- | --- | --- |
-| **`GatewayClass`** | Infrastructure Provider | Cluster-scoped template naming a `controllerName` (domain-prefixed) and reporting conformance via `status.supportedFeatures` |
-| **`Gateway`** | Cluster Operator | Instantiates listeners (ports, protocols, downstream TLS) and controls which namespaces/route kinds may attach via `allowedRoutes` |
-| **Routes (`HTTPRoute`, `GRPCRoute`, `TLSRoute`, etc.)** | Application Developer | Attaches to a `Gateway` (or `ListenerSet`) via `parentRefs` and defines hostnames, path/header/method matches, filters, and backend `Service` targets |
-  `ReferenceGrant` exists in the *target* namespace. `ReferenceGrant` is a
+  | Resource | Owner Persona | Responsibility |
+  | --- | --- | --- |
+  | **`GatewayClass`** | Infrastructure Provider | Cluster-scoped template naming a `controllerName` (domain-prefixed) and reporting conformance via `status.supportedFeatures` |
+  | **`Gateway`** | Cluster Operator | Instantiates listeners (ports, protocols, downstream TLS) and controls which namespaces/route kinds may attach via `allowedRoutes` |
+  | **Routes (`HTTPRoute`, `GRPCRoute`, `TLSRoute`, etc.)** | Application Developer | Attaches to a `Gateway` (or `ListenerSet`) via `parentRefs` and defines hostnames, path/header/method matches, filters, and backend `Service` targets |
+  `ReferenceGrant` exists in the _target_ namespace. `ReferenceGrant` is a

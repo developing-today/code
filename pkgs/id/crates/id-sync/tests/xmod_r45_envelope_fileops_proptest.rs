@@ -6,9 +6,7 @@
 use ed25519_dalek::SigningKey;
 use id_sync::artifact::is_friend_request_id;
 use id_sync::envelope::{Envelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN};
-use id_sync::fileops::{
-    FileOpError, FileOps, archive_tag_timestamp, is_blob_missing_message,
-};
+use id_sync::fileops::{FileOpError, FileOps, archive_tag_timestamp, is_blob_missing_message};
 use iroh_blobs::Hash;
 use proptest::prelude::*;
 

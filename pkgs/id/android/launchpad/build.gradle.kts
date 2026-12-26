@@ -24,6 +24,12 @@ val seedCatalog by tasks.registering(Sync::class) {
         into("try/player")
         include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "touch/*.mjs")
     }
+    // Bundle compact SVG cabinet icons and genre fallbacks for native Launchpad rows.
+    // PRIVATE_MODULES remains true; no *-web.wasm files are ever copied here.
+    from(rootProject.file("../../id-explorer/store/cabinet-icons")) {
+        include("*.svg", "genres/*.svg")
+        into("try/store/cabinet-icons")
+    }
     into(layout.buildDirectory.dir("generated/catalogAssets"))
 }
 

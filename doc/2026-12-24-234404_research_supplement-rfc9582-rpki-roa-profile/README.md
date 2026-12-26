@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9582 - A Profile for Route Origin Authorizations (ROAs)
 
 - **Batch / Track**: `21513-b653` / Track A (`A865-A867`)
-- **Primary Source**: IETF RFC 9582, *A Profile for Route Origin Authorizations (ROAs)* (Proposed Standard, J. Snijders, B. Maddison, M. Lepinski, D. Kong, S. Kent, May 2024; obsoletes RFC 6482)
+- **Primary Source**: IETF RFC 9582, _A Profile for Route Origin Authorizations (ROAs)_ (Proposed Standard, J. Snijders, B. Maddison, M. Lepinski, D. Kong, S. Kent, May 2024; obsoletes RFC 6482)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9582/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

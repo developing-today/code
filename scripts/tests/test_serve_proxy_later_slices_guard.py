@@ -1,7 +1,9 @@
 import sys, unittest
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import serve_proxy_later_slices_guard as guard
+
 
 class TestGuard(unittest.TestCase):
     def test_good_record_passes(self):
@@ -46,6 +48,7 @@ class TestGuard(unittest.TestCase):
         record = dict(guard.GOOD)
         record["broker_complete_claimed"] = True
         self.assertTrue(guard.validate(record))
+
 
 if __name__ == "__main__":
     unittest.main()

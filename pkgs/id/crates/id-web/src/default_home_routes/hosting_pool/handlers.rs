@@ -1469,46 +1469,28 @@ mod serde_deny_unknown_fields_tests {
     #[test]
     fn hosting_pool_request_payloads_reject_unknown_fields() {
         assert!(
-            serde_json::from_str::<LanHostReq>(
-                r#"{"app_id":"a1","extra_field":true}"#
-            )
-            .is_err()
+            serde_json::from_str::<LanHostReq>(r#"{"app_id":"a1","extra_field":true}"#).is_err()
         );
         assert!(
-            serde_json::from_str::<LanTelemetryReq>(
-                r#"{"instance_id":"i1","extra_field":1}"#
-            )
-            .is_err()
+            serde_json::from_str::<LanTelemetryReq>(r#"{"instance_id":"i1","extra_field":1}"#)
+                .is_err()
         );
         assert!(
-            serde_json::from_str::<PoolRouteReq>(
-                r#"{"app_id":"a1","extra_field":"x"}"#
-            )
-            .is_err()
+            serde_json::from_str::<PoolRouteReq>(r#"{"app_id":"a1","extra_field":"x"}"#).is_err()
         );
         assert!(
-            serde_json::from_str::<PoolScaleReq>(
-                r#"{"app_id":"a1","extra_field":true}"#
-            )
-            .is_err()
+            serde_json::from_str::<PoolScaleReq>(r#"{"app_id":"a1","extra_field":true}"#).is_err()
         );
         assert!(
-            serde_json::from_str::<PoolLoadReq>(
-                r#"{"instance_id":"i1","extra_field":0}"#
-            )
-            .is_err()
+            serde_json::from_str::<PoolLoadReq>(r#"{"instance_id":"i1","extra_field":0}"#).is_err()
         );
         assert!(
-            serde_json::from_str::<SyncTriggerReq>(
-                r#"{"item_id":"x","extra_field":true}"#
-            )
-            .is_err()
+            serde_json::from_str::<SyncTriggerReq>(r#"{"item_id":"x","extra_field":true}"#)
+                .is_err()
         );
         assert!(
-            serde_json::from_str::<MultiNodeAttestReq>(
-                r#"{"attestation":{},"extra_field":true}"#
-            )
-            .is_err()
+            serde_json::from_str::<MultiNodeAttestReq>(r#"{"attestation":{},"extra_field":true}"#)
+                .is_err()
         );
     }
 }

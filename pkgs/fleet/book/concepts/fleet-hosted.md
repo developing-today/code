@@ -86,7 +86,7 @@ collision, so issuance and revocation never rewrite the primary),
 issued from the secrets-door deployment on — a new
 issuance generation opens a new source rather than rewriting an
 older one whose full contents cannot be read back),
-`TENANCY_EXTRA_3_JSON` through `TENANCY_EXTRA_6_JSON` (later additive
+`TENANCY_EXTRA_3_JSON` through `TENANCY_EXTRA_7_JSON` (later additive
 tenancy sources in `src/config.ts`, consulted in order after `TENANCY_EXTRA_2_JSON`),
 `TENANCY_D1` (authoritative D1 binding for KV tenancy/membership checks),
 `STAMP_SIGNING_KEY_PKCS8`,
@@ -314,6 +314,16 @@ decisions store or no feed store wired the build refuses and
 the scheduled handler logs and skips — fail closed, never a
 partial write.
 
+The feed door also serves the read-only `GET /v1/feed/ainventory-sources`
+route (`src/routes/ainventory.ts`, `src/ainventory-sources.ts`, #17051)
+backed by the `FLEET_CONFIG_D1` binding (`fleet-config` D1, `ainventory_sources`).
+It requires an authenticated caller on the `feed` door, rejects any query
+string with `400 unsupported_query`, and returns
+`{ route: "fleet-config-ainventory-sources", batches }`. When `FLEET_CONFIG_D1`
+is unbound it fails closed with `503 ainventory_source_store_not_configured`,
+and on D1 read or schema errors it fails closed with
+`503 ainventory_source_read_failed`.
+
 ## The actions-exec door
 
 The actions-exec door (#18230, `src/actions-exec.ts`,
@@ -446,13 +456,13 @@ binding has not replaced them. The queue store was the first seam
 production replaced; the decisions store (#18224) resolves over the
 same `QUEUE_D1` binding:
 
-| Seam in the Worker                                                                                                                                                                 | Production home                                                                                                                                                                                                  |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FixtureSessionRegistry`                                                                                                                                                           | The fleet-queue D1 database, behind `D1SessionRegistry` (`src/d1-session-registry.ts`) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring                                |
-| `FixtureMetadataStore`                                                                                                                                                             | The fleet-queue D1 database, behind `D1MetadataStore` / `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring    |
-| `FixtureQueueStore`                                                                                                                                                                | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring                                       |
-| `FixtureDecisionsStore`                                                                                                                                                            | The same fleet-queue D1 database, behind the D1 decisions store in namespaced `decisions_*` tables (#18224) — resolved whenever the `QUEUE_D1` binding is present; the fixture remains the local and test wiring |
-| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON` sources for later-issued records)                     | Component E's tenancy database (with `TENANCY_D1` providing authoritative KV tenancy/membership storage)                                                                                                         |
+| Seam in the Worker                                                                                                                                             | Production home                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FixtureSessionRegistry`                                                                                                                                       | The fleet-queue D1 database, behind `D1SessionRegistry` (`src/d1-session-registry.ts`) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring                                |
+| `FixtureMetadataStore`                                                                                                                                         | The fleet-queue D1 database, behind `D1MetadataStore` / `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring    |
+| `FixtureQueueStore`                                                                                                                                            | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring                                       |
+| `FixtureDecisionsStore`                                                                                                                                        | The same fleet-queue D1 database, behind the D1 decisions store in namespaced `decisions_*` tables (#18224) — resolved whenever the `QUEUE_D1` binding is present; the fixture remains the local and test wiring |
+| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_7_JSON` sources for later-issued records) | Component E's tenancy database (with `TENANCY_D1` providing authoritative KV tenancy/membership storage)                                                                                                         |
 
 `wrangler.toml` declares the `QUEUE_D1` and `FLEET_CONFIG_D1` D1 bindings,
 the `BRIDGE` and `DECISION_EVENTS` service bindings, the `SECRETS_KV`

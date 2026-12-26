@@ -36,6 +36,7 @@ pub const CLOSURE_KIND: &str = "attestation.closure";
 
 /// Witness fallback and receipt terms, pinned in genesis before play.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WitnessTerms {
     /// A pre-named fallback witness. It may decide only once independent
     /// receipts show the primary witness stayed silent for
@@ -540,5 +541,16 @@ mod tests {
         let mut smuggled_closure = String::from_utf8(closure.body().unwrap()).unwrap();
         smuggled_closure.insert_str(1, r#""extra":"smuggled","#);
         assert!(Closure::from_body(smuggled_closure.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn witness_terms_rejects_unknown_fields() {
+        let wt = terms();
+        let mut val = serde_json::to_value(&wt).unwrap();
+        assert_eq!(serde_json::from_value::<WitnessTerms>(val.clone()).unwrap(), wt);
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<WitnessTerms>(val).is_err());
     }
 }

@@ -427,7 +427,6 @@ pub enum HostCommand {
     },
 }
 
-
 /// Subcommands for `id host migrate` (#20627).
 #[derive(Subcommand, Debug)]
 pub enum HostMigrateCommand {
@@ -608,7 +607,6 @@ pub enum HostReplicaCommand {
         json: bool,
     },
 }
-
 
 /// Subcommands for `id host lan`.
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]

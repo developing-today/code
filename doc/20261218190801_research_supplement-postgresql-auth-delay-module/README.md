@@ -31,4 +31,4 @@ PostgreSQL's documentation explicitly warns about the trade-off between brute-fo
   2. Verify a valid login on the same server completes immediately without waiting for `auth_delay.milliseconds`.
   3. Verify `auth_delay.milliseconds` can be adjusted via `ALTER SYSTEM SET` + `SELECT pg_reload_conf()` without restarting PostgreSQL (`PGC_SIGHUP`).
   4. Verify non-superuser roles cannot modify `auth_delay.milliseconds` (`ERROR: permission denied to set parameter`).
-- **Primary Source**: PostgreSQL Documentation, *F.4. auth_delay -- pause on authentication failure* -- https://www.postgresql.org/docs/current/auth-delay.html
+- **Primary Source**: PostgreSQL Documentation, _F.4. auth_delay -- pause on authentication failure_ -- https://www.postgresql.org/docs/current/auth-delay.html

@@ -33,4 +33,4 @@ RFC 8308 Section 3 defines four initial extensions:
   2. Verify negotiating `"ext-info-c"` or `"ext-info-s"` as the selected KEX algorithm triggers an immediate disconnect.
   3. Verify a peer ignores unrecognized extension names and treats `SSH_MSG_EXT_INFO` extension entries as order-independent.
   4. Verify a client receiving `server-sig-algs` containing `rsa-sha2-256` selects `rsa-sha2-256` on its first `publickey` auth attempt without probing legacy `ssh-rsa`.
-- **Primary Source**: D. Bider, *Extension Negotiation in the Secure Shell (SSH) Protocol*, RFC 8308 (March 2018; updates RFCs 4251, 4252, 4253, 4254) -- https://www.rfc-editor.org/info/rfc8308/
+- **Primary Source**: D. Bider, _Extension Negotiation in the Secure Shell (SSH) Protocol_, RFC 8308 (March 2018; updates RFCs 4251, 4252, 4253, 4254) -- https://www.rfc-editor.org/info/rfc8308/
