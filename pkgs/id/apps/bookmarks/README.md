@@ -12,7 +12,7 @@ The app is pure (`id = "bookmarks"`, `name = "Bookmarks"`, `version = "0.1.0"`,
 `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`,
 `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`,
 `route = "/bookmarks"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`):
-it never fetches a page itself (`core/App.roc` emits `wants = |_model| "{}"`),
+it never fetches a page itself (`core/App.roc:1184` emits `wants = |_model| "{}"`),
 and exposes structured ID Graph triples passively in `records` and `graph export`
 alongside its Netscape export. One `core/App.roc` (59 inline `expect` tests) drives all
 eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`,
@@ -72,7 +72,7 @@ challenge off.
 
 ## ID Graph
 
-- Permissions: `["graph", "graph.read"]` (`purity = "pure"`).
+- Permissions: `app.toml` declares `permissions = ["graph", "graph.read"]` alongside `purity = "pure"`, while `core/App.roc:1184` emits `wants = |_model| "{}"` (zero runtime capability requests/subscriptions; graph triples are exposed passively via `records` and `graph export`).
 - `graph export` emits newline-delimited `id.bookmarks/v1` triples (`subject<TAB>predicate<TAB>json_object`) under subject `id.bookmarks/v1:mark:<id>` with predicates `type`, `id`, `url`, `title`, `read`, `archived`, optional `note`, and one `tagged` triple per tag. Empty collections return `GRAPH_EXPORT empty`.
 - Page archive bodies are omitted from graph records to keep exports concise and bounded.
 - `records(model)` includes the same triple stream under the non-breaking `"graph_records"` JSON field (empty string when no bookmarks exist).
@@ -100,3 +100,5 @@ cd pkgs/id && nix develop . --command bash -c '
   roc test apps/bookmarks/core/main.roc &&
   bash apps/bookmarks/program/build.sh && bash apps/bookmarks/stdio/build.sh && bash apps/bookmarks/web/build.sh'
 ```
+
+The build scripts emit `program/bookmarks.wasm`, `web/bookmarks-web.wasm`, and `stdio/bookmarks-stdio`.
