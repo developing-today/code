@@ -236,7 +236,12 @@ proptest! {
 
         let plan = plan_exchange(&cfg, &local, &remote, Some(&policy), &gate, 30);
         prop_assert!(plan.retire_local.contains(&id_tomb));
-        prop_assert!(plan.pull_tombstones.contains(&id_tomb));
+        // Current B08 contract (`plan_exchange`, b08_sync_scope.rs): when
+        // BOTH sides hold the id (local live, remote tombstone) the plan
+        // only retires the local content (+ DeletedByPolicy divergence);
+        // `pull_tombstones` is reserved for a remote tombstone whose id
+        // the local side does not hold at all.
+        prop_assert!(!plan.pull_tombstones.contains(&id_tomb));
         prop_assert!(!plan.push_content.contains(&id_tomb));
         prop_assert!(plan.divergence.iter().any(|d| d.record_id == id_conf && d.kind == DivergenceKind::ContentMismatch));
         prop_assert!(plan.actionable_divergence_count() >= 1);
