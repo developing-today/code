@@ -60,13 +60,13 @@ proptest! {
 
         // Unaddressed direct arrival is refused with no notice.
         let unaddr = informer.arrive(&query, &[], false, 200);
-        prop_assert_eq!(unaddr, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&unaddr, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(!unaddr.should_run());
         prop_assert!(unaddr.notice().is_none());
 
         // First addressed arrival runs.
         let first = informer.arrive(&query, &[], true, 200);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
 
         // In-flight duplicate produces a verifiable DuplicateInFlight notice.
