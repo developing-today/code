@@ -85,6 +85,7 @@ import {
 import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admin.ts";
 import type { Catalog } from "./mcpx-client-policy.ts";
 import { McpxClientRegistry } from "./mcpx-client-registry.ts";
+import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "./mcpx-client-ui.ts";
 
 export { BoardDO };
 
@@ -300,7 +301,7 @@ export async function handlePmServiceFetch(
       headers,
     });
   };
-  if (isMcpxClientAdminPath(path)) {
+  if (path === MCPX_CLIENT_PAGE || isMcpxClientAdminPath(path)) {
     const accountId = env.PM_MCPX_OWNER_ACCOUNT, bindingId = env.PM_MCPX_OWNER_BINDING;
     const providerSub = env.PM_MCPX_OWNER_SUB, issuer = env.PM_OAUTH_ISSUER;
     if (env.PM_MCPX_MANAGEMENT !== "enabled" || !env.PM_AUTH_DB || !accountId ||
@@ -310,7 +311,9 @@ export async function handlePmServiceFetch(
       } }));
     }
     const registry = new McpxClientRegistry(env.PM_AUTH_DB, { accountId, bindingId, providerSub, issuer }, MCPX_ADMIN_CATALOG);
-    return withSessionCookie(await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN));
+    return withSessionCookie(path === MCPX_CLIENT_PAGE
+      ? renderMcpxClientPage(req, principal, registry, PM_MCPX_ORIGIN)
+      : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN));
   }
   const uiPage = createAgentCredentialsUiHandler()(req);
   if (uiPage) return withSessionCookie(uiPage);
