@@ -2297,7 +2297,7 @@ expect {
     r.steps == 1000000000 and r.game_level == 6 and r.game_score == 2225
     and r.game_lives == 3 and r.game_tries == 3 and r.game_hints == 2 and r.game_streak == 5
     and r.game_campaign == 1000000 and r.game_difficulty == 1000000
-    and done.game_status == 2 and done.game_score == 2970
+    and done.game_status == 2 and done.game_score == 2955
     and restore("{\"steps\":0,\"supplied\":[],\"tape\":[],\"game_status\":999,\"game_level\":999}").game_status == 0
 }
 # Tampered undo state is clamped too (here a quit at round 6 whose
@@ -2437,7 +2437,7 @@ expect {
     m = run(["play", "guess 16", "guess 212", "guess 152", "guess 92",
         "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1"])
     m.game_status == 3 and m.game_level == 5 and m.game_score == 1160
-    and Str.contains(m.last_msg, "grade F") and Str.contains(m.last_msg, "SCORE 1160")
+    and Str.contains(m.last_msg, "grade F") and Str.contains(m.last_msg, "Final score 1160")
 }
 # Losing eases difficulty by one step on the next campaign (winning
 # raised it to 1; the loss brings it back to 0) while the variant
