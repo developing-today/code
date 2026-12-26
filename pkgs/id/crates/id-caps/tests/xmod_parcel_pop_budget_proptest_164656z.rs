@@ -105,7 +105,7 @@ proptest! {
         // Inner widening is voided and recorded.
         prop_assert!(!eff.script_caps.contains("http.fetch"));
         prop_assert!(eff.script_caps.contains("kv.get"));
-        prop_assert_eq!(eff.asset_classes, Some(str_set(&["mesh"])));
+        prop_assert_eq!(&eff.asset_classes, & Some(str_set(&["mesh"])));
         prop_assert!(!eff.void.is_empty());
         prop_assert_eq!(eff.expires_at_ms, Some(exp1.min(exp2)));
 
