@@ -49,4 +49,16 @@ bash "$web/build-apps.sh" --shard 1/2 >"$root/shard.log" 2>&1
 grep -qx ok "$web/web/apps/sample-web.wasm"
 ! grep -q "Built other" "$root/shard.log"
 if bash "$web/build-apps.sh" --shard 2/2 2>/dev/null; then exit 1; fi
+# An unexplained compiler FileNotFound is retried once; other failures are not.
+cat >"$app/build.sh" <<'EOS'
+if [[ ! -f flaked ]]; then
+  touch flaked
+  echo "The compiler stopped with the error FileNotFound but did not say why."
+  exit 1
+fi
+echo ok > sample-web.wasm
+EOS
+rm -f "$web/web/apps/sample-web.wasm" "$app/flaked"
+bash "$web/build-apps.sh" sample >/dev/null 2>&1
+grep -qx ok "$web/web/apps/sample-web.wasm"
 echo "Catalog deadline checks passed"

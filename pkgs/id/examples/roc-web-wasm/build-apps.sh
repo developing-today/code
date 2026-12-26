@@ -103,7 +103,17 @@ trap 'rm -rf "$logs"' EXIT
 
 stage_one() {
   local app=$1 wasm_out="../../apps/$1/web/$1-web.wasm"
+  local ok=0
   if build_one "$app" >"$logs/$app.log" 2>&1; then
+    ok=1
+  elif grep -q "error FileNotFound but did not say why" "$logs/$app.log"; then
+    # Under a full parallel catalog the compiler now and then stops with an
+    # unexplained FileNotFound on an app that builds cleanly alone. Retry
+    # once and keep both logs.
+    echo "=== Retrying $app after the compiler's unexplained FileNotFound ===" >>"$logs/$app.log"
+    if build_one "$app" >>"$logs/$app.log" 2>&1; then ok=1; fi
+  fi
+  if ((ok)); then
     if [ -f "$wasm_out" ]; then
       cp "$wasm_out" "web/apps/${app}-web.wasm"
       echo ok >"$logs/$app.status"
