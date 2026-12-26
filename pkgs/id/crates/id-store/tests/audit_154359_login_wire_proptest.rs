@@ -40,7 +40,7 @@ proptest! {
             LoginRequest::Read { account: account.clone() },
             LoginRequest::IssueChallenge {
                 account: account.clone(),
-                purpose: ChallengePurpose::Enrol,
+                purpose: ChallengePurpose::DeviceEnrolment { device_key: [7u8; 32], scope: Vec::new() },
             },
             LoginRequest::OpaqueRegistrationStart {
                 account: account.clone(),

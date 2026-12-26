@@ -169,7 +169,8 @@ proptest! {
         prop_assert!(name_hits.len() <= all_hits.len());
 
         for hit in &ab {
-            prop_assert_eq!(kind_fn(&hit.subject).as_deref(), Some("note"));
+            let subject_kind = kind_fn(&hit.subject);
+            prop_assert_eq!(subject_kind.as_deref(), Some("note"));
             let has_name = hit.claims.iter().any(|c| c.name == "status");
             let has_author = hit.claims.iter().any(|c| c.author == [author_seed; 32]);
             prop_assert!(has_name);
