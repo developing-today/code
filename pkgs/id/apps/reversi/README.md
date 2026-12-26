@@ -56,11 +56,16 @@ invalid suffix) restores a new game (`init(0)`).
 
 ## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
-(`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/reversi-web.wasm"`,
-`route = "/reversi"`, `purity = "pure"`, `permissions = []`). `game/Game.roc`
-contains 47 `expect` tests and `stdio/main.roc` contains 6 `expect` tests (53
-total).
+`app.toml` declares `id = "reversi"`, `name = "Reversi"`, `version = "0.1.0"`,
+`primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]`
+`kind = "roc-world"` / `source = "program/"`, `[interfaces.web]`
+`mode = "adapter"` / `route = "/reversi"`, and
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+(`default_surface = "text"`, `line_mode = true`,
+`wasm_bundle = "web/reversi-web.wasm"`, `purity = "pure"`, `permissions = []`;
+`game/Game.roc:215` emits `wants = |_model| "{}"`). `game/Game.roc` contains 47 `expect` tests and
+`stdio/main.roc` contains 6 `expect` tests (53 total). Run from
+`pkgs/id/apps/reversi/` inside `nix develop ./pkgs/id`:
 
 ```sh
 # Unit tests (47 expects in game/Game.roc + 6 expects in stdio/main.roc)
