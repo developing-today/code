@@ -16,6 +16,7 @@ import interaction.DoubleTap
 import interaction.SwipeGesture
 import interaction.PinchZoom
 import interaction.HoverDelay
+import interaction.KeyRepeat
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -348,3 +349,6 @@ expect {
 
 ## HoverDelay: one public behaviour each, through the package.
 expect HoverDelay.init(60001, 100) == Err(InvalidDelay)
+
+## KeyRepeat: one public behaviour each, through the package.
+expect KeyRepeat.init(0, 50) == Err(InvalidConfig)
