@@ -58,10 +58,10 @@
   "akari-lightup": {
     "cabinetIcon": "/try/store/cabinet-icons/akari-lightup.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -79,23 +79,25 @@
     ],
     "id": "akari-lightup",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "grid-lighting",
+      "par-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Akari Light Up",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "anagram-arena": {
@@ -103,8 +105,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "word",
+      "puzzle"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -122,23 +124,27 @@
     ],
     "id": "anagram-arena",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "word-building",
+      "seeded-rack",
+      "high-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "word",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "solo",
-      "strategy"
+      "text",
+      "word"
     ],
     "title": "Anagram Arena",
     "topics": [
-      "strategy"
+      "puzzles",
+      "text"
     ]
   },
   "ant-colony-sim": {
@@ -333,9 +339,9 @@
   "artillery-wind": {
     "cabinetIcon": "/try/store/cabinet-icons/artillery-wind.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1980s-computer",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -354,23 +360,26 @@
     ],
     "id": "artillery-wind",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "ballistics",
+      "wind",
+      "turn-based"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "game",
-      "indie",
       "seeded",
       "solo",
-      "strategy"
+      "strategy",
+      "turn-based"
     ],
     "title": "Artillery Duel",
     "topics": [
+      "arcade",
       "strategy"
     ]
   },
@@ -1204,10 +1213,10 @@
   "boids-flock": {
     "cabinetIcon": "/try/store/cabinet-icons/boids-flock.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1990s-pc",
     "genres": [
-      "indie",
-      "strategy"
+      "simulation",
+      "sandbox"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -1225,24 +1234,25 @@
     ],
     "id": "boids-flock",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "emergent-simulation",
+      "flocking",
+      "tick-clock"
     ],
-    "playStyle": "solo",
+    "playStyle": "sandbox",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "simulation",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
       "real-time",
-      "solo",
-      "strategy"
+      "sandbox",
+      "simulation",
+      "simulations"
     ],
     "title": "Boids Flock",
     "topics": [
-      "strategy"
+      "simulations"
     ]
   },
   "bomber-arena": {
@@ -2182,10 +2192,10 @@
   "canasta": {
     "cabinetIcon": "/try/store/cabinet-icons/canasta.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "card",
+      "tabletop"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -2203,23 +2213,24 @@
     ],
     "id": "canasta",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "seeded-deal",
+      "meld-scoring",
+      "partnership"
     ],
-    "playStyle": "solo",
-    "players": "1",
-    "primaryGenre": "indie",
+    "playStyle": "pvp",
+    "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "card",
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "pvp",
+      "tabletop"
     ],
     "title": "Canasta",
     "topics": [
-      "strategy"
+      "tabletop"
     ]
   },
   "capacitor-code": {
@@ -2270,10 +2281,10 @@
   "cart-runner": {
     "cabinetIcon": "/try/store/cabinet-icons/cart-runner.svg",
     "category": "game",
-    "era": "1980s-arcade",
+    "era": "1990s-handheld",
     "genres": [
       "arcade",
-      "indie"
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -2291,9 +2302,9 @@
     ],
     "id": "cart-runner",
     "mechanics": [
-      "high-score",
+      "endless-runner",
       "reflexes",
-      "waves"
+      "high-score"
     ],
     "playStyle": "solo",
     "players": "1",
@@ -2301,9 +2312,9 @@
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
       "arcade",
       "game",
-      "indie",
       "real-time",
       "solo"
     ],
@@ -2403,10 +2414,10 @@
   "cells": {
     "cabinetIcon": "/try/store/cabinet-icons/cells.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1980s-computer",
     "genres": [
-      "indie",
-      "strategy"
+      "simulation",
+      "sandbox"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -2424,24 +2435,25 @@
     ],
     "id": "cells",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "cellular-automata",
+      "emergent-simulation",
+      "tick-clock"
     ],
-    "playStyle": "solo",
+    "playStyle": "sandbox",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "arcade",
     "tags": [
       "game",
-      "indie",
+      "sandbox",
       "seeded",
-      "solo",
-      "strategy"
+      "simulation",
+      "simulations"
     ],
     "title": "Cells",
     "topics": [
-      "strategy"
+      "simulations"
     ]
   },
   "centipede-trail": {
@@ -2864,8 +2876,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "strategy",
+      "puzzle"
     ],
     "graphIntegrated": false,
     "hasProgression": true,
@@ -2883,24 +2895,28 @@
     ],
     "id": "cistern-keep",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "resource-management",
+      "water-routing",
+      "turn-based"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "strategy",
     "qualityScore": 74,
     "qualityTier": "arcade",
     "tags": [
       "game",
-      "indie",
       "progression",
+      "puzzle",
+      "puzzles",
       "seeded",
       "solo",
-      "strategy"
+      "strategy",
+      "turn-based"
     ],
     "title": "Cistern Keep",
     "topics": [
+      "puzzles",
       "strategy"
     ]
   },
@@ -2957,8 +2973,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "platformer",
+      "puzzle"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -2976,24 +2992,28 @@
     ],
     "id": "cloud-cobbler",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "bridge-building",
+      "lane-switching",
+      "level-progression"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "platformer",
     "qualityScore": 87,
     "qualityTier": "arcade",
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "platformer",
+      "puzzle",
+      "puzzles",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Cloud Cobbler",
     "topics": [
-      "strategy"
+      "puzzles",
+      "arcade"
     ]
   },
   "codenames": {
@@ -3500,8 +3520,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -3519,23 +3539,25 @@
     ],
     "id": "copper-current",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "polarity-switching",
+      "magnetic-rails",
+      "undo"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "arcade",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Copper Current",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "coral-casino": {
@@ -3690,8 +3712,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "platformer",
+      "puzzle"
     ],
     "graphIntegrated": false,
     "hasProgression": true,
@@ -3704,26 +3726,30 @@
     ],
     "id": "crank-castle",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "dual-control",
+      "moving-platforms",
+      "level-progression"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "platformer",
     "qualityScore": 74,
     "qualityTier": "arcade",
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "platformer",
       "progression",
+      "puzzle",
+      "puzzles",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Crank Castle",
     "topics": [
-      "strategy"
+      "puzzles",
+      "arcade"
     ]
   },
   "craps": {
@@ -3956,10 +3982,10 @@
   "cryptogram": {
     "cabinetIcon": "/try/store/cabinet-icons/cryptogram.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "word"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -3977,23 +4003,27 @@
     ],
     "id": "cryptogram",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "substitution-cipher",
+      "deduction",
+      "hints"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "solo",
-      "strategy"
+      "text",
+      "word"
     ],
     "title": "Cryptogram",
     "topics": [
-      "strategy"
+      "puzzles",
+      "text"
     ]
   },
   "cube-drills": {
@@ -4366,7 +4396,7 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
+      "puzzle",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -4385,24 +4415,27 @@
     ],
     "id": "delta-works",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "channel-routing",
+      "flood-control",
+      "level-progression"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "arcade",
     "tags": [
       "game",
-      "indie",
       "progression",
+      "puzzle",
+      "puzzles",
       "seeded",
       "solo",
       "strategy"
     ],
     "title": "Delta Works",
     "topics": [
+      "puzzles",
       "strategy"
     ]
   },
@@ -5876,9 +5909,9 @@
   "fleet-five": {
     "cabinetIcon": "/try/store/cabinet-icons/fleet-five.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
+      "dice",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -5897,23 +5930,26 @@
     ],
     "id": "fleet-five",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "seeded-dice",
+      "risk-reward",
+      "cargo-race"
     ],
-    "playStyle": "solo",
-    "players": "1",
-    "primaryGenre": "indie",
+    "playStyle": "pvp",
+    "players": "1-2",
+    "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "dice",
       "game",
-      "indie",
+      "pvp",
       "seeded",
-      "solo",
-      "strategy"
+      "strategy",
+      "tabletop"
     ],
     "title": "Fleet Five",
     "topics": [
+      "tabletop",
       "strategy"
     ]
   },
@@ -6508,9 +6544,9 @@
   "glass-orchard": {
     "cabinetIcon": "/try/store/cabinet-icons/glass-orchard.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
+      "board",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -6524,24 +6560,28 @@
     ],
     "id": "glass-orchard",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "tile-drafting",
+      "pattern-building",
+      "turn-based"
     ],
-    "playStyle": "live-multiplayer",
-    "players": "1-4",
-    "primaryGenre": "indie",
+    "playStyle": "pvp",
+    "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "board",
       "game",
-      "indie",
-      "live-multiplayer",
       "multiplayer",
+      "pvp",
       "seeded",
-      "strategy"
+      "strategy",
+      "tabletop",
+      "turn-based"
     ],
     "title": "Glass Orchard",
     "topics": [
+      "tabletop",
       "strategy"
     ]
   },
@@ -6550,8 +6590,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "adventure",
+      "puzzle"
     ],
     "graphIntegrated": false,
     "hasProgression": true,
@@ -6569,24 +6609,28 @@
     ],
     "id": "glimmer-otter",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "exploration",
+      "river-currents",
+      "item-collection"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "adventure",
     "qualityScore": 90,
     "qualityTier": "arcade",
     "tags": [
+      "adventure",
       "game",
-      "indie",
       "progression",
+      "puzzle",
+      "puzzles",
       "seeded",
       "solo",
       "strategy"
     ],
     "title": "Glimmer Otter",
     "topics": [
+      "puzzles",
       "strategy"
     ]
   },
@@ -6917,9 +6961,9 @@
   "harbor-auction": {
     "cabinetIcon": "/try/store/cabinet-icons/harbor-auction.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
+      "card",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -6938,23 +6982,27 @@
     ],
     "id": "harbor-auction",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "auction-bidding",
+      "hand-management",
+      "turn-based"
     ],
-    "playStyle": "solo",
-    "players": "1",
-    "primaryGenre": "indie",
+    "playStyle": "pvp",
+    "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "card",
       "game",
-      "indie",
+      "pvp",
       "seeded",
-      "solo",
-      "strategy"
+      "strategy",
+      "tabletop",
+      "turn-based"
     ],
     "title": "Harbor Auction",
     "topics": [
+      "tabletop",
       "strategy"
     ]
   },
@@ -7283,10 +7331,10 @@
   "hitori": {
     "cabinetIcon": "/try/store/cabinet-icons/hitori.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -7304,23 +7352,25 @@
     ],
     "id": "hitori",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "grid-shading",
+      "undo"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Hitori",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "hnefatafl": {
@@ -8048,10 +8098,10 @@
   "kenken": {
     "cabinetIcon": "/try/store/cabinet-icons/kenken.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -8069,23 +8119,25 @@
     ],
     "id": "kenken",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "arithmetic-cages",
+      "deduction",
+      "undo"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "KenKen",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "killer-sudoku": {
@@ -8226,10 +8278,10 @@
   "kuromasu": {
     "cabinetIcon": "/try/store/cabinet-icons/kuromasu.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -8247,23 +8299,25 @@
     ],
     "id": "kuromasu",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "line-of-sight",
+      "undo"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Kuromasu",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "lantern-boxes": {
@@ -8358,10 +8412,10 @@
   "lantern-lanes": {
     "cabinetIcon": "/try/store/cabinet-icons/lantern-lanes.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "casual"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -8379,24 +8433,25 @@
     ],
     "id": "lantern-lanes",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "bowling",
+      "aim-and-spin",
+      "high-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
+      "casual",
       "game",
-      "indie",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Lantern Lanes",
     "topics": [
-      "strategy"
+      "arcade"
     ]
   },
   "lantern-logic": {
@@ -8583,9 +8638,9 @@
   "lemming-rescue": {
     "cabinetIcon": "/try/store/cabinet-icons/lemming-rescue.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1990s-pc",
     "genres": [
-      "indie",
+      "puzzle",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -8599,23 +8654,26 @@
     ],
     "id": "lemming-rescue",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "path-building",
+      "role-assignment",
+      "level-progression"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "real-time",
       "solo",
       "strategy"
     ],
     "title": "Lemming Rescue",
     "topics": [
+      "puzzles",
       "strategy"
     ]
   },
@@ -8667,10 +8725,10 @@
   "letter-lattice": {
     "cabinetIcon": "/try/store/cabinet-icons/letter-lattice.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "word",
+      "puzzle"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -8688,23 +8746,27 @@
     ],
     "id": "letter-lattice",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "word-search",
+      "letter-chain",
+      "high-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "word",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "solo",
-      "strategy"
+      "text",
+      "word"
     ],
     "title": "Letter Lattice",
     "topics": [
-      "strategy"
+      "puzzles",
+      "text"
     ]
   },
   "lexicon-ledger": {
@@ -8811,10 +8873,10 @@
   "light-trails": {
     "cabinetIcon": "/try/store/cabinet-icons/light-trails.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1980s-arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -8827,34 +8889,35 @@
     ],
     "id": "light-trails",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "trail-blocking",
+      "reflexes",
+      "arena"
     ],
-    "playStyle": "solo",
-    "players": "1",
-    "primaryGenre": "indie",
+    "playStyle": "pvp",
+    "players": "2-4",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "game",
-      "indie",
+      "pvp",
       "real-time",
-      "seeded",
-      "solo",
-      "strategy"
+      "seeded"
     ],
     "title": "Light Trails",
     "topics": [
-      "strategy"
+      "arcade"
     ]
   },
   "lights-out": {
     "cabinetIcon": "/try/store/cabinet-icons/lights-out.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1990s-handheld",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -8872,23 +8935,25 @@
     ],
     "id": "lights-out",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "toggle-grid",
+      "deduction",
+      "par-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Lights Out",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "loan-debt-amortizer": {
@@ -8986,8 +9051,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -9005,23 +9070,25 @@
     ],
     "id": "loom-loop",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "pattern-weaving",
+      "deduction",
+      "level-progression"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Loom Loop",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "loomdeep": {
@@ -9344,10 +9411,10 @@
   "marble-roll": {
     "cabinetIcon": "/try/store/cabinet-icons/marble-roll.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1980s-arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -9360,25 +9427,26 @@
     ],
     "id": "marble-roll",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "tilt-physics",
+      "heightfield",
+      "par-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "game",
-      "indie",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Marble Roll",
     "topics": [
-      "strategy"
+      "arcade"
     ]
   },
   "markdown-table-pivot": {
@@ -9870,10 +9938,10 @@
   "mirror-lasers": {
     "cabinetIcon": "/try/store/cabinet-icons/mirror-lasers.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1990s-pc",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -9891,23 +9959,25 @@
     ],
     "id": "mirror-lasers",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "beam-routing",
+      "optics",
+      "level-progression"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Mirror Lasers",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "mirror-market": {
@@ -9915,8 +9985,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -9934,23 +10004,25 @@
     ],
     "id": "mirror-market",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "symmetry",
+      "combinatorial-puzzle",
+      "par-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Mirror Market",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "missile-command": {
@@ -10181,8 +10253,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "puzzle"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -10195,25 +10267,28 @@
     ],
     "id": "night-ferryman",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "timing",
+      "river-currents",
+      "rescue"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Night Ferryman",
     "topics": [
-      "strategy"
+      "puzzles",
+      "arcade"
     ]
   },
   "nonogram-picross": {
@@ -10401,10 +10476,10 @@
   "nurikabe": {
     "cabinetIcon": "/try/store/cabinet-icons/nurikabe.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -10422,23 +10497,25 @@
     ],
     "id": "nurikabe",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "island-painting",
+      "undo"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Nurikabe",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "obsidian": {
@@ -10629,10 +10706,10 @@
   "orbit": {
     "cabinetIcon": "/try/store/cabinet-icons/orbit.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1980s-arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "shooter"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -10650,33 +10727,34 @@
     ],
     "id": "orbit",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "orbital-physics",
+      "lockstep",
+      "high-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "arcade",
     "tags": [
+      "arcade",
       "game",
-      "indie",
       "seeded",
-      "solo",
-      "strategy"
+      "shooter",
+      "solo"
     ],
     "title": "Orbit Arcade",
     "topics": [
-      "strategy"
+      "arcade"
     ]
   },
   "orbit-arcade": {
     "cabinetIcon": "/try/store/cabinet-icons/orbit-arcade.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1980s-arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "shooter"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -10689,25 +10767,26 @@
     ],
     "id": "orbit-arcade",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "orbital-physics",
+      "shooting",
+      "high-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "game",
-      "indie",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "shooter",
+      "solo"
     ],
     "title": "Gravity Gunner",
     "topics": [
-      "strategy"
+      "arcade"
     ]
   },
   "orbit-sweep": {
@@ -10715,8 +10794,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -10729,25 +10808,26 @@
     ],
     "id": "orbit-sweep",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "lane-switching",
+      "collection",
+      "reflexes"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "action",
+      "arcade",
       "game",
-      "indie",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Orbit Sweep",
     "topics": [
-      "strategy"
+      "arcade"
     ]
   },
   "orchard-eights": {
@@ -11737,10 +11817,10 @@
   "pinwheel-pier": {
     "cabinetIcon": "/try/store/cabinet-icons/pinwheel-pier.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1980s-arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "physics"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -11753,25 +11833,26 @@
     ],
     "id": "pinwheel-pier",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "pinball",
+      "tilt-physics",
+      "high-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "physics",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Pinwheel Pier",
     "topics": [
-      "strategy"
+      "arcade"
     ]
   },
   "pipe-puzzle": {
@@ -12385,8 +12466,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "strategy",
+      "tactics"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -12404,19 +12485,20 @@
     ],
     "id": "quiet-march",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "simultaneous-orders",
+      "sealed-bids",
+      "bluffing"
     ],
-    "playStyle": "solo",
-    "players": "1",
-    "primaryGenre": "indie",
+    "playStyle": "pvp",
+    "players": "1-2",
+    "primaryGenre": "strategy",
     "qualityScore": 70,
     "qualityTier": "arcade",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "pvp",
+      "strategy",
+      "tactics"
     ],
     "title": "Quiet March",
     "topics": [
@@ -14029,8 +14111,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "economy",
+      "adventure"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -14048,23 +14130,27 @@
     ],
     "id": "sky-courier",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "cargo-trading",
+      "route-planning",
+      "progression"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "economy",
     "qualityScore": 69,
     "qualityTier": "warehouse",
     "tags": [
+      "adventure",
+      "economy",
+      "finance",
       "game",
-      "indie",
       "solo",
       "strategy"
     ],
     "title": "Sky Courier",
     "topics": [
-      "strategy"
+      "strategy",
+      "finance"
     ]
   },
   "skyscrapers-puzzle": {
@@ -15299,10 +15385,10 @@
   "tangram": {
     "cabinetIcon": "/try/store/cabinet-icons/tangram.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -15320,23 +15406,25 @@
     ],
     "id": "tangram",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "geometry",
+      "tile-rotation",
+      "level-progression"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "title": "Tangram",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "telnet-viewer": {
@@ -15678,8 +15766,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "adventure",
+      "puzzle"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -15697,23 +15785,27 @@
     ],
     "id": "tidal-abbey",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "exploration",
+      "rising-tide",
+      "escape"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "adventure",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
+      "adventure",
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "seeded",
       "solo",
       "strategy"
     ],
     "title": "Tidal Abbey",
     "topics": [
+      "puzzles",
       "strategy"
     ]
   },
@@ -15764,10 +15856,10 @@
   "tide-merge": {
     "cabinetIcon": "/try/store/cabinet-icons/tide-merge.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "modern-mobile",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -15785,24 +15877,26 @@
     ],
     "id": "tide-merge",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "sliding-merge",
+      "high-score",
+      "undo"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
+      "logic",
+      "puzzle",
+      "puzzles",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Tide Merge",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "tile-grout-calc": {
@@ -15897,8 +15991,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "strategy",
+      "tactics"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -15911,21 +16005,22 @@
     ],
     "id": "tower-defense-grid",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "tower-placement",
+      "waves",
+      "resource-management"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "strategy",
     "qualityScore": 82,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
       "real-time",
       "seeded",
       "solo",
-      "strategy"
+      "strategy",
+      "tactics"
     ],
     "title": "Tower Defense",
     "topics": [
@@ -16022,10 +16117,10 @@
   "trio-drop": {
     "cabinetIcon": "/try/store/cabinet-icons/trio-drop.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1990s-arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "arcade"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -16038,25 +16133,28 @@
     ],
     "id": "trio-drop",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "falling-blocks",
+      "line-clear",
+      "high-score"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Trio Drop",
     "topics": [
-      "strategy"
+      "puzzles",
+      "arcade"
     ]
   },
   "trip-cost": {
@@ -16920,8 +17018,8 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -16939,24 +17037,26 @@
     ],
     "id": "window-tax",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "row-column-counts",
+      "undo"
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
+      "logic",
+      "puzzle",
+      "puzzles",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "title": "Window Tax",
     "topics": [
-      "strategy"
+      "puzzles"
     ]
   },
   "wireguard-planner": {
@@ -17009,10 +17109,10 @@
   "wireworld-lab": {
     "cabinetIcon": "/try/store/cabinet-icons/wireworld-lab.svg",
     "category": "game",
-    "era": "modern-indie",
+    "era": "1990s-pc",
     "genres": [
-      "indie",
-      "strategy"
+      "simulation",
+      "sandbox"
     ],
     "graphIntegrated": false,
     "hasProgression": false,
@@ -17030,23 +17130,24 @@
     ],
     "id": "wireworld-lab",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "cellular-automata",
+      "logic-gates",
+      "tick-clock"
     ],
-    "playStyle": "solo",
+    "playStyle": "sandbox",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "simulation",
     "qualityScore": 70,
     "qualityTier": "warehouse",
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "sandbox",
+      "simulation",
+      "simulations"
     ],
     "title": "Wireworld Lab",
     "topics": [
-      "strategy"
+      "simulations"
     ]
   },
   "word-search": {

@@ -118,7 +118,10 @@ export function rotateArcade(sql,key,before,next) {
 function cabinetGame(item) {
   if(!valid(item?.id)||item.hidden||item.namespace && item.namespace!=='id') return null
   if(item.degraded===true||item.playable===false||item.qualityTier==='utility') return null
-  if(item.category==null ? !knownGames.has(item.id) : item.category!=='game') return null
+  const gameCategories=new Set(['game','arcade-action','puzzle-logic','tabletop-cards','strategy-roguelikes'])
+  const isGameCat=gameCategories.has(item.category)||
+    (item.category==='simulations'&&Array.isArray(item.tags)&&item.tags.includes('game'))
+  if(item.category==null ? !knownGames.has(item.id) : !isGameCat) return null
   if(!hasArcadeControls(item)) return null
   if(item.id==='lanterns') return {id:'lanterns',title:'Lanterns'}
   if(item.id==='rally') return {id:'rally',title:'Rally'}

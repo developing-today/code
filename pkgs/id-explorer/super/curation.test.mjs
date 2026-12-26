@@ -286,3 +286,23 @@ test('Pass 6 M3 oracle • all packaged category=game titles pass hasArcadeContr
   }
 })
 
+test('Data-driven category oracle • selectGames accepts data-driven game slugs and game-tagged simulations while excluding tools and non-game sims',()=>{
+  const pool=[
+    {...entry('arcade-hit'),category:'arcade-action'},
+    {...entry('puzzle-hit'),category:'puzzle-logic'},
+    {...entry('tabletop-hit'),category:'tabletop-cards'},
+    {...entry('strat-hit'),category:'strategy-roguelikes'},
+    {...entry('sand-factory'),category:'simulations',tags:['game','sandbox']},
+    {...entry('ant-colony-sim'),category:'simulations',tags:['simulation','science']},
+    {...entry('bill-split'),category:'finance',tags:['finance']},
+    {...entry('trip-cost'),category:'home-everyday',tags:['travel']},
+  ]
+  const chosen=selectGames(pool,pool.map(g=>g.id)).map(g=>g.id)
+  for(const id of ['arcade-hit','puzzle-hit','tabletop-hit','strat-hit','sand-factory']){
+    assert.ok(chosen.includes(id),`expected data-driven game ${id} to be accepted`)
+  }
+  for(const id of ['ant-colony-sim','bill-split','trip-cost']){
+    assert.ok(!chosen.includes(id),`expected non-game ${id} to be excluded`)
+  }
+})
+

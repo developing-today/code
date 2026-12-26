@@ -95,12 +95,136 @@ const FALLBACK_GENRES_BY_ID = new Map([
   ["yarn-yardage-scaler", ["calculator", "everyday-tool"]],
 ]);
 
+const DATA_GAME_CATEGORIES = new Set([
+  "game", "simulation",
+  "arcade-action", "puzzle-logic", "tabletop-cards", "simulations", "strategy-roguelikes",
+]);
+const DATA_TOOL_CATEGORIES = new Set([
+  "utility", "tool", "tools", "finance", "home-everyday",
+  "dev-electronics", "notes-productivity", "reference-tools", "viewers-media",
+]);
+const DATA_RACING_GAME_CATEGORIES = new Set([
+  "game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes",
+]);
+const SEED_LEGACY_GAME_GENRES = new Set([
+  "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
+  "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
+  "deduction", "dice", "dungeon-crawler", "economy", "falling-sand",
+  "fighting", "idle", "incremental", "indie", "interactive-fiction",
+  "maze", "mmorpg", "party", "pinball", "platformer", "precision-platformer",
+  "programming", "puzzle", "racing", "rhythm", "roguelike", "rpg",
+  "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
+  "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
+  "tower-defense", "trivia", "word",
+]);
+const SEED_FIXTURE_APP_IDS = new Set(["burrow", "colony", "cells", "orbit"]);
+const SEED_HOSTED_GAME_IDS = new Set(["driftline", "garden", "signal-loom"]);
+const SEED_RACE_TITLES = new Set([
+  "summit-circuit", "windward", "powder-gates", "skyline-roll", "driftline",
+  "comet-rally", "dockyard-dash", "lantern-karts", "slipstream-sleds",
+  "gravity-slalom", "aurora-reach", "river-crossing",
+]);
+const SEED_ARCADE_ACTION_GENRES = new Set([
+  "arcade", "action", "action-roguelike", "beat-em-up", "bullet-heaven",
+  "casual", "fighting", "maze", "pinball", "platformer",
+  "precision-platformer", "racing", "rhythm", "sailing", "shooter",
+  "sports", "survivors-like",
+]);
+const SEED_PUZZLE_LOGIC_GENRES = new Set([
+  "deduction", "interactive-fiction", "language", "logic", "match-3",
+  "mystery", "puzzle", "stealth-puzzle", "trivia", "word",
+]);
+const SEED_TABLETOP_CARD_GENRES = new Set([
+  "board", "card", "casino", "dice", "party", "push-your-luck", "tabletop",
+]);
+const SEED_SIMULATION_GENRES = new Set([
+  "automation", "falling-sand", "sandbox", "simulation",
+]);
+const SEED_HOME_EVERYDAY_TOPICS = new Set(["home-diy", "cooking", "garden", "crafts", "health", "travel"]);
+const SEED_DEV_TECH_TOPICS = new Set(["dev", "electronics", "networking", "security", "science"]);
+const SEED_NOTES_WORK_TOPICS = new Set(["productivity", "time", "education", "text"]);
+const SEED_MEDIA_REF_TOPICS = new Set(["media", "reference"]);
+
+export function deriveDataDrivenCategory(x) {
+  if (!x || typeof x !== "object" || x.namespace !== "id") return "community";
+  if (x.kind === "platform") return "platforms";
+  if (x.kind === "cartridge-machine") return "cartridge-machines";
+  if (x.kind === "fixture-subset" || (typeof x.id === "string" && SEED_FIXTURE_APP_IDS.has(x.id))) {
+    return "examples-fixtures";
+  }
+
+  const topics = Array.isArray(x.topics) ? x.topics : [];
+  const primaryGenre = typeof x.primaryGenre === "string" && x.primaryGenre
+    ? x.primaryGenre
+    : (Array.isArray(x.genres) && typeof x.genres[0] === "string" ? x.genres[0] : "");
+  const recommendable = !x.hidden &&
+    x.playable !== false &&
+    x.degraded !== true &&
+    typeof x.launch === "string" &&
+    x.launch.startsWith("/try/") &&
+    !SEED_FIXTURE_APP_IDS.has(x.id);
+  const isRacing = recommendable && (
+    SEED_RACE_TITLES.has(x.id) ||
+    (DATA_RACING_GAME_CATEGORIES.has(x.category) &&
+      [primaryGenre, ...(x.genres ?? []), ...(x.tags ?? [])].some(g => g === "racing" || g === "sailing"))
+  );
+  const isLegacyGameFallback =
+    x.category == null &&
+    x.qualityTier !== "utility" &&
+    x.playStyle !== "tool" &&
+    SEED_LEGACY_GAME_GENRES.has(primaryGenre);
+  const isRawGame =
+    isRacing ||
+    (typeof x.id === "string" && SEED_HOSTED_GAME_IDS.has(x.id)) ||
+    DATA_GAME_CATEGORIES.has(x.category) ||
+    isLegacyGameFallback;
+
+  if (isRawGame) {
+    if (isRacing || SEED_ARCADE_ACTION_GENRES.has(primaryGenre)) return "arcade-action";
+    if (SEED_PUZZLE_LOGIC_GENRES.has(primaryGenre)) return "puzzle-logic";
+    if (SEED_TABLETOP_CARD_GENRES.has(primaryGenre)) return "tabletop-cards";
+    if (
+      x.category === "simulation" ||
+      x.category === "simulations" ||
+      SEED_SIMULATION_GENRES.has(primaryGenre) ||
+      (Array.isArray(x.genres) && (x.genres.includes("simulation") || x.genres.includes("sandbox")) && x.id === "garden")
+    ) {
+      return "simulations";
+    }
+    return "strategy-roguelikes";
+  }
+
+  if (x.category === "social" || (primaryGenre === "social" && !DATA_TOOL_CATEGORIES.has(x.category))) {
+    return "social";
+  }
+  if ((typeof x.id === "string" && x.id.endsWith("-viewer")) || topics[0] === "media") {
+    return "viewers-media";
+  }
+  if (topics[0] === "finance") return "finance";
+  if (SEED_HOME_EVERYDAY_TOPICS.has(topics[0])) return "home-everyday";
+  if (SEED_DEV_TECH_TOPICS.has(topics[0]) || primaryGenre === "dev-tool") return "dev-electronics";
+  if (SEED_NOTES_WORK_TOPICS.has(topics[0]) || primaryGenre === "productivity") return "notes-productivity";
+  if (
+    SEED_MEDIA_REF_TOPICS.has(topics[0]) ||
+    topics.some(t => SEED_HOME_EVERYDAY_TOPICS.has(t) || SEED_DEV_TECH_TOPICS.has(t) || SEED_NOTES_WORK_TOPICS.has(t))
+  ) {
+    return "reference-tools";
+  }
+  return "tools";
+}
+
 function categoryFallbackGenre(item) {
   if (item.kind === "platform") return "platform";
   if (item.kind === "cartridge-machine") return "programming";
   if (item.kind === "fixture-subset") return "simulation";
-  if (item.category === "game") return "arcade";
-  if (item.category === "simulation") return "simulation";
+  if (
+    item.category === "game" ||
+    item.category === "arcade-action" ||
+    item.category === "puzzle-logic" ||
+    item.category === "tabletop-cards" ||
+    item.category === "strategy-roguelikes"
+  ) return "arcade";
+  if (item.category === "simulation" || item.category === "simulations") return "simulation";
   if (item.category === "social") return "social";
   return "utility";
 }
@@ -133,13 +257,13 @@ const WEB_SEED_TAXONOMY = new Map([
 
 function ensureSeedGenres(item) {
   const seedTax = WEB_SEED_TAXONOMY.get(item.id);
-  const category = typeof item.category === "string" && item.category
+  const coarseCategory = typeof item.category === "string" && item.category
     ? item.category
     : (seedTax?.category || (["platform", "cartridge-machine", "fixture-subset"].includes(item.kind) ? "tool" : "utility"));
   const rawGenres = Array.isArray(item.genres) ? item.genres.filter(isValidGenreSlug) : [];
   const rawPrimary = isValidGenreSlug(item.primaryGenre) ? item.primaryGenre : "";
   const idFallback = FALLBACK_GENRES_BY_ID.get(item.id);
-  const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre({ ...item, category });
+  const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre({ ...item, category: coarseCategory });
   const sourceList = rawGenres.length ? rawGenres : (idFallback ?? [primaryGenre]);
   const genres = [primaryGenre, ...new Set(sourceList.filter(g => g !== primaryGenre))].slice(0, 8);
   const rawTopics = Array.isArray(item.topics) && item.topics.length ? item.topics : (seedTax?.topics ?? []);
@@ -153,6 +277,9 @@ function ensureSeedGenres(item) {
     : genreFallbackIcon(primaryGenre);
   // The browser renderer may provide a touch board even for a text guest.
   const controls=hasArcadeControls(item) || ["super","garden","signal-loom","flight"].includes(item.id);
+  const category = deriveDataDrivenCategory({
+    ...item, category: coarseCategory, primaryGenre, genres, topics, hosts, tags,
+  });
   return { ...item, category, primaryGenre, genres, topics, hosts, tags, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
 }
 

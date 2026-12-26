@@ -246,6 +246,9 @@ export class Catalog {
       const activeByShard = live.get(id) ?? {};
       return {
         sha256: null, filename: null, ...listing,
+        category: typeof listing.category === "string" && listing.category
+          ? listing.category
+          : (listing.namespace !== "id" ? "community" : "tools"),
         featured: Boolean(stats?.featured ?? (this.seeds.has(id) && listing.featured)),
         downloads: stats?.downloads ?? 0, users: users.get(id) ?? 0,
         opens: (appUsage?.opens ?? 0) + (appUsage?.guest_opens ?? 0),

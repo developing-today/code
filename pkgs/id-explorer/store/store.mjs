@@ -421,6 +421,14 @@ function isLegacyGameFallback(x) {
     LEGACY_GAME_GENRES.has(listingPrimaryGenre(x))
   );
 }
+const DATA_GAME_CATEGORIES = new Set([
+  "game", "simulation",
+  "arcade-action", "puzzle-logic", "tabletop-cards", "simulations", "strategy-roguelikes",
+]);
+const DATA_TOOL_CATEGORIES = new Set([
+  "utility", "tool", "tools", "finance", "home-everyday",
+  "dev-electronics", "notes-productivity", "reference-tools", "viewers-media",
+]);
 function isRawGameListing(x, isRacing) {
   if (!x || typeof x !== "object") return false;
   if (x.namespace !== "id") return false;
@@ -428,7 +436,7 @@ function isRawGameListing(x, isRacing) {
   if (typeof x.id === "string" && FIXTURE_APP_IDS.has(x.id)) return false;
   if (isRacing) return true;
   if (typeof x.id === "string" && HOSTED_GAME_IDS.has(x.id)) return true;
-  if (x.category === "game" || x.category === "simulation") return true;
+  if (DATA_GAME_CATEGORIES.has(x.category)) return true;
   return isLegacyGameFallback(x);
 }
 
@@ -489,6 +497,7 @@ const CATEGORY_TREE = Object.freeze([
     isGameGroup: true,
     match: (x, isRacing) => isRawGameListing(x, isRacing) && (
       x.category === "simulation" ||
+      x.category === "simulations" ||
       SIMULATION_GENRES.has(listingPrimaryGenre(x)) ||
       (Array.isArray(x.genres) && (x.genres.includes("simulation") || x.genres.includes("sandbox")) && x.id === "garden")
     ),
@@ -505,7 +514,7 @@ const CATEGORY_TREE = Object.freeze([
     label: "Social",
     group: "Social",
     isGameGroup: false,
-    match: x => x.category === "social" || (listingPrimaryGenre(x) === "social" && x.category !== "utility" && x.category !== "tool"),
+    match: x => x.category === "social" || (listingPrimaryGenre(x) === "social" && !DATA_TOOL_CATEGORIES.has(x.category)),
   }),
   Object.freeze({
     id: "viewers-media",
@@ -575,6 +584,8 @@ function resolveDirectoryCategorySlug(rawSlug, availableOptions) {
   if (!slug || !Array.isArray(availableOptions)) return "";
   const direct = availableOptions.find(label => label.toLowerCase().replace(/[^a-z0-9]+/g, "-") === slug);
   if (direct) return direct;
+  const byNodeId = CATEGORY_TREE.find(n => n.id === slug);
+  if (byNodeId && availableOptions.includes(byNodeId.label)) return byNodeId.label;
   if (Object.hasOwn(LEGACY_CATEGORY_SLUG_ALIASES, slug)) {
     const aliased = LEGACY_CATEGORY_SLUG_ALIASES[slug];
     if (availableOptions.includes(aliased)) return aliased;
@@ -950,8 +961,13 @@ function applyComboboxFilter(filter, inDirectory) {
   if (filter.kind === "category") {
     if (inDirectory) {
       const select = $("#directory-category");
+      const optionValues = [...select.options].map(o => o.value);
+      const resolved = resolveDirectoryCategorySlug(filter.value, optionValues);
       const match = [...select.options].find(
-        o => o.value.toLowerCase() === filter.value.toLowerCase() || categorySlug(o.value) === categorySlug(filter.value),
+        o =>
+          o.value.toLowerCase() === filter.value.toLowerCase() ||
+          categorySlug(o.value) === categorySlug(filter.value) ||
+          (resolved && o.value === resolved),
       );
       if (match) select.value = match.value;
       $("#directory-search").value = "";
@@ -1186,7 +1202,14 @@ function pickRandomApp(list, currentId = "") {
 function isSuperHosted(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   if (x.namespace !== "id" || NON_APP_KINDS.has(x.kind) || x.id === "super") return false;
-  if (["tool", "utility"].includes(x.category) || x.playStyle === "tool") return false;
+  if (
+    [
+      "tool", "utility", "tools", "finance", "home-everyday",
+      "dev-electronics", "notes-productivity", "reference-tools",
+      "viewers-media", "platforms", "cartridge-machines", "examples-fixtures",
+    ].includes(x.category) ||
+    x.playStyle === "tool"
+  ) return false;
   if (x.id === "rally" || x.id === "lanterns") return true;
   return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
 }
@@ -1229,7 +1252,12 @@ function dailyFeaturedChallenge(listings, utcDateStr) {
     : utcDateKey();
   const preferred = visibleItems.filter(x =>
     x.namespace === "id" && !NON_APP_KINDS.has(x.kind) && x.id !== "super" &&
-    (isReplayCapable(x) || x.featured || x.category === "game" || (Array.isArray(x.genres) && x.genres.length > 0))
+    (
+      isReplayCapable(x) ||
+      x.featured ||
+      ["game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes"].includes(x.category) ||
+      (Array.isArray(x.genres) && x.genres.length > 0)
+    )
   );
   const fallbackId = visibleItems.filter(x => x.namespace === "id" && !NON_APP_KINDS.has(x.kind) && x.id !== "super");
   const pool = (preferred.length ? preferred : fallbackId.length ? fallbackId : visibleItems)
@@ -1351,7 +1379,8 @@ function recommendable(x) {
 }
 function racing(x) {
   return recommendable(x) && (RACE_TITLES.includes(x.id) ||
-    (x.category === "game" && [x.primaryGenre,...(x.genres ?? []),...(x.tags ?? [])].some(g=>g==="racing"||g==="sailing")));
+    (["game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes"].includes(x.category) &&
+      [x.primaryGenre,...(x.genres ?? []),...(x.tags ?? [])].some(g=>g==="racing"||g==="sailing")));
 }
 function featuredListing(x) {
   return !x.hidden && (x.featured === true || (recommendable(x) &&
@@ -1369,8 +1398,9 @@ function recommendations(listings, recentIds, limit=6) {
     for (const id of RACE_TITLES) add(available.find(x=>x.id===id));
   }
   if (source) {
-    const similar = source.category === "game" || racing(source)
-      ? available.filter(x=>x.category === "game" || racing(x)) : available;
+    const gameCats = ["game", "arcade-action", "puzzle-logic", "tabletop-cards", "strategy-roguelikes"];
+    const similar = gameCats.includes(source.category) || racing(source)
+      ? available.filter(x=>gameCats.includes(x.category) || racing(x)) : available;
     for (const item of becauseYouPlayed(similar, recentIds, limit)) add(item);
   }
   for (const id of EDITOR_PICKS) add(available.find(x=>x.id===id));

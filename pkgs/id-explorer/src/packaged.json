@@ -94,13 +94,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -115,16 +115,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "grid-lighting",
+      "par-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -153,13 +155,14 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "word",
     "genres": [
-      "indie",
-      "strategy"
+      "word",
+      "puzzle"
     ],
     "topics": [
-      "strategy"
+      "puzzles",
+      "text"
     ],
     "hosts": [
       "cli",
@@ -174,16 +177,19 @@
     ],
     "tags": [
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "solo",
-      "strategy"
+      "text",
+      "word"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "word-building",
+      "seeded-rack",
+      "high-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -465,12 +471,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "topics": [
+      "arcade",
       "strategy"
     ],
     "hosts": [
@@ -485,18 +492,20 @@
       "world"
     ],
     "tags": [
+      "arcade",
       "game",
-      "indie",
       "seeded",
       "solo",
-      "strategy"
+      "strategy",
+      "turn-based"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "1980s-computer",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "ballistics",
+      "wind",
+      "turn-based"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -1641,13 +1650,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "simulation",
     "genres": [
-      "indie",
-      "strategy"
+      "simulation",
+      "sandbox"
     ],
     "topics": [
-      "strategy"
+      "simulations"
     ],
     "hosts": [
       "cli",
@@ -1662,17 +1671,18 @@
     ],
     "tags": [
       "game",
-      "indie",
       "real-time",
-      "solo",
-      "strategy"
+      "sandbox",
+      "simulation",
+      "simulations"
     ],
-    "playStyle": "solo",
-    "era": "modern-indie",
+    "playStyle": "sandbox",
+    "era": "1990s-pc",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "emergent-simulation",
+      "flocking",
+      "tick-clock"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -2963,13 +2973,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "card",
     "genres": [
-      "indie",
-      "strategy"
+      "card",
+      "tabletop"
     ],
     "topics": [
-      "strategy"
+      "tabletop"
     ],
     "hosts": [
       "cli",
@@ -2983,17 +2993,18 @@
       "world"
     ],
     "tags": [
+      "card",
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "pvp",
+      "tabletop"
     ],
-    "playStyle": "solo",
-    "era": "modern-indie",
-    "players": "1",
+    "playStyle": "pvp",
+    "era": "classic-tabletop",
+    "players": "1-4",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "seeded-deal",
+      "meld-scoring",
+      "partnership"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -3088,7 +3099,7 @@
     "primaryGenre": "arcade",
     "genres": [
       "arcade",
-      "indie"
+      "action"
     ],
     "topics": [
       "arcade"
@@ -3105,19 +3116,19 @@
       "world"
     ],
     "tags": [
+      "action",
       "arcade",
       "game",
-      "indie",
       "real-time",
       "solo"
     ],
     "playStyle": "solo",
-    "era": "1980s-arcade",
+    "era": "1990s-handheld",
     "players": "1",
     "mechanics": [
-      "high-score",
+      "endless-runner",
       "reflexes",
-      "waves"
+      "high-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -3265,13 +3276,13 @@
     ],
     "surface": "screen",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "simulation",
     "genres": [
-      "indie",
-      "strategy"
+      "simulation",
+      "sandbox"
     ],
     "topics": [
-      "strategy"
+      "simulations"
     ],
     "hosts": [
       "canvas-screen",
@@ -3286,17 +3297,18 @@
     ],
     "tags": [
       "game",
-      "indie",
+      "sandbox",
       "seeded",
-      "solo",
-      "strategy"
+      "simulation",
+      "simulations"
     ],
-    "playStyle": "solo",
-    "era": "modern-indie",
+    "playStyle": "sandbox",
+    "era": "1980s-computer",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "cellular-automata",
+      "emergent-simulation",
+      "tick-clock"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -3891,12 +3903,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "strategy",
     "genres": [
-      "indie",
-      "strategy"
+      "strategy",
+      "puzzle"
     ],
     "topics": [
+      "puzzles",
       "strategy"
     ],
     "hosts": [
@@ -3912,18 +3925,21 @@
     ],
     "tags": [
       "game",
-      "indie",
       "progression",
+      "puzzle",
+      "puzzles",
       "seeded",
       "solo",
-      "strategy"
+      "strategy",
+      "turn-based"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "resource-management",
+      "water-routing",
+      "turn-based"
     ],
     "hasReplayOverlay": false,
     "hasProgression": true,
@@ -4016,13 +4032,14 @@
     ],
     "surface": "screen",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "platformer",
     "genres": [
-      "indie",
-      "strategy"
+      "platformer",
+      "puzzle"
     ],
     "topics": [
-      "strategy"
+      "puzzles",
+      "arcade"
     ],
     "hosts": [
       "canvas-screen",
@@ -4036,18 +4053,21 @@
       "world"
     ],
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "platformer",
+      "puzzle",
+      "puzzles",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "bridge-building",
+      "lane-switching",
+      "level-progression"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -4750,13 +4770,13 @@
     ],
     "surface": "screen",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "canvas-screen",
@@ -4771,16 +4791,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "polarity-switching",
+      "magnetic-rails",
+      "undo"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -5007,13 +5029,14 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "platformer",
     "genres": [
-      "indie",
-      "strategy"
+      "platformer",
+      "puzzle"
     ],
     "topics": [
-      "strategy"
+      "puzzles",
+      "arcade"
     ],
     "hosts": [
       "cli",
@@ -5022,20 +5045,23 @@
       "world"
     ],
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "platformer",
       "progression",
+      "puzzle",
+      "puzzles",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "dual-control",
+      "moving-platforms",
+      "level-progression"
     ],
     "hasReplayOverlay": false,
     "hasProgression": true,
@@ -5371,13 +5397,14 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "word"
     ],
     "topics": [
-      "strategy"
+      "puzzles",
+      "text"
     ],
     "hosts": [
       "cli",
@@ -5392,16 +5419,19 @@
     ],
     "tags": [
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "solo",
-      "strategy"
+      "text",
+      "word"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "substitution-cipher",
+      "deduction",
+      "hints"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -5925,12 +5955,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
+      "puzzle",
       "strategy"
     ],
     "topics": [
+      "puzzles",
       "strategy"
     ],
     "hosts": [
@@ -5946,8 +5977,9 @@
     ],
     "tags": [
       "game",
-      "indie",
       "progression",
+      "puzzle",
+      "puzzles",
       "seeded",
       "solo",
       "strategy"
@@ -5956,8 +5988,9 @@
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "channel-routing",
+      "flood-control",
+      "level-progression"
     ],
     "hasReplayOverlay": false,
     "hasProgression": true,
@@ -7963,12 +7996,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "dice",
     "genres": [
-      "indie",
+      "dice",
       "strategy"
     ],
     "topics": [
+      "tabletop",
       "strategy"
     ],
     "hosts": [
@@ -7983,18 +8017,20 @@
       "world"
     ],
     "tags": [
+      "dice",
       "game",
-      "indie",
+      "pvp",
       "seeded",
-      "solo",
-      "strategy"
+      "strategy",
+      "tabletop"
     ],
-    "playStyle": "solo",
-    "era": "modern-indie",
-    "players": "1",
+    "playStyle": "pvp",
+    "era": "classic-tabletop",
+    "players": "1-2",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "seeded-dice",
+      "risk-reward",
+      "cargo-race"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -8815,12 +8851,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "board",
     "genres": [
-      "indie",
+      "board",
       "strategy"
     ],
     "topics": [
+      "tabletop",
       "strategy"
     ],
     "hosts": [
@@ -8830,19 +8867,22 @@
       "world"
     ],
     "tags": [
+      "board",
       "game",
-      "indie",
-      "live-multiplayer",
       "multiplayer",
+      "pvp",
       "seeded",
-      "strategy"
+      "strategy",
+      "tabletop",
+      "turn-based"
     ],
-    "playStyle": "live-multiplayer",
-    "era": "modern-indie",
-    "players": "1-4",
+    "playStyle": "pvp",
+    "era": "classic-tabletop",
+    "players": "1-2",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "tile-drafting",
+      "pattern-building",
+      "turn-based"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -8871,12 +8911,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "adventure",
     "genres": [
-      "indie",
-      "strategy"
+      "adventure",
+      "puzzle"
     ],
     "topics": [
+      "puzzles",
       "strategy"
     ],
     "hosts": [
@@ -8891,9 +8932,11 @@
       "world"
     ],
     "tags": [
+      "adventure",
       "game",
-      "indie",
       "progression",
+      "puzzle",
+      "puzzles",
       "seeded",
       "solo",
       "strategy"
@@ -8902,8 +8945,9 @@
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "exploration",
+      "river-currents",
+      "item-collection"
     ],
     "hasReplayOverlay": false,
     "hasProgression": true,
@@ -9368,12 +9412,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "card",
     "genres": [
-      "indie",
+      "card",
       "strategy"
     ],
     "topics": [
+      "tabletop",
       "strategy"
     ],
     "hosts": [
@@ -9388,18 +9433,21 @@
       "world"
     ],
     "tags": [
+      "card",
       "game",
-      "indie",
+      "pvp",
       "seeded",
-      "solo",
-      "strategy"
+      "strategy",
+      "tabletop",
+      "turn-based"
     ],
-    "playStyle": "solo",
-    "era": "modern-indie",
-    "players": "1",
+    "playStyle": "pvp",
+    "era": "classic-tabletop",
+    "players": "1-4",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "auction-bidding",
+      "hand-management",
+      "turn-based"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -9865,13 +9913,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -9886,16 +9934,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "grid-shading",
+      "undo"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -10908,13 +10958,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -10929,16 +10979,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "arithmetic-cages",
+      "deduction",
+      "undo"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -11150,13 +11202,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -11171,16 +11223,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "line-of-sight",
+      "undo"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -11327,13 +11381,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "casual"
     ],
     "topics": [
-      "strategy"
+      "arcade"
     ],
     "hosts": [
       "cli",
@@ -11347,18 +11401,19 @@
       "world"
     ],
     "tags": [
+      "arcade",
+      "casual",
       "game",
-      "indie",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "bowling",
+      "aim-and-spin",
+      "high-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -11631,12 +11686,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
+      "puzzle",
       "strategy"
     ],
     "topics": [
+      "puzzles",
       "strategy"
     ],
     "hosts": [
@@ -11647,17 +11703,19 @@
     ],
     "tags": [
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "real-time",
       "solo",
       "strategy"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "1990s-pc",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "path-building",
+      "role-assignment",
+      "level-progression"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -11747,13 +11805,14 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "word",
     "genres": [
-      "indie",
-      "strategy"
+      "word",
+      "puzzle"
     ],
     "topics": [
-      "strategy"
+      "puzzles",
+      "text"
     ],
     "hosts": [
       "cli",
@@ -11768,16 +11827,19 @@
     ],
     "tags": [
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "solo",
-      "strategy"
+      "text",
+      "word"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "word-search",
+      "letter-chain",
+      "high-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -11939,13 +12001,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "topics": [
-      "strategy"
+      "arcade"
     ],
     "hosts": [
       "cli",
@@ -11954,19 +12016,20 @@
       "world"
     ],
     "tags": [
+      "action",
+      "arcade",
       "game",
-      "indie",
+      "pvp",
       "real-time",
-      "seeded",
-      "solo",
-      "strategy"
+      "seeded"
     ],
-    "playStyle": "solo",
-    "era": "modern-indie",
-    "players": "1",
+    "playStyle": "pvp",
+    "era": "1980s-arcade",
+    "players": "2-4",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "trail-blocking",
+      "reflexes",
+      "arena"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -11995,13 +12058,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -12016,16 +12079,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "1990s-handheld",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "toggle-grid",
+      "deduction",
+      "par-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -12176,13 +12241,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -12197,16 +12262,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "pattern-weaving",
+      "deduction",
+      "level-progression"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -12666,13 +12733,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "topics": [
-      "strategy"
+      "arcade"
     ],
     "hosts": [
       "cli",
@@ -12681,19 +12748,20 @@
       "world"
     ],
     "tags": [
+      "action",
+      "arcade",
       "game",
-      "indie",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "1980s-arcade",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "tilt-physics",
+      "heightfield",
+      "par-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -13373,13 +13441,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -13394,16 +13462,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "1990s-pc",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "beam-routing",
+      "optics",
+      "level-progression"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -13432,13 +13502,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -13453,16 +13523,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "symmetry",
+      "combinatorial-puzzle",
+      "par-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -13788,13 +13860,14 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "puzzle"
     ],
     "topics": [
-      "strategy"
+      "puzzles",
+      "arcade"
     ],
     "hosts": [
       "cli",
@@ -13803,19 +13876,21 @@
       "world"
     ],
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "timing",
+      "river-currents",
+      "rescue"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -14097,13 +14172,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -14118,16 +14193,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "island-painting",
+      "undo"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -14410,13 +14487,13 @@
     ],
     "surface": "screen",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "shooter"
     ],
     "topics": [
-      "strategy"
+      "arcade"
     ],
     "hosts": [
       "canvas-screen",
@@ -14430,18 +14507,19 @@
       "world"
     ],
     "tags": [
+      "arcade",
       "game",
-      "indie",
       "seeded",
-      "solo",
-      "strategy"
+      "shooter",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "1980s-arcade",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "orbital-physics",
+      "lockstep",
+      "high-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -14467,13 +14545,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "shooter"
     ],
     "topics": [
-      "strategy"
+      "arcade"
     ],
     "hosts": [
       "cli",
@@ -14482,19 +14560,20 @@
       "world"
     ],
     "tags": [
+      "arcade",
       "game",
-      "indie",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "shooter",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "1980s-arcade",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "orbital-physics",
+      "shooting",
+      "high-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -14520,13 +14599,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "topics": [
-      "strategy"
+      "arcade"
     ],
     "hosts": [
       "cli",
@@ -14535,19 +14614,20 @@
       "world"
     ],
     "tags": [
+      "action",
+      "arcade",
       "game",
-      "indie",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "lane-switching",
+      "collection",
+      "reflexes"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -15902,13 +15982,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "physics"
     ],
     "topics": [
-      "strategy"
+      "arcade"
     ],
     "hosts": [
       "cli",
@@ -15917,19 +15997,20 @@
       "world"
     ],
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "physics",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "1980s-arcade",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "pinball",
+      "tilt-physics",
+      "high-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -16769,10 +16850,10 @@
     ],
     "surface": "screen",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "strategy",
     "genres": [
-      "indie",
-      "strategy"
+      "strategy",
+      "tactics"
     ],
     "topics": [
       "strategy"
@@ -16790,16 +16871,17 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "pvp",
+      "strategy",
+      "tactics"
     ],
-    "playStyle": "solo",
+    "playStyle": "pvp",
     "era": "modern-indie",
-    "players": "1",
+    "players": "1-2",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "simultaneous-orders",
+      "sealed-bids",
+      "bluffing"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -18985,13 +19067,14 @@
     ],
     "surface": "semantic",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "economy",
     "genres": [
-      "indie",
-      "strategy"
+      "economy",
+      "adventure"
     ],
     "topics": [
-      "strategy"
+      "strategy",
+      "finance"
     ],
     "hosts": [
       "cli",
@@ -19005,8 +19088,10 @@
       "world"
     ],
     "tags": [
+      "adventure",
+      "economy",
+      "finance",
       "game",
-      "indie",
       "solo",
       "strategy"
     ],
@@ -19014,8 +19099,9 @@
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "cargo-trading",
+      "route-planning",
+      "progression"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -20718,13 +20804,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -20739,16 +20825,18 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "logic",
+      "puzzle",
+      "puzzles",
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "classic-tabletop",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "geometry",
+      "tile-rotation",
+      "level-progression"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -21230,12 +21318,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "adventure",
     "genres": [
-      "indie",
-      "strategy"
+      "adventure",
+      "puzzle"
     ],
     "topics": [
+      "puzzles",
       "strategy"
     ],
     "hosts": [
@@ -21250,8 +21339,10 @@
       "world"
     ],
     "tags": [
+      "adventure",
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "seeded",
       "solo",
       "strategy"
@@ -21260,8 +21351,9 @@
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "exploration",
+      "rising-tide",
+      "escape"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -21347,13 +21439,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -21368,17 +21460,19 @@
     ],
     "tags": [
       "game",
-      "indie",
+      "logic",
+      "puzzle",
+      "puzzles",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "modern-mobile",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "sliding-merge",
+      "high-score",
+      "undo"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -21527,10 +21621,10 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "strategy",
     "genres": [
-      "indie",
-      "strategy"
+      "strategy",
+      "tactics"
     ],
     "topics": [
       "strategy"
@@ -21543,18 +21637,19 @@
     ],
     "tags": [
       "game",
-      "indie",
       "real-time",
       "seeded",
       "solo",
-      "strategy"
+      "strategy",
+      "tactics"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "tower-placement",
+      "waves",
+      "resource-management"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -21696,13 +21791,14 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "arcade"
     ],
     "topics": [
-      "strategy"
+      "puzzles",
+      "arcade"
     ],
     "hosts": [
       "cli",
@@ -21711,19 +21807,21 @@
       "world"
     ],
     "tags": [
+      "arcade",
       "game",
-      "indie",
+      "puzzle",
+      "puzzles",
       "real-time",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
-    "era": "modern-indie",
+    "era": "1990s-arcade",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "falling-blocks",
+      "line-clear",
+      "high-score"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -22906,13 +23004,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "puzzle",
     "genres": [
-      "indie",
-      "strategy"
+      "puzzle",
+      "logic"
     ],
     "topics": [
-      "strategy"
+      "puzzles"
     ],
     "hosts": [
       "cli",
@@ -22927,17 +23025,19 @@
     ],
     "tags": [
       "game",
-      "indie",
+      "logic",
+      "puzzle",
+      "puzzles",
       "seeded",
-      "solo",
-      "strategy"
+      "solo"
     ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "deduction",
+      "row-column-counts",
+      "undo"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
@@ -23029,13 +23129,13 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "simulation",
     "genres": [
-      "indie",
-      "strategy"
+      "simulation",
+      "sandbox"
     ],
     "topics": [
-      "strategy"
+      "simulations"
     ],
     "hosts": [
       "cli",
@@ -23050,16 +23150,17 @@
     ],
     "tags": [
       "game",
-      "indie",
-      "solo",
-      "strategy"
+      "sandbox",
+      "simulation",
+      "simulations"
     ],
-    "playStyle": "solo",
-    "era": "modern-indie",
+    "playStyle": "sandbox",
+    "era": "1990s-pc",
     "players": "1",
     "mechanics": [
-      "deterministic",
-      "replayable"
+      "cellular-automata",
+      "logic-gates",
+      "tick-clock"
     ],
     "hasReplayOverlay": false,
     "hasProgression": false,
