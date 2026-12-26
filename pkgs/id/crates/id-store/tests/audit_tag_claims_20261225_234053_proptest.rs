@@ -51,7 +51,7 @@ proptest! {
         let encoded = serde_json::to_string(&scope);
         prop_assert!(encoded.is_ok());
         if let Ok(json) = encoded {
-            prop_assert_eq!(&json, &format!("\"{}\"", scope.as_str()));
+            prop_assert_eq!(&json, &format!(""{}"", scope.as_str()));
             let decoded: Result<TagScope, _> = serde_json::from_str(&json);
             prop_assert!(matches!(decoded, Ok(parsed) if parsed == scope));
         }
@@ -126,18 +126,18 @@ proptest! {
             prop_assert!(!is_tag_kind(&other_kind));
             prop_assert!(matches!(
                 check_op(&other_kind, &set_op),
-                Err(TagError::KindMismatch { .. }), \"expected KindMismatch\");
+                Err(TagError::KindMismatch { .. }), "expected KindMismatch");
             prop_assert!(matches!(
                 check_op(&other_kind, &clear_op),
-                Err(TagError::KindMismatch { .. }), \"expected KindMismatch\");
+                Err(TagError::KindMismatch { .. }), "expected KindMismatch");
         }
 
         prop_assert!(matches!(
             check_op(SET_KIND, &clear_op),
-            Err(TagError::KindMismatch { .. }), \"expected KindMismatch\");
+            Err(TagError::KindMismatch { .. }), "expected KindMismatch");
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &set_op),
-            Err(TagError::KindMismatch { .. }), \"expected KindMismatch\");
+            Err(TagError::KindMismatch { .. }), "expected KindMismatch");
 
         let set_valid = (1..=MAX_NAME_BYTES).contains(&name_len)
             && val_len.is_none_or(|len| len <= MAX_VALUE_BYTES);
@@ -146,7 +146,7 @@ proptest! {
         // NFD decomposed "e\u{0301}" must be rejected as non-NFC.
         prop_assert!(matches!(
             check_text("name", "e\u{0301}", 1, MAX_NAME_BYTES),
-            Err(TagError::Field(_)), \"expected Field error\");
+            Err(TagError::Field(_)), "expected Field error");
 
         let clear_valid = (1..=MAX_CLEAR_CLAIMS).contains(&clear_count);
         prop_assert_eq!(check_op(CLEAR_KIND, &clear_op).is_ok(), clear_valid);
@@ -158,7 +158,7 @@ proptest! {
             dup_claims.push(first_claim);
             prop_assert!(matches!(
                 check_op(CLEAR_KIND, &TagOp::Clear { claims: dup_claims }),
-                Err(TagError::Field(_)), \"expected Field error\");
+                Err(TagError::Field(_)), "expected Field error");
         }
     }
 
