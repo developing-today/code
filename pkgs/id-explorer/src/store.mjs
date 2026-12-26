@@ -6,6 +6,7 @@ import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
+import { publicReplayCounts } from "./runs.mjs";
 import { GENRE_CATALOG } from "../store/publish.mjs";
 
 export { GENRE_CATALOG };
@@ -1093,7 +1094,7 @@ async function parse(request, actor) {
   let c;
   try { c = JSON.parse(body + decoder.decode()); } catch {}
   check(typeof c?.op === "string","Invalid command");
-  check(!actor.guest || c.op === "download", "Sign in to change the catalog.", 403);
+  check(!actor.guest || c.op === "download" || c.op === "open", "Sign in to change the catalog.", 403);
   if (c.op !== "publish" && c.op !== "prepare") return c;
   const filename = text(c.filename,180,"filename",true);
   check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
@@ -1140,8 +1141,10 @@ export async function authenticateStoreToken(storage, authorizationHeader) {
 // Schema setup and seed indexing belong to the Durable Object lifetime.
 // The authenticated actor and request bindings remain request-local.
 const catalogs = new WeakMap();
+const replayRefreshes = new WeakSet();
+const REPLAY_COUNTS_TTL = 5 * 60_000;
 
-export async function storeResponse(request, storage, actor, assets, bucket) {
+export async function storeResponse(request, storage, actor, assets, bucket, options = {}) {
   const headers = {"cache-control":"private, no-store","x-content-type-options":"nosniff",
     "content-security-policy":"default-src 'none'; sandbox"};
   try {
@@ -1157,6 +1160,21 @@ export async function storeResponse(request, storage, actor, assets, bucket) {
     }
     if (request.method === "GET") {
       checkTokenScope(actor, "GET");
+      const nowFn = typeof options?.now === "function" ? options.now : Date.now;
+      const replayTtlMs = Number.isFinite(options?.replayTtlMs) ? options.replayTtlMs : REPLAY_COUNTS_TTL;
+      if (options?.graph && catalog.replayCountsStale(nowFn(), replayTtlMs) && !replayRefreshes.has(storage)) {
+        replayRefreshes.add(storage);
+        const refreshTask = Promise.resolve()
+          .then(() => publicReplayCounts(options.graph))
+          .then((counts) => {
+            storage.transactionSync(() => catalog.setReplayCounts(counts, nowFn()));
+          })
+          .catch(() => {})
+          .finally(() => {
+            replayRefreshes.delete(storage);
+          });
+        if (typeof options?.waitUntil === "function") options.waitUntil(refreshTask);
+      }
       const reqUrl = new URL(request.url);
       if (reqUrl.searchParams.get("discovery") === "1") {
         const host = reqUrl.searchParams.get("host");
@@ -1173,6 +1191,14 @@ export async function storeResponse(request, storage, actor, assets, bucket) {
     }
     const command = await parse(request, actor);
     checkTokenScope(actor, command.op);
+    if (command.op === "open") {
+      if (typeof options?.admitOpen === "function") {
+        const bucketKey = request.headers.get("x-catalog-bucket") || actor.id;
+        check(options.admitOpen(bucketKey), "Take a short break and try again in a minute.", 429);
+      }
+      const result = storage.transactionSync(() => catalog.open(command.id));
+      return Response.json(result, { headers });
+    }
     if (command.op === "prepare") {
       check(bucket, "Large uploads unavailable.", 503);
       await scheduleSweep(storage);
@@ -1226,3 +1252,424 @@ export async function storeResponse(request, storage, actor, assets, bucket) {
     return Response.json({error:status >= 500 ? "Store unavailable" : error.message},{headers,status});
   }
 }
+
+// ============================================================================
+// M3 Unified Search Endpoints: /try/store/api/semantic & /try/store/api/atlas
+// ============================================================================
+
+export const SEMANTIC_EMBED_MODEL = "@cf/baai/bge-small-en-v1.5";
+const SEMANTIC_BATCH_SIZE = 50;
+const SEMANTIC_DEFAULT_LIMIT = 20;
+const SEMANTIC_MAX_LIMIT = 50;
+const ATLAS_USER_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const GUEST_ACTOR_ID = "u-" + "0".repeat(64);
+const ATLAS_MAX_RESPONSE_BYTES = 512 * 1024;
+const ATLAS_MAX_REQ_BYTES = 8192;
+const ATLAS_DEFAULT_TIMEOUT_MS = 12000;
+
+const semanticVectorCache = new Map();
+
+export function resetSemanticVectorCache() {
+  semanticVectorCache.clear();
+}
+
+export function semanticDocText(listing) {
+  if (!listing || typeof listing !== "object") return "";
+  const list = (v) => (Array.isArray(v) ? v.map((x) => String(x ?? "").trim()).filter(Boolean) : []);
+  const parts = [
+    String(listing.title ?? "").trim(),
+    String(listing.description ?? "").trim(),
+    String(listing.category ?? "").trim(),
+    String(listing.primaryGenre ?? listing.primary_genre ?? "").trim(),
+    ...list(listing.genres),
+    ...list(listing.tags),
+    ...list(listing.topics),
+    ...list(listing.mechanics),
+    String(listing.playStyle ?? listing.play_style ?? "").trim(),
+    String(listing.audience ?? "").trim(),
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+function normalizeUnitVector(raw) {
+  if (!Array.isArray(raw) && !(raw instanceof Float32Array) && !(raw instanceof Float64Array)) return null;
+  if (raw.length === 0) return null;
+  const vec = new Float32Array(raw.length);
+  let sumSq = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const v = Number(raw[i]);
+    if (!Number.isFinite(v)) return null;
+    vec[i] = v;
+    sumSq += v * v;
+  }
+  if (!(sumSq > 0)) return null;
+  const invNorm = 1 / Math.sqrt(sumSq);
+  for (let i = 0; i < vec.length; i++) vec[i] *= invNorm;
+  return vec;
+}
+
+export function cosineSimilarity(a, b) {
+  if (!a || !b || a.length === 0 || a.length !== b.length) return 0;
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+  if (!Number.isFinite(dot)) return 0;
+  return Math.max(-1, Math.min(1, dot));
+}
+
+function clampInt(raw, fallback, min, max) {
+  if (raw === null || raw === undefined || String(raw).trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+}
+
+function filterPublicListings(items) {
+  return (Array.isArray(items) ? items : []).filter(
+    (item) =>
+      item &&
+      typeof item === "object" &&
+      typeof item.id === "string" &&
+      item.id.length > 0 &&
+      !item.hidden &&
+      !item.private &&
+      String(item.visibility ?? "").toLowerCase() !== "private",
+  );
+}
+
+function isValidHttpsDoorUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return null;
+  }
+  return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+}
+
+function isValidSecretToken(raw) {
+  return typeof raw === "string" && raw.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(raw);
+}
+
+function sanitizeAtlasUrl(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return "";
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("\\")) return "";
+    try {
+      const resolved = new URL(trimmed, "https://same-origin.invalid");
+      if (resolved.origin !== "https://same-origin.invalid") return "";
+      return trimmed;
+    } catch {
+      return "";
+    }
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
+  } catch {}
+  return "";
+}
+
+/**
+ * GET /try/store/api/semantic?q=...&limit=N
+ * Computes cosine similarity over cached Workers AI embeddings for public catalog listings only.
+ * Fails closed with 503 { results: [], unavailable: true } when env.AI is unconfigured or errors.
+ */
+export async function semanticSearchResponse(request, env, options = {}) {
+  const noStoreHeaders = {
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  };
+  const publicHeaders = {
+    "cache-control": "public, max-age=300, stale-while-revalidate=86400",
+    "x-content-type-options": "nosniff",
+  };
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return Response.json({ error: "Method not allowed" }, { status: 405, headers: noStoreHeaders });
+  }
+
+  const reqUrl = new URL(request.url);
+  const query = String(reqUrl.searchParams.get("q") ?? "").trim().slice(0, 512);
+  const rawLimit = reqUrl.searchParams.get("limit") || reqUrl.searchParams.get("k");
+  const limit = clampInt(rawLimit, SEMANTIC_DEFAULT_LIMIT, 1, SEMANTIC_MAX_LIMIT);
+
+  if (!query) {
+    if (request.method === "HEAD") {
+      return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
+    }
+    return Response.json({ results: [] }, { status: 200, headers: publicHeaders });
+  }
+
+  if (!env?.AI || typeof env.AI.run !== "function") {
+    return Response.json({ results: [], unavailable: true }, { status: 503, headers: noStoreHeaders });
+  }
+
+  const model = options.model || SEMANTIC_EMBED_MODEL;
+  const cache = options.vectorCache instanceof Map ? options.vectorCache : semanticVectorCache;
+  const publicListings = filterPublicListings(options.listings ?? seeds);
+  if (publicListings.length === 0) {
+    if (request.method === "HEAD") {
+      return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
+    }
+    return Response.json({ results: [], model }, { status: 200, headers: publicHeaders });
+  }
+
+  try {
+    const encoder = new TextEncoder();
+    const docSpecs = await Promise.all(
+      publicListings.map(async (listing) => {
+        const text = semanticDocText(listing) || listing.id;
+        const contentHash = await digest(encoder.encode(`${model}\n${text}`));
+        return {
+          id: listing.id,
+          text,
+          cacheKey: `${model}:${listing.id}:${contentHash}`,
+        };
+      }),
+    );
+
+    // Optional R2 persistence layer for warm cross-isolate vector hydration (best-effort, never fails request).
+    const r2 = options.r2Cache ?? env?.GRAPH_BLOBS ?? null;
+    const missingInitial = docSpecs.filter((d) => !cache.has(d.cacheKey));
+    let corpusKey = "";
+    if (missingInitial.length > 0 && r2 && typeof r2.get === "function") {
+      try {
+        const corpusDigest = await digest(encoder.encode(docSpecs.map((d) => d.cacheKey).join("\n")));
+        corpusKey = `semantic-vectors/v1/${corpusDigest}.json`;
+        const obj = await r2.get(corpusKey);
+        if (obj && typeof obj.json === "function") {
+          const saved = await obj.json();
+          if (saved && typeof saved === "object") {
+            for (const spec of missingInitial) {
+              const vec = normalizeUnitVector(saved[spec.cacheKey]);
+              if (vec) cache.set(spec.cacheKey, vec);
+            }
+          }
+        }
+      } catch {
+        // Ignore R2 read failures and compute via Workers AI below.
+      }
+    }
+
+    const toEmbed = docSpecs.filter((d) => !cache.has(d.cacheKey));
+    let newlyEmbedded = false;
+    for (let i = 0; i < toEmbed.length; i += SEMANTIC_BATCH_SIZE) {
+      const batch = toEmbed.slice(i, i + SEMANTIC_BATCH_SIZE);
+      const aiOut = await env.AI.run(model, { text: batch.map((b) => b.text) });
+      const vectors = aiOut?.data;
+      if (!Array.isArray(vectors) || vectors.length !== batch.length) {
+        return Response.json({ results: [], unavailable: true }, { status: 503, headers: noStoreHeaders });
+      }
+      for (let j = 0; j < batch.length; j++) {
+        const unit = normalizeUnitVector(vectors[j]);
+        if (!unit) {
+          return Response.json({ results: [], unavailable: true }, { status: 503, headers: noStoreHeaders });
+        }
+        cache.set(batch[j].cacheKey, unit);
+        newlyEmbedded = true;
+      }
+    }
+
+    if (newlyEmbedded && corpusKey && r2 && typeof r2.put === "function") {
+      const persist = async () => {
+        try {
+          const payload = {};
+          for (const spec of docSpecs) {
+            const vec = cache.get(spec.cacheKey);
+            if (vec) payload[spec.cacheKey] = Array.from(vec);
+          }
+          await r2.put(corpusKey, JSON.stringify(payload), {
+            httpMetadata: { contentType: "application/json" },
+          });
+        } catch {
+          // Best-effort cache write only.
+        }
+      };
+      if (options.ctx && typeof options.ctx.waitUntil === "function") {
+        options.ctx.waitUntil(persist());
+      } else {
+        await persist();
+      }
+    }
+
+    const queryOut = await env.AI.run(model, { text: [query] });
+    const queryVec = normalizeUnitVector(queryOut?.data?.[0]);
+    if (!queryVec) {
+      return Response.json({ results: [], unavailable: true }, { status: 503, headers: noStoreHeaders });
+    }
+
+    const scored = [];
+    for (const spec of docSpecs) {
+      const docVec = cache.get(spec.cacheKey);
+      if (!docVec || docVec.length !== queryVec.length) continue;
+      const score = cosineSimilarity(queryVec, docVec);
+      if (Number.isFinite(score)) {
+        scored.push({
+          id: spec.id,
+          score: Math.round(score * 1e6) / 1e6,
+        });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const results = scored.slice(0, limit);
+    if (request.method === "HEAD") {
+      return new Response(null, { status: 200, headers: { ...publicHeaders, "content-type": "application/json" } });
+    }
+    return Response.json({ results, model }, { status: 200, headers: publicHeaders });
+  } catch {
+    return Response.json({ results: [], unavailable: true }, { status: 503, headers: noStoreHeaders });
+  }
+}
+
+/**
+ * GET / POST /try/store/api/atlas
+ * Same-origin proxy to pm-search door (/search) using Launchpad scope (#30921).
+ * NEVER trusts client-supplied launchpad_user; derives identity strictly from server-side actor.
+ */
+export async function atlasSearchResponse(request, env, actor, options = {}) {
+  const privateHeaders = {
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+  };
+
+  if (request.method !== "GET" && request.method !== "POST") {
+    return Response.json({ results: [], error: "Method not allowed" }, { status: 405, headers: privateHeaders });
+  }
+
+  const reqUrl = new URL(request.url);
+  if (request.method === "POST") {
+    const originHeader = request.headers.get("origin");
+    const contentType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    if (originHeader !== reqUrl.origin || contentType !== "application/json") {
+      return Response.json(
+        { results: [], error: "Expected same-origin JSON" },
+        { status: 403, headers: privateHeaders },
+      );
+    }
+  }
+
+  // Strictly derive launchpad_user from server-side authenticated session actor; never accept client input.
+  const launchpadUser =
+    actor &&
+    actor.guest !== true &&
+    typeof actor.id === "string" &&
+    actor.id !== GUEST_ACTOR_ID &&
+    ATLAS_USER_RE.test(actor.id)
+      ? actor.id
+      : null;
+
+  if (!launchpadUser) {
+    return Response.json({ results: [], authenticated: false }, { status: 401, headers: privateHeaders });
+  }
+
+  const doorBase = isValidHttpsDoorUrl(env?.ATLAS_DOOR_URL);
+  const doorToken = isValidSecretToken(env?.ATLAS_DOOR_TOKEN) ? env.ATLAS_DOOR_TOKEN.trim() : null;
+  if (!doorBase || !doorToken) {
+    return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
+  }
+
+  let query = "";
+  let perSource = 5;
+  if (request.method === "GET") {
+    query = String(reqUrl.searchParams.get("q") || reqUrl.searchParams.get("query") || "").trim().slice(0, 256);
+    perSource = clampInt(reqUrl.searchParams.get("limit") || reqUrl.searchParams.get("perSource"), 5, 1, 10);
+  } else {
+    let rawBody = "";
+    try {
+      rawBody = await request.text();
+    } catch {
+      return Response.json({ results: [], error: "Invalid request body" }, { status: 400, headers: privateHeaders });
+    }
+    if (rawBody.length > ATLAS_MAX_REQ_BYTES) {
+      return Response.json({ results: [], error: "Request too large" }, { status: 413, headers: privateHeaders });
+    }
+    let parsedBody;
+    try {
+      parsedBody = rawBody ? JSON.parse(rawBody) : {};
+    } catch {
+      return Response.json({ results: [], error: "Invalid JSON" }, { status: 400, headers: privateHeaders });
+    }
+    query = String(parsedBody?.q ?? parsedBody?.query ?? "").trim().slice(0, 256);
+    perSource = clampInt(parsedBody?.limit ?? parsedBody?.perSource, 5, 1, 10);
+  }
+
+  if (!query) {
+    return Response.json({ results: [], source: "atlas-live" }, { status: 200, headers: privateHeaders });
+  }
+
+  const fetchFn = typeof options.fetch === "function" ? options.fetch : globalThis.fetch;
+  const timeoutMs = clampInt(options.timeoutMs, ATLAS_DEFAULT_TIMEOUT_MS, 50, 30000);
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, timeoutMs) : null;
+
+  try {
+    const upstream = await fetchFn(`${doorBase}/search`, {
+      method: "POST",
+      redirect: "error",
+      signal: controller?.signal,
+      headers: {
+        authorization: `Bearer ${doorToken}`,
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({
+        query,
+        launchpad_user: launchpadUser,
+        perSource,
+      }),
+    });
+
+    if (!upstream || !upstream.ok) {
+      return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
+    }
+
+    const rawText = await upstream.text();
+    if (!rawText || rawText.length > ATLAS_MAX_RESPONSE_BYTES) {
+      return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
+    }
+
+    let body;
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
+    }
+
+    // Fail closed if upstream dropped or altered the per-user Launchpad scope echo.
+    if (!body || body.launchpadUser !== launchpadUser) {
+      return Response.json({ results: [], error: "scope_mismatch" }, { status: 502, headers: privateHeaders });
+    }
+
+    const groups = Array.isArray(body.groups) ? body.groups : null;
+    const atlasGroup = groups?.find((g) => g && g.source === "atlas-live");
+    if (!atlasGroup || atlasGroup.status !== "ok") {
+      return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
+    }
+
+    const rawRows = Array.isArray(atlasGroup.results) ? atlasGroup.results : [];
+    const results = rawRows.slice(0, perSource).map((row) => ({
+      title: String(row?.title ?? "").trim().slice(0, 200),
+      snippet: String(row?.snippet ?? row?.text ?? "").trim().slice(0, 400),
+      url: sanitizeAtlasUrl(row?.url ?? row?.storeUrl ?? ""),
+      source: "atlas-live",
+      score: Number.isFinite(Number(row?.score)) ? Number(row.score) : 0,
+    }));
+
+    return Response.json({ results, source: "atlas-live" }, { status: 200, headers: privateHeaders });
+  } catch {
+    return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
+}
+

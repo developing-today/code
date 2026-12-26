@@ -412,20 +412,46 @@ h1 {
 .actions input {
   width: 88px;
 }
+.usage-stats {
+  margin: 14px 0 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+}
 .stats,
 .facts {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 14px;
 }
 .stats {
-  padding: 20px 0 0;
-  border-top: 1px solid var(--border);
-  margin-top: 9px;
+  padding: 0;
+  border-top: 0;
+  margin-top: 0;
+}
+.stats dt {
+  font-size: 0.78rem;
+  color: var(--muted);
 }
 .stats dd {
-  font-size: 1.5625rem;
+  font-size: 1.375rem;
   font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+.stats-note {
+  display: block;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.card-stats {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .facts {
@@ -597,7 +623,7 @@ dialog::backdrop {
 }
 @media (max-width: 920px) {
   .stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 740px) {
@@ -679,11 +705,15 @@ dialog::backdrop {
   #detail > .art {
     height: 158px;
   }
+  .usage-stats {
+    padding: 12px;
+  }
   .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 9px;
   }
   .stats dd {
-    font-size: 1.25rem;
+    font-size: 1.1875rem;
   }
   .actions button {
     font-size: 0.875rem;
@@ -2126,3 +2156,199 @@ header button,
   border: 1px solid var(--border);
   margin-inline-start: 0.4rem;
 }
+
+/* M3 Unified Search Combobox & Autocomplete Listbox */
+.search-combobox {
+  position: relative;
+  min-width: 0;
+}
+.tools .search-combobox {
+  flex: 1;
+  max-width: 360px;
+}
+.public-store .tools .search-combobox {
+  max-width: none;
+  width: 100%;
+}
+.directory-combobox {
+  width: 100%;
+  flex-shrink: 0;
+}
+.search-combobox input {
+  width: 100%;
+  max-width: none;
+}
+#search:focus-visible,
+#directory-search:focus-visible {
+  outline: 3px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
+.search-listbox {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + 6px);
+  z-index: 60;
+  max-height: min(62vh, 420px);
+  overflow-y: auto;
+  background: var(--id-panel, #101a29);
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  display: grid;
+  gap: 8px;
+}
+/* Keep directory and narrow/stacked header combobox suggestions in-flow so they
+   never cover .directory-filters, #directory-list, or #cards touch/click targets. */
+.directory-combobox .search-listbox,
+#directory-search-listbox {
+  position: static;
+  margin-top: 6px;
+  max-height: min(26vh, 200px);
+  box-shadow: none;
+}
+.public-store .tools .search-listbox {
+  position: static;
+  margin-top: 6px;
+  max-height: min(32vh, 220px);
+  box-shadow: none;
+}
+@media (max-width: 1120px) {
+  .tools {
+    align-items: flex-start;
+  }
+  .tools .search-combobox {
+    max-width: none;
+  }
+  .tools .search-listbox {
+    position: static;
+    margin-top: 6px;
+    max-height: min(32vh, 220px);
+    box-shadow: none;
+  }
+}
+@media (max-width: 740px) {
+  .tools .search-combobox {
+    flex: 1 1 100%;
+  }
+}
+.search-group {
+  display: grid;
+  gap: 2px;
+}
+.search-group + .search-group {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.search-group-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 2px 8px;
+}
+.search-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  min-height: 40px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  color: var(--ink);
+  text-align: left;
+}
+@media (hover: hover) {
+  .search-option:hover {
+    background: var(--id-raised, #173431);
+    border-color: var(--accent);
+    color: var(--ink);
+  }
+}
+.search-option[aria-selected="true"],
+.search-option.is-active {
+  background: var(--id-raised, #173431);
+  border-color: var(--accent);
+  color: var(--ink);
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: -2px;
+}
+.search-option-icon,
+.search-option-monogram {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  object-fit: cover;
+}
+.search-option-monogram {
+  display: inline-grid;
+  place-items: center;
+  background: var(--id-raised, #1b2739);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.search-option-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.search-option-title {
+  font-size: 0.9375rem;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-option-meta {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-option-filter {
+  justify-content: space-between;
+}
+.search-option-filter-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.search-option-count {
+  font-size: 0.8125rem;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.search-atlas-loading {
+  padding: 6px 10px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+@media (forced-colors: active) {
+  .search-listbox {
+    border: 2px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .search-option[aria-selected="true"],
+  .search-option.is-active {
+    background: Highlight;
+    color: HighlightText;
+    border-color: HighlightText;
+    outline: 2px solid HighlightText;
+  }
+  #search:focus-visible,
+  #directory-search:focus-visible {
+    outline: 3px solid Highlight;
+  }
+}
+

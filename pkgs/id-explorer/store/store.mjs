@@ -27,6 +27,15 @@ import {
   importPortableSaves,
   removeFromCollection,
 } from "./collections.mjs";
+import {
+  buildHaystack,
+  buildIndex as buildSearchIndex,
+  createSearchCombobox,
+  fuse as fuseSearchResults,
+  isIdShortcut,
+  search as runCatalogSearch,
+  suggest as suggestCatalog,
+} from "./search.mjs";
 
 const $ = selector => document.querySelector(selector);
 $("#theme-prefs")?.addEventListener("click",async()=>{
@@ -104,7 +113,7 @@ let accounts = false, hasCommunity = false;
 async function api(command, signal) {
   const res = await fetch(community ? "./api?community=1" : "./api", command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
-    keepalive:command.op === "leave",
+    keepalive:command.op === "leave" || command.op === "open",
   } : {cache:"no-store",signal});
   signal?.throwIfAborted();
   if (!command && !signal) hasCommunity = res.headers.get("X-Launchpad-Curation") === "enabled";
@@ -722,25 +731,355 @@ function platformOptions() {
   if ([...menu.options].some(option=>option.value===before)) menu.value = before;
 }
 
+// BEGIN_SEARCH_HELPERS
+const SEMANTIC_DEBOUNCE_MS = 200;
+const SEMANTIC_TIMEOUT_MS = 1500;
+const ATLAS_DEBOUNCE_MS = 400;
+const ATLAS_TIMEOUT_MS = 12000;
+
+let cachedSearchIndex = null;
+let cachedSearchListings = null;
+let cachedSearchCount = -1;
+let openIdShortcut = null;
+let headerCombobox = null;
+let directoryCombobox = null;
+
+const semanticSurfaceState = {
+  header: { query: "", results: null, timer: null, controller: null },
+  directory: { query: "", results: null, timer: null, controller: null },
+};
+
+function searchContext() {
+  return {
+    keywords,
+    aliases,
+    sessionRows,
+    modeNames,
+    category,
+    offlineFile,
+    touchGame,
+    racing,
+    isGameHost: (x) => x.namespace === "id" && (midway.get(x.id) || classics.get(x.id)),
+  };
+}
+
+function getSearchIndex() {
+  const listings = Array.isArray(data?.listings) ? data.listings : [];
+  if (cachedSearchIndex && cachedSearchListings === listings && cachedSearchCount === listings.length) {
+    return cachedSearchIndex;
+  }
+  cachedSearchIndex = buildSearchIndex(listings, searchContext());
+  cachedSearchListings = listings;
+  cachedSearchCount = listings.length;
+  return cachedSearchIndex;
+}
+
 function matches(x, query) {
   if (!query) return true;
-  const extra = x.namespace === "id" ? keywords.get(x.id) : "";
-  const offline = offlineFile(x);
-  const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
-  const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
-    touchGame(x) ? "touch games" : "",
-    racing(x) ? "racing race" : "", x.id==="windward" ? "sailing sailboat regatta" : "",
-    x.category,x.primaryGenre,x.playStyle,x.era,x.qualityTier,
-    ...(x.genres ?? []),...(x.tags ?? []),...(x.mechanics ?? []),
-    x.hasReplayOverlay ? "replay overlay ghost" : "",
-    x.graphIntegrated ? "id graph" : "",
-    x.hasProgression ? "progression roguelike" : "",
-    offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
-    ...x.required,...x.optional,...x.platforms,...aliases(x),
-    x.runtimeKind,x.upstreamName,x.machineTarget,x.compatibilityTier,
-    ...sessionRows(x).flatMap(row=>[row.title,...row.tags.map(key=>modeNames.get(key))])].join(" ").toLowerCase();
-  return query.split(/\s+/).every(word=>index.includes(word));
+  const trimmed = String(query).trim().normalize("NFC").toLowerCase();
+  if (!trimmed) return true;
+  const haystack = buildHaystack(x, searchContext());
+  return trimmed.split(/\s+/).every(word => haystack.includes(word));
 }
+
+function rankCatalogQuery(candidates, query, surfaceKey, emptyComparator) {
+  const trimmed = String(query ?? "").trim();
+  if (!trimmed) return [...candidates].sort(emptyComparator);
+  const normKey = trimmed.normalize("NFC").toLowerCase();
+  const index = getSearchIndex();
+  const allowed = new Set(candidates.map(x => x.id));
+  const localHits = runCatalogSearch(index, trimmed, { filter: x => allowed.has(x.id) });
+  const sem = semanticSurfaceState[surfaceKey];
+  if (sem && sem.query === normKey && Array.isArray(sem.results) && sem.results.length > 0) {
+    const fused = fuseSearchResults(localHits, sem.results, 60, index);
+    return fused.filter(hit => hit.listing && allowed.has(hit.id)).map(hit => hit.listing);
+  }
+  return localHits.map(hit => hit.listing).filter(Boolean);
+}
+
+function cancelSemanticSearch(surfaceKey) {
+  const keys = surfaceKey ? [surfaceKey] : Object.keys(semanticSurfaceState);
+  for (const key of keys) {
+    const state = semanticSurfaceState[key];
+    if (!state) continue;
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    if (state.controller) {
+      try { state.controller.abort(); } catch {}
+      state.controller = null;
+    }
+    state.query = "";
+    state.results = null;
+  }
+}
+
+function canSearchAtlas() {
+  return Boolean(data?.actor && !data.actor.guest && !hasOverride(new URL(location.href).searchParams));
+}
+
+function clearIncompatibleAppFilters(item) {
+  if (activeGenre && !matchesGenreFilter(item, activeGenre)) {
+    activeGenre = "";
+    if ($("#directory-genre")) $("#directory-genre").value = "";
+    syncGenreUrl("");
+  }
+  let taxonomyCleared = false;
+  if (typeof activeTopic === "string" && activeTopic && typeof matchesTopicFilter === "function" && !matchesTopicFilter(item, activeTopic)) {
+    activeTopic = "";
+    if ($("#directory-topic")) $("#directory-topic").value = "";
+    if ($("#list-topic")) $("#list-topic").value = "";
+    taxonomyCleared = true;
+  }
+  if (typeof activeTag === "string" && activeTag && typeof matchesTagFilter === "function" && !matchesTagFilter(item, activeTag)) {
+    activeTag = "";
+    if ($("#directory-tag")) $("#directory-tag").value = "";
+    if ($("#list-tag")) $("#list-tag").value = "";
+    taxonomyCleared = true;
+  }
+  if (typeof activeMechanic === "string" && activeMechanic && typeof matchesMechanicFilter === "function" && !matchesMechanicFilter(item, activeMechanic)) {
+    activeMechanic = "";
+    taxonomyCleared = true;
+  }
+  if (taxonomyCleared && typeof syncTaxonomyUrl === "function") {
+    syncTaxonomyUrl();
+  }
+  if (activeMood && !matchesMood(item, activeMood)) {
+    activeMood = "";
+  }
+}
+
+function scheduleSemanticSearch(surfaceKey, rawQuery, onReady) {
+  const state = semanticSurfaceState[surfaceKey];
+  if (!state) return;
+  cancelSemanticSearch(surfaceKey);
+  const trimmed = String(rawQuery ?? "").trim();
+  if (!trimmed || trimmed.length < 2 || isIdShortcut(trimmed) || hasOverride(new URL(location.href).searchParams)) {
+    return;
+  }
+  const normKey = trimmed.normalize("NFC").toLowerCase();
+  state.query = normKey;
+  state.results = null;
+  state.timer = setTimeout(async () => {
+    state.timer = null;
+    if (state.query !== normKey) return;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    state.controller = controller;
+    const timeoutId = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, SEMANTIC_TIMEOUT_MS) : null;
+    try {
+      const res = await fetch("/try/store/api/semantic?q=" + encodeURIComponent(trimmed) + "&limit=20", {
+        signal: controller?.signal,
+        headers: { accept: "application/json" },
+      });
+      if (state.controller !== controller || state.query !== normKey) return;
+      if (!res.ok) return;
+      const body = await res.json();
+      if (state.controller !== controller || state.query !== normKey) return;
+      if (Array.isArray(body?.results) && body.results.length > 0) {
+        state.results = body.results;
+        onReady?.();
+      }
+    } catch {
+      // Silent graceful fallback to local BM25 ranking when offline, 503, or timed out.
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      if (state.controller === controller) state.controller = null;
+    }
+  }, SEMANTIC_DEBOUNCE_MS);
+}
+
+async function fetchAtlasSuggestions(query, signal) {
+  if (!data?.actor || data.actor.guest || hasOverride(new URL(location.href).searchParams)) {
+    return { results: [] };
+  }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const onAbort = () => { try { controller?.abort(); } catch {} };
+  if (signal && controller) {
+    if (signal.aborted) return { results: [] };
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
+  const timeoutId = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, ATLAS_TIMEOUT_MS) : null;
+  try {
+    const res = await fetch("/try/store/api/atlas?q=" + encodeURIComponent(query) + "&limit=5", {
+      credentials: "same-origin",
+      signal: controller?.signal ?? signal,
+      headers: { accept: "application/json" },
+    });
+    if (!res.ok) return { results: [] };
+    const body = await res.json();
+    return { results: Array.isArray(body?.results) ? body.results : [] };
+  } catch {
+    return { results: [] };
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+    if (signal && controller) signal.removeEventListener("abort", onAbort);
+  }
+}
+
+function getComboboxSuggestions(query, surfaceKey, filterPredicate) {
+  const index = getSearchIndex();
+  const base = suggestCatalog(index, query, { appLimit: 6, filterLimit: 6, filter: filterPredicate });
+  const sem = semanticSurfaceState[surfaceKey];
+  const normKey = String(query ?? "").trim().normalize("NFC").toLowerCase();
+  if (sem && sem.query === normKey && Array.isArray(sem.results) && sem.results.length > 0) {
+    const fused = fuseSearchResults(base.apps, sem.results, 60, index)
+      .filter(hit => hit.listing && (!filterPredicate || filterPredicate(hit.listing)))
+      .slice(0, 6);
+    return { apps: fused, filters: base.filters };
+  }
+  return base;
+}
+
+function applyComboboxFilter(filter, inDirectory) {
+  if (!filter?.kind || !filter?.value) return;
+  cancelSemanticSearch(inDirectory ? "directory" : "header");
+  if (filter.kind === "genre") {
+    activeGenre = parseGenreParam("?genre=" + encodeURIComponent(filter.value));
+    if ($("#directory-genre")) $("#directory-genre").value = activeGenre;
+    syncGenreUrl(activeGenre);
+    if (inDirectory) {
+      $("#directory-search").value = "";
+      renderDirectory();
+    } else {
+      $("#search").value = "";
+    }
+    browse();
+    return;
+  }
+  if (filter.kind === "category") {
+    if (inDirectory) {
+      const select = $("#directory-category");
+      const match = [...select.options].find(
+        o => o.value.toLowerCase() === filter.value.toLowerCase() || categorySlug(o.value) === categorySlug(filter.value),
+      );
+      if (match) select.value = match.value;
+      $("#directory-search").value = "";
+      renderDirectory();
+    } else {
+      $("#search").value = "";
+      openDirectory(categorySlug(filter.value));
+    }
+    return;
+  }
+  if (filter.kind === "mode") {
+    const modeVal = filter.value.startsWith("@") ? filter.value : "@" + filter.value;
+    if (inDirectory) {
+      const select = $("#directory-mode");
+      if ([...select.options].some(o => o.value === modeVal)) select.value = modeVal;
+      $("#directory-search").value = "";
+      renderDirectory();
+    } else {
+      const select = $("#platform");
+      if ([...select.options].some(o => o.value === modeVal)) select.value = modeVal;
+      $("#search").value = "";
+      browse();
+    }
+    return;
+  }
+  // Topic, tag, or mechanic: integrate directly with M1 filter controls when available.
+  if (filter.kind === "topic" && typeof parseTopicParam === "function") {
+    const clean = parseTopicParam("?topic=" + encodeURIComponent(filter.value));
+    if (clean) {
+      activeTopic = clean;
+      if ($("#directory-topic")) $("#directory-topic").value = activeTopic;
+      if ($("#list-topic")) $("#list-topic").value = activeTopic;
+      if (typeof syncTaxonomyUrl === "function") syncTaxonomyUrl();
+      if (inDirectory) {
+        $("#directory-search").value = "";
+        renderDirectory();
+        if (typeof directoryAddress === "function") directoryAddress();
+      } else {
+        $("#search").value = "";
+      }
+      browse();
+      return;
+    }
+  }
+  if (filter.kind === "tag" && typeof parseTagParam === "function") {
+    const clean = parseTagParam("?tag=" + encodeURIComponent(filter.value));
+    if (clean) {
+      activeTag = clean;
+      if ($("#directory-tag")) $("#directory-tag").value = activeTag;
+      if ($("#list-tag")) $("#list-tag").value = activeTag;
+      if (typeof syncTaxonomyUrl === "function") syncTaxonomyUrl();
+      if (inDirectory) {
+        $("#directory-search").value = "";
+        renderDirectory();
+        if (typeof directoryAddress === "function") directoryAddress();
+      } else {
+        $("#search").value = "";
+      }
+      browse();
+      return;
+    }
+  }
+  if (filter.kind === "mechanic" && typeof parseMechanicParam === "function") {
+    const clean = parseMechanicParam("?mechanic=" + encodeURIComponent(filter.value));
+    if (clean) {
+      activeMechanic = clean;
+      if (typeof syncTaxonomyUrl === "function") syncTaxonomyUrl();
+      if (inDirectory) {
+        $("#directory-search").value = "";
+        renderDirectory();
+        if (typeof directoryAddress === "function") directoryAddress();
+      } else {
+        $("#search").value = "";
+      }
+      browse();
+      return;
+    }
+  }
+  // Fallback for other filter kinds or non-slug values: click matching DOM chip if present, else search box.
+  let domChip = null;
+  if (/^[a-z]+$/.test(filter.kind)) {
+    const escaped =
+      typeof globalThis.CSS?.escape === "function"
+        ? globalThis.CSS.escape(filter.value)
+        : String(filter.value).replace(/["\\]/g, "\\$&");
+    try {
+      domChip = document.querySelector(`button[data-${filter.kind}="${escaped}"]`);
+    } catch {
+      domChip = null;
+    }
+  }
+  if (domChip) {
+    if (inDirectory) $("#directory-search").value = "";
+    else $("#search").value = "";
+    domChip.click();
+    return;
+  }
+  if (inDirectory) {
+    $("#directory-search").value = filter.value;
+    renderDirectory();
+  } else {
+    $("#search").value = filter.value;
+    browse();
+  }
+}
+
+function openAtlasResult(item) {
+  const raw = typeof item?.url === "string" ? item.url.trim() : "";
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return;
+  if (raw.startsWith("/")) {
+    if (raw.startsWith("//") || raw.includes("\\")) return;
+    try {
+      const resolved = new URL(raw, "https://same-origin.invalid");
+      if (resolved.origin !== "https://same-origin.invalid") return;
+    } catch {
+      return;
+    }
+    location.assign(raw);
+    return;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      window.open(parsed.href, "_blank", "noopener,noreferrer");
+    }
+  } catch {}
+}
+// END_SEARCH_HELPERS
 const directory = $("#directory");
 const entries = () => data.listings.filter(x=>!x.hidden);
 const categorySlug = label => label.toLowerCase().replace(/[^a-z0-9]+/g,"-");
@@ -1526,21 +1865,25 @@ function appendCardBadges(container, x, { includeVerified = false } = {}) {
 }
 
 function filteredDirectoryRows() {
-  const query = $("#directory-search").value.trim().toLowerCase();
+  const query = $("#directory-search").value.trim();
   const group = $("#directory-category").value;
   const genre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
   const topic = $("#directory-topic") ? $("#directory-topic").value : activeTopic;
   const tag = $("#directory-tag") ? $("#directory-tag").value : activeTag;
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
-  return entries().filter(x=>(!accepts || accepts(x)) &&
+  const filtered = entries().filter(x=>(!accepts || accepts(x)) &&
     (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : group==="Games" ? isGameCategory(x) : group==="Tools" ? categoryGroup(x) === "Tools" : !group || category(x) === group) &&
     matchesGenreFilter(x, genre) &&
     matchesTopicFilter(x, topic) &&
     matchesTagFilter(x, tag) &&
-    matchesMechanicFilter(x, activeMechanic) &&
-    matches(x,query))
-    .sort(listingOrder($("#catalog-sort")?.value, discoveryPicks().items));
+    matchesMechanicFilter(x, activeMechanic));
+  return rankCatalogQuery(
+    filtered,
+    query,
+    "directory",
+    listingOrder($("#catalog-sort")?.value, discoveryPicks().items),
+  );
 }
 function renderDirectoryActiveFilters() {
   let bar = $("#directory-active-filters");
@@ -1719,6 +2062,8 @@ if ($("#directory-random")) {
   };
 }
 $("#directory-reset").onclick = ()=>{
+  cancelSemanticSearch("directory");
+  directoryCombobox?.close();
   $("#directory-search").value = "";
   $("#directory-category").value = $("#directory-mode").value = "";
   activeGenre = "";
@@ -1734,10 +2079,48 @@ $("#directory-reset").onclick = ()=>{
   $("#directory-search").focus();
 };
 directory.onclose = ()=>{
+  cancelSemanticSearch("directory");
+  directoryCombobox?.close();
   clearTimeout(addressTimer);
   directoryAddress();
 };
-$("#directory-search").oninput = $("#directory-category").onchange = $("#directory-mode").onchange = renderDirectory;
+$("#directory-category").onchange = $("#directory-mode").onchange = renderDirectory;
+directoryCombobox = createSearchCombobox({
+  input: $("#directory-search"),
+  listbox: $("#directory-search-listbox"),
+  status: $("#directory-search-status"),
+  idPrefix: "directory-search-opt",
+  getSuggestions: (q) => getComboboxSuggestions(q, "directory", (x) => !x.hidden),
+  onQueryChange: (q) => {
+    renderDirectory();
+    scheduleSemanticSearch("directory", q, () => {
+      if (directory.open && $("#directory-search").value.trim() === q) {
+        renderDirectory();
+        directoryCombobox?.refresh();
+      }
+    });
+  },
+  onSelectApp: (item) => {
+    cancelSemanticSearch("directory");
+    cancelSemanticSearch("header");
+    directory.close();
+    publisher = "";
+    tab = "all";
+    clearIncompatibleAppFilters(item);
+    $("#search").value = $("#platform").value = "";
+    browse(item.id);
+    $("#detail").scrollIntoView({ block: "start" });
+  },
+  onSelectFilter: (filter) => applyComboboxFilter(filter, true),
+  onSelectAtlas: openAtlasResult,
+  onIdShortcut: (raw) => {
+    directory.close();
+    openIdShortcut?.(raw);
+  },
+  isSignedIn: canSearchAtlas,
+  fetchAtlas: fetchAtlasSuggestions,
+  atlasDebounceMs: ATLAS_DEBOUNCE_MS,
+});
 if ($("#directory-genre")) {
   $("#directory-genre").onchange = () => {
     activeGenre = parseGenreParam("?genre=" + encodeURIComponent($("#directory-genre").value));
@@ -2434,7 +2817,7 @@ function browse(prefer = app.snapshot()) {
     if (canShare()) banner.append(shareTools({publisher},personID(publisher) ? "Launchpad publisher" : "Publisher · "+publisher,"publisher"));
   }
   const sort = $("#catalog-sort")?.value || "recommended";
-  visible = data.listings.filter(x=>
+  const candidates = data.listings.filter(x=>
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
     (tab === "all" || (tab === "featured" && featuredListing(x)) || (tab === "platform" && x.kind === "platform") ||
        (tab === "machine" && x.kind === "cartridge-machine") || (tab === "saved" && onShelf(x))) &&
@@ -2443,9 +2826,9 @@ function browse(prefer = app.snapshot()) {
     matchesGenreFilter(x, activeGenre) &&
     matchesTopicFilter(x, activeTopic) &&
     matchesTagFilter(x, activeTag) &&
-    matchesMechanicFilter(x, activeMechanic) &&
-    matches(x,query)
-  ).sort(listingOrder(sort,picks.items));
+    matchesMechanicFilter(x, activeMechanic)
+  );
+  visible = rankCatalogQuery(candidates, query, "header", listingOrder(sort, picks.items));
   send("clear");
   for (const x of visible) send("add\t" + x.id + "\t" + x.title.replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
@@ -2461,7 +2844,7 @@ function browse(prefer = app.snapshot()) {
     if (isFeatured) b.classList.add("featured-card");
     const art = artwork(x,true);
     if (isFeatured) art.append(el("span",null,"preview-strip"));
-    const label = el("span");
+    const label = el("span", null, "card-label");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
       x.kind === "platform" ? "Browser platform" :
       x.kind === "cartridge-machine" ? "Cartridge machine" :
@@ -2472,6 +2855,8 @@ function browse(prefer = app.snapshot()) {
     label.append(titleRow);
     appendCardBadges(label, x, { includeVerified: true });
     label.append(subtitle);
+    const statSummary = cardStatsSummary(x);
+    if (statSummary) label.append(el("small", statSummary, "card-stats"));
     b.append(art, label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));
@@ -2523,7 +2908,72 @@ function facts(rows,cls="facts") {
   }
   return dl;
 }
-const statRows = x=>[["Downloads",x.downloads],["Users",x.users],["Active now",x.active],["Peak active",x.peak],["Peak in one shard",x.shardPeak]];
+// BEGIN_STATS_HELPERS
+const STATS_FOOTNOTE = "Unique users count signed-in accounts. Total opens include guests. Hours played are server-timed from active sessions (90-second lease window). Public replays count consented finished runs.";
+function cleanStatCount(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n);
+}
+function cleanPlayHours(hours) {
+  const n = Number(hours);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n * 10) / 10;
+}
+function formatStatCount(value) {
+  return cleanStatCount(value).toLocaleString("en-US");
+}
+function formatPlayHours(hours) {
+  const rounded = cleanPlayHours(hours);
+  return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)) + "h";
+}
+const statRows = x => [
+  ["Unique users", formatStatCount(x?.users)],
+  ["Total opens", formatStatCount(x?.opens)],
+  ["Hours played", formatPlayHours(x?.playHours)],
+  ["Public replays", formatStatCount(x?.replays)],
+  ["Active now", formatStatCount(x?.active)],
+  ["Peak active", formatStatCount(x?.peak)],
+  ["Peak in one shard", formatStatCount(x?.shardPeak)],
+  ["Downloads", formatStatCount(x?.downloads)],
+];
+function cardStatsSummary(x) {
+  if (!x) return "";
+  const parts = [];
+  const active = cleanStatCount(x.active);
+  const opens = cleanStatCount(x.opens);
+  const users = cleanStatCount(x.users);
+  const playHours = cleanPlayHours(x.playHours);
+  const replays = cleanStatCount(x.replays);
+  if (active > 0) parts.push(formatStatCount(active) + " live");
+  if (opens > 0) parts.push(formatStatCount(opens) + (opens === 1 ? " open" : " opens"));
+  else if (users > 0) parts.push(formatStatCount(users) + (users === 1 ? " user" : " users"));
+  if (playHours > 0) parts.push(formatPlayHours(playHours) + " played");
+  if (replays > 0) parts.push(formatStatCount(replays) + (replays === 1 ? " replay" : " replays"));
+  return parts.slice(0, 3).join(" · ");
+}
+function syncCardStats(cardBtn, x, createEl) {
+  if (!cardBtn) return;
+  const summary = cardStatsSummary(x);
+  let statNode = cardBtn.querySelector(".card-stats");
+  if (summary) {
+    if (!statNode) {
+      const make = createEl ?? el;
+      statNode = make("small", summary, "card-stats");
+      const label =
+        cardBtn.querySelector(".card-label") ??
+        [...(cardBtn.children ?? [])].find(
+          node => node.tagName === "SPAN" && !node.classList?.contains("star"),
+        );
+      label?.append(statNode);
+    } else {
+      statNode.textContent = summary;
+    }
+  } else {
+    statNode?.remove();
+  }
+}
+// END_STATS_HELPERS
 const otherHosts = {
   "roc-world":"Plaza world", "roc-stdio":"Terminal", "roc-html":"HTML",
   "roc-gemini":"Gemini", "roc-gopher":"Gopher", "roc-telnet":"Telnet", "roc-ssh":"SSH",
@@ -2807,6 +3257,10 @@ function show() {
     }
   }
   body.append(actions);
+  const usageStrip = el("section", null, "usage-stats");
+  usageStrip.setAttribute("aria-label", "Usage statistics");
+  usageStrip.append(facts(statRows(x), "stats"), el("small", STATS_FOOTNOTE, "stats-note"));
+  body.append(usageStrip);
   const review = modeGuide(x);
   if (review) body.append(review);
   const guide = el("details",null,"game-guide");
@@ -2896,7 +3350,7 @@ function show() {
   }
   if (!x.hidden && !named) body.append(launchGuide(x));
   body.append(social);
-  info.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
+  info.append(names);
   info.append(el("h2","Compatibility"));
   const declared = x.namespace==="id" ? x.platforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : x.platforms;
   if (declared.length) {
@@ -3110,6 +3564,7 @@ async function launch(x,shard) {
   $("#player").showModal();
   if ($("#player").classList.contains("immersive")) enterGameFullscreen();
   if (session) await ping(session);
+  else api({op:"open",id:x.id}).catch(()=>{});
 }
 function leave(hidden = false) {
   if (!playerActive) return;
@@ -3291,24 +3746,50 @@ async function start() {
       else $("#detail").scrollIntoView({block:"start"});
     },
   });
+  openIdShortcut = (raw) => showID.open(raw);
   $("#platform").onchange = ()=>browse();
   if ($("#catalog-sort")) $("#catalog-sort").onchange = ()=>browse(null);
-  $("#search").oninput = event=>{
-    if (!/^id:/i.test(event.target.value.trim())) browse();
-  };
-  $("#search").onkeydown = event=>{
-    if (event.key === "Enter" && !event.isComposing && /^id:/i.test(event.target.value.trim())) {
-      event.preventDefault();
-      showID.open(event.target.value.trim());
-      return;
-    }
-    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
-    if (event.key === "ArrowDown" || event.key === "Enter") {
-      event.preventDefault();
-      const card = $("#cards [aria-current=true]");
-      (event.key === "Enter" ? $("#launch") ?? card : card)?.focus();
-    }
-  };
+  headerCombobox = createSearchCombobox({
+    input: $("#search"),
+    listbox: $("#search-listbox"),
+    status: $("#search-status"),
+    idPrefix: "search-opt",
+    getSuggestions: (q) => getComboboxSuggestions(q, "header", (x) => !x.hidden),
+    onQueryChange: (q) => {
+      browse();
+      scheduleSemanticSearch("header", q, () => {
+        if ($("#search").value.trim() === q) {
+          browse();
+          headerCombobox?.refresh();
+        }
+      });
+    },
+    onSelectApp: (item) => {
+      if (!entries().includes(item)) return;
+      cancelSemanticSearch("header");
+      tab = "all";
+      publisher = "";
+      clearIncompatibleAppFilters(item);
+      $("#search").value = $("#platform").value = "";
+      browse(item.id);
+      ($("#launch") ?? $("#title"))?.focus?.({ preventScroll: true });
+      $("#detail").scrollIntoView({ block: "start" });
+    },
+    onSelectFilter: (filter) => applyComboboxFilter(filter, false),
+    onSelectAtlas: openAtlasResult,
+    onIdShortcut: (raw) => showID.open(raw),
+    onFallbackKey: (event) => {
+      if (!visible.length) return;
+      if (event.key === "ArrowDown" || event.key === "Enter") {
+        event.preventDefault();
+        const card = $("#cards [aria-current=true]");
+        (event.key === "Enter" ? $("#launch") ?? card : card)?.focus();
+      }
+    },
+    isSignedIn: canSearchAtlas,
+    fetchAtlas: fetchAtlasSuggestions,
+    atlasDebounceMs: ATLAS_DEBOUNCE_MS,
+  });
   // The list is one tab stop. Arrow keys work in both the horizontal
   // touch layout and the desktop column. Tab reaches the selected action.
   $("#cards").onkeydown = event=>{
@@ -3437,8 +3918,10 @@ async function start() {
       if (!x) return;
       const latest = snapshot.listings.find(row=>row.id === x.id);
       if (latest && selected() === x) {
-        for (const k of ["active","users","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
+        for (const k of ["active","users","opens","playHours","replays","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
+        const cardBtn = [...$("#cards").children].find(node => node.dataset?.id === x.id);
+        syncCardStats(cardBtn, x);
       }
     },
     onError(error) {

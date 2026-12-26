@@ -56,6 +56,10 @@ async function exercise(browser, width) {
         await route.fulfill({json:{items:[{id:topic,actor:actor.id,text:"<b>Play?</b>\n\nDetails"}]}});
         return;
       }
+      if (url.pathname === "/try/store/api/semantic" || url.pathname === "/try/store/api/atlas") {
+        await route.fulfill({ json: { results: [] } });
+        return;
+      }
       const request = new Request(url, {
         method: req.method(), headers: await req.allHeaders(), body: req.postDataBuffer(),
       });
