@@ -51,20 +51,23 @@ proptest! {
         };
         let canonical_bare = validate_http_fetch_entry(&raw_entry)
             .expect("valid host entry must pass validation");
-        prop_assert_eq!(canonical_bare.as_str(), normalize_http_fetch_host(&host).as_str());
+        let normalized = normalize_http_fetch_host(&host);
+        prop_assert_eq!(canonical_bare.as_str(), normalized.as_str());
         prop_assert!(!canonical_bare.ends_with('.'));
 
         let canonical_with_port = validate_http_fetch_entry(&format!("{raw_entry}:{port}"))
             .expect("valid host:port entry must pass validation");
-        prop_assert_eq!(canonical_with_port.as_str(), format!("{canonical_bare}:{port}").as_str());
+        let expected_with_port = format!("{canonical_bare}:{port}");
+        prop_assert_eq!(canonical_with_port.as_str(), expected_with_port.as_str());
 
         let https_default_url = format!("https://{host}/v1/items");
         let https_explicit_port_url = format!("https://{host}:{port}/v1/items");
         let cred_url = format!("https://user:secret@{host}/v1/items");
         let ftp_url = format!("ftp://{host}/v1/items");
 
+        let validated_default = validate_http_fetch_url(&https_default_url);
         prop_assert_eq!(
-            validate_http_fetch_url(&https_default_url).ok().as_deref(),
+            validated_default.as_deref().ok(),
             Some(canonical_bare.as_str())
         );
         prop_assert!(validate_http_fetch_url(&cred_url).is_err());
