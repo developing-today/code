@@ -654,7 +654,17 @@ pub fn build_mcp_bootstrap_request(
                 "--mcp-resource must not contain credentials, query parameters, or fragments",
             ));
         }
-        if !(res.starts_with("https://") || res.starts_with("http://127.0.0.1") || res.starts_with("http://localhost")) {
+        let (is_https, rest) = if let Some(r) = res.strip_prefix("https://") {
+            (true, r)
+        } else if let Some(r) = res.strip_prefix("http://") {
+            (false, r)
+        } else {
+            return Err(usage(
+                "--mcp-resource must be an https:// URI (or loopback http:// for local testing)",
+            ));
+        };
+        let authority = rest.split('/').next().unwrap_or("");
+        if authority.is_empty() || (!is_https && !is_loopback_authority(authority)) {
             return Err(usage(
                 "--mcp-resource must be an https:// URI (or loopback http:// for local testing)",
             ));

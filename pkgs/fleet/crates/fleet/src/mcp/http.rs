@@ -659,21 +659,79 @@ pub fn sanitize_probe_text(input: &str, extra_secrets: &[&str]) -> String {
     cleaned
 }
 
+fn is_secret_query_key(key: &str) -> bool {
+    let lk = key.to_ascii_lowercase();
+    let trimmed = lk.trim_start_matches(['?', '&']);
+    matches!(
+        trimmed,
+        "token"
+            | "access_token"
+            | "refresh_token"
+            | "bootstrap_token"
+            | "api_key"
+            | "apikey"
+            | "access_key"
+            | "key"
+            | "auth"
+            | "authorization"
+            | "bearer"
+            | "secret"
+            | "client_secret"
+            | "password"
+            | "passwd"
+            | "private_key"
+            | "credential"
+            | "credentials"
+    )
+}
+
+fn push_sanitized_query(out: &mut String, query: &str) {
+    for (idx, part) in query.split('&').enumerate() {
+        if idx > 0 {
+            out.push('&');
+        }
+        if let Some((key, val)) = part.split_once('=') {
+            if is_secret_query_key(key) || looks_like_raw_token(val) {
+                out.push_str(key);
+                out.push_str("=[REDACTED]");
+            } else {
+                out.push_str(part);
+            }
+        } else if looks_like_raw_token(part) {
+            out.push_str("[REDACTED]");
+        } else {
+            out.push_str(part);
+        }
+    }
+}
+
 fn push_sanitized_segment(out: &mut String, segment: &str) {
-    if let Some((key, _val)) = segment.split_once('=') {
-        let lk = key.to_ascii_lowercase();
-        if matches!(
-            lk.trim_start_matches('?'),
-            "token"
-                | "access_token"
-                | "refresh_token"
-                | "bootstrap_token"
-                | "api_key"
-                | "authorization"
-                | "bearer"
-                | "secret"
-                | "client_secret"
-        ) {
+    if let Some((before_q, rest)) = segment.split_once('?') {
+        if looks_like_raw_token(before_q) {
+            out.push_str("[REDACTED]");
+        } else {
+            out.push_str(before_q);
+        }
+        out.push('?');
+        if let Some((query, frag)) = rest.split_once('#') {
+            push_sanitized_query(out, query);
+            out.push('#');
+            if looks_like_raw_token(frag) {
+                out.push_str("[REDACTED]");
+            } else {
+                out.push_str(frag);
+            }
+        } else {
+            push_sanitized_query(out, rest);
+        }
+        return;
+    }
+    if segment.contains('&') && segment.contains('=') {
+        push_sanitized_query(out, segment);
+        return;
+    }
+    if let Some((key, val)) = segment.split_once('=') {
+        if is_secret_query_key(key) || looks_like_raw_token(val) {
             out.push_str(key);
             out.push_str("=[REDACTED]");
             return;
@@ -1302,6 +1360,30 @@ mod tests {
         assert!(!rendered.contains(secret), "{rendered}");
         assert!(!rendered.contains("rawval123"), "{rendered}");
         assert!(rendered.contains("[REDACTED]"), "{rendered}");
+    }
+
+    #[test]
+    fn sanitize_probe_text_redacts_url_query_secret_params() {
+        // Oracle: Challenger 2 #6 — every &-separated secret query param is redacted independently.
+        let cases = [
+            ("GET https://example.com/mcp?api_key=SECRET_KEY_12345 failed", "SECRET_KEY_12345"),
+            ("GET https://example.com/mcp?secret=SECRET_VAL_12345 failed", "SECRET_VAL_12345"),
+            ("GET https://example.com/mcp?client_secret=SECRET_CS_12345 failed", "SECRET_CS_12345"),
+            ("GET https://example.com/mcp?api_key=SECRET_KEY_12345&foo=bar failed", "SECRET_KEY_12345"),
+            ("GET https://example.com/mcp?foo=bar&access_token=AT_VAL_999&apikey=AK_VAL_888 failed", "AT_VAL_999"),
+            ("GET https://example.com/mcp?foo=bar&apikey=AK_VAL_888#frag", "AK_VAL_888"),
+            ("GET https://example.com/mcp?password=PW_VAL_777&auth=AUTH_VAL_666 failed", "PW_VAL_777"),
+            ("GET https://example.com/mcp?password=PW_VAL_777&auth=AUTH_VAL_666 failed", "AUTH_VAL_666"),
+            ("GET https://example.com/mcp?key=KEY_VAL_555 failed", "KEY_VAL_555"),
+        ];
+        for (input, secret) in cases {
+            let out = sanitize_probe_text(input, &[]);
+            assert!(!out.contains(secret), "leaked {secret} in {out:?}");
+            assert!(out.contains("[REDACTED]"), "missing [REDACTED] in {out:?}");
+        }
+        // Non-secret param remains intact
+        let mixed = sanitize_probe_text("GET https://example.com/mcp?api_key=SECRET_KEY_12345&foo=bar failed", &[]);
+        assert_eq!(mixed, "GET https://example.com/mcp?api_key=[REDACTED]&foo=bar failed");
     }
 
     proptest! {

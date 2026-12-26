@@ -4290,3 +4290,31 @@ fn every_agent_verb_has_its_own_help() {
     assert!(verb_usage("bogus").is_none());
     assert!(USAGE.ends_with(USAGE_FOOTER));
 }
+
+#[test]
+fn build_mcp_bootstrap_request_rejects_loopback_prefix_bypass() {
+    // Oracle: Challenger 2 #7 — non-loopback hosts starting with localhost/127.0.0.1 must be rejected.
+    for bad in [
+        "http://localhost.evil.com/mcp",
+        "http://127.0.0.1.evil.com/mcp",
+        "http://evil.example/mcp",
+        "ftp://localhost/mcp",
+        "http:///mcp",
+    ] {
+        assert!(
+            crate::enroll::build_mcp_bootstrap_request("mcpx_boot_test", None, Some(bad)).is_err(),
+            "expected rejection for --mcp-resource={bad:?}"
+        );
+    }
+    for good in [
+        "https://mcpx.security.cab/mcp",
+        "http://localhost:8787/mcp",
+        "http://127.0.0.1:8787/mcp",
+        "http://[::1]:8787/mcp",
+    ] {
+        assert!(
+            crate::enroll::build_mcp_bootstrap_request("mcpx_boot_test", None, Some(good)).is_ok(),
+            "expected acceptance for --mcp-resource={good:?}"
+        );
+    }
+}

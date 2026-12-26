@@ -378,11 +378,85 @@ fn validate_base_url(raw: &str) -> Result<String, CensusError> {
     Ok(trimmed.to_string())
 }
 
+fn is_valid_iso8601(raw: &str) -> bool {
+    let s = raw.trim();
+    let bytes = s.as_bytes();
+    // Minimum: YYYY-MM-DDTHH:MM:SSZ (20 bytes)
+    if bytes.len() < 20 {
+        return false;
+    }
+    let parse_digits = |slice: &[u8]| -> Option<u32> {
+        let mut val = 0u32;
+        for &b in slice {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            val = val.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+        }
+        Some(val)
+    };
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !matches!(bytes[10], b'T' | b't')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return false;
+    }
+    let (Some(year), Some(month), Some(day), Some(hour), Some(min), Some(sec)) = (
+        parse_digits(&bytes[0..4]),
+        parse_digits(&bytes[5..7]),
+        parse_digits(&bytes[8..10]),
+        parse_digits(&bytes[11..13]),
+        parse_digits(&bytes[14..16]),
+        parse_digits(&bytes[17..19]),
+    ) else {
+        return false;
+    };
+    if !(1..=12).contains(&month) || hour > 23 || min > 59 || sec > 60 {
+        return false;
+    }
+    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    if day < 1 || day > max_day {
+        return false;
+    }
+    let mut rest = &bytes[19..];
+    if rest.starts_with(b".") {
+        rest = &rest[1..];
+        let frac_len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        if frac_len == 0 {
+            return false;
+        }
+        rest = &rest[frac_len..];
+    }
+    match rest {
+        [b'Z'] | [b'z'] => true,
+        [b'+' | b'-', oh1, oh2, b':', om1, om2] => {
+            let Some(oh) = parse_digits(&[*oh1, *oh2]) else {
+                return false;
+            };
+            let Some(om) = parse_digits(&[*om1, *om2]) else {
+                return false;
+            };
+            oh <= 23 && om <= 59
+        }
+        _ => false,
+    }
+}
+
 /// Fail-closed freshness rule matching IC-1.
 ///
 /// Marks the snapshot stale if the server reported `stale: true`, if
-/// `generated_at` is missing/blank, if `age_seconds > stale_after_seconds`,
-/// or if the server omitted an explicit `stale: false`.
+/// `generated_at` is missing/blank/unparseable as ISO-8601, if
+/// `age_seconds > stale_after_seconds`, or if the server omitted an explicit
+/// `stale: false`.
 pub fn resolve_stale(
     server_stale: Option<bool>,
     generated_at: Option<&str>,
@@ -392,7 +466,7 @@ pub fn resolve_stale(
     if server_stale == Some(true) {
         return true;
     }
-    if generated_at.is_none_or(|s| s.trim().is_empty()) {
+    if generated_at.is_none_or(|s| !is_valid_iso8601(s)) {
         return true;
     }
     if let (Some(age), Some(limit)) = (age_seconds, stale_after_seconds)
@@ -1324,6 +1398,37 @@ mod tests {
             RehostCensusClient::new("https://git.security.cab?token=abc"),
             Err(CensusError::InvalidBaseUrl(_))
         ));
+    }
+
+    #[test]
+    fn resolve_stale_fails_closed_on_unparseable_generated_at() {
+        // Oracle: Challenger 2 #10 — unparseable generated_at must fail closed (stale = true).
+        for bad in [
+            "not-a-timestamp",
+            "2026-13-01T00:00:00Z",
+            "2026-02-30T00:00:00Z",
+            "2026-12-26",
+            "2026-12-26T04:00:00",
+            "2026-12-26T04:00:00.Z",
+            "",
+            "   ",
+        ] {
+            assert!(
+                resolve_stale(Some(false), Some(bad), Some(0), Some(300)),
+                "expected stale=true for bad timestamp {bad:?}"
+            );
+        }
+        for good in [
+            "2026-12-26T04:00:00Z",
+            "2026-12-26T04:00:00.123Z",
+            "2026-12-26T04:00:00+00:00",
+            "2024-02-29T12:34:56-05:00",
+        ] {
+            assert!(
+                !resolve_stale(Some(false), Some(good), Some(0), Some(300)),
+                "expected stale=false for valid timestamp {good:?}"
+            );
+        }
     }
 
     proptest! {
