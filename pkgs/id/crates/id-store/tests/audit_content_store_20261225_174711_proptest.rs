@@ -320,6 +320,12 @@ proptest! {
         payload in proptest::collection::vec(any::<u8>(), 0..=256),
     ) {
         block_on(async move {
+            // The Atlas profile is defined over UTF-8 text
+            // (id_shape.rs: `AtlasChunkSha256Utf8` rejects non-UTF-8
+            // input in `ContentId::of_bytes`), so an atlas ID can only
+            // be constructed from UTF-8 bytes. Normalise the arbitrary
+            // payload to valid UTF-8 before constructing any IDs.
+            let payload: Vec<u8> = String::from_utf8_lossy(&payload).into_owned().into_bytes();
             let declared_len = u64::try_from(payload.len()).expect("len fits u64");
 
             // 1. Non-Iroh profile ID is unstorable across all operations without backend calls.
