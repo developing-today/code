@@ -17,10 +17,8 @@ use id_sync::pio::{
 use proptest::prelude::*;
 
 fn arb_interest() -> impl Strategy<Value = Interest> {
-    ("[a-z0-9_-]{0,16}", "[a-z0-9_-]{0,16}").prop_map(|(namespace, topic)| Interest {
-        namespace,
-        topic,
-    })
+    ("[a-z0-9_-]{0,16}", "[a-z0-9_-]{0,16}")
+        .prop_map(|(namespace, topic)| Interest { namespace, topic })
 }
 
 fn arb_entry_set() -> impl Strategy<Value = BTreeSet<[u8; 32]>> {

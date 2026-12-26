@@ -50,3 +50,11 @@ external write-tool backend is not a verified Pro chat write path. The native
 Site plugin is a separate path: the hosted dummy write/read probe was verified
 from the Dot, not yet from an ordinary ChatGPT chat. Neither path provides an
 arbitrary incoming wake.
+
+## Scheduled CI coverage
+
+Nightly CI regression checks for `pkgs/dot-bridge` run via `.github/workflows/scripts-test.yml` and are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It runs the site build/staging contract tests via `bash pkgs/dot-bridge/site/scripts/test-helpers.sh` and the ChatGPT server regression tests in `pkgs/dot-bridge/chatgpt/test_server.py`.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or test targets change.

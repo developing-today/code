@@ -16,7 +16,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const V32_WIDTH = 640;
 export const V32_HEIGHT = 360;
@@ -47,6 +52,15 @@ export const VIRCON32_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "vircon32-v1",
   displayName: "Vircon32 virtual console (clean-room subset)",
   runtimeId: "vircon32-cleanroom-cpu",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Vircon32",
+    tier: "clean-room-subset",
+    guestFormat: "Clean-room V32-CART subset binary (.v32)",
+    scope:
+      "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata). Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/vircon32.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/vircon32.mjs",
   status: "experimental",
@@ -475,11 +489,7 @@ function unpackRgbaToBytes(fbWords, out) {
 }
 
 export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Vircon32 system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "vircon32", "Vircon32");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(V32_PIXELS * 4);
 
@@ -1266,4 +1276,14 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       return loadedTitle;
     },
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "vircon32",
+    "Vircon32",
+    VIRCON32_SYSTEM_DESCRIPTOR,
+  );
+  return createVircon32Adapter(descriptor);
 }

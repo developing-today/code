@@ -98,7 +98,8 @@ same board from the same number.
 
 ## Platform contract, state, and records
 
-`app.toml` registers `letter-lattice` (`version = "0.1.0"`,
+`app.toml` registers `letter-lattice` (`name = "Letter Lattice"`,
+`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
 `[program] kind = "roc-world"`, `source = "program/"`) on `/letter-lattice`
 (`mode = "adapter"`) for all 8 supported platforms (`roc-world`,
 `roc-web-wasm` with `wasm_bundle = "web/letter-lattice-web.wasm"`,

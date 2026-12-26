@@ -6,9 +6,10 @@ it mechanically is `scripts/affected-tests.py`, exposed from the repo
 root as `just mcpx-test-affected [base] [--run]`.
 
 Run the smallest set that covers your change. The full suite is CI's
-job: it runs on every push and every pull request
-(`.github/workflows/mcpx.yml`, `go test ./... -count=1`) and an agent
-must read the PR's check result before declaring done or merging.
+job: `.github/workflows/mcpx.yml` (`go test ./... -count=1`) runs on
+path-gated pushes to `main`, nightly on `schedule` (`23 3 * * *` UTC;
+`doc/fleet-schedule-registry.md` Surface 4), and on `workflow_dispatch`
+(no `pull_request` trigger; see `.github/ci-policy.md`).
 
 ## The tiers
 
@@ -22,7 +23,7 @@ must read the PR's check result before declaring done or merging.
 | T4 build                   | only when `package.nix`, `go.mod`/`go.sum` or the vendor hash changed                                                              | `nix build .#mcpx`                                                                                                                                                                          | ~70 s                                                                                                         |
 | T5 real-software subset    | nightly (`mcpx realsoftware nightly`, `.github/workflows/mcpx-realsoftware-nightly.yml`), or by hand with the pinned servers built | `nix build .#mcpx-real-servers` (from the repo root), then `MCPX_REAL_SERVERS_DIR=$PWD/result go test -tags realsoftware -run '^TestReal' ./internal/e2e` (from `pkgs/mcpx`)                | the build tag keeps these out of every other tier (#1990)                                                     |
 | T5b real browser isolation | separate nightly browser-isolation job in the same workflow, or by hand                                                            | `nix build .#mcpx-playwright-servers`; set `MCPX_REAL_SERVERS_DIR` to that result, then `go test -tags realsoftware -run '^TestRealPlaywrightSessionIsolation$' ./internal/e2e -count=1 -v` | Playwright MCP and its matching Chromium are pinned together; kept out of the ordinary server closure (#1990) |
-| Full suite                 | **never locally for a routine change**; CI on push and on PRs. The integrator merging a PR is the exception (rule 7)               | —                                                                                                                                                                                           | ~110 s of serial e2e plus compilation, and growing                                                            |
+| Full suite                 | **never locally for a routine change**; CI on path-gated `main` pushes, nightly (`23 3 * * *` UTC), and `workflow_dispatch` (rule 7) | —                                                                                                                                                                                           | ~110 s of serial e2e plus compilation, and growing                                                            |
 
 **T2 budget (decided #1966):** both numbers, serving different readers —
 a **count cap of 15 tests**, which is what an agent can see before

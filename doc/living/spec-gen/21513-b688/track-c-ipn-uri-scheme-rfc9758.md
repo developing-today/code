@@ -1,7 +1,7 @@
 # RFC 9758: Updates to the 'ipn' URI Scheme (Track C, C910-C912)
 
 - **Batch:** `21513-b688` (Track C: `C910`, `C911`, `C912`)
-- **Primary Source:** RFC 9758, *Updates to the 'ipn' URI Scheme* (R. Taylor, E. Birrane III, IETF DTN WG, May 2025, Proposed Standard; updates RFC 6260, RFC 7116, RFC 9171) - https://www.rfc-editor.org/info/rfc9758/
+- **Primary Source:** RFC 9758, _Updates to the 'ipn' URI Scheme_ (R. Taylor, E. Birrane III, IETF DTN WG, May 2025, Proposed Standard; updates RFC 6260, RFC 7116, RFC 9171) - https://www.rfc-editor.org/info/rfc9758/
 - **Issue References:** Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Scope and Data Model (C910)
@@ -17,13 +17,13 @@ RFC 9758 formalizes every `ipn` URI as a canonical 3-tuple:
 
 ### 1.1 Default Allocator and Reserved Values
 
-| Construct | Tuple `(Allocator, Node, Service)` | Normative Rules |
-| :--- | :--- | :--- |
-| Default Allocator | `(0, *, *)` | IANA is the Default Allocator (`0`). Omitting the Allocator Identifier in text form defaults to `0`. |
-| Null `ipn` URI | `(0, 0, 0)` | Canonical text `ipn:0.0` or `ipn:0.0.0`, semantically equivalent to `dtn:none`. Any `(0, 0, non-zero)` tuple is invalid and MUST be treated as the Null `ipn` URI. |
-| LocalNode `ipn` URI | `(0, 4294967295, s)` | Node Number `2^32-1` (`0xFFFFFFFF`). Recommended text form is `ipn:!.s` (for example `ipn:!.7`). MUST NOT leave the local node, MUST NOT appear as a BPSec security source, and MUST NOT be advertised in discovery or TCPCLv4 `SESS_INIT`. |
-| Private Use Node Numbers | `(0, 1..0x3FFF, *)` | Allocated for local/private administrative use under the Default Allocator. MUST NOT cross administrative domain boundaries. |
-| Administrative Endpoint | `(a, n, 0)` | Service Number `0` MUST identify the BP Administrative Endpoint per RFC 9171. |
+| Construct                | Tuple `(Allocator, Node, Service)` | Normative Rules                                                                                                                                                                                                                             |
+| :----------------------- | :--------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Default Allocator        | `(0, *, *)`                        | IANA is the Default Allocator (`0`). Omitting the Allocator Identifier in text form defaults to `0`.                                                                                                                                        |
+| Null `ipn` URI           | `(0, 0, 0)`                        | Canonical text `ipn:0.0` or `ipn:0.0.0`, semantically equivalent to `dtn:none`. Any `(0, 0, non-zero)` tuple is invalid and MUST be treated as the Null `ipn` URI.                                                                          |
+| LocalNode `ipn` URI      | `(0, 4294967295, s)`               | Node Number `2^32-1` (`0xFFFFFFFF`). Recommended text form is `ipn:!.s` (for example `ipn:!.7`). MUST NOT leave the local node, MUST NOT appear as a BPSec security source, and MUST NOT be advertised in discovery or TCPCLv4 `SESS_INIT`. |
+| Private Use Node Numbers | `(0, 1..0x3FFF, *)`                | Allocated for local/private administrative use under the Default Allocator. MUST NOT cross administrative domain boundaries.                                                                                                                |
+| Administrative Endpoint  | `(a, n, 0)`                        | Service Number `0` MUST identify the BP Administrative Endpoint per RFC 9171.                                                                                                                                                               |
 
 ## 2. Text Syntax and BPv7 CBOR Encoding (C911)
 

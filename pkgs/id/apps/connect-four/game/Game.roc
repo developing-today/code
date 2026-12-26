@@ -1206,7 +1206,7 @@ restore_legacy_board = |board| {
 # tally (match wins over 3, round ahead of results, banked mid-round), or
 # a move log that does not replay exactly restores a new game.
 clamp_u64 : U64, U64 -> U64
-clamp_u64 = |n, cap| if n > cap { cap } else { n }
+clamp_u64 = |n, limit| if n > limit { limit } else { n }
 
 restore_v2 : RocJson -> Model
 restore_v2 = |doc|
@@ -1218,7 +1218,7 @@ restore_v2 = |doc|
         seed = u64_field_or(doc, "seed", 0)
         adj_saved = RocJson.get_bool_or(doc, "adjusted", Bool.False)
         saved_notice_raw = RocJson.get_string_or(doc, "notice", "")
-        saved_notice = if Str.count_utf8_bytes(saved_notice_raw) > 240 { "" } else { saved_notice_raw }
+        saved_notice = if Str.count_utf8_bytes(saved_notice_raw) > 1024 { "" } else { saved_notice_raw }
         saved_hints = clamp_u64(u64_field_or(doc, "hints_used", 0), hint_cap)
         saved_undos = clamp_u64(u64_field_or(doc, "undos_used", 0), undo_cap)
         saved_round_raw = clamp_u64(u64_field_or(doc, "round", 1), 1000)

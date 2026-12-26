@@ -349,3 +349,250 @@ test("loadAdapterWorkload verifies snapshot/restore consistency and reports hone
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("loadAdapterWorkload recognizes frame.rgba, unwraps { ok, envelope }, and fails closed on load/snapshot/restore errors", async () => {
+  // Oracle: Contract #3 real adapter bridge — rgba Uint8Array yields
+  // lastFrameIsTypedArray=true, envelope unwrapping round-trips, and any
+  // { ok: false } from load/snapshot/restore throws instead of being ignored.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-bench-adapter-m7-"));
+  const rgbaEnvelopeFile = path.join(tmpDir, "rgba-envelope.mjs");
+  fs.writeFileSync(
+    rgbaEnvelopeFile,
+    `export function createAdapter() {
+      let n = 0;
+      const rgba = new Uint8Array(16);
+      return {
+        describe: () => ({ systemId: "rgba-env", profileId: "p", runtimeId: "r", limits: { maxFuelPerFrame: 5000 } }),
+        validate: () => ({ ok: true }),
+        load: () => { n = 3; return { ok: true }; },
+        setInput: () => {},
+        runFrame: () => { n += 1; rgba[0] = n & 0xff; return { ok: true, fuelUsed: 123 }; },
+        getFrame: () => ({ width: 2, height: 2, rgba, dirty: true }),
+        snapshot: () => ({ ok: true, envelope: { schema: "id.vm-save/v1", payload: { n } } }),
+        restore: (env) => {
+          if (!env || env.schema !== "id.vm-save/v1") return { ok: false, code: "bad_env" };
+          n = env.payload.n;
+          return { ok: true };
+        },
+        getDiagnostics: () => ({ audioUnderruns: 0, fuelUsed: 123, memBytes: 64 }),
+      };
+    }\n`,
+    "utf8",
+  );
+  const failLoadFile = path.join(tmpDir, "fail-load.mjs");
+  fs.writeFileSync(
+    failLoadFile,
+    `export function createAdapter() {
+      return {
+        describe: () => ({ systemId: "fail-load", profileId: "p", runtimeId: "r" }),
+        validate: () => ({ ok: true }),
+        load: () => ({ ok: false, code: "corrupt_rom", reason: "rejected" }),
+        setInput: () => {},
+        runFrame: () => ({ ok: true }),
+        getFrame: () => new Uint8Array(4),
+        snapshot: () => ({ ok: true, envelope: {} }),
+        restore: () => ({ ok: true }),
+        getDiagnostics: () => ({ audioUnderruns: 0, fuelUsed: 0, memBytes: 0 }),
+      };
+    }\n`,
+    "utf8",
+  );
+  const failRestoreFile = path.join(tmpDir, "fail-restore.mjs");
+  fs.writeFileSync(
+    failRestoreFile,
+    `export function createAdapter() {
+      return {
+        describe: () => ({ systemId: "fail-restore", profileId: "p", runtimeId: "r" }),
+        validate: () => ({ ok: true }),
+        load: () => ({ ok: true }),
+        setInput: () => {},
+        runFrame: () => ({ ok: true }),
+        getFrame: () => new Uint8Array(4),
+        snapshot: () => ({ ok: true, envelope: { v: 1 } }),
+        restore: () => ({ ok: false, code: "digest_mismatch", reason: "mismatch" }),
+        getDiagnostics: () => ({ audioUnderruns: 0, fuelUsed: 0, memBytes: 0 }),
+      };
+    }\n`,
+    "utf8",
+  );
+  try {
+    const okWorkload = await loadAdapterWorkload(rgbaEnvelopeFile);
+    assert.equal(okWorkload.fuelLimit, 5000);
+    const okRes = await okWorkload.runIteration(1, generateInputStream(1, 4));
+    assert.equal(okRes.lastFrameIsTypedArray, true);
+    assert.equal(okRes.fuelUsedMaxPerFrame, 123);
+
+    const loadWorkload = await loadAdapterWorkload(failLoadFile);
+    await assert.rejects(
+      () => loadWorkload.runIteration(1, generateInputStream(1, 2)),
+      /adapter load failed: corrupt_rom/,
+    );
+
+    const restoreWorkload = await loadAdapterWorkload(failRestoreFile);
+    await assert.rejects(
+      () => restoreWorkload.runIteration(1, generateInputStream(1, 2)),
+      /restore failed: digest_mismatch/,
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("runBenchmarkSuite executes real repo adapters (wasm4, zmachine, nes, gb, gba) with fixture & core auto-resolution", async () => {
+  // Oracle: M7 #31724 integration — real repo adapters auto-resolve positive
+  // fixtures and Zig WASM cores, emit lastFrameIsTypedArray=true, and pass budgets.
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../../..");
+  for (const name of ["wasm4", "zmachine", "nes", "gb", "gba"]) {
+    const adapterPath = path.join(repoRoot, "pkgs/id-explorer/platforms/adapters", `${name}.mjs`);
+    const suite = await runBenchmarkSuite({
+      workload: null,
+      adapter: adapterPath,
+      frames: 8,
+      reps: 2,
+      tier: "browser-wasm",
+      isolation: "isolated",
+      locality: "local",
+      out: null,
+      help: false,
+    });
+    assert.equal(suite.results.length, 1);
+    const rec = suite.results[0];
+    assert.equal(rec.workload.systemId, name);
+    assert.equal(rec.workload.ticksSkipped, 0);
+    assert.equal(rec.status, "ok", `${name} failed budget: ${JSON.stringify(rec.budget.reasons)}`);
+    assert.equal(rec.workload.actualFinalDigest, rec.workload.expectedFinalDigest);
+  }
+});
+
+test("run_vm_bench rejects display:'framebuffer' adapters returning non-TypedArray pixels with budget-exceeded and exit 1 while allowing text-stream adapters", async () => {
+  // Oracle: Contract #3/#5 typed-framebuffer invariant — explicit framebuffer
+  // adapters must return a TypedArray frame (no JSON pixel arrays), whereas
+  // text-stream/tile adapters remain unaffected.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-bench-fb-typed-"));
+  const jsonPixelAdapter = path.join(tmpDir, "hostile-json-pixels.mjs");
+  fs.writeFileSync(
+    jsonPixelAdapter,
+    `export function createAdapter() {
+      let n = 0;
+      return {
+        describe: () => ({
+          systemId: "h-jsonpix",
+          profileId: "p",
+          runtimeId: "r",
+          capabilities: { display: "framebuffer", stepMode: "frame" },
+          limits: { targetHz: 60, maxFuelPerFrame: 1000 },
+        }),
+        validate: () => ({ ok: true }),
+        load: () => { n = 1; return { ok: true }; },
+        setInput: () => {},
+        runFrame: () => { n += 1; return { ok: true, fuelUsed: 10 }; },
+        getFrame: () => ({ width: 2, height: 2, pixels: [[255, 0, 0, 255]] }),
+        snapshot: () => ({ ok: true, envelope: { n } }),
+        restore: (env) => { n = env.n; return { ok: true }; },
+        getDiagnostics: () => ({ audioUnderruns: 0, fuelUsed: 10, memBytes: 64 }),
+      };
+    }\n`,
+    "utf8",
+  );
+  const textStreamAdapter = path.join(tmpDir, "text-stream.mjs");
+  fs.writeFileSync(
+    textStreamAdapter,
+    `export function createAdapter() {
+      let n = 0;
+      return {
+        describe: () => ({
+          systemId: "text-ok",
+          profileId: "p",
+          runtimeId: "r",
+          capabilities: { display: "text-stream", stepMode: "turn" },
+          limits: { targetHz: 60, maxFuelPerFrame: 1000 },
+        }),
+        validate: () => ({ ok: true }),
+        load: () => { n = 1; return { ok: true }; },
+        setInput: () => {},
+        sendText: () => { n += 1; return { ok: true }; },
+        runFrame: () => { n += 1; return { ok: true, fuelUsed: 10 }; },
+        getFrame: () => ({ text: "Room " + n }),
+        snapshot: () => ({ ok: true, envelope: { n } }),
+        restore: (env) => { n = env.n; return { ok: true }; },
+        getDiagnostics: () => ({ audioUnderruns: 0, fuelUsed: 10, memBytes: 64 }),
+      };
+    }\n`,
+    "utf8",
+  );
+  try {
+    const proc = spawnSync(
+      process.execPath,
+      [RUNNER_PATH, "--adapter", jsonPixelAdapter, "--frames", "4", "--reps", "2"],
+      { encoding: "utf8" },
+    );
+    assert.equal(proc.status, 1, `expected exit 1 for non-TypedArray framebuffer adapter, got ${proc.status}`);
+    const parsed = JSON.parse(proc.stdout);
+    const rec = parsed.results[0];
+    assert.equal(rec.status, "budget-exceeded");
+    assert.equal(rec.budget.passed, false);
+    assert.ok(
+      rec.budget.reasons.some((r) => r.includes("framebuffer adapter returned non-TypedArray frame")),
+      `expected typed-framebuffer failure reason, got ${JSON.stringify(rec.budget.reasons)}`,
+    );
+
+    const textProc = spawnSync(
+      process.execPath,
+      [RUNNER_PATH, "--adapter", textStreamAdapter, "--frames", "4", "--reps", "2"],
+      { encoding: "utf8" },
+    );
+    assert.equal(textProc.status, 0, `expected exit 0 for text-stream adapter: ${textProc.stderr}`);
+    const textParsed = JSON.parse(textProc.stdout);
+    assert.equal(textParsed.results[0].status, "ok");
+    assert.equal(textParsed.results[0].budget.passed, true);
+
+    // Intermittent bypass defense (oracle: R3 C1-R2-5 per-frame TypedArray gate):
+    // JSON pixel arrays on frames 1..3 + Uint8Array on final frame 4 MUST still fail with exit 1.
+    const intermittentAdapter = path.join(tmpDir, "hostile-intermittent-fb.mjs");
+    fs.writeFileSync(
+      intermittentAdapter,
+      `export function createAdapter() {
+        let n = 0;
+        const finalRgba = new Uint8Array(16);
+        return {
+          describe: () => ({
+            systemId: "h-intermittent",
+            profileId: "p",
+            runtimeId: "r",
+            capabilities: { display: "framebuffer", stepMode: "frame" },
+            limits: { targetHz: 60, maxFuelPerFrame: 1000 },
+          }),
+          validate: () => ({ ok: true }),
+          load: () => { n = 0; return { ok: true }; },
+          setInput: () => {},
+          runFrame: () => { n += 1; return { ok: true, fuelUsed: 10 }; },
+          getFrame: () => (n < 4 ? { width: 2, height: 2, pixels: [[255, 0, 0, 255]] } : { width: 2, height: 2, rgba: finalRgba }),
+          snapshot: () => ({ ok: true, envelope: { n } }),
+          restore: (env) => { n = env.n; return { ok: true }; },
+          getDiagnostics: () => ({ audioUnderruns: 0, fuelUsed: 10, memBytes: 64 }),
+        };
+      }\n`,
+      "utf8",
+    );
+    const interProc = spawnSync(
+      process.execPath,
+      [RUNNER_PATH, "--adapter", intermittentAdapter, "--frames", "4", "--reps", "2"],
+      { encoding: "utf8" },
+    );
+    assert.equal(
+      interProc.status,
+      1,
+      `expected exit 1 for intermittent non-TypedArray framebuffer adapter, got ${interProc.status}`,
+    );
+    const interParsed = JSON.parse(interProc.stdout);
+    assert.equal(interParsed.results[0].status, "budget-exceeded");
+    assert.equal(interParsed.results[0].budget.passed, false);
+    assert.ok(
+      interParsed.results[0].budget.reasons.some((r) =>
+        r.includes("framebuffer adapter returned non-TypedArray frame"),
+      ),
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

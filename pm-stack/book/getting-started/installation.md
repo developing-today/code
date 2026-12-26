@@ -49,7 +49,7 @@ Three parts of the stack do not deploy by the laptop rebuild:
 
 The notify relay Worker, `pm-notify`, is recorded in `workers.json` as in service, deployed through GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) at `https://pm-notify.developing-today.workers.dev` (D5 resolved as to deployment). The relay's edge answer routes are routed in its code, but the path is not live end-to-end in a working installation until the laptop-side relay wiring (`PM_AGG_NOTIFY_RELAY_URL`) lands.
 
-The Workers registry itself is `pm-stack/platform/workers.json`, which lists 33 Workers (31 in service — 27 Actions-deployed, 4 deployed by hand — and 2 not deployed; earlier prose snapshots listed 18 on 2026-11-23 and 24 on 2026-11-30, D6); the JSON is the live list, held to the repository's wrangler files by `pm-stack/platform/workers.test.ts` (D6).
+The Workers registry itself is `pm-stack/platform/workers.json`, which lists 34 Workers (32 in service — 28 Actions-deployed, 4 deployed by hand — and 2 not deployed; earlier prose snapshots listed 18 on 2026-11-23 and 24 on 2026-11-30, D6); the JSON is the live list, held to the repository's wrangler files by `pm-stack/platform/workers.test.ts` (D6).
 
 ## Keeping the laptop clone current
 

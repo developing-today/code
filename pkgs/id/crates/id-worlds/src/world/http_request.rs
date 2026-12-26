@@ -99,6 +99,28 @@ fn is_allowed(allowed_hosts: &BTreeSet<String>, url: &str) -> bool {
             .any(|entry| http_fetch_entry_admits(entry, url))
 }
 
+/// The URL a redirect leads to, admitted like a new request: on the
+/// allowlist, and never down from https to http. A bare allowlist entry
+/// admits both schemes, so a downgrade would resend the request, and any
+/// host credential binding re-matched for the new URL, in plaintext
+/// (IDEA-0619).
+fn next_hop(
+    current: &reqwest::Url,
+    location: &str,
+    allowed_hosts: &BTreeSet<String>,
+) -> Result<reqwest::Url, CapError> {
+    let next = current
+        .join(location)
+        .map_err(|_| CapError::bad_args_with("host_not_allowed"))?;
+    if current.scheme() == "https" && next.scheme() == "http" {
+        return Err(CapError::bad_args_with("redirect_downgrade"));
+    }
+    if !is_allowed(allowed_hosts, next.as_str()) {
+        return Err(CapError::bad_args_with("host_not_allowed"));
+    }
+    Ok(next)
+}
+
 async fn perform(
     request: HttpRequest,
     allowed_hosts: &BTreeSet<String>,
@@ -163,12 +185,7 @@ async fn perform(
                 if hops > MAX_HTTP_FETCH_REDIRECTS {
                     return Err(CapError::failed_with("too_many_redirects"));
                 }
-                let next = current
-                    .join(location)
-                    .map_err(|_| CapError::bad_args_with("host_not_allowed"))?;
-                if !is_allowed(allowed_hosts, next.as_str()) {
-                    return Err(CapError::bad_args_with("host_not_allowed"));
-                }
+                let next = next_hop(&current, location, allowed_hosts)?;
                 if status == reqwest::StatusCode::SEE_OTHER
                     || (matches!(
                         status,
@@ -349,6 +366,26 @@ mod tests {
         );
         assert!(!outcome.headers.contains_key("set-cookie"));
         assert_eq!(outcome.body, b"{}");
+    }
+
+    #[test]
+    fn a_redirect_never_downgrades_from_https_to_http() {
+        let allowed = BTreeSet::from(["example.com".to_owned()]);
+        let secure = reqwest::Url::parse("https://example.com/start").unwrap();
+        assert_eq!(
+            next_hop(&secure, "http://example.com/next", &allowed).unwrap_err(),
+            CapError::bad_args_with("redirect_downgrade")
+        );
+        assert_eq!(
+            next_hop(&secure, "/next", &allowed).unwrap().as_str(),
+            "https://example.com/next"
+        );
+        let plain = reqwest::Url::parse("http://example.com/start").unwrap();
+        assert!(next_hop(&plain, "https://example.com/up", &allowed).is_ok());
+        assert_eq!(
+            next_hop(&plain, "https://other.example/up", &allowed).unwrap_err(),
+            CapError::bad_args_with("host_not_allowed")
+        );
     }
 
     #[tokio::test]

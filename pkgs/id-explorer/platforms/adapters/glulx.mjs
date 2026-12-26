@@ -9,7 +9,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const GLULX_MAX_ROM_BYTES = 2_097_152;
 export const GLULX_MAX_MEMORY_BYTES = 4_194_304;
@@ -28,6 +33,15 @@ export const GLULX_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "glulx-v3",
   displayName: "Glulx 32-bit VM",
   runtimeId: "glulx",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "Glulx",
+    tier: "clean-room-subset",
+    guestFormat: "Glulx story / Blorb archive (.ulx, .gblorb, .blb)",
+    scope:
+      "Clean-room 32-bit Glulx v2/v3 bytecode interpreter with default-deny mediated Glk text-buffer subset (line input, text output, gestalt, select, exit; file/sound/external Glk selectors denied). Not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/glulx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/glulx.mjs",
   status: "active",
@@ -338,11 +352,7 @@ export function validateGlulxStory(
 }
 
 export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Glulx system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "glulx", "Glulx");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const maxMem = descriptor.limits.maxMemoryBytes;
   const rgbaOut = new Uint8Array(GLULX_PREVIEW_WIDTH * GLULX_PREVIEW_HEIGHT * 4);
@@ -1547,4 +1557,14 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
           })
         : Object.freeze({ total: 0, bySelector: Object.freeze({}) }),
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "glulx",
+    "Glulx",
+    GLULX_SYSTEM_DESCRIPTOR,
+  );
+  return createGlulxAdapter(descriptor);
 }

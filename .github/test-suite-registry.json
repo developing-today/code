@@ -6433,6 +6433,20 @@
       "notes": "After build-starter.sh, opens the exact packaged stable id=unit-price at 360px, checks all three visible lines for the documented 3.75/12 versus 6.50/24 comparison, and reports target checkout SHA plus stable app ID (not runner GITHUB_SHA)."
     },
     {
+      "id": "id-explorer.tool-restore-browser",
+      "paths": ["pkgs/id-explorer/test/tool-restore-browser.mjs"],
+      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg browser true --run 'npm install --no-audit --no-fund && cd ../id && bash examples/roc-web-wasm/build-apps.sh subnet-cidr resistor-code && cd ../id-explorer && CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps before releasing the Worker",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [31541],
+      "notes": "Builds only the two fixture apps, then stages the actual player sources and WASM in an isolated test tree. A real browser reloads the same local session and checks restored job, submitted values and result; reset and invalid submissions must leave committed recovery intact."
+    },
+    {
       "id": "id-explorer.seed-germination-planner-browser",
       "paths": [
         "pkgs/id/scripts/test_roc_kit_web.mjs",

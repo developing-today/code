@@ -31,7 +31,7 @@ It publishes nothing. Its permissions are `contents: read` only; there is no Pag
 
 ### `mcpx-docs.yml` — the combined deploy
 
-This is the repository's one Pages deployment. It builds each book and stages them into **one site tree**, then deploys that tree as the site's single artifact. The mcpx book is the site root; the other six books are staged under it:
+This is the repository's one Pages deployment. It runs on pushes to `main` touching any book or Nix build inputs, nightly on its schedule (`17 7 * * *` UTC, tracked in `doc/fleet-schedule-registry.md` Surface 4), and on manual `workflow_dispatch`. It builds each book and stages them into **one site tree**, then deploys that tree as the site's single artifact. The mcpx book is the site root; the other six books are staged under it:
 
 | Staged path         | Book           | Site URL                                         |
 | ------------------- | -------------- | ------------------------------------------------ |
@@ -74,7 +74,6 @@ A green combined deploy is not the verification. Check all seven books, every ti
 2. **The mcpx root still serves.** `https://developing-today.github.io/code/` returns the mcpx book, not a 404 and not the id book.
 3. **The fleet book still serves.** `https://developing-today.github.io/code/fleet/` returns the fleet book.
 4. **The atlas book still serves.** `https://developing-today.github.io/code/atlas/` returns the atlas book.
-7. **The Project Management book still serves.** `https://developing-today.github.io/code/pm/` returns the Project Management book.
 5. **The Code Book still serves.** `https://developing-today.github.io/code/code/` returns the Code Book.
 6. **The Lab Book still serves.** `https://developing-today.github.io/code/lab/` returns the Lab Book.
 7. **The PM book still serves.** `https://developing-today.github.io/code/pm/` returns the PM book.
@@ -85,15 +84,4 @@ If check 1 passes and any of checks 2 to 7 fails, the deploy was not combined �
 
 There is **no custom domain** for this book, or for the site it lives on. The canonical address is the `github.io` URL above; no `CNAME` is set, and no DNS record points a fleet domain at the Pages site.
 
-> **Never deploy the id book on its own.** A workflow that uploaded only the id build output as the Pages artifact would publish a site containing only id — and **wipe the mcpx book at the root and every other staged book (`/code/fleet/`, `/code/atlas/`, `/code/code/`, `/code/lab/`, and `/code/pm/`)** until the next combined deploy restored them.
-| Staged path         | Book                        | Site URL                                         |
-| ------------------- | --------------------------- | ------------------------------------------------ |
-| Site root (`site/`) | The mcpx book               | `https://developing-today.github.io/code/`       |
-| `site/fleet/`       | The fleet book              | `https://developing-today.github.io/code/fleet/` |
-| `site/atlas/`       | The atlas book              | `https://developing-today.github.io/code/atlas/` |
-| `site/id/`          | This book                   | `https://developing-today.github.io/code/id/`    |
-| `site/code/`        | The Code Book               | `https://developing-today.github.io/code/code/`  |
-| `site/lab/`         | The Lab Book                | `https://developing-today.github.io/code/lab/`   |
-| `site/pm/`          | The Project Management book | `https://developing-today.github.io/code/pm/`    |
-This workflow runs on pushes to `main`, nightly on its schedule, on manual dispatch, and on pull requests touching app manifests, web build scripts, or the roster metadata paths listed in `.github/workflows/id-docs.yml`. It runs the `scripts/docs-check` unit tests, validates the id book with `python3 -B scripts/docs-check/check_books.py --book id`, checks the manifest-derived app roster (`pkgs/id/scripts/app_roster.py --check`), installs Nix, builds `.#id-docs` with `nix build .#id-docs --print-build-logs`, then stages the result — `cp -rL result site`, dereferencing the store symlink so the staged tree is a plain static site — and asserts `site/index.html` exists. It is the gate: a broken chapter, a missing chapter (`create-missing = false`), or a failed book check fails the build here, before anything can deploy.
 A later DNS step — choosing a hostname, adding its DNS records, and configuring the domain on the Pages site — is documented as future work and is **not wired**. Until that step is deliberately done, do not add a `CNAME` file to any book's output, do not set a custom domain in the repository's Pages settings as part of a book change, and do not publish links under any domain other than `developing-today.github.io`. A half-wired domain would move all seven books at once, which is exactly the blast radius the one-site rule exists to keep visible. The standing rule for keeping the chapters themselves current as the system changes is in [Keeping this book current](../development/keeping-this-book-current.md).

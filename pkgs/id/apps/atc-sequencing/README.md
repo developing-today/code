@@ -4,7 +4,8 @@ A deterministic single-runway air-traffic sequencing puzzle written in Roc, play
 
 ## Manifest & Capabilities (`app.toml`)
 
-- **App ID / Version:** `atc-sequencing` (`0.1.0`)
+- **App ID / Name / Version:** `atc-sequencing` (`Tower Control`, `0.1.0`)
+- **Genres:** `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/atc-sequencing"`
 - **WASM bundle:** `web/atc-sequencing-web.wasm`

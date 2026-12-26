@@ -48,12 +48,11 @@ fn retraction_wins_same_cts_tie_regardless_of_entry_order() {
     assert!(!reversed.is_muted(target, 1_500));
 
     let mut remuted = forward;
-    remuted.entries.push(entry(target, "abuse", 1_001, None, false));
+    remuted
+        .entries
+        .push(entry(target, "abuse", 1_001, None, false));
     assert!(remuted.is_muted(target, 1_500));
-    assert_eq!(
-        remuted.resolve(target, 1_500).map(|e| e.cts),
-        Some(1_001)
-    );
+    assert_eq!(remuted.resolve(target, 1_500).map(|e| e.cts), Some(1_001));
 }
 
 #[test]

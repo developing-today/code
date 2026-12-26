@@ -32,14 +32,14 @@ On a **3-node `Talos Linux` Threadripper NVMe cluster**, choosing between **`Blo
 
 ## Mechanics, Protocols & State Models
 
-| Dimension | Upstream `Piraeus v2` / `LINSTOR` | `Blockstor` (`cozystack/blockstor`) | 3-Node Threadripper Implication |
-| :--- | :--- | :--- | :--- |
-| Control-plane state | `linstor-controller` (request/poll + k8s CRD DB) | Pure Go `controller-runtime` CRDs + Status SSA | `Blockstor` avoids stale polling and Java memory overhead |
-| CSI & CLI compatibility | Native `linstor-csi` + `linstor` CLI | Same `linstor-csi` (`linstor.csi.linbit.com`) + `blockstor`/`linstor` CLI | Drop-in `StorageClass` compatibility (`WaitForFirstConsumer`) |
-| 3-node quorum layout | `placementCount: "2"` + diskless TieBreaker (or `3`) | `placementCount: "2"` auto-adds TieBreaker on 3rd node | Prevents split-brain on 3-node cluster without paying 3x NVMe capacity |
-| `piraeus-ha-controller` | Bundled & tested with Piraeus Datastore | Claimed compatible; **explicitly untested** in CI (Aug 2026 blog) | Must validate failover explicitly before trusting `Blockstor` for prod HA |
-| Storage layering | `DRBD -> LUKS -> ZFS-thin / LVM-thin` | `DRBD -> LUKS -> ZFS-thin / LVM-thin / file` | Identical kernel data path (`drbdadm`, `cryptsetup`, `zfs`) |
-| Commercial / community risk | LINBIT-backed ecosystem; mature DRBD edge cases | Independent, young, mostly single-author; no Helm chart yet | Run `Piraeus v2` for prod DBs; track `Blockstor` in staging |
+| Dimension                   | Upstream `Piraeus v2` / `LINSTOR`                    | `Blockstor` (`cozystack/blockstor`)                                       | 3-Node Threadripper Implication                                           |
+| :-------------------------- | :--------------------------------------------------- | :------------------------------------------------------------------------ | :------------------------------------------------------------------------ |
+| Control-plane state         | `linstor-controller` (request/poll + k8s CRD DB)     | Pure Go `controller-runtime` CRDs + Status SSA                            | `Blockstor` avoids stale polling and Java memory overhead                 |
+| CSI & CLI compatibility     | Native `linstor-csi` + `linstor` CLI                 | Same `linstor-csi` (`linstor.csi.linbit.com`) + `blockstor`/`linstor` CLI | Drop-in `StorageClass` compatibility (`WaitForFirstConsumer`)             |
+| 3-node quorum layout        | `placementCount: "2"` + diskless TieBreaker (or `3`) | `placementCount: "2"` auto-adds TieBreaker on 3rd node                    | Prevents split-brain on 3-node cluster without paying 3x NVMe capacity    |
+| `piraeus-ha-controller`     | Bundled & tested with Piraeus Datastore              | Claimed compatible; **explicitly untested** in CI (Aug 2026 blog)         | Must validate failover explicitly before trusting `Blockstor` for prod HA |
+| Storage layering            | `DRBD -> LUKS -> ZFS-thin / LVM-thin`                | `DRBD -> LUKS -> ZFS-thin / LVM-thin / file`                              | Identical kernel data path (`drbdadm`, `cryptsetup`, `zfs`)               |
+| Commercial / community risk | LINBIT-backed ecosystem; mature DRBD edge cases      | Independent, young, mostly single-author; no Helm chart yet               | Run `Piraeus v2` for prod DBs; track `Blockstor` in staging               |
 
 ### `Piraeus HA Controller` Failover State Machine
 
@@ -61,7 +61,7 @@ On a **3-node `Talos Linux` Threadripper NVMe cluster**, choosing between **`Blo
   - On `piraeus-ha-controller v1.3.2` + `DRBD 9.3.4` with default `--fail-over-timeout=5s`, a transient storage-switch reset caused a peer agent to trigger eviction while the Primary's agent relied on a 5-second-old DRBD status snapshot—executing `drbdsetup secondary --force` **`~3.7 s` after DRBD had already resumed healthy I/O**. The kernel rejected writes, aborted the filesystem journal, and remounted the volume read-only (`github.com/piraeusdatastore/piraeus-ha-controller/issues/158`).
   - **Mandatory Mitigation**: Never run default `5s` failover timeout on a homelab switch; set `--fail-over-timeout=30s` to `60s` on `LinstorCluster` (and prefer `CloudNativePG` native streaming replicas on local/separate PVs where sub-10s failover is needed without storage-layer fencing flaps).
 - **`Blockstor` Early-Stage Risks**: Cozystack's August 2026 announcement candidly notes `Blockstor` was written mostly by one author, lacks a Helm chart, has not been tested outside Talos, and has **untested `ha-controller` pairing** and **DRBD split-brain/attachment edge cases** as its top remaining risks.
-- **Double-Replication Trap with `CloudNativePG`**: Running 3-instance `CloudNativePG` *on top of* 2-replica DRBD yields 6x write amplification. Either run 1–2 `CloudNativePG` instances on 2-replica+TieBreaker DRBD (for fast pod-move durability) OR 3-instance `CloudNativePG` on DRBD-free single-replica local ZFS/LVM PVs (`drbd.linbit.com/ignore-fail-over=""`).
+- **Double-Replication Trap with `CloudNativePG`**: Running 3-instance `CloudNativePG` _on top of_ 2-replica DRBD yields 6x write amplification. Either run 1–2 `CloudNativePG` instances on 2-replica+TieBreaker DRBD (for fast pod-move durability) OR 3-instance `CloudNativePG` on DRBD-free single-replica local ZFS/LVM PVs (`drbd.linbit.com/ignore-fail-over=""`).
 
 ## Cross-Platform, Wasm & Android Implications
 
