@@ -258,7 +258,15 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     metadataStore: resolvedMetadataStore,
     githubWriter,
     githubItems: githubWriter,
-    githubMcp: githubWriter,
+    // #32398: the MCP GitHub surface is wired ONLY when real App
+    // configuration is present. Wiring the fixture here let a
+    // production deploy without GITHUB_APP_* secrets serve empty
+    // lists labeled source:"github_live" (plus synthetic rate-limit
+    // values) instead of failing closed; absent the config, the MCP
+    // repo tools now answer 503 github_not_configured and enrollment
+    // status reports the honest mirror/unavailable degradation. The
+    // other doors keep the fixture fallback (local/dev semantics).
+    ...(config.github ? { githubMcp: githubWriter } : {}),
     rehostClient,
     mcpAuditStore: resolvedMcpAuditStore,
     queueRecords: resolvedQueueRecords,
