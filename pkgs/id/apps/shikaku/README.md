@@ -33,7 +33,7 @@ Reaching `max_path = 900` recorded UTF-8 bytes while `phase` is `"in_progress"` 
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `shikaku` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/shikaku`, `wasm_bundle = "web/shikaku-web.wasm"`).
+- **App ID / Route**: `shikaku` (`name = "Shikaku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/shikaku`, `wasm_bundle = "web/shikaku-web.wasm"`).
 - **Platforms (8)**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
