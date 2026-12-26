@@ -82,7 +82,8 @@ proptest! {
         prop_assert_eq!(&all, &expected);
 
         for (k, v) in &expected {
-            prop_assert_eq!(rtxn.get(KV_TABLE, k).unwrap().as_deref(), Some(v.as_slice()));
+            let got_v = rtxn.get(KV_TABLE, k).unwrap();
+            prop_assert_eq!(got_v.as_deref(), Some(v.as_slice()));
         }
     }
 
