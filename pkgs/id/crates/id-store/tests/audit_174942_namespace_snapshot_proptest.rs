@@ -41,7 +41,7 @@ proptest! {
         prop_assert_eq!(&snap_a.bytes, &snap_b.bytes);
         prop_assert_eq!(&snap_a.digest, &snap_b.digest);
         prop_assert_eq!(snap_a.digest, snapshot_digest(&snap_a.bytes));
-        prop_assert_eq!(snap_a.rows, state.len() as u64);
+        prop_assert_eq!(snap_a.rows, state.len());
 
         let contents = read(&snap_a.bytes).unwrap().unwrap();
         prop_assert_eq!(contents.namespace, namespace);
@@ -72,7 +72,7 @@ proptest! {
 
         let future_record = vec![SnapshotRecord::of(&key, &val_a, head.saturating_add(delta))];
         let head_err = export(&namespace, head, &future_record).unwrap_err();
-        prop_assert!(matches!(head_err, NamespaceSnapshotError::AfterHead { .. }));
+        prop_assert!(matches!(head_err, NamespaceSnapshotError::AfterHead { .. }), "expected AfterHead");
     }
 
     #[test]
@@ -91,13 +91,13 @@ proptest! {
         tampered[idx] ^= 0x01;
         let digest_err = verify_rebuild(&tampered, &snap.digest, &namespace, journal_head, &records)
             .unwrap_err();
-        prop_assert!(matches!(digest_err, NamespaceSnapshotError::DigestMismatch { .. }));
+        prop_assert!(matches!(digest_err, NamespaceSnapshotError::DigestMismatch { .. }), "expected DigestMismatch");
 
         // Wrong namespace or wrong journal_head must trigger RebuildMismatch.
         let wrong_ns = format!("{namespace}-other");
         let ns_err = verify_rebuild(&snap.bytes, &snap.digest, &wrong_ns, journal_head, &records)
             .unwrap_err();
-        prop_assert!(matches!(ns_err, NamespaceSnapshotError::RebuildMismatch));
+        prop_assert!(matches!(ns_err, NamespaceSnapshotError::RebuildMismatch { .. }));
 
         let head_err = verify_rebuild(
             &snap.bytes,
@@ -107,14 +107,14 @@ proptest! {
             &records,
         )
         .unwrap_err();
-        prop_assert!(matches!(head_err, NamespaceSnapshotError::RebuildMismatch));
+        prop_assert!(matches!(head_err, NamespaceSnapshotError::RebuildMismatch { .. }));
 
         // Dropping a row from rebuilt must trigger RebuildMismatch.
         let mut fewer = records.clone();
         fewer.pop();
         let row_err = verify_rebuild(&snap.bytes, &snap.digest, &namespace, journal_head, &fewer)
             .unwrap_err();
-        prop_assert!(matches!(row_err, NamespaceSnapshotError::RebuildMismatch));
+        prop_assert!(matches!(row_err, NamespaceSnapshotError::RebuildMismatch { .. }));
     }
 
     #[test]
@@ -132,6 +132,6 @@ proptest! {
         let non_empty = vec![SnapshotRecord::of(&key, &val, journal_head)];
         let err = verify_rebuild(&snap.bytes, &snap.digest, &namespace, journal_head, &non_empty)
             .unwrap_err();
-        prop_assert!(matches!(err, NamespaceSnapshotError::RebuildMismatch));
+        prop_assert!(matches!(err, NamespaceSnapshotError::RebuildMismatch { .. }));
     }
 }
