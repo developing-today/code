@@ -31,8 +31,10 @@
 //! adapter renders.
 //!
 //! Fallback overrides (§4: world glyphs, world substitutes, a tileset) are
-//! validated and carried here; choosing between rungs is the fallback
-//! resolver's, a later slice.
+//! validated and carried here. Rung selection is separate: callers provide
+//! a [`FallbackPlan`](crate::presentation_fallback::FallbackPlan), which
+//! Screen v2 uses when resolving a tagged cell. This policy does not fetch
+//! missing assets or establish which rungs a particular shell can render.
 
 use std::collections::BTreeMap;
 use std::fmt;

@@ -27,8 +27,9 @@ const snap = app.snapshot();
 const rec = app.records();
 assert.equal(rec.app_result.app_id, "lunar-lander");
 assert.equal(rec.outcome, "flying");
-assert.equal(rec.ticks, 5);
-assert.ok(snap.startsWith("LL2|41|5|1|"));
+// Each thrust or coast also advances six ticks: 3 x 6 + 5 manual ticks.
+assert.equal(rec.ticks, 23);
+assert.ok(snap.startsWith("LL2|41|23|1|"));
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 // Reset returns to the initial state for the same seed.

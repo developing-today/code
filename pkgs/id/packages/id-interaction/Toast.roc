@@ -2,18 +2,18 @@
 Toast := {}.{
     Severity := [Info, Success, Warning, Error].{}
 
-    Item := {
+    Item : {
         id : U64,
         severity : [Info, Success, Warning, Error],
         message : Str,
         expires_at_ms : U64,
-    }.{}
+    }
 
-    Queue := {
+    Queue : {
         items : List(Item),
         capacity : U64,
         next_id : U64,
-    }.{}
+    }
 
     u64_max : U64
     u64_max = 18446744073709551615
@@ -112,7 +112,7 @@ Toast := {}.{
     ## Earliest auto-expiry deadline across active non-sticky toasts, or `Err(NoneScheduled)`.
     next_expiry_ms : Queue -> Try(U64, [NoneScheduled])
     next_expiry_ms = |queue| {
-        List.walk(queue.items, Err(NoneScheduled), |acc, it| {
+        List.fold(queue.items, Err(NoneScheduled), |acc, it| {
             if it.expires_at_ms == 0 {
                 acc
             } else {

@@ -157,7 +157,8 @@ Cursor := {}.{
             (committed * 1000) / head
         } else {
             raw = committed / (head / 1000)
-            if raw > 1000 { 1000 } else { raw }
+            ## The rounded denominator can produce 1000 before committed reaches head.
+            if raw >= 1000 { 999 } else { raw }
         }
     }
 
@@ -327,7 +328,8 @@ expect Cursor.sync_progress_permille(0, 0) == 1000
 expect Cursor.sync_progress_permille(10, 10) == 1000
 expect Cursor.sync_progress_permille(12, 10) == 1000
 expect Cursor.sync_progress_permille(1, 4) == 250
-expect Cursor.sync_progress_permille(18446744073709551614, 18446744073709551615) == 1000
+## Oracle: strict progress below the head must never report the completed value.
+expect Cursor.sync_progress_permille(18446744073709551614, 18446744073709551615) == 999
 expect {
     clamped = Cursor.clamp_window(6, { first: 4, last: 10 })
     unchanged = Cursor.clamp_window(12, { first: 4, last: 10 })

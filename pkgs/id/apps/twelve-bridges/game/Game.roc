@@ -10,6 +10,9 @@
 # Before each draw the mover is checked: with no bridge left to cross, the
 # mover is trapped and loses at once, and no card is drawn for that turn.
 # Every turn burns a bridge, so a game lasts at most twelve crossings.
+# Solo toggles only before the first crossing; reset forfeits the A-win
+# streak for a fresh seed rather than replaying a memorised deck, while
+# next after an A win raises the streak and the win bonus with it.
 import rng.Rng
 import lib.RocText
 import lib.RocList
@@ -18,6 +21,7 @@ import kit.Tape
 Model : {
     seed : U64, colours : List(U64), deck : List(U64), intact : List(U64),
     a : U64, b : U64, cursor : U64, moves : List(U64), outcome : Str, cpu : Bool,
+    streak : U64,
 }
 
 Game := {}.{
@@ -36,8 +40,9 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
+## Wide seed space: a deck cannot be memorised from a small seed table.
 seed_count : U64
-seed_count = 90
+seed_count = 9000
 
 bridge_count : U64
 bridge_count = 12
@@ -102,7 +107,7 @@ start = |seed| {
     dealt = shuffle(paints, painted.rng)
     {
         seed: s, colours: painted.cards, deck: dealt.cards, intact: List.repeat(1, bridge_count),
-        a: 0, b: 8, cursor: 0, moves: [], outcome: "in_progress", cpu: Bool.False,
+        a: 0, b: 8, cursor: 0, moves: [], outcome: "in_progress", cpu: Bool.False, streak: 0,
     }
 }
 
@@ -159,26 +164,57 @@ cross = |m, e| {
 }
 
 ## Live score: 100 for crossing the drawn colour, 50 for a wild crossing,
-## plus a 300 win bonus. Derived from the tape, so saves need no score field.
+## plus a win bonus that escalates with the A-win streak carried into the
+## game (300, then +50 per streak level, capped by the streak cap of 9).
+## Derived from the tape and streak, so saves need no score field.
+win_bonus : Model -> U64
+win_bonus = |m| 300 + 50 * m.streak
+
 score_side : Model, Str -> U64
 score_side = |m, side| {
     base = List.fold(RocList.indices(List.len(m.moves)), 0, |acc, i| {
         mine = if i % 2 == 0 { side == "A" } else { side == "B" }
         if mine { acc + (if at(m.colours, at(m.moves, i)) == at(m.deck, i) { 100 } else { 50 }) } else { acc }
     })
-    if m.outcome == side { base + 300 } else { base }
+    if m.outcome == side { base + win_bonus(m) } else { base }
 }
 
-## CPU (plays B): trap the rival if possible, else leave the rival the
-## fewest choices while keeping its own landing island well connected.
+## Winner's grade. Bands are spaced by the 50-point scoring step, so every
+## band holds attainable totals (seed 0 alone yields S for A and B for B).
+grade : Model -> Str
+grade = |m| {
+    total = score_side(m, m.outcome)
+    if m.outcome == "in_progress" { "" }
+    else if total >= 650 { "S" }
+    else if total >= 550 { "A" }
+    else if total >= 450 { "B" }
+    else { "C" }
+}
+
+## CPU (plays B): trap the rival if possible, else judge each crossing by
+## the rival's best reply, so it never picks a bridge that lets the rival
+## trap it on the very next turn just because the rival had few choices.
+cpu_value : Model, U64 -> I64
+cpu_value = |m, e| {
+    after = cross(m, e)
+    if after.outcome == "B" { 100000.I64 }
+    else {
+        landing = far_side(e, home(m))
+        degree = List.len(List.keep_if(RocList.indices(bridge_count), |x| at(after.intact, x) == 1 and touches(x, landing))).to_i64_wrap()
+        worst_reply = List.fold(choices(after), 100000.I64, |worst, r| {
+            replied = cross(after, r)
+            reply_value = if replied.outcome == "A" { 0 - 50000.I64 }
+                else { List.len(choices(replied)).to_i64_wrap() * 25 }
+            if reply_value < worst { reply_value } else { worst }
+        })
+        degree * 10 - List.len(choices(after)).to_i64_wrap() * 25 + worst_reply
+    }
+}
+
 cpu_choice : Model -> U64
 cpu_choice = |m|
     List.fold(choices(m), { bridge: at(choices(m), 0), value: 0 - 100000.I64 }, |best, e| {
-        after = cross(m, e)
-        rival_options = List.len(choices(after)).to_i64_wrap()
-        landing = far_side(e, home(m))
-        degree = List.len(List.keep_if(RocList.indices(bridge_count), |x| at(after.intact, x) == 1 and touches(x, landing))).to_i64_wrap()
-        value = if after.outcome == "B" { 100000.I64 } else { degree * 10 - rival_options * 25 }
+        value = cpu_value(m, e)
         if value > best.value { { bridge: e, value } } else { best }
     }).bridge
 
@@ -188,8 +224,21 @@ cpu_reply = |m|
         cross(m, cpu_choice(m))
     } else { m }
 
+## Next seed after a finished game. An A win carries the streak up (capped
+## at 9, so the win bonus keeps escalating); a B win breaks it back to 0,
+## so losing never raises the stakes.
 next_game : Model -> Model
-next_game = |m| { ..start(m.seed + 1), cpu: m.cpu }
+next_game = |m| {
+    streak = if m.outcome == "A" and m.streak < 9 { m.streak + 1 }
+        else if m.outcome == "A" { 9 }
+        else { 0 }
+    { ..start(m.seed + 1), cpu: m.cpu, streak }
+}
+
+## Reset is a forfeit, not a replay: it jumps to a fresh seed and drops the
+## streak, so a deck seen once can never be farmed for a memorised win.
+reset_game : Model -> Model
+reset_game = |m| { ..start(m.seed + 7919), cpu: m.cpu }
 
 update : Model, U64, Str -> Model
 update = |m, pid, raw_key| {
@@ -200,14 +249,19 @@ update = |m, pid, raw_key| {
         else if raw_key == "next" { "n" }
         else { raw_key }
     if pid == 0 { m }
-    else if key == "reset" { { ..start(m.seed), cpu: m.cpu } }
+    # Reset only once a crossing is on the tape (or the game is over): a
+    # fresh board cannot be seed-shopped, and reset never replays a seed.
+    else if key == "reset" and !List.is_empty(m.moves) { reset_game(m) }
     else if key == "n" and m.outcome != "in_progress" { next_game(m) }
-    else if key == "c" { cpu_reply({ ..m, cpu: !m.cpu }) }
+    # Solo toggles only before the first crossing or after the game, so a
+    # losing side can never be handed to (or taken from) the CPU mid-game.
+    else if key == "c" and (List.is_empty(m.moves) or m.outcome != "in_progress") { cpu_reply({ ..m, cpu: !m.cpu }) }
     else if m.outcome != "in_progress" { m }
     else {
         options = List.len(choices(m))
-        if key == "a" { { ..m, cursor: (m.cursor + options - 1) % options } }
-        else if key == "d" { { ..m, cursor: (m.cursor + 1) % options } }
+        if options == 0 { m }
+        else if key == "a" and options > 1 { { ..m, cursor: (m.cursor + options - 1) % options } }
+        else if key == "d" and options > 1 { { ..m, cursor: (m.cursor + 1) % options } }
         else if key == "x" { cpu_reply(cross(m, at(choices(m), m.cursor))) }
         else { m }
     }
@@ -264,19 +318,39 @@ notice = |m|
 burnt : Model -> U64
 burnt = |m| List.len(m.moves)
 
+## Verbatim, state-aware buttons: every label is a command exactly as typed
+## in the text box or terminal, and only currently-valid commands appear.
+buttons : Model -> Str
+buttons = |m| {
+    labels = if m.outcome != "in_progress" { ["next", "cpu", "reset"] }
+        else {
+            pick = if List.len(choices(m)) > 1 { ["a", "d"] } else { [] }
+            cpu_btn = if List.is_empty(m.moves) { ["cpu"] } else { [] }
+            reset_btn = if List.is_empty(m.moves) { [] } else { ["reset"] }
+            List.concat(List.concat(pick, ["x"]), List.concat(cpu_btn, reset_btn))
+        }
+    "Buttons: ${Str.join_with(List.map(labels, |label| "[${label}]"), " ")}"
+}
+
 view : Model -> Str
 view = |m| {
     mode = if m.cpu { "Solo vs CPU" } else { "Hotseat" }
     head = if m.outcome == "in_progress" { "${mover(m)} to cross" } else { "${m.outcome} wins" }
-    danger = if m.outcome == "in_progress" and List.len(choices(m)) == 1 {
+    # DANGER only when the sole crossing does not itself win the game.
+    danger = if m.outcome == "in_progress" and List.len(choices(m)) == 1 and cross(m, at(choices(m), 0)).outcome == "in_progress" {
         "\nDANGER: ${mover(m)} has only one bridge to cross."
     } else { "" }
-    hint = if m.outcome == "in_progress" {
-        "[<] [>] [Cross X] [CPU C] [Reset]  A/D or arrows pick, X cross. Bridges burn after crossing."
+    grade_text = if m.outcome == "in_progress" { "" } else { "  Grade ${grade(m)}" }
+    help = if m.outcome != "in_progress" {
+        "next deals the next seed (the streak carries only after an A win); reset forfeits the streak for a fresh seed; cpu toggles solo for the next game."
+    } else if List.is_empty(m.moves) {
+        "a/d pick a bridge, x crosses the bracketed one; cpu toggles solo play before the first crossing. Bridges burn after crossing."
+    } else if List.len(choices(m)) > 1 {
+        "a/d pick a bridge, x crosses the bracketed one; reset forfeits the streak for a fresh seed. Bridges burn after crossing."
     } else {
-        "[Next N] [CPU C] [Reset]  N next seed, Reset replay this seed."
+        "x crosses the only bridge available; reset forfeits the streak for a fresh seed. Bridges burn after crossing."
     }
-    "TWELVE BRIDGES  ${mode}  ${head}\nGoal: trap your rival with no bridge to cross.\n${map_text(m)}\nScore A ${score_side(m, "A").to_str()}  B ${score_side(m, "B").to_str()}  Bridges left ${(bridge_count - burnt(m)).to_str()}  Draws ${draws(m).to_str()}\n${notice(m)}${danger}\n${hint}"
+    "TWELVE BRIDGES  ${mode}  ${head}\nGOAL: trap your rival with no bridge left to cross.\n${map_text(m)}\nScore A ${score_side(m, "A").to_str()}  B ${score_side(m, "B").to_str()}  Bridges left ${(bridge_count - burnt(m)).to_str()}  Draws ${draws(m).to_str()}  Streak ${m.streak.to_str()}  Win bonus ${win_bonus(m).to_str()}${grade_text}\n${notice(m)}${danger}\n${buttons(m)}\n${help}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -285,18 +359,21 @@ layout = |m, _width, _height| view(m)
 records : Model -> Str
 records = |m| {
     summary = if m.outcome == "in_progress" { "Twelve Bridges, ${mover(m)} to cross" } else { "Twelve Bridges, ${m.outcome} wins after ${burnt(m).to_str()} crossings" }
-    "{\"turns\":${burnt(m).to_str()},\"draws\":${draws(m).to_str()},\"bridges\":${(bridge_count - burnt(m)).to_str()},\"score_a\":${score_side(m, "A").to_str()},\"score_b\":${score_side(m, "B").to_str()},\"cpu\":${if m.cpu { "true" } else { "false" }},\"app_result\":{\"app_id\":\"twelve-bridges\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${summary}\"}}"
+    "{\"turns\":${burnt(m).to_str()},\"draws\":${draws(m).to_str()},\"bridges\":${(bridge_count - burnt(m)).to_str()},\"score_a\":${score_side(m, "A").to_str()},\"score_b\":${score_side(m, "B").to_str()},\"streak\":${m.streak.to_str()},\"grade\":\"${grade(m)}\",\"cpu\":${if m.cpu { "true" } else { "false" }},\"app_result\":{\"app_id\":\"twelve-bridges\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${summary}\"}}"
 }
 
 ## ---- snapshot -----------------------------------------------------------------
 
-# TB2 header holds seed, cursor and the CPU flag; TB1 (legacy, hotseat) is
-# still restored. Each later letter is one crossed bridge, a to l. Restore
-# replays every crossing, so an illegal tape is refused.
+# TB3 header holds a four-digit seed, cursor, the CPU flag and the streak.
+# TB2 (two-digit seed, no streak) and TB1 (legacy hotseat) are still
+# restored, additively. Each later letter is one crossed bridge, a to l.
+# Restore replays every crossing, so an illegal tape is refused; in a CPU
+# game every B crossing must also be the move the CPU itself would make,
+# so a hand-played tape cannot be relabelled as a solo win.
 snapshot : Model -> Str
 snapshot = |m| {
     tape = RocText.text_of(List.map(m.moves, |e| (e + 97).to_u8_wrap()))
-    "TB2${(m.seed + 10).to_str()}${m.cursor.to_str()}${if m.cpu { "1" } else { "0" }}${tape}"
+    "TB3${(m.seed + 1000).to_str()}${m.cursor.to_str()}${if m.cpu { "1" } else { "0" }}${m.streak.to_str()}${tape}"
 }
 
 replay : Model, List(U8) -> Model
@@ -304,7 +381,7 @@ replay = |m, letters| List.fold(letters, m, |state, letter| {
     code = letter.to_u64()
     if state.outcome != "in_progress" or code < 97 or code - 97 >= bridge_count {
         { ..state, outcome: "bad" }
-    } else if List.any(choices(state), |c| c == code - 97) {
+    } else if List.any(choices(state), |c| c == code - 97) and (!state.cpu or mover(state) == "A" or code - 97 == cpu_choice(state)) {
         cross(state, code - 97)
     } else { { ..state, outcome: "bad" } }
 })
@@ -312,22 +389,32 @@ replay = |m, letters| List.fold(letters, m, |state, letter| {
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
-    legacy = List.take_first(bytes, 3) == Str.to_utf8("TB1")
-    header = if legacy { 6 } else { 7 }
-    if List.len(bytes) < header or List.len(bytes) > header + bridge_count or (!legacy and List.take_first(bytes, 3) != Str.to_utf8("TB2")) {
+    legacy1 = List.take_first(bytes, 3) == Str.to_utf8("TB1")
+    legacy2 = List.take_first(bytes, 3) == Str.to_utf8("TB2")
+    legacy = legacy1 or legacy2
+    header = if legacy1 { 6 } else if legacy2 { 7 } else { 10 }
+    if List.len(bytes) < header or List.len(bytes) > header + bridge_count or (!legacy and List.take_first(bytes, 3) != Str.to_utf8("TB3")) {
         init(0)
     } else {
-        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        cursor = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) ?? 9
-        cpu = !legacy and List.get(bytes, 6) == Ok(49)
-        cpu_ok = legacy or List.get(bytes, 6) == Ok(48) or List.get(bytes, 6) == Ok(49)
-        if seed < 10 or seed >= 10 + seed_count or !cpu_ok {
+        seed_raw = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: if legacy { 2 } else { 4 } }))) ?? 0
+        seed_ok = if legacy { seed_raw >= 10 and seed_raw < 100 } else { seed_raw >= 1000 and seed_raw < 1000 + seed_count }
+        seed = if legacy and seed_raw >= 10 { seed_raw - 10 } else if !legacy and seed_raw >= 1000 { seed_raw - 1000 } else { 0 }
+        cursor_at = if legacy { 5 } else { 7 }
+        cursor = U64.from_str(RocText.text_of(List.sublist(bytes, { start: cursor_at, len: 1 }))) ?? 9
+        cpu_at = if legacy2 { 6 } else { 8 }
+        cpu = !legacy1 and List.get(bytes, cpu_at) == Ok(49)
+        cpu_ok = legacy1 or List.get(bytes, cpu_at) == Ok(48) or List.get(bytes, cpu_at) == Ok(49)
+        streak = if legacy { 0 } else { U64.from_str(RocText.text_of(List.sublist(bytes, { start: 9, len: 1 }))) ?? 9 }
+        if !seed_ok or !cpu_ok {
             init(0)
         } else {
-            played = replay({ ..start(seed - 10), cpu }, List.drop_first(bytes, header))
+            played = replay({ ..start(seed), cpu, streak }, List.drop_first(bytes, header))
             options = if played.outcome == "in_progress" { List.len(choices(played)) } else { 1 }
             back = { ..played, cursor }
-            canonical = if legacy { "TB1${(back.seed + 10).to_str()}${back.cursor.to_str()}${RocText.text_of(List.map(back.moves, |e| (e + 97).to_u8_wrap()))}" } else { snapshot(back) }
+            tape = RocText.text_of(List.map(back.moves, |e| (e + 97).to_u8_wrap()))
+            canonical = if legacy1 { "TB1${(back.seed + 10).to_str()}${back.cursor.to_str()}${tape}" }
+                else if legacy2 { "TB2${(back.seed + 10).to_str()}${back.cursor.to_str()}${if back.cpu { "1" } else { "0" }}${tape}" }
+                else { snapshot(back) }
             if played.outcome == "bad" or cursor >= options or canonical != text { init(0) } else { back }
         }
     }
@@ -353,7 +440,7 @@ expect {
     m.colours == [2, 2, 0, 0, 2, 1, 2, 0, 0, 1, 1, 1] and m.deck == [1, 2, 0, 0, 1, 1, 1, 0, 2, 2, 2, 0]
 }
 expect List.count_if(init(7).colours, |c| c == 1) == 4 and List.count_if(init(7).deck, |c| c == 2) == 4
-expect init(90) == init(0) and init(5).deck != init(0).deck
+expect init(9000) == init(0) and init(90).seed == 90 and init(5).deck != init(0).deck
 expect {
     m = init(0)
     choices(m) == [0, 6] and wild(m) and card(m) == 1 and Str.contains(view(m), "A drew gold, but has no gold bridge")
@@ -380,8 +467,11 @@ expect {
 }
 expect play(init(0), "d").cursor == 1 and play(init(0), "dd").cursor == 0 and play(init(0), "a").cursor == 1 and play(init(0), "dx").a == 3
 expect play(init(0), "dx").intact == put(List.repeat(1, 12), 6, 0) and mover(play(init(0), "dx")) == "B"
-expect update(play(init(0), route_b), 1, "reset") == init(0) and update(play(init(0), route_b), 1, "x") == play(init(0), route_b)
-expect update(init(0), 0, "x") == init(0) and update(init(0), 1, "q") == init(0)
+# Reset forfeits to a fresh seed instead of replaying a memorised deck, and
+# a fresh board cannot be reset (or seed-shopped) at all.
+expect update(play(init(0), route_b), 1, "reset").seed == 7919 and update(play(init(0), route_b), 1, "reset").moves == []
+expect update(init(0), 1, "reset") == init(0) and update(play(init(0), route_b), 1, "x") == play(init(0), route_b)
+expect update(init(0), 0, "x") == init(0) and update(init(0), 1, "q") == init(0) and update(init(0), 1, "X") == init(0) and update(init(0), 1, "next") == init(0)
 expect restore(snapshot(play(init(3), "dxax"))) == play(init(3), "dxax") and restore(snapshot(play(init(0), "d"))) == play(init(0), "d")
 expect restore("TB110b") == init(0) and restore("TB1105") == init(0) and restore("TB100") == init(0) and restore("bad") == init(0) and restore("TB21009") == init(0)
 expect restore("${snapshot(play(init(0), route_b))}a") == init(0)
@@ -401,14 +491,45 @@ expect {
     done = play(init(0), "cxxxxxx")
     done.outcome != "in_progress" and restore(snapshot(done)) == done
 }
-# Legacy TB1 saves restore as hotseat; TB2 round-trips the CPU flag.
-expect restore("TB1100") == init(0) and restore(snapshot(play(init(0), "c"))) == play(init(0), "c")
-# Live score and buttons in view; next deals the next seed after a win.
-expect score_side(play(init(0), route_a), "A") > score_side(play(init(0), route_a), "B")
-expect Str.contains(view(init(0)), "[Cross X]") and Str.contains(view(init(0)), "Score A 0")
+# Legacy TB1/TB2 saves restore; TB3 round-trips CPU flag and streak.
+expect restore("TB1100") == init(0) and restore("TB21000") == init(0) and restore(snapshot(play(init(0), "c"))) == play(init(0), "c")
+expect snapshot(init(0)) == "TB31000000" and restore("TB3100000x") == init(0) and restore("TB1000") == init(0)
+# A hand-played tape relabelled as a CPU game is refused: after A crosses
+# bridge a on seed 0 the CPU's B choices f and l tie in value and its fold
+# keeps the first, f, so the A-win tape starting a-l is not a CPU game.
+# The a-f tape is the CPU's own line (then e and j are forced) and restores.
+expect restore("TB31000010alhikb") == init(0) and restore("TB21001alhikb") == init(0)
+expect restore("TB31000010afhekj") == play(init(0), "cxxxxxx")
+# Live score, grades and verbatim state-aware buttons in view.
+expect score_side(play(init(0), route_a), "A") == 650 and score_side(play(init(0), route_b), "B") == 500
+expect Str.contains(view(play(init(0), route_a)), "Grade S") and Str.contains(view(play(init(0), route_b)), "Grade B")
+expect Str.contains(view(init(0)), "GOAL: trap your rival") and Str.contains(view(init(0)), "Score A 0")
+expect Str.contains(view(init(0)), "Buttons: [a] [d] [x] [cpu]") and !Str.contains(view(init(0)), "[reset]") and !Str.contains(view(init(0)), "[Cross")
+# After three crossings B's sole bridge does not end the game, so DANGER
+# shows with only [x] [reset]; after five, B's sole bridge traps A and
+# wins, so the mover is not in danger and DANGER is suppressed.
+expect {
+    three = play(init(0), "xxx")
+    five = play(init(0), "xxxxx")
+    Str.contains(view(three), "DANGER: B has only one bridge") and Str.contains(view(three), "Buttons: [x] [reset]")
+    and !Str.contains(view(five), "DANGER") and Str.contains(view(five), "Buttons: [x] [reset]")
+}
+expect {
+    done = play(init(0), route_a)
+    Str.contains(view(done), "Buttons: [next] [cpu] [reset]") and !Str.contains(view(done), "[x]")
+}
+# Next deals the next seed and escalates after an A win; a B win breaks the
+# streak, and reset after a win forfeits it instead of replaying the seed.
 expect {
     done = play(init(0), route_a)
     nxt = update(done, 1, "next")
-    nxt.seed == 1 and nxt.outcome == "in_progress" and nxt.moves == []
+    nxt.seed == 1 and nxt.outcome == "in_progress" and nxt.moves == [] and nxt.streak == 1 and win_bonus(nxt) == 350 and restore(snapshot(nxt)) == nxt
+}
+expect update(play(init(0), route_b), 1, "next").streak == 0 and update(play(init(0), route_a), 1, "reset").streak == 0
+# Solo cannot be toggled mid-game; button commands alone finish a solo game.
+expect update(play(init(0), "x"), 1, "cpu") == play(init(0), "x") and update(play(init(0), "cx"), 1, "reset").cpu
+expect {
+    done = List.fold(RocList.indices(6), update(init(0), 1, "cpu"), |state, _i| update(state, 1, "x"))
+    done.outcome != "in_progress" and restore(snapshot(done)) == done
 }
 expect update(init(0), 1, "right").cursor == 1 and update(init(0), 1, "cpu").cpu

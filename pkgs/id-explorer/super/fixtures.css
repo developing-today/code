@@ -433,10 +433,18 @@
   align-items: center;
   justify-items: stretch;
 }
-.br-edit-pad [data-nudge="up"] { grid-area: up; }
-.br-edit-pad [data-nudge="left"] { grid-area: left; }
-.br-edit-pad [data-nudge="right"] { grid-area: right; }
-.br-edit-pad [data-nudge="down"] { grid-area: down; }
+.br-edit-pad [data-nudge="up"] {
+  grid-area: up;
+}
+.br-edit-pad [data-nudge="left"] {
+  grid-area: left;
+}
+.br-edit-pad [data-nudge="right"] {
+  grid-area: right;
+}
+.br-edit-pad [data-nudge="down"] {
+  grid-area: down;
+}
 .br-edit-pad button {
   min-width: 44px;
   min-height: 44px;

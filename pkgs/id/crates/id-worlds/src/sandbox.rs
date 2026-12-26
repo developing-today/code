@@ -244,14 +244,34 @@ static COMPILED_MODULES: std::sync::Mutex<Vec<((RuntimeProfile, [u8; 32]), Engin
     std::sync::Mutex::new(Vec::new());
 
 /// Engine and compilation-cache identity. Profiles are explicit: existing
-/// callers keep legacy semantics; this does not certify StrictV1 replay.
+/// callers keep legacy semantics. Only `StrictV1` is replay-certified.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuntimeProfile {
-    /// Existing on-demand sandbox configuration (not certified StrictV1).
+    /// Existing on-demand sandbox configuration (not replay-certified).
     #[default]
     LegacyV1,
     /// Bounded, CoW-initialized hub pool. Hosts must opt in explicitly.
     PooledHubV1,
+    /// Replay-certified engine (IDEA-0616): on top of the legacy
+    /// determinism pins it refuses relaxed SIMD and threads outright
+    /// and initializes memory by copy rather than copy-on-write, so a
+    /// certified compute phase cannot depend on any of them.
+    StrictV1,
+}
+
+/// The determinism settings a [`RuntimeProfile::StrictV1`] engine
+/// pins, in the shape a replay record states them (`id-pcap`'s
+/// runtime profile carries the same four fields).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StrictPins {
+    /// NaN canonicalization is on.
+    pub nan_canonicalization: bool,
+    /// Relaxed SIMD is enabled.
+    pub relaxed_simd: bool,
+    /// Memory initialization is copy-on-write.
+    pub memory_init_cow: bool,
+    /// Wasm threads are enabled.
+    pub wasm_threads: bool,
 }
 
 impl RuntimeProfile {
@@ -260,13 +280,29 @@ impl RuntimeProfile {
         match self {
             Self::LegacyV1 => "legacy-v1",
             Self::PooledHubV1 => "pooled-hub-v1",
+            Self::StrictV1 => "strict-v1",
         }
     }
 
-    fn cache_salt(self) -> &'static str {
+    /// The settings this profile pins for certified replay, or `None`
+    /// for a profile that is not replay-certified.
+    pub const fn strict_pins(self) -> Option<StrictPins> {
+        match self {
+            Self::StrictV1 => Some(StrictPins {
+                nan_canonicalization: true,
+                relaxed_simd: false,
+                memory_init_cow: false,
+                wasm_threads: false,
+            }),
+            Self::LegacyV1 | Self::PooledHubV1 => None,
+        }
+    }
+
+    const fn cache_salt(self) -> &'static str {
         match self {
             Self::LegacyV1 => MODULE_CACHE_SALT,
             Self::PooledHubV1 => "cfg3-pooled-hub-v1",
+            Self::StrictV1 => "cfg3-strict-v1",
         }
     }
 }
@@ -275,15 +311,18 @@ const POOLED_HUB_SLOTS: u32 = 128;
 const POOLED_HUB_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 
 fn profile_engine(profile: RuntimeProfile) -> Result<Engine> {
-    if profile == RuntimeProfile::LegacyV1 {
-        return sandbox_engine();
-    }
     // Share the allocator across ALL modules; a pool per module would
     // multiply the host's slot budget. Initialization failure is stable.
     static POOLED: std::sync::OnceLock<std::result::Result<Engine, String>> =
         std::sync::OnceLock::new();
-    POOLED
-        .get_or_init(|| new_sandbox_engine(profile, POOLED_HUB_SLOTS).map_err(|e| e.to_string()))
+    static STRICT: std::sync::OnceLock<std::result::Result<Engine, String>> =
+        std::sync::OnceLock::new();
+    let (cell, slots) = match profile {
+        RuntimeProfile::LegacyV1 => return sandbox_engine(),
+        RuntimeProfile::PooledHubV1 => (&POOLED, POOLED_HUB_SLOTS),
+        RuntimeProfile::StrictV1 => (&STRICT, 0),
+    };
+    cell.get_or_init(|| new_sandbox_engine(profile, slots).map_err(|e| e.to_string()))
         .clone()
         .map_err(anyhow::Error::msg)
 }
@@ -330,6 +369,14 @@ fn new_sandbox_engine(profile: RuntimeProfile, slots: u32) -> Result<Engine> {
     // unchanged.
     config.cranelift_nan_canonicalization(true);
     config.relaxed_simd_deterministic(true);
+    if let Some(pins) = profile.strict_pins() {
+        config.cranelift_nan_canonicalization(pins.nan_canonicalization);
+        config.wasm_relaxed_simd(pins.relaxed_simd);
+        config.memory_init_cow(pins.memory_init_cow);
+        // `pins.wasm_threads` is false by construction: this crate builds
+        // wasmtime without its `threads` feature, so shared memory never
+        // validates. The strict refusal test pins that.
+    }
     config.max_wasm_stack(512 * 1024);
     config.wasm_multi_memory(false);
     config.wasm_memory64(false);
@@ -462,12 +509,16 @@ fn compiled_module(
     let mut kept = COMPILED_MODULES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !kept.iter().any(|(hash, ..)| *hash == key) {
-        if kept.len() >= COMPILED_MODULES_KEPT {
-            kept.remove(0);
-        }
-        kept.push((key, engine.clone(), module.clone()));
+    // Two first compiles of the same bytes can race past the lookup
+    // above. The one that inserts second takes the entry already kept,
+    // so every caller of one key shares one compiled module.
+    if let Some((_, kept_engine, kept_module)) = kept.iter().find(|(hash, ..)| *hash == key) {
+        return Ok((kept_engine.clone(), kept_module.clone()));
     }
+    if kept.len() >= COMPILED_MODULES_KEPT {
+        kept.remove(0);
+    }
+    kept.push((key, engine.clone(), module.clone()));
     Ok((engine, module))
 }
 
@@ -2796,6 +2847,78 @@ mod tests {
     }
 
     #[test]
+    fn strict_profile_has_its_own_engine_and_caches() {
+        // Oracle (IDEA-0616): StrictV1 compiles under its own engine and
+        // cache salt, so no legacy or pooled code is ever reused for a
+        // certified phase.
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let legacy = Sandbox::compile(&wasm, SandboxLimits::default()).unwrap();
+        let strict = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::StrictV1,
+        )
+        .unwrap();
+        let again = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::StrictV1,
+        )
+        .unwrap();
+        assert!(!Module::same(&legacy.module, &strict.module));
+        assert!(Module::same(&strict.module, &again.module));
+        assert_eq!(strict.runtime_profile().runtime_profile_id(), "strict-v1");
+        assert_ne!(
+            module_cache_key_for_profile(&wasm, RuntimeProfile::StrictV1),
+            module_cache_key_for_profile(&wasm, RuntimeProfile::LegacyV1)
+        );
+        assert_eq!(RuntimeProfile::LegacyV1.strict_pins(), None);
+        let pins = RuntimeProfile::StrictV1.strict_pins().unwrap();
+        assert!(pins.nan_canonicalization);
+        assert!(!pins.relaxed_simd && !pins.memory_init_cow && !pins.wasm_threads);
+    }
+
+    #[test]
+    fn strict_profile_refuses_relaxed_simd_and_threads() {
+        // Oracle: the legacy engine runs relaxed SIMD deterministically;
+        // the strict engine does not accept it at all, and refuses shared
+        // memory, so a certified module cannot depend on either.
+        let relaxed = wat::parse_str(
+            r#"(module (func (export "f") (param v128 v128 v128) (result v128)
+                 (f32x4.relaxed_madd (local.get 0) (local.get 1) (local.get 2))))"#,
+        )
+        .unwrap();
+        let shared = wat::parse_str("(module (memory 1 1 shared))").unwrap();
+        let legacy = sandbox_engine().unwrap();
+        let strict = profile_engine(RuntimeProfile::StrictV1).unwrap();
+        assert!(Module::new(&legacy, &relaxed).is_ok());
+        assert!(Module::new(&strict, &relaxed).is_err());
+        assert!(Module::new(&strict, &shared).is_err());
+    }
+
+    #[test]
+    fn strict_profile_keeps_the_canonical_nan_and_the_legacy_output() {
+        // Oracle: a strict run of the NaN guest observes only the
+        // canonical NaN, byte for byte what the legacy engine gives.
+        let wasm = wat::parse_str(NAN_GUEST).unwrap();
+        let mut strict = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::StrictV1,
+        )
+        .unwrap()
+        .instantiate(1)
+        .unwrap();
+        let mut legacy = Sandbox::compile(&wasm, SandboxLimits::default())
+            .unwrap()
+            .instantiate(1)
+            .unwrap();
+        let view = strict.view().unwrap();
+        assert_eq!(view, 0x7fc0_0000_u32.to_le_bytes());
+        assert_eq!(view, legacy.view().unwrap());
+    }
+
+    #[test]
     fn pooled_slots_are_bounded_released_and_reset() {
         // Oracle: two resident core instances exhaust a two-slot pool;
         // dropping one releases admission and its bytes do not survive.
@@ -4534,6 +4657,32 @@ mod tests {
         assert_eq!(world.records().unwrap().unwrap(), br#"{"count":2}"#);
     }
 
+    // Exact wire records for the first round of a duo match (Game.roc).
+    const TIC_EMPTY: &str = concat!(
+        r#"{"board":"---------","plays":0,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
+        r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
+        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
+        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
+        r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
+        r#""summary":"Round 1 in progress (0 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
+    );
+    const TIC_OPENING: &str = concat!(
+        r#"{"board":"X--------","plays":1,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
+        r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
+        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
+        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
+        r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
+        r#""summary":"Round 1 in progress (1 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
+    );
+    const TIC_WON: &str = concat!(
+        r#"{"board":"XXXOO----","plays":5,"winner":"X","x_wins":1,"o_wins":0,"draws":0,"#,
+        r#""round":1,"mode":"duo","champion":"","points_x":100,"points_o":0,"#,
+        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
+        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
+        r#""result_kind":"match","players":["X","O"],"outcome":"X","score":1,"#,
+        r#""summary":"X takes round 1; match X 1 - 0 O, draws 0"}}"#,
+    );
+
     #[test]
     fn checked_in_tic_tac_toe_plays_a_full_game() {
         let wasm = include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
@@ -4542,19 +4691,13 @@ mod tests {
         let records = |world: &mut WorldInstance| {
             String::from_utf8(world.records().unwrap().unwrap()).unwrap()
         };
-        assert_eq!(
-            records(&mut world),
-            r#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
-        );
+        assert_eq!(records(&mut world), TIC_EMPTY);
 
         // X plays 0, O plays 3, X 1, O 4, X 2 — top row for X.
         for (participant, cell) in [(1u64, "0"), (2, "3"), (1, "1"), (2, "4"), (1, "2")] {
             world.update(participant, cell.as_bytes()).unwrap();
         }
-        assert_eq!(
-            records(&mut world),
-            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
-        );
+        assert_eq!(records(&mut world), TIC_WON);
         assert!(
             String::from_utf8(world.view().unwrap())
                 .unwrap()
@@ -4563,10 +4706,7 @@ mod tests {
 
         // Once the game is won, further moves change nothing.
         world.update(2, b"5").unwrap();
-        assert_eq!(
-            records(&mut world),
-            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
-        );
+        assert_eq!(records(&mut world), TIC_WON);
 
         // Occupied cells, off-board cells, and non-digits are all ignored.
         let mut world = runner.instantiate(7).unwrap();
@@ -4574,10 +4714,7 @@ mod tests {
         world.update(2, b"0").unwrap();
         world.update(2, b"9").unwrap();
         world.update(2, b"banana").unwrap();
-        assert_eq!(
-            records(&mut world),
-            r#"{"board":"X--------","plays":1,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (1 plays)"}}"#
-        );
+        assert_eq!(records(&mut world), TIC_OPENING);
     }
 
     #[test]
@@ -4614,30 +4751,37 @@ mod tests {
                 .contains("count=0")
         );
 
-        // Tic-tac-toe: the board alone carries the ply count and the winner.
+        // Tic-tac-toe: the T2 snapshot carries the board and match score.
         let wasm = include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
         let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
         let mut live = runner.instantiate(7).unwrap();
         for (participant, cell) in [(1u64, "0"), (2, "3"), (1, "1"), (2, "4"), (1, "2")] {
             live.update(participant, cell.as_bytes()).unwrap();
         }
-        assert_eq!(live.snapshot().unwrap().unwrap(), b"XXXOO----");
+        let snapshot = live.snapshot().unwrap().unwrap();
+        assert_eq!(snapshot, b"T2XXXOO----1001XD");
         let mut restored = runner.instantiate(7).unwrap();
-        restored.restore(b"XXXOO----").unwrap();
+        restored.restore(&snapshot).unwrap();
         assert_eq!(restored.records().unwrap(), live.records().unwrap());
         restored.update(2, b"5").unwrap();
         assert_eq!(
             restored.records().unwrap().unwrap(),
-            br#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
+            TIC_WON.as_bytes(),
             "the restored game is still won"
         );
-        assert_eq!(live.snapshot_via_trait(), Some("XXXOO----".to_owned()));
+        assert_eq!(
+            live.snapshot_via_trait().as_deref(),
+            Some("T2XXXOO----1001XD")
+        );
+
+        // A pre-match board must migrate to the same single-win duo state.
+        let mut legacy = runner.instantiate(7).unwrap();
+        legacy.restore(b"XXXOO----").unwrap();
+        assert_eq!(legacy.records().unwrap(), live.records().unwrap());
+        assert_eq!(legacy.snapshot().unwrap().unwrap(), snapshot);
         let mut bad = runner.instantiate(7).unwrap();
         bad.restore(b"short").unwrap();
-        assert_eq!(
-            bad.records().unwrap().unwrap(),
-            br#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
-        );
+        assert_eq!(bad.records().unwrap().unwrap(), TIC_EMPTY.as_bytes());
     }
 
     #[test]
@@ -6381,56 +6525,56 @@ mod tests {
         ("tic-tac-toe", GuestCall::Update, 100_000), // baseline 7839
         ("tic-tac-toe", GuestCall::View, 100_000), // baseline 5329
         ("tic-tac-toe", GuestCall::Layout, 100_000), // baseline 6265
-        ("tic-tac-toe", GuestCall::Records, 500_000), // baseline 335783 — #18751 app_result output (verdict 7371951482)
-        ("tic-tac-toe", GuestCall::Wants, 100_000),   // baseline 1664
-        ("tic-tac-toe", GuestCall::Snapshot, 100_000), // baseline 769
-        ("tic-tac-toe", GuestCall::Restore, 100_000), // baseline 14204
-        ("roc-screen", GuestCall::Init, 100_000),     // baseline 1573
-        ("roc-screen", GuestCall::Update, 100_000),   // baseline 13141
-        ("roc-screen", GuestCall::View, 200_000),     // baseline 123675
-        ("roc-screen", GuestCall::Layout, 500_000),   // baseline 378384
-        ("roc-screen", GuestCall::Records, 100_000),  // baseline 3217
-        ("roc-screen", GuestCall::Wants, 100_000),    // baseline 904
-        ("roc-screen", GuestCall::Snapshot, 100_000), // baseline 1061
-        ("roc-screen", GuestCall::Restore, 100_000),  // baseline 4129
-        ("roc-grid", GuestCall::Init, 100_000),       // baseline 1585
-        ("roc-grid", GuestCall::Update, 100_000),     // baseline 6150
-        ("roc-grid", GuestCall::View, 500_000),       // baseline 391196
-        ("roc-grid", GuestCall::Layout, 500_000),     // baseline 389763
-        ("roc-grid", GuestCall::Records, 100_000),    // baseline 2232
-        ("roc-grid", GuestCall::Wants, 100_000),      // baseline 1082
-        ("roc-grid", GuestCall::Snapshot, 100_000),   // baseline 1341
-        ("roc-grid", GuestCall::Restore, 100_000),    // baseline 4953
-        ("roc-chat", GuestCall::Init, 100_000),       // baseline 1271
-        ("roc-chat", GuestCall::Update, 200_000),     // baseline 89763
-        ("roc-chat", GuestCall::View, 100_000),       // baseline 5997
-        ("roc-chat", GuestCall::Layout, 100_000),     // baseline 6949
-        ("roc-chat", GuestCall::Records, 100_000),    // baseline 23438
-        ("roc-chat", GuestCall::Wants, 100_000),      // baseline 42766
-        ("roc-chat", GuestCall::Snapshot, 100_000),   // baseline 4767
-        ("roc-chat", GuestCall::Restore, 100_000),    // baseline 7884
-        ("lounge", GuestCall::Init, 100_000),         // baseline 1271
-        ("lounge", GuestCall::Update, 100_000),       // baseline 69255
-        ("lounge", GuestCall::View, 100_000),         // baseline 5550
-        ("lounge", GuestCall::Layout, 100_000),       // baseline 6502
-        ("lounge", GuestCall::Records, 100_000),      // baseline 71278
-        ("lounge", GuestCall::Wants, 300_000),        // baseline 194873
-        ("lounge", GuestCall::Snapshot, 100_000),     // baseline 70261
-        ("lounge", GuestCall::Restore, 100_000),      // baseline 33299
-        ("territory", GuestCall::Init, 100_000),      // baseline 1593
-        ("territory", GuestCall::Update, 100_000),    // baseline 68643
-        ("territory", GuestCall::View, 1_500_000),    // baseline 1134256
-        ("territory", GuestCall::Layout, 1_500_000),  // baseline 1133740
-        ("territory", GuestCall::Records, 100_000),   // baseline 58449
-        ("territory", GuestCall::Wants, 100_000),     // baseline 3375
-        ("territory", GuestCall::Snapshot, 100_000),  // baseline 10713
-        ("territory", GuestCall::Restore, 100_000),   // baseline 23335
-        ("territory-full", GuestCall::Init, 100_000), // baseline 1593
+        ("tic-tac-toe", GuestCall::Records, 1_000_000), // baseline 773719 — match, assists and series (#31741)
+        ("tic-tac-toe", GuestCall::Wants, 100_000),     // baseline 1664
+        ("tic-tac-toe", GuestCall::Snapshot, 100_000),  // baseline 769
+        ("tic-tac-toe", GuestCall::Restore, 100_000),   // baseline 14204
+        ("roc-screen", GuestCall::Init, 100_000),       // baseline 1573
+        ("roc-screen", GuestCall::Update, 100_000),     // baseline 13141
+        ("roc-screen", GuestCall::View, 200_000),       // baseline 123675
+        ("roc-screen", GuestCall::Layout, 500_000),     // baseline 378384
+        ("roc-screen", GuestCall::Records, 100_000),    // baseline 3217
+        ("roc-screen", GuestCall::Wants, 100_000),      // baseline 904
+        ("roc-screen", GuestCall::Snapshot, 100_000),   // baseline 1061
+        ("roc-screen", GuestCall::Restore, 100_000),    // baseline 4129
+        ("roc-grid", GuestCall::Init, 100_000),         // baseline 1585
+        ("roc-grid", GuestCall::Update, 100_000),       // baseline 6150
+        ("roc-grid", GuestCall::View, 500_000),         // baseline 391196
+        ("roc-grid", GuestCall::Layout, 500_000),       // baseline 389763
+        ("roc-grid", GuestCall::Records, 100_000),      // baseline 2232
+        ("roc-grid", GuestCall::Wants, 100_000),        // baseline 1082
+        ("roc-grid", GuestCall::Snapshot, 100_000),     // baseline 1341
+        ("roc-grid", GuestCall::Restore, 100_000),      // baseline 4953
+        ("roc-chat", GuestCall::Init, 100_000),         // baseline 1271
+        ("roc-chat", GuestCall::Update, 200_000),       // baseline 89763
+        ("roc-chat", GuestCall::View, 100_000),         // baseline 5997
+        ("roc-chat", GuestCall::Layout, 100_000),       // baseline 6949
+        ("roc-chat", GuestCall::Records, 100_000),      // baseline 23438
+        ("roc-chat", GuestCall::Wants, 100_000),        // baseline 42766
+        ("roc-chat", GuestCall::Snapshot, 100_000),     // baseline 4767
+        ("roc-chat", GuestCall::Restore, 100_000),      // baseline 7884
+        ("lounge", GuestCall::Init, 100_000),           // baseline 1271
+        ("lounge", GuestCall::Update, 100_000),         // baseline 69255
+        ("lounge", GuestCall::View, 100_000),           // baseline 5550
+        ("lounge", GuestCall::Layout, 100_000),         // baseline 6502
+        ("lounge", GuestCall::Records, 100_000),        // baseline 71278
+        ("lounge", GuestCall::Wants, 300_000),          // baseline 194873
+        ("lounge", GuestCall::Snapshot, 100_000),       // baseline 70261
+        ("lounge", GuestCall::Restore, 100_000),        // baseline 33299
+        ("territory", GuestCall::Init, 100_000),        // baseline 1593
+        ("territory", GuestCall::Update, 100_000),      // baseline 68643
+        ("territory", GuestCall::View, 1_500_000),      // baseline 1134256
+        ("territory", GuestCall::Layout, 1_500_000),    // baseline 1133740
+        ("territory", GuestCall::Records, 100_000),     // baseline 58449
+        ("territory", GuestCall::Wants, 100_000),       // baseline 3375
+        ("territory", GuestCall::Snapshot, 100_000),    // baseline 10713
+        ("territory", GuestCall::Restore, 100_000),     // baseline 23335
+        ("territory-full", GuestCall::Init, 100_000),   // baseline 1593
         ("territory-full", GuestCall::Update, 1_100_000), // baseline 831551
         ("territory-full", GuestCall::View, 2_100_000), // baseline 1611425
         ("territory-full", GuestCall::Layout, 2_100_000), // baseline 1612121
         ("territory-full", GuestCall::Records, 600_000), // baseline 436803
-        ("territory-full", GuestCall::Wants, 100_000), // baseline 3375
+        ("territory-full", GuestCall::Wants, 100_000),  // baseline 3375
         ("territory-full", GuestCall::Snapshot, 100_000), // baseline 12801
         ("territory-full", GuestCall::Restore, 100_000), // baseline 32317
         ("roc-text-counter", GuestCall::Init, 100_000), // baseline 1203

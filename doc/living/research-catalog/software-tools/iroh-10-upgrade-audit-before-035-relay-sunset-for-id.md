@@ -23,12 +23,12 @@ With n0's **`v0.35x` public relay sunset six days away (December 31, 2026)** ([`
 
 Direct inspection of every `Cargo.toml` and `Cargo.lock` across `pkgs/` confirms the following exact pins:
 
-| Workspace / Crate | `iroh` Core | `iroh-relay` / `noq` | `iroh-blobs` | `iroh-gossip` | `iroh-docs` | `0.35x` Sunset Risk |
-| --- | --- | --- | --- | --- | --- | --- |
-| `pkgs/id` (`Cargo.lock` + `id-cli`, `id-store`, `id-sync`, `id-web`, `id-worlds`, `id-core`, `id-android-remote`) | `1.7.0` (`iroh = "1"`) | `iroh-relay 1.7.0`, `noq 1.7.0` | `0.103.1` | `0.101.0` (pinned by `iroh-docs`) | `0.101.0` | **Cleared** (`1.7.0` uses WebSocket+ECN `1.x` relays) |
-| `pkgs/fleet/crates/fleet` | `=1.7.0` (exact pin) | `1.7.0` | — | — | — | **Cleared** |
-| `pkgs/dht` (`dht-node`) | `1` | `1.x` | — | `0.103` | — | **Cleared** (ahead of `pkgs/id` on gossip) |
-| `pkgs/id/preservation/fixtures/offline-recovery-v1` | `1` | `1.x` | `0.103` | `0.101` | `0.101` | **Cleared** (matches `pkgs/id`) |
+| Workspace / Crate                                                                                                 | `iroh` Core            | `iroh-relay` / `noq`            | `iroh-blobs` | `iroh-gossip`                     | `iroh-docs` | `0.35x` Sunset Risk                                   |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------- | ------------ | --------------------------------- | ----------- | ----------------------------------------------------- |
+| `pkgs/id` (`Cargo.lock` + `id-cli`, `id-store`, `id-sync`, `id-web`, `id-worlds`, `id-core`, `id-android-remote`) | `1.7.0` (`iroh = "1"`) | `iroh-relay 1.7.0`, `noq 1.7.0` | `0.103.1`    | `0.101.0` (pinned by `iroh-docs`) | `0.101.0`   | **Cleared** (`1.7.0` uses WebSocket+ECN `1.x` relays) |
+| `pkgs/fleet/crates/fleet`                                                                                         | `=1.7.0` (exact pin)   | `1.7.0`                         | —            | —                                 | —           | **Cleared**                                           |
+| `pkgs/dht` (`dht-node`)                                                                                           | `1`                    | `1.x`                           | —            | `0.103`                           | —           | **Cleared** (ahead of `pkgs/id` on gossip)            |
+| `pkgs/id/preservation/fixtures/offline-recovery-v1`                                                               | `1`                    | `1.x`                           | `0.103`      | `0.101`                           | `0.101`     | **Cleared** (matches `pkgs/id`)                       |
 
 Additional resolved crates in `pkgs/id/Cargo.lock`: `iroh-base 1.7.0`, `iroh-dns 1.7.0`, `iroh-tickets 1.0.0`, `iroh-metrics 1.0.3`, `iroh-mdns-address-lookup 0.6.1`, `iroh-mainline-address-lookup 0.6.1`, `iroh-mainline-endpoint-discovery 0.2.0`, `iroh-io 0.6.2`. Note that `pkgs/id/Cargo.toml` also already includes `tests/relay_ops.rs` (dev-only config parser for the relay kit) and `iroh` `test-utils` for local startup-wait relay tests.
 

@@ -1,4 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Integration tests for `id_config::resolve` layered plane precedence,
+//! provenance tracking, and authority sync-scope defaults.
+//!
+//! ABI drift audit (2026-12-25): pure Rust configuration tests with no FFI
+//! exports or Roc platform ABI surface (verified against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`).
 
 use id_config::{
     Behavior, CeilingOverride, Ceilings, LayerOverride, Mode, ResolutionInput, SyncScope, Tier,

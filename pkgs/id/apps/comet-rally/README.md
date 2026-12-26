@@ -32,7 +32,7 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `comet-rally` (`version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/comet-rally"`):
+`app.toml` declares the runtime contract for `comet-rally` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[interfaces.web]` `mode = "adapter"`, `route = "/comet-rally"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
@@ -43,7 +43,7 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 Test and build each target from `pkgs/id`:
 
 ```sh
-# Run the 46 inline `expect` tests in game/Game.roc
+# Run the 50 inline `expect` tests in game/Game.roc
 roc test apps/comet-rally/game/main.roc
 bash apps/comet-rally/program/build.sh
 bash apps/comet-rally/web/build.sh

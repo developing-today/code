@@ -71,7 +71,6 @@ pub struct PlanePolicy {
     pub resources: BTreeSet<ResourceId>,
 }
 
-
 /// Per-plane residency policy. A plane not listed in `planes` permits nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {

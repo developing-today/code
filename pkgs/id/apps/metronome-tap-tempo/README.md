@@ -1,8 +1,8 @@
 # Metronome & Tap Tempo
 
-Set a steady beat and see exactly when each beat falls. Tap a tempo in, or type it; choose a time signature and which beats of the bar are accented; then list beats from the start with their times in milliseconds. Or play it: `challenge` starts a fresh tap-along game at the current tempo (or `challenge 90` picks one), and your taps are scored against the target beat — accuracy, streak, a grade (S/A/B/C/D, provisional until the round is judged), banked points and lives. The panel shows GOAL and DANGER lines during a challenge, hides the exact beat length, and ends with a declared `Buttons: [...]` row offering only commands that succeed in the current state (for example `Buttons: [Challenge challenge] [Help help]` before a game, `[Hint hint]` only inside a round that has not spent it, `[Next next]` only once a round is cleared; every label also works typed exactly as written). Commands are case-insensitive, with aliases (`tempo`, `signature`, `accents`, `play`/`start`, `advance`, `clue`, `clear`/`again`, `restart`); unknown commands are named in the refusal and wrong-arity commands show their usage, and neither changes anything.
+Set a steady beat and see exactly when each beat falls. Tap a tempo in, or type it; choose a time signature and which beats of the bar are accented; then list beats from the start with their times in milliseconds. Or play it: `challenge` starts a fresh tap-along game at the current tempo (or `challenge 90` picks one), and your taps are scored against the target beat — accuracy, streak, a grade (S/A/B/C/D/E/F, provisional until the round is judged), banked points and lives. The panel always shows GOAL, DANGER and SCORE lines, hides the exact beat length during a challenge, and ends with a declared `Buttons: [...]` row whose entries are verbatim commands that succeed and do something in the current state (for example `Buttons: [challenge] [help]` before a game, `[hint]` only inside a round with no unpaid hint debt, `[retry]` only when there is a run to clear, `[next]` only once a round is cleared; the deck, text box and terminal all drive the same commands exactly as written). Commands are case-insensitive, with aliases (`tempo`, `signature`, `accents`, `play`/`start`, `advance`, `clue`, `clear`/`again`, `restart`); unknown commands are named in the refusal, wrong-arity commands show their usage, every refusal is a loud `ERROR:` and none of them changes any game state.
 
-Taps spaced evenly in the plain metronome average to the tempo their spacing implies. In 3/4 at 90 BPM, `bpm 90`, `sig 3/4` and `beats 7` list beats 666.67 ms apart with an accent on every third beat. In a challenge you tap on the beat with `tap <ms>`; the round is judged as soon as the required taps are in. The `example`, `help` and `reset` commands work across hosts; `reset`/`restart` clears the game and tap run but keeps your tempo, signature, accents, listed beats and seed. Seed 0 starts at 120 BPM in 4/4 with beat 1 accented and 0 beats listed; other seeds start at a different tempo and step differently on `next`, so replays vary. Single-line inputs are capped at 160 UTF-8 bytes.
+Taps spaced evenly in the plain metronome average to the tempo their spacing implies. In 3/4 at 90 BPM, `bpm 90`, `sig 3/4` and `beats 7` list beats 666.67 ms apart with an accent on every third beat. In a challenge you tap on the beat with `tap <ms>`; the round is judged as soon as the required taps are in. The `example`, `help` and `reset` commands work across hosts; `example` is refused during a challenge (it would abandon the round and show a worked spacing), and `reset`/`restart` clears the game and tap run but keeps your tempo, signature, accents, listed beats, seed and any unpaid hint debt. Seed 0 starts at 120 BPM in 4/4 with beat 1 accented and 0 beats listed; other seeds start at a different tempo and step differently on `next`, so replays vary. Single-line inputs are capped at 160 UTF-8 bytes.
 
 | Command           | What it does                                                                                          |
 | ----------------- | ----------------------------------------------------------------------------------------------------- |
@@ -13,16 +13,16 @@ Taps spaced evenly in the plain metronome average to the tempo their spacing imp
 | `sig 6/8`         | Sets 1 to 16 beats of a 1, 2, 4, 8, 16 or 32 note. Accents reset to beat 1.                           |
 | `accent 1 4`      | Accents those beats of the bar; `accent none` removes all accents.                                    |
 | `beats 12`        | Lists the first 0 to 64 beats with bar and beat; start times are shown outside a challenge and hidden during one. |
-| `challenge`       | Starts a fresh game (score 0, three lives, level 1) at the current tempo; `challenge 90` picks a target from 40 to 240 BPM; `challenge off` ends the game. |
+| `challenge`       | Starts a fresh game (score 0, three lives, level 1) at the current tempo; `challenge 90` picks a target from 40 to 240 BPM; `challenge off` ends the game. An unpaid hint debt carries into the fresh game. |
 | `next`            | After a cleared round, raises the target by 8, 12 or 16 BPM depending on seed and level (top tempo 240) and clears the run. Clearing 240 BPM wins; `next` then starts a victory lap with a 250-point bonus and a life back (only when points were actually banked for the win, so a legacy snapshot of a cleared top round earns neither). Refused before the goal and after game over. |
-| `hint`            | Only inside a challenge round, once per round, for 15 points off the round's banked score: how the last gap felt and the tolerances, never the exact beat length. Refused outside a challenge. |
-| `reset` / `restart` | Clears the game, score and tap run, keeping tempo, signature, accents, listed beats and seed. |
+| `hint`            | Only inside a challenge round, one unpaid hint at a time: how the last gap felt and the tolerances, never the exact beat length. The 15 points are a debt deducted from the next round that banks; it survives retry, quitting (`bpm`, `challenge off`, `example`), `reset` and losing, so it cannot be shed. Refused outside a challenge. |
+| `reset` / `restart` | Clears the game, score and tap run, keeping tempo, signature, accents, listed beats, seed and any unpaid hint debt. |
 
 BPM counts beats of the time signature's own unit, so 6/8 at 120 BPM is 120 eighth notes a minute.
 
 Taps must come in order. A gap under 200 ms is faster than 300 BPM and is refused, with the run left as it was. A gap over 3 seconds starts a new run. The run keeps its latest nine taps, so the tempo is the average of up to eight intervals.
 
-Challenge scoring: accuracy is 100 minus the mean gap error as a percentage of the target beat, the streak counts trailing gaps within 8% of the beat, and the grade is S at 97%+, A at the goal, B at 80%+, C at 70%+, else D (provisional until the required gaps are in, pending before the first gap). A round starts at five taps averaging at least 90% accuracy; every two levels raise the goal by a point (to 95%) and every three levels add a required gap (to eight). The round is judged the moment the required gaps are in and then locks: a pass banks points (accuracy plus 5 per streak gap plus 10 per level, minus any hint cost), a miss costs one of three lives, and losing the last life is game over until `challenge` starts fresh. Sending more taps than the round needs is refused, a long gap counts as the bad gap it is instead of resetting the run, and re-challenging always starts a fresh game, so points cannot be farmed or re-earned; `next` is the only way to carry a score forward. While a challenge runs the tempo stays on the target instead of following the taps and exact beat times are hidden; `bpm` or `challenge off` ends the game and returns to the plain metronome, and `challenge` restarts it fresh — the DANGER line says so in the panel.
+Challenge scoring: accuracy is 100 minus the mean gap error as a percentage of the target beat, the streak counts trailing gaps within 8% of the beat, and the grade is S at 97%+, A at the goal, B at 80%+, C at 70%+, D at 60%+, E at 50%+, else F — every grade is reachable at judgment (provisional until the required gaps are in, pending before the first gap). A round starts at five taps averaging at least 90% accuracy; every two levels raise the goal by a point (to 95%) and every three levels add a required gap (to eight). The round is judged the moment the required gaps are in and then locks: a pass banks points (accuracy plus 5 per streak gap plus 10 per level, minus any unpaid hint debt, which banking pays off), a miss costs one of three lives, and losing the last life is game over until `challenge` starts fresh (still carrying any hint debt). Sending more taps than the round needs is refused, a long gap counts as the bad gap it is instead of resetting the run, and re-challenging always starts a fresh game, so points cannot be farmed or re-earned; `next` is the only way to carry a score forward. While a challenge runs the tempo stays on the target instead of following the taps and exact beat times are hidden; `bpm` or `challenge off` ends the game and returns to the plain metronome, and `challenge` restarts it fresh — the DANGER line says so in the panel.
 
 Tempo is kept in hundredths of a BPM and times in hundredths of a millisecond. Each beat's start is computed from zero and rounded half up, so long lists never drift. The app makes no network requests.
 
@@ -35,8 +35,13 @@ Tempo is kept in hundredths of a BPM and times in hundredths of a millisecond. E
 `<target>` is the challenge tempo or `0` for none, and `<check>` is a
 tamper-evident checksum over every field, so editing the score (or any
 field) without recomputing it restores fresh; the score is also bounded
-by what the encoded level could legitimately have banked, so an
-inflated score is rejected even with a recomputed checksum. `restore` replays the
+by what the encoded level could reachably have banked (at most one
+banked round per level plus the current one, each paying at most
+140 + 10 per level, plus win bonuses that need a climb back to 240 BPM
+between them), and unreachable combinations such as a cleared round at
+zero lives are rejected, so an inflated or impossible state is refused
+even with a recomputed checksum. A hint debt with no challenge in
+progress is a reachable state and round-trips. `restore` replays the
 fields through `sig`, `bpm`, `accent`, `challenge` (before the taps, so they
 score rather than set the tempo), `taps`, and `beats` from `init(0)`, applies
 the arcade field, and checks that `snapshot(state) == text`; otherwise it
@@ -59,7 +64,7 @@ declares `primary_genre = "calculator"`,
 ## Build and test
 
 From the repository root (remote CI is the supported verification path;
-`core/App.roc` contains 76 `expect` checks):
+`core/App.roc` contains 91 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/metronome-tap-tempo/core/main.roc

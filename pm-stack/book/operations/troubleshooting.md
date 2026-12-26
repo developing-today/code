@@ -53,10 +53,10 @@ Symptom → cause → fix. Each entry names the check that confirms the cause be
 
 ## Worker counts disagree
 
-- **Symptom:** Platform docs, `pm-stack/platform/workers.json`, and the programme census cite different Worker counts (historically 18 in the platform README, 22 in the census ledger, and 23 or 24 in earlier registry snapshots, while `workers.json` now lists 33).
-- **Cause:** Prose staleness as Workers were added, and two different counting scopes (D6). `pm-stack/platform/workers.json` lists **33 Workers** (31 in service — 27 Actions-deployed and 4 deployed by hand — plus 2 not deployed), and `pm-stack/platform/workers.test.ts` holds the JSON to the repository's wrangler files — the JSON is the live list. The programme census count of 22 covers the dated estate scope of its ledger, a different scope from the live platform registry.
+- **Symptom:** Platform docs, `pm-stack/platform/workers.json`, and the programme census cite different Worker counts (historically 18 in the platform README, 22 in the census ledger, and 23 or 24 in earlier registry snapshots, while `workers.json` now lists 34).
+- **Cause:** Prose staleness as Workers were added, and two different counting scopes (D6). `pm-stack/platform/workers.json` lists **34 Workers** (32 in service — 28 Actions-deployed and 4 deployed by hand — plus 2 not deployed), and `pm-stack/platform/workers.test.ts` holds the JSON to the repository's wrangler files — the JSON is the live list. The programme census count of 22 covers the dated estate scope of its ledger, a different scope from the live platform registry.
 - **Confirm:** Count `pm-stack/platform/workers.json` and run `pm-stack/platform/workers.test.ts`. Read the census ledger's Table A for its scope.
-- **Fix:** Cite the count with its source: 33 in the live platform registry (`pm-stack/platform/workers.json`, 31 in service) and 22 in the dated census ledger's estate scope. Update stale prose figures in the platform docs; do not edit `workers.json` to match prose — the test holds the JSON to the wrangler files, and the JSON is right.
+- **Fix:** Cite the count with its source: 34 in the live platform registry (`pm-stack/platform/workers.json`, 32 in service) and 22 in the dated census ledger's estate scope. Update stale prose figures in the platform docs; do not edit `workers.json` to match prose — the test holds the JSON to the wrangler files, and the JSON is right.
 
 ## The board is not the fork the program page describes
 

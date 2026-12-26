@@ -2,7 +2,7 @@
 
 Two-seat Rummy 500 across all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), played to 500. Cards go on the table in sets and runs, any card can be laid off onto any meld, and the cards left in a hand count against it, so a round can score below zero. Part of the card games in the hidden-information game suite (#21455).
 
-The app is pure (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, web route `/rummy-500`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rummy-500-web.wasm"`, 22 inline `expect` tests in `core/App.roc`): it reads no clock and no random source. Each round's deck is shuffled from the match seed and the round number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
+The app is pure (`id = "rummy-500"`, `name = "Rummy 500"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/rummy-500`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rummy-500-web.wasm"`, 26 inline `expect` tests in `core/App.roc`): it reads no clock and no random source. Each round's deck is shuffled from the match seed and the round number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 
 ## How a round goes
 

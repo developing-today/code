@@ -29,7 +29,7 @@ The same lowercase keys work across all 8 platforms declared in `app.toml`
 `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`;
 `default_surface = "text"`, `line_mode = true`,
 `wasm_bundle = "web/poker-dice-web.wasm"`). In `game/Game.roc`, `wants`
-returns `{"v":1,"subscribe":[],"requests":[]}` and 35 inline `expect`
+returns `"{}"` and 35 inline `expect`
 checks verify the rules and snapshot replay. Stdio takes
 one command per line and also accepts `records` to print the JSON records
 projection.

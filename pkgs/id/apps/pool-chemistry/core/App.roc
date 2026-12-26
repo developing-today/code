@@ -117,12 +117,21 @@ update = |model, _pid, raw| {
     }
 }
 
+## Only one balanced outer bracket pair is stripped, so a declared
+## Buttons label works verbatim while junk with embedded brackets
+## ("[chall]enge", "[[Hint]]", "answer [3]6") stays unrecognised
+## and is rejected loudly instead of mutating the run.
 strip_brackets : Str -> Str
 strip_brackets = |word| {
-    kept = List.keep_if(Str.to_utf8(word), |b| b != 91 and b != 93)
-    match Str.from_utf8(kept) {
-        Ok(clean) => clean
-        Err(_) => word
+    bytes = Str.to_utf8(word)
+    inner = List.drop_last(List.drop_first(bytes, 1), 1)
+    if List.len(bytes) >= 2 and List.first(bytes) == Ok(91) and List.last(bytes) == Ok(93) and !List.contains(inner, 91) and !List.contains(inner, 93) {
+        match Str.from_utf8(inner) {
+            Ok(clean) => clean
+            Err(_) => word
+        }
+    } else {
+        word
     }
 }
 
@@ -483,26 +492,73 @@ round_params = |ch| {
 next_level : U64 -> U64
 next_level = |level| if level >= 99 { 99 } else { level + 1 }
 
+level_bonus_for : U64 -> U64
+level_bonus_for = |level| if level > 11 { 50 } else { (level - 1) * 5 }
+
+## Grade bars rise with the per-clear level bonus, so higher levels
+## (which pay more per round) do not make S easier, and S also
+## requires at least two lives left: deliberately failing the
+## first two rounds to reach the late shock rounds can match a
+## perfect run's score, but it cannot take the top grade. At level
+## 1 a perfect run scores 1600, clearing every round on the third
+## try scores 1200 (grade A, not S), and one hint caps at A.
+grade_s : U64 -> U64
+grade_s = |level| 1450 + 8 * level_bonus_for(level)
+
+grade_a : U64 -> U64
+grade_a = |level| 1050 + 8 * level_bonus_for(level)
+
+grade_b : U64 -> U64
+grade_b = |level| 650 + 8 * level_bonus_for(level)
+
 grade_for : Challenge -> Str
 grade_for = |ch| {
-    if ch.phase == Won and ch.score >= 1150 and ch.hints_used == 0 {
+    if ch.phase == Won and ch.score >= grade_s(ch.level) and ch.hints_used == 0 and ch.lives >= 2 {
         "S"
-    } else if ch.score >= 900 and ch.hints_used <= 3 {
+    } else if ch.score >= grade_a(ch.level) and ch.hints_used <= 3 {
         "A"
-    } else if ch.score >= 600 {
+    } else if ch.score >= grade_b(ch.level) {
         "B"
     } else {
         "C"
     }
 }
 
-## A hint names the tolerance-sized bucket the exact dose falls in,
-## never a range centred on it: averaging the ends of a symmetric
-## range would hand back the exact answer, so the bucket boundaries
-## are fixed multiples and the exact dose sits somewhere inside.
+## The most score a run can actually have banked after clearing
+## `cleared` of the first `eligible` rounds at this level: first-try
+## clears with a consecutive streak, both bonus shock rounds (4 and
+## 8) among the clears, and the rescue bonus on the eighth clear.
+## Snapshot validation caps score and best score at this reachable
+## maximum instead of a loose per-round multiple.
+max_score : U64, U64, U64 -> U64
+max_score = |cleared, eligible, level| {
+    streak_total = if cleared <= 1 { 0 } else if cleared <= 6 { 5 * cleared * (cleared - 1) } else { 150 + 50 * (cleared - 6) }
+    bonus_shocks = (if eligible >= 4 { 1 } else { 0 }) + (if eligible >= 8 { 1 } else { 0 })
+    shock_total = 50 * (if cleared < bonus_shocks { cleared } else { bonus_shocks })
+    rescue = if cleared >= goal_cleared { 50 } else { 0 }
+    cleared * (150 + level_bonus_for(level)) + streak_total + shock_total + rescue
+}
+
+## The most one clear can award, given the streak it completes.
+award_cap : Challenge, U64 -> U64
+award_cap = |ch, cleared_round| {
+    streak_bonus = if ch.streak > 6 { 50 } else if ch.streak == 0 { 0 } else { (ch.streak - 1) * 10 }
+    shock_bonus = if cleared_round == 4 or cleared_round == 8 { 50 } else { 0 }
+    rescue = if ch.cleared >= goal_cleared { 50 } else { 0 }
+    150 + level_bonus_for(ch.level) + streak_bonus + shock_bonus + rescue
+}
+
+## A hint names the bucket the exact dose falls in, never a range
+## centred on it: averaging the ends of a symmetric range would
+## hand back the exact answer, so the bucket boundaries are fixed
+## multiples and the exact dose sits somewhere inside. The bucket
+## is four tolerances wide, so no single guess is guaranteed to
+## land within tolerance of every dose in it (a tolerance-sized
+## bucket would make the hint a guaranteed solve for 40 pts); it
+## narrows the search, and the low/high feedback does the rest.
 hint_range : RoundParams -> { low : U64, high : U64 }
 hint_range = |params| {
-    bucket = if params.tolerance < 2 { 2 } else { params.tolerance }
+    bucket = params.tolerance * 4
     low = params.exact - params.exact % bucket
     { low, high: low + bucket - 1 }
 }
@@ -591,9 +647,13 @@ answer_guess = |model, guess| {
     diff = if guess >= params.exact { guess - params.exact } else { params.exact - guess }
     if diff <= params.tolerance {
         streak_bonus = if ch.streak >= 5 { 50 } else { ch.streak * 10 }
-        shock_bonus = if params.shock { 50 } else { 0 }
-        level_bonus = if ch.level > 11 { 50 } else { (ch.level - 1) * 5 }
-        gross = 100 + (ch.tries_left - 1) * 25 + streak_bonus + shock_bonus + level_bonus
+        # Shock rounds 4 and 8 pay a bonus; the round-10 shock pays
+        # the rescue bonus instead when it is the eighth clear, so
+        # deliberately failing early rounds to reach round 10 can
+        # never outscore clearing the first eight rounds.
+        shock_bonus = if params.shock and ch.round_no != 10 { 50 } else { 0 }
+        rescue_bonus = if ch.cleared + 1 >= goal_cleared { 50 } else { 0 }
+        gross = 100 + (ch.tries_left - 1) * 25 + streak_bonus + shock_bonus + rescue_bonus + level_bonus_for(ch.level)
         award = if gross >= ch.penalty + 10 { gross - ch.penalty } else { 10 }
         penalty_after = if ch.penalty + 10 > gross { ch.penalty + 10 - gross } else { 0 }
         new_streak = ch.streak + 1
@@ -621,14 +681,20 @@ answer_guess = |model, guess| {
             updated = { ..ch, lives: lives_after_wild - 1, tries_left: 0, streak: 0, feedback: 5, last_guess: guess, last_exact: params.exact, last_award: 0 }
             game_model(model, advance_round(updated))
         } else {
+            # The streak counts consecutive cleared rounds: a wrong
+            # guess already forfeits the spare-tries bonus, so it
+            # does not also break the streak. Only a failed or
+            # skipped round does (above and in next_cmd). This is
+            # what makes clearing every round on the third try
+            # score 1200 (grade A) at level 1, per grade_for.
             feedback = if wild { 4 } else if guess < params.exact { 2 } else { 3 }
-            updated = { ..ch, lives: lives_after_wild, tries_left: tries_after, streak: 0, feedback, last_guess: guess, last_exact: params.exact, last_award: 0 }
+            updated = { ..ch, lives: lives_after_wild, tries_left: tries_after, feedback, last_guess: guess, last_exact: params.exact, last_award: 0 }
             game_model(model, updated)
         }
     }
 }
 
-## A hint narrows the answer to half the tolerance either way and
+## A hint narrows the answer to a four-tolerance bucket and
 ## costs 40 points: taken from the score when it can cover it, and
 ## otherwise held as a penalty against the next award, so the cost
 ## is real even on the first round. One hint per round.
@@ -788,7 +854,7 @@ challenge_lines = |ch| {
             "GOAL: clear 8 of 10 rounds before 3 lives run out.",
             "Pool Rescue level ${ch.level.to_str()} - round ${ch.round_no.to_str()}/10 - cleared ${ch.cleared.to_str()}/8",
             "Score ${ch.score.to_str()} - lives ${ch.lives.to_str()} - streak ${ch.streak.to_str()} - tries ${ch.tries_left.to_str()}",
-            "Grade pace: S 1150+ hint-free, A 900+ (max 3 hints), B 600+, else C.",
+            "Grade pace: S ${grade_s(ch.level).to_str()}+ hint-free, 2+ lives; A ${grade_a(ch.level).to_str()}+ (max 3 hints); B ${grade_b(ch.level).to_str()}+; else C.",
             pool_row,
             "Answer in grams of 65% calcium hypochlorite, within +/-${params.tolerance.to_str()} g.",
         ]
@@ -946,8 +1012,12 @@ encode_challenge = |m| {
 ## Reachable-state validation for a decoded challenge line. Field
 ## bounds alone would let a forged snapshot claim a huge score, a
 ## free hint, or eight cleared rounds in round one, so the relations
-## a real run can actually reach are checked too: score is at most
-## 300 per cleared round, streaks fit inside the cleared count,
+## a real run can actually reach are checked too: score, best score
+## and the last award are at most the reachable maxima for the
+## cleared count, rounds played and level (a loose 300-per-round
+## cap would accept a forged 2100 pts from seven clears at level
+## 1, where 1300 is the most those rounds can pay), streaks fit
+## inside the cleared count,
 ## cleared rounds fit inside the rounds played, failed rounds have
 ## cost their lives, feedback matches the phase and the last guess,
 ## and last_exact is the dose the seed/level/round really produce
@@ -957,8 +1027,11 @@ challenge_state_ok = |ch| {
     params = round_params(ch)
     prev = if ch.round_no > 1 { round_params({ ..ch, round_no: ch.round_no - 1 }) } else { params }
     failed = if ch.cleared < ch.round_no { ch.round_no - 1 - ch.cleared } else { 0 }
+    eligible = if ch.phase == Playing { ch.round_no - 1 } else { ch.round_no }
     common = ch.streak <= ch.cleared and ch.best_streak >= ch.streak and ch.best_streak <= ch.cleared and
-        ch.score <= ch.cleared * 300 and (!ch.hinted or ch.hints_used >= 1)
+        ch.score <= max_score(ch.cleared, eligible, ch.level) and
+        ch.best_score <= max_score(goal_cleared, total_rounds, ch.level) and
+        (!ch.hinted or ch.hints_used >= 1)
     if ch.phase == Playing {
         common and ch.lives >= 1 and ch.tries_left >= 1 and ch.cleared < goal_cleared and
             ch.cleared <= ch.round_no - 1 and ch.lives + failed <= 3 and
@@ -968,6 +1041,7 @@ challenge_state_ok = |ch| {
                     ch.last_guess == 0 and ch.last_exact == 0 and ch.last_award == 0 and !ch.hinted
             } else if ch.feedback == 1 {
                 ch.round_no > 1 and ch.last_exact == prev.exact and ch.last_award >= 10 and
+                    ch.last_award <= award_cap(ch, ch.round_no - 1) and
                     ch.last_guess + prev.tolerance >= prev.exact and prev.exact + prev.tolerance >= ch.last_guess
             } else if ch.feedback == 2 {
                 ch.tries_left < 3 and ch.last_award == 0 and ch.last_guess + params.tolerance < params.exact and
@@ -981,7 +1055,8 @@ challenge_state_ok = |ch| {
             } else if ch.feedback == 5 {
                 ch.round_no > 1 and ch.last_exact == prev.exact and ch.last_award == 0
             } else if ch.feedback == 6 {
-                ch.hinted and (ch.last_exact == 0 or ch.last_exact == params.exact or (ch.round_no > 1 and ch.last_exact == prev.exact))
+                ch.hinted and (ch.last_exact == 0 or ch.last_exact == params.exact or (ch.round_no > 1 and ch.last_exact == prev.exact)) and
+                    (ch.last_award == 0 or (ch.round_no > 1 and ch.streak >= 1 and ch.last_award <= award_cap(ch, ch.round_no - 1)))
             } else {
                 ch.round_no > 1 and ch.last_exact == prev.exact and ch.last_guess == 0 and ch.last_award == 0
             })
@@ -989,13 +1064,16 @@ challenge_state_ok = |ch| {
         common and ch.feedback == 8 and ch.cleared == goal_cleared and ch.round_no >= goal_cleared and
             ch.lives >= 1 and ch.tries_left >= 1 and ch.lives + (ch.round_no - goal_cleared) <= 3 and
             ch.best_score >= ch.score and ch.last_exact == params.exact and ch.last_award >= 10 and
+            ch.last_award <= award_cap(ch, ch.round_no) and
             ch.last_guess + params.tolerance >= params.exact and params.exact + params.tolerance >= ch.last_guess
     } else if ch.phase == Lost {
         common and ch.feedback == 9 and ch.cleared < goal_cleared and ch.cleared <= ch.round_no - 1 and
             ch.lives <= 2 and (ch.lives == 0 or ch.round_no == total_rounds) and
-            ch.best_score >= ch.score and ch.last_exact == params.exact
+            ch.best_score >= ch.score and ch.last_exact == params.exact and
+            (ch.last_award == 0 or (ch.round_no == total_rounds and ch.streak >= 1 and ch.last_award <= award_cap(ch, ch.round_no)))
     } else {
-        ch.round_no == 1 and ch.lives == 3 and ch.tries_left == 3 and ch.score == 0 and
+        ch.best_score <= max_score(goal_cleared, total_rounds, ch.level) and
+            ch.round_no == 1 and ch.lives == 3 and ch.tries_left == 3 and ch.score == 0 and
             ch.streak == 0 and ch.best_streak == 0 and ch.cleared == 0 and !ch.hinted and
             (ch.feedback == 0 or ch.feedback == 10) and
             (ch.feedback != 0 or (ch.hints_used == 0 and ch.penalty == 0)) and
@@ -1335,8 +1413,8 @@ expect {
 expect {
     won = play_correct(update(init(0), 1, "challenge"), 8)
     won.challenge.phase == Won and won.challenge.cleared == 8 and
-        won.challenge.lives == 3 and won.challenge.score == 1550 and
-        won.challenge.best_score == 1550 and won.challenge.best_streak == 8 and
+        won.challenge.lives == 3 and won.challenge.score == 1600 and
+        won.challenge.best_score == 1600 and won.challenge.best_streak == 8 and
         Str.contains(won.message, "Pool rescued!") and Str.contains(won.message, "grade S") and
         Str.contains(view(won), "RESCUED!") and Str.contains(view(won), "GOAL cleared") and
         Str.contains(view(won), "Buttons: [Challenge] [Next] [Quit] [Help]") and
@@ -1371,7 +1449,7 @@ expect {
     harder.challenge.phase == Playing and harder.challenge.level == 2 and
         harder.challenge.round_no == 1 and harder.challenge.score == 0 and
         harder.challenge.lives == 3 and harder.challenge.cleared == 0 and
-        harder.challenge.best_score == 1550 and
+        harder.challenge.best_score == 1600 and
         Str.contains(harder.message, "level 2") and
         retry.challenge.phase == Playing and retry.challenge.level == 1
 }
@@ -1448,7 +1526,7 @@ expect {
     quit = update(update(won, 1, "next"), 1, "quit challenge")
     restored = restore(snapshot(quit))
     quit.challenge.phase == Idle and quit.challenge.level == 2 and
-        quit.challenge.best_score == 1550 and restored.challenge == quit.challenge
+        quit.challenge.best_score == 1600 and restored.challenge == quit.challenge
 }
 expect {
     playing = update(init(0), 1, "challenge")
@@ -1498,7 +1576,7 @@ expect {
 expect {
     won = play_hinted(update(init(0), 1, "challenge"), 8)
     won.challenge.phase == Won and won.challenge.hints_used == 8 and
-        won.challenge.score == 1230 and Str.contains(won.message, "grade B")
+        won.challenge.score == 1280 and Str.contains(won.message, "grade B")
 }
 expect {
     start = update(update(init(0), 1, "challenge"), 1, "hint")
@@ -1530,7 +1608,7 @@ expect {
     idle_setup = update(update(won, 1, "next"), 1, "quit")
     reset_idle = update(idle_setup, 1, "reset")
     reset.challenge.phase == Playing and reset.challenge.level == 2 and
-        reset.challenge.best_score == 1550 and reset.challenge.round_no == 1 and
+        reset.challenge.best_score == 1600 and reset.challenge.round_no == 1 and
         reset.challenge.score == 0 and reset.challenge.lives == 3 and
         reset.challenge.seed == level2.challenge.seed + 1 and List.is_empty(reset.words) and
         reset_lost.challenge.phase == Playing and reset_lost.challenge.level == 1 and
@@ -1606,10 +1684,10 @@ expect {
     retry = update(lost, 1, "next")
     hinted_won = play_hinted(update(init(0), 1, "challenge"), 8)
     level2 = update(hinted_won, 1, "next")
-    Str.contains(hinted.message, "35 to 41 g bucket") and
-        !Str.contains(hinted.message, "33 to 39") and
+    Str.contains(hinted.message, "28 to 55 g bucket") and
+        !Str.contains(hinted.message, "35 to 41") and
         restarted.challenge.penalty == 40 and restarted.challenge.hints_used == 1 and
-        won.challenge.phase == Won and won.challenge.score == 1510 and
+        won.challenge.phase == Won and won.challenge.score == 1560 and
         Str.contains(won.message, "grade A") and !Str.contains(won.message, "grade S") and
         quit.challenge.penalty == 40 and quit.challenge.hints_used == 1 and
         restore(snapshot(quit)).challenge == quit.challenge and
@@ -1673,4 +1751,37 @@ expect {
         restore("pool-rescue-v1\twon\t0\t1\t8\t3\t3\t100000\t8\t8\t8\t0\t0\t0\t8\t36\t36\t200\t100000\t1") == init(0) and
         restore("pool-rescue-v1\twon\t0\t1\t8\t3\t3\t1550\t8\t8\t8\t0\t0\t0\t8\t1\t1\t200\t1550\t1") == init(0) and
         restore("pool-rescue-v1\tplaying\t0\t1\t1\t3\t3\t300\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t300\t1") == init(0)
+}
+
+## Fourth-pass oracles: no fail-first score farming, honest grade
+## bars, a hint bucket that is not a guaranteed solve, bracket junk
+## rejected, and forged scores above the reachable maximum refused.
+play_third_try : Model, U64 -> Model
+play_third_try = |model, count| if count == 0 { model } else { play_third_try(answer_exact(update(update(model, 1, "answer 1"), 1, "answer 1")), count - 1) }
+
+expect {
+    perfect = play_correct(update(init(0), 1, "challenge"), 8)
+    fail_first = play_correct(update(update(update(init(0), 1, "challenge"), 1, "next"), 1, "next"), 8)
+    third_try = play_third_try(update(init(0), 1, "challenge"), 8)
+    perfect.challenge.score == 1600 and Str.contains(perfect.message, "grade S") and
+        fail_first.challenge.phase == Won and fail_first.challenge.round_no == 10 and
+        fail_first.challenge.lives == 1 and fail_first.challenge.score == 1600 and
+        Str.contains(fail_first.message, "grade A") and
+        third_try.challenge.phase == Won and third_try.challenge.score == 1200 and
+        Str.contains(third_try.message, "grade A") and
+        restore(snapshot(fail_first)) == fail_first
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    junk = List.map(["[chall]enge", "[[Hint]]", "[ans]wer 36", "answer [3]6", "[36]x"], |cmd| update(start, 1, cmd))
+    hinted = update(start, 1, "[Hint]")
+    range = hint_range(round_params(start.challenge))
+    List.all(junk, |m| !m.ok and m.challenge == start.challenge and Str.starts_with(m.message, "ERROR:")) and
+        hinted.challenge.hinted and range.low == 28 and range.high == 55 and
+        range.high - range.low > 2 * round_params(start.challenge).tolerance
+}
+expect {
+    restore("pool-rescue-v1\tplaying\t0\t1\t8\t3\t3\t2100\t7\t7\t7\t0\t0\t0\t1\t90\t90\t300\t2100\t1") == init(0) and
+        restore("pool-rescue-v1\twon\t0\t1\t8\t3\t3\t2400\t8\t8\t8\t0\t0\t0\t8\t229\t229\t300\t2400\t1") == init(0) and
+        restore("pool-rescue-v1\tidle\t0\t1\t1\t3\t3\t0\t0\t0\t0\t0\t0\t0\t10\t0\t0\t0\t2400\t1") == init(0)
 }

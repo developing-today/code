@@ -32,14 +32,14 @@ For `developing-today/code` (**`Fleet`**, **`Super`**, and `SpiceDB` datastores)
 
 ## 2. Comparative Architecture Matrix
 
-| Dimension | `PostgreSQL` + `CloudNativePG` | `YugabyteDB` (YSQL) | `Google Cloud Spanner` (PG Interface) |
-| :--- | :--- | :--- | :--- |
-| **License / Source Model** | PostgreSQL License + Apache-2.0 CNCF operator | Apache-2.0 core (open-source distributed SQL) | Proprietary fully managed GCP service |
-| **Write Topology** | Single primary writer + physical streaming replicas | Shared-nothing, Raft-sharded tablets (multi-node writes) | Distributed Paxos splits + TrueTime external consistency |
-| **Failover & RPO** | Reactive promotion (seconds of write pause); RPO=0 only with `synchronous_commit` | Automatic Raft leader election (transparent, RPO=0) | Transparent managed Paxos failover (RPO=0) |
-| **PostgreSQL Compatibility** | 100% native PostgreSQL (extensions, triggers, stored procs, `pg_stat_*`) | High YSQL compatibility (reuses PostgreSQL query layer; some DDL/lock differences) | Subset of PG dialect via `PGAdapter` (`<= 0.2 ms` overhead); **no extensions, UDTs, or stored procs** |
-| **Operational Burden** | Low–Moderate (declarative Kubernetes CRD, automated backups) | High on self-hosted clusters (Raft rebalancing, tablet tuning, 3+ nodes) | Minimal (fully managed; GCP IAM + Spanner Studio) |
-| **Best Fit in `developing-today/code`** | Homelab Talos, dev/CI, single-region `Fleet` & `Super` | Self-hosted multi-AZ/multi-region write scale without cloud lock-in | GCP-credit-backed global `Fleet` metadata & `SpiceDB` datastore |
+| Dimension                               | `PostgreSQL` + `CloudNativePG`                                                    | `YugabyteDB` (YSQL)                                                                | `Google Cloud Spanner` (PG Interface)                                                                 |
+| :-------------------------------------- | :-------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| **License / Source Model**              | PostgreSQL License + Apache-2.0 CNCF operator                                     | Apache-2.0 core (open-source distributed SQL)                                      | Proprietary fully managed GCP service                                                                 |
+| **Write Topology**                      | Single primary writer + physical streaming replicas                               | Shared-nothing, Raft-sharded tablets (multi-node writes)                           | Distributed Paxos splits + TrueTime external consistency                                              |
+| **Failover & RPO**                      | Reactive promotion (seconds of write pause); RPO=0 only with `synchronous_commit` | Automatic Raft leader election (transparent, RPO=0)                                | Transparent managed Paxos failover (RPO=0)                                                            |
+| **PostgreSQL Compatibility**            | 100% native PostgreSQL (extensions, triggers, stored procs, `pg_stat_*`)          | High YSQL compatibility (reuses PostgreSQL query layer; some DDL/lock differences) | Subset of PG dialect via `PGAdapter` (`<= 0.2 ms` overhead); **no extensions, UDTs, or stored procs** |
+| **Operational Burden**                  | Low–Moderate (declarative Kubernetes CRD, automated backups)                      | High on self-hosted clusters (Raft rebalancing, tablet tuning, 3+ nodes)           | Minimal (fully managed; GCP IAM + Spanner Studio)                                                     |
+| **Best Fit in `developing-today/code`** | Homelab Talos, dev/CI, single-region `Fleet` & `Super`                            | Self-hosted multi-AZ/multi-region write scale without cloud lock-in                | GCP-credit-backed global `Fleet` metadata & `SpiceDB` datastore                                       |
 
 ## 3. Zero-Vendor-Lock Portable DDL Subset (`PostgreSQL` ↔ `CloudNativePG` ↔ `Spanner` PG)
 
@@ -54,12 +54,12 @@ Because Google Cloud Spanner's PostgreSQL interface deliberately omits **Postgre
 
 Distributed consensus databases pay a mandatory cross-AZ/cross-region RTT tax on every write quorum. Use concrete operational thresholds rather than premature distribution:
 
-| Threshold Metric | Stay on `PostgreSQL` + `CloudNativePG` | Move to `Spanner` (GCP Credits) or `YugabyteDB` |
-| :--- | :--- | :--- |
-| **Sustained Write Throughput** | `< 10,000` OLTP writes/sec (fits comfortably on one NVMe primary) | `> 10,000–25,000` sustained writes/sec or horizontal shard growth |
-| **Failover RTO / RPO** | Tolerates `5–30 s` failover window; RPO=0 via 1 sync replica inside 1 region | Requires `< 5 s` transparent multi-AZ/multi-region failover with strict RPO=0 |
-| **Geographic Write Locality** | Single home region + read replicas / CDN edge caching (`Cloudflare`) | Active-active multi-region writes with external/linearizable consistency |
-| **Dataset Size per Node** | `< 2–4 TiB` (clean `pg_basebackup` / WAL archiving) | `> 4 TiB` requiring automatic range/hash sharding (Spanner: up to `10 TiB/node` or `1024 GiB` per `100` PUs) |
+| Threshold Metric               | Stay on `PostgreSQL` + `CloudNativePG`                                       | Move to `Spanner` (GCP Credits) or `YugabyteDB`                                                              |
+| :----------------------------- | :--------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| **Sustained Write Throughput** | `< 10,000` OLTP writes/sec (fits comfortably on one NVMe primary)            | `> 10,000–25,000` sustained writes/sec or horizontal shard growth                                            |
+| **Failover RTO / RPO**         | Tolerates `5–30 s` failover window; RPO=0 via 1 sync replica inside 1 region | Requires `< 5 s` transparent multi-AZ/multi-region failover with strict RPO=0                                |
+| **Geographic Write Locality**  | Single home region + read replicas / CDN edge caching (`Cloudflare`)         | Active-active multi-region writes with external/linearizable consistency                                     |
+| **Dataset Size per Node**      | `< 2–4 TiB` (clean `pg_basebackup` / WAL archiving)                          | `> 4 TiB` requiring automatic range/hash sharding (Spanner: up to `10 TiB/node` or `1024 GiB` per `100` PUs) |
 
 ## 5. Trade-Offs, Failure Modes & Performance Notes
 

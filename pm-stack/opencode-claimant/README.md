@@ -568,3 +568,11 @@ Run the separate bounded local transport fixtures:
 They serve only `/list` on a temporary Unix socket, use a dummy token,
 guard connections to that fixture path, and mock the TCP regression seam.
 They never run the live poll entry point, claim work, or launch sessions.
+
+## Scheduled CI coverage
+
+Nightly regression testing for `pm-stack/opencode-claimant` runs via `.github/workflows/pm-stack-tests.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4; claimant launch contract `#20225` via `pm-stack/opencode-claimant/install.mjs` is also referenced in Surface 2b):
+
+- `.github/workflows/pm-stack-tests.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `test` job `timeout-minutes: 20`). It runs `python3 -m unittest pm-stack/opencode-claimant/test_poll.py`, `python3 -m unittest pm-stack/opencode-claimant/test_claimant.py`, and `pm-stack/opencode-claimant/test/test_claimant.py`.
+
+Update `doc/fleet-schedule-registry.md` in the same pass whenever these scheduled workflow cadences or claimant installer contracts change.

@@ -17,6 +17,7 @@ Saves encode a `v: 3` JSON object (`stage`, `x`, `y`, `bits`, `flips`, `base`, `
 
 Declared in `app.toml`:
 
+- App & program: `id = "prism-quay"`, `name = "Prism Quay"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`
 - Route: `/prism-quay` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`

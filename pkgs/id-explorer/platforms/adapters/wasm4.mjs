@@ -17,7 +17,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { BUILTIN_SYSTEMS } from "../system-registry.mjs";
+import {
+  BUILTIN_SYSTEMS,
+  assertDescriptorForSystem,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 const WASM_PAGE_BYTES = 65536;
 const MAX_ROM_BYTES = 65536;
@@ -414,7 +419,7 @@ export function validateWasm4Binary(
  * Create a clean-room WASM-4 runtime adapter conforming to Contract #3.
  */
 export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
-  const descriptor = systemDescriptor;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "wasm4", "WASM-4");
 
   let activeState = null;
   let runtimeEnv = null;
@@ -1212,4 +1217,14 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
     getDiskBuffer: () =>
       activeState ? new Uint8Array(activeState.disk) : new Uint8Array(DISK_BYTES),
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "wasm4",
+    "WASM-4",
+    BUILTIN_SYSTEMS[0],
+  );
+  return createWasm4Adapter(descriptor);
 }

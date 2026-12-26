@@ -114,10 +114,38 @@ pub const fn source_of(name: &str) -> CapSource {
         }
 
         // Journaled host events and world-local state.
-        b"time.now" | b"time.tick" | b"random.u64" | b"players" | b"players.list"
-        | b"chat.history" | b"records.read" | b"kv.get" | b"blob.get" | b"world.info"
-        | b"chat.say" | b"kv.set" | b"kv.delete" | b"blob.put" | b"blob.delete"
-        | b"schedule.at" | b"schedule.cancel" => CapSource::WorldLocal,
+        b"time.now"
+        | b"time.tick"
+        | b"random.u64"
+        | b"players"
+        | b"players.list"
+        | b"chat.history"
+        | b"records.read"
+        | b"kv.get"
+        | b"blob.get"
+        | b"world.info"
+        | b"chat.say"
+        | b"kv.set"
+        | b"kv.delete"
+        | b"blob.put"
+        | b"blob.delete"
+        | b"schedule.at"
+        | b"schedule.cancel"
+        | b"storage.disk"
+        | b"storage.memory-card"
+        | b"storage.snapshot"
+        | b"storage.sram"
+        | b"program.cartridge"
+        | b"program.bundle"
+        | b"program.gba"
+        | b"program.rom"
+        | b"program.story"
+        | b"program.world"
+        | b"step.frame"
+        | b"step.instruction"
+        | b"step.turn"
+        | b"timer.delay"
+        | b"timer.sound" => CapSource::WorldLocal,
 
         // Observations from the participant's device.
         b"device.info"
@@ -129,13 +157,19 @@ pub const fn source_of(name: &str) -> CapSource {
         | b"clipboard.read"
         | b"layout.inspect.page"
         | b"layout.inspect.pages"
-        | b"layout.inspect.background" => CapSource::ClientDevice,
+        | b"layout.inspect.background"
+        | b"input.gamepad"
+        | b"input.keypad"
+        | b"input.pointer"
+        | b"input.keyboard"
+        | b"input.controller"
+        | b"input.keyboard-text" => CapSource::ClientDevice,
 
         // External inputs. The sandbox has no journaled executor, so a
         // read of it is treated as an external input until one exists.
         b"http.fetch" | b"http.request" | b"ws.connect" | b"ws.send" | b"ws.close"
         | b"net.connect" | b"net.send" | b"net.close" | b"exec.python" | b"form.result"
-        | b"fs.sandbox.read" => CapSource::External,
+        | b"fs.sandbox.read" | b"netplay.rollback" => CapSource::External,
 
         // Bridges to other apps and worlds.
         b"ipc.call" | b"ipc.subscribe" | b"portal.send" | b"layout.integrate" => {
@@ -143,10 +177,20 @@ pub const fn source_of(name: &str) -> CapSource {
         }
 
         // Effects visible outside the world, with no input.
-        b"notify" | b"client.notify" | b"speech.synthesize" | b"form.present" | b"form.cancel"
-        | b"stream.post" | b"clipboard.write" | b"fs.sandbox.write" | b"AudioOut" => {
-            CapSource::Outward
-        }
+        b"notify"
+        | b"client.notify"
+        | b"speech.synthesize"
+        | b"form.present"
+        | b"form.cancel"
+        | b"stream.post"
+        | b"clipboard.write"
+        | b"fs.sandbox.write"
+        | b"AudioOut"
+        | b"display.framebuffer"
+        | b"display.text-stream"
+        | b"display.tile-text"
+        | b"audio.tone"
+        | b"audio.beep" => CapSource::Outward,
 
         _ => CapSource::Unknown,
     }

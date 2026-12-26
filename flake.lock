@@ -1726,11 +1726,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798122529,
-        "narHash": "sha256-w1QIoyMD+QZ1fF6wyODJsEYtQkSBn93YiWf9fk4g5vo=",
+        "lastModified": 1798127585,
+        "narHash": "sha256-uFvwDnHTkbVOeArZDBBxfGuGG4LzHL6FjNgwgoV5icI=",
         "owner": "developing-today-forks",
         "repo": "openchamber",
-        "rev": "37e79464f51ff0ee8bd5214990775f298d6676d9",
+        "rev": "c628b7ce9fa480786283d09e2513d503213b2edf",
         "type": "github"
       },
       "original": {
@@ -1750,11 +1750,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798123584,
-        "narHash": "sha256-JASTFYmsl4hsvzdtBnwrYkY+BFbXq/MavkQb+yDMSHw=",
+        "lastModified": 1798153705,
+        "narHash": "sha256-+b66RX3giYaafQ5YAsW7Aa6HcCnDa4LKLU/wKd/OGRU=",
         "owner": "developing-today-forks",
         "repo": "opencode",
-        "rev": "12bf42dcf3eeff404f490771976a336c19ce7943",
+        "rev": "c836ec44338e769b161ef0b104c5695129bcd1df",
         "type": "github"
       },
       "original": {

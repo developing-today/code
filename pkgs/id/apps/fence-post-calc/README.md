@@ -30,13 +30,31 @@ bash stdio/build.sh
 
 ## Manifest metadata (`app.toml`)
 
-- **App:** `fence-post-calc` (`Fence Post & Railing Spacing Calculator`, `0.1.0`), web adapter route `/fence-post-calc`
+- **App:** `fence-post-calc` (`Fence Post & Railing Spacing Calculator`, `0.1.0`), `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
+- **Program & web interface:** `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/fence-post-calc"`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/fence-post-calc-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`; 38 `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`; 46 `expect` tests in `core/App.roc`)
 
 ## Challenge campaign
 
-Type `play` for an 8-job arcade campaign: exact post and baluster counts for fence runs, gates and railings, in one of three seed layouts (`seed % 3`; layout 1 is the original job set). Goal: clear all 8 jobs. Three tries per job, three lives, a miss costs 10 points and a try, staged `hint`s (3 per job) take 15 points each off the award and stay bought even if a life is lost — losing a life retries the job without revealing the exact count. `undo` only reverses a `+`/`-` pick adjustment; hints and answers reveal information, so they are never refunded, and undo cannot resurrect a finished campaign. Win or lose, the final score carries a grade (S/A/B/C/D) and `next` restarts on the next layout, so a replay is never identical; `quit` leaves with the calculator setup preserved. `+`/`-` sets your pick and `answer` commits it (or `answer <n>`, `enter <n>`, or a bare number); stray arguments fail loudly without using a try.
+Type `play` for an 8-job arcade campaign: exact post and baluster counts for fence runs, gates and railings, in one of three seed layouts (`seed % 3`; layout 1 is the original job set) at one of three difficulty tiers. Goal: clear all 8 jobs. Three tries per job, three lives, a miss costs 10 points and a try, and staged `hint`s (3 per job at tier 1, 2 at tier 2, 1 at tier 3) deduct 20/40/80 points from the job's award (floored at that award, so three hints on job 1 zero its 125-point award and cap an otherwise perfect clear at 1855, grade A — S starts at 1860) and stay bought even if a life is lost — losing a life retries the job without revealing the exact count, and buying every hint at tier 1 caps the grade at C. `undo` only reverses a pick adjustment (`++`/`+`/`-`/`--`); hints and answers reveal information, so they are never refunded, and undo cannot resurrect a finished campaign. Win or lose, the final score carries a grade (S/A/B/C/D/F; an early loss is an F). `next` after a win escalates (new layout, longer runs, fewer hints); `next` after a loss eases the tier down on a new layout. Quitting, resetting, or using the calculator/example after a finish also advances the layout, so revealed jobs never replay for free; `reset` keeps workspace presets and history. `answer` commits the pick (or `answer <n>`, `enter <n>`, or a bare number); stray arguments fail loudly without using a try, and capitalised commands work.
 
-Buttons: [play] [answer] [+] [-] [hint] [undo] [next] [quit] [reset] [help] — the declared button row, Panel actions, text box, and terminal all send these verbatim commands (capitalised forms work too). The calculator and workspace (templates, presets, history, pins, diagram, export, example) are paused mid-job so a stale result cannot answer or save-scum a job; using the calculator after a campaign clears it. Campaign state rides in the snapshot after the calculator command, with a `variant1`/`variant2` suffix when the layout is not the original; legacy snapshots restore unchanged on layout 1, and tampered snapshots with unreachable scores or inconsistent lives/tries/status are rejected.
+The Buttons row is state-aware and verbatim: idle shows `[play] [score] [reset] [help]`, mid-job shows `[answer]` plus the pick nudges (`[++]`/`[+]`/`[-]`/`[--]`) that can actually move, and `[hint]`/`[undo]` only while they are live, then `[score] [quit] [help]`, and a finished campaign shows `[next] [score] [quit] [reset] [help]` — the Panel actions, text box, and terminal all send these exact labels. The calculator and workspace (templates, presets, history, pins, diagram, export, example) are paused mid-job so a stale result cannot answer or save-scum a job, and workspace entries restore the calculator setup only, never a campaign. Campaign state rides in the snapshot after the calculator command, with a `variant1`..`variant8` suffix encoding layout and tier when either is non-default; legacy snapshots (no suffix, or `variant1`/`variant2`) restore unchanged at tier 1, and tampered snapshots with unreachable scores or inconsistent lives/tries/status are rejected.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

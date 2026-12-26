@@ -123,31 +123,31 @@ Header facts: worker name `atlas-search`, entrypoint `src/index.ts`, compatibili
 
 Plain vars (`[vars]`):
 
-| Name                | Value in file                       | Purpose                                                                                                                            |
-| ------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `SERVICE_BASE`      | `https://atlas-search.security.cab` | Base URL of the fleet search service, at its Cloudflare Tunnel hostname. Every service call is a fetch to this base plus the path. |
-| `HOT_CACHE_ENABLED` | `"false"`                           | The D1 hot-cache master flag; see "The D1 master flag" below.                                                                      |
+| Name                | Value in file                        | Purpose                                                                                                                            |
+| ------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVICE_BASE`      | `https://atlas-search.security.cab`  | Base URL of the fleet search service, at its Cloudflare Tunnel hostname. Every service call is a fetch to this base plus the path. |
+| `HOT_CACHE_ENABLED` | `"false"`                            | The D1 hot-cache master flag; see "The D1 master flag" below.                                                                      |
 | `VERSION`           | `"unknown"` (`GITHUB_SHA` on deploy) | Deployed commit reported by `GET /version` (#15793); `cloudflare.config.ts` stamps `process.env.GITHUB_SHA` at build time.         |
 
 Bindings:
 
-| Binding name  | Kind           | Target                                                                                                                           | Purpose                                                            |
-| ------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `QUERY_CACHE` | Durable Object | Class `QueryCache` in this Worker (SQLite-backed; migration tag `v1`, `new_sqlite_classes = ["QueryCache"]`)                     | The per-query cache object namespace — one instance per cache key. |
-| `WATERMARK`   | Durable Object   | Class `WatermarkCoordinator` in `wrangler.toml` (SQLite-backed; migration tag `v2`, `new_sqlite_classes = ["WatermarkCoordinator"]`; #18630) | Corpus watermark coordinating DO tracking the highest service `corpus_watermark`. |
-| `HOT_CACHE`   | D1 database      | Database name `atlas-hot-cache`; id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb` in both config files; `migrations_dir = "migrations"` | The D1 tenant hot cache and Atlas Worker version registry.         |
-| `CF_VERSION_METADATA` | Version metadata | `[version_metadata]` in `wrangler.toml` and `cloudflare.config.ts` (#18610) | Reports Cloudflare version id and tag on `GET /version`.           |
+| Binding name          | Kind             | Target                                                                                                                                       | Purpose                                                                           |
+| --------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `QUERY_CACHE`         | Durable Object   | Class `QueryCache` in this Worker (SQLite-backed; migration tag `v1`, `new_sqlite_classes = ["QueryCache"]`)                                 | The per-query cache object namespace — one instance per cache key.                |
+| `WATERMARK`           | Durable Object   | Class `WatermarkCoordinator` in `wrangler.toml` (SQLite-backed; migration tag `v2`, `new_sqlite_classes = ["WatermarkCoordinator"]`; #18630) | Corpus watermark coordinating DO tracking the highest service `corpus_watermark`. |
+| `HOT_CACHE`           | D1 database      | Database name `atlas-hot-cache`; id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb` in both config files; `migrations_dir = "migrations"`             | The D1 tenant hot cache and Atlas Worker version registry.                        |
+| `CF_VERSION_METADATA` | Version metadata | `[version_metadata]` in `wrangler.toml` and `cloudflare.config.ts` (#18610)                                                                  | Reports Cloudflare version id and tag on `GET /version`.                          |
 
 Secrets (names only; set via `wrangler secret put` or the `cf` versions secrets file):
 
-| Name                   | Purpose                                                                                                                                    |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GATE_TOKEN`           | The inbound bearer gate for REST routes and the legacy MCP fallback.                                                                       |
-| `AGENT_TOKENS`         | Optional JSON secret object mapping stable agent ids to distinct MCP bearer tokens; configured maps disable the shared MCP fallback.       |
+| Name                   | Purpose                                                                                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GATE_TOKEN`           | The inbound bearer gate for REST routes and the legacy MCP fallback.                                                                                                            |
+| `AGENT_TOKENS`         | Optional JSON secret object mapping stable agent ids to distinct MCP bearer tokens; configured maps disable the shared MCP fallback.                                            |
 | `AGENT_POLICY`         | Optional JSON secret mapping stable agent ids to `{ceiling, corpora?}` for `/mcp` (#8625, #16880); malformed policy fails `/mcp` closed with HTTP 500 (`policy_misconfigured`). |
-| `SERVICE_TOKEN`        | The fleet search service's `cf-worker` client token (service-side `ceiling_cap: personal`), presented by the Worker on every service call. |
-| `ACCESS_CLIENT_ID`     | Cloudflare Access service token, id half, for the `atlas-search.security.cab` tunnel hostname.                                             |
-| `ACCESS_CLIENT_SECRET` | Cloudflare Access service token, secret half, for the same hostname.                                                                       |
+| `SERVICE_TOKEN`        | The fleet search service's `cf-worker` client token (service-side `ceiling_cap: personal`), presented by the Worker on every service call.                                      |
+| `ACCESS_CLIENT_ID`     | Cloudflare Access service token, id half, for the `atlas-search.security.cab` tunnel hostname.                                                                                  |
+| `ACCESS_CLIENT_SECRET` | Cloudflare Access service token, secret half, for the same hostname.                                                                                                            |
 
 Per the Worker README's deploy section, the fleet-secrets names these are assembled from at deploy time are `atlas.search-worker-gate-token`, `atlas.search-cf-worker-token`, `cloudflare.access-atlas-search-client-id` and `cloudflare.access-atlas-search-client-secret` (names only), plus `cloudflare.api-token-account-wide` for the `cf` CLI itself.
 

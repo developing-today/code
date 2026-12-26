@@ -94,11 +94,12 @@ to F.
 
 ## Platforms, build, and test
 
-Per `app.toml` (`id = "wireguard-planner"`, `version = "0.1.0"`, `[program]
-kind = "roc-world"`, `source = "program/"`), this pure, permission-free app
+Per `app.toml` (`id = "wireguard-planner"`, `name = "WireGuard Peer & AllowedIPs Planner"`,
+`version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`,
+`[program] kind = "roc-world"`, `source = "program/"`), this pure, permission-free app
 (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`,
-`line_mode = true`, `wasm_bundle = "web/wireguard-planner-web.wasm"`, web
-adapter route `/wireguard-planner`) targets `roc-world`, `roc-web-wasm`,
+`line_mode = true`, `wasm_bundle = "web/wireguard-planner-web.wasm"`, `[interfaces.web]`
+`mode = "adapter"`, `route = "/wireguard-planner"`) targets `roc-world`, `roc-web-wasm`,
 `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
 `roc-ssh` from the shared `core/App.roc` package (`wants = |_model| "{}"`):
 
@@ -109,3 +110,20 @@ bash web/build.sh             # builds web/wireguard-planner-web.wasm (roc-web-w
 bash stdio/build.sh           # builds stdio/wireguard-planner-stdio (roc-stdio)
 node test-web.mjs             # Node.js differential oracle against web/wireguard-planner-web.wasm
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

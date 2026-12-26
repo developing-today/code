@@ -23,11 +23,11 @@ Since the `r1` starter draft, **CloudNativePG `1.31.0` and `1.30.3` shipped on D
 
 ### 2.1 Local NVMe vs. Multi-Replica LINSTOR/DRBD Storage
 
-| Storage Strategy for CNPG | Write Amplification | Failover & Recovery Model | Split-Brain Risk | Recommendation for Talos Homelab |
-| --- | --- | --- | --- | --- |
-| **Local NVMe (`OpenEBS LocalPV` or 1-Replica `LINSTOR` Local)** | **1×** (Postgres WAL streaming handles HA replication) | CNPG promotes hot standby via `Lease` + quorum; failed node's PVC is recreated from basebackup/WAL | Handled at Postgres layer (`Lease` + `ReplicaDiverged` fencing) | **Preferred** for 3-instance HA CNPG clusters (`Fleet`, `Super`, `SpiceDB`) |
-| **3-Replica `LINSTOR`/DRBD Block Volume + 3-Instance CNPG** | **3× block × 3× Postgres** (severe NVMe wear & fsync tail latency) | Double failover layers can race during node rotation | High (DRBD split-brain + Postgres timeline divergence) | **Avoid** (anti-pattern for replicated CNPG) |
-| **2-Replica `LINSTOR`/DRBD + Single-Instance CNPG** | **2×** block only | Pod reschedules onto surviving DRBD replica | Moderate (requires DRBD quorum tiebreaker) | Acceptable only for tiny dev/scratch single-pod Postgres instances |
+| Storage Strategy for CNPG                                       | Write Amplification                                                | Failover & Recovery Model                                                                          | Split-Brain Risk                                                | Recommendation for Talos Homelab                                            |
+| --------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| **Local NVMe (`OpenEBS LocalPV` or 1-Replica `LINSTOR` Local)** | **1×** (Postgres WAL streaming handles HA replication)             | CNPG promotes hot standby via `Lease` + quorum; failed node's PVC is recreated from basebackup/WAL | Handled at Postgres layer (`Lease` + `ReplicaDiverged` fencing) | **Preferred** for 3-instance HA CNPG clusters (`Fleet`, `Super`, `SpiceDB`) |
+| **3-Replica `LINSTOR`/DRBD Block Volume + 3-Instance CNPG**     | **3× block × 3× Postgres** (severe NVMe wear & fsync tail latency) | Double failover layers can race during node rotation                                               | High (DRBD split-brain + Postgres timeline divergence)          | **Avoid** (anti-pattern for replicated CNPG)                                |
+| **2-Replica `LINSTOR`/DRBD + Single-Instance CNPG**             | **2×** block only                                                  | Pod reschedules onto surviving DRBD replica                                                        | Moderate (requires DRBD quorum tiebreaker)                      | Acceptable only for tiny dev/scratch single-pod Postgres instances          |
 
 Pair local NVMe PVCs with **separate WAL volumes** (`.spec.walStorage`) on NVMe and **CNPG `1.31`'s `nodeFailureDomainKeys`** in `.spec.postgresql.synchronous` so synchronous standbys always land on distinct physical Threadripper nodes.
 

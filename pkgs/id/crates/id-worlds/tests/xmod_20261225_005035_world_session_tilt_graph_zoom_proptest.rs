@@ -19,21 +19,23 @@ fn arb_coord() -> impl Strategy<Value = f64> {
 
 fn arb_zoom_input() -> impl Strategy<Value = ZoomInput> {
     prop_oneof![
-        (0_u64..5_u64, arb_coord(), arb_coord())
-            .prop_map(|(pointer_id, x, y)| ZoomInput::Down { pointer_id, x, y }),
-        (0_u64..5_u64, arb_coord(), arb_coord())
-            .prop_map(|(pointer_id, x, y)| ZoomInput::Move { pointer_id, x, y }),
+        (0_u64..5_u64, arb_coord(), arb_coord()).prop_map(|(pointer_id, x, y)| ZoomInput::Down {
+            pointer_id,
+            x,
+            y
+        }),
+        (0_u64..5_u64, arb_coord(), arb_coord()).prop_map(|(pointer_id, x, y)| ZoomInput::Move {
+            pointer_id,
+            x,
+            y
+        }),
         (0_u64..5_u64).prop_map(|pointer_id| ZoomInput::Up { pointer_id }),
         Just(ZoomInput::Cancel),
     ]
 }
 
 fn arb_non_finite() -> impl Strategy<Value = f64> {
-    prop_oneof![
-        Just(f64::NAN),
-        Just(f64::INFINITY),
-        Just(f64::NEG_INFINITY),
-    ]
+    prop_oneof![Just(f64::NAN), Just(f64::INFINITY), Just(f64::NEG_INFINITY),]
 }
 
 proptest! {
