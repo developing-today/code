@@ -44,3 +44,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/tide-lines/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/tide-lines/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/tide-lines/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
+- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `Game.program` (`wasm_bundle = "web/tide-lines-web.wasm"`, web adapter route `/tide-lines`).
+- **`roc-stdio` target:** `stdio/main.roc` exposes `Inspect.stdio(Game.program)` (`default_surface = "text"`, `line_mode = true`).
+- **Capability & purity contract:** `app.toml` declares `purity = "impure"` and `permissions = ["players"]`, matching `wants = |_m| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"` in `game/Game.roc` (zero runtime ABI drift).
