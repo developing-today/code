@@ -2261,15 +2261,18 @@ header button,
   color: var(--ink);
   text-align: left;
 }
-.search-option:hover,
+@media (hover: hover) {
+  .search-option:hover {
+    background: var(--id-raised, #173431);
+    border-color: var(--accent);
+    color: var(--ink);
+  }
+}
 .search-option[aria-selected="true"],
 .search-option.is-active {
   background: var(--id-raised, #173431);
   border-color: var(--accent);
   color: var(--ink);
-}
-.search-option[aria-selected="true"],
-.search-option.is-active {
   outline: 2px solid var(--id-warm, #ffd58a);
   outline-offset: -2px;
 }

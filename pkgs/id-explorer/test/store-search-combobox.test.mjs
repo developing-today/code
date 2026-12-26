@@ -906,5 +906,124 @@ test("oracle: stale blurTimer never slams dropdown shut on same-tick blur->focus
   combo.destroy();
 });
 
+test("oracle: M1+M3 integration — clearIncompatibleAppFilters and applyComboboxFilter wire topic, tag, and mechanic filters", () => {
+  const storeJs = readFileSync(resolve(STORE_DIR, "store.mjs"), "utf8");
+  const start = storeJs.indexOf("// BEGIN_SEARCH_HELPERS");
+  const end = storeJs.indexOf("// END_SEARCH_HELPERS", start);
+  assert.ok(start >= 0 && end > start);
+  const helpersSrc = storeJs.slice(start, end);
 
+  let taxonomySyncs = 0;
+  let browseCalls = 0;
+  let renderDirCalls = 0;
+  let dirAddrCalls = 0;
+  const mockDirTopic = { value: "finance" };
+  const mockListTopic = { value: "finance" };
+  const mockDirTag = { value: "budgeting" };
+  const mockListTag = { value: "budgeting" };
+  const mockSearchInput = { value: "coffee" };
+  const mockDirSearchInput = { value: "coffee" };
 
+  const harness = new Function(
+    "deps",
+    `
+    let { activeGenre, activeMood, activeTopic, activeTag, activeMechanic } = deps;
+    const {
+      $, document, location, window, matchesGenreFilter, matchesMood,
+      matchesTopicFilter, matchesTagFilter, matchesMechanicFilter,
+      syncGenreUrl, syncTaxonomyUrl, parseGenreParam, parseTopicParam,
+      parseTagParam, parseMechanicParam, browse, renderDirectory,
+      directoryAddress, openDirectory, categorySlug, hasOverride,
+      isIdShortcut, data,
+    } = deps;
+    ${helpersSrc}
+    return {
+      getState: () => ({ activeGenre, activeMood, activeTopic, activeTag, activeMechanic }),
+      clearIncompatibleAppFilters,
+      applyComboboxFilter,
+    };
+    `,
+  )({
+    activeGenre: "",
+    activeMood: "",
+    activeTopic: "finance",
+    activeTag: "budgeting",
+    activeMechanic: "turn-based",
+    $: (sel) => ({
+      "#directory-topic": mockDirTopic,
+      "#list-topic": mockListTopic,
+      "#directory-tag": mockDirTag,
+      "#list-tag": mockListTag,
+      "#search": mockSearchInput,
+      "#directory-search": mockDirSearchInput,
+    }[sel] ?? null),
+    document: { querySelector: () => null },
+    location: { href: "https://launchpad.test/try/store/" },
+    window: { open() {} },
+    matchesGenreFilter: () => true,
+    matchesMood: () => true,
+    matchesTopicFilter: (item, slug) => (item.topics || []).includes(slug),
+    matchesTagFilter: (item, slug) => (item.tags || []).includes(slug),
+    matchesMechanicFilter: (item, slug) => (item.mechanics || []).includes(slug),
+    syncGenreUrl: () => {},
+    syncTaxonomyUrl: () => { taxonomySyncs++; },
+    parseGenreParam: (qs) => new URLSearchParams(qs).get("genre") || "",
+    parseTopicParam: (qs) => {
+      const v = (new URLSearchParams(qs).get("topic") || "").trim().toLowerCase();
+      return /^[a-z0-9-]+$/.test(v) ? v : "";
+    },
+    parseTagParam: (qs) => {
+      const v = (new URLSearchParams(qs).get("tag") || "").trim().toLowerCase();
+      return /^[a-z0-9-]+$/.test(v) ? v : "";
+    },
+    parseMechanicParam: (qs) => {
+      const v = (new URLSearchParams(qs).get("mechanic") || "").trim().toLowerCase();
+      return /^[a-z0-9-]+$/.test(v) ? v : "";
+    },
+    browse: () => { browseCalls++; },
+    renderDirectory: () => { renderDirCalls++; },
+    directoryAddress: () => { dirAddrCalls++; },
+    openDirectory: () => {},
+    categorySlug: (s) => s.toLowerCase(),
+    hasOverride: () => false,
+    isIdShortcut: () => false,
+    data: { listings: CATALOG, actor: { id: "u-1", guest: false } },
+  });
+
+  // Selecting an app incompatible with activeTopic/activeTag/activeMechanic clears all three
+  harness.clearIncompatibleAppFilters({ id: "coffee-brew-ratio", topics: ["cooking"], tags: ["coffee"], mechanics: [] });
+  assert.deepEqual(harness.getState(), {
+    activeGenre: "",
+    activeMood: "",
+    activeTopic: "",
+    activeTag: "",
+    activeMechanic: "",
+  });
+  assert.equal(mockDirTopic.value, "");
+  assert.equal(mockListTopic.value, "");
+  assert.equal(mockDirTag.value, "");
+  assert.equal(mockListTag.value, "");
+  assert.equal(taxonomySyncs, 1);
+
+  // applyComboboxFilter activates M1 topic, tag, and mechanic filters directly
+  harness.applyComboboxFilter({ kind: "topic", value: "cooking" }, false);
+  assert.equal(harness.getState().activeTopic, "cooking");
+  assert.equal(mockDirTopic.value, "cooking");
+  assert.equal(mockListTopic.value, "cooking");
+  assert.equal(mockSearchInput.value, "");
+
+  harness.applyComboboxFilter({ kind: "tag", value: "coffee" }, true);
+  assert.equal(harness.getState().activeTag, "coffee");
+  assert.equal(mockDirTag.value, "coffee");
+  assert.equal(mockListTag.value, "coffee");
+  assert.equal(mockDirSearchInput.value, "");
+  assert.equal(renderDirCalls, 1);
+  assert.equal(dirAddrCalls, 1);
+
+  harness.applyComboboxFilter({ kind: "mechanic", value: "deckbuilder" }, true);
+  assert.equal(harness.getState().activeMechanic, "deckbuilder");
+  assert.equal(renderDirCalls, 2);
+  assert.equal(dirAddrCalls, 2);
+  assert.ok(browseCalls >= 3);
+  assert.ok(taxonomySyncs >= 4);
+});
