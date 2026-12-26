@@ -87,7 +87,7 @@ proptest! {
 
         prop_assert_eq!(index.len(), claims.len());
         prop_assert_eq!(index.is_empty(), claims.is_empty());
-        prop_assert_eq!(index, rev_index);
+        prop_assert_eq!(&index, &rev_index);
 
         let subject = Hash::from_bytes([q_subj; 32]);
         let author: AuthorKey = [q_auth; 32];
