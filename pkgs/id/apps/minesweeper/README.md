@@ -26,7 +26,7 @@ The mines come from the seed and the first opening, so the same inputs always re
 
 ## Platforms and build
 
-`app.toml` declares `id = "minesweeper"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/minesweeper"`), and `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`), and `wasm_bundle = "web/minesweeper-web.wasm"`.
+`app.toml` declares `id = "minesweeper"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/minesweeper"`), and `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants` returns `{}`), and `wasm_bundle = "web/minesweeper-web.wasm"`.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
