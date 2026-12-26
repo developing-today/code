@@ -1996,3 +1996,38 @@ expect {
     tail = List.get(parts, 1) ?? ""
     Str.contains(tail, "\n")
 }
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    Str.ends_with(snapshot(g3), "\"seed\":0}}}")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    Str.contains(snapshot(g3), "\"seed\":0}},")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), ",\"challenge\":")
+    tail = List.get(parts, 1) ?? ""
+    Str.ends_with(tail, "}}")
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    parts = Str.split_on(snapshot(g3), "\"seed\":0")
+    List.len(parts) == 2
+}
