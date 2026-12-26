@@ -19,7 +19,9 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use ed25519_dalek::SigningKey;
-use id_sync::federation::slices::b05_signer_binding::{BindingError, BindingRegistry};
+use id_sync::federation::slices::b05_signer_binding::{
+    BindingError, BindingRegistry, key_fingerprint,
+};
 use id_sync::federation::slices::b27_claim_log::{
     CLAIM_DOMAIN, ClaimError, ClaimLog, ClaimLogSummary, EventBody, EventId, EventKind, Evidence,
     MAX_STATEMENT_BYTES, SignedEvent, sign_event,
@@ -616,13 +618,22 @@ proptest! {
             }
         );
 
-        // Once structural checks pass, B05 rejects the unknown identity before checking the forged signature.
+        // Once structural checks pass, B05 binding verification runs before
+        // the forged signature is checked. Current B05 contract
+        // (`verify_bound_signature`, b05_signer_binding.rs): the signing key
+        // is resolved in the registry FIRST, so a key bound to no identity
+        // fails as `UnboundKey` (key fingerprint) — the `UnknownIdentity`
+        // check only runs after a bound key has been found. The "ghost"
+        // author below signs with the unbound key, so `UnboundKey` is the
+        // expected binding failure.
         let err_binding = log
             .append(&registry, &forged_unbound(EventKind::Claim, "ghost", "s", None, b"x".to_vec()))
             .unwrap_err();
         prop_assert_eq!(
             &err_binding,
-            &ClaimError::Binding(BindingError::UnknownIdentity(String::from("ghost")))
+            &ClaimError::Binding(BindingError::UnboundKey {
+                key_fingerprint: key_fingerprint(&key_unbound.verifying_key().to_bytes()),
+            })
         );
 
         // Error::source and Display contracts across all ClaimError variants.
