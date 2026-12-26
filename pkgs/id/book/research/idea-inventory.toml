@@ -3283,8 +3283,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/crates.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/crates.md", "pkgs/id/book/library/embedder-boundary.md", "pkgs/id/tests/embedder_boundary.rs", "https://github.com/developing-today/code/pull/27534"]
+# The fixture covers the authorized local snapshot through id::graph and a
+# renderer consuming only its projection. It does not stabilize the entire
+# facade or certify remote/browser clients.
 depends_on = "root id facade"
 unblocks = "external embedders, CLI/TUI/hosted as clients of one interface"
 issues = [22291]
