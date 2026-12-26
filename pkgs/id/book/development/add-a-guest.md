@@ -167,6 +167,19 @@ A guest is verified when all of the following hold:
 4. The checked-in `.wasm` build in the app directory is the build of the current source. The host conformance suites load that file; a stale `.wasm` tests the previous version of the app.
 5. `id world contract` passes for the shell surface the app presents. Run without a check file, it prints the shell contract; with `--check <FILE>` it fails on any violation.
 
+### The nightly cross-target checks
+
+An app in `apps/` ships the same Roc program to the browser (`web/`), to a shared world (`program/`) and to a terminal (`stdio/`). The packaging parity gate (`scripts/roc_app_packaging_parity.py`) requires a `build.sh` beside every entry point the app declares, and the nightly `id roc game` workflow builds every target and holds each to a contract, in four shards each:
+
+| Check            | Script                                                                    | What it requires                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| World checkpoint | `examples/roc-world/test/world-contract.mjs`                              | A snapshot restored into a fresh instance gives back the same snapshot and records, from the opening state and after each input, so the host can trim the world's journal.                                                                 |
+| Web/world parity | `examples/roc-world/test/web-world-parity.mjs`                            | The browser module and the world program, given the same inputs from two seats, show the same view, layout at a phone and a desktop viewport, records, wants and snapshot after every step. An empty wants and no wants count as the same. |
+| Terminal         | `examples/roc-stdio/test/stdio-contract.py`                               | The terminal binary draws a first screen, takes help, an empty line and junk bytes, leaves on `quit` and at end of input with status 0, writes no escape byte, and draws the same output on a second identical session.                    |
+| Web              | `examples/roc-web-wasm/test/web-contract.mjs`, `scripts/roc-web-tests.sh` | Two instances on one seed agree, records and wants are JSON, and a restored snapshot is faithful; then the app's own `test-web.mjs`, where it has one, runs against the built module.                                                      |
+
+The contract scripts take app ids to check only those (`node examples/roc-world/test/web-world-parity.mjs my-app`), after the targets are built with the app's own `build.sh` files. A target the pinned compiler cannot build yet is named in the packaging gate's `UNBUILT` list with its issue, and comes off the list with its `build.sh`.
+
 With toy data, a minimal session looks like this: scaffold with `id world new toy-counter`, write a guest whose `records` returns `{"count":0}` at seed `1`, run `id world dev toy-counter --input inc`, and confirm the report shows the count the toy guest's own rules predict. The example names and inputs here are invented; no real world, token or capability is involved.
 
 ## Install, host and the gallery admission path
