@@ -1514,3 +1514,53 @@ expect {
     retried = update(lost, 0, "restart")
     Str.contains(view(lost), "TIME UP") and retried.status == 0 and retried.level == 1 and retried.ticks_left == 600 and retried.grid == (init(0)).grid
 }
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    through.progress == 0
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    through.score == 0
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    through.status == 0
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    collector_count(through.grid, sand) == 2
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    collector_count(through.grid, sand) == 4
+}
+
+expect {
+    through = play(init(0), ["clear", "rect 28 15 35 15", "tick 10"])
+    collector_count(through.grid, sand) == 8
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    delivered.progress == 4
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    delivered.score == 100
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    collector_count(delivered.grid, sand) == 4
+}
+
+expect {
+    delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
+    collector_count(delivered.grid, sand) == 0
+}

@@ -1889,3 +1889,55 @@ expect {
 
 expect restore("file-drop-share 1\nclock 0\nok 1\nmessage ok") == { ..init(0), message: "ok" }
 expect restore("file-drop-share 1\nclock 0\nok 1\nmessage ok\nchallenge 1 9 0 0 3 0 0 1") == init(0)
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    r = restore(snapshot(pinned))
+    r.pinned and r.ws_rev == pinned.ws_rev and r.ws_history == pinned.ws_history
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    r = restore(snapshot(pinned))
+    r.message == pinned.message and r.lines == pinned.lines and r.ok == pinned.ok
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    r = restore(snapshot(pinned))
+    r.challenge_set == pinned.challenge_set and r.challenge_round == pinned.challenge_round and r.challenge_score == pinned.challenge_score and r.challenge_banked == pinned.challenge_banked and r.challenge_tries == pinned.challenge_tries and r.challenge_streak == pinned.challenge_streak and r.challenge_hint_used == pinned.challenge_hint_used and r.challenge_active == pinned.challenge_active
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    r = restore(snapshot(pinned))
+    r.drops == pinned.drops and r.clock == pinned.clock and r.seed == pinned.seed and r.bundle == pinned.bundle and r.presets == pinned.presets
+}
+
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 64000")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 1")
+    pinned = update(c4, 1, "pin")
+    match restore_legacy(legacy_snapshot(pinned)) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+}
