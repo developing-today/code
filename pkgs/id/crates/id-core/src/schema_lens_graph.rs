@@ -175,7 +175,12 @@ impl LensGraph {
         None
     }
 
-    fn hops<'a>(&'a self, came_from: &BTreeMap<&str, &str>, start: &str, goal: &str) -> Vec<Hop<'a>> {
+    fn hops<'a>(
+        &'a self,
+        came_from: &BTreeMap<&str, &str>,
+        start: &str,
+        goal: &str,
+    ) -> Vec<Hop<'a>> {
         let mut nodes = vec![goal];
         let mut node = goal;
         while node != start {
@@ -199,9 +204,10 @@ impl LensGraph {
                         reverse: false,
                     })
                 } else {
-                    self.plans
-                        .get(&(b, a))
-                        .map(|plan| Hop { plan, reverse: true })
+                    self.plans.get(&(b, a)).map(|plan| Hop {
+                        plan,
+                        reverse: true,
+                    })
                 }
             })
             .collect()
@@ -264,7 +270,7 @@ mod tests {
 
     use super::*;
     use crate::id_shape::HashProfile;
-    use crate::schema_lens::{AddLens, RenameLens, SchemaStep, SchemaStepError, RenameError};
+    use crate::schema_lens::{AddLens, RenameError, RenameLens, SchemaStep, SchemaStepError};
 
     fn schema(n: u32) -> ContentId {
         ContentId::of_bytes(HashProfile::RawBlake3_256, format!("v{n}").as_bytes()).unwrap()
@@ -277,8 +283,12 @@ mod tests {
     /// v1 -name-> v2 -title-> v3, and v4 declared back to v3.
     fn graph() -> LensGraph {
         let mut graph = LensGraph::new();
-        graph.insert(&schema(1), &schema(2), rename("name", "label")).unwrap();
-        graph.insert(&schema(2), &schema(3), rename("label", "title")).unwrap();
+        graph
+            .insert(&schema(1), &schema(2), rename("name", "label"))
+            .unwrap();
+        graph
+            .insert(&schema(2), &schema(3), rename("label", "title"))
+            .unwrap();
         graph
             .insert(
                 &schema(4),
@@ -354,13 +364,21 @@ mod tests {
     fn the_shortest_chain_wins_and_is_the_same_for_every_reader() {
         let mut graph = graph();
         // A direct v1 -> v3 shortcut beats the two-hop chain.
-        graph.insert(&schema(1), &schema(3), rename("name", "title")).unwrap();
+        graph
+            .insert(&schema(1), &schema(3), rename("name", "title"))
+            .unwrap();
         assert_eq!(graph.path(&schema(1), &schema(3)).unwrap().len(), 1);
         let mut other = LensGraph::new();
         // Same plans, inserted in another order.
-        other.insert(&schema(1), &schema(3), rename("name", "title")).unwrap();
-        other.insert(&schema(2), &schema(3), rename("label", "title")).unwrap();
-        other.insert(&schema(1), &schema(2), rename("name", "label")).unwrap();
+        other
+            .insert(&schema(1), &schema(3), rename("name", "title"))
+            .unwrap();
+        other
+            .insert(&schema(2), &schema(3), rename("label", "title"))
+            .unwrap();
+        other
+            .insert(&schema(1), &schema(2), rename("name", "label"))
+            .unwrap();
         let one: Vec<_> = graph
             .path(&schema(2), &schema(1))
             .unwrap()
@@ -387,7 +405,10 @@ mod tests {
             .unwrap();
             graph.insert(&schema(n), &schema(n + 1), plan).unwrap();
         }
-        assert_eq!(graph.path(&schema(0), &schema(last)).unwrap().len(), MAX_HOPS);
+        assert_eq!(
+            graph.path(&schema(0), &schema(last)).unwrap().len(),
+            MAX_HOPS
+        );
         assert!(graph.path(&schema(0), &schema(last + 1)).is_none());
     }
 
