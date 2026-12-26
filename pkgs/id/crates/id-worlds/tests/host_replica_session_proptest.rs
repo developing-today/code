@@ -201,7 +201,7 @@ proptest! {
         prop_assert!(matches!(
             registry.promote(&name),
             Err(ReplicaError::PromotionForbidden { .. })
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             registry.status_with_writer_coords(&name, None, Some(seq)),
             Err(ReplicaError::InvalidName(_))

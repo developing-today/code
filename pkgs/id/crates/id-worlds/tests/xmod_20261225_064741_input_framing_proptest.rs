@@ -185,14 +185,14 @@ proptest! {
         prop_assert!(matches!(
             asm_bad_esc.push(&[0x1b, b'[', bad_body], now),
             Err(AssemblyError::MalformedEscape { .. })
-        ));
+        ), "assertion failed");
 
         // Invalid UTF-8 lead byte fails closed
         let mut asm_bad_utf8 = InputAssembler::default();
         prop_assert!(matches!(
             asm_bad_utf8.push(&[bad_lead], now),
             Err(AssemblyError::InvalidUtf8 { .. })
-        ));
+        ), "assertion failed");
 
         // Overlong CSI sequence exceeding max_token_bytes fails closed
         let mut asm_long = InputAssembler::new(Limits::new(cap, Duration::from_secs(5)));

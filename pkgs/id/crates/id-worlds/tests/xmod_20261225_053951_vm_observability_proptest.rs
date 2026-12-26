@@ -120,13 +120,13 @@ proptest! {
         prop_assert!(matches!(
             MetricSlug::new(&with_tok),
             Err(ObservabilityError::ForbiddenSlugToken { .. })
-        ));
+        ), "assertion failed");
 
         let comp = FORBIDDEN_COMPOUND_SLUGS[comp_idx];
         prop_assert!(matches!(
             MetricSlug::new(comp),
             Err(ObservabilityError::ForbiddenSlugToken { .. })
-        ));
+        ), "assertion failed");
     }
 
     #[test]
@@ -143,14 +143,14 @@ proptest! {
         prop_assert!(matches!(
             neg_guest.validate(),
             Err(ObservabilityError::InvalidTiming { field: "guest_p95_ms" })
-        ));
+        ), "assertion failed");
 
         let mut nan_render = phases;
         nan_render.render_ms = f64::NAN;
         prop_assert!(matches!(
             nan_render.validate(),
             Err(ObservabilityError::InvalidTiming { field: "render_ms" })
-        ));
+        ), "assertion failed");
 
         let unknown = RemotePhaseBreakdown::unknown();
         prop_assert!(unknown.validate().is_ok());

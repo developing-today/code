@@ -85,7 +85,7 @@ proptest! {
                 effective_at_ms,
                 ..
             } if *effective_at_ms == t0
-        ));
+        ), "assertion failed");
 
         prop_assert!(core.apply_charter_adopted(entry, t0).is_ok());
         prop_assert_eq!(core.charter_at(t0), first);
@@ -148,7 +148,7 @@ proptest! {
                 effective_at_ms,
                 ..
             } if *effective_at_ms == expected_effective
-        ));
+        ), "assertion failed");
         prop_assert!(core.apply_charter_adopted(amend_entry, now).is_ok());
         prop_assert_eq!(core.charter_at(now), first);
         prop_assert_eq!(core.charter_at(expected_effective), amended);

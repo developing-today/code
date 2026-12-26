@@ -228,11 +228,11 @@ proptest! {
         prop_assert!(matches!(
             serve(&dashboard, Some(&wrong_role_caller), &opted_out),
             Err(EndpointError::WrongRole { role }) if role == non_author_role
-        ));
+        ), "assertion failed");
         prop_assert!(matches!(
             serve_world(&dashboard, Some(&wrong_role_caller), &opted_out, &probe_world),
             Err(EndpointError::WrongRole { role }) if role == non_author_role
-        ));
+        ), "assertion failed");
 
         if other_author != dashboard.author {
             let other_caller = CallerAuth {

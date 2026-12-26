@@ -204,7 +204,7 @@ proptest! {
                 0,
             ),
             Err(CrossHostTrustError::InvalidTtl { ttl_ms: 0, .. })
-        ));
+        ), "assertion failed");
 
         let att = HostAttestation::sign(
             &signing_key,

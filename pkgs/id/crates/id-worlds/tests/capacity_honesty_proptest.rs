@@ -251,7 +251,7 @@ proptest! {
             &thresholds,
         );
         let rm = rising.measured().unwrap();
-        prop_assert!(matches!(rm.trend, Some(Trend::Rising { .. })));
+        prop_assert!(matches!(rm.trend, Some(Trend::Rising { .. })), "assertion failed");
         prop_assert!(rm.eta_secs.is_some());
 
         // Flat curve (4 points)
@@ -292,7 +292,7 @@ proptest! {
             &thresholds,
         );
         let lm = falling.measured().unwrap();
-        prop_assert!(matches!(lm.trend, Some(Trend::Falling { .. })));
+        prop_assert!(matches!(lm.trend, Some(Trend::Falling { .. })), "assertion failed");
         prop_assert_eq!(lm.eta_secs, None);
     }
 

@@ -201,7 +201,7 @@ proptest! {
             prop_assert!(matches!(
                 builder.add_world(&world_b, journal_a.as_bytes()),
                 Err(GrowthError::WrongWorld { .. })
-            ));
+            ), "assertion failed");
             prop_assert!(builder.add_world(&world_a, journal_a.as_bytes()).is_ok());
             prop_assert!(matches!(
                 builder.add_world(&world_a, journal_a.as_bytes()),
@@ -211,7 +211,7 @@ proptest! {
             prop_assert!(matches!(
                 builder.add_world(&world_b, bad_line.as_bytes()),
                 Err(GrowthError::Malformed { .. })
-            ));
+            ), "assertion failed");
         }
     }
 

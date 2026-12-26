@@ -143,7 +143,7 @@ proptest! {
         prop_assert!(matches!(
             b_empty.add_world(&world_id, [].as_slice(), &records),
             Err(DashboardError::MissingHeader { .. })
-        ));
+        ), "assertion failed");
 
         // Mismatched world_id -> WrongWorld
         let wrong_world = format!("{world_id}-{other_suffix}");
@@ -153,7 +153,7 @@ proptest! {
         prop_assert!(matches!(
             b_wrong.add_world(&world_id, wrong_journal.as_slice(), &records),
             Err(DashboardError::WrongWorld { .. })
-        ));
+        ), "assertion failed");
 
         // Unsupported journal version -> UnsupportedJournalVersion
         let bad_ver_journal = created_journal_line(&world_id, bad_version)?;
@@ -162,7 +162,7 @@ proptest! {
         prop_assert!(matches!(
             b_ver.add_world(&world_id, bad_ver_journal.as_slice(), &records),
             Err(DashboardError::UnsupportedJournalVersion { version, .. }) if version == bad_version
-        ));
+        ), "assertion failed");
 
         // Duplicate Created header -> Malformed on line 2
         let mut dup_header = created_journal_line(&world_id, 1)?;
@@ -172,7 +172,7 @@ proptest! {
         prop_assert!(matches!(
             b_dup.add_world(&world_id, dup_header.as_slice(), &records),
             Err(DashboardError::Malformed { line: 2, .. })
-        ));
+        ), "assertion failed");
 
         // Unterminated trailing fragment -> accepted with torn_tail = true
         let mut torn_journal = created_journal_line(&world_id, 1)?;
