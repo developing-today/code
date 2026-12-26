@@ -1347,7 +1347,7 @@ expect {
     b2 = update(b1, 1, "answer 4")
     b3 = update(b2, 1, "answer 5")
     b4 = update(b3, 1, "answer 15")
-    b5 = update(b4, 1, "answer 6")
+    b5 = update(b4, 1, "answer 5")
     r1 = update(b5, 1, "challenge")
     Str.starts_with(m2.last_msg, "ERROR") and m2.challenge_score == -25 and m2.challenge_hint_used
         and List.is_empty(m3.ballots) and m3.question == "Favourite fruit?"
