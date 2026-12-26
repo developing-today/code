@@ -1020,11 +1020,11 @@ mod serde_tests {
     #[test]
     fn resource_dimension_rejects_unknown_variant() {
         let encoded = serde_json::to_string(&ResourceDimension::ComputeFuel).unwrap();
-        assert_eq!(encoded, ""compute_fuel"");
+        assert_eq!(encoded, r#""compute_fuel""#);
         let decoded: ResourceDimension = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, ResourceDimension::ComputeFuel);
 
-        let err = serde_json::from_str::<ResourceDimension>(""gpu_credits"").unwrap_err();
+        let err = serde_json::from_str::<ResourceDimension>(r#""gpu_credits""#).unwrap_err();
         assert!(err.to_string().contains("unknown variant"));
     }
 }
