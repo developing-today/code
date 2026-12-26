@@ -26,10 +26,10 @@ RFC 9890 replaces the RFC 6020 Section 14 uniqueness guidance for the IANA "YANG
 
 ## 3. Operational and Tooling Impact
 
-| Registration Event | Module / Submodule Name Rule | XML Namespace Rule |
-| :--- | :--- | :--- |
-| **Initial Version** | MUST be globally unique in registry | MUST be globally unique in registry (for modules) |
-| **Subsequent Revision** | MUST match the initial version name | MUST match the initial version XML namespace |
+| Registration Event      | Module / Submodule Name Rule        | XML Namespace Rule                                |
+| :---------------------- | :---------------------------------- | :------------------------------------------------ |
+| **Initial Version**     | MUST be globally unique in registry | MUST be globally unique in registry (for modules) |
+| **Subsequent Revision** | MUST match the initial version name | MUST match the initial version XML namespace      |
 
 - **Registry Validators and CI Linters:** Automated YANG module validation pipelines checking candidate modules against the IANA "YANG Module Names" registry must key uniqueness checks on initial-version entries rather than rejecting valid revisions that reuse an existing `(name, namespace)` pair with a new revision date.
 - **No Wire-Protocol or Language Change:** RFC 9890 modifies only IANA registry registration rules; YANG syntax, semantics, and NETCONF/RESTCONF wire encodings are unchanged.

@@ -35,15 +35,15 @@ For numerical, embedding, and local ML workloads in `developing-today/code`, cho
 
 ## Technical & Nix Packaging Comparison
 
-| Dimension | Pure-Rust `faer 0.24.4` | `OpenBLAS 0.3.31`–`0.3.33` | Engineering Implication |
-| :-- | :-- | :-- | :-- |
-| Build & FFI toolchain | Pure `cargo` (`MSRV 1.84`), zero C/Fortran | C compiler + `gfortran` (for full LAPACK) + `blas-src`/`bindgen` | `faer` eliminates `libgfortran`, `openblas-src`, and CMake/Make cross-compile failures in Nix |
-| Nix closure footprint | Single Rust crate compiled into target binary | Adds `openblas` + `gfortran-unwrapped` runtime `.so` closure | Pure-Rust cuts container/closure bloat and avoids `DYNAMIC_ARCH` vs. host-tuned rebuilds |
-| Thread-pool model | Explicit `Par::rayon(n)` or `Par::Seq` per call | Internal pthreads/OpenMP global pool (`OPENBLAS_NUM_THREADS`) | `faer` composes cleanly inside `tokio`/`rayon` servers without thread oversubscription |
-| x86-64 SIMD (Threadripper) | Runtime-dispatched AVX2+FMA / AVX-512 (`private-gemm-x86`) | Hand-tuned Zen/AVX2/AVX-512 assembly kernels | Within ~5% on GEMM; `faer` wins big on full-pivoting LU & sparse LLT |
-| ARM64 / Apple Silicon | Portable BLIS-style Rust fallback (no hand-tuned NEON in `0.24`) | Hand-tuned ARM64/NEON, Apple M4/Linux M SoC, AmpereOne | Evaluate `OxiBLAS` or host `Accelerate`/OpenBLAS if ARM64 GEMM dominates |
-| `bfloat16` / `FP16` ML ops | Standard `f32`/`f64`/`c32`/`c64` focus | Native `BGEMM`/`BGEMV` (`bfloat16`) and `SH` (`FP16`) in `0.3.31` | OpenBLAS leads for low-precision CPU ML inference until pure-Rust `bf16` matures |
-| Maintenance & governance | Single primary maintainer (Codeberg); unmonitored GitHub mirror | Multi-maintainer `OpenMathLib` org; active point releases | Isolate `faer` behind an internal trait boundary so backends stay swappable |
+| Dimension                  | Pure-Rust `faer 0.24.4`                                          | `OpenBLAS 0.3.31`–`0.3.33`                                        | Engineering Implication                                                                       |
+| :------------------------- | :--------------------------------------------------------------- | :---------------------------------------------------------------- | :-------------------------------------------------------------------------------------------- |
+| Build & FFI toolchain      | Pure `cargo` (`MSRV 1.84`), zero C/Fortran                       | C compiler + `gfortran` (for full LAPACK) + `blas-src`/`bindgen`  | `faer` eliminates `libgfortran`, `openblas-src`, and CMake/Make cross-compile failures in Nix |
+| Nix closure footprint      | Single Rust crate compiled into target binary                    | Adds `openblas` + `gfortran-unwrapped` runtime `.so` closure      | Pure-Rust cuts container/closure bloat and avoids `DYNAMIC_ARCH` vs. host-tuned rebuilds      |
+| Thread-pool model          | Explicit `Par::rayon(n)` or `Par::Seq` per call                  | Internal pthreads/OpenMP global pool (`OPENBLAS_NUM_THREADS`)     | `faer` composes cleanly inside `tokio`/`rayon` servers without thread oversubscription        |
+| x86-64 SIMD (Threadripper) | Runtime-dispatched AVX2+FMA / AVX-512 (`private-gemm-x86`)       | Hand-tuned Zen/AVX2/AVX-512 assembly kernels                      | Within ~5% on GEMM; `faer` wins big on full-pivoting LU & sparse LLT                          |
+| ARM64 / Apple Silicon      | Portable BLIS-style Rust fallback (no hand-tuned NEON in `0.24`) | Hand-tuned ARM64/NEON, Apple M4/Linux M SoC, AmpereOne            | Evaluate `OxiBLAS` or host `Accelerate`/OpenBLAS if ARM64 GEMM dominates                      |
+| `bfloat16` / `FP16` ML ops | Standard `f32`/`f64`/`c32`/`c64` focus                           | Native `BGEMM`/`BGEMV` (`bfloat16`) and `SH` (`FP16`) in `0.3.31` | OpenBLAS leads for low-precision CPU ML inference until pure-Rust `bf16` matures              |
+| Maintenance & governance   | Single primary maintainer (Codeberg); unmonitored GitHub mirror  | Multi-maintainer `OpenMathLib` org; active point releases         | Isolate `faer` behind an internal trait boundary so backends stay swappable                   |
 
 ## Design Trade-Offs, Failure Modes & Benchmarks
 

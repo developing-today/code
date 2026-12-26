@@ -23,10 +23,10 @@
 
 Both entries are set to **`MUST NOT` across all four columns** and annotated `(DEPRECATED)` with reference to `[RFC5933]`, Historic reclassification, and `RFC 9906`:
 
-| Registry | ID | Description | Use Sign/Deleg | Use Valid | Impl Sign/Deleg | Impl Valid |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `DNS Security Algorithm Numbers` | `12` (`ECC-GOST`) | `GOST R 34.10-2001 (DEPRECATED)` | `MUST NOT` | `MUST NOT` | `MUST NOT` | `MUST NOT` |
-| `Digest Algorithms` | `3` | `GOST R 34.11-94 (DEPRECATED)` | `MUST NOT` | `MUST NOT` | `MUST NOT` | `MUST NOT` |
+| Registry                         | ID                | Description                      | Use Sign/Deleg | Use Valid  | Impl Sign/Deleg | Impl Valid |
+| :------------------------------- | :---------------- | :------------------------------- | :------------- | :--------- | :-------------- | :--------- |
+| `DNS Security Algorithm Numbers` | `12` (`ECC-GOST`) | `GOST R 34.10-2001 (DEPRECATED)` | `MUST NOT`     | `MUST NOT` | `MUST NOT`      | `MUST NOT` |
+| `Digest Algorithms`              | `3`               | `GOST R 34.11-94 (DEPRECATED)`   | `MUST NOT`     | `MUST NOT` | `MUST NOT`      | `MUST NOT` |
 
 ## 4. Operational Guidance (Section 4)
 

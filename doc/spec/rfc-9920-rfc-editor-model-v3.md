@@ -47,14 +47,14 @@ This specification captures governance roles, approval mechanics, conflict resol
 
 ## 4. Key Updates Relative to RFC 9280
 
-| Area | RFC 9920 Section | Normative / Governance Change |
-| --- | --- | --- |
-| RPC Tooling and Code | Sec 1.2.1, Sec 4.3 | RPC develops tools, processes, and detailed technical specs (text, graphics, XML grammar) when no governing RFC exists; MUST document decisions publicly with rationale and consult RSAB for policy interpretation. |
-| Conflict Resolution | Sec 1.2.2, Sec 4.4 | Both document-level and editorial-tooling-level conflicts appeal to RSAB. RSAB decisions may be appealed to the IAB within 30 days on grounds of process failure or policy misinterpretation. |
-| RFC Consumers | Sec 1.2.3, Sec 3.3 | Recognizes RFC consumers as constituent stakeholders distinct from IETF/IRTF participants. The RFC Editor website MUST primarily focus on consumers, and consumers MUST NOT be required to become IETF/IRTF participants. |
-| Reissuance and Consistency | Sec 1.3, Sec 7.6, Sec 7.8 | Updates RFC 9720: published RFCs may be reissued to maintain consistent presentation while preserving semantic content to the greatest extent possible (Section 2.2 of RFC 9720). |
-| Policy Purview Boundary | Sec 1.4, Sec 3 | Explicitly excludes detailed technical specifications from RSWG/RSAB policy scope so RPC retains operational agility. |
-| Legacy Format RFCs | Sec 1.5 | Updates RFCs 7991-7997 to assign operational responsibility to the RPC. |
+| Area                       | RFC 9920 Section          | Normative / Governance Change                                                                                                                                                                                             |
+| -------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RPC Tooling and Code       | Sec 1.2.1, Sec 4.3        | RPC develops tools, processes, and detailed technical specs (text, graphics, XML grammar) when no governing RFC exists; MUST document decisions publicly with rationale and consult RSAB for policy interpretation.       |
+| Conflict Resolution        | Sec 1.2.2, Sec 4.4        | Both document-level and editorial-tooling-level conflicts appeal to RSAB. RSAB decisions may be appealed to the IAB within 30 days on grounds of process failure or policy misinterpretation.                             |
+| RFC Consumers              | Sec 1.2.3, Sec 3.3        | Recognizes RFC consumers as constituent stakeholders distinct from IETF/IRTF participants. The RFC Editor website MUST primarily focus on consumers, and consumers MUST NOT be required to become IETF/IRTF participants. |
+| Reissuance and Consistency | Sec 1.3, Sec 7.6, Sec 7.8 | Updates RFC 9720: published RFCs may be reissued to maintain consistent presentation while preserving semantic content to the greatest extent possible (Section 2.2 of RFC 9720).                                         |
+| Policy Purview Boundary    | Sec 1.4, Sec 3            | Explicitly excludes detailed technical specifications from RSWG/RSAB policy scope so RPC retains operational agility.                                                                                                     |
+| Legacy Format RFCs         | Sec 1.5                   | Updates RFCs 7991-7997 to assign operational responsibility to the RPC.                                                                                                                                                   |
 
 ## 5. Editorial Stream Rules and Evolution
 

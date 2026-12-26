@@ -13,6 +13,7 @@
 RFC 9899 defines the NMDA-compliant (RFC 8342) YANG 1.1 module **`ietf-acl-enh`** (revision `2025-12-22`, namespace `urn:ietf:params:xml:ns:yang:ietf-acl-enh`, prefix `acl-enh`), which augments RFC 8519 (`ietf-access-control-list`) to address operational limitations in large-scale filtering, DDoS mitigation (RFC 9132), and BGP Flow Spec (RFC 8955/8956) mapping.
 
 It also defines initial versions of three IANA-maintained YANG modules:
+
 - `iana-icmpv4-types` (`urn:ietf:params:xml:ns:yang:iana-icmpv4-types`)
 - `iana-icmpv6-types` (`urn:ietf:params:xml:ns:yang:iana-icmpv6-types`)
 - `iana-ipv6-ext-types` (`urn:ietf:params:xml:ns:yang:iana-ipv6-ext-types`)
@@ -34,6 +35,7 @@ The `defined-sets` container (tagged with `nacm:default-deny-write`) decouples r
 ### 3.1 Bitmask Operators (`typedef operator`)
 
 Bitfield `bits { not (0); match (1); any (2); }`:
+
 - `match`: `(data & value) == value`
 - `any`: `(data & value) != 0`
 - `not`: logical negation of the operation
