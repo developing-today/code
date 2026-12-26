@@ -625,7 +625,8 @@ function scanCopies() {
 }
 // BEGIN_DISCOVERY_HELPERS
 const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/;
-const NON_APP_KINDS = new Set(["platform", "cartridge-machine", "fixture-subset"]);
+const NON_APP_KINDS = new Set(["platform", "cartridge-machine", "fixture-subset", "fixture", "id-roc-platform"]);
+const NON_APP_LEADERBOARD_REASONS = new Set(["cartridge_machine", "fixture_subset", "platform", "fixture"]);
 const REPLAY_EXCLUDED_IDS = new Set([
   "pool", "super-backroom-pool", "backroom-pool", "super-pool",
   "pool-table", "backroom-pool-table", "super-pool-table", "super-backroom-pool-table",
@@ -663,7 +664,13 @@ function isReplayCapable(x, extraReplay = false) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   const id = String(x.id || "").trim().toLowerCase();
   if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
+  if (
+    NON_APP_KINDS.has(x.kind) ||
+    NON_APP_KINDS.has(x.runtimeKind) ||
+    NON_APP_KINDS.has(x.programKind)
+  ) return false;
   if (x.leaderboardSupport?.excluded === true) return false;
+  if (NON_APP_LEADERBOARD_REASONS.has(x.leaderboardSupport?.reason)) return false;
   return Boolean(
     x.hasReplayOverlay === true ||
     x.verified === true ||

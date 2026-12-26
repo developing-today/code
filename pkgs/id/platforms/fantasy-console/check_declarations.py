@@ -18,6 +18,7 @@
 import re
 import sys
 import tomllib
+import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -37,7 +38,7 @@ ALLOWED_COMPATIBILITY_TIERS = (
 CONFORMANCE_GATE_NAME = "id-platform-conformance"
 CONFORMANCE_GATE_ISSUE = 21467
 PLACEHOLDER_EVIDENCE_TOKEN_RE = re.compile(
-    r"(?:^|[^a-z0-9])(?:none|todo|tbd|n/a|pending|unknown|placeholder)(?:$|[^a-z0-9])",
+    r"(?:^|[^a-z])(?:none|todo|tbd|n/a|pending|unknown|placeholder)(?:$|[^a-z])",
     re.IGNORECASE,
 )
 NON_FIXED_BYTECODE_MACHINES = (
@@ -71,6 +72,10 @@ def is_int(value):
 
 def is_non_empty_str(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def has_control_or_format_char(value):
+    return any(unicodedata.category(ch) in ("Cc", "Cf") for ch in value)
 
 
 def load_path(path):
@@ -254,6 +259,7 @@ def check_conformance_gate(decl, label):
     evidence_lower = evidence_ref.strip().lower() if isinstance(evidence_ref, str) else ""
     check(
         is_non_empty_str(evidence_ref)
+        and not has_control_or_format_char(evidence_ref)
         and not PLACEHOLDER_EVIDENCE_TOKEN_RE.search(evidence_lower)
         and (
             bool(re.search(rf"(?:^|[^0-9]){CONFORMANCE_GATE_ISSUE}(?:$|[^0-9])", evidence_lower))
@@ -631,6 +637,7 @@ def check_chip8_imports(game_src):
 def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
     """Run all cartridge machine declaration, chip8 audit, and minimal-profile checks."""
     failures.clear()
+    id_root = Path(id_root)
     declaration_files = discover_declaration_files(declarations_dir)
     check(bool(declaration_files), "no cartridge machine declaration *.toml files discovered")
 
@@ -712,7 +719,12 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
 
             def roc_const(name):
                 m = re.search(rf"^{name} = (\d+)(?:\s|#|$)", game_src, re.MULTILINE)
-                return int(m.group(1)) if m else None
+                if not m:
+                    return None
+                try:
+                    return int(m.group(1))
+                except ValueError:
+                    return None
 
             c_comps = chip8.get("components")
             if not isinstance(c_comps, dict):

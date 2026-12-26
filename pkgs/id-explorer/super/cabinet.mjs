@@ -464,11 +464,20 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
     errors,error:errors.leaderboard||errors.replays||null}
 }
 
+const NON_APP_REPLAY_KINDS=new Set(['cartridge-machine','fixture-subset','platform','fixture','id-roc-platform'])
+const NON_APP_LEADERBOARD_REASONS=new Set(['cartridge_machine','fixture_subset','platform','fixture'])
+
 export function isReplayCapable(game){
   if(!game||typeof game!=='object')return false
   const id=String(game.id||'').trim()
   if(!id||isPoolExcludedId(id))return false
+  if(
+    NON_APP_REPLAY_KINDS.has(game.kind)||
+    NON_APP_REPLAY_KINDS.has(game.runtimeKind)||
+    NON_APP_REPLAY_KINDS.has(game.programKind)
+  )return false
   if(game.leaderboardSupport?.excluded===true)return false
+  if(NON_APP_LEADERBOARD_REASONS.has(game.leaderboardSupport?.reason))return false
   return Boolean(
     game.hasReplayOverlay===true||
     game.verified===true||

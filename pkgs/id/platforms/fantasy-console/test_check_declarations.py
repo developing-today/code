@@ -619,6 +619,62 @@ class = "ecs-frame-locked"
                 msg=f"expected app.toml purity FAIL, got {errs}",
             )
 
+            # 4. Q-1 bonus: passing id_root as str and >4300-digit Game.roc constant fail cleanly without tracebacks.
+            (game_dir / "Game.roc").write_text(
+                f"mem_size = {'9' * 5000}\nrom_base = 512\nfont_base = 80\nfb_w = 64\nfb_h = 32\nfb_len = 2048\n",
+                encoding="utf-8",
+            )
+            _, errs = MOD.run_checks(declarations_dir=str(decl_dir), id_root=str(tmp_path))
+            self.assertTrue(
+                any("Game.roc mem_size (4096)" in e for e in errs),
+                msg=f"expected clean mem_size FAIL for >4300-digit int, got {errs}",
+            )
+
+    def test_f3_digit_adjacent_placeholders_and_control_zero_width_chars_rejected(self):
+        # Oracle (F3 / #21467): digit-adjacent placeholder concatenations, ASCII control chars,
+        # and Unicode format/zero-width chars fail closed identically to JS system-registry.mjs,
+        # without false positives on ordinary words containing substrings like 'stone'/'spending'.
+        for bad_ref in (
+            "#21467todo",
+            "todo21467",
+            "#21467pending",
+            "none21467",
+            "placeholder21467",
+            "tbd21467",
+            "unknown21467",
+            "n/a21467",
+            "#21467\x00",
+            "#21467\nTODO",
+            "#21467\r\nok",
+            "#21467 pe\u200bnding",
+            "#21467\u200b",
+            "#21467\ufeff",
+        ):
+            decl = valid_roc_platform_decl()
+            decl["conformance"]["evidence_ref"] = bad_ref
+            MOD.failures.clear()
+            MOD.check_format(decl, "f3-bad")
+            self.assertTrue(
+                any("evidence_ref" in e for e in MOD.failures),
+                msg=f"expected F3 reject for evidence_ref={bad_ref!r}",
+            )
+
+        for good_ref in (
+            "milestone #21467 report",
+            "spending #21467 conformance",
+            "conformance #21467 ok",
+            "   #21467   ",
+        ):
+            decl = valid_roc_platform_decl()
+            decl["conformance"]["evidence_ref"] = good_ref
+            MOD.failures.clear()
+            MOD.check_format(decl, "f3-good")
+            self.assertEqual(
+                MOD.failures,
+                [],
+                msg=f"expected F3 pass for evidence_ref={good_ref!r}, got {MOD.failures}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

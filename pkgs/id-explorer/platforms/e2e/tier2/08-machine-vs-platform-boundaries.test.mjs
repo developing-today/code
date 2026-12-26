@@ -306,11 +306,14 @@ def make_valid_roc():
 
 out = {}
 
-# A. Composite and standalone placeholder evidence_ref corpus
+# A. Composite, digit-adjacent, control/zero-width, and standalone placeholder evidence_ref corpus (F3)
 bad_refs = [
     "none", "TODO", "TBD", "N/A", "pending", "unknown", "placeholder",
     "TODO #21467", "none #21467", "TBD: #21467", "#21467 pending",
     "TODO: id-platform-conformance", "none (platform_conformance_kit.rs)",
+    "#21467todo", "todo21467", "#21467pending", "none21467",
+    "placeholder21467", "tbd21467", "unknown21467", "n/a21467",
+    "#21467\\x00", "#21467\\nTODO", "#21467 pe\\u200bnding", "#21467\\u200b",
     "214670", "121467", "   ",
 ]
 bad_ref_results = {}
@@ -322,7 +325,13 @@ for ref in bad_refs:
     bad_ref_results[ref] = any("evidence_ref" in e for e in mod.failures)
 out["bad_ref_results"] = bad_ref_results
 
-good_refs = ["#21467", "id-platform-conformance", "platform_conformance_kit.rs"]
+good_refs = [
+    "#21467",
+    "id-platform-conformance",
+    "platform_conformance_kit.rs",
+    "milestone #21467",
+    "spending #21467 conformance",
+]
 good_ref_results = {}
 for ref in good_refs:
     d = make_valid_roc()
@@ -488,6 +497,18 @@ test(
       { label: "string runnable '51'", expectOk: false, eligible: 100, runnable: "51", exclusions: [{ reason: "a", count: 49 }] },
       { label: "null runnable", expectOk: false, eligible: 100, runnable: null, exclusions: [{ reason: "a", count: 49 }] },
       { label: "omitted compatibility on id-roc-platform (BUG-4)", expectOk: false, omitCompat: true, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }] },
+      { label: "F3 digit-adjacent #21467todo", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467todo" },
+      { label: "F3 digit-adjacent todo21467", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "todo21467" },
+      { label: "F3 digit-adjacent #21467pending", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467pending" },
+      { label: "F3 digit-adjacent none21467", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "none21467" },
+      { label: "F3 digit-adjacent placeholder21467", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "placeholder21467" },
+      { label: "F3 digit-adjacent tbd21467", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "tbd21467" },
+      { label: "F3 digit-adjacent unknown21467", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "unknown21467" },
+      { label: "F3 NUL control char #21467\\u0000", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467\u0000" },
+      { label: "F3 newline control char #21467\\nTODO", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467\nTODO" },
+      { label: "F3 ZWSP split #21467 pe\\u200bnding", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467 pe\u200bnding" },
+      { label: "F3 non-placeholder word spending #21467", expectOk: true, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "spending #21467 conformance" },
+      { label: "F3 non-placeholder word stone #21467", expectOk: true, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "stone #21467 report" },
     ];
 
     const jsOutcomes = {};
@@ -500,6 +521,7 @@ test(
           eligibleCount: tc.eligible,
           runnableCount: tc.runnable,
           exclusions: tc.exclusions,
+          ...(tc.evidenceRef !== undefined ? { evidenceRef: tc.evidenceRef } : {}),
         }),
       });
       if (tc.omitCompat) delete desc.compatibility;
@@ -572,6 +594,8 @@ for tc in cases:
     d["conformance"]["eligible_count"] = tc["eligible"]
     d["conformance"]["runnable_count"] = tc["runnable"]
     d["conformance"]["exclusions"] = tc["exclusions"]
+    if "evidenceRef" in tc:
+        d["conformance"]["evidence_ref"] = tc["evidenceRef"]
     mod.failures.clear()
     mod.check_format(d, tc["label"])
     parity[tc["label"]] = len(mod.failures) == 0
@@ -631,7 +655,7 @@ test(
     "system-registry.mjs, adapter-contract.mjs, and all 20 built-in adapters defeat partial omission, TOCTOU getters, revoked Proxies, length overflows, and multi-channel promotion forgery",
   ),
   async () => {
-    const { BUILTIN_SYSTEMS, defaultRegistry, validateSystemDescriptor } = await importRepoModule(
+    const { BUILTIN_SYSTEMS, createSystemRegistry, defaultRegistry, validateSystemDescriptor } = await importRepoModule(
       "pkgs/id-explorer/platforms/system-registry.mjs",
     );
     const { assertAdapterContract, validateDiagnostics } = await importRepoModule(
@@ -863,7 +887,47 @@ test(
       const { proxy: revLim, revoke: rk3 } = Proxy.revocable(sys.limits, {});
       rk3();
       assert.throws(() => mod.createAdapter({ descriptor: { ...sys, limits: revLim } }), Error);
+
+      // CH-2: pure-JSON { toString: null, valueOf: null } runtimeKind + rocPlatformConformance / id-roc-catalog never throws raw TypeError.
+      const pureJsonBadKind = JSON.parse('{"toString":null,"valueOf":null}');
+      for (const badDesc of [
+        { ...sys, runtimeKind: pureJsonBadKind, rocAppPlatform: false, rocPlatformConformance: {} },
+        {
+          ...sys,
+          runtimeKind: pureJsonBadKind,
+          rocAppPlatform: false,
+          compatibility: { ...sys.compatibility, tier: "id-roc-catalog" },
+        },
+      ]) {
+        const vRes = validateSystemDescriptor(badDesc);
+        assert.equal(vRes.ok, false, `${sys.systemId} bad runtimeKind must return ok=false`);
+        let adaptErr = null;
+        try {
+          mod.createAdapter(badDesc);
+        } catch (e) {
+          adaptErr = e;
+        }
+        assert.ok(adaptErr instanceof Error);
+        assert.notEqual(adaptErr.name, "TypeError", `${sys.systemId} leaked TypeError on pure-JSON runtimeKind: ${adaptErr.message}`);
+      }
     }
+
+    // CH-2: createSystemRegistry also rejects pure-JSON bad runtimeKind with domain Error (not TypeError).
+    const pureJsonKind = JSON.parse('{"toString":null,"valueOf":null}');
+    let regKindErr = null;
+    try {
+      createSystemRegistry([
+        makeSyntheticDescriptor(base, {
+          runtimeKind: pureJsonKind,
+          rocAppPlatform: false,
+          rocPlatformConformance: {},
+        }),
+      ]);
+    } catch (e) {
+      regKindErr = e;
+    }
+    assert.ok(regKindErr instanceof Error);
+    assert.notEqual(regKindErr.name, "TypeError", `createSystemRegistry leaked TypeError: ${regKindErr.message}`);
 
     // 7. validateDiagnostics (BUG-3) and assertAdapterContract crafted negative checks.
     const wasm4Mod = await importRepoModule("pkgs/id-explorer/platforms/adapters/wasm4.mjs");
@@ -886,6 +950,44 @@ test(
     assert.equal(validateDiagnostics({ ...validDiag, frameCount: null }).ok, false);
     assert.equal(validateDiagnostics({ ...validDiag, systemId: null }).ok, false);
     assert.equal(validateDiagnostics(new Date()).ok, false);
+
+    // CH-4(a): non-enumerable unexpected/secret keys must be rejected.
+    for (const secretKey of ["romBytes", "password", "secret"]) {
+      const hidden = { ...validDiag };
+      Object.defineProperty(hidden, secretKey, { value: "secret", enumerable: false, configurable: true });
+      const res = validateDiagnostics(hidden);
+      assert.equal(res.ok, false, `non-enumerable '${secretKey}' must be rejected`);
+      assert.ok(res.errors.some((e) => e.includes(`unexpected diagnostic key: ${secretKey}`)));
+    }
+
+    // CH-4(b): >256 own keys fail closed immediately with bounded single error.
+    const oversizedDiag = { ...validDiag };
+    for (let i = 0; i < 300; i += 1) oversizedDiag[`extra${i}`] = i;
+    const overRes = validateDiagnostics(oversizedDiag);
+    assert.equal(overRes.ok, false);
+    assert.deepEqual(overRes.errors, ["too many diagnostic keys (max 256)"]);
+
+    // CH-4(c): assertAdapterContract reads adapter.describe and adapter.getDiagnostics strictly once.
+    let descReads = 0;
+    let diagReads = 0;
+    const methodToctouAdapter = { ...realAdapter };
+    Object.defineProperty(methodToctouAdapter, "describe", {
+      enumerable: true,
+      get() {
+        descReads += 1;
+        return descReads === 1 ? () => realAdapter.describe() : () => ({ broken: true });
+      },
+    });
+    Object.defineProperty(methodToctouAdapter, "getDiagnostics", {
+      enumerable: true,
+      get() {
+        diagReads += 1;
+        return diagReads === 1 ? () => validDiag : () => ({ romBytes: "leak" });
+      },
+    });
+    assertAdapterContract(methodToctouAdapter);
+    assert.equal(descReads, 1);
+    assert.equal(diagReads, 1);
 
     // assertAdapterContract rejects missing compatibility, contradictory runtimeKind/rocAppPlatform, and frame adapter claiming instructionStep=true.
     const noCompatDesc = makeSyntheticDescriptor(base);
@@ -1079,8 +1181,44 @@ test(
     assert.equal(sysReads, 1, "createCartridgeCatalog must read raw.systemId strictly once");
     assert.equal(cat.list()[0].systemId, "wasm4");
 
+    const pureJsonBadProfile = JSON.parse(
+      JSON.stringify({ ...legacyEntry, profileId: { toString: null, valueOf: null } }),
+    );
+    const pureJsonBadSystem = JSON.parse(
+      JSON.stringify({ ...legacyEntry, systemId: { toString: null, valueOf: null } }),
+    );
+    assert.equal(validateCartridgeManifest(pureJsonBadProfile, wasm4).ok, false);
+    assert.equal(validateCartridgeManifest(pureJsonBadSystem, wasm4).ok, false);
+
+    // CH-1: hostile systemDescriptor values (Symbol, null-proto, revoked Proxy, throwing toString) never throw.
+    const { proxy: revProp, revoke: rp } = Proxy.revocable({}, {});
+    rp();
+    const throwingObj = {
+      toString() {
+        throw new Error("toString_bomb");
+      },
+    };
+    for (const hostileSys of [
+      { systemId: Symbol("x"), profileId: "wasm4-v1" },
+      { systemId: "wasm4", profileId: Object.create(null) },
+      { systemId: "wasm4", profileId: revProp },
+      { systemId: throwingObj, profileId: "wasm4-v1" },
+    ]) {
+      assert.equal(validateCartridgeManifest(legacyEntry, hostileSys).ok, false);
+      let regErr = null;
+      try {
+        createCartridgeCatalog([legacyEntry], { get: () => hostileSys });
+      } catch (e) {
+        regErr = e;
+      }
+      assert.ok(regErr instanceof Error);
+      assert.notEqual(regErr.name, "TypeError", `hostile systemDescriptor leaked TypeError: ${regErr.message}`);
+    }
+
     for (const hostile of [
       revMan,
+      pureJsonBadProfile,
+      pureJsonBadSystem,
       { ...legacyEntry, systemId: Symbol("s") },
       { ...legacyEntry, systemId: Object.create(null) },
       { ...legacyEntry, cartridgeId: Object.create(null) },
@@ -1095,6 +1233,31 @@ test(
         assert.ok(caught instanceof Error);
         assert.notEqual(caught.name, "TypeError", `createCartridgeCatalog leaked raw TypeError: ${caught.message}`);
       }
+    }
+
+    // CH-3: Proxy entries with hostile length (NaN, -1, Symbol, throwing valueOf) fail closed with domain TypeError.
+    for (const badLen of [
+      Number.NaN,
+      -1,
+      Symbol("len"),
+      {
+        valueOf() {
+          throw new Error("valof_boom");
+        },
+      },
+    ]) {
+      const badEntries = new Proxy([legacyEntry], {
+        get(target, prop, receiver) {
+          if (prop === "length") return badLen;
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      assert.throws(
+        () => createCartridgeCatalog(badEntries, defaultRegistry),
+        (err) =>
+          err instanceof TypeError &&
+          err.message === "createCartridgeCatalog expects an array of manifest entries",
+      );
     }
 
     // 5. Legacy id.vm-save/v1 keys across all 20 systems + hostile Proxy + BUG-1 safe-integer DoS guard.
@@ -1612,7 +1775,50 @@ test(
       const occurrences = info.scope.split(NOTICE).length - 1;
       assert.equal(occurrences, 1, `trial ${i}: expected exactly 1 notice in '${info.scope}'`);
       assert.equal(info.scope.includes(".."), false, `trial ${i}: unexpected double period in '${info.scope}'`);
+
+      // F4: strict idempotency — re-formatting output scope keeps exact 1 notice with zero duplication.
+      const twice = formatRuntimeClassification({
+        runtimeKind: "cartridge-machine",
+        rocAppPlatform: false,
+        compatibility: {
+          upstreamName: "Probe",
+          tier: info.tier,
+          guestFormat: ".bin",
+          scope: info.scope,
+        },
+      });
+      assert.equal(twice.scope, info.scope, `trial ${i}: formatRuntimeClassification must be strictly idempotent`);
+      assert.equal(twice.scope.split(NOTICE).length - 1, 1);
     }
+
+    // F4: non-string compatibility.scope (123, {}, null) and hostile fields never throw TypeError.
+    for (const badScope of [123, null, {}, [], true, JSON.parse('{"toString":null,"valueOf":null}')]) {
+      const info = formatRuntimeClassification({
+        runtimeKind: "cartridge-machine",
+        rocAppPlatform: false,
+        compatibility: {
+          upstreamName: "Probe",
+          tier: "cartridge-runtime",
+          guestFormat: ".rom",
+          scope: badScope,
+        },
+      });
+      assert.equal(info.scope, NOTICE, `non-string scope (${typeof badScope}) must fall back cleanly`);
+    }
+    const hostileCompat = formatRuntimeClassification({
+      runtimeKind: 42,
+      rocAppPlatform: false,
+      compatibility: {
+        upstreamName: JSON.parse('{"toString":null,"valueOf":null}'),
+        tier: {},
+        guestFormat: 99,
+        scope: 123,
+      },
+    });
+    assert.equal(hostileCompat.scope, NOTICE);
+    assert.equal(hostileCompat.upstreamName, "Unknown");
+    assert.equal(hostileCompat.tier, "cartridge-runtime");
+    assert.equal(hostileCompat.guestFormat, "cartridge");
 
     // 4. stripCabinetFraming adversarial query parameters.
     const framed = stripCabinetFraming("?return=super&cabinet=1&sha256=deadbeef");
@@ -1666,15 +1872,17 @@ test(
     } = await importRepoModule("pkgs/id-explorer/super/cabinet.mjs");
     const { discoverCatalog } = await importRepoModule("pkgs/id-explorer/src/store.mjs");
 
-    // 1. selectGames / rankFrontArcade must exclude cartridge-machine & fixture-subset even when verified/playable/featured.
-    const syntheticCatalog = [
-      { id: "rally", title: "Rally", category: "game", launch: "/try/live/rally/", verified: true, playable: true, gameControls: true },
-      { id: "lanterns", title: "Lanterns", category: "game", launch: "/try/live/lanterns/", verified: true, playable: true, gameControls: true },
+    const { hasArcadeControls } = await importRepoModule("pkgs/id-explorer/super/arcade-games.mjs");
+
+    // 1. F1: selectGames / rankFrontArcade must exclude cartridge-machine, fixture-subset, and platform entries
+    // even when realistic surface: "canvas" (hasArcadeControls === true), category: "game", or omitted category + knownGames ID are present.
+    const syntheticNonGames = [
       {
         id: "chip-8",
         title: "CHIP-8",
         kind: "cartridge-machine",
         category: "cartridge-machine",
+        surface: "canvas",
         launch: "/try/system/chip8/",
         verified: true,
         playable: true,
@@ -1682,56 +1890,126 @@ test(
         qualityTier: "featured",
         qualityScore: 100,
         hasReplayOverlay: true,
-        gameControls: true,
       },
       {
         id: "wasm-4",
         title: "WASM-4",
         kind: "cartridge-machine",
-        category: "cartridge-machine",
+        category: "game",
+        surface: "canvas",
         launch: "/try/system/wasm4/",
         verified: true,
         playable: true,
         featured: true,
         qualityTier: "featured",
         qualityScore: 100,
-        gameControls: true,
       },
       {
         id: "roc-egui",
         title: "egui Preview",
         kind: "fixture-subset",
-        category: "fixture-subset",
-        launch: "/try/platforms/?id=roc-egui",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/system/tic80/",
         verified: true,
         playable: true,
         featured: true,
         qualityTier: "featured",
         qualityScore: 100,
-        gameControls: true,
+      },
+      {
+        id: "roc-world",
+        title: "Roc World",
+        kind: "platform",
+        runtimeKind: "id-roc-platform",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=roc-world",
+        verified: true,
+        playable: true,
+        qualityTier: "featured",
+        qualityScore: 100,
+      },
+      {
+        id: "bricks",
+        title: "Forged Bricks Cartridge Machine",
+        kind: "cartridge-machine",
+        surface: "canvas",
+        launch: "/try/player/?app=bricks",
+        verified: true,
+        playable: true,
+        qualityTier: "featured",
+        qualityScore: 100,
+      },
+      {
+        id: "chess",
+        title: "Forged Chess RuntimeKind Machine",
+        runtimeKind: "cartridge-machine",
+        rocAppPlatform: false,
+        surface: "canvas",
+        launch: "/try/player/?app=chess",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "orbit",
+        title: "Forged Orbit ProgramKind Fixture",
+        programKind: "fixture-subset",
+        surface: "canvas",
+        launch: "/try/player/?app=orbit",
+        verified: true,
+        playable: true,
       },
       {
         id: "synth-vm-leak",
         title: "Synthetic VM",
         kind: "cartridge-machine",
         category: "cartridge-machine",
+        surface: "canvas",
         launch: "/try/system/tic80/",
         verified: true,
         playable: true,
-        gameControls: true,
       },
+      {
+        id: "cat-only-vm",
+        title: "Category-Only Cartridge Machine",
+        category: "cartridge-machine",
+        surface: "canvas",
+        launch: "/try/system/tic80/",
+        verified: true,
+        playable: true,
+      },
+    ];
+    // Anti-vacuity precondition (F1): every synthetic non-game entry MUST satisfy hasArcadeControls().
+    for (const nonGame of syntheticNonGames) {
+      assert.equal(
+        hasArcadeControls(nonGame),
+        true,
+        `anti-vacuity: synthetic non-game '${nonGame.id}' must satisfy hasArcadeControls()`,
+      );
+    }
+
+    const syntheticCatalog = [
+      { id: "rally", title: "Rally", category: "game", surface: "canvas", launch: "/try/live/rally/", verified: true, playable: true },
+      { id: "lanterns", title: "Lanterns", category: "game", surface: "canvas", launch: "/try/live/lanterns/", verified: true, playable: true },
+      ...syntheticNonGames,
     ];
     const votes = [
       { actor: "u1", game: "chip-8" },
       { actor: "u2", game: "wasm-4" },
       { actor: "u3", game: "roc-egui" },
-      { actor: "u4", game: "synth-vm-leak" },
+      { actor: "u4", game: "roc-world" },
+      { actor: "u5", game: "bricks" },
+      { actor: "u6", game: "chess" },
+      { actor: "u7", game: "orbit" },
+      { actor: "u8", game: "synth-vm-leak" },
       { actor: "u1", game: "rally" },
     ];
-    const selectedIds = new Set(selectGames(syntheticCatalog, ["chip-8", "wasm-4", "roc-egui"], ["chip-8"]).map((g) => g.id));
+    const excludedIds = syntheticNonGames.map((g) => g.id);
+    const selectedIds = new Set(selectGames(syntheticCatalog, excludedIds, ["chip-8", "wasm-4", "bricks"]).map((g) => g.id));
     const rankedIds = new Set(rankFrontArcade(syntheticCatalog, votes).map((g) => g.id));
 
-    for (const excludedId of ["chip-8", "wasm-4", "roc-egui", "synth-vm-leak"]) {
+    for (const excludedId of excludedIds) {
       assert.equal(selectedIds.has(excludedId), false, `selectGames leaked non-game '${excludedId}'`);
       assert.equal(rankedIds.has(excludedId), false, `rankFrontArcade leaked non-game '${excludedId}'`);
     }
@@ -1751,26 +2029,91 @@ test(
     assert.equal(genreScreenMotif("FIXTURE_SUBSET"), "simulation");
     assert.equal(resolvePrimaryGenre(null), "default");
 
-    // 3. isReplayCapable refuses excluded cartridge-machine / fixture-subset entries.
-    assert.equal(
-      isReplayCapable({
-        id: "chip-8",
-        kind: "cartridge-machine",
-        verified: true,
-        hasReplayOverlay: true,
-        leaderboardSupport: { eligible: false, excluded: true },
-      }),
-      false,
-    );
-    assert.equal(
-      isReplayCapable({
-        id: "roc-egui",
-        kind: "fixture-subset",
-        verified: true,
-        leaderboardSupport: { eligible: false, excluded: true },
-      }),
-      false,
-    );
+    // 3. F2: isReplayCapable refuses cartridge-machine / fixture-subset / platform / fixture entries
+    // using the real src/store.mjs discoverApp() shape (excluded: false, eligible: false, reason: "cartridge_machine")
+    // AND entries with no leaderboardSupport at all AND spoofed id: "rally".
+    const nonReplayCases = [
+      {
+        label: "discoverApp real chip-8 shape + verified + hasReplayOverlay",
+        entry: {
+          id: "chip-8",
+          kind: "cartridge-machine",
+          verified: true,
+          hasReplayOverlay: true,
+          leaderboardSupport: { eligible: false, excluded: false, reason: "cartridge_machine" },
+        },
+      },
+      {
+        label: "reason-only cartridge_machine (excluded: false, no kind)",
+        entry: {
+          id: "chip-8",
+          verified: true,
+          leaderboardSupport: { eligible: false, excluded: false, reason: "cartridge_machine" },
+        },
+      },
+      {
+        label: "cartridge-machine without leaderboardSupport + hasReplayOverlay",
+        entry: {
+          id: "chip-8",
+          kind: "cartridge-machine",
+          hasReplayOverlay: true,
+        },
+      },
+      {
+        label: "discoverApp real fixture-subset shape + verified",
+        entry: {
+          id: "roc-egui",
+          kind: "fixture-subset",
+          verified: true,
+          leaderboardSupport: { eligible: false, excluded: false, reason: "fixture_subset" },
+        },
+      },
+      {
+        label: "discoverApp real platform shape + verified",
+        entry: {
+          id: "roc-world",
+          kind: "platform",
+          verified: true,
+          leaderboardSupport: { eligible: false, excluded: false, reason: "platform" },
+        },
+      },
+      {
+        label: "spoofed rally with kind: cartridge-machine",
+        entry: {
+          id: "rally",
+          kind: "cartridge-machine",
+          verified: true,
+          hasReplayOverlay: true,
+        },
+      },
+      {
+        label: "spoofed rally with runtimeKind: cartridge-machine",
+        entry: {
+          id: "rally",
+          runtimeKind: "cartridge-machine",
+        },
+      },
+      {
+        label: "spoofed rally with programKind: fixture-subset",
+        entry: {
+          id: "rally",
+          programKind: "fixture-subset",
+        },
+      },
+      {
+        label: "explicit leaderboardSupport.excluded=true without non-app kind",
+        entry: {
+          id: "excluded-game",
+          verified: true,
+          hasReplayOverlay: true,
+          leaderboardSupport: { eligible: false, excluded: true },
+        },
+      },
+    ];
+    for (const tc of nonReplayCases) {
+      assert.equal(isReplayCapable(tc.entry), false, `isReplayCapable leaked for '${tc.label}'`);
+    }
+    assert.equal(isReplayCapable({ id: "rally" }), true, "legitimate rally game remains replay-capable");
     assert.equal(isReplayCapable(null), false);
     assert.equal(isReplayCapable({ id: "" }), false);
 

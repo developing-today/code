@@ -92,17 +92,20 @@ function validateAndSnapshotDiagnostics(diag) {
       return { ok: false, errors: ["diagnostics must not contain symbol properties"] };
     }
     const ownNames = Object.getOwnPropertyNames(diag);
+    if (ownNames.length > 256) {
+      return { ok: false, errors: ["too many diagnostic keys (max 256)"] };
+    }
     for (let i = 0; i < ownNames.length; i += 1) {
       const name = ownNames[i];
       if (DANGEROUS_DIAG_KEYS.has(name)) {
         errors.push(`forbidden diagnostic key: ${name}`);
         continue;
       }
-      if (!Object.prototype.propertyIsEnumerable.call(diag, name)) {
-        continue;
-      }
       if (!ALLOWED_DIAG_SET.has(name)) {
         errors.push(`unexpected diagnostic key: ${name}`);
+        continue;
+      }
+      if (!Object.prototype.propertyIsEnumerable.call(diag, name)) {
         continue;
       }
       const val = diag[name];
@@ -165,14 +168,21 @@ export function assertAdapterContract(adapter) {
   if (!adapter || typeof adapter !== "object") {
     throw new Error("adapter must be an object");
   }
-  const missing = REQUIRED_ADAPTER_METHODS.filter(
-    (method) => typeof adapter[method] !== "function"
-  );
+  const methodRefs = Object.create(null);
+  const missing = [];
+  for (const method of REQUIRED_ADAPTER_METHODS) {
+    const fn = adapter[method];
+    if (typeof fn !== "function") {
+      missing.push(method);
+    } else {
+      methodRefs[method] = fn;
+    }
+  }
   if (missing.length > 0) {
     throw new Error(`adapter missing required methods: ${missing.join(", ")}`);
   }
 
-  const desc = adapter.describe();
+  const desc = methodRefs.describe.call(adapter);
   const descRes = validateSystemDescriptor(desc);
   if (!descRes.ok) {
     throw new Error(`adapter.describe() invalid: ${descRes.errors.join("; ")}`);
@@ -185,7 +195,7 @@ export function assertAdapterContract(adapter) {
     throw new Error("adapter.describe() runtimeKind and rocAppPlatform contradict (#32083)");
   }
 
-  const diag = adapter.getDiagnostics();
+  const diag = methodRefs.getDiagnostics.call(adapter);
   const diagRes = validateAndSnapshotDiagnostics(diag);
   if (!diagRes.ok) {
     throw new Error(`adapter.getDiagnostics() invalid: ${diagRes.errors.join("; ")}`);

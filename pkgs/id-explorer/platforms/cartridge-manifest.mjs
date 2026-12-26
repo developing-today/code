@@ -395,7 +395,7 @@ function validateSnapshottedManifest(m, systemDescriptor = null) {
       m.runtimeKind !== sys.runtimeKind
     ) {
       errors.push(
-        `manifest runtimeKind '${m.runtimeKind}' does not match system runtimeKind '${sys.runtimeKind}'`
+        `manifest runtimeKind '${formatSafeLabel(m.runtimeKind)}' does not match system runtimeKind '${formatSafeLabel(sys.runtimeKind)}'`
       );
     }
   }
@@ -417,12 +417,12 @@ function validateSnapshottedManifest(m, systemDescriptor = null) {
     }
     if (m.systemId !== sys.systemId) {
       errors.push(
-        `manifest systemId '${m.systemId}' does not match system '${sys.systemId}'`
+        `manifest systemId '${formatSafeLabel(m.systemId)}' does not match system '${formatSafeLabel(sys.systemId)}'`
       );
     }
     if (m.profileId !== sys.profileId) {
       errors.push(
-        `manifest profileId '${m.profileId}' does not match system profile '${sys.profileId}'`
+        `manifest profileId '${formatSafeLabel(m.profileId)}' does not match system profile '${formatSafeLabel(sys.profileId)}'`
       );
     }
     if (
@@ -474,6 +474,9 @@ export function createCartridgeCatalog(entries = [], registry = null) {
       throw new TypeError("createCartridgeCatalog expects an array of manifest entries");
     }
     len = entries.length;
+    if (!Number.isSafeInteger(len) || len < 0) {
+      throw new TypeError("createCartridgeCatalog expects an array of manifest entries");
+    }
   } catch (err) {
     if (err instanceof TypeError) throw err;
     throw new TypeError("createCartridgeCatalog expects an array of manifest entries");

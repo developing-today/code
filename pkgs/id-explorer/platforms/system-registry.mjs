@@ -58,13 +58,15 @@ const ALLOWED_RUNTIME_KIND_SET = new Set(ALLOWED_RUNTIME_KINDS);
 const ALLOWED_COMPATIBILITY_TIER_SET = new Set(ALLOWED_COMPATIBILITY_TIERS);
 const CONFORMANCE_GATE_NAME = "id-platform-conformance";
 const CONFORMANCE_GATE_ISSUE = 21467;
+const CONTROL_OR_FORMAT_CHAR_RE = /[\p{Cc}\p{Cf}]/u;
 const PLACEHOLDER_EVIDENCE_TOKEN_RE =
-  /(?:^|[^a-z0-9])(?:none|todo|tbd|n\/a|pending|unknown|placeholder)(?:$|[^a-z0-9])/i;
+  /(?:^|[^a-z])(?:none|todo|tbd|n\/a|pending|unknown|placeholder)(?:$|[^a-z])/i;
 const CONFORMANCE_EVIDENCE_REF_RE =
   /(?:^|[^0-9])21467(?:$|[^0-9])|id-platform-conformance|platform_conformance/i;
 
 function isValidConformanceEvidenceRef(value) {
   if (typeof value !== "string") return false;
+  if (CONTROL_OR_FORMAT_CHAR_RE.test(value)) return false;
   const trimmed = value.trim();
   if (!trimmed || value.length > 256) return false;
   if (PLACEHOLDER_EVIDENCE_TOKEN_RE.test(trimmed)) return false;
@@ -477,7 +479,7 @@ export function validateSystemDescriptor(descriptor) {
       const expectsRoc = d.runtimeKind === "id-roc-platform";
       if (d.rocAppPlatform !== expectsRoc) {
         errors.push(
-          `runtimeKind '${d.runtimeKind}' requires rocAppPlatform === ${expectsRoc} (#32083)`
+          `runtimeKind '${formatSafeSystemIdLabel(d.runtimeKind)}' requires rocAppPlatform === ${expectsRoc} (#32083)`
         );
       }
     }
@@ -565,7 +567,7 @@ export function validateSystemDescriptor(descriptor) {
     }
   } else if (d.rocPlatformConformance !== undefined) {
     errors.push(
-      `runtimeKind '${d.runtimeKind}' must not include rocPlatformConformance (#32083)`
+      `runtimeKind '${formatSafeSystemIdLabel(d.runtimeKind)}' must not include rocPlatformConformance (#32083)`
     );
   }
 
@@ -583,7 +585,7 @@ export function validateSystemDescriptor(descriptor) {
         );
       } else if (!claimsRocPlatform && compat.tier === "id-roc-catalog") {
         errors.push(
-          `runtimeKind '${d.runtimeKind}' must not use compatibility.tier 'id-roc-catalog' (#32083)`
+          `runtimeKind '${formatSafeSystemIdLabel(d.runtimeKind)}' must not use compatibility.tier 'id-roc-catalog' (#32083)`
         );
       } else if (claimsRocPlatform && compat.tier !== "id-roc-catalog") {
         errors.push(

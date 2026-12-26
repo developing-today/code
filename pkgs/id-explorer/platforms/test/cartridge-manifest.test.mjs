@@ -378,4 +378,86 @@ test("createCartridgeCatalog enforces single-read TOCTOU on systemId and safely 
       }),
     /Failed looking up systemId in registry/,
   );
+
+  // 5. CH-1: pure JSON { toString: null, valueOf: null } on profileId/systemId and hostile systemDescriptor never throw raw TypeError.
+  const pureJsonBadProfile = JSON.parse(
+    JSON.stringify({ ...base, profileId: { toString: null, valueOf: null } }),
+  );
+  const pureJsonBadSystem = JSON.parse(
+    JSON.stringify({ ...base, systemId: { toString: null, valueOf: null } }),
+  );
+  const wasm4 = defaultRegistry.get("wasm4");
+  const badProfRes = validateCartridgeManifest(pureJsonBadProfile, wasm4);
+  assert.equal(badProfRes.ok, false);
+  assert.ok(badProfRes.errors.some((e) => e.includes("profileId")));
+  const badSysRes = validateCartridgeManifest(pureJsonBadSystem, wasm4);
+  assert.equal(badSysRes.ok, false);
+  assert.ok(badSysRes.errors.some((e) => e.includes("systemId")));
+
+  let catProfErr = null;
+  try {
+    createCartridgeCatalog([pureJsonBadProfile], defaultRegistry);
+  } catch (e) {
+    catProfErr = e;
+  }
+  assert.ok(catProfErr instanceof Error);
+  assert.notEqual(catProfErr.name, "TypeError", `pure JSON profileId must not leak TypeError: ${catProfErr.message}`);
+  assert.match(catProfErr.message, /Invalid cartridge manifest/);
+
+  const { proxy: revVal, revoke: revokeVal } = Proxy.revocable({}, {});
+  revokeVal();
+  const throwingToString = {
+    toString() {
+      throw new Error("toString_bomb");
+    },
+  };
+  for (const hostileSys of [
+    { systemId: Symbol("x"), profileId: "wasm4-v1" },
+    { systemId: "wasm4", profileId: Object.create(null) },
+    { systemId: "wasm4", profileId: revVal },
+    { systemId: throwingToString, profileId: "wasm4-v1" },
+    { systemId: "wasm4", profileId: throwingToString },
+  ]) {
+    const res = validateCartridgeManifest(base, hostileSys);
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.length >= 1);
+
+    let regErr = null;
+    try {
+      createCartridgeCatalog([base], { get: () => hostileSys });
+    } catch (e) {
+      regErr = e;
+    }
+    assert.ok(regErr instanceof Error);
+    assert.notEqual(regErr.name, "TypeError", `hostile systemDescriptor must not leak TypeError: ${regErr.message}`);
+    assert.match(regErr.message, /Invalid cartridge manifest/);
+  }
+
+  // 6. CH-3: Proxy entries with hostile .length (NaN, -1, Symbol, throwing valueOf) fail closed with TypeError.
+  for (const badLen of [
+    Number.NaN,
+    -1,
+    Number.POSITIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+    Symbol("len"),
+    {
+      valueOf() {
+        throw new Error("valof_boom");
+      },
+    },
+  ]) {
+    const hostileEntries = new Proxy([base], {
+      get(target, prop, receiver) {
+        if (prop === "length") return badLen;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    assert.throws(
+      () => createCartridgeCatalog(hostileEntries, defaultRegistry),
+      (err) =>
+        err instanceof TypeError &&
+        err.message === "createCartridgeCatalog expects an array of manifest entries",
+      `hostile entries.length (${typeof badLen === "symbol" ? "symbol" : String(badLen)}) must throw domain TypeError`,
+    );
+  }
 });

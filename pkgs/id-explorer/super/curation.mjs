@@ -115,9 +115,17 @@ export function rotateArcade(sql,key,before,next) {
   return {rev:next.rev,value}
 }
 
+const NON_GAME_KINDS=new Set(['cartridge-machine','fixture-subset','platform','fixture','id-roc-platform'])
+
 function cabinetGame(item) {
   if(!valid(item?.id)||item.hidden||item.namespace && item.namespace!=='id') return null
   if(item.degraded===true||item.playable===false||item.qualityTier==='utility') return null
+  if(
+    NON_GAME_KINDS.has(item.kind)||
+    NON_GAME_KINDS.has(item.runtimeKind)||
+    NON_GAME_KINDS.has(item.programKind)||
+    (item.rocAppPlatform===false&&(item.runtimeKind==='cartridge-machine'||item.runtimeKind==='fixture-subset'))
+  ) return null
   if(item.category==null ? !knownGames.has(item.id) : item.category!=='game') return null
   if(!hasArcadeControls(item)) return null
   if(item.id==='lanterns') return {id:'lanterns',title:'Lanterns'}
