@@ -92,7 +92,7 @@ proptest! {
             prop_assert!(false, "signed manifest must file cleanly");
             return Ok(());
         };
-        prop_assert_eq!(filed, digest);
+        prop_assert_eq!(&filed, &digest);
         if let Some(entry) = registry.fetch_by_digest(&filed) {
             prop_assert_eq!(entry.state, LifecycleState::Filed);
         } else {
