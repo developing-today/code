@@ -328,24 +328,19 @@ function agree(app, ref, label) {
   assert.equal(app.view(), view(ref), `${label}: view`);
   checked++;
 }
-// A rejected command tapes "invalid" so its message replays; the play
-// state and its hash stay the same.
-const played = (text) => {
-  const doc = JSON.parse(text);
-  doc.history = doc.history.filter((entry) => entry !== "invalid");
-  return JSON.stringify(doc);
-};
-const invalids = (text) => JSON.parse(text).history.filter((entry) => entry === "invalid").length;
+// A refused command says so and tapes its canonical form (or "invalid"),
+// so the same message replays; the play state and its hash stay the same.
 function step(app, ref, cmd, label) {
-  const raw = app.snapshot();
-  const before = played(raw);
+  const before = JSON.parse(app.snapshot());
   app.update(1, cmd);
   const next = apply(ref, cmd);
-  if (!next) assert.equal(played(app.snapshot()), before, `${label}: rejected ${cmd} changed state`);
-  // A rejected command now explains itself and may tape "invalid"; the
-  // reference keeps that message and tape count and nothing else.
-  const taped = (ref.taped || 0) + invalids(app.snapshot()) - invalids(raw);
-  return next || { ...ref, message: app.records().message, taped };
+  if (next) return next;
+  const after = JSON.parse(app.snapshot());
+  assert.deepEqual(after.history.slice(0, -1), before.history, `${label}: refused ${cmd} changed the tape`);
+  assert.equal(after.history.length, before.history.length + 1, `${label}: refused ${cmd} should tape one entry`);
+  assert.equal(after.hash, before.hash, `${label}: refused ${cmd} changed state`);
+  assert.match(app.records().message, /not legal|not understood|unknown|hint/i, `${label}: refused ${cmd} should say so`);
+  return { ...ref, message: app.records().message, taped: (ref.taped || 0) + 1 };
 }
 
 const NOISE = ["", "fly", "pickup ZZ", "meld /", "discard", "as p5", "draw draw", "next", "meld 2C", "as spectator", "as turn", "as p1", "as p3"];
