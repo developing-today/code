@@ -73,7 +73,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("serialize ReplicaPlacement: {err}")))?;
         let back: ReplicaPlacement = serde_json::from_str(&encoded)
             .map_err(|err| TestCaseError::fail(format!("deserialize ReplicaPlacement: {err}")))?;
-        prop_assert_eq!(back, placement);
+        prop_assert_eq!(back, placement.clone());
 
         let hosted = HostedReplicaStatus::from_placement(&placement);
         prop_assert_eq!(hosted.name.as_str(), name.as_str());
