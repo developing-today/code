@@ -89,5 +89,10 @@ roc check pkgs/id/apps/ember-quest/stdio/main.roc
 roc check pkgs/id/apps/ember-quest/web/main.roc
 roc test pkgs/id/apps/ember-quest/game/main.roc
 roc test pkgs/id/apps/ember-quest/stdio/main.roc
+bash pkgs/id/apps/ember-quest/program/build.sh
+bash pkgs/id/apps/ember-quest/web/build.sh
+bash pkgs/id/apps/ember-quest/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_ux_conformance.py --check --json
 ```
+
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`; `game/Game.roc` contains 47 inline `expect` checks and `stdio/main.roc` contains 16 inline `expect` checks.
