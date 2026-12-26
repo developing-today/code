@@ -36,7 +36,17 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -460,7 +470,20 @@ export function parseTapOutput(tapText, { tier, file, absFile = null, exitStatus
       file,
       name: `${file} (process exit ${exitStatus})`,
       kind: "error",
-      error: (stderr || tapText || `node --test exited with status ${exitStatus}`).trim().slice(0, 600),
+      error: (stderr || tapText || `node test exited with status ${exitStatus}`).trim().slice(0, 600),
+    });
+  }
+
+  // Fail closed if Node exited 0 without emitting the authoritative '# tests <N>' completion trailer
+  // (e.g., process.exit(0) terminated mid-suite before remaining tests executed).
+  if (exitStatus === 0 && summary.total === null && total > 0) {
+    failed = Math.max(failed, 1);
+    failures.push({
+      tier,
+      file,
+      name: "<incomplete-tap>",
+      kind: "error",
+      error: "Incomplete TAP stream (missing '# tests <N>' summary trailer)",
     });
   }
 
@@ -519,7 +542,7 @@ function sendSignalToProcessGroup(pid, sig) {
 
 async function terminateProcessGroup(pid, graceMs = CHILD_KILL_GRACE_MS) {
   if (typeof pid !== "number" || pid <= 0) return;
-  // Phase 1: Signal the direct node --test child first so it forwards SIGTERM cleanly to
+  // Phase 1: Signal the direct node test child first so it forwards SIGTERM cleanly to
   // the test worker (allowing Playwright browser.close() and build teardown to remove temp dirs
   // without raw-killing Chromium mid-cleanup).
   try {
@@ -552,19 +575,59 @@ async function terminateProcessGroup(pid, graceMs = CHILD_KILL_GRACE_MS) {
 
 function runNodeTestFile(absFile, { cwd, env, signal = null }) {
   if (signal?.aborted) {
-    return Promise.resolve({ status: null, signal: "SIGTERM", stdout: "", stderr: "" });
+    return Promise.resolve({
+      status: null,
+      signal: "SIGTERM",
+      stdout: "",
+      stderr: "",
+      tapOutput: "",
+    });
   }
+
+  const tapDir = mkdtempSync(path.join(os.tmpdir(), "e2e-runner-tap-"));
+  const tapFile = path.join(tapDir, "report.tap");
+  let tapDirRemoved = false;
+  const cleanupTapDir = () => {
+    if (tapDirRemoved) return;
+    tapDirRemoved = true;
+    process.off("exit", cleanupTapDir);
+    try {
+      rmSync(tapDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup of ephemeral TAP directory.
+    }
+  };
+  process.once("exit", cleanupTapDir);
+
   return new Promise((resolve) => {
-    const child = spawn(
-      process.execPath,
-      ["--test-reporter=tap", absFile],
-      {
-        cwd,
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: process.platform !== "win32",
-      },
-    );
+    let child;
+    try {
+      child = spawn(
+        process.execPath,
+        [
+          "--test-reporter=tap",
+          `--test-reporter-destination=${tapFile}`,
+          absFile,
+        ],
+        {
+          cwd,
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+          detached: process.platform !== "win32",
+        },
+      );
+    } catch (spawnErr) {
+      cleanupTapDir();
+      const msg = spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
+      resolve({
+        status: null,
+        signal: null,
+        stdout: "",
+        stderr: msg,
+        tapOutput: "",
+      });
+      return;
+    }
 
     const childPid = child.pid;
     const stdoutChunks = [];
@@ -595,7 +658,9 @@ function runNodeTestFile(absFile, { cwd, env, signal = null }) {
 
     const onAbort = () => {
       if (!terminatePromise && typeof childPid === "number" && childPid > 0) {
-        terminatePromise = terminateProcessGroup(childPid).finally(() => {
+        const killRun = terminateProcessGroup(childPid);
+        terminatePromise = killRun;
+        void killRun.finally(() => {
           if (!settled) {
             child.stdout?.destroy();
             child.stderr?.destroy();
@@ -619,10 +684,22 @@ function runNodeTestFile(absFile, { cwd, env, signal = null }) {
       if (signal) {
         signal.removeEventListener("abort", onAbort);
       }
-      if (terminatePromise) {
-        await terminatePromise;
-      } else if (signal?.aborted && typeof childPid === "number" && childPid > 0) {
-        await terminateProcessGroup(childPid);
+      let tapOutput = "";
+      try {
+        if (terminatePromise) {
+          await terminatePromise;
+        } else if (signal?.aborted && typeof childPid === "number" && childPid > 0) {
+          await terminateProcessGroup(childPid);
+        }
+        if (existsSync(tapFile)) {
+          try {
+            tapOutput = readFileSync(tapFile, "utf8");
+          } catch {
+            tapOutput = "";
+          }
+        }
+      } finally {
+        cleanupTapDir();
       }
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       let stderr = Buffer.concat(stderrChunks).toString("utf8");
@@ -635,6 +712,7 @@ function runNodeTestFile(absFile, { cwd, env, signal = null }) {
         signal: sig ?? null,
         stdout,
         stderr,
+        tapOutput,
       });
     };
 
@@ -733,12 +811,12 @@ export async function runE2eSuite({
       });
       if (signal?.aborted) break;
 
-      const parsed = parseTapOutput(res.stdout, {
+      const parsed = parseTapOutput(res.tapOutput, {
         tier: tierKey,
         file: fileName,
         absFile,
         exitStatus: res.status ?? 1,
-        stderr: res.stderr,
+        stderr: res.stderr || res.stdout,
       });
 
       tierStats.total += parsed.total;

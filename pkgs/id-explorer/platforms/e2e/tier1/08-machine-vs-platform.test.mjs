@@ -378,10 +378,22 @@ function isContainedRegularFile(baseDir, candidate, fallbackAllowedRoot = null, 
         ? realpathSync(allowedRepoRoot)
         : null;
 
-    const baseContained =
-      !realRepoRoot ||
-      isLexicallyWithin(realRepoRoot, realBase) ||
-      (realFallback !== null && isLexicallyWithin(realFallback, realBase));
+    let baseContained = true;
+    if (allowedRepoRoot !== null) {
+      if (!realRepoRoot) {
+        baseContained = false;
+      } else {
+        const relFromRepo = path.relative(path.resolve(allowedRepoRoot), resolvedBase);
+        if (relFromRepo.startsWith("..") || path.isAbsolute(relFromRepo)) {
+          baseContained = false;
+        } else {
+          const expectedRealBase = path.resolve(realRepoRoot, relFromRepo);
+          baseContained =
+            isLexicallyWithin(expectedRealBase, realBase) ||
+            (realFallback !== null && isLexicallyWithin(realFallback, realBase));
+        }
+      }
+    }
 
     if (baseContained && isLexicallyWithin(realBase, realCand)) {
       return true;
@@ -736,6 +748,28 @@ async function startIssue32083ExplorerServer(root, launchpadWasmBytes) {
 
         const direct = path.resolve(explorerRoot, relFile);
         if (isContainedRegularFile(explorerRoot, direct, harnessExplorerRoot, root)) {
+          let blockedReal = false;
+          try {
+            const realDirect = realpathSync(direct);
+            const realExplorerRoot = existsSync(explorerRoot) ? realpathSync(explorerRoot) : null;
+            const realHarnessExplorerRoot = existsSync(harnessExplorerRoot)
+              ? realpathSync(harnessExplorerRoot)
+              : null;
+            const isRealPathBlocked = (rootDir) => {
+              if (!rootDir || !isLexicallyWithin(rootDir, realDirect)) return false;
+              const realRel = path.relative(rootDir, realDirect).split(path.sep).join("/");
+              return isBlockedExplorerRelFile(realRel);
+            };
+            blockedReal =
+              isRealPathBlocked(realExplorerRoot) || isRealPathBlocked(realHarnessExplorerRoot);
+          } catch {
+            blockedReal = true;
+          }
+          if (blockedReal) {
+            res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end(`Not found: ${pathname}`);
+            return;
+          }
           serveFile(res, direct);
           return;
         }
@@ -1760,6 +1794,17 @@ test(
       for (const fixId of EXPECTED_5_FIXTURE_SUBSETS) {
         await selectCardAndWait(fixId);
         const detailText = await page.locator("#detail").innerText();
+        const detailTags = (await page.locator("#detail .tags").first().innerText()).trim();
+        assert.match(
+          detailTags,
+          /Examples & Fixtures/i,
+          `${fixId} #detail .tags must show Examples & Fixtures, got: ${detailTags}`,
+        );
+        assert.doesNotMatch(
+          detailTags,
+          /ID\/Roc app platform|Browser platform|Platform previews?\b/i,
+          `${fixId} #detail .tags must not claim ID/Roc app platform, Browser platform, or Platform preview(s): ${detailTags}`,
+        );
         assert.match(detailText, /Fixture preview/i, `${fixId} #detail must show Fixture preview`);
         assert.doesNotMatch(
           detailText,
@@ -1770,6 +1815,11 @@ test(
           detailText,
           /Platform previews?\b/i,
           `${fixId} #detail must not claim Platform preview(s)`,
+        );
+        assert.doesNotMatch(
+          detailText,
+          /(?<!not an )id\/roc app platform/i,
+          `${fixId} #detail must not contain unnegated 'ID/Roc app platform' claim`,
         );
         assert.ok(
           detailText.includes(disclosureSentence),
@@ -1823,6 +1873,51 @@ test(
           `${fixId} Compatibility table must include non-empty Compatibility scope`,
         );
       }
+
+      // Exercise Store #search input on the All tab (verifies runtimeKind search UX in matches()).
+      const allCardIdsBeforeSearch = await readCardIds();
+      const searchInput = page.locator("#search");
+      await searchInput.fill("cartridge-machine");
+      await page.waitForFunction(
+        (prevCount) => document.querySelectorAll("#cards button[data-id]").length !== prevCount,
+        allCardIdsBeforeSearch.length,
+        { timeout: 5000 },
+      );
+      assert.deepEqual(
+        await readCardIds(),
+        [...EXPECTED_2_CARTRIDGE_PREVIEWS],
+        "Store #search 'cartridge-machine' must list strictly chip-8 and wasm-4",
+      );
+
+      await searchInput.fill("fixture-subset");
+      await page.waitForFunction(
+        (prevIds) => {
+          const cur = [...document.querySelectorAll("#cards button[data-id]")]
+            .map((n) => n.dataset.id)
+            .sort()
+            .join(",");
+          return cur !== prevIds;
+        },
+        EXPECTED_2_CARTRIDGE_PREVIEWS.join(","),
+        { timeout: 5000 },
+      );
+      assert.deepEqual(
+        await readCardIds(),
+        [...EXPECTED_5_FIXTURE_SUBSETS],
+        "Store #search 'fixture-subset' must list strictly the 5 fixture-subset listings",
+      );
+
+      await searchInput.fill("");
+      await page.waitForFunction(
+        (expectedCount) => document.querySelectorAll("#cards button[data-id]").length === expectedCount,
+        allCardIdsBeforeSearch.length,
+        { timeout: 5000 },
+      );
+      assert.deepEqual(
+        await readCardIds(),
+        allCardIdsBeforeSearch,
+        "Clearing Store #search must restore all listings on the All tab",
+      );
 
       // Category grouping via All apps directory (#directory-category & #directory-list).
       await page.locator("#all-apps").click();
@@ -1949,25 +2044,38 @@ test(
         );
       }
 
-      // Genuine ID/Roc platform sanity check (roc-world).
-      await selectCardAndWait("roc-world");
-      const rocWorldDetail = await page.locator("#detail").innerText();
-      assert.doesNotMatch(
-        rocWorldDetail,
-        /Not an ID\/Roc app platform/i,
-        "roc-world #detail must not claim 'Not an ID/Roc app platform'",
-      );
-      assert.equal(
-        (await page.locator("#detail .launch-guide .edition").innerText()).trim(),
-        "Browser platform",
-        "roc-world launchGuide edition must be Browser platform",
-      );
-      const { facts: rocWorldCompat } = await readCompatFacts();
-      assert.equal(
-        rocWorldCompat["ID/Roc app platform"],
-        undefined,
-        "roc-world Compatibility table must not mark it as non-platform",
-      );
+      // Genuine ID/Roc platform #detail checks across representative platforms (roc-world, roc-html, roc-stdio).
+      for (const platId of ["roc-world", "roc-html", "roc-stdio"]) {
+        await selectCardAndWait(platId);
+        const platDetail = await page.locator("#detail").innerText();
+        assert.doesNotMatch(
+          platDetail,
+          /Not an ID\/Roc app platform/i,
+          `${platId} #detail must not claim 'Not an ID/Roc app platform'`,
+        );
+        assert.doesNotMatch(
+          platDetail,
+          /Cartridge machine|Fixture preview/i,
+          `${platId} #detail must not claim Cartridge machine or Fixture preview`,
+        );
+        const platDetailTags = (await page.locator("#detail .tags").first().innerText()).trim();
+        assert.match(
+          platDetailTags,
+          /Platforms/i,
+          `${platId} #detail .tags must show Platforms, got: ${platDetailTags}`,
+        );
+        assert.equal(
+          (await page.locator("#detail .launch-guide .edition").innerText()).trim(),
+          "Browser platform",
+          `${platId} launchGuide edition must be Browser platform`,
+        );
+        const { facts: platCompat } = await readCompatFacts();
+        assert.equal(
+          platCompat["ID/Roc app platform"],
+          undefined,
+          `${platId} Compatibility table must not mark it as non-platform`,
+        );
+      }
 
       // Cartridge machines tab lists ONLY chip-8 and wasm-4 with honest cards & #detail drawers.
       await machineTab.click();
@@ -1998,6 +2106,17 @@ test(
 
         await selectCardAndWait(machineId);
         const detailText = await page.locator("#detail").innerText();
+        const detailTags = (await page.locator("#detail .tags").first().innerText()).trim();
+        assert.match(
+          detailTags,
+          /Cartridge machines/i,
+          `${machineId} #detail .tags must show Cartridge machines, got: ${detailTags}`,
+        );
+        assert.doesNotMatch(
+          detailTags,
+          /ID\/Roc app platform|Browser platform|Platform previews?\b/i,
+          `${machineId} #detail .tags must not claim ID/Roc app platform, Browser platform, or Platform preview(s): ${detailTags}`,
+        );
         assert.match(
           detailText,
           /Cartridge machine runtime/i,
@@ -2012,6 +2131,11 @@ test(
           detailText,
           /Platform previews?\b/i,
           `${machineId} #detail must not claim Platform preview(s)`,
+        );
+        assert.doesNotMatch(
+          detailText,
+          /(?<!not an )id\/roc app platform/i,
+          `${machineId} #detail must not contain unnegated 'ID/Roc app platform' claim`,
         );
         assert.ok(
           detailText.includes(disclosureSentence),
@@ -2155,6 +2279,46 @@ test(
           clsMatchRe: /^ID\/Roc app platform\b/,
           expectReady: false,
         },
+        {
+          id: "roc-world-pure",
+          targetRe: /Plaza ABI v1\s*·\s*Local session/i,
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: "true",
+          clsMatchRe: /^ID\/Roc app platform\b/,
+          expectReady: false,
+        },
+        {
+          id: "roc-gopher",
+          targetRe: /Gopher\s*·\s*Local session/i,
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: "true",
+          clsMatchRe: /^ID\/Roc app platform\b/,
+          expectReady: false,
+        },
+        {
+          id: "roc-gemini",
+          targetRe: /Gemini\s*·\s*Local session/i,
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: "true",
+          clsMatchRe: /^ID\/Roc app platform\b/,
+          expectReady: false,
+        },
+        {
+          id: "roc-telnet",
+          targetRe: /Telnet\s*·\s*Local session/i,
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: "true",
+          clsMatchRe: /^ID\/Roc app platform\b/,
+          expectReady: false,
+        },
+        {
+          id: "roc-ssh",
+          targetRe: /SSH\s*·\s*Local session/i,
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: "true",
+          clsMatchRe: /^ID\/Roc app platform\b/,
+          expectReady: false,
+        },
       ];
 
       for (const spec of previewExpectations) {
@@ -2250,15 +2414,21 @@ test(
         }
 
         if (spec.consoleHref) {
+          const consoleLink = page.locator(`#actions a[href="${spec.consoleHref}"]`);
           assert.equal(
-            await page.locator(`#actions a[href="${spec.consoleHref}"]`).count(),
+            await consoleLink.count(),
             1,
             `${spec.id} preview missing console link ${spec.consoleHref}`,
+          );
+          assert.equal(
+            await consoleLink.isVisible(),
+            true,
+            `${spec.id} preview console link ${spec.consoleHref} must be visible`,
           );
         }
       }
 
-      // 8th representative ID: flock-roc launches dedicated flight/flock-view/live.html redirect.
+      // Final representative ID: flock-roc launches dedicated flight/flock-view/live.html redirect.
       await page.goto(`${server.origin}/try/platforms/?id=flock-roc`, {
         waitUntil: "domcontentloaded",
         timeout: 20000,
