@@ -28,13 +28,27 @@ export interface OAuthEnv {
 
 export const ISSUER = "https://mcpx.security.cab";
 export const RESOURCE = "https://mcpx.security.cab/mcp";
+export const ALLOWED_RESOURCES = [RESOURCE] as const;
 export const SCOPE = "mcpx";
+export const SCOPES_SUPPORTED = [
+  "mcpx",
+  "fleet:read",
+  "fleet:queue",
+  "fleet:test",
+  "fleet:pr:write",
+  "fleet:pr:merge",
+] as const;
 export const OWNER_EMAIL = "drewrypope@gmail.com";
 
-const CODE_TTL_S = 600;
-const PENDING_TTL_S = 600;
-const ACCESS_TOKEN_TTL_S = 3600;
-const REFRESH_TOKEN_TTL_S = 30 * 24 * 3600;
+export const CODE_TTL_S = 600;
+export const PENDING_TTL_S = 600;
+export const ACCESS_TOKEN_TTL_S = 3600;
+export const MAX_ACCESS_TOKEN_TTL_S = 24 * 3600;
+export const REFRESH_TOKEN_TTL_S = 30 * 24 * 3600;
+// Revocation and replay markers must outlive any refresh token in the family.
+export const REVOCATION_TTL_S = REFRESH_TOKEN_TTL_S + 3600;
+export const BOOTSTRAP_DEFAULT_TTL_S = 300;
+export const BOOTSTRAP_MAX_TTL_S = 900;
 
 interface ClientRecord {
   client_name?: string;
@@ -50,7 +64,14 @@ interface PendingRecord {
   redirect_uri: string;
   state?: string;
   scope: string;
+  resource: string;
   code_challenge: string;
+  seat: string;
+  agent_id?: string;
+  repos: string[];
+  installations: string[];
+  capabilities: string[];
+  token_ttl_s: number;
 }
 
 interface CodeRecord {
@@ -58,24 +79,93 @@ interface CodeRecord {
   redirect_uri: string;
   code_challenge: string;
   scope: string;
+  resource: string;
+  seat: string;
+  agent_id: string;
+  repos: string[];
+  installations: string[];
+  capabilities: string[];
+  family_id: string;
+  token_ttl_s: number;
   exp: number;
 }
 
-interface TokenRecord {
+export interface TokenRecord {
   client_id: string;
+  agent_id: string;
+  seat: string;
+  resource: string;
   scope: string;
-  exp: number;
+  repos: string[];
+  installations: string[];
+  capabilities: string[];
+  family_id: string;
+  issued_at: number;
+  expires_at: number;
+  revoked_at?: number;
+  token_ttl_s?: number;
+  // Legacy pre-M4 field compatibility.
+  exp?: number;
 }
 
-function json(body: unknown, status = 200): Response {
+export interface AgentRecord {
+  agent_id: string;
+  status: "active" | "revoked";
+  client_id: string;
+  seat: string;
+  repos: string[];
+  installations: string[];
+  capabilities: string[];
+  scope: string;
+  resource: string;
+  family_id: string;
+  created_at: number;
+  revoked_at?: number;
+}
+
+interface BootstrapRecord {
+  client_id: string;
+  agent_id: string;
+  seat: string;
+  repos: string[];
+  installations: string[];
+  capabilities: string[];
+  scope: string;
+  resource: string;
+  family_id: string;
+  token_ttl_s: number;
+  issued_at: number;
+  expires_at: number;
+  used: boolean;
+}
+
+interface UsedMarker {
+  family_id: string;
+  agent_id?: string;
+  client_id?: string;
+  used_at: number;
+}
+
+interface RevokedMarker {
+  revoked_at: number;
+  agent_id?: string;
+  family_id?: string;
+  reason?: string;
+}
+
+export type AuthResult =
+  | { ok: true; token: TokenRecord; tokenHash: string; source: "oauth" | "machine_bearer" }
+  | { ok: false; reason: string; status: 401 | 403; error: "invalid_token" | "invalid_target" };
+
+function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...extraHeaders },
   });
 }
 
 function oauthError(error: string, description: string, status = 400): Response {
-  return json({ error, error_description: description }, status);
+  return json({ error, error_description: description }, status, { "cache-control": "no-store" });
 }
 
 const encoder = new TextEncoder();
@@ -126,13 +216,196 @@ export function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+// ---------------------------------------------------------------------------
+// Grant & RFC 8707 parameter validators (F18, F19, F22).
+
+const SUPPORTED_SCOPE_SET = new Set<string>(SCOPES_SUPPORTED);
+const REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const INSTALLATION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const AGENT_ID_PATTERN = /^agt_[A-Za-z0-9_-]{6,64}$/;
+const CAPABILITY_NS_PATTERN = /^ns:[A-Za-z0-9_-]{1,64}$/;
+const CAPABILITY_FLEET_PATTERN = /^fleet(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/;
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+
+export function validateResource(
+  raw: string | null | undefined,
+): { ok: true; resource: string } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw === "") {
+    return { ok: true, resource: RESOURCE };
+  }
+  if (raw.includes("?") || raw.includes("#")) {
+    return { ok: false, error: "resource must not include query or fragment components" };
+  }
+  if (!(ALLOWED_RESOURCES as readonly string[]).includes(raw)) {
+    return { ok: false, error: `unsupported resource audience; expected "${RESOURCE}"` };
+  }
+  return { ok: true, resource: raw };
+}
+
+function validateScopes(
+  raw: string | null | undefined,
+  defaultToMcpx = true,
+): { ok: true; scopes: string[]; scope: string } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw.trim() === "") {
+    if (defaultToMcpx) return { ok: true, scopes: [SCOPE], scope: SCOPE };
+    return { ok: false, error: "scope is required" };
+  }
+  const seen = new Set<string>();
+  const scopes: string[] = [];
+  for (const part of raw.trim().split(/\s+/)) {
+    if (!part) continue;
+    if (!SUPPORTED_SCOPE_SET.has(part)) {
+      return { ok: false, error: `unsupported scope "${part}"` };
+    }
+    if (!seen.has(part)) {
+      seen.add(part);
+      scopes.push(part);
+    }
+  }
+  if (scopes.length === 0) {
+    return defaultToMcpx
+      ? { ok: true, scopes: [SCOPE], scope: SCOPE }
+      : { ok: false, error: "scope must not be empty" };
+  }
+  return { ok: true, scopes, scope: scopes.join(" ") };
+}
+
+function parseListInput(raw: unknown): { ok: true; items: string[] } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw === "") {
+    return { ok: true, items: [] };
+  }
+  let rawItems: unknown[];
+  if (Array.isArray(raw)) {
+    rawItems = raw;
+  } else if (typeof raw === "string") {
+    rawItems = raw.split(/[,\s]+/);
+  } else {
+    return { ok: false, error: "expected string array or comma-separated string" };
+  }
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const entry of rawItems) {
+    if (typeof entry !== "string") return { ok: false, error: "list entries must be strings" };
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      items.push(trimmed);
+    }
+  }
+  return { ok: true, items };
+}
+
+function validateRepos(raw: unknown): { ok: true; repos: string[] } | { ok: false; error: string } {
+  const parsed = parseListInput(raw);
+  if (!parsed.ok) return { ok: false, error: `invalid repos: ${parsed.error}` };
+  if (parsed.items.length > 50) return { ok: false, error: "repos list exceeds maximum of 50 entries" };
+  for (const repo of parsed.items) {
+    if (repo.includes("*") || repo.includes("..") || !REPO_PATTERN.test(repo)) {
+      return { ok: false, error: `invalid repo "${repo}"; expected exact owner/repo without wildcards` };
+    }
+  }
+  return { ok: true, repos: parsed.items };
+}
+
+function validateInstallations(
+  raw: unknown,
+): { ok: true; installations: string[] } | { ok: false; error: string } {
+  const parsed = parseListInput(raw);
+  if (!parsed.ok) return { ok: false, error: `invalid installations: ${parsed.error}` };
+  if (parsed.items.length > 50) return { ok: false, error: "installations list exceeds maximum of 50 entries" };
+  for (const id of parsed.items) {
+    if (id.includes("*") || !INSTALLATION_PATTERN.test(id)) {
+      return { ok: false, error: `invalid installation id "${id}"` };
+    }
+  }
+  return { ok: true, installations: parsed.items };
+}
+
+function isValidCapability(cap: string): boolean {
+  if (cap === "*" || cap === "ns:*" || cap.includes("..")) return false;
+  if (cap === "mcpx:discovery" || cap === "mcpx:bridge:*") return true;
+  if (CAPABILITY_NS_PATTERN.test(cap)) return true;
+  if (CAPABILITY_FLEET_PATTERN.test(cap) && cap !== "fleet") return true;
+  return false;
+}
+
+function validateCapabilities(
+  raw: unknown,
+): { ok: true; capabilities: string[] } | { ok: false; error: string } {
+  const parsed = parseListInput(raw);
+  if (!parsed.ok) return { ok: false, error: `invalid capabilities: ${parsed.error}` };
+  if (parsed.items.length > 100) return { ok: false, error: "capabilities list exceeds maximum of 100 entries" };
+  for (const cap of parsed.items) {
+    if (!isValidCapability(cap)) {
+      return { ok: false, error: `invalid or unsupported capability "${cap}"` };
+    }
+  }
+  return { ok: true, capabilities: parsed.items };
+}
+
+function validateSeat(
+  raw: unknown,
+  fallback: string,
+  required = false,
+): { ok: true; seat: string } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw === "") {
+    if (required) return { ok: false, error: "seat is required" };
+    return { ok: true, seat: fallback.slice(0, 128) || "oauth-client" };
+  }
+  if (typeof raw !== "string") return { ok: false, error: "seat must be a string" };
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    if (required) return { ok: false, error: "seat must not be empty" };
+    return { ok: true, seat: fallback.slice(0, 128) || "oauth-client" };
+  }
+  if (trimmed.length > 128 || CONTROL_CHARS.test(trimmed)) {
+    return { ok: false, error: "seat must be at most 128 printable characters" };
+  }
+  return { ok: true, seat: trimmed };
+}
+
+function validateAgentId(
+  raw: unknown,
+): { ok: true; agent_id: string | undefined } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw === "") {
+    return { ok: true, agent_id: undefined };
+  }
+  if (typeof raw !== "string" || !AGENT_ID_PATTERN.test(raw)) {
+    return { ok: false, error: 'agent_id must match "agt_<6..64 id chars>"' };
+  }
+  return { ok: true, agent_id: raw };
+}
+
+function validateTtlSeconds(
+  raw: unknown,
+  defaultTtl: number,
+  maxTtl: number,
+): { ok: true; ttl: number } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw === "") {
+    return { ok: true, ttl: defaultTtl };
+  }
+  let parsed: number;
+  if (typeof raw === "number") {
+    parsed = raw;
+  } else if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
+    parsed = Number(raw.trim());
+  } else {
+    return { ok: false, error: "ttl_seconds must be a positive integer" };
+  }
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    return { ok: false, error: "ttl_seconds must be a positive integer" };
+  }
+  return { ok: true, ttl: Math.min(parsed, maxTtl) };
 }
 
 // ---------------------------------------------------------------------------
@@ -143,7 +416,7 @@ export function protectedResourceMetadata(): Response {
     resource: RESOURCE,
     authorization_servers: [ISSUER],
     bearer_methods_supported: ["header"],
-    scopes_supported: [SCOPE],
+    scopes_supported: [...SCOPES_SUPPORTED],
   });
 }
 
@@ -153,12 +426,15 @@ export function authorizationServerMetadata(): Response {
     authorization_endpoint: `${ISSUER}/authorize`,
     token_endpoint: `${ISSUER}/token`,
     registration_endpoint: `${ISSUER}/register`,
+    revocation_endpoint: `${ISSUER}/revoke`,
+    revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: [SCOPE],
-    service_documentation: "https://github.com/developing-today/code/issues/13657",
+    scopes_supported: [...SCOPES_SUPPORTED],
+    resource: RESOURCE,
+    service_documentation: "https://github.com/developing-today/code/issues/32235",
   });
 }
 
@@ -320,7 +596,14 @@ export async function verifyAccessAssertion(request: Request, env: OAuthEnv): Pr
 }
 
 // ---------------------------------------------------------------------------
-// Authorization endpoint (approval page + decision).
+// Agent identity & revocation helpers (F19, F21).
+
+const CONSENT_SECURITY_HEADERS: Record<string, string> = {
+  "content-type": "text/html; charset=utf-8",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+  "x-content-type-options": "nosniff",
+  "cache-control": "no-store",
+};
 
 function authorizeErrorPage(status: number, message: string): Response {
   const html = `<!doctype html>
@@ -329,14 +612,72 @@ function authorizeErrorPage(status: number, message: string): Response {
 <h1>mcpx</h1>
 <p>${escapeHtml(message)}</p>
 </body></html>`;
-  return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8" } });
+  return new Response(html, { status, headers: CONSENT_SECURITY_HEADERS });
 }
 
 function redirectWithParams(redirectUri: string, params: Record<string, string>): Response {
   const url = new URL(redirectUri);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  return new Response(null, { status: 302, headers: { location: url.toString() } });
+  return new Response(null, {
+    status: 302,
+    headers: { location: url.toString(), "cache-control": "no-store" },
+  });
 }
+
+async function burnFamily(
+  env: OAuthEnv,
+  familyId: string,
+  agentId: string | undefined,
+  reason: string,
+): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  if (familyId) {
+    const marker: RevokedMarker = { revoked_at: now, agent_id: agentId, family_id: familyId, reason };
+    await env.OAUTH_KV.put(`revoked_family:${familyId}`, JSON.stringify(marker), {
+      expirationTtl: REVOCATION_TTL_S,
+    });
+  }
+  if (agentId) {
+    const agent = await env.OAUTH_KV.get<AgentRecord>(`agent:${agentId}`, "json");
+    if (agent) {
+      agent.status = "revoked";
+      agent.revoked_at = now;
+      await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agent));
+    }
+  }
+}
+
+async function isFamilyOrAgentRevoked(
+  env: OAuthEnv,
+  familyId: string | undefined,
+  agentId: string | undefined,
+): Promise<string | null> {
+  if (!familyId) return "token missing family identity";
+  const revokedFamily = await env.OAUTH_KV.get<RevokedMarker>(`revoked_family:${familyId}`, "json");
+  if (revokedFamily) return "token family revoked";
+  if (agentId) {
+    const agent = await env.OAUTH_KV.get<AgentRecord>(`agent:${agentId}`, "json");
+    if (agent && (agent.status === "revoked" || agent.revoked_at !== undefined)) {
+      return "agent identity revoked";
+    }
+  }
+  return null;
+}
+
+function formatTtl(seconds: number): string {
+  if (seconds % 3600 === 0) {
+    const hours = seconds / 3600;
+    return `${seconds} seconds (${hours} ${hours === 1 ? "hour" : "hours"})`;
+  }
+  if (seconds % 60 === 0) {
+    const mins = seconds / 60;
+    return `${seconds} seconds (${mins} ${mins === 1 ? "minute" : "minutes"})`;
+  }
+  return `${seconds} seconds`;
+}
+
+// ---------------------------------------------------------------------------
+// Authorization endpoint (approval page + decision).
 
 export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Response> {
   const claims = await verifyAccessAssertion(request, env);
@@ -360,9 +701,41 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   if (!codeChallenge || params.get("code_challenge_method") !== "S256") {
     return authorizeErrorPage(400, "A PKCE code_challenge with method S256 is required.");
   }
-  const requestedScope = params.get("scope");
-  if (requestedScope !== null && !requestedScope.split(" ").includes(SCOPE)) {
-    return authorizeErrorPage(400, `Unsupported scope; this server issues only "${SCOPE}".`);
+
+  // RFC 8707 resource audience validation.
+  const resourceResult = validateResource(params.get("resource"));
+  if (!resourceResult.ok) {
+    return authorizeErrorPage(400, `invalid_target: ${resourceResult.error}`);
+  }
+
+  // Bounded grant validation (backwards-compatible default: scope=mcpx, no wildcard caps).
+  const scopeResult = validateScopes(params.get("scope"), true);
+  if (!scopeResult.ok) {
+    return authorizeErrorPage(400, `invalid_scope: ${scopeResult.error}`);
+  }
+  const seatResult = validateSeat(params.get("seat"), client.client_name ?? "oauth-client", false);
+  if (!seatResult.ok) {
+    return authorizeErrorPage(400, seatResult.error);
+  }
+  const agentIdResult = validateAgentId(params.get("agent_id"));
+  if (!agentIdResult.ok) {
+    return authorizeErrorPage(400, agentIdResult.error);
+  }
+  const reposResult = validateRepos(params.get("repos"));
+  if (!reposResult.ok) {
+    return authorizeErrorPage(400, reposResult.error);
+  }
+  const installationsResult = validateInstallations(params.get("installations"));
+  if (!installationsResult.ok) {
+    return authorizeErrorPage(400, installationsResult.error);
+  }
+  const capabilitiesResult = validateCapabilities(params.get("capabilities"));
+  if (!capabilitiesResult.ok) {
+    return authorizeErrorPage(400, capabilitiesResult.error);
+  }
+  const ttlResult = validateTtlSeconds(params.get("ttl_seconds"), ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
+  if (!ttlResult.ok) {
+    return authorizeErrorPage(400, ttlResult.error);
   }
 
   const nonce = randomToken(24);
@@ -370,28 +743,58 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
     client_id: clientId,
     redirect_uri: redirectUri,
     state: params.get("state") ?? undefined,
-    scope: SCOPE,
+    scope: scopeResult.scope,
+    resource: resourceResult.resource,
     code_challenge: codeChallenge,
+    seat: seatResult.seat,
+    agent_id: agentIdResult.agent_id,
+    repos: reposResult.repos,
+    installations: installationsResult.installations,
+    capabilities: capabilitiesResult.capabilities,
+    token_ttl_s: ttlResult.ttl,
   };
   await env.OAUTH_KV.put(`pending:${nonce}`, JSON.stringify(pending), { expirationTtl: PENDING_TTL_S });
 
   const clientLabel = client.client_name ? `${client.client_name} (${clientId})` : clientId;
   const redirectHost = new URL(redirectUri).host;
+  const agentDisplay = pending.agent_id ?? "new agent identity (generated on approval)";
+  const reposDisplay = pending.repos.length > 0 ? pending.repos.join(", ") : "none";
+  const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
+  const capabilitiesDisplay =
+    pending.capabilities.length > 0 ? pending.capabilities.join(", ") : "none (discovery only)";
+  const hasWildcardWarning =
+    pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
+  const warningHtml = hasWildcardWarning
+    ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
+    : "";
+
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>mcpx — authorize</title></head>
-<body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem;">
+<body style="font-family: system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem;">
 <h1>mcpx</h1>
-<p><strong>${escapeHtml(clientLabel)}</strong> is asking to connect to the mcpx
-on your laptop via <code>${escapeHtml(redirectHost)}</code>, with scope <code>${SCOPE}</code>.</p>
-<p>Approving gives this client an access token (1 hour) and a refresh token (30 days)
-that you can revoke by deleting them from the Worker's KV namespace.</p>
+<p><strong>${escapeHtml(clientLabel)}</strong> is requesting OAuth authorization via
+<code>${escapeHtml(redirectHost)}</code>.</p>
+${warningHtml}
+<dl style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem;">
+  <dt><strong>Seat</strong></dt><dd>${escapeHtml(pending.seat)}</dd>
+  <dt><strong>Agent identity</strong></dt><dd><code>${escapeHtml(agentDisplay)}</code></dd>
+  <dt><strong>Resource audience</strong></dt><dd><code>${escapeHtml(pending.resource)}</code></dd>
+  <dt><strong>Scopes</strong></dt><dd><code>${escapeHtml(pending.scope)}</code></dd>
+  <dt><strong>Capabilities</strong></dt><dd><code>${escapeHtml(capabilitiesDisplay)}</code></dd>
+  <dt><strong>Repositories</strong></dt><dd><code>${escapeHtml(reposDisplay)}</code></dd>
+  <dt><strong>Installations</strong></dt><dd><code>${escapeHtml(installationsDisplay)}</code></dd>
+  <dt><strong>Access token TTL</strong></dt><dd>${escapeHtml(formatTtl(pending.token_ttl_s))}</dd>
+  <dt><strong>Refresh token TTL</strong></dt><dd>${escapeHtml(formatTtl(REFRESH_TOKEN_TTL_S))}</dd>
+</dl>
+<p>Approving links this consent to the revocable Fleet agent identity above.
+You can revoke access and refresh tokens immediately via <code>POST /revoke</code> or <code>POST /logout</code>.</p>
 <form method="POST" action="/authorize">
 <input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
 <button type="submit" name="decision" value="approve" style="padding: 0.5rem 1.25rem;">Approve</button>
 <button type="submit" name="decision" value="deny" style="padding: 0.5rem 1.25rem;">Deny</button>
 </form>
 </body></html>`;
-  return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+  return new Response(html, { status: 200, headers: CONSENT_SECURITY_HEADERS });
 }
 
 export async function authorizePost(request: Request, env: OAuthEnv): Promise<Response> {
@@ -414,40 +817,108 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
     return redirectWithParams(pending.redirect_uri, { error: "access_denied", ...stateParam });
   }
 
+  const now = Math.floor(Date.now() / 1000);
+  const familyId = `fam_${randomHex(16)}`;
+  const agentId = pending.agent_id ?? `agt_${randomHex(12)}`;
+
+  const agentRecord: AgentRecord = {
+    agent_id: agentId,
+    status: "active",
+    client_id: pending.client_id,
+    seat: pending.seat,
+    repos: pending.repos,
+    installations: pending.installations,
+    capabilities: pending.capabilities,
+    scope: pending.scope,
+    resource: pending.resource,
+    family_id: familyId,
+    created_at: now,
+  };
+  await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
+
   const code = randomToken(32);
   const record: CodeRecord = {
     client_id: pending.client_id,
     redirect_uri: pending.redirect_uri,
     code_challenge: pending.code_challenge,
     scope: pending.scope,
-    exp: Math.floor(Date.now() / 1000) + CODE_TTL_S,
+    resource: pending.resource,
+    seat: pending.seat,
+    agent_id: agentId,
+    repos: pending.repos,
+    installations: pending.installations,
+    capabilities: pending.capabilities,
+    family_id: familyId,
+    token_ttl_s: pending.token_ttl_s,
+    exp: now + CODE_TTL_S,
   };
   await env.OAUTH_KV.put(`code:${await sha256Hex(code)}`, JSON.stringify(record), { expirationTtl: CODE_TTL_S });
   return redirectWithParams(pending.redirect_uri, { code, ...stateParam });
 }
 
 // ---------------------------------------------------------------------------
-// Token endpoint.
+// Token endpoint (F18, F19, F21).
 
-async function issueTokens(env: OAuthEnv, clientId: string, scope: string): Promise<Response> {
+interface TokenGrant {
+  client_id: string;
+  agent_id: string;
+  seat: string;
+  resource: string;
+  scope: string;
+  repos: string[];
+  installations: string[];
+  capabilities: string[];
+  family_id: string;
+  token_ttl_s: number;
+}
+
+async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
+  const ttl = Math.min(Math.max(grant.token_ttl_s || ACCESS_TOKEN_TTL_S, 1), MAX_ACCESS_TOKEN_TTL_S);
   const accessToken = randomToken(32);
   const refreshToken = randomToken(32);
-  const accessRecord: TokenRecord = { client_id: clientId, scope, exp: now + ACCESS_TOKEN_TTL_S };
-  const refreshRecord: TokenRecord = { client_id: clientId, scope, exp: now + REFRESH_TOKEN_TTL_S };
+  const baseFields = {
+    client_id: grant.client_id,
+    agent_id: grant.agent_id,
+    seat: grant.seat,
+    resource: grant.resource,
+    scope: grant.scope,
+    repos: grant.repos,
+    installations: grant.installations,
+    capabilities: grant.capabilities,
+    family_id: grant.family_id,
+    token_ttl_s: ttl,
+    issued_at: now,
+  };
+  const accessRecord: TokenRecord = { ...baseFields, expires_at: now + ttl, exp: now + ttl };
+  const refreshRecord: TokenRecord = {
+    ...baseFields,
+    expires_at: now + REFRESH_TOKEN_TTL_S,
+    exp: now + REFRESH_TOKEN_TTL_S,
+  };
   await env.OAUTH_KV.put(`at:${await sha256Hex(accessToken)}`, JSON.stringify(accessRecord), {
-    expirationTtl: ACCESS_TOKEN_TTL_S,
+    expirationTtl: ttl,
   });
   await env.OAUTH_KV.put(`rt:${await sha256Hex(refreshToken)}`, JSON.stringify(refreshRecord), {
     expirationTtl: REFRESH_TOKEN_TTL_S,
   });
-  return json({
-    access_token: accessToken,
-    token_type: "Bearer",
-    expires_in: ACCESS_TOKEN_TTL_S,
-    refresh_token: refreshToken,
-    scope,
-  });
+  return json(
+    {
+      access_token: accessToken,
+      token_type: "Bearer",
+      expires_in: ttl,
+      refresh_token: refreshToken,
+      scope: grant.scope,
+      resource: grant.resource,
+      agent_id: grant.agent_id,
+      seat: grant.seat,
+      repos: grant.repos,
+      installations: grant.installations,
+      capabilities: grant.capabilities,
+    },
+    status,
+    { "cache-control": "no-store" },
+  );
 }
 
 export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
@@ -464,6 +935,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
     const clientId = form.get("client_id");
     const redirectUri = form.get("redirect_uri");
     const verifier = form.get("code_verifier");
+    const resourceParam = form.get("resource");
     if (
       typeof code !== "string" ||
       typeof clientId !== "string" ||
@@ -472,46 +944,566 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
     ) {
       return oauthError("invalid_request", "code, client_id, redirect_uri and code_verifier are required");
     }
-    const codeKey = `code:${await sha256Hex(code)}`;
+    if (resourceParam !== null && typeof resourceParam !== "string") {
+      return oauthError("invalid_target", "resource must be a string");
+    }
+    const resourceCheck = validateResource(resourceParam);
+    if (!resourceCheck.ok) {
+      return oauthError("invalid_target", resourceCheck.error);
+    }
+
+    const codeHash = await sha256Hex(code);
+    const codeKey = `code:${codeHash}`;
+    const usedKey = `used_code:${codeHash}`;
+
+    // Replay detection: reusing an already-consumed code burns the entire family.
+    const usedMarker = await env.OAUTH_KV.get<UsedMarker>(usedKey, "json");
+    if (usedMarker) {
+      await burnFamily(env, usedMarker.family_id, usedMarker.agent_id, "authorization_code_replay");
+      return oauthError("invalid_grant", "authorization code was already used");
+    }
+
     const record = await env.OAUTH_KV.get<CodeRecord>(codeKey, "json");
     if (!record) return oauthError("invalid_grant", "unknown or expired authorization code");
-    // Consume the code on any exchange attempt, before issuing, so a
-    // failed PKCE or binding check cannot be retried against it.
+
+    const now = Math.floor(Date.now() / 1000);
+    // Record consumption and delete the code before any check so it cannot
+    // be retried, and so any future replay detects and burns the family.
+    await env.OAUTH_KV.put(
+      usedKey,
+      JSON.stringify({
+        family_id: record.family_id,
+        agent_id: record.agent_id,
+        client_id: record.client_id,
+        used_at: now,
+      } satisfies UsedMarker),
+      { expirationTtl: REVOCATION_TTL_S },
+    );
     await env.OAUTH_KV.delete(codeKey);
-    if (record.exp <= Math.floor(Date.now() / 1000)) return oauthError("invalid_grant", "authorization code expired");
+
+    if (record.exp <= now) return oauthError("invalid_grant", "authorization code expired");
     if (record.client_id !== clientId)
       return oauthError("invalid_grant", "client_id does not match the authorization request");
     if (record.redirect_uri !== redirectUri)
       return oauthError("invalid_grant", "redirect_uri does not match the authorization request");
+    if (resourceCheck.resource !== record.resource)
+      return oauthError("invalid_target", "resource does not match the authorization request");
     if ((await sha256Base64url(verifier)) !== record.code_challenge) {
       return oauthError("invalid_grant", "PKCE code_verifier does not match the challenge");
     }
-    return issueTokens(env, clientId, record.scope);
+    const revokedReason = await isFamilyOrAgentRevoked(env, record.family_id, record.agent_id);
+    if (revokedReason) return oauthError("invalid_grant", revokedReason);
+
+    return issueTokens(env, {
+      client_id: record.client_id,
+      agent_id: record.agent_id,
+      seat: record.seat,
+      resource: record.resource,
+      scope: record.scope,
+      repos: record.repos,
+      installations: record.installations,
+      capabilities: record.capabilities,
+      family_id: record.family_id,
+      token_ttl_s: record.token_ttl_s,
+    });
   }
 
   if (grantType === "refresh_token") {
     const refreshToken = form.get("refresh_token");
     const clientId = form.get("client_id");
+    const resourceParam = form.get("resource");
+    const scopeParam = form.get("scope");
     if (typeof refreshToken !== "string" || typeof clientId !== "string") {
       return oauthError("invalid_request", "refresh_token and client_id are required");
     }
-    const refreshKey = `rt:${await sha256Hex(refreshToken)}`;
+    if (resourceParam !== null && typeof resourceParam !== "string") {
+      return oauthError("invalid_target", "resource must be a string");
+    }
+    const resourceCheck = validateResource(resourceParam);
+    if (!resourceCheck.ok) {
+      return oauthError("invalid_target", resourceCheck.error);
+    }
+
+    const refreshHash = await sha256Hex(refreshToken);
+    const refreshKey = `rt:${refreshHash}`;
+    const usedKey = `used_rt:${refreshHash}`;
+
+    // Replay detection: reusing an already-rotated refresh token burns the entire family.
+    const usedMarker = await env.OAUTH_KV.get<UsedMarker>(usedKey, "json");
+    if (usedMarker) {
+      await burnFamily(env, usedMarker.family_id, usedMarker.agent_id, "refresh_token_replay");
+      return oauthError("invalid_grant", "refresh token was already used");
+    }
+
+    const revokedRt = await env.OAUTH_KV.get<RevokedMarker>(`revoked_rt:${refreshHash}`, "json");
+    if (revokedRt) return oauthError("invalid_grant", "refresh token revoked");
+
     const record = await env.OAUTH_KV.get<TokenRecord>(refreshKey, "json");
     if (!record) return oauthError("invalid_grant", "unknown or expired refresh token");
-    // Rotation: the presented refresh token dies whatever happens next.
+
+    const now = Math.floor(Date.now() / 1000);
+    // Rotation: mark used and delete before checking so replays burn the family.
+    await env.OAUTH_KV.put(
+      usedKey,
+      JSON.stringify({
+        family_id: record.family_id,
+        agent_id: record.agent_id,
+        client_id: record.client_id,
+        used_at: now,
+      } satisfies UsedMarker),
+      { expirationTtl: REVOCATION_TTL_S },
+    );
     await env.OAUTH_KV.delete(refreshKey);
-    if (record.exp <= Math.floor(Date.now() / 1000)) return oauthError("invalid_grant", "refresh token expired");
+
+    if (record.revoked_at !== undefined) return oauthError("invalid_grant", "refresh token revoked");
+    const revokedReason = await isFamilyOrAgentRevoked(env, record.family_id, record.agent_id);
+    if (revokedReason) return oauthError("invalid_grant", revokedReason);
+
+    const expiresAt = typeof record.expires_at === "number" ? record.expires_at : (record.exp ?? 0);
+    if (expiresAt <= now) return oauthError("invalid_grant", "refresh token expired");
     if (record.client_id !== clientId) return oauthError("invalid_grant", "client_id does not match the refresh token");
-    return issueTokens(env, clientId, record.scope);
+    if (resourceParam !== null && resourceCheck.resource !== record.resource) {
+      return oauthError("invalid_target", "resource does not match the refresh token");
+    }
+    if (record.resource !== RESOURCE) {
+      return oauthError("invalid_target", "refresh token audience is invalid");
+    }
+
+    let nextScope = record.scope;
+    if (scopeParam !== null) {
+      if (typeof scopeParam !== "string") return oauthError("invalid_scope", "scope must be a string");
+      const reqScopes = validateScopes(scopeParam, false);
+      if (!reqScopes.ok) return oauthError("invalid_scope", reqScopes.error);
+      const grantedSet = new Set(record.scope.split(/\s+/).filter(Boolean));
+      if (!reqScopes.scopes.every((s) => grantedSet.has(s))) {
+        return oauthError("invalid_scope", "requested scope exceeds original grant");
+      }
+      nextScope = reqScopes.scope;
+    }
+
+    return issueTokens(env, {
+      client_id: record.client_id,
+      agent_id: record.agent_id,
+      seat: record.seat,
+      resource: record.resource,
+      scope: nextScope,
+      repos: record.repos ?? [],
+      installations: record.installations ?? [],
+      capabilities: record.capabilities ?? [],
+      family_id: record.family_id,
+      token_ttl_s: record.token_ttl_s ?? ACCESS_TOKEN_TTL_S,
+    });
   }
 
   return oauthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token");
 }
 
 // ---------------------------------------------------------------------------
-// /mcp bearer validation.
+// RFC 7009 revocation & logout endpoints (F21).
+
+export async function revokeEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.searchParams.has("token")) {
+    return oauthError("invalid_request", "token must not be passed in URL query parameters");
+  }
+
+  let token: unknown;
+  let tokenTypeHint: unknown;
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.includes("application/json")) {
+    let body: Record<string, unknown>;
+    try {
+      body = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return oauthError("invalid_request", "request body must be valid JSON or form-urlencoded");
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return oauthError("invalid_request", "request body must be a JSON object");
+    }
+    token = body.token;
+    tokenTypeHint = body.token_type_hint;
+  } else {
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      return oauthError("invalid_request", "request body must be application/x-www-form-urlencoded or application/json");
+    }
+    token = form.get("token");
+    tokenTypeHint = form.get("token_type_hint");
+  }
+
+  if (typeof token !== "string" || !token.trim()) {
+    return oauthError("invalid_request", "token is required");
+  }
+
+  const hash = await sha256Hex(token.trim());
+  const now = Math.floor(Date.now() / 1000);
+  const searchOrder: Array<"at" | "rt"> = tokenTypeHint === "refresh_token" ? ["rt", "at"] : ["at", "rt"];
+
+  let revokedActive = false;
+  for (const kind of searchOrder) {
+    const key = `${kind}:${hash}`;
+    const record = await env.OAUTH_KV.get<TokenRecord>(key, "json");
+    if (record) {
+      const marker: RevokedMarker = {
+        revoked_at: now,
+        agent_id: record.agent_id,
+        family_id: record.family_id,
+        reason: "rfc7009_revoke",
+      };
+      await env.OAUTH_KV.put(`revoked_${kind}:${hash}`, JSON.stringify(marker), {
+        expirationTtl: REVOCATION_TTL_S,
+      });
+      await env.OAUTH_KV.delete(key);
+      await burnFamily(env, record.family_id, record.agent_id, "rfc7009_revoke");
+      revokedActive = true;
+      break;
+    }
+  }
+  if (!revokedActive) {
+    const usedRt = await env.OAUTH_KV.get<UsedMarker>(`used_rt:${hash}`, "json");
+    if (usedRt) {
+      await burnFamily(env, usedRt.family_id, usedRt.agent_id, "rfc7009_revoke_rotated_rt");
+    }
+  }
+
+  // RFC 7009 §2.2: always respond 200 even for unknown or already-revoked tokens.
+  return json({ ok: true }, 200, { "cache-control": "no-store" });
+}
+
+export async function logoutEndpoint(
+  request: Request,
+  env: OAuthEnv & { MACHINE_BEARER?: string },
+): Promise<Response> {
+  // Path 1: Owner Cloudflare Access JWT may revoke a specific agent_id.
+  const claims = await verifyAccessAssertion(request, env);
+  if (claims) {
+    let body: Record<string, unknown> = {};
+    const raw = await request.text();
+    if (raw.trim()) {
+      try {
+        body = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        return oauthError("invalid_request", "request body must be a JSON object");
+      }
+    }
+    const agentIdResult = validateAgentId(body.agent_id);
+    if (!agentIdResult.ok || !agentIdResult.agent_id) {
+      return oauthError("invalid_request", "valid agent_id is required for Access-authenticated logout");
+    }
+    const agent = await env.OAUTH_KV.get<AgentRecord>(`agent:${agentIdResult.agent_id}`, "json");
+    if (agent) {
+      await burnFamily(env, agent.family_id, agent.agent_id, "logout_owner");
+    }
+    return json({ ok: true, revoked: Boolean(agent), agent_id: agentIdResult.agent_id }, 200, {
+      "cache-control": "no-store",
+    });
+  }
+
+  // Path 2: Caller Bearer access token revokes its own family and agent identity.
+  const auth = await authenticateAccessToken(request, env);
+  if (!auth.ok) {
+    return oauthError(auth.error, auth.reason, auth.status);
+  }
+  if (auth.source === "machine_bearer") {
+    return oauthError("invalid_request", "static machine bearer cannot be revoked via /logout");
+  }
+  const now = Math.floor(Date.now() / 1000);
+  await env.OAUTH_KV.put(
+    `revoked_at:${auth.tokenHash}`,
+    JSON.stringify({
+      revoked_at: now,
+      agent_id: auth.token.agent_id,
+      family_id: auth.token.family_id,
+      reason: "logout_bearer",
+    } satisfies RevokedMarker),
+    { expirationTtl: REVOCATION_TTL_S },
+  );
+  await env.OAUTH_KV.delete(`at:${auth.tokenHash}`);
+  await burnFamily(env, auth.token.family_id, auth.token.agent_id, "logout_bearer");
+  return json({ ok: true, revoked: true, agent_id: auth.token.agent_id }, 200, {
+    "cache-control": "no-store",
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Noninteractive CLI bootstrap mint & exchange (F22).
+
+export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
+  const claims = await verifyAccessAssertion(request, env);
+  if (!claims) {
+    return oauthError("access_denied", "owner Cloudflare Access assertion required", 403);
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return oauthError("invalid_request", "request body must be a JSON object");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return oauthError("invalid_request", "request body must be a JSON object");
+  }
+
+  const seatResult = validateSeat(body.seat, "", true);
+  if (!seatResult.ok) return oauthError("invalid_request", seatResult.error);
+
+  const resourceResult = validateResource(typeof body.resource === "string" ? body.resource : undefined);
+  if (!resourceResult.ok) return oauthError("invalid_target", resourceResult.error);
+
+  const scopeResult = validateScopes(typeof body.scope === "string" ? body.scope : undefined, true);
+  if (!scopeResult.ok) return oauthError("invalid_scope", scopeResult.error);
+
+  const reposResult = validateRepos(body.repos);
+  if (!reposResult.ok) return oauthError("invalid_request", reposResult.error);
+
+  const installationsResult = validateInstallations(body.installations);
+  if (!installationsResult.ok) return oauthError("invalid_request", installationsResult.error);
+
+  const capabilitiesResult = validateCapabilities(body.capabilities);
+  if (!capabilitiesResult.ok) return oauthError("invalid_request", capabilitiesResult.error);
+
+  const agentIdResult = validateAgentId(body.agent_id);
+  if (!agentIdResult.ok) return oauthError("invalid_request", agentIdResult.error);
+
+  const bootTtlResult = validateTtlSeconds(body.ttl_seconds, BOOTSTRAP_DEFAULT_TTL_S, BOOTSTRAP_MAX_TTL_S);
+  if (!bootTtlResult.ok) return oauthError("invalid_request", bootTtlResult.error);
+
+  const tokenTtlResult = validateTtlSeconds(body.token_ttl_seconds, ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
+  if (!tokenTtlResult.ok) return oauthError("invalid_request", tokenTtlResult.error);
+
+  const clientId =
+    typeof body.client_id === "string" && body.client_id.trim().length > 0 && body.client_id.trim().length <= 128
+      ? body.client_id.trim()
+      : "bootstrap-cli";
+
+  const now = Math.floor(Date.now() / 1000);
+  const agentId = agentIdResult.agent_id ?? `agt_${randomHex(12)}`;
+  const familyId = `fam_${randomHex(16)}`;
+  const bootstrapToken = `mcpx_boot_${randomHex(32)}`;
+  const bootHash = await sha256Hex(bootstrapToken);
+  const expiresAt = now + bootTtlResult.ttl;
+
+  const agentRecord: AgentRecord = {
+    agent_id: agentId,
+    status: "active",
+    client_id: clientId,
+    seat: seatResult.seat,
+    repos: reposResult.repos,
+    installations: installationsResult.installations,
+    capabilities: capabilitiesResult.capabilities,
+    scope: scopeResult.scope,
+    resource: resourceResult.resource,
+    family_id: familyId,
+    created_at: now,
+  };
+  await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
+
+  const record: BootstrapRecord = {
+    client_id: clientId,
+    agent_id: agentId,
+    seat: seatResult.seat,
+    repos: reposResult.repos,
+    installations: installationsResult.installations,
+    capabilities: capabilitiesResult.capabilities,
+    scope: scopeResult.scope,
+    resource: resourceResult.resource,
+    family_id: familyId,
+    token_ttl_s: tokenTtlResult.ttl,
+    issued_at: now,
+    expires_at: expiresAt,
+    used: false,
+  };
+  await env.OAUTH_KV.put(`boot:${bootHash}`, JSON.stringify(record), { expirationTtl: bootTtlResult.ttl });
+
+  return json(
+    {
+      bootstrap_token: bootstrapToken,
+      expires_at: expiresAt,
+      expires_in: bootTtlResult.ttl,
+      agent_id: agentId,
+      seat: seatResult.seat,
+      repos: reposResult.repos,
+      installations: installationsResult.installations,
+      capabilities: capabilitiesResult.capabilities,
+      scope: scopeResult.scope,
+      resource: resourceResult.resource,
+    },
+    201,
+    { "cache-control": "no-store" },
+  );
+}
+
+export async function bootstrapExchangeEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.search && url.search.length > 0) {
+    return oauthError("invalid_request", "bootstrap credentials must not be passed in URL query parameters");
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return oauthError("invalid_request", "request body must be a JSON object");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return oauthError("invalid_request", "request body must be a JSON object");
+  }
+
+  const rawToken = body.bootstrap_token;
+  if (typeof rawToken !== "string" || !rawToken.startsWith("mcpx_boot_") || rawToken.length < 20) {
+    return oauthError("invalid_request", "bootstrap_token is required");
+  }
+  const resourceParam = body.resource;
+  if (resourceParam !== undefined && resourceParam !== null && typeof resourceParam !== "string") {
+    return oauthError("invalid_target", "resource must be a string");
+  }
+  const resourceCheck = validateResource(resourceParam);
+  if (!resourceCheck.ok) {
+    return oauthError("invalid_target", resourceCheck.error);
+  }
+
+  const bootHash = await sha256Hex(rawToken);
+  const bootKey = `boot:${bootHash}`;
+  const usedKey = `used_boot:${bootHash}`;
+
+  // Replay guard: reject any previously consumed bootstrap token.
+  const usedMarker = await env.OAUTH_KV.get<UsedMarker>(usedKey, "json");
+  if (usedMarker) {
+    return oauthError("invalid_grant", "bootstrap token was already consumed");
+  }
+
+  const record = await env.OAUTH_KV.get<BootstrapRecord>(bootKey, "json");
+  if (!record || record.used) {
+    return oauthError("invalid_grant", "unknown or expired bootstrap token");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  // Delete-before-issue atomic consumption guard.
+  await env.OAUTH_KV.put(
+    usedKey,
+    JSON.stringify({
+      family_id: record.family_id,
+      agent_id: record.agent_id,
+      client_id: record.client_id,
+      used_at: now,
+    } satisfies UsedMarker),
+    { expirationTtl: BOOTSTRAP_MAX_TTL_S + 3600 },
+  );
+  await env.OAUTH_KV.delete(bootKey);
+
+  if (record.expires_at <= now) {
+    return oauthError("invalid_grant", "bootstrap token expired");
+  }
+  if (resourceParam !== undefined && resourceParam !== null && resourceCheck.resource !== record.resource) {
+    return oauthError("invalid_target", "resource does not match the bootstrap grant");
+  }
+  const revokedReason = await isFamilyOrAgentRevoked(env, record.family_id, record.agent_id);
+  if (revokedReason) {
+    return oauthError("invalid_grant", revokedReason);
+  }
+
+  const clientId =
+    typeof body.client_id === "string" && body.client_id.trim().length > 0 && body.client_id.trim().length <= 128
+      ? body.client_id.trim()
+      : record.client_id;
+
+  return issueTokens(env, {
+    client_id: clientId,
+    agent_id: record.agent_id,
+    seat: record.seat,
+    resource: record.resource,
+    scope: record.scope,
+    repos: record.repos,
+    installations: record.installations,
+    capabilities: record.capabilities,
+    family_id: record.family_id,
+    token_ttl_s: record.token_ttl_s,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// /mcp bearer validation (F20).
+
+export async function authenticateAccessToken(
+  request: Request,
+  env: OAuthEnv & { MACHINE_BEARER?: string },
+): Promise<AuthResult> {
+  const authorization = request.headers.get("authorization");
+  if (!authorization?.startsWith("Bearer ")) {
+    return { ok: false, status: 401, error: "invalid_token", reason: "missing or malformed Bearer token" };
+  }
+  const token = authorization.slice("Bearer ".length).trim();
+  if (!token) {
+    return { ok: false, status: 401, error: "invalid_token", reason: "empty Bearer token" };
+  }
+
+  const tokenHash = await sha256Hex(token);
+  const record = await env.OAUTH_KV.get<TokenRecord>(`at:${tokenHash}`, "json");
+  if (record) {
+    if (record.revoked_at !== undefined) {
+      return { ok: false, status: 401, error: "invalid_token", reason: "access token revoked" };
+    }
+    const revokedAt = await env.OAUTH_KV.get<RevokedMarker>(`revoked_at:${tokenHash}`, "json");
+    if (revokedAt) {
+      return { ok: false, status: 401, error: "invalid_token", reason: "access token revoked" };
+    }
+    const revokedReason = await isFamilyOrAgentRevoked(env, record.family_id, record.agent_id);
+    if (revokedReason) {
+      return { ok: false, status: 401, error: "invalid_token", reason: revokedReason };
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const expiresAt = typeof record.expires_at === "number" ? record.expires_at : (record.exp ?? 0);
+    if (expiresAt <= now) {
+      return { ok: false, status: 401, error: "invalid_token", reason: "access token expired" };
+    }
+    if (record.resource !== RESOURCE) {
+      return { ok: false, status: 403, error: "invalid_target", reason: "token audience does not match this resource" };
+    }
+    return {
+      ok: true,
+      tokenHash,
+      source: "oauth",
+      token: {
+        ...record,
+        repos: record.repos ?? [],
+        installations: record.installations ?? [],
+        capabilities: record.capabilities ?? [],
+        expires_at: expiresAt,
+      },
+    };
+  }
+
+  // Explicit restricted-scope legacy service record for owner's MACHINE_BEARER.
+  // Grants legacy bridge access only (scope "mcpx", zero fleet:* scopes, zero repos).
+  const machineBearer = (env.MACHINE_BEARER ?? "").trim();
+  if (machineBearer.length > 0 && timingSafeEqual(token, machineBearer)) {
+    return {
+      ok: true,
+      tokenHash,
+      source: "machine_bearer",
+      token: {
+        client_id: "machine-bearer",
+        agent_id: "agt_machine_legacy",
+        seat: "machine-legacy",
+        resource: RESOURCE,
+        scope: SCOPE,
+        repos: [],
+        installations: [],
+        capabilities: ["mcpx:bridge:*"],
+        family_id: "fam_machine_legacy",
+        issued_at: 0,
+        expires_at: Number.MAX_SAFE_INTEGER,
+      },
+    };
+  }
+
+  return { ok: false, status: 401, error: "invalid_token", reason: "unknown access token" };
+}
 
 export async function isValidAccessToken(env: OAuthEnv, token: string): Promise<boolean> {
-  const record = await env.OAUTH_KV.get<TokenRecord>(`at:${await sha256Hex(token)}`, "json");
-  return record !== null && record.exp > Math.floor(Date.now() / 1000);
+  const req = new Request(RESOURCE, { headers: { authorization: `Bearer ${token}` } });
+  const result = await authenticateAccessToken(req, env);
+  return result.ok && result.source === "oauth";
 }

@@ -76,6 +76,143 @@ export function resolveFilterSelector(url: URL): FilterSelector {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Server-side capability & scope enforcement (#32235, F20).
+//
+// `resolveFilterSelector` parses what the caller *asked* for in `?ns=`.
+// `authorizeFilterSelector` enforces what the authenticated TokenRecord is
+// *actually allowed* to access, refusing escalation loudly with 403.
+
+export const BRIDGE_FULL_CAPABILITY = "mcpx:bridge:*";
+export const BRIDGE_DISCOVERY_CAPABILITY = "mcpx:discovery";
+
+export interface CapabilityAuthz {
+  scope: string;
+  capabilities: readonly string[];
+}
+
+export type SelectorAuthzResult =
+  | { ok: true; selector: FilterSelector }
+  | { ok: false; status: 403; error: "insufficient_scope"; reason: string };
+
+export function parseScopeSet(scope: string): Set<string> {
+  const out = new Set<string>();
+  for (const part of scope.split(/\s+/)) {
+    const trimmed = part.trim();
+    if (trimmed) out.add(trimmed);
+  }
+  return out;
+}
+
+export function intersectScopes(grantedScope: string, requestedScope: string): string[] {
+  const granted = parseScopeSet(grantedScope);
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const scope of parseScopeSet(requestedScope)) {
+    if (granted.has(scope) && !seen.has(scope)) {
+      seen.add(scope);
+      result.push(scope);
+    }
+  }
+  return result;
+}
+
+// Returns true when `grant` semantically covers `target` without ever
+// accepting bare "*" or "ns:*" wildcards.
+export function capabilityCovers(grant: string, target: string): boolean {
+  if (!grant || !target) return false;
+  if (grant === "*" || grant === "ns:*") return false;
+  if (target === "*" || target === "ns:*") return false;
+  if (grant === target) return true;
+  if (grant === BRIDGE_FULL_CAPABILITY) {
+    return target.startsWith("ns:") || target === BRIDGE_DISCOVERY_CAPABILITY;
+  }
+  if (grant === "fleet.*") {
+    return target.startsWith("fleet.") && target.length > "fleet.".length;
+  }
+  if (grant.endsWith(".*") && !grant.includes(":")) {
+    const prefix = grant.slice(0, -1); // retains trailing "."
+    return target.startsWith(prefix) && target.length > prefix.length;
+  }
+  return false;
+}
+
+// Semantic intersection of two capability lists: every element x in the
+// result is covered by at least one entry in `granted` AND at least one
+// entry in `requested`. Never widens beyond either side.
+export function intersectCapabilities(granted: readonly string[], requested: readonly string[]): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const req of requested) {
+    if (seen.has(req)) continue;
+    if (granted.some((g) => capabilityCovers(g, req))) {
+      seen.add(req);
+      result.push(req);
+    }
+  }
+  for (const g of granted) {
+    if (seen.has(g)) continue;
+    if (requested.some((req) => capabilityCovers(req, g))) {
+      seen.add(g);
+      result.push(g);
+    }
+  }
+  return result;
+}
+
+export function isBridgeNamespaceAuthorized(capabilities: readonly string[], namespace: string): boolean {
+  if (!namespace || namespace === "*") return false;
+  return capabilities.some((grant) => capabilityCovers(grant, `ns:${namespace}`));
+}
+
+export function authorizeFilterSelector(url: URL, authz: CapabilityAuthz): SelectorAuthzResult {
+  const scopes = parseScopeSet(authz.scope);
+  if (!scopes.has("mcpx")) {
+    return {
+      ok: false,
+      status: 403,
+      error: "insufficient_scope",
+      reason: 'token does not carry the "mcpx" scope required for the bridge proxy',
+    };
+  }
+
+  const requested = resolveFilterSelector(url);
+
+  // No `ns` param -> conservative discovery-only (never widens).
+  if (requested.mode === "conservative") {
+    return { ok: true, selector: requested };
+  }
+
+  // `ns=*` -> only allowed when token explicitly carries mcpx:bridge:*.
+  if (requested.mode === "full") {
+    if (authz.capabilities.includes(BRIDGE_FULL_CAPABILITY)) {
+      return { ok: true, selector: requested };
+    }
+    return {
+      ok: false,
+      status: 403,
+      error: "insufficient_scope",
+      reason: 'wildcard namespace selector "?ns=*" requires explicit "mcpx:bridge:*" capability',
+    };
+  }
+
+  // `ns=` (empty selection) is strictly narrower than any grant.
+  if (requested.namespaces.length === 0) {
+    return { ok: true, selector: requested };
+  }
+
+  const unauthorized = requested.namespaces.filter((ns) => !isBridgeNamespaceAuthorized(authz.capabilities, ns));
+  if (unauthorized.length > 0) {
+    return {
+      ok: false,
+      status: 403,
+      error: "insufficient_scope",
+      reason: `requested namespace(s) not authorized by token capabilities: ${unauthorized.join(", ")}`,
+    };
+  }
+  return { ok: true, selector: requested };
+}
+
 function exposedToolNames(mode: FilterMode): readonly string[] {
   if (mode === "full") return [];
   if (mode === "selected") return [...DISCOVERY_TOOLS, ...SELECTED_DISPATCH_TOOLS];

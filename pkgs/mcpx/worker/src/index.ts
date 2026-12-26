@@ -32,22 +32,25 @@
 // proxy/filter layer; every other query parameter passes through.
 
 import {
+  authenticateAccessToken,
   authorizationServerMetadata,
   authorizeGet,
   authorizePost,
-  isValidAccessToken,
+  bootstrapExchangeEndpoint,
+  bootstrapMintEndpoint,
+  logoutEndpoint,
   protectedResourceMetadata,
   registerClient,
-  timingSafeEqual,
+  revokeEndpoint,
   tokenEndpoint,
   type OAuthEnv,
 } from "./oauth";
 import {
+  authorizeFilterSelector,
   filterMcpResponse,
   gateMcpRequestBody,
   jsonRpcError,
   mergeBatchRejections,
-  resolveFilterSelector,
   type FilterSelector,
   type JsonRpcMessage,
 } from "./filter";
@@ -67,10 +70,10 @@ export interface Env extends OAuthEnv {
   VERSION?: string;
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...extraHeaders },
   });
 }
 
@@ -81,16 +84,6 @@ function json(body: unknown, status = 200): Response {
 export function versionAnswer(env: Env): { ok: true; service: string; version: string } {
   const version = typeof env.VERSION === "string" ? env.VERSION.trim() : "";
   return { ok: true, service: "mcpx", version: version || "unknown" };
-}
-
-async function isAuthorizedMcpCaller(request: Request, env: Env): Promise<boolean> {
-  const authorization = request.headers.get("authorization");
-  if (!authorization?.startsWith("Bearer ")) return false;
-  const token = authorization.slice("Bearer ".length).trim();
-  if (!token) return false;
-  if (await isValidAccessToken(env, token)) return true;
-  const machineBearer = (env.MACHINE_BEARER ?? "").trim();
-  return machineBearer.length > 0 && timingSafeEqual(token, machineBearer);
 }
 
 export default {
@@ -129,31 +122,61 @@ export default {
       if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
       return tokenEndpoint(request, env);
     }
+    if (path === "/revoke") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return revokeEndpoint(request, env);
+    }
+    if (path === "/logout") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return logoutEndpoint(request, env);
+    }
+    if (path === "/oauth/bootstrap/mint") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return bootstrapMintEndpoint(request, env);
+    }
+    if (path === "/oauth/bootstrap/exchange") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return bootstrapExchangeEndpoint(request, env);
+    }
 
     // Bare-path equivalence: / is the same door as /mcp.
     if (path !== "/mcp" && path !== "/") {
       return json({ error: "not found" }, 404);
     }
 
-    if (!(await isAuthorizedMcpCaller(request, env))) {
-      return new Response(JSON.stringify({ error: "unauthorized" }), {
-        status: 401,
-        headers: {
-          "content-type": "application/json",
-          "WWW-Authenticate":
-            'Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"',
-        },
-      });
+    const auth = await authenticateAccessToken(request, env);
+    if (!auth.ok) {
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (auth.status === 401) {
+        headers["WWW-Authenticate"] =
+          'Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"';
+      }
+      return new Response(
+        JSON.stringify(
+          auth.status === 401 && auth.error === "invalid_token" && auth.reason === "missing or malformed Bearer token"
+            ? { error: "unauthorized" }
+            : { error: auth.error, error_description: auth.reason },
+        ),
+        { status: auth.status, headers },
+      );
     }
     if (!env.ACCESS_CLIENT_ID || !env.ACCESS_CLIENT_SECRET) {
       return json({ error: "bridge credentials are not configured" }, 500);
     }
 
-    // The filter selector is computed in exactly one place — here,
-    // from the `ns` query parameter — and handed to the proxy/filter
-    // layer (src/filter.ts).
-    const selector = resolveFilterSelector(url);
-    return proxyMcp(request, env, selector);
+    // Enforce the requested `ns` selector strictly against the
+    // authenticated TokenRecord's scope and capabilities (#32235, F20).
+    // Caller-supplied `?ns=*` can never widen access beyond the token.
+    const authz = authorizeFilterSelector(url, {
+      scope: auth.token.scope,
+      capabilities: auth.token.capabilities,
+    });
+    if (!authz.ok) {
+      return json({ error: authz.error, error_description: authz.reason }, authz.status, {
+        "cache-control": "no-store",
+      });
+    }
+    return proxyMcp(request, env, authz.selector);
   },
 };
 
