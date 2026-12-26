@@ -48,7 +48,7 @@ joker. Commands are not case sensitive. `stdio/main.roc` exposes
 
 ## State, Wants, Records, and Snapshots
 
-- **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
+- **`wants`**: `wants = |_model| "{}"` at `game/Game.roc:749` (pure; no host clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"canasta"`), `seed`, `game`
   (string), `hand`, `dealer`, `turn`, `phase` (`"draw"`, `"play"`, `"over"`,
   `"done"`), `viewer`, `scores`, `red_threes`, `melds`, `hand_sizes`, `stock`,
@@ -76,7 +76,7 @@ Declared in `app.toml`:
   `wasm_bundle = "web/canasta-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:749`).
 
 From the repository root (remote CI is the supported verification path):
 

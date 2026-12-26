@@ -25,3 +25,16 @@ roc test game/main.roc
 for target in web program stdio; do bash "$target/build.sh"; done
 node test-hosts.mjs
 ```
+## Host ABI & Platform Contracts
+
+This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:
+
+- **Platform ABI Specs**:
+  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — native host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
+  - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly entry point in `web/main.roc` exporting `Game.program`, built to `web/sky-courier-web.wasm` and served via web adapter route `/sky-courier`.
+  - **`roc-stdio`** — CLI inspection/REPL entry point in `stdio/main.roc` exporting `Game.stdio_program`.
+- **Manifest & Surface Contract (`app.toml`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+  - `default_surface = "semantic"`, `line_mode = true`
+  - `purity = "pure"`, `permissions = []`
+- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:33` defines `wants = |_model| "{}"`, declaring no host subscriptions or outbound requests and matching `purity = "pure"` / `permissions = []` with zero runtime ABI drift.
