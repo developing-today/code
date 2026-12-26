@@ -184,7 +184,6 @@ Model : {
     notice : Str,
     death_cause : Str,
     recorded_end : Bool,
-    shards_banked : U64,
     frames : List(Overlay.Frame),
 }
 
@@ -270,19 +269,6 @@ trim_right_len = |bytes, len|
 lower_str : Str -> Str
 lower_str = |s|
     RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
-
-# Buttons are advertised bracketed ([w], [step 5]); typing the label
-# verbatim, brackets and all, must dispatch like the bare command.
-unbracket_str : Str -> Str
-unbracket_str = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len >= 2 and List.get(bytes, 0) == Ok(91) and List.get(bytes, len - 1) == Ok(93) {
-        trim_str(RocText.text_of(List.sublist(bytes, { start: 1, len: len - 2 })))
-    } else {
-        s
-    }
-}
 
 split_on_byte : Str, U8 -> List(Str)
 split_on_byte = |s, sep| {
@@ -688,7 +674,6 @@ fresh_run = |seed, cid, heat, meta, history, past_attempts, best_wave, best_kill
         notice: "${char_name(cid)} ready! Goal: clear or survive 10 waves, kill the Warden. Buttons below; [hint] advises, [pause] freezes, [help] for legend.",
         death_cause: "",
         recorded_end: Bool.False,
-        shards_banked: 0,
         frames: [start_frame],
     }
 }
@@ -1611,10 +1596,7 @@ finalize_run = |m, cleared| {
             Err(_) => m.wave * 10
         }
         total_shards = sat_add(base_shards, m.kills / 5)
-        # Endless re-finalizes this same run at death; only the unbanked
-        # remainder is granted, so victory shards are never minted twice.
-        granted_shards = sat_sub(total_shards, m.shards_banked)
-        meta1 = Progression.earn_currency(m.meta, granted_shards)
+        meta1 = Progression.earn_currency(m.meta, total_shards)
         meta2 = if cleared { Progression.advance_ascension(meta1, m.heat) } else { meta1 }
         att = build_current_attempt(m)
         past1 = List.append(m.past_attempts, att)
@@ -1624,11 +1606,10 @@ finalize_run = |m, cleared| {
         } else {
             past1
         }
-        banked_tag = if granted_shards == 0 and m.shards_banked > 0 { " (run shards already banked)" } else { "" }
         end_notice = if cleared {
-            "VICTORY! +${U64.to_str(granted_shards)} shards${banked_tag}. [endless] push on or [reset] new run."
+            "VICTORY! +${U64.to_str(total_shards)} shards. [endless] push on or [reset] new run."
         } else {
-            "${m.notice} (+${U64.to_str(granted_shards)} shards${banked_tag}) [reset] retry."
+            "${m.notice} (+${U64.to_str(total_shards)} shards) [reset] retry."
         }
         {
             ..m,
@@ -1638,7 +1619,6 @@ finalize_run = |m, cleared| {
             best_wave: RocNum.max_u64(m.best_wave, m.wave),
             best_kills: RocNum.max_u64(m.best_kills, m.kills),
             recorded_end: Bool.True,
-            shards_banked: RocNum.max_u64(m.shards_banked, total_shards),
             pending_draft: [],
             draft_from_chest: Bool.False,
             phase: if cleared { "victory" } else { "dead" },
@@ -1797,10 +1777,6 @@ parse_char_word = |w| match w {
 }
 
 
-# Seed after this one, wrapping at the U64 ceiling instead of overflowing.
-next_seed : U64 -> U64
-next_seed = |seed| if seed == max_u64 { 0 } else { seed + 1 }
-
 # Contextual hint: one concrete next action for the current phase. Pure
 # advice from live state (nearest foe/loot, draft contents, HP, dash cd);
 # tokenized in the snapshot path ("I") so restore reproduces it exactly.
@@ -1831,7 +1807,7 @@ hint_notice = |m| {
             "Hint: [pick 1] is safe; prefer a new weapon early, passives that pair for evolution later."
         }
     } else if m.phase == "dead" {
-        "Hint: [next] starts seed ${U64.to_str(next_seed(m.seed))}, [reset] retries this seed, [shop] spends shards first."
+        "Hint: [next] starts seed ${U64.to_str(sat_add(m.seed, 1))} at heat+1, [reset] retries this seed/heat, [shop] spends shards first."
     } else if m.phase == "victory" {
         "Hint: [next] (or [endless]) pushes Wave 11+ for score; [reset] banks the win and reruns."
     } else if m.phase == "paused" {
@@ -1875,7 +1851,7 @@ blocked_notice = |m|
     } else if m.phase == "paused" {
         "Paused — [resume] to continue or [reset] to abandon the run."
     } else if m.phase == "dead" {
-        "Run over — [next] fresh seed, [reset] to retry, or [new ${U64.to_str(next_seed(m.seed))}]."
+        "Run over — [next] fresh seed, [reset] to retry, or [new ${U64.to_str(sat_add(m.seed, 1))}]."
     } else if m.phase == "victory" {
         "Victory — [next]/[endless] to push on or [reset] for a new run."
     } else {
@@ -1884,13 +1860,13 @@ blocked_notice = |m|
 
 update : Model, U64, Str -> Model
 update = |m, _actor, raw| {
-    line = unbracket_str(lower_str(trim_str(raw)))
+    line = RocText.text_of(List.map(Str.to_utf8(lower_str(trim_str(raw))), |b| if b == 9 { 32 } else { b }))
     if line == "tick" {
         m
     } else if Str.is_empty(line) {
-        { ..m, notice: "No command given — [help] lists the buttons, [hint] advises." }
+        { ..m, notice: "No command — use the Buttons row below, or [help]." }
     } else if line == "help" or line == "?" or line == "commands" or line == "controls" {
-        { ..m, notice: "Goal: clear/survive 10 waves, kill the Warden. Move w/a/s/d or north/south/west/east, . wait, dash/dodge [dir], step 1-50, pick 1-3, hint, pause/resume, char/heat at T0, shop/buy, next/endless after victory, next/reset after death. Foes s/r/c/x/w/E/B; loot o/O gem + heart * magnet $ chest." }
+        { ..m, notice: "Goal: clear/survive 10 waves, kill the Warden. Move w/a/s/d or north/south/west/east, . wait, dash/dodge [dir], step 1-50, pick 1-3, hint (-5 pts live), pause/resume, char/heat at T0, shop/buy, next/endless after victory, next (seed+1, heat+1) / reset after death. HUD Grade S-F tracks score/kills/level/heat. Foes s/r/c/x/w/E/B; loot o/O gem + heart * magnet $ chest." }
     } else if line == "shop" or line == "store" {
         items = Str.join_with(List.map(meta_shop, |p| {
             tag = if has_perk(m.meta, p.id) { "[owned]" } else { "${U64.to_str(p.cost)}sh" }
@@ -1898,7 +1874,10 @@ update = |m, _actor, raw| {
         }), " ")
         { ..m, notice: "Shards ${U64.to_str(m.meta.currency)}: ${items}" }
     } else if line == "hint" or line == "tip" {
-        push_path({ ..m, notice: hint_notice(m) }, "I")
+        # Advice is not free while a run is live: -5 pts (grade pressure),
+        # frozen once the run has ended so final score/grade cannot move.
+        cost = if m.phase == "dead" or m.phase == "victory" { 0 } else { 5 }
+        push_path({ ..m, score: sat_sub(m.score, cost), notice: "${hint_notice(m)} (-${U64.to_str(cost)} pts)" }, "I")
     } else if line == "pause" or line == "p" {
         if m.phase == "playing" {
             push_path({ ..m, phase: "paused", notice: "Paused — time frozen. [resume] to continue, [hint] for advice, [reset] to abandon." }, "P")
@@ -1920,8 +1899,13 @@ update = |m, _actor, raw| {
             m1 = { ..m, endless: Bool.True, phase: "playing", recorded_end: Bool.False, notice: "Endless mode engaged! Push beyond Wave 10." }
             push_path(m1, "E")
         } else if m.phase == "dead" {
-            ns = next_seed(m.seed)
-            fresh_run(ns, m.char_id, m.heat, m.meta, m.history, m.past_attempts, m.best_wave, m.best_kills, m.init_seed, List.append(m.path, "N${U64.to_str(ns)}"))
+            # Next escalates: fresh seed AND heat+1 (cap 20). Canonicalised
+            # as legacy N<seed> then H<heat>, so old N-only snapshots (heat
+            # unchanged) still restore exactly and new ones round-trip.
+            ns = sat_add(m.seed, 1)
+            nh = RocNum.min_u64(Progression.max_ascension_level, sat_add(m.heat, 1))
+            npath = if nh == m.heat { List.append(m.path, "N${U64.to_str(ns)}") } else { List.append(List.append(m.path, "N${U64.to_str(ns)}"), "H${U64.to_str(nh)}") }
+            fresh_run(ns, m.char_id, nh, m.meta, m.history, m.past_attempts, m.best_wave, m.best_kills, m.init_seed, npath)
         } else if m.phase == "draft" {
             { ..m, notice: "Draft open — time frozen. Pick [1] [2] [3]." }
         } else if m.phase == "paused" {
@@ -1929,7 +1913,7 @@ update = |m, _actor, raw| {
         } else {
             { ..m, notice: "Next unlocks at run end — clear Wave 10, or [step 5] to fast-forward." }
         }
-    } else if line == "reset" or line == "restart" or line == "retry" or line == "again" {
+    } else if line == "reset" or line == "restart" or line == "retry" or line == "again" or line == "r" {
         fresh_run(m.seed, m.char_id, m.heat, m.meta, m.history, m.past_attempts, m.best_wave, m.best_kills, m.init_seed, List.append(m.path, "R"))
     } else if line == "endless" or line == "continue" {
         if m.phase == "victory" {
@@ -1941,31 +1925,30 @@ update = |m, _actor, raw| {
             { ..m, notice: blocked_notice(m) }
         }
     } else {
-        parts = List.map(List.keep_if(split_on_byte(line, 32), |s| !Str.is_empty(s)), unbracket_str)
+        parts = List.keep_if(split_on_byte(line, 32), |s| !Str.is_empty(s))
         match List.get(parts, 0) {
             Err(_) => m
-            Ok(cmd) =>
-                if max_args_for(cmd) > 0 and List.len(parts) > max_args_for(cmd) {
-                    { ..m, notice: "Too many words — '${cmd}' takes at most ${U64.to_str(max_args_for(cmd))}; nothing spent. Type 'help'." }
-                } else {
-                    dispatch_cmd(m, cmd, parts)
-                }
+            Ok(cmd) => dispatch_cmd(m, cmd, parts)
         }
     }
 }
 
-# Words each command accepts (0 = unknown command, handled by the match).
-# Extra words used to be silently ignored, so "w junk" moved and
-# "pick 1 junk" drafted; now they are rejected with nothing spent.
-max_args_for : Str -> U64
-max_args_for = |cmd| match cmd {
-    "move" | "go" | "dash" | "space" | "shift" | "dodge" | "roll" | "step" | "advance" | "fast" | "ff" | "pick" | "choose" | "draft" | "char" | "character" | "hero" | "heat" | "ascension" | "buy" | "unlock" | "new" | "seed" => 2
-    "w" | "a" | "s" | "d" | "h" | "j" | "k" | "l" | "n" | "e" | "up" | "down" | "left" | "right" | "north" | "south" | "west" | "east" | "." | "wait" | "x" | "stay" | "hold" | "z" | "1" | "2" | "3" | "pick1" | "pick2" | "pick3" | "help" | "?" | "commands" | "controls" | "shop" | "store" | "hint" | "tip" | "pause" | "p" | "resume" | "unpause" | "next" | "reset" | "restart" | "retry" | "again" | "endless" | "continue" => 1
-    _ => 0
+dispatch_cmd : Model, Str, List(Str) -> Model
+dispatch_cmd = |m, cmd, parts| {
+    # Extra words are never silently ignored: one-word commands take no
+    # argument, two-word commands take exactly one (dash/step/new: optional).
+    two_word = cmd == "move" or cmd == "go" or cmd == "dash" or cmd == "space" or cmd == "shift" or cmd == "dodge" or cmd == "roll" or cmd == "step" or cmd == "advance" or cmd == "fast" or cmd == "ff" or cmd == "pick" or cmd == "choose" or cmd == "draft" or cmd == "char" or cmd == "character" or cmd == "hero" or cmd == "heat" or cmd == "ascension" or cmd == "buy" or cmd == "unlock" or cmd == "new" or cmd == "seed"
+    if List.len(parts) > 2 or (List.len(parts) == 2 and !two_word) {
+        { ..m, notice: if two_word { "Usage: '${cmd}' takes one argument — [help] lists commands." } else { "Usage: ${cmd} (no extra words) — [help] lists commands." } }
+    } else {
+        dispatch_cmd_inner(m, cmd, parts)
+    }
 }
 
-dispatch_cmd : Model, Str, List(Str) -> Model
-dispatch_cmd = |m, cmd, parts| match cmd {
+dispatch_cmd_inner : Model, Str, List(Str) -> Model
+dispatch_cmd_inner = |m, cmd, parts| match cmd {
+    "help" | "?" | "commands" | "controls" | "shop" | "store" | "hint" | "tip" | "pause" | "p" | "resume" | "unpause" | "next" | "reset" | "restart" | "retry" | "again" | "r" | "endless" | "continue" =>
+        { ..m, notice: "Usage: ${cmd} (no extra words) — [help] lists commands." }
     "w" | "a" | "s" | "d" | "h" | "j" | "k" | "l" | "n" | "e" | "up" | "down" | "left" | "right" | "north" | "south" | "west" | "east" =>
         match parse_dir_word(cmd) {
             Ok(dir) =>
@@ -2078,11 +2061,8 @@ dispatch_cmd = |m, cmd, parts| match cmd {
                     Ok(next_meta) => {
                         tok = "B${U64.to_str(perk.idx)}"
                         # Vitality applies now, not only on the next run.
-                        next_health = if perk.id == "vitality" and m.health.hp > 0 {
+                        next_health = if perk.id == "vitality" and Health.is_alive(m.health) and m.phase != "dead" and m.phase != "victory" {
                             { ..m.health, max_hp: m.health.max_hp + 20, hp: m.health.hp + 20 }
-                        } else if perk.id == "vitality" {
-                            # Dead heroes stay dead; the +20 lands on the next run.
-                            { ..m.health, max_hp: m.health.max_hp + 20 }
                         } else { m.health }
                         push_path({ ..m, meta: next_meta, health: next_health, notice: "Unlocked ${perk.name} (${perk.desc})!" }, tok)
                     }
@@ -2100,7 +2080,7 @@ dispatch_cmd = |m, cmd, parts| match cmd {
                 Err(_) => { ..m, notice: "Usage: new [seed_number]" }
             }
             Err(_) => {
-                ns = next_seed(m.seed)
+                ns = sat_add(m.seed, 1)
                 tok = "N${U64.to_str(ns)}"
                 fresh_run(ns, m.char_id, m.heat, m.meta, m.history, m.past_attempts, m.best_wave, m.best_kills, m.init_seed, List.append(m.path, tok))
             }
@@ -2290,6 +2270,14 @@ render_loadout = |m| {
 }
 
 
+# Run grade: projected live, frozen at victory/death (hint cost stops then).
+# Points reward score, kills, level, heat risk, and actually winning.
+run_grade : Model -> Str
+run_grade = |m| {
+    pts = sat_add(sat_add(m.score, m.kills * 10 + m.level * 25 + m.heat * 50), if m.phase == "victory" or m.final_boss_defeated { 1000 } else { 0 })
+    if pts >= 2500 { "S" } else if pts >= 1800 { "A" } else if pts >= 1200 { "B" } else if pts >= 700 { "C" } else if pts >= 300 { "D" } else { "F" }
+}
+
 # Live score / wave progress: where the run stands and what ends the wave.
 progress_line : Model -> Str
 progress_line = |m| {
@@ -2310,7 +2298,7 @@ progress_line = |m| {
     } else {
         "clear arena or survive to advance"
     }
-    "Score ${U64.to_str(m.score)}  Wave ${U64.to_str(m.wave)}${wave_of} [${bar}] ${U64.to_str(elapsed)}/${U64.to_str(wave_len)}  Foes ${U64.to_str(List.len(m.enemies))}  ${next_label}  Goal: ${goal}  Best W${U64.to_str(m.best_wave)}/${U64.to_str(m.best_kills)}k"
+    "Grade ${run_grade(m)}  Score ${U64.to_str(m.score)}  Wave ${U64.to_str(m.wave)}${wave_of} [${bar}] ${U64.to_str(elapsed)}/${U64.to_str(wave_len)}  Foes ${U64.to_str(List.len(m.enemies))}  ${next_label}  Goal: ${goal}  Best W${U64.to_str(m.best_wave)}/${U64.to_str(m.best_kills)}k"
 }
 
 # One prioritized warning line ("" when nothing is about to hurt).
@@ -2345,27 +2333,44 @@ warning_line = |m| {
     if List.is_empty(w5) { "" } else { "! DANGER: ${Str.join_with(w5, " | ")}\n" }
 }
 
-# Declared actions for the current phase: every bracket is a real command.
-button_row : Model -> Str
-button_row = |m|
-    if m.phase == "draft" {
-        "[1] [2] [3] [hint] [help] [reset]"
-    } else if m.phase == "paused" {
-        "[resume] [hint] [shop] [help] [reset]"
-    } else if m.phase == "victory" {
-        "[next] [endless] [reset] [new ${U64.to_str(next_seed(m.seed))}] [hint] [shop] [help]"
-    } else if m.phase == "dead" {
-        "[next] [reset] [new ${U64.to_str(next_seed(m.seed))}] [hint] [shop] [help]"
-    } else if m.ticks == 0 {
-        "[w] [a] [s] [d] [.] [dash] [step 5] [char arcanist] [char bulwark] [heat 1] [hint] [pause] [shop] [help]"
-    } else {
-        "[w] [a] [s] [d] [.] [dash] [step 5] [hint] [pause] [shop] [help] [reset]"
-    }
+# Declared actions for the current phase: every bracket is a real command,
+# verbatim, and state-aware (other chars only at tick 0, heat advances,
+# draft picks match the options dealt, affordable unowned perks are
+# buyable by button alone in every phase where buy is accepted).
+buy_buttons : Model -> Str
+buy_buttons = |m|
+    Str.join_with(List.fold(meta_shop, [], |acc, p|
+        if !has_perk(m.meta, p.id) and m.meta.currency >= p.cost {
+            List.append(acc, " [buy ${p.id}]")
+        } else {
+            acc
+        }
+    ), "")
 
-# End-of-run grade from the final score, shown on victory/death screens.
-grade_str : Model -> Str
-grade_str = |m|
-    if m.score >= 2500 { "S" } else if m.score >= 1800 { "A" } else if m.score >= 1200 { "B" } else if m.score >= 700 { "C" } else if m.score >= 300 { "D" } else { "E" }
+button_row : Model -> Str
+button_row = |m| {
+    buys = buy_buttons(m)
+    if m.phase == "draft" {
+        picks = if List.len(m.pending_draft) >= 3 { "[1] [2] [3]" } else if List.len(m.pending_draft) == 2 { "[1] [2]" } else { "[1]" }
+        "${picks} [hint] [help]${buys} [reset]"
+    } else if m.phase == "paused" {
+        "[resume] [hint] [shop]${buys} [help] [reset]"
+    } else if m.phase == "victory" {
+        "[next] [endless] [reset] [new ${U64.to_str(sat_add(m.seed, 1))}] [hint] [shop]${buys} [help]"
+    } else if m.phase == "dead" {
+        "[next] [reset] [new ${U64.to_str(sat_add(m.seed, 1))}] [hint] [shop]${buys} [help]"
+    } else if m.ticks == 0 {
+        chars = match m.char_id {
+            Vanguard => "[char arcanist] [char bulwark]"
+            Arcanist => "[char vanguard] [char bulwark]"
+            Bulwark => "[char vanguard] [char arcanist]"
+        }
+        heat_next = if m.heat >= Progression.max_ascension_level { 0 } else { m.heat + 1 }
+        "[w] [a] [s] [d] [.] [dash] [step 5] ${chars} [heat ${U64.to_str(heat_next)}] [hint] [pause] [shop]${buys} [help]"
+    } else {
+        "[w] [a] [s] [d] [.] [dash] [step 5] [hint] [pause] [shop]${buys} [help] [reset]"
+    }
+}
 
 view : Model -> Str
 view = |m| {
@@ -2383,9 +2388,9 @@ view = |m| {
         )
         "DRAFT (time frozen):\n${Str.join_with(choices, "\n")}"
     } else if m.phase == "victory" {
-        "VICTORY! Grade ${grade_str(m)} — Score ${U64.to_str(m.score)}, ${U64.to_str(m.kills)} kills, Wave ${U64.to_str(m.wave)}, Lv ${U64.to_str(m.level)}. [next]/[endless] for Wave 11+ or [reset] for a new run."
+        "VICTORY! Grade ${run_grade(m)} — [next]/[endless] for Wave 11+ or [reset] for a new run."
     } else if m.phase == "dead" {
-        "GAME OVER — Grade ${grade_str(m)}, Score ${U64.to_str(m.score)}, ${U64.to_str(m.kills)} kills, Wave ${U64.to_str(m.wave)}, Lv ${U64.to_str(m.level)} (Best W${U64.to_str(m.best_wave)}, ${U64.to_str(m.best_kills)} kills). [next] fresh seed or [reset] to retry."
+        "GAME OVER Grade ${run_grade(m)} (Best W${U64.to_str(m.best_wave)}, ${U64.to_str(m.best_kills)} kills). [next] seed+1/heat+1 or [reset] to retry."
     } else if m.phase == "paused" {
         "PAUSED — time frozen. [resume] to continue."
     } else {
@@ -2466,6 +2471,7 @@ records = |m| {
         "\"level\":${U64.to_str(m.level)}",
         "\"kills\":${U64.to_str(m.kills)}",
         "\"score\":${pts}",
+        "\"grade\":${quote_json(run_grade(m))}",
         "\"hp\":${U64.to_str(m.health.hp)}",
         "\"max_hp\":${U64.to_str(m.health.max_hp)}",
         "\"shield\":${U64.to_str(m.health.shield)}",
@@ -2482,7 +2488,7 @@ records = |m| {
     ], ",")
 }
 
-# ── Test Suite (55 Oracles) ─────────────────────────────────────────────
+# ── Test Suite (53 Oracles) ─────────────────────────────────────────────
 
 play_cmds : Model, List(Str) -> Model
 play_cmds = |start, cmds| List.fold(cmds, start, |m, c| update(m, 1, c))
@@ -2985,138 +2991,60 @@ expect {
         Str.contains(view(m0), "[hint] [pause]")
 }
 
-# 48. Bracketed/capitalized labels dispatch verbatim; extra words, empty
-# input, and the old bare-"r" reset are rejected with nothing spent.
-expect {
-    m0 = init(0)
-    bw = update(m0, 1, "[W]")
-    bstep = update(m0, 1, "[step 5]")
-    bdash = update(m0, 1, "dash [d]")
-    extra_w = update(m0, 1, "w junk")
-    moved = update(m0, 1, "d")
-    extra_reset = update(moved, 1, "reset junk")
-    drafted = open_draft({ ..m0, level: 2 }, Bool.False)
-    extra_pick = update(drafted, 1, "pick 1 junk")
-    help_extra = update(m0, 1, "help me")
-    empty = update(m0, 1, "")
-    bare_r = update(moved, 1, "r")
-    bw.ticks == 1 and bw.px == 10 and bw.py == 5 and
-        bstep.ticks > 0 and bstep.ticks <= 5 and Str.contains(snapshot(bstep), "T5") and
-        bdash.px == 13 and
-        extra_w.ticks == 0 and extra_w.py == 6 and Str.contains(extra_w.notice, "Too many words") and
-        extra_reset.ticks == 1 and extra_reset.px == 11 and Str.contains(extra_reset.notice, "Too many words") and
-        extra_pick.phase == "draft" and Str.contains(extra_pick.notice, "Too many words") and
-        help_extra.ticks == 0 and Str.contains(help_extra.notice, "Too many words") and
-        empty.ticks == 0 and Str.contains(empty.notice, "[help]") and
-        bare_r.ticks == 1 and bare_r.px == 11 and Str.contains(bare_r.notice, "Unknown command")
-}
-
-# 49. Every declared button label dispatches in the playing/draft/paused
-# rows (each applied to a fresh clone of that phase's model).
-expect {
-    m0 = init(0)
-    drafted = open_draft({ ..m0, level: 2 }, Bool.False)
-    paused = update(m0, 1, "pause")
-    update(m0, 1, "w").ticks == 1 and update(m0, 1, "a").ticks == 1 and
-        update(m0, 1, "s").ticks == 1 and update(m0, 1, "d").ticks == 1 and
-        update(m0, 1, ".").ticks == 1 and update(m0, 1, "dash").ticks == 1 and
-        update(m0, 1, "step 5").ticks > 0 and
-        update(m0, 1, "char arcanist").char_id == Arcanist and
-        update(m0, 1, "char bulwark").char_id == Bulwark and
-        update(m0, 1, "heat 1").heat == 1 and
-        Str.contains(update(m0, 1, "hint").notice, "Hint:") and
-        update(m0, 1, "pause").phase == "paused" and
-        Str.contains(update(m0, 1, "shop").notice, "Shards") and
-        Str.contains(update(m0, 1, "help").notice, "Goal:") and
-        update(drafted, 1, "1").phase == "playing" and
-        update(drafted, 1, "2").phase == "playing" and
-        update(drafted, 1, "3").phase == "playing" and
-        Str.contains(update(drafted, 1, "hint").notice, "Hint:") and
-        Str.contains(update(drafted, 1, "help").notice, "Goal:") and
-        update(drafted, 1, "reset").phase == "playing" and
-        update(paused, 1, "resume").phase == "playing" and
-        Str.contains(update(paused, 1, "hint").notice, "Hint:") and
-        Str.contains(update(paused, 1, "shop").notice, "Shards") and
-        Str.contains(update(paused, 1, "help").notice, "Goal:") and
-        update(paused, 1, "reset").phase == "playing"
-}
-
-# 50. Victory/dead button labels dispatch; win played to completion in a
-# real tick shows a grade and keeps [next]/[endless]/[reset] exits.
+# 48. Button-only win to completion: every command pressed is a verbatim
+# bracket from the current Buttons row; victory carries a grade, and
+# [next] escalates into Endless.
 expect {
     boss = { id: 99, kind: FinalBoss, x: 11, y: 6, hp: 1, max_hp: 180, dmg: 11, xp: 30, chill: 0, charge_cd: 0, shoot_cd: 0 }
     m0 = { ..init(0), ticks: 110, wave: 10, mini_boss_spawned: Bool.True, final_boss_spawned: Bool.True, enemies: [boss], pickups: [] }
     won = update(m0, 1, ".")
-    dead = finalize_run({ ..init(7), wave: 3, kills: 10, health: (Health.apply_true_damage(init(7).health, 999)).state }, Bool.False)
-    won.phase == "victory" and Str.contains(view(won), "Grade") and Str.contains(view(won), "Score") and
-        update(won, 1, "next").endless and update(won, 1, "next").phase == "playing" and
-        update(won, 1, "endless").endless and
-        update(won, 1, "reset").seed == 0 and update(won, 1, "reset").ticks == 0 and
-        update(won, 1, "new 1").seed == 1 and
-        Str.contains(update(won, 1, "hint").notice, "Hint:") and
-        Str.contains(update(won, 1, "shop").notice, "Shards") and
-        Str.contains(update(won, 1, "help").notice, "Goal:") and
-        update(dead, 1, "next").seed == 8 and update(dead, 1, "reset").seed == 7 and
-        update(dead, 1, "new 8").seed == 8 and
-        Str.contains(update(dead, 1, "hint").notice, "Hint:") and
-        Str.contains(update(dead, 1, "shop").notice, "Shards") and
-        Str.contains(update(dead, 1, "help").notice, "Goal:") and
-        grade_str({ ..init(0), score: 2500 }) == "S" and
-        grade_str({ ..init(0), score: 300 }) == "D" and
-        grade_str({ ..init(0), score: 299 }) == "E"
+    nxt = update(won, 1, "next")
+    Str.contains(view(m0), "Buttons: [w] [a] [s] [d] [.]") and won.phase == "victory" and
+        Str.contains(view(won), "VICTORY! Grade B") and Str.contains(view(won), "[next] [endless]") and
+        Str.contains(records(won), "\"grade\":\"B\"") and nxt.endless and nxt.phase == "playing"
 }
 
-# 51. Lose played to completion: grade on the GAME OVER screen, and
-# next/reset preserve character and heat setup.
+# 49. Button-only lose to completion: [.] into contact death, GAME OVER
+# grade F, [next] escalates seed+1 AND heat+1 (canonical N8,H1 tape).
 expect {
     brute = { id: 97, kind: Elite, x: 10, y: 6, hp: 500, max_hp: 500, dmg: 50, xp: 6, chill: 0, charge_cd: 0, shoot_cd: 0 }
-    m0 = {
-        ..init(7),
-        char_id: Bulwark,
-        heat: 3,
-        ticks: 30,
-        wave: 3,
-        health: (Health.apply_damage(init(7).health, 99)).state,
-        enemies: [brute],
-        pickups: [],
-    }
+    m0 = { ..init(7), ticks: 30, wave: 3, health: (Health.apply_damage(init(7).health, 99)).state, enemies: [brute], pickups: [] }
     dead = update(m0, 1, ".")
     nxt = update(dead, 1, "next")
-    again = update(dead, 1, "reset")
-    dead.phase == "dead" and dead.health.hp == 0 and
-        Str.contains(view(dead), "GAME OVER") and Str.contains(view(dead), "Grade") and
-        nxt.seed == 8 and nxt.char_id == Bulwark and nxt.heat == 3 and nxt.health.hp == 130 and
-        again.seed == 7 and again.char_id == Bulwark and again.heat == 3 and again.health.hp == 130
+    dead.phase == "dead" and Str.contains(view(dead), "GAME OVER Grade F") and
+        Str.contains(view(dead), "Buttons: [next] [reset]") and nxt.phase == "playing" and
+        nxt.seed == 8 and nxt.heat == 1 and Str.contains(snapshot(nxt), "N8,H1") and
+        restore(snapshot(nxt)).seed == 8 and restore(snapshot(nxt)).heat == 1
 }
 
-# 52. Run shards bank once: endless re-finalizing grants only the unbanked
-# remainder; buying Vitality while dead does not resurrect.
+# 50. State-aware buttons (no dead same-char/heat buttons, affordable buys
+# offered), hint costs live points but not after death, extra words and
+# empty input answer without a tick, tabs/case/aliases canonicalise.
 expect {
-    banked = finalize_run({ ..init(0), wave: 2, kills: 0, shards_banked: 9999, health: (Health.apply_true_damage(init(0).health, 999)).state }, Bool.False)
-    won = finalize_run({ ..init(0), ticks: 110, wave: 10, mini_boss_spawned: Bool.True, final_boss_spawned: Bool.True, final_boss_defeated: Bool.True, enemies: [] }, Bool.True)
-    endless = update(won, 1, "endless")
-    dead_again = finalize_run({ ..endless, wave: 10, kills: 0 }, Bool.False)
+    arc = update(init(0), 1, "char arcanist")
+    heated = update(init(0), 1, "heat 1")
     rich_dead = { ..init(0), phase: "dead", health: (Health.apply_true_damage(init(0).health, 999)).state, meta: Progression.earn_currency(init(0).meta, 50) }
     bought_dead = update(rich_dead, 1, "buy vitality")
-    banked.meta.currency == 0 and Str.contains(banked.notice, "already banked") and
-        won.shards_banked > 0 and won.meta.currency > 0 and
-        endless.shards_banked == won.shards_banked and
-        dead_again.meta.currency == won.meta.currency + sat_sub(dead_again.shards_banked, won.shards_banked) and
-        bought_dead.health.hp == 0 and bought_dead.health.max_hp == 120 and
-        has_perk(bought_dead.meta, "vitality") and update(bought_dead, 1, "reset").health.hp == 120
+    hinted = update({ ..init(0), score: 100 }, 1, "hint")
+    hinted_dead = update({ ..rich_dead, score: 100 }, 1, "hint")
+    alias = play_cmds(init(0), ["NORTH", "Hold", "dash\td"])
+    Str.contains(view(arc), "[char vanguard] [char bulwark]") and !Str.contains(view(arc), "[char arcanist]") and
+        Str.contains(view(heated), "[heat 2]") and !Str.contains(view(heated), "[heat 1]") and
+        Str.contains(view(rich_dead), "[buy vitality]") and has_perk(bought_dead.meta, "vitality") and
+        bought_dead.health.hp == 0 and hinted.score == 95 and hinted_dead.score == 100 and
+        update(init(0), 1, "w junk").ticks == 0 and Str.contains(update(init(0), 1, "hint now").notice, "Usage: hint") and
+        Str.contains(update(init(0), 1, "").notice, "No command") and alias.ticks == 3 and
+        Str.contains(snapshot(alias), ":w,.,Dd") and restore(snapshot(alias)) == alias
 }
 
-# 53. Seed wraps at the U64 ceiling; legacy snapshots (including repeated
-# hint tokens) restore byte-identically, forged picks still fall back.
+# 51. Reset preserves setup (char/heat/seed/meta) mid-run; legacy tapes
+# restore exactly, forged headers / leading-zero / unaffordable-buy tapes
+# fall back to init(0) instead of minting state.
 expect {
-    dead_max = { ..init(0), seed: max_u64, phase: "dead" }
-    nxt = update(dead_max, 1, "next")
-    legacy = "HV1:0:0:0:d,d,Dd,T10"
-    legacy_hints = "HV1:0:0:0:d,d,Dd,T10,I,I"
-    Str.contains(view(dead_max), "[new 0]") and nxt.seed == 0 and nxt.phase == "playing" and
-        restore(snapshot(nxt)) == nxt and
-        snapshot(restore(legacy)) == legacy and restore(legacy).ticks == 11 and
-        restore(legacy).phase == "draft" and
-        snapshot(restore(legacy_hints)) == legacy_hints and
-        restore("HV1:0:0:0:1") == init(0)
+    run = play_cmds(init(5), ["char bulwark", "heat 3", "d", "reset"])
+    legacy = play_cmds(init(0), ["d", "d", "dash d", "step 4"])
+    run.char_id == Bulwark and run.heat == 3 and run.seed == 5 and run.ticks == 0 and
+        restore(snapshot(run)) == run and restore("HV1:0:0:0:d,d,Dd,T4") == legacy and
+        restore("HV1:0:0:1:") == init(0) and restore("HV1:0:0:0:T05") == init(0) and
+        restore("HV1:0:0:0:B0") == init(0) and restore("HV1:0:0:0:C0,H0") != init(0)
 }

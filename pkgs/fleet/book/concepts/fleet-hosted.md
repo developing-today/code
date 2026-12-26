@@ -398,6 +398,15 @@ closed, 401, on a capability that does not verify or has expired);
 deleted centrally, kv-admin only. Unconfigured (no KV_BLOBS bucket or
 no kv primary) the door answers 503.
 
+## The mcp-tools door
+
+The `mcp-tools` door (`src/routes/mcp-tools.ts`, `src/mcp-tools.ts`, #32235) exposes typed `fleet.*` MCP tools over HTTP behind the standard authenticated caller gate (`401 missing_token` when unauthenticated):
+
+- `GET /v1/mcp/tools` — resolves the caller's effective scope (with optional comma-separated `scopes`, `repos`, and `capabilities` query filters) and returns `{ok: true, caller: {agent_id, seat, scopes, repos, capabilities}, tools}`.
+- `POST /v1/mcp/tools/call` — accepts a JSON object body (`400 invalid_body` otherwise) with an optional `caller` scope object, executes the requested tool, and records audit entries in `D1McpAuditStore` backed by `QUEUE_D1` when bound (`src/worker.ts`).
+
+The MCP GitHub surface (`githubMcp`) is wired only when real `GITHUB_APP_*` configuration is present (#32398): absent that configuration, MCP repository tools fail closed with `503 github_not_configured` rather than serving empty fixture lists.
+
 ## Sessions and the CLI
 
 The session registry (#12584) answers

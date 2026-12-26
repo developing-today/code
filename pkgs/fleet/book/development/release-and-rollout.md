@@ -68,11 +68,11 @@ The three fleet profiles:
 
 | Profile          | Package / entry point             | Args                   | Port                                             | Health check                                                                                                        |
 | ---------------- | --------------------------------- | ---------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `queue-broker`   | `fleet`, `bin/fleet`              | `serve queue-broker`   | 4801 (`PORT=4801`, `QUEUE_BROKER_BACKEND=turso`) | `GET /healthz` on the laptop tailnet address, port 4801                                                             |
+| `queue-broker`   | `fleet`, `bin/fleet`              | `serve queue-broker`   | 4801 (`PORT=4801`, `QUEUE_BROKER_BACKEND=turso`, `QUEUE_BROKER_TURSO_URL=https://d1-gateway.developing-today.workers.dev/db/fleet-queue`) | `GET /healthz` on the laptop tailnet address, port 4801                                                             |
 | `secrets-broker` | `fleet`, `bin/fleet`              | `serve secrets-broker` | 4800 (`PORT=4800`)                               | `GET /health` on the laptop tailnet address, port 4800                                                              |
 | `laptop-agent`   | `laptopAgent`, `bin/laptop-agent` | none                   | 4799 (`LAPTOP_AGENT_PORT=4799`)                  | none — `/health` requires the daemon token, so health is verified through the authenticated client after activation |
 
-`queue-broker` names one secret by name (the Turso fleet-queue read-write token); `secrets-broker` names none, because it _is_ the resolver. `laptop-agent` restarts `always` rather than `on-failure`: a clean SIGTERM/success exit does not restart under `on-failure`, and a past daemon-death episode showed that gap is real.
+`queue-broker` names one secret by name (`turso.fleet-queue-rw-token`, the legacy secret name for the `d1-gateway` Hrana credential targeting Cloudflare D1 `fleet-queue`, where `QUEUE_BROKER_BACKEND=turso` names the Hrana transport); `secrets-broker` names none, because it _is_ the resolver. `laptop-agent` restarts `always` rather than `on-failure`: a clean SIGTERM/success exit does not restart under `on-failure`, and a past daemon-death episode showed that gap is real.
 
 ### Profiles, generations, and the generation log
 
