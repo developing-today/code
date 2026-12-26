@@ -1683,3 +1683,10 @@ expect {
     timed_out(finished) and rank_label(finished) == "F"
     and str_contains(view(finished), "Grade F")
 }
+
+expect play(init_mode(0, 0, 0), "a").a == "a"
+expect play(init_mode(0, 0, 0), "a-.").tape == "a-."
+expect snapshot(play(init_mode(0, 0, 0), "a-.--")) == "CC20:0:0:a-.--"
+expect restore("CC30:0:0:1:a-.--") == { ..play(init_mode(0, 0, 0), "a-.--"), solo: Bool.True }
+expect snapshot(restore("CC30:0:0:1:a-.--")) == "CC20:0:0:--"
+expect snapshot(restore("CC30:0:0:1:a-.--")) == "CC30:0:0:1:--"
