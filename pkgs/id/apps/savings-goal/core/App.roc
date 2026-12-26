@@ -1523,6 +1523,16 @@ expect {
     restored_header.ok and restored_header.game_level == 1 and
         restored_plan.ok and combined.ok and combined.game_level == 1
 }
+expect restore("sg1 1 64000 0 0 6 16200 500 0 1 0 0 0 500 1 0 999 0 0 560007919 0").game_level == 1
+expect restore("plan 500.00 125.00 8").ok
+expect restore("sg1 1 64000 0 0 6 16200 500 0 1 0 0 0 500 1 0 999 0 0 560007919 0\nplan 500.00 125.00 8").game_level == 1
+
+expect {
+    planned = update(init(1766560007919), 1, "plan 500.00 125.00 8")
+    started = update(planned, 1, "challenge")
+    refused = update(started, 1, "document")
+    snapshot(refused) == "sg1 1 64000 0 0 6 16200 500 0 1 0 0 0 500 1 0 999 0 0 560007919 0\nplan 500.00 125.00 8"
+}
 expect {
     m1 = update(init(0), 1, "challenge")
     m2 = update(m1, 1, "save 10")
