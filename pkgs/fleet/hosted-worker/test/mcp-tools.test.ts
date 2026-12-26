@@ -255,6 +255,85 @@ test(
 );
 
 test(
+  "selects GitHub or the read-only Git mirror for authorized repository reads",
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+    const mirrorCalls: URL[] = [];
+    const pull = {
+      number: 101, title: "Replicated issue-free PR", state: "open",
+      head_ref: "feat/read", head_sha: "b".repeat(40), base_ref: "main",
+      html_url: `https://github.com/${ALLOWED_REPO}/pull/101`,
+    };
+    const mirrorRehost = new HttpRehostClient("https://git.security.cab", {
+      fetchFn: async (url) => {
+        const target = new URL(url);
+        mirrorCalls.push(target);
+        const meta = { ok: true, repo: ALLOWED_REPO, generated_at: "2026-12-26T03:00:00Z", stale: true };
+        if (target.pathname.endsWith("/refs")) {
+          return Response.json({
+            ...meta, generation_id: "test-generation",
+            refs: [{ name: "refs/heads/main", oid: "b".repeat(40), kind: "head" }],
+            next_cursor: "next-ref-page",
+          });
+        }
+        if (target.pathname.endsWith("/pulls")) {
+          return Response.json({ ...meta, source: "pulls_manifest", pulls: [pull], next_cursor: "next-pr-page" });
+        }
+        return Response.json({ ...meta, pull: { ...pull, number: Number(target.pathname.split("/").at(-1)) } });
+      },
+    });
+    const reader: AuthDeps = { ...deps, rehostClient: mirrorRehost };
+    const call = (tool: string, args: Record<string, unknown>, d = reader) =>
+      dispatch(callReq({ tool, args: { repo: ALLOWED_REPO, ...args }, caller: FULL_CALLER }), d);
+    const branches = "fleet.repo.branches.list";
+    const github = await call(branches, { source: "github" });
+    assert.equal(github.status, 200);
+    assert.equal((await github.json() as { source: string }).source, "github_live");
+    assert.equal(mirrorCalls.length, 0);
+
+    const offlineReader: AuthDeps = { ...reader, githubMcp: undefined };
+    const m = await call(branches, { source: "mirror", cursor: "ref-position" }, offlineReader);
+    assert.equal(m.status, 200);
+    const refs = await m.json() as {
+      source: string; stale: boolean; read_only_mode: boolean;
+      data: { branches: Array<{ protected: boolean | null }>; next_cursor: string };
+    };
+    assert.equal(refs.source, "rehost_mirror");
+    assert.equal(refs.stale, true);
+    assert.equal(refs.read_only_mode, true);
+    assert.equal(refs.data.branches[0]?.protected, null);
+    assert.equal(refs.data.next_cursor, "next-ref-page");
+    assert.equal(mirrorCalls[0]?.searchParams.get("cursor"), "ref-position");
+
+    const list = await call("fleet.repo.pulls.list", { source: "mirror", state: "open", cursor: "pull-position" }, offlineReader);
+    assert.equal(list.status, 200);
+    const listed = await list.json() as { data: { pulls: Array<{ number: number }>; next_cursor: string } };
+    assert.equal(listed.data.pulls[0]?.number, 101);
+    assert.equal(listed.data.next_cursor, "next-pr-page");
+    assert.equal(mirrorCalls[1]?.searchParams.get("cursor"), "pull-position");
+    const detail = await call("fleet.repo.pulls.get", { source: "mirror", number: 101 }, offlineReader);
+    assert.equal(detail.status, 200);
+    assert.equal((await detail.json() as { source: string }).source, "rehost_mirror");
+
+    const before = mirrorCalls.length;
+    for (const [args, status] of [
+      [{ source: "other" }, 400],
+      [{ source: "auto", cursor: "wrong-source" }, 400],
+      [{ source: "mirror", page: 2 }, 400],
+      [{ source: "mirror", repo: "other/account" }, 403],
+    ] as const) assert.equal((await call(branches, args)).status, status);
+    const failGh = (status: number) => ({
+      ...gh, listBranches: async () => { throw new FailClosed(status, "github_test_refusal", "refused"); },
+    }) as unknown as FixtureGitHubWriter;
+    assert.equal((await call(branches, { source: "github" }, { ...reader, githubMcp: failGh(429) })).status, 429);
+    assert.equal((await call(branches, { source: "auto" }, { ...reader, githubMcp: failGh(403) })).status, 403);
+    assert.equal((await call(branches, { source: "auto", page: 2 }, { ...reader, githubMcp: failGh(429) })).status, 429);
+    assert.equal((await call("fleet.pr.create", { source: "mirror", title: "do not write" })).status, 400);
+    assert.equal(mirrorCalls.length, before);
+  }),
+);
+
+test(
   "IC-3 oracle: enrollment.status succeeds even when #32234 replica is unreachable; reads fall back to mirror while writes refuse",
   withDb(async (d1) => {
     const { deps, gh } = await makeMcpEnv(d1);
