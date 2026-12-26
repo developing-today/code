@@ -1549,3 +1549,51 @@ expect {
     g3 = stdio_update(g2, "hint")
     restore(snapshot(g3)).issues == g3.issues and restore(snapshot(g3)).outcome == g3.outcome
 }
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    g3.ch_state == "playing"
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    g3.ch_state == "round_won"
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restore(snapshot(g3)).ch_state == "playing"
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restore(snapshot(g3)).ch_state == "idle"
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    g3.ch_score == 70.I64 and g3.ch_round == 2.U64 and g3.ch_hints == 1.U64
+}
+
+expect {
+    g0 = stdio_update(stdio_init(0), "challenge")
+    g1 = stdio_update(g0, "3")
+    g2 = stdio_update(g1, "next")
+    g3 = stdio_update(g2, "hint")
+    restore(snapshot(g3)).ch_score == 70.I64 and restore(snapshot(g3)).ch_round == 2.U64 and restore(snapshot(g3)).ch_hints == 1.U64
+}
