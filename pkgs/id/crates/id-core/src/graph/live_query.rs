@@ -353,6 +353,7 @@ impl SubQuerySpec {
         })
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn from_wire(w: WireSubQuerySpec) -> Result<Self, FeedError> {
         let dec_p = |pos: Option<WireTermPattern>| -> Result<Option<TermPattern>, FeedError> {
             Ok(match pos {
@@ -402,6 +403,7 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn encode_cbor(&self) -> Result<Vec<u8>, FeedError> {
         let w = self.to_wire()?;
         let ep = |p: Option<&WireTermPattern>| match p {
@@ -443,6 +445,7 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn decode_cbor(bytes: &[u8]) -> Result<Self, FeedError> {
         let Value::Array(items) = decode_canonical(bytes).map_err(|_| FeedError::Encoding)? else {
             return Err(FeedError::Encoding);
@@ -523,6 +526,7 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn encode_postcard(&self) -> Result<Vec<u8>, FeedError> {
         let mut out = vec![POSTCARD_SPEC_WIRE_VERSION];
         out.extend_from_slice(
@@ -536,6 +540,7 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn decode_postcard(bytes: &[u8]) -> Result<Self, FeedError> {
         let (&tag, body) = bytes.split_first().ok_or(FeedError::Encoding)?;
         if tag != POSTCARD_SPEC_WIRE_VERSION {

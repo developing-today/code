@@ -110,6 +110,7 @@ pub fn sign_request_delivery(
     Ok(key.sign(&bytes).to_bytes())
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn delivery_preimage(
     object: ObjectId,
     request_id: u64,
@@ -153,6 +154,7 @@ fn delivery_preimage(
 
 impl DeletionEvidence {
     /// Verify this evidence independently of the state machine.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn verify(&self) -> Result<(), DeletionError> {
         let key = VerifyingKey::from_bytes(&self.signer).map_err(|_| DeletionError::BadKey)?;
         if !key.verify(
@@ -372,6 +374,7 @@ impl DeletionStateMachine {
 
     /// Apply one action. Repeating a state-equivalent action is idempotent;
     /// true deletion never reverses.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn apply(
         &mut self,
         actor: &str,
@@ -788,6 +791,7 @@ impl DeletionStateMachine {
         checked_label(actor)
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn verify_request_delivery(
         &self,
         request_id: u64,
@@ -886,6 +890,7 @@ fn checked_label(label: &str) -> Result<(), DeletionError> {
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn preimage(
     sequence: u64,
     action: &str,
