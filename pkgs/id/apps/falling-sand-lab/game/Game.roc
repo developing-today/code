@@ -1630,3 +1630,31 @@ expect {
     delivered = play(init(0), ["clear", "pick wall", "rect 28 19 39 19", "pick sand", "rect 28 15 31 15", "tick 5"])
     count_of(delivered.grid, sand) == 3
 }
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    won.status == 1
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    won = play(cleared, ["rect 28 8 35 8", "tick 40"])
+    won.progress == 8
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    w10 = play(cleared, ["rect 28 8 35 8", "tick 10"])
+    collector_count(w10.grid, sand) == 8 and collector_settled(w10.grid, sand)
+}
+
+expect {
+    saved = play(init(0), ["blueprint save start", "rect 28 8 31 8", "tick 20"])
+    cleared = update(saved, 0, "clear")
+    w10 = play(cleared, ["rect 28 8 35 8", "tick 10"])
+    w10.progress == 8
+}
