@@ -182,16 +182,19 @@ proptest! {
             verb.as_str(),
             "propose" | "resolve" | "reject" | "withdraw" | "accept"
         ));
+        let unknown_cmd = format!("{verb} {short_hex}");
         prop_assert!(matches!(
-            parse_command(&format!("{verb} {short_hex}")),
+            parse_command(&unknown_cmd),
             Err(ThreadTextError::Syntax(_))
         ));
+        let accept_cmd = format!("accept {short_hex}");
         prop_assert!(matches!(
-            parse_command(&format!("accept {short_hex}")),
+            parse_command(&accept_cmd),
             Err(ThreadTextError::Syntax(_))
         ));
+        let withdraw_cmd = format!("withdraw {short_hex}");
         prop_assert!(matches!(
-            parse_command(&format!("withdraw {short_hex}")),
+            parse_command(&withdraw_cmd),
             Err(ThreadTextError::Syntax(_))
         ));
     }
@@ -223,7 +226,7 @@ proptest! {
                 supersedes: None,
             }),
         };
-        let proj = project_threads(&[rec], &[], &AllowAll);
+        let proj = project_threads([rec], [], &AllowAll);
 
         let fresh_text = render_projection(&proj, &|_| Some(vec![base]));
         let stale_text = render_projection(&proj, &|_| Some(vec![other_head]));
