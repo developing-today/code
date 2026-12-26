@@ -30,7 +30,27 @@ Replays store at most 36 resolved moves, including those the pilot chose, in the
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/orbit-sweep/app.toml` (`id = "orbit-sweep"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/orbit-sweep"`)
+- **Manifest:** `pkgs/id/apps/orbit-sweep/app.toml` (`id = "orbit-sweep"`, `name = "Orbit Sweep"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/orbit-sweep"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orbit-sweep-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` uses `RocCap.beat_subscription` at 720 ms Easy / 540 ms Normal / 420 ms Hard while `m.turns > 0 and m.phase == "in_progress"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (91 `expect` checks via `roc test pkgs/id/apps/orbit-sweep/game/main.roc`)
+
+## Host ABI & Platform Contracts
+
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Entrypoints:**
+  - `program/main.roc` binds `Game.program` against `../../examples/roc-world/platform.roc`.
+  - `web/main.roc` binds `Game.program` against `../../examples/roc-web-wasm/platform.roc`.
+  - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio(Game.program)` from `../../packages/id-midway-kit/package.roc` against `../../examples/roc-stdio/platform.roc`.
+- **Capability Wants:** `game/Game.roc` (lines 43–47) calls `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)` at `720` ms (Easy), `540` ms (Normal), or `420` ms (Hard), matching `permissions = ["time.tick"]` in `app.toml`.
+
+## Build & Test
+
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to `../../scripts/build-midway.sh`. From `pkgs/id`, inside `nix develop`:
+
+```sh
+roc test apps/orbit-sweep/game/main.roc
+bash apps/orbit-sweep/program/build.sh
+bash apps/orbit-sweep/web/build.sh
+bash apps/orbit-sweep/stdio/build.sh
+```
