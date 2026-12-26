@@ -12,7 +12,7 @@ A deterministic single-runway air-traffic sequencing puzzle written in Roc, play
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "text"`, `line_mode = true`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Runtime `wants` (`game/Game.roc`):** emits `{"v":1,"subscribe":["time.tick:1000"],"requests":[]}` on shift 1 while `outcome == "in_progress"`, with the tick period dropping to `800` ms on shift 2, `600` ms on shift 3, and 50 ms less per endless shift down to a `300` ms floor; emits `{"v":1,"subscribe":[],"requests":[]}` once `"won"`, `"lost"`, or paused.
+- **Runtime `wants` (`game/Game.roc`):** emits `{"v":1,"subscribe":["time.tick:1000"],"requests":[]}` on shift 1 while `outcome == "in_progress"`, with the tick period dropping to `800` ms on shift 2, `600` ms on shift 3, and 50 ms less per endless shift down to a `300` ms floor; emits `{}` once `"won"`, `"lost"`, or paused.
 
 ## Schedules & Scoring
 
