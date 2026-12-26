@@ -90,9 +90,8 @@ rebuilding.
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
 shared across `program/main.roc` (`roc-world` for `id` CLI/server),
-`web/main.roc` (`roc-web-wasm`, web adapter route `/space-invaders`,
-`web/space-invaders-web.wasm`), and
-`stdio/main.roc` (`roc-stdio`, `stdio/build.sh`). `app.toml` also declares
+`web/main.roc` (`roc-web-wasm`, `[interfaces.web] mode = "adapter"`, route `/space-invaders`, `web/space-invaders-web.wasm`), and
+`stdio/main.roc` (`roc-stdio`, `stdio/build.sh`). `app.toml` (`id = "space-invaders"`, `name = "Space Invaders"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`) also declares
 gateway targets `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
 `roc-ssh` (`default_surface = "screen"`, `line_mode = false`,
 `purity = "impure"`, `permissions = ["time.tick"]`; `wants` emits

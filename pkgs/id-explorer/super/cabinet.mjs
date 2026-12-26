@@ -1202,7 +1202,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     if(disposed||dialog.classList.contains('tools-open'))return
     e.preventDefault?.()
     const startY=e.clientY,startTop=rail.top,height=globalThis.innerHeight||1
-    grip.setPointerCapture?.(e.pointerId)
+    try{grip.setPointerCapture?.(e.pointerId)}catch{}
     const move=ev=>{
       rail={side:railDock(ev.clientX,globalThis.innerWidth||0),
         top:railTopRatio(startTop*height+(ev.clientY-startY),height)}
