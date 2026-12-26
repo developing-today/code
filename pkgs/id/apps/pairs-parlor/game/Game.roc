@@ -727,3 +727,48 @@ expect {
 expect restore("P2AAM") == init(0) and restore("P2AAMxAM") == play(init(0), "x")
 expect restore("P3AAMBAAKAAAA") == init(0) and restore("P3AAMAAAAAAAA") == init(0)
     and restore("P3AAMBAAABAAA") == init(0)
+expect !Str.contains(view(init(0)), "AD")
+expect Str.contains(view(play(init(0), "x")), "AD")
+expect {
+    hinted = update(init(0), 1, "hint")
+    hinted.hints == 1 and hinted.debt == 1 and hinted.msg == 5 and hinted.msg_arg == 9
+}
+expect {
+    hinted = update(init(0), 1, "hint")
+    Str.contains(view(hinted), "row 3, column 2") and !Str.contains(view(hinted), "AD")
+}
+expect {
+    hinted = update(init(0), 1, "hint")
+    restore(snapshot(hinted)) == hinted
+}
+expect {
+    hinted = update(init(0), 1, "hint")
+    reset = update(hinted, 1, "reset")
+    reset.debt == 1 and reset.hints == 0 and reset.attempt == 1
+}
+expect {
+    hinted = update(init(0), 1, "hint")
+    quit = update(hinted, 1, "quit")
+    quit.phase == "teal" and quit.forfeited and quit.debt == 1 and grade_label(quit) == "F" and score_points(quit) == 0
+}
+expect {
+    hinted = update(init(0), 1, "hint")
+    quit = update(hinted, 1, "quit")
+    next = update(quit, 1, "next")
+    next.level == 1 and next.seed == 1 and next.attempt == 1 and next.debt == 1
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    lost.phase == "teal" and lost.rose == 0 and lost.teal == 6 and lost.turn == 11 and grade_label(lost) == "F" and score_points(lost) == 0
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    restore(snapshot(lost)) == lost
+}
+expect {
+    lost = play(init(0), "xdxxxaxdxxaaxddxx")
+    next = update(lost, 1, "next")
+    next.level == 1 and next.seed == 1 and next.attempt == 1
+}
+expect restore("P2AAM") == init(0)
+expect restore("P2AAMxAM") == play(init(0), "x")
