@@ -150,7 +150,7 @@ proptest! {
             Ok(out) => out,
             Err(err) => return Err(TestCaseError::fail(format!("abandon failed: {err:?}"))),
         };
-        prop_assert_eq!(abandoned, RetryOutcome::Abandoned { rejections: 0 });
+        prop_assert_eq!(&abandoned, &RetryOutcome::Abandoned { rejections: 0 });
         prop_assert!(abandoned.is_abandoned());
         prop_assert_eq!(abandoned.revision(), None);
 
