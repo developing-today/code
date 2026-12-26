@@ -16,6 +16,7 @@ use id_caps::session_synth::{
     StorageAccessMode, StorageScopeKind, StorageScopePolicy, cli_terminal_platform_declaration,
     intersect_offer_sets, narrow_client_offers,
 };
+use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 
@@ -87,7 +88,7 @@ proptest! {
         let offer_a = offer_with("http.fetch", pa);
         let offer_b = offer_with("http.fetch", pb);
 
-        let policy = StorageScopePolicy::new(StorageScopeKind::PerWorldUser, StorageAccessMode::Ro);
+        let policy = StorageScopePolicy::new(StorageScopeKind::PerWorldUser, StorageAccessMode::Ro, None, None);
         let Ok(ab) = intersect_offer_sets(&offer_a, &offer_b, Some(&policy), &PROVIDER_REGISTRY) else {
             return Err(TestCaseError::fail("intersect_offer_sets(a, b) should succeed"));
         };
@@ -111,7 +112,7 @@ proptest! {
         }
 
         // CLI platform declaration narrows cleanly with no ceilings.
-        let cli_decl = cli_terminal_platform_declaration();
+        let cli_decl = cli_terminal_platform_declaration(default_surface_identity(BuiltinSurface::CliTerminal), 1, 1_700_000_000);
         prop_assert!(narrow_client_offers(&cli_decl, None, &PROVIDER_REGISTRY).is_ok());
     }
 
@@ -176,6 +177,6 @@ proptest! {
         // Oversized lock doc is rejected.
         let huge = "a".repeat(MAX_LOCK_DOC_BYTES + 1);
         let parse_res = parse_lock_doc(&huge);
-        prop_assert!(matches!(parse_res, Err(LockError::DocTooLarge { .. })), "expected LockError::DocTooLarge");
+        prop_assert!(matches!(parse_res, Err(LockError::TooLarge)), "expected LockError::TooLarge");
     }
 }
