@@ -22,12 +22,12 @@ Service discovery mechanisms such as DNS Service Binding (SVCB, RFC 9460) and Di
 
 RFC 9952 registers the following entry in the IANA `TLS Application-Layer Protocol Negotiation (ALPN) Protocol IDs` registry (Section 2, Section 4):
 
-| Field | Value |
-| --- | --- |
-| Protocol | CoAP over DTLS |
+| Field                   | Value                |
+| ----------------------- | -------------------- |
+| Protocol                | CoAP over DTLS       |
 | Identification Sequence | `0x63 0x6f` (`"co"`) |
-| Length | 2 octets |
-| Reference | RFC 9952 |
+| Length                  | 2 octets             |
+| Reference               | RFC 9952             |
 
 ### Design Constraints
 

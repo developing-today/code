@@ -68,6 +68,7 @@ pub fn encode(entropy: &[u8]) -> Result<String> {
 ///
 /// Input is normalized the way a person pastes: any whitespace runs
 /// separate words, and case is folded (the wordlist is lowercase).
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {
     let words = wordlist();
     let tokens: Vec<&str> = phrase.split_whitespace().collect();

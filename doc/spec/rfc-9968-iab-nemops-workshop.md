@@ -23,11 +23,11 @@ Pre-workshop outreach spanned RIPE, NANOG, APRICOT, LACNIC, and AutoConn alongsi
 
 ## 3. High-Level Consensus Takeaways (Section 3.4)
 
-| Area | Consensus Takeaways |
-| :--- | :--- |
-| **Ecosystem (Sec 3.4.1)** | Protocols, models, and tools still fail ease-of-use; tooling matters almost as much as protocols. Ecosystem remains fragmented (CLI, SNMP, NETCONF, RESTCONF, gNMI). Architecture/getting-started docs and open-source tools are lacking, though model-driven management succeeds where usable. |
-| **Protocols (Sec 3.4.2)** | NETCONF/YANG are rarely used for monitoring and lack full device coverage. Polling remains widespread while push-based streaming telemetry is desired but not yet ubiquitous. |
-| **Modeling (Sec 3.4.3)** | Multi-vendor compatibility and exposure of vendor-specific knobs (not hiding differentiating features) are mandatory. Greater service-level modeling and verifiable configuration are required; off-box model translation adapters on management stations are a promising path. |
+| Area                            | Consensus Takeaways                                                                                                                                                                                                                                                                                                         |
+| :------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ecosystem (Sec 3.4.1)**       | Protocols, models, and tools still fail ease-of-use; tooling matters almost as much as protocols. Ecosystem remains fragmented (CLI, SNMP, NETCONF, RESTCONF, gNMI). Architecture/getting-started docs and open-source tools are lacking, though model-driven management succeeds where usable.                             |
+| **Protocols (Sec 3.4.2)**       | NETCONF/YANG are rarely used for monitoring and lack full device coverage. Polling remains widespread while push-based streaming telemetry is desired but not yet ubiquitous.                                                                                                                                               |
+| **Modeling (Sec 3.4.3)**        | Multi-vendor compatibility and exposure of vendor-specific knobs (not hiding differentiating features) are mandatory. Greater service-level modeling and verifiable configuration are required; off-box model translation adapters on management stations are a promising path.                                             |
 | **Standardization (Sec 3.4.4)** | Rapid, predictable model development procedures (exploring models living outside RFCs) are needed. Reduce protocol/model complexity to agreed minimal core features; prioritize scalability across monitoring, configuration, and notifications; ground changes in operator use cases and vendor adoption ("running code"). |
 
 ## 4. Non-Consensus Items and Out-of-Scope Gaps (Sections 3.4.5, 4)

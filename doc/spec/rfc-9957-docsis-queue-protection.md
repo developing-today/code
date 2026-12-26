@@ -33,17 +33,17 @@ QProt cleanly separates **mechanism** (suitable for hardware acceleration) from 
 
 ## 3. Core Parameters and Defaults (Section 4.1)
 
-| Parameter / Constant | Default | Meaning |
-| --- | --- | --- |
-| `QPROTECT_ON` | `TRUE` | Enables Queue Protection |
-| `MAXTH_us` | `1000 us` | Max Native LL AQM marking ramp threshold |
-| `LG_RANGE` | `19` (`524,288 ns`) | Log2 of AQM linear ramp width (`~525 us`) |
-| `CRITICALqL_us` | `MAXTH_us` (`1000 us`) | LL queue delay threshold (`actual harm` gate) |
-| `CRITICALqLSCORE_us` | `4000 us` | Threshold queuing score (burst tolerance knob) |
-| `LG_AGING` | `19` (`2^19 B/s ~ 4 Mb/s`) | Constant aging rate (log2 bytes/sec) |
-| `qLSCORE_MAX` | `5 s` (`5E9 / T_RES`) | Hard cap on queuing score (unconditional sanction) |
-| `BI_SIZE` / `NBUCKETS` | `5` / `32` (+1 dregs) | Non-default buckets (`2^5 = 32`) plus 1 shared dregs bucket |
-| `ATTEMPTS` | `2` | Hash slices checked per packet before falling back to dregs |
+| Parameter / Constant   | Default                    | Meaning                                                     |
+| ---------------------- | -------------------------- | ----------------------------------------------------------- |
+| `QPROTECT_ON`          | `TRUE`                     | Enables Queue Protection                                    |
+| `MAXTH_us`             | `1000 us`                  | Max Native LL AQM marking ramp threshold                    |
+| `LG_RANGE`             | `19` (`524,288 ns`)        | Log2 of AQM linear ramp width (`~525 us`)                   |
+| `CRITICALqL_us`        | `MAXTH_us` (`1000 us`)     | LL queue delay threshold (`actual harm` gate)               |
+| `CRITICALqLSCORE_us`   | `4000 us`                  | Threshold queuing score (burst tolerance knob)              |
+| `LG_AGING`             | `19` (`2^19 B/s ~ 4 Mb/s`) | Constant aging rate (log2 bytes/sec)                        |
+| `qLSCORE_MAX`          | `5 s` (`5E9 / T_RES`)      | Hard cap on queuing score (unconditional sanction)          |
+| `BI_SIZE` / `NBUCKETS` | `5` / `32` (+1 dregs)      | Non-default buckets (`2^5 = 32`) plus 1 shared dregs bucket |
+| `ATTEMPTS`             | `2`                        | Hash slices checked per packet before falling back to dregs |
 
 ## 4. Data-Path Algorithm Walk-Through (Section 4.2)
 

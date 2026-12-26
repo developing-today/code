@@ -96,6 +96,7 @@ fn chunks_for(range: ByteRange) -> ChunkRanges {
 /// chunk ranges, map the transport outcome. Mirrors the heuristic
 /// documented in [`id_core::swarm_fetch`]: decode/verification failure
 /// is a bad group from this holder, anything else is unavailability.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 async fn live_fetch(
     endpoint: &Endpoint,
     store: &Store,

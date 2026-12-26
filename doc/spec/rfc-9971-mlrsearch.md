@@ -30,10 +30,10 @@ MLRsearch decomposes any compliant test procedure into three abstract components
 
 ## 3. Compliance Profiles (Section 4.10)
 
-| Profile | `Goal Final Trial Duration` | `Goal Duration Sum` | `Goal Loss Ratio` | `Goal Exceed Ratio` |
-| :--- | :---: | :---: | :---: | :---: |
-| **RFC 2544 Unconditional (Sec 4.10.2)** | `60s` | `60s` | `0%` | `0%` |
-| **ETSI TST009 (`z=inf, max(r)=2`, Sec 4.10.3)** | `60s` | `120s` | `0%` | `50%` |
+| Profile                                         | `Goal Final Trial Duration` | `Goal Duration Sum` | `Goal Loss Ratio` | `Goal Exceed Ratio` |
+| :---------------------------------------------- | :-------------------------: | :-----------------: | :---------------: | :-----------------: |
+| **RFC 2544 Unconditional (Sec 4.10.2)**         |            `60s`            |        `60s`        |       `0%`        |        `0%`         |
+| **ETSI TST009 (`z=inf, max(r)=2`, Sec 4.10.3)** |            `60s`            |       `120s`        |       `0%`        |        `50%`        |
 
 ## 4. Load Classification & Conditional Throughput (Sections 4.7-4.8, 6, Appendices A-B)
 

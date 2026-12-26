@@ -43,7 +43,7 @@ Relying Parties MUST verify COSE signatures per RFC 9052 Section 4.4 and trust a
 - **Privacy:** Issuers must vet Statements for PII before submission; TSs may store hashes in the VDS while keeping artifacts in Adjacent Services (noting timing/order metadata correlation risks).
 - **IANA Registrations (Section 10):**
 
-| Media Type | File Extension | CoAP Content-Format ID | Reference |
-| --- | --- | --- | --- |
-| `application/scitt-statement+cose` | `.scitt` | `277` | RFC 9943, Section 6 & 10.1 |
-| `application/scitt-receipt+cose` | `.receipt` | `278` | RFC 9943, Section 7 & 10.2 |
+| Media Type                         | File Extension | CoAP Content-Format ID | Reference                  |
+| ---------------------------------- | -------------- | ---------------------- | -------------------------- |
+| `application/scitt-statement+cose` | `.scitt`       | `277`                  | RFC 9943, Section 6 & 10.1 |
+| `application/scitt-receipt+cose`   | `.receipt`     | `278`                  | RFC 9943, Section 7 & 10.2 |
