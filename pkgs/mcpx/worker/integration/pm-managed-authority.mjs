@@ -12,9 +12,26 @@ const workerRoot = new URL("../", import.meta.url);
 const pmRoot = new URL("../../../../pm-stack/pm-service/", import.meta.url);
 const file = url => decodeURIComponent(url.pathname);
 
-async function modules(entry) {
+async function modules(entry, harness=false) {
+  const entryOptions = harness ? {
+    stdin: { resolveDir:file(workerRoot), loader:"js", contents:`
+      import main from "./src/index.ts";
+      import { handleManagedMcp, managedBearer } from "./src/managed-mcp.ts";
+      import { searchLaunchpadCatalog } from "./src/launchpad-mcp.ts";
+      export default { fetch(request,env) {
+        const bearer=managedBearer(request);
+        const path=new URL(request.url).pathname;
+        // Test-only transport injection; real policy, provider and PM RPC.
+        if(bearer!==undefined && (path==="/mcp"||path==="/")) {
+          return handleManagedMcp(request,bearer,env.PM_MANAGED_AUTHORITY,
+            (grant,args)=>searchLaunchpadCatalog(grant,args,(url,init)=>env.CATALOG_FIXTURE.fetch(new Request(url,init))));
+        }
+        return main.fetch(request,env);
+      } };
+    ` }
+  } : { entryPoints:[file(entry)] };
   const result = await build({
-    entryPoints:[file(entry)], bundle:true, format:"esm", platform:"browser",
+    ...entryOptions, bundle:true, format:"esm", platform:"browser",
     external:["cloudflare:workers"], write:false, target:"es2022",
   });
   return [{ type:"ESModule",path:"bundle.mjs",contents:result.outputFiles[0].text }];
@@ -30,7 +47,7 @@ async function migrate(db, name) {
 }
 
 const [gatewayModules,pmModules] = await Promise.all([
-  modules(new URL("src/index.ts",workerRoot)),
+  modules(new URL("src/index.ts",workerRoot),true),
   modules(new URL("src/mcpx-private-entrypoint.ts",pmRoot)),
 ]);
 const catalogFixture = `
@@ -59,8 +76,8 @@ const mf = new Miniflare(convertV4MiniflareOptions({
       name:"gateway", compatibilityDate:"2025-09-15", modules:gatewayModules,
       kvNamespaces:["OAUTH_KV"],
       bindings:{ BRIDGE_BASE:"https://unavailable.invalid", MACHINE_BEARER:"pmat_invalid_legacy_candidate" },
-      serviceBindings:{PM_MANAGED_AUTHORITY:{name:"pm-authority",entrypoint:"McpxPrivateAuthority"}},
-      outboundService:"catalog-fixture",
+      serviceBindings:{PM_MANAGED_AUTHORITY:{name:"pm-authority",entrypoint:"McpxPrivateAuthority"},CATALOG_FIXTURE:"catalog-fixture"},
+      outboundService:"denied-fixture",
     },
     {
       name:"pm-authority", compatibilityDate:"2025-09-15", modules:pmModules,
