@@ -78,7 +78,14 @@ proptest! {
         prop_assert_eq!(claims.binding_id(), binding.as_str());
         prop_assert_eq!(claims.topic(), topic.as_str());
         prop_assert_eq!(claims.peer_key(), peer_key.as_ref());
-        prop_assert_eq!(claims.author_keys(), author_keys.as_slice());
+        // `AdmissionClaims::bridge` canonicalises its author keys:
+        // "Author keys are sorted and deduplicated" (admission.rs),
+        // so the stored keys are the sorted, deduplicated input, not
+        // the input in its original order.
+        let mut expected_keys = author_keys.clone();
+        expected_keys.sort_unstable();
+        expected_keys.dedup();
+        prop_assert_eq!(claims.author_keys(), expected_keys.as_slice());
     }
 
     #[test]
