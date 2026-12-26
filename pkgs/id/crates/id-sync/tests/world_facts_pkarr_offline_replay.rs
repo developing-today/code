@@ -185,11 +185,6 @@ fn resolve_with_facts_rejects_expired_announcement_timestamp() {
 
     // Far past announcement expiry must be rejected by resolve_with_facts.
     assert!(
-        resolve_with_facts(
-            &world,
-            &payload,
-            ISSUED + DEFAULT_LIFETIME_SECONDS + 3_600
-        )
-        .is_err()
+        resolve_with_facts(&world, &payload, ISSUED + DEFAULT_LIFETIME_SECONDS + 3_600).is_err()
     );
 }

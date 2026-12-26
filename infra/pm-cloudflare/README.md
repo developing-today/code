@@ -40,12 +40,17 @@ python3 -I pm-stack/console/scripts/test_expose.py
 | `PMCF_GITHUB_TOKEN`                                                                    | `PMCF_GITHUB_TOKEN`                | the Worker automation token; source it from `github.developing-today-code-automation` |
 | `PMCF_QUEUE_TOKEN`                                                                     | `PMCF_QUEUE_TOKEN`                 | the Worker queue store token; source it from `turso.fleet-queue-rw-token`             |
 | `PMCF_BRIDGE_TOKEN`                                                                    | `PMCF_BRIDGE_TOKEN` (optional)     | the PM stack bridge token; source it from `bridge.pm-stack-token`                     |
+| `PMCF_BROKER_ACCESS_ID` / `PMCF_BROKER_ACCESS_SECRET`                                  | same names (optional, pair)        | Cloudflare Access service-token pair uploaded to the Worker as `QUEUE_BROKER_ACCESS_ID` and `QUEUE_BROKER_ACCESS_SECRET` for the queue transport watch |
 | `PMCF_GITHUB_APP_ID`, `PMCF_GITHUB_APP_PRIVATE_KEY`, `PMCF_GITHUB_APP_INSTALLATION_ID` | same names (optional, all-or-none) | GitHub App credentials uploaded to the Worker when all three are supplied             |
 | `PMCF_GOOGLE_CLIENT_ID` / `PMCF_GOOGLE_CLIENT_SECRET`                                  | same names                         | Google sign-in (optional)                                                             |
 
 Google sign-in credentials must be supplied as a pair. When both are
 omitted, an existing Google identity provider is preserved; the applier
 never sends empty credentials to Cloudflare.
+
+The queue broker Access pair (`PMCF_BROKER_ACCESS_ID` / `PMCF_BROKER_ACCESS_SECRET`)
+follows the same both-or-neither rule: supply both or omit both, and
+when omitted any existing Worker secrets are left alone.
 
 ## Ownership boundary
 
