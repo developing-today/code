@@ -77,43 +77,43 @@ proptest! {
         prop_assert!(matches!(
             expect_ok(MetaResponse::Put { success: flag }).unwrap(),
             MetaResponse::Put { success } if success == flag
-        ));
+        , "meta response round-trips");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Get { hash }).unwrap(),
             MetaResponse::Get { hash: got } if got == hash
-        ));
+        , "meta response round-trips");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Delete { success: flag }).unwrap(),
             MetaResponse::Delete { success } if success == flag
-        ));
+        , "meta response round-trips");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Rename { success: flag }).unwrap(),
             MetaResponse::Rename { success } if success == flag
-        ));
+        , "meta response round-trips");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Copy { success: flag }).unwrap(),
             MetaResponse::Copy { success } if success == flag
-        ));
+        , "meta response round-trips");
         prop_assert!(matches!(
             expect_ok(MetaResponse::SetTag { success: flag }).unwrap(),
             MetaResponse::SetTag { success } if success == flag
-        ));
+        , "meta response round-trips");
         prop_assert!(matches!(
             expect_ok(MetaResponse::DelTag { success: flag, deleted }).unwrap(),
             MetaResponse::DelTag { success, deleted: got } if success == flag && got == deleted
-        ));
+        , "meta response round-trips");
         prop_assert!(matches!(
             expect_ok(MetaResponse::MigrateTags { migrated }).unwrap(),
             MetaResponse::MigrateTags { migrated: got } if got == migrated
-        ));
+        , "meta response round-trips");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Published { warning: warning.clone() }).unwrap(),
             MetaResponse::Published { warning: got } if got == warning
-        ));
+        , "meta response round-trips");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Unpublished { success: flag }).unwrap(),
             MetaResponse::Unpublished { success } if success == flag
-        ));
+        , "meta response round-trips");
 
         let entry_hash = Hash::from_bytes(hash_opt.unwrap_or([3_u8; 32]));
         let list_resp = expect_ok(MetaResponse::List {
@@ -128,7 +128,7 @@ proptest! {
         prop_assert!(matches!(
             list_resp,
             MetaResponse::List { items } if items.len() == 1 && items[0].name == item_name
-        ));
+        , "meta response round-trips");
 
         let find_resp = expect_ok(MetaResponse::Find {
             matches: vec![FindMatch {
@@ -145,7 +145,7 @@ proptest! {
                 if matches.len() == 1
                     && matches[0].name == item_name
                     && matches[0].is_hash_match == flag
-        ));
+        , "meta response round-trips");
     }
 
     /// Any `MetaRequester` implementation composes cleanly with `expect_ok` and
@@ -201,7 +201,7 @@ proptest! {
                 prop_assert!(matches!(
                     expect_ok(raw_resp).unwrap(),
                     MetaResponse::Put { success: true }
-                ));
+                , "meta response round-trips");
             }
         }
     }
