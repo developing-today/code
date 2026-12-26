@@ -452,8 +452,21 @@ describe("F20: server-side capability enforcement", () => {
       capabilities: "fleet.repo.pulls.list",
     });
     const { access_token } = (await tokenRes.json()) as { access_token: string };
-    const res = await worker.fetch(mcpPost("/mcp", access_token), env);
-    expect(res.status).toBe(403);
+    // M6 (#32235, F28): fleet-only tools/list routes to fleet-hosted (503 when unconfigured),
+    // never falling through to the laptop bridge.
+    const listRes = await worker.fetch(mcpPost("/mcp", access_token), env);
+    expect(listRes.status).toBe(503);
+    const listBody = (await listRes.json()) as { error?: { data?: { error?: string } } };
+    expect(listBody.error?.data?.error).toBe("fleet_hosted_unconfigured");
+
+    // Explicit bridge selector or non-fleet tool call stays refused with 403.
+    const nsRes = await worker.fetch(mcpPost("/mcp?ns=codedb", access_token), env);
+    expect(nsRes.status).toBe(403);
+    const toolRes = await worker.fetch(
+      mcpPost("/mcp", access_token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "mcpx_namespaces", arguments: {} } }),
+      env,
+    );
+    expect(toolRes.status).toBe(403);
     expect(bridgeCalls).toHaveLength(0);
   });
 
