@@ -1201,16 +1201,33 @@ export function formatRuntimeClassification(sys) {
   if (rocAppPlatform) {
     scope = rawScope || "Verified ID/Roc app execution platform (#21467).";
   } else if (rawScope) {
-    const trailingNoticeRe =
-      /(?:^|[.;]\s*|\s+)not an ID\/Roc app(?: execution)? platform(?:\s*\([^)]*#21467[^)]*\))?\.?\s*$/i;
-    let trimmedScope = rawScope;
-    while (trailingNoticeRe.test(trimmedScope)) {
-      trimmedScope = trimmedScope.replace(trailingNoticeRe, "").trim();
+    const trailingNoticeSuffixRe =
+      /not an ID\/Roc app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
+    let end = rawScope.length;
+    const trimTrailingSep = () => {
+      while (
+        end > 0 &&
+        (rawScope[end - 1] === "." || rawScope[end - 1] === ";" || /\s/u.test(rawScope[end - 1]))
+      ) {
+        end -= 1;
+      }
+    };
+    trimTrailingSep();
+    while (end > 0) {
+      const windowStart = Math.max(0, end - 640);
+      const tail = rawScope.slice(windowStart, end);
+      const match = trailingNoticeSuffixRe.exec(tail);
+      if (!match) break;
+      const matchStart = windowStart + match.index;
+      if (matchStart > 0 && !/[\s.;]/u.test(rawScope[matchStart - 1])) break;
+      end = matchStart;
+      trimTrailingSep();
     }
-    const baseScope = trimmedScope
-      ? /[.!?]$/.test(trimmedScope)
-        ? trimmedScope
-        : `${trimmedScope}.`
+    const cleaned = rawScope.slice(0, end);
+    const baseScope = cleaned
+      ? /[.!?]$/.test(cleaned)
+        ? cleaned
+        : `${cleaned}.`
       : "";
     scope = baseScope ? `${baseScope} ${nonPlatformNotice}` : nonPlatformNotice;
   } else {

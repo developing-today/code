@@ -507,6 +507,8 @@ test(
       { label: "F3 NUL control char #21467\\u0000", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467\u0000" },
       { label: "F3 newline control char #21467\\nTODO", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467\nTODO" },
       { label: "F3 ZWSP split #21467 pe\\u200bnding", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467 pe\u200bnding" },
+      { label: "R2-4 Kelvin U+212A #21467 UN\\u212aNOWN", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467 UN\u212aNOWN" },
+      { label: "R2-4 Kelvin U+212A #21467 un\\u212anown", expectOk: false, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "#21467 un\u212anown" },
       { label: "F3 non-placeholder word spending #21467", expectOk: true, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "spending #21467 conformance" },
       { label: "F3 non-placeholder word stone #21467", expectOk: true, eligible: 100, runnable: 51, exclusions: [{ reason: "a", count: 49 }], evidenceRef: "stone #21467 report" },
     ];
@@ -1820,6 +1822,62 @@ test(
     assert.equal(hostileCompat.tier, "cartridge-runtime");
     assert.equal(hostileCompat.guestFormat, "cartridge");
 
+    // R2-3: linear-time anti-ReDoS bounds (50,000 interior spaces + 500x repeated notice) and unbalanced-paren idempotency.
+    const redosSpaceScope = `a${" ".repeat(50000)}b`;
+    const tSpaceStart = performance.now();
+    const spaceOnce = formatRuntimeClassification({
+      runtimeKind: "cartridge-machine",
+      rocAppPlatform: false,
+      compatibility: { upstreamName: "Probe", tier: "cartridge-runtime", guestFormat: ".rom", scope: redosSpaceScope },
+    });
+    const spaceElapsedMs = performance.now() - tSpaceStart;
+    assert.ok(spaceElapsedMs < 500, `R2-3 ReDoS regression: 50k interior spaces took ${spaceElapsedMs.toFixed(2)}ms`);
+    assert.equal(spaceOnce.scope.split(NOTICE).length - 1, 1);
+
+    const redosSpaceWithNotice = `a${" ".repeat(50000)}b. Not an ID/Roc app platform.`;
+    const tSpaceNoticeStart = performance.now();
+    const spaceNoticeOnce = formatRuntimeClassification({
+      runtimeKind: "cartridge-machine",
+      rocAppPlatform: false,
+      compatibility: { upstreamName: "Probe", tier: "cartridge-runtime", guestFormat: ".rom", scope: redosSpaceWithNotice },
+    });
+    const spaceNoticeElapsedMs = performance.now() - tSpaceNoticeStart;
+    assert.ok(
+      spaceNoticeElapsedMs < 500,
+      `R2-3 ReDoS regression: 50k spaces + trailing notice took ${spaceNoticeElapsedMs.toFixed(2)}ms`,
+    );
+    assert.equal(spaceNoticeOnce.scope, `${redosSpaceScope}. ${NOTICE}`);
+
+    const repeatedNoticeScope = `${NOTICE} `.repeat(500);
+    const tRepStart = performance.now();
+    const repOnce = formatRuntimeClassification({
+      runtimeKind: "cartridge-machine",
+      rocAppPlatform: false,
+      compatibility: { upstreamName: "Probe", tier: "cartridge-runtime", guestFormat: ".rom", scope: repeatedNoticeScope },
+    });
+    const repElapsedMs = performance.now() - tRepStart;
+    assert.ok(repElapsedMs < 500, `R2-3 ReDoS regression: 500x repeated notice took ${repElapsedMs.toFixed(2)}ms`);
+    assert.equal(repOnce.scope, NOTICE);
+
+    for (const edgeScope of [
+      "Runs CHIP-8. Not an ID/Roc app platform (#21467",
+      "Runs CHIP-8..",
+      "Runs CHIP-8; ",
+    ]) {
+      const once = formatRuntimeClassification({
+        runtimeKind: "cartridge-machine",
+        rocAppPlatform: false,
+        compatibility: { upstreamName: "Probe", tier: "cartridge-runtime", guestFormat: ".rom", scope: edgeScope },
+      });
+      const twice = formatRuntimeClassification({
+        runtimeKind: "cartridge-machine",
+        rocAppPlatform: false,
+        compatibility: { upstreamName: "Probe", tier: "cartridge-runtime", guestFormat: ".rom", scope: once.scope },
+      });
+      assert.equal(twice.scope, once.scope, `R2-3 idempotency failed for edge scope ${JSON.stringify(edgeScope)}`);
+      assert.equal(twice.scope.split(NOTICE).length - 1, 1);
+    }
+
     // 4. stripCabinetFraming adversarial query parameters.
     const framed = stripCabinetFraming("?return=super&cabinet=1&sha256=deadbeef");
     assert.equal(framed.cleanSearch, "?sha256=deadbeef");
@@ -1979,6 +2037,126 @@ test(
         verified: true,
         playable: true,
       },
+      // R2-1: hostile uppercase, mixed-case, whitespace, underscore, TOML kind, leaderboard reason & /try/system/ non-platform entries.
+      {
+        id: "u1-upper-kind",
+        title: "Upper Cartridge Machine",
+        kind: "CARTRIDGE-MACHINE",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u1-upper-kind",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u2-mixed-kind",
+        title: "Mixed Cartridge Machine",
+        kind: "Cartridge-Machine",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u2-mixed-kind",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u3-ws-kind",
+        title: "Whitespace Cartridge Machine",
+        kind: " cartridge-machine ",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u3-ws-kind",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u4-upper-runtime",
+        title: "Upper RuntimeKind Machine",
+        runtimeKind: "CARTRIDGE-MACHINE",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u4-upper-runtime",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u5-ws-runtime",
+        title: "Whitespace RuntimeKind Fixture",
+        runtimeKind: " fixture-subset ",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u5-ws-runtime",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u6-upper-program",
+        title: "Upper ProgramKind Platform",
+        programKind: " PLATFORM ",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u6-upper-program",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u7-toml-kind",
+        title: "TOML Roc App Platform Kind",
+        kind: "roc-app-platform",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u7-toml-kind",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u8-underscore-kind",
+        title: "Underscore Cartridge Machine",
+        kind: "cartridge_machine",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u8-underscore-kind",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u9-underscore-fixture",
+        title: "Underscore Fixture Subset",
+        kind: "fixture_subset",
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u9-underscore-fixture",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u10-system-nonplat",
+        title: "System Route Non-Platform Without Kind",
+        rocAppPlatform: false,
+        category: "game",
+        surface: "canvas",
+        launch: "/try/system/chip8/",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "u11-reason-only",
+        title: "Leaderboard Reason Only Machine",
+        leaderboardSupport: { eligible: false, excluded: false, reason: "cartridge_machine" },
+        category: "game",
+        surface: "canvas",
+        launch: "/try/player/?app=u11-reason-only",
+        verified: true,
+        playable: true,
+      },
+      {
+        id: "pacifism",
+        title: "Known Game Spoofed Upper Fixture",
+        kind: "FIXTURE-SUBSET",
+        surface: "canvas",
+        launch: "/try/player/?app=pacifism",
+        verified: true,
+        playable: true,
+      },
     ];
     // Anti-vacuity precondition (F1): every synthetic non-game entry MUST satisfy hasArcadeControls().
     for (const nonGame of syntheticNonGames) {
@@ -1995,18 +2173,11 @@ test(
       ...syntheticNonGames,
     ];
     const votes = [
-      { actor: "u1", game: "chip-8" },
-      { actor: "u2", game: "wasm-4" },
-      { actor: "u3", game: "roc-egui" },
-      { actor: "u4", game: "roc-world" },
-      { actor: "u5", game: "bricks" },
-      { actor: "u6", game: "chess" },
-      { actor: "u7", game: "orbit" },
-      { actor: "u8", game: "synth-vm-leak" },
+      ...syntheticNonGames.map((g, idx) => ({ actor: `u${idx + 1}`, game: g.id })),
       { actor: "u1", game: "rally" },
     ];
     const excludedIds = syntheticNonGames.map((g) => g.id);
-    const selectedIds = new Set(selectGames(syntheticCatalog, excludedIds, ["chip-8", "wasm-4", "bricks"]).map((g) => g.id));
+    const selectedIds = new Set(selectGames(syntheticCatalog, excludedIds, ["chip-8", "wasm-4", "bricks", "u1-upper-kind"]).map((g) => g.id));
     const rankedIds = new Set(rankFrontArcade(syntheticCatalog, votes).map((g) => g.id));
 
     for (const excludedId of excludedIds) {
@@ -2015,6 +2186,21 @@ test(
     }
     assert.equal(selectedIds.has("rally"), true);
     assert.equal(rankedIds.has("rally"), true);
+
+    // Spoofed core known-game id ("rally") with whitespace/underscore non-game kind must also be excluded.
+    const spoofedCoreCatalog = [
+      {
+        id: "rally",
+        title: "Spoofed Rally Platform",
+        kind: " platform ",
+        surface: "canvas",
+        launch: "/try/live/rally/",
+        verified: true,
+        playable: true,
+      },
+    ];
+    assert.deepEqual(selectGames(spoofedCoreCatalog, ["rally"], ["rally"]), []);
+    assert.deepEqual(rankFrontArcade(spoofedCoreCatalog, [{ actor: "u1", game: "rally" }]), []);
 
     // 2. resolvePrimaryGenre & genreScreenMotif survive prototype keys, oversized slugs, and classify honest motifs.
     for (const protoKey of ["__proto__", "constructor", "prototype", "toString"]) {
@@ -2029,9 +2215,21 @@ test(
     assert.equal(genreScreenMotif("FIXTURE_SUBSET"), "simulation");
     assert.equal(resolvePrimaryGenre(null), "default");
 
-    // 3. F2: isReplayCapable refuses cartridge-machine / fixture-subset / platform / fixture entries
-    // using the real src/store.mjs discoverApp() shape (excluded: false, eligible: false, reason: "cartridge_machine")
-    // AND entries with no leaderboardSupport at all AND spoofed id: "rally".
+    // Load store/store.mjs discovery helpers directly from repo root so BOTH super/cabinet.mjs and store/store.mjs are verified live.
+    const storeUiSource = readFileSync(repoPath("pkgs/id-explorer/store/store.mjs"), "utf8");
+    const helperStart = storeUiSource.indexOf("// BEGIN_DISCOVERY_HELPERS");
+    const helperEnd = storeUiSource.indexOf("// END_DISCOVERY_HELPERS", helperStart);
+    assert.ok(helperStart >= 0 && helperEnd > helperStart, "missing discovery helper markers in store/store.mjs");
+    const storeDiscoveryCode =
+      storeUiSource.slice(helperStart, helperEnd) +
+      "\nexport { dailyFeaturedChallenge, isReplayCapable, isSuperHosted, replayOverlayURL };";
+    const storeDiscovery = await import(
+      "data:text/javascript;base64," + Buffer.from(storeDiscoveryCode).toString("base64")
+    );
+
+    // 3. F2 + R2-2: isReplayCapable (in BOTH super/cabinet.mjs and store/store.mjs) refuses cartridge-machine /
+    // fixture-subset / platform / fixture / roc-app-platform entries (including uppercase, whitespace, underscore,
+    // leaderboardSupport.reason variants) AND hostile non-string id payloads without throwing.
     const nonReplayCases = [
       {
         label: "discoverApp real chip-8 shape + verified + hasReplayOverlay",
@@ -2109,13 +2307,81 @@ test(
           leaderboardSupport: { eligible: false, excluded: true },
         },
       },
+      // R2-2 normalized variants & hostile non-string IDs:
+      {
+        label: "R2-2 UPPER kind CARTRIDGE-MACHINE + verified",
+        entry: { id: "chip-8", kind: "CARTRIDGE-MACHINE", verified: true, hasReplayOverlay: true },
+      },
+      {
+        label: "R2-2 WS kind ' cartridge-machine ' + verified",
+        entry: { id: "chip-8", kind: " cartridge-machine ", verified: true },
+      },
+      {
+        label: "R2-2 UPPER runtimeKind FIXTURE-SUBSET + rally",
+        entry: { id: "rally", runtimeKind: "FIXTURE-SUBSET", verified: true },
+      },
+      {
+        label: "R2-2 WS programKind ' platform ' + rally",
+        entry: { id: "rally", programKind: " platform ", verified: true },
+      },
+      {
+        label: "R2-2 TOML kind roc-app-platform + verified",
+        entry: { id: "roc-web", kind: "roc-app-platform", verified: true },
+      },
+      {
+        label: "R2-2 UPPER reason CARTRIDGE_MACHINE + verified",
+        entry: { id: "chip-8", verified: true, leaderboardSupport: { reason: "CARTRIDGE_MACHINE" } },
+      },
+      {
+        label: "R2-2 WS reason ' cartridge_machine ' + verified",
+        entry: { id: "chip-8", verified: true, leaderboardSupport: { reason: " cartridge_machine " } },
+      },
+      {
+        label: "R2-2 HYPHEN reason cartridge-machine + verified",
+        entry: { id: "chip-8", verified: true, leaderboardSupport: { reason: "cartridge-machine" } },
+      },
+      {
+        label: "R2-2 hostile non-string id {toString:null,valueOf:null} + verified",
+        entry: { id: JSON.parse('{"toString":null,"valueOf":null}'), verified: true },
+      },
+      {
+        label: "R2-2 hostile Symbol id + verified",
+        entry: { id: Symbol("x"), verified: true },
+      },
     ];
     for (const tc of nonReplayCases) {
-      assert.equal(isReplayCapable(tc.entry), false, `isReplayCapable leaked for '${tc.label}'`);
+      assert.equal(isReplayCapable(tc.entry), false, `super/cabinet isReplayCapable leaked for '${tc.label}'`);
+      assert.equal(
+        storeDiscovery.isReplayCapable(tc.entry),
+        false,
+        `store/store isReplayCapable leaked for '${tc.label}'`,
+      );
+      assert.equal(
+        storeDiscovery.isReplayCapable(tc.entry, true),
+        false,
+        `store/store isReplayCapable(extraReplay=true) leaked for '${tc.label}'`,
+      );
     }
     assert.equal(isReplayCapable({ id: "rally" }), true, "legitimate rally game remains replay-capable");
+    assert.equal(storeDiscovery.isReplayCapable({ id: "rally" }), true, "store rally remains replay-capable");
     assert.equal(isReplayCapable(null), false);
     assert.equal(isReplayCapable({ id: "" }), false);
+
+    // R2-2: store/store.mjs isSuperHosted and dailyFeaturedChallenge also reject normalized/runtimeKind non-app entries.
+    const hostileStoreEntries = [
+      { id: "c1", namespace: "id", kind: "CARTRIDGE-MACHINE", launch: "/try/player/?app=c1", category: "game", featured: true },
+      { id: "c2", namespace: "id", runtimeKind: " fixture_subset ", launch: "/try/player/?app=c2", category: "game", featured: true },
+      { id: "c3", namespace: "id", programKind: "ROC-APP-PLATFORM", launch: "/try/player/?app=c3", category: "game", featured: true },
+      { id: "c4", namespace: "id", leaderboardSupport: { reason: "CARTRIDGE_MACHINE" }, launch: "/try/player/?app=c4", category: "game", featured: true },
+    ];
+    for (const entry of hostileStoreEntries) {
+      assert.equal(storeDiscovery.isSuperHosted(entry), false, `store isSuperHosted leaked '${entry.id}'`);
+    }
+    assert.equal(
+      storeDiscovery.dailyFeaturedChallenge(hostileStoreEntries, "2026-12-26"),
+      null,
+      "store dailyFeaturedChallenge must return null when only non-app items exist",
+    );
 
     // 4. cabinetURL enforces same-origin /try/ containment while framing valid /try/system/<id>/ launches.
     const origin = "https://launchpad.example";

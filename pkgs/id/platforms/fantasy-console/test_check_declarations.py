@@ -649,6 +649,8 @@ class = "ecs-frame-locked"
             "#21467 pe\u200bnding",
             "#21467\u200b",
             "#21467\ufeff",
+            "#21467 UN\u212aNOWN",
+            "#21467 un\u212anown",
         ):
             decl = valid_roc_platform_decl()
             decl["conformance"]["evidence_ref"] = bad_ref
@@ -673,6 +675,42 @@ class = "ecs-frame-locked"
                 MOD.failures,
                 [],
                 msg=f"expected F3 pass for evidence_ref={good_ref!r}, got {MOD.failures}",
+            )
+
+    def test_huge_toml_integer_literals_fail_cleanly_without_tracebacks(self):
+        # Oracle (R3 Bonus #1): Python 3.12+ tomllib.load raises plain ValueError on
+        # >4300-digit integer literals; declaration TOMLs, apps/chip8/app.toml, and
+        # minimal-profile.toml must all emit clean FAIL diagnostics with zero tracebacks.
+        huge_int = "9" * 5000
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            decl_dir = tmp_path / "platforms" / "fantasy-console"
+            decl_dir.mkdir(parents=True)
+            for name in ("wasm4.toml", "chip8.toml"):
+                shutil.copy2(HERE / name, decl_dir / name)
+
+            # 1. >4300-digit integer in a declaration *.toml file
+            (decl_dir / "huge-int.toml").write_text(f"format_version = {huge_int}\n", encoding="utf-8")
+            # 2. >4300-digit integer in minimal-profile.toml
+            (decl_dir / "minimal-profile.toml").write_text(f"format_version = {huge_int}\n", encoding="utf-8")
+            # 3. >4300-digit integer in apps/chip8/app.toml
+            game_dir = tmp_path / "apps" / "chip8" / "game"
+            game_dir.mkdir(parents=True)
+            shutil.copy2(MOD.ID_ROOT / "apps" / "chip8" / "game" / "Game.roc", game_dir / "Game.roc")
+            (tmp_path / "apps" / "chip8" / "app.toml").write_text(f"version = {huge_int}\n", encoding="utf-8")
+
+            _, errs = MOD.run_checks(declarations_dir=decl_dir, id_root=tmp_path)
+            self.assertTrue(
+                any("huge-int: failed to parse TOML" in e for e in errs),
+                msg=f"expected clean FAIL for huge-int.toml, got {errs}",
+            )
+            self.assertTrue(
+                any("chip8 app: failed to load apps/chip8/app.toml" in e for e in errs),
+                msg=f"expected clean FAIL for huge-int app.toml, got {errs}",
+            )
+            self.assertTrue(
+                any("profile: failed to load minimal-profile.toml" in e for e in errs),
+                msg=f"expected clean FAIL for huge-int minimal-profile.toml, got {errs}",
             )
 
 

@@ -69,8 +69,9 @@ function isValidConformanceEvidenceRef(value) {
   if (CONTROL_OR_FORMAT_CHAR_RE.test(value)) return false;
   const trimmed = value.trim();
   if (!trimmed || value.length > 256) return false;
-  if (PLACEHOLDER_EVIDENCE_TOKEN_RE.test(trimmed)) return false;
-  return CONFORMANCE_EVIDENCE_REF_RE.test(trimmed);
+  const lowered = trimmed.toLowerCase();
+  if (PLACEHOLDER_EVIDENCE_TOKEN_RE.test(lowered)) return false;
+  return CONFORMANCE_EVIDENCE_REF_RE.test(lowered);
 }
 
 export const ALLOWED_SPDX_TOKENS = Object.freeze([
@@ -703,12 +704,30 @@ export function resolveSingleSystemAdapterDescriptor(
  * @param {object[]} descriptors
  */
 export function createSystemRegistry(descriptors = []) {
-  if (!Array.isArray(descriptors)) {
+  let len;
+  try {
+    if (!Array.isArray(descriptors)) {
+      throw new TypeError("createSystemRegistry expects an array of descriptors");
+    }
+    len = descriptors.length;
+    if (!Number.isSafeInteger(len) || len < 0) {
+      throw new TypeError("createSystemRegistry expects an array of descriptors");
+    }
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
     throw new TypeError("createSystemRegistry expects an array of descriptors");
   }
   const byId = new Map();
   const list = [];
-  for (const raw of descriptors) {
+  for (let i = 0; i < len; i += 1) {
+    let raw;
+    try {
+      raw = descriptors[i];
+    } catch {
+      throw new Error(
+        `Invalid system descriptor: failed reading descriptor entry at index ${i}`
+      );
+    }
     const res = validateSystemDescriptor(raw);
     if (!res.ok) {
       throw new Error(`Invalid system descriptor: ${res.errors.join("; ")}`);

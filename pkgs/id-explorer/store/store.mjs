@@ -625,8 +625,24 @@ function scanCopies() {
 }
 // BEGIN_DISCOVERY_HELPERS
 const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/;
-const NON_APP_KINDS = new Set(["platform", "cartridge-machine", "fixture-subset", "fixture", "id-roc-platform"]);
-const NON_APP_LEADERBOARD_REASONS = new Set(["cartridge_machine", "fixture_subset", "platform", "fixture"]);
+const normDiscoveryToken = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
+const NON_APP_KINDS = new Set([
+  "platform",
+  "cartridge-machine",
+  "fixture-subset",
+  "fixture",
+  "id-roc-platform",
+  "roc-app-platform",
+]);
+function isNonAppItem(x) {
+  if (!x || typeof x !== "object") return true;
+  return (
+    NON_APP_KINDS.has(normDiscoveryToken(x.kind)) ||
+    NON_APP_KINDS.has(normDiscoveryToken(x.runtimeKind)) ||
+    NON_APP_KINDS.has(normDiscoveryToken(x.programKind)) ||
+    NON_APP_KINDS.has(normDiscoveryToken(x.leaderboardSupport?.reason))
+  );
+}
 const REPLAY_EXCLUDED_IDS = new Set([
   "pool", "super-backroom-pool", "backroom-pool", "super-pool",
   "pool-table", "backroom-pool-table", "super-pool-table", "super-backroom-pool-table",
@@ -649,28 +665,25 @@ function pickRandomApp(list, currentId = "") {
 
 function isSuperHosted(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
-  if (x.namespace !== "id" || NON_APP_KINDS.has(x.kind) || x.id === "super") return false;
+  const id = typeof x.id === "string" ? x.id.trim() : "";
+  if (!id || x.namespace !== "id" || isNonAppItem(x) || id === "super") return false;
   if (["tool", "utility"].includes(x.category) || x.playStyle === "tool") return false;
-  if (x.id === "rally" || x.id === "lanterns") return true;
+  if (id === "rally" || id === "lanterns") return true;
   return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
 }
 
 function superDeepLink(x) {
   if (!isSuperHosted(x)) return "";
-  return "/try/super/?goto=" + encodeURIComponent(String(x.id));
+  const id = typeof x.id === "string" ? x.id.trim() : "";
+  return "/try/super/?goto=" + encodeURIComponent(id);
 }
 
 function isReplayCapable(x, extraReplay = false) {
   if (!x || typeof x !== "object" || x.hidden) return false;
-  const id = String(x.id || "").trim().toLowerCase();
+  const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
   if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
-  if (
-    NON_APP_KINDS.has(x.kind) ||
-    NON_APP_KINDS.has(x.runtimeKind) ||
-    NON_APP_KINDS.has(x.programKind)
-  ) return false;
+  if (isNonAppItem(x)) return false;
   if (x.leaderboardSupport?.excluded === true) return false;
-  if (NON_APP_LEADERBOARD_REASONS.has(x.leaderboardSupport?.reason)) return false;
   return Boolean(
     x.hasReplayOverlay === true ||
     x.verified === true ||
@@ -682,7 +695,8 @@ function isReplayCapable(x, extraReplay = false) {
 
 function replayOverlayURL(x, extraReplay = false) {
   if (!isReplayCapable(x, extraReplay)) return "";
-  return "/try/player/replays/?app=" + encodeURIComponent(String(x.id).trim()) + "&overlay=1";
+  const id = typeof x.id === "string" ? x.id.trim() : "";
+  return "/try/player/replays/?app=" + encodeURIComponent(id) + "&overlay=1";
 }
 
 function utcDateKey(date = new Date()) {
@@ -692,16 +706,16 @@ function utcDateKey(date = new Date()) {
 
 function dailyFeaturedChallenge(listings, utcDateStr) {
   if (!Array.isArray(listings) || !listings.length) return null;
-  const visibleItems = listings.filter(x => x && typeof x === "object" && !x.hidden && typeof x.id === "string" && x.id.trim());
+  const visibleItems = listings.filter(x => x && typeof x === "object" && !x.hidden && typeof x.id === "string" && x.id.trim() && !isNonAppItem(x));
   if (!visibleItems.length) return null;
   const day = typeof utcDateStr === "string" && /^\d{4}-\d{2}-\d{2}$/.test(utcDateStr.trim())
     ? utcDateStr.trim()
     : utcDateKey();
   const preferred = visibleItems.filter(x =>
-    x.namespace === "id" && !NON_APP_KINDS.has(x.kind) && x.id !== "super" &&
+    x.namespace === "id" && !isNonAppItem(x) && x.id !== "super" &&
     (isReplayCapable(x) || x.featured || x.category === "game" || (Array.isArray(x.genres) && x.genres.length > 0))
   );
-  const fallbackId = visibleItems.filter(x => x.namespace === "id" && !NON_APP_KINDS.has(x.kind) && x.id !== "super");
+  const fallbackId = visibleItems.filter(x => x.namespace === "id" && !isNonAppItem(x) && x.id !== "super");
   const pool = (preferred.length ? preferred : fallbackId.length ? fallbackId : visibleItems)
     .slice()
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -741,7 +755,7 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
   if (!weights.size) return [];
   const scored = [];
   for (const cand of listings) {
-    if (!cand || cand.hidden || playedIds.has(cand.id) || NON_APP_KINDS.has(cand.kind)) continue;
+    if (!cand || cand.hidden || playedIds.has(cand.id) || isNonAppItem(cand)) continue;
     let score = 0;
     const seen = new Set();
     const check = token => {
@@ -791,7 +805,7 @@ const VERIFIED_CENSUS_STATES = new Set(["verified", "audited", "pass"]);
 
 function isVerifiedListing(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
-  const id = String(x.id || "").trim().toLowerCase();
+  const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
   if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
   if (x.verified === false || x.census?.verified === false) return false;
   if (typeof x.censusStatus === "string") {
@@ -815,7 +829,12 @@ const EDITOR_PICKS = ["super","windward","summit-circuit","driftline","asteroids
   "sky-courier","pacifism","flight","powder-gates","skyline-roll","dockyard-dash","chess","checkers",
   "comet-rally","space-invaders","aurora-reach","sprite-studio","irc","phpbb","obsidian"];
 function recommendable(x) {
-  return x?.namespace === "id" && !x.hidden && !["platform","cartridge-machine","fixture-subset"].includes(x.kind) && x.playable !== false &&
+  const nonApp = new Set(["platform","cartridge-machine","fixture-subset","fixture","id-roc-platform","roc-app-platform"]);
+  const norm = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
+  return x?.namespace === "id" && !x.hidden &&
+    !nonApp.has(norm(x.kind)) && !nonApp.has(norm(x.runtimeKind)) &&
+    !nonApp.has(norm(x.programKind)) && !nonApp.has(norm(x.leaderboardSupport?.reason)) &&
+    x.playable !== false &&
     x.degraded !== true && typeof x.launch === "string" && x.launch.startsWith("/try/") &&
     !["orbit","cells","colony","burrow"].includes(x.id);
 }

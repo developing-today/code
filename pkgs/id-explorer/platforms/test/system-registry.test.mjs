@@ -921,6 +921,8 @@ test("validateSystemDescriptor, createSystemRegistry, and all 20 adapters handle
     "#21467 pe\u200bnding",
     "#21467\u200b",
     "#21467\ufeff",
+    "#21467 UN\u212aNOWN",
+    "#21467 un\u212anown",
   ]) {
     const res = validateSystemDescriptor(
       sampleDescriptor({
@@ -949,4 +951,46 @@ test("validateSystemDescriptor, createSystemRegistry, and all 20 adapters handle
     );
     assert.equal(res.ok, true, `valid evidenceRef ${JSON.stringify(goodRef)} must pass: ${JSON.stringify(res)}`);
   }
+});
+
+test("createSystemRegistry fails closed on hostile Proxy descriptors with invalid lengths, revoked Proxies, and throwing index getters (oracle: #32083 R3 Proxy hardening)", () => {
+  for (const badLen of [Number.NaN, -1, Number.POSITIVE_INFINITY, 2 ** 53, 1.5, "1", null, undefined, Symbol("len")]) {
+    const proxy = new Proxy([], {
+      get(target, prop, receiver) {
+        if (prop === "length") return badLen;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    assert.throws(
+      () => createSystemRegistry(proxy),
+      (err) => err instanceof TypeError && err.message === "createSystemRegistry expects an array of descriptors",
+      `expected TypeError for Proxy length=${String(badLen)}`,
+    );
+  }
+
+  const throwingLenProxy = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === "length") throw new Error("length bomb");
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () => createSystemRegistry(throwingLenProxy),
+    (err) => err instanceof TypeError && err.message === "createSystemRegistry expects an array of descriptors",
+  );
+
+  const { proxy: revoked, revoke } = Proxy.revocable([], {});
+  revoke();
+  assert.throws(() => createSystemRegistry(revoked), TypeError);
+
+  const throwingIndexProxy = new Proxy([BUILTIN_SYSTEMS[0]], {
+    get(target, prop, receiver) {
+      if (prop === "0") throw new Error("index bomb");
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () => createSystemRegistry(throwingIndexProxy),
+    (err) => err instanceof Error && err.name !== "TypeError" && /failed reading descriptor entry at index 0/.test(err.message),
+  );
 });
