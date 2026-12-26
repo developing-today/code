@@ -71,7 +71,8 @@ proptest! {
         // Clone / Eq / Debug consistency.
         let cloned = receipt.clone();
         prop_assert_eq!(&cloned, &receipt);
-        prop_assert!(!format!("{receipt:?}").is_empty());
+        let receipt_debug = format!("{receipt:?}");
+        prop_assert!(!receipt_debug.is_empty());
     }
 
     #[test]
