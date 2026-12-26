@@ -106,7 +106,9 @@ export async function advanceSnapshot(
       `INSERT INTO agent_repo_snapshots (repo, head_sha, fetched_at, fetch_source)
        VALUES (?, ?, ?, 'webhook')
        ON CONFLICT(repo) DO UPDATE SET head_sha = excluded.head_sha,
-         fetched_at = excluded.fetched_at, fetch_source = 'webhook'`,
+         fetched_at = excluded.fetched_at, fetch_source = 'webhook'
+       WHERE agent_repo_snapshots.fetched_at IS NULL
+          OR datetime(excluded.fetched_at) >= datetime(agent_repo_snapshots.fetched_at)`,
       [tArg(repo), tArg(head), tArg(nowIso)],
     );
   } else {
