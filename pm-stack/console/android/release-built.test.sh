@@ -72,7 +72,7 @@ if [ "$1" = "run" ] && [ "$2" = "download" ]; then
     esac
     shift
   done
-  [ "$name" = "pm-console-apk-unsigned" ] || exit 64
+  case "$name" in pm-console-apk-unsigned|pm-console-apk) ;; *) exit 64 ;; esac
   mkdir -p "$out"
   cp -r "$GH_STATE/.files-$id/." "$out/"
   exit 0
@@ -228,7 +228,7 @@ build() { # build <run id> <artifact name or ""> <apk bytes> <name> <code>
   printf '%s' "$3" >"$gh_state/.files-$1/app-release-unsigned.apk"
   printf '%s\n%s\n' "$4" "$5" >"$gh_state/.files-$1/version"
 }
-go() { bash "$here/release-built.sh" >"$tmp/out" 2>&1; }
+go() { env -u BASH_ENV bash "$here/release-built.sh" >"$tmp/out" 2>&1; }
 refused() { # refused <why> : the run must fail and change nothing that was released, served or recorded
   local before_run before_apk before_fixed
   before_run="$(cat "$state/released-run" 2>/dev/null || true)"
@@ -328,15 +328,25 @@ printf '%s\n%s\n' "2026.11.26-aaaaaaa" "not a number" >"$gh_state/.files-970/ver
 refused "5 (a version code that is not a number)"
 [ ! -d "$gh_state/pm-console-android-vnot a number" ] || fail "5: released under a code that is not a number"
 
-# 6. A build GitHub signed itself (it holds the key) is not signed again
-#    here: it is written down, and nothing else happens.
+# 6. A build GitHub signed itself but could not publish (for example, the
+#    workflow token lacks release permission). The host verifies the
+#    certificate and retries publication without signing the APK again.
 runs "$(run_json 980 push main example/code success "$sha_b")"
 build 980 pm-console-apk "signed by GitHub" "2026.11.27-bbbbbbb" 21756800
 before_signed="$(signed)"
 go || fail "6: $(cat "$tmp/out")"
 [ "$(signed)" = "$before_signed" ] || fail "6: a build GitHub had signed was signed again"
 [ "$(cat "$state/released-run")" = 980 ] || fail "6: the run is not written down"
-[ "$(cat "$serve")" = "signed:build 960" ] || fail "6: the served app changed"
+[ "$(cat "$serve")" = "signed by GitHub" ] || fail "6: the signed artifact was not served"
+[ "$(cat "$gh_state/pm-console-android-v21756800/assets/pm-console.apk")" = "signed by GitHub" ] || fail "6: the signed artifact was not published"
+
+# 6b. A signed artifact with the wrong certificate is never published or served.
+runs "$(run_json 981 push main example/code success "$sha_c")"
+build 981 pm-console-apk "wrongly signed by GitHub" "2026.11.27-ccccccc" 21756801
+echo "00$(printf '%s' "$right_cert" | cut -c3-)" >"$tmp/cert"
+refused "6b (wrong GitHub signing certificate)"
+grep -q "not the certificate the site lists" "$tmp/out" || fail "6b: it does not say why: $(cat "$tmp/out")"
+echo "$right_cert" >"$tmp/cert"
 
 # 7. A build whose artifact is gone (they expire) cannot be signed: that
 #    is said, it is not a failure, and it is looked at again next time.
