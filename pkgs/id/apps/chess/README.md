@@ -158,10 +158,12 @@ platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
 `line_mode = true`, `wasm_bundle = "web/chess-web.wasm"`, `purity = "impure"`,
 and `permissions = ["players"]`.
 
-All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared across `program/main.roc` (`roc-world` for `id` CLI/server),
+All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`,
+declaring `wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"`
+at `game/Game.roc:1678`, with 126 inline `expect` tests),
+shared across `program/main.roc` (`roc-world` for `id` CLI/server via `program/build.sh`),
 `stdio/main.roc` (`roc-stdio` standalone CLI via `stdio/build.sh`), and
-`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+`web/main.roc` (`web/build.sh` and `../../examples/roc-web-wasm/` for direct browser execution):
 
 ```sh
 cd web
