@@ -2377,3 +2377,46 @@ expect {
         restore("ES3|5|1|5|0|0|0|hint") == init(0) and
         legacy_es2.hints_used == 1 and legacy_es2.debt == 5
 }
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    lost.phase == "lost" and lost.deaths == 30 and lives_left(lost) == 0
+}
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    Str.contains(view(lost), "GAME OVER") and Str.contains(view(lost), "Buttons: [rematch] [retry] [overlay] [help] [wipe confirm]") and grade_label(lost) == "F"
+}
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    blocked = update(lost, 1, "right")
+    blocked.phase == "lost" and blocked.deaths == 30 and Str.contains(blocked.notice, "GAME OVER")
+}
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    rematched.run == 1 and rematched.seed == 8 and rematched.phase == "in_progress" and rematched.deaths == 0 and lives_left(rematched) == 30
+}
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    rematched = update(lost, 1, "rematch")
+    rematched.restarts == 1 and rematched.debt == 5 and death_penalty(rematched) == 10 and restore(snapshot(rematched)) == rematched
+}
+expect {
+    lost = run_cmds(init(7), List.repeat("right", 90))
+    fresh = update(lost, 1, "retry")
+    fresh.run == 1 and fresh.seed == 7 and fresh.phase == "in_progress" and fresh.deaths == 0 and fresh.restarts == 1 and fresh.debt == 5
+}
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    hinted.debt == 11 and hinted.hints_used == 2
+}
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    wiped.debt == 36 and wiped.hints_used == 2 and wiped.restarts == 1 and wiped.cleared_rooms == []
+}
+expect {
+    hinted = run_cmds(init(3), ["hint", "hint"])
+    wiped = update(hinted, 1, "wipe confirm")
+    hinted_again = update(wiped, 1, "hint")
+    hinted_again.debt == 43 and hinted_again.hints_used == 3 and restore(snapshot(hinted_again)) == hinted_again and restore(snapshot(wiped)) == wiped
+}
