@@ -106,7 +106,7 @@ proptest! {
         store.record_history(&principal_a, &hist_id, &rec).unwrap();
 
         // Owner tenant reads back exact record; other tenant gets NotFound.
-        prop_assert_eq!(store.history(&principal_a, &hist_id).unwrap(), rec);
+        prop_assert_eq!(store.history(&principal_a, &hist_id).unwrap(), rec.clone());
         prop_assert_eq!(
             store.history(&principal_b, &hist_id).unwrap_err(),
             StoreError::NotFound
