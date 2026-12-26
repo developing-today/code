@@ -21,7 +21,7 @@ The same line protocol works on every surface:
 - `vote <n ...>`: cast or replace your ballot, for example `vote 2`, `vote 1,3` or `vote 3>1>2`
 - `unvote`: withdraw your ballot
 - `close` and `reopen`: stop or resume voting
-- `reset`: start a new, empty poll
+- `reset`: clear the ballots and reopen voting, keeping the question, options, method and owner
 - `challenge`: start the arcade challenge (below)
 - `answer <n>`: guess the current challenge count (a bare number also works while a round is active)
 - `hint`: buy a hint for the current challenge round
@@ -32,7 +32,7 @@ The first participant to configure the poll owns it. Only the owner can change t
 
 ## Arcade challenge
 
-`challenge` starts 5 escalating rounds of deterministic questions about a built-in poll described in each prompt — its method, options and every ballot, numbered from 1 as in the poll view. The answers are computed from those ballots with the same plurality, approval and instant-runoff counting as the poll itself. Each round allows 3 tries: a correct answer scores 100, 60 or 30 points by try, plus a streak bonus of 10 points per consecutive correct round already in the streak. `hint` costs 25 points (once per round) and gives a range and a first step. Reaching 300 points by the end of round 5 wins (`WIN`, otherwise `LOSE`), with a final `Grade: S/A/B/C/D` line; the last try and a short final round raise a `DANGER` warning. `next` banks a finished set's score and starts a harder set. The `[Challenge] [Hint] [Next] [Help]` button row and a goal/score/banked/round/tries/streak HUD show in both the semantic view and stdio. Challenge state is presenter state only — it casts no ballot and leaves the poll untouched — and snapshots taken before a challenge starts are byte-identical to the legacy form, with additive `challenge_*` keys riding along once one has started.
+`challenge` starts 5 escalating rounds of questions about a built-in poll described in each prompt — its method, options and every ballot, numbered from 1 as in the poll view; the seed rotates which question set a round draws from. The answers are computed from those ballots with the same plurality, approval and instant-runoff counting as the poll itself. Each round allows 3 tries: a correct answer scores 100, 60 or 30 points by try, plus a streak bonus of 10 points per consecutive correct round already in the streak. `hint` costs 25 points (once per round) and gives a range and a first step. Reaching the set goal by the end of round 5 wins (`WIN`, otherwise `LOSE`), with a final `Grade: S/A/B/C/D` line; the goal is 300 in set 1 and rises by 50 per set up to 500, so later sets stay harder even once the question sets cycle. The last try, a short final round and a goal that is out of reach raise a `DANGER` warning, and reaching the goal early is flagged as secured. `next` banks a finished set's score and starts a harder set; `challenge` refuses to restart a set in play (no refunding hints or bad rounds) and, after a set finishes, retries that set keeping the banked total. Every view carries a state-aware `Buttons: [...]` row whose labels are verbatim commands — `[Answer <n>]` buttons cover every reachable count while a round is active, and vote/method/close/reopen/reset buttons show for the poll — so the whole loop is playable by buttons alone, alongside a goal/score/banked/round/tries/streak HUD in both the semantic view and stdio. Challenge state is presenter state only — it casts no ballot and leaves the poll untouched — and snapshots for a seed-0 poll with no challenge started are byte-identical to the legacy form, with additive `seed`/`challenge_*` keys riding along after that; restored challenge state is checked against what play can actually reach, so a forged snapshot cannot bank unearned points.
 
 ## Manifest contract (`app.toml`)
 
@@ -46,7 +46,7 @@ The first participant to configure the poll owns it. Only the owner can change t
 ## Build and test
 
 ```sh
-roc test core/main.roc  # 46 inline expects in core/App.roc
+roc test core/main.roc  # 54 inline expects in core/App.roc
 bash program/build.sh   # roc-world module for id serve
 bash web/build.sh       # standalone roc-web-wasm module
 bash stdio/build.sh     # native roc-stdio binary
