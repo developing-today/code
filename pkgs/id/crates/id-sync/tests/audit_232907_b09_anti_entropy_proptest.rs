@@ -168,7 +168,10 @@ proptest! {
             prop_assert_eq!(&x.missing_local, &y.missing_remote);
             prop_assert_eq!(&x.missing_remote, &y.missing_local);
             prop_assert_eq!(x.missing_count(), x.missing_local.len() + x.missing_remote.len());
-            prop_assert_eq!(x.is_symmetric(), !x.missing_local.is_empty() && !x.missing_remote.is_empty());
+            // Production `is_symmetric` means both sides are missing
+            // the *same number* of versions, not merely that both
+            // directions are non-empty.
+            prop_assert_eq!(x.is_symmetric(), x.missing_local.len() == x.missing_remote.len());
             prop_assert_eq!(x.is_symmetric(), y.is_symmetric());
         }
 
