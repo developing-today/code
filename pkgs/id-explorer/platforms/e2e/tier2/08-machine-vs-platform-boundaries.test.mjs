@@ -2222,7 +2222,7 @@ test(
     assert.ok(helperStart >= 0 && helperEnd > helperStart, "missing discovery helper markers in store/store.mjs");
     const storeDiscoveryCode =
       storeUiSource.slice(helperStart, helperEnd) +
-      "\nexport { becauseYouPlayed, dailyFeaturedChallenge, isReplayCapable, isSuperHosted, recommendable, recommendations, replayOverlayURL };";
+      "\nexport { becauseYouPlayed, dailyFeaturedChallenge, featuredListing, isReplayCapable, isSuperHosted, listingOrder, matchesMood, racing, recommendable, recommendations, replayOverlayURL };";
     const storeDiscovery = await import(
       "data:text/javascript;base64," + Buffer.from(storeDiscoveryCode).toString("base64")
     );
@@ -2471,22 +2471,197 @@ test(
       assert.equal(storeDiscovery.recommendable(bad), false, "recommendable must reject hostile non-string/empty id without throwing");
     }
     for (const fixtureId of [" orbit ", "ORBIT", " cells ", "COLONY", "BURROW"]) {
+      const fixtureEntry = { ...sharedGameAttrs, id: fixtureId, kind: "app", launch: "/try/player/?app=orbit" };
       assert.equal(
-        storeDiscovery.recommendable({ ...sharedGameAttrs, id: fixtureId, kind: "app", launch: "/try/player/?app=orbit" }),
+        storeDiscovery.recommendable(fixtureEntry),
         false,
         `recommendable must reject normalized fixture id '${fixtureId}'`,
       );
+      // Kills M5h-cat-fixture-id-norm: Launchpad category helpers must also normalize fixture IDs.
+      assert.equal(
+        storeCategories.isRawGameListing(fixtureEntry, false),
+        false,
+        `isRawGameListing must reject normalized fixture id '${fixtureId}'`,
+      );
+      assert.equal(
+        storeCategories.categoryNode(fixtureEntry, false).group,
+        "Examples & Fixtures",
+        `categoryNode must route normalized fixture id '${fixtureId}' to Examples & Fixtures`,
+      );
     }
 
+    // Kills M5i-byp-nonstring-genre & M5j-byp-trimmed-played:
+    const symMetaCandidate = {
+      ...sharedGameAttrs,
+      id: "sym-meta-cand",
+      kind: "app",
+      genres: [Symbol("arcade")],
+      mechanics: [Symbol("m")],
+      tags: [Symbol("t")],
+      launch: "/try/player/?app=sym-meta-cand",
+    };
+    const symMetaPlayed = {
+      ...sharedGameAttrs,
+      id: "sym-meta-played",
+      kind: "app",
+      genres: [Symbol("arcade"), "arcade"],
+      mechanics: [Symbol("m")],
+      tags: [Symbol("t")],
+      launch: "/try/player/?app=sym-meta-played",
+    };
     const bypResults = storeDiscovery.becauseYouPlayed(
-      [...hostileStoreEntries, ...hostileIdEntries, legitPlayed, legitMatch],
+      [...hostileStoreEntries, ...hostileIdEntries, legitPlayed, legitMatch, symMetaCandidate],
       [legitPlayed.id],
       10,
     );
     assert.deepEqual(
       bypResults.map((x) => x.id),
+      [legitMatch.id, symMetaCandidate.id],
+      "becauseYouPlayed must exclude non-app/malformed-id entries and survive Symbol metadata without throwing",
+    );
+    assert.deepEqual(
+      storeDiscovery.becauseYouPlayed([symMetaPlayed, legitMatch], [symMetaPlayed.id], 6).map((x) => x.id),
       [legitMatch.id],
-      "becauseYouPlayed must exclude all non-app and malformed-id entries without throwing while keeping valid match",
+      "becauseYouPlayed must survive Symbol metadata on played items without throwing",
+    );
+    assert.deepEqual(
+      storeDiscovery.becauseYouPlayed([{ ...legitPlayed, id: " driftline " }], ["driftline"], 6),
+      [],
+      "becauseYouPlayed must not self-recommend whitespace-padded played IDs (kills M5j)",
+    );
+
+    // DEFECT-3R5-1: Pure-JSON non-array genres/mechanics/tags (and string tags) never throw TypeError or iterate characters.
+    const badMetaPayloads = [
+      JSON.parse('{"id":"bad-tags-num","namespace":"id","kind":"app","category":"game","launch":"/try/player/?app=bad-tags-num","tags":123}'),
+      JSON.parse('{"id":"bad-genres-obj","namespace":"id","kind":"app","category":"game","launch":"/try/player/?app=bad-genres-obj","genres":{}}'),
+      JSON.parse('{"id":"bad-mech-num","namespace":"id","kind":"app","category":"game","launch":"/try/player/?app=bad-mech-num","mechanics":123}'),
+      JSON.parse('{"id":"bad-tags-bool","namespace":"id","kind":"app","category":"game","launch":"/try/player/?app=bad-tags-bool","tags":true,"genres":123}'),
+    ];
+    assert.doesNotThrow(() => {
+      const fromGoodPlayed = storeDiscovery.becauseYouPlayed([legitPlayed, ...badMetaPayloads], [legitPlayed.id], 10);
+      assert.ok(Array.isArray(fromGoodPlayed));
+      for (const badPlayed of badMetaPayloads) {
+        assert.ok(Array.isArray(storeDiscovery.becauseYouPlayed([badPlayed, legitMatch], [badPlayed.id], 6)));
+        assert.ok(Array.isArray(storeDiscovery.recommendations([badPlayed, legitMatch], [badPlayed.id], 6).items));
+      }
+      assert.ok(Array.isArray(storeDiscovery.recommendations([legitPlayed, ...badMetaPayloads], [legitPlayed.id], 6).items));
+    }, "becauseYouPlayed and recommendations must not throw on pure-JSON non-array tags/genres/mechanics");
+
+    // String tags must NOT iterate character-by-character in becauseYouPlayed (pure-JSON repro).
+    const strTagsA = JSON.parse('{"id":"str-a","namespace":"id","kind":"app","tags":"xyz"}');
+    const strTagsB = JSON.parse('{"id":"str-b","namespace":"id","kind":"app","tags":["x"]}');
+    assert.deepEqual(
+      storeDiscovery.becauseYouPlayed([strTagsA, strTagsB], ["str-a"], 6),
+      [],
+      "string tags on played item must not spuriously match single-char array tag",
+    );
+    assert.deepEqual(
+      storeDiscovery.becauseYouPlayed([strTagsB, strTagsA], ["str-b"], 6),
+      [],
+      "string tags on candidate item must not spuriously match single-char played tag",
+    );
+
+    // DEFECT-3R5-2: Pure-JSON non-primitive & Symbol qualityScore never throws; finite/string qualityScore tie-breaks cleanly.
+    const badQualityJson = JSON.parse(
+      '{"id":"bad-q-json","namespace":"id","kind":"app","category":"game","launch":"/try/player/?app=bad-q-json","tags":["river"],"qualityScore":{"toString":null,"valueOf":null}}',
+    );
+    const badQualitySym = { ...legitMatch, id: "bad-q-sym", qualityScore: Symbol("q") };
+    assert.doesNotThrow(() => {
+      const qRes = storeDiscovery.becauseYouPlayed([legitPlayed, badQualityJson, badQualitySym], [legitPlayed.id], 6);
+      assert.ok(qRes.some((x) => x.id === "bad-q-json"));
+      assert.ok(qRes.some((x) => x.id === "bad-q-sym"));
+      const qRec = storeDiscovery.recommendations([legitPlayed, badQualityJson, badQualitySym], [legitPlayed.id], 6);
+      assert.ok(Array.isArray(qRec.items));
+    }, "becauseYouPlayed and recommendations must not throw on non-primitive/Symbol qualityScore");
+
+    // Anti-vacuity tie-break checks for safeNum (kills mutating safeNum to 0, dropping numeric strings, or dropping isFinite).
+    const qBase = { namespace: "id", kind: "app", tags: ["tiebreak-only"], launch: "/try/player/?app=tie" };
+    const qPlayed = { ...qBase, id: "tie-played" };
+    assert.deepEqual(
+      storeDiscovery.becauseYouPlayed(
+        [qPlayed, { ...qBase, id: "a-low-num", qualityScore: 10 }, { ...qBase, id: "z-high-num", qualityScore: 95 }],
+        ["tie-played"],
+        6,
+      ).map((x) => x.id),
+      ["z-high-num", "a-low-num"],
+      "finite numeric qualityScore must rank ahead of lower score on tie-break",
+    );
+    assert.deepEqual(
+      storeDiscovery.becauseYouPlayed(
+        [qPlayed, { ...qBase, id: "a-low-str", qualityScore: 10 }, { ...qBase, id: "z-high-str", qualityScore: "95" }],
+        ["tie-played"],
+        6,
+      ).map((x) => x.id),
+      ["z-high-str", "a-low-str"],
+      "finite numeric-string qualityScore must rank ahead of lower score on tie-break",
+    );
+    assert.deepEqual(
+      storeDiscovery.becauseYouPlayed(
+        [qPlayed, { ...qBase, id: "a-inf", qualityScore: Infinity }, { ...qBase, id: "z-finite", qualityScore: 50 }],
+        ["tie-played"],
+        6,
+      ).map((x) => x.id),
+      ["z-finite", "a-inf"],
+      "non-finite Infinity qualityScore must coerce to 0 and lose to finite 50",
+    );
+
+    // DEFECT-3R5-1/2 in matchesMood: non-object, non-string moodId, non-array lists, Symbol, and null-proto JSON never throw + anti-vacuity.
+    assert.equal(storeDiscovery.matchesMood(null, "arcade"), false);
+    assert.equal(storeDiscovery.matchesMood(123, "arcade"), false);
+    assert.equal(storeDiscovery.matchesMood(legitPlayed, jsonNullProtoId), true);
+    assert.equal(storeDiscovery.matchesMood(JSON.parse('{"id":"m-bad1","genres":123}'), "arcade"), false);
+    assert.equal(storeDiscovery.matchesMood(JSON.parse('{"id":"m-bad2","tags":123}'), "arcade"), false);
+    assert.equal(storeDiscovery.matchesMood(JSON.parse('{"id":"m-bad3","mechanics":123}'), "arcade"), false);
+    assert.equal(storeDiscovery.matchesMood(JSON.parse('{"id":"m-bad4","title":{"toString":null,"valueOf":null}}'), "arcade"), false);
+    assert.equal(storeDiscovery.matchesMood({ id: "m-bad5", tags: [123, jsonNullProtoId, Symbol("t")] }, "arcade"), false);
+    assert.equal(storeDiscovery.matchesMood(legitPlayed, "arcade"), true);
+    assert.equal(storeDiscovery.matchesMood({ id: "m-g", genres: ["arcade"] }, "arcade"), true);
+    assert.equal(storeDiscovery.matchesMood({ id: "m-t", tags: ["arcade"] }, "arcade"), true);
+    assert.equal(storeDiscovery.matchesMood({ id: "m-m", mechanics: ["arcade"] }, "arcade"), true);
+
+    // DEFECT-3R5-1 in racing(): null/non-app/non-array safety + normalized RACE_TITLES & genre/tag anti-vacuity.
+    const nonRaceGame = { namespace: "id", id: "plain-game", kind: "app", category: "game", primaryGenre: "puzzle", launch: "/try/player/?app=plain-game" };
+    assert.equal(storeDiscovery.racing(null), false);
+    assert.equal(storeDiscovery.racing({ ...nonRaceGame, id: "driftline", kind: "cartridge-machine" }), false);
+    assert.equal(storeDiscovery.racing({ ...nonRaceGame, genres: 123, tags: [] }), false);
+    assert.equal(storeDiscovery.racing({ ...nonRaceGame, genres: [], tags: 123 }), false);
+    assert.equal(storeDiscovery.racing({ ...nonRaceGame, genres: {}, tags: true }), false);
+    assert.equal(storeDiscovery.racing({ ...nonRaceGame, id: " DRIFTLINE " }), true);
+    assert.equal(storeDiscovery.racing({ ...nonRaceGame, genres: ["racing"] }), true);
+    assert.equal(storeDiscovery.racing({ ...nonRaceGame, tags: ["sailing"] }), true);
+
+    // featuredListing & listingOrder hardening + anti-vacuity.
+    assert.equal(storeDiscovery.featuredListing(null), false);
+    assert.equal(storeDiscovery.featuredListing(123), false);
+    assert.equal(storeDiscovery.featuredListing({ ...sharedGameAttrs, id: "c1", kind: "CARTRIDGE-MACHINE", featured: true }), false);
+    assert.equal(storeDiscovery.featuredListing({ ...nonRaceGame, id: Symbol("s") }), false);
+    assert.equal(storeDiscovery.featuredListing({ ...nonRaceGame, id: " CHESS " }), true);
+    assert.equal(storeDiscovery.featuredListing(legitPlayed), true);
+    assert.equal(storeDiscovery.featuredListing(nonRaceGame), false);
+
+    assert.deepEqual(
+      [
+        { id: "a", title: "A", active: jsonNullProtoId },
+        { id: "b", title: "B", active: 5 },
+      ].sort(storeDiscovery.listingOrder("active")).map((x) => x.id),
+      ["b", "a"],
+      "listingOrder(metric) must handle non-primitive metric via safeNum without throwing",
+    );
+    assert.deepEqual(
+      [
+        { id: "a", title: "A", qualityScore: jsonNullProtoId, users: 0 },
+        { id: "b", title: "B", qualityScore: 50, users: 0 },
+      ].sort(storeDiscovery.listingOrder("recommended")).map((x) => x.id),
+      ["b", "a"],
+      "listingOrder(recommended) must handle non-primitive qualityScore via safeNum without throwing",
+    );
+    assert.deepEqual(
+      [
+        { id: "a", title: "A", qualityScore: 10, users: jsonNullProtoId },
+        { id: "b", title: "B", qualityScore: 10, users: 50 },
+      ].sort(storeDiscovery.listingOrder("recommended")).map((x) => x.id),
+      ["b", "a"],
+      "listingOrder(recommended) must handle non-primitive users via safeNum without throwing",
     );
 
     const recResults = storeDiscovery.recommendations(

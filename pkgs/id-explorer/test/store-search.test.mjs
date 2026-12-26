@@ -659,6 +659,53 @@ test("oracle (DEFECT-1): repeated matching words and 5,000-word distinct punctua
   assert.equal(forwardHits[0]?.matchedField, "title");
   assert.equal(reverseHits[0]?.id, "wasm-title");
   assert.equal(reverseHits[0]?.matchedField, "title");
+
+  // Kills S-D1b: MAX_SUBSTRING_WORDS (64) caps Step 5 substring-AND fallback on real packaged.json haystacks.
+  const longestEntry = idx.entries.reduce((a, b) => (b.haystack.length > a.haystack.length ? b : a));
+  const distinctSubs = [];
+  const seenSubs = new Set();
+  for (const len of [2, 3]) {
+    for (let i = 0; i <= longestEntry.haystack.length - len && distinctSubs.length < 65; i += 1) {
+      const sub = longestEntry.haystack.slice(i, i + len);
+      if (
+        /^[a-z]{2,3}$/.test(sub) &&
+        !seenSubs.has(sub) &&
+        !Object.prototype.hasOwnProperty.call(idx.bm25.postings, sub)
+      ) {
+        seenSubs.add(sub);
+        distinctSubs.push(sub);
+      }
+    }
+  }
+  assert.equal(distinctSubs.length, 65, "expected 65 distinct non-token substrings from real packaged.json haystack");
+  const hits64 = search(idx, distinctSubs.slice(0, 64).join(" "));
+  assert.ok(
+    hits64.some((h) => h.id === longestEntry.id),
+    `exact boundary 64 distinct matching substrings must match '${longestEntry.id}'`,
+  );
+  const hits65 = search(idx, distinctSubs.join(" "));
+  assert.equal(
+    hits65.length,
+    0,
+    "65 (> MAX_SUBSTRING_WORDS=64) distinct matching substrings must not trigger unbounded substring-AND fallback",
+  );
+
+  // Synthetic 200-listing / 500-distinct-shared-substring catalog stays <150ms with 0 hits (kills S-D1b DoS regression).
+  const sharedSubs = Array.from({ length: 500 }, (_, i) => "q" + i.toString(36).padStart(2, "0"));
+  assert.equal(new Set(sharedSubs).size, 500);
+  const sharedBlob = sharedSubs.join("");
+  const synthIdx = buildIndex(
+    Array.from({ length: 200 }, (_, i) => ({
+      id: `synth-${i}`,
+      title: `Synthetic Listing ${i}`,
+      description: sharedBlob,
+    })),
+  );
+  const synthT0 = performance.now();
+  const synthHits = search(synthIdx, sharedSubs.join(" "));
+  const synthElapsedMs = performance.now() - synthT0;
+  assert.equal(synthHits.length, 0, "500 shared substrings (> MAX_SUBSTRING_WORDS) must return 0 hits");
+  assert.ok(synthElapsedMs < 150, `200-listing / 500-substring query expected < 150ms, took ${synthElapsedMs.toFixed(2)}ms`);
 });
 
 test("oracle (DEFECT-2): unrelated or hidden last-token prefix matches must not suppress multi-token typo tolerance", () => {

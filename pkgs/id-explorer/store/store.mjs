@@ -1194,6 +1194,11 @@ function scanCopies() {
 // BEGIN_DISCOVERY_HELPERS
 const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/;
 const normDiscoveryToken = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
+const asArray = v => (Array.isArray(v) ? v : []);
+const safeNum = v => {
+  const n = typeof v === "number" ? v : (typeof v === "string" ? Number(v) : 0);
+  return Number.isFinite(n) ? n : 0;
+};
 const NON_APP_KINDS = new Set([
   "platform",
   "cartridge-machine",
@@ -1322,9 +1327,9 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
     weights.set(key, (weights.get(key) || 0) + w);
   };
   for (const item of playedItems) {
-    for (const g of item.genres ?? []) if (typeof g === "string") bump("g:" + g, 3);
-    for (const m of item.mechanics ?? []) if (typeof m === "string") bump("m:" + m, 2);
-    for (const t of item.tags ?? []) if (typeof t === "string") bump("t:" + t, 1);
+    for (const g of asArray(item.genres)) if (typeof g === "string") bump("g:" + g, 3);
+    for (const m of asArray(item.mechanics)) if (typeof m === "string") bump("m:" + m, 2);
+    for (const t of asArray(item.tags)) if (typeof t === "string") bump("t:" + t, 1);
     if (typeof item.playStyle === "string" && item.playStyle && item.playStyle !== "tool") bump("p:" + item.playStyle, 2);
     if (typeof item.category === "string" && item.category) bump("c:" + item.category, 1);
   }
@@ -1332,7 +1337,7 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
   const scored = [];
   for (const cand of listings) {
     const candId = typeof cand?.id === "string" ? cand.id.trim() : "";
-    if (!cand || !candId || cand.hidden || playedIds.has(candId) || playedIds.has(cand.id) || isNonAppItem(cand)) continue;
+    if (!cand || !candId || cand.hidden || playedIds.has(candId) || isNonAppItem(cand)) continue;
     let score = 0;
     const seen = new Set();
     const check = token => {
@@ -1341,12 +1346,12 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
       seen.add(key);
       score += weights.get(key) || 0;
     };
-    for (const g of cand.genres ?? []) if (typeof g === "string") check("g:" + g);
-    for (const m of cand.mechanics ?? []) if (typeof m === "string") check("m:" + m);
-    for (const t of cand.tags ?? []) if (typeof t === "string") check("t:" + t);
+    for (const g of asArray(cand.genres)) if (typeof g === "string") check("g:" + g);
+    for (const m of asArray(cand.mechanics)) if (typeof m === "string") check("m:" + m);
+    for (const t of asArray(cand.tags)) if (typeof t === "string") check("t:" + t);
     if (typeof cand.playStyle === "string" && cand.playStyle && cand.playStyle !== "tool") check("p:" + cand.playStyle);
     if (typeof cand.category === "string" && cand.category) check("c:" + cand.category);
-    if (score > 0) scored.push({ item: cand, id: candId, score, q: Number(cand.qualityScore) || 0 });
+    if (score > 0) scored.push({ item: cand, id: candId, score, q: safeNum(cand.qualityScore) });
   }
   scored.sort((a, b) => b.score - a.score || b.q - a.q || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return scored.slice(0, max).map(entry => entry.item);
@@ -1368,14 +1373,14 @@ const MOOD_TOKEN_RE = {
 
 function matchesMood(x, moodId) {
   if (!moodId) return true;
-  const re = Object.hasOwn(MOOD_TOKEN_RE, moodId) ? MOOD_TOKEN_RE[moodId] : null;
+  const re = typeof moodId === "string" && Object.hasOwn(MOOD_TOKEN_RE, moodId) ? MOOD_TOKEN_RE[moodId] : null;
   if (!re) return true;
   if (!x || typeof x !== "object") return false;
   if (moodId === "quick" && x.quickPlay === true) return true;
   const text = [
     x.id, x.title, x.description, x.category, x.playStyle,
-    ...(x.genres ?? []), ...(x.tags ?? []), ...(x.mechanics ?? []),
-  ].filter(Boolean).join(" ");
+    ...asArray(x.genres), ...asArray(x.tags), ...asArray(x.mechanics),
+  ].filter(v => typeof v === "string").join(" ");
   return re.test(text);
 }
 const VERIFIED_CENSUS_STATES = new Set(["verified", "audited", "pass"]);
@@ -1418,12 +1423,17 @@ function recommendable(x) {
     x.degraded !== true && typeof x.launch === "string" && x.launch.startsWith("/try/");
 }
 function racing(x) {
-  return recommendable(x) && (RACE_TITLES.includes(x.id) ||
-    (x.category === "game" && [x.primaryGenre,...(x.genres ?? []),...(x.tags ?? [])].some(g=>g==="racing"||g==="sailing")));
+  if (!recommendable(x)) return false;
+  const id = x.id.trim().toLowerCase();
+  const genres = Array.isArray(x.genres) ? x.genres : [];
+  const tags = Array.isArray(x.tags) ? x.tags : [];
+  return RACE_TITLES.includes(id) ||
+    (x.category === "game" && [x.primaryGenre, ...genres, ...tags].some(g => g === "racing" || g === "sailing"));
 }
 function featuredListing(x) {
-  return !x.hidden && (x.featured === true || (recommendable(x) &&
-    (x.qualityTier === "featured" || EDITOR_PICKS.includes(x.id))));
+  if (!x || typeof x !== "object" || x.hidden || isNonAppItem(x)) return false;
+  return x.featured === true || (recommendable(x) &&
+    (x.qualityTier === "featured" || EDITOR_PICKS.includes(x.id.trim().toLowerCase())));
 }
 function recommendations(listings, recentIds, limit=6) {
   const safeListings = Array.isArray(listings) ? listings : [];
@@ -1457,9 +1467,9 @@ function listingOrder(mode, suggested=[]) {
   return (a,b)=>{
     const alpha = a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
     if (mode==="title") return alpha;
-    if (metric) return (Number(b[metric])||0)-(Number(a[metric])||0) || alpha;
+    if (metric) return safeNum(b[metric])-safeNum(a[metric]) || alpha;
     return rank(a)-rank(b) || Number(featuredListing(b))-Number(featuredListing(a)) ||
-      (Number(b.qualityScore)||0)-(Number(a.qualityScore)||0) || (Number(b.users)||0)-(Number(a.users)||0) || alpha;
+      safeNum(b.qualityScore)-safeNum(a.qualityScore) || safeNum(b.users)-safeNum(a.users) || alpha;
   };
 }
 // END_DISCOVERY_HELPERS
