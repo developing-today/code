@@ -102,8 +102,8 @@ proptest! {
             prop_assert_eq!(expired_ids, vec![req_id]);
             prop_assert!(queue.pending().is_empty());
             prop_assert_eq!(queue.resolutions().len(), 1);
-            prop_assert_eq!(queue.resolutions()[0].decision, SharedDecision::Expired);
-            prop_assert_eq!(queue.resolutions()[0].by, None);
+            prop_assert_eq!(&queue.resolutions()[0].decision, &SharedDecision::Expired);
+            prop_assert_eq!(&queue.resolutions()[0].by, &None);
         } else {
             prop_assert!(expired_ids.is_empty());
             prop_assert_eq!(queue.pending().len(), 1);
@@ -142,8 +142,8 @@ proptest! {
         prop_assert_eq!(res.by.as_deref(), Some(OWNER));
         prop_assert!(res.executed_index.is_some());
         prop_assert_eq!(
-            res.decision,
-            SharedDecision::Approved {
+            &res.decision,
+            &SharedDecision::Approved {
                 executed: true,
                 outcome: "executed".to_owned(),
             }
