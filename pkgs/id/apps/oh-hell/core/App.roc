@@ -1654,3 +1654,38 @@ expect {
     and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "SCORE: p1=0 debt=0 net=0")
     and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "GRADE: -")
 }
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m1 = run(m0, ["as p1", "bid 1"])
+    m1.last_msg == "ERROR: not_your_turn p4"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m2 = run(m0, ["as p4", "bid 4"])
+    m2.last_msg == "ERROR: bid_must_be_0_to_3"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m3 = run(m0, ["as spectator", "bid 1"])
+    m3.last_msg == "ERROR: spectator_cannot_act"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m4 = bid_turn(bid_turn(bid_turn(bid_turn(m0, "2"), "0"), "1"), "3")
+    m4.phase == "play" and m4.bids == [0, 1, 3, 2] and m4.turn == 3
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m4 = bid_turn(bid_turn(bid_turn(bid_turn(m0, "2"), "0"), "1"), "3")
+    m4.last_msg == "BID p3 3 total 6 of 3 PLAY p4 leads"
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m4 = bid_turn(bid_turn(bid_turn(bid_turn(m0, "2"), "0"), "1"), "3")
+    Str.contains(Str.join_with(projection(m4, "spectator"), "\n"), "bids: p1=0 p2=1 p3=3 p4=2")
+}
+expect {
+    m0 = deal({ ..init(7), hand_no: 2 })
+    m4 = bid_turn(bid_turn(bid_turn(bid_turn(m0, "2"), "0"), "1"), "3")
+    run({ ..m4, viewer: "p1", human: 0 }, ["bid 1"]).last_msg == "ERROR: not_bidding"
+}

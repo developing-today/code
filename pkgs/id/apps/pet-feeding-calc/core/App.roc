@@ -1985,3 +1985,39 @@ expect {
         and Str.contains(view(fresh), "12.5 kg pet, food 370 kcal/100g, 2% rule")
         and fresh_settled.game_level == 2 and fresh_settled.game_score == 125
 }
+expect {
+    s1 = update(init(1), 1, "challenge")
+    s2 = update(s1, 1, "answer 57")
+    s3 = update(s2, 1, "answer 58")
+    Str.contains(view(s1), "10.5 kg pet, food 360 kcal/100g, 2% rule") and s2.game_tries == 2 and s2.game_level == 1 and s3.game_level == 2 and s3.game_score == 100
+}
+expect {
+    e = example(init(2))
+    r = update(e, 1, "reset")
+    r.game_seed == 2 and r.workspace == e.workspace and lines(r) == []
+}
+expect {
+    won3 = restore("game 8 5940 3 3 250 0 8 2 8 5570 3 3 1 0 7 1 1 3 3960 0 0")
+    set5 = update(won3, 1, "next")
+    won3.game_status == 2 and set5.game_set == 4 and set5.game_banked == 5940 and Str.contains(view(set5), "20 kg pet, food 430 kcal/100g, 3% rule")
+}
+expect {
+    won3 = restore("game 8 5940 3 3 250 0 8 2 8 5570 3 3 1 0 7 1 1 3 3960 0 0")
+    set5 = update(won3, 1, "next")
+    set5b = update(set5, 1, "answer 140")
+    set5b.game_level == 2 and set5b.game_score == 6065
+}
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    harder.game_level == 2 and harder.game_score == 2105
+}
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    restarted.game_status == 1 and restarted.game_level == 1 and restarted.game_set == 1 and restarted.game_banked == 1980 and restarted.game_score == 1980 and restarted.game_lives == 3
+}
+expect {
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    restarted = update(harder, 1, "reset")
+    Str.contains(view(restarted), "12.5 kg pet, food 370 kcal/100g")
+}
