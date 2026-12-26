@@ -27,6 +27,15 @@ import {
   importPortableSaves,
   removeFromCollection,
 } from "./collections.mjs";
+import {
+  buildHaystack,
+  buildIndex as buildSearchIndex,
+  createSearchCombobox,
+  fuse as fuseSearchResults,
+  isIdShortcut,
+  search as runCatalogSearch,
+  suggest as suggestCatalog,
+} from "./search.mjs";
 
 const $ = selector => document.querySelector(selector);
 $("#theme-prefs")?.addEventListener("click",async()=>{
@@ -535,25 +544,239 @@ function platformOptions() {
   if ([...menu.options].some(option=>option.value===before)) menu.value = before;
 }
 
+// BEGIN_SEARCH_HELPERS
+const SEMANTIC_DEBOUNCE_MS = 200;
+const SEMANTIC_TIMEOUT_MS = 1500;
+const ATLAS_DEBOUNCE_MS = 400;
+const ATLAS_TIMEOUT_MS = 12000;
+
+let cachedSearchIndex = null;
+let cachedSearchListings = null;
+let cachedSearchCount = -1;
+let openIdShortcut = null;
+let headerCombobox = null;
+let directoryCombobox = null;
+
+const semanticSurfaceState = {
+  header: { query: "", results: null, timer: null, controller: null },
+  directory: { query: "", results: null, timer: null, controller: null },
+};
+
+function searchContext() {
+  return {
+    keywords,
+    aliases,
+    sessionRows,
+    modeNames,
+    category,
+    offlineFile,
+    touchGame,
+    racing,
+    isGameHost: (x) => x.namespace === "id" && (midway.get(x.id) || classics.get(x.id)),
+  };
+}
+
+function getSearchIndex() {
+  const listings = Array.isArray(data?.listings) ? data.listings : [];
+  if (cachedSearchIndex && cachedSearchListings === listings && cachedSearchCount === listings.length) {
+    return cachedSearchIndex;
+  }
+  cachedSearchIndex = buildSearchIndex(listings, searchContext());
+  cachedSearchListings = listings;
+  cachedSearchCount = listings.length;
+  return cachedSearchIndex;
+}
+
 function matches(x, query) {
   if (!query) return true;
-  const extra = x.namespace === "id" ? keywords.get(x.id) : "";
-  const offline = offlineFile(x);
-  const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
-  const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
-    touchGame(x) ? "touch games" : "",
-    racing(x) ? "racing race" : "", x.id==="windward" ? "sailing sailboat regatta" : "",
-    x.category,x.primaryGenre,x.playStyle,x.era,x.qualityTier,
-    ...(x.genres ?? []),...(x.tags ?? []),...(x.mechanics ?? []),
-    x.hasReplayOverlay ? "replay overlay ghost" : "",
-    x.graphIntegrated ? "id graph" : "",
-    x.hasProgression ? "progression roguelike" : "",
-    offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
-    ...x.required,...x.optional,...x.platforms,...aliases(x),
-    x.runtimeKind,x.upstreamName,x.machineTarget,x.compatibilityTier,
-    ...sessionRows(x).flatMap(row=>[row.title,...row.tags.map(key=>modeNames.get(key))])].join(" ").toLowerCase();
-  return query.split(/\s+/).every(word=>index.includes(word));
+  const trimmed = String(query).trim().normalize("NFC").toLowerCase();
+  if (!trimmed) return true;
+  const haystack = buildHaystack(x, searchContext());
+  return trimmed.split(/\s+/).every(word => haystack.includes(word));
 }
+
+function rankCatalogQuery(candidates, query, surfaceKey, emptyComparator) {
+  const trimmed = String(query ?? "").trim();
+  if (!trimmed) return [...candidates].sort(emptyComparator);
+  const normKey = trimmed.normalize("NFC").toLowerCase();
+  const index = getSearchIndex();
+  const allowed = new Set(candidates.map(x => x.id));
+  const localHits = runCatalogSearch(index, trimmed, { filter: x => allowed.has(x.id) });
+  const sem = semanticSurfaceState[surfaceKey];
+  if (sem && sem.query === normKey && Array.isArray(sem.results) && sem.results.length > 0) {
+    const fused = fuseSearchResults(localHits, sem.results, 60, index);
+    return fused.filter(hit => hit.listing && allowed.has(hit.id)).map(hit => hit.listing);
+  }
+  return localHits.map(hit => hit.listing).filter(Boolean);
+}
+
+function scheduleSemanticSearch(surfaceKey, rawQuery, onReady) {
+  const state = semanticSurfaceState[surfaceKey];
+  if (!state) return;
+  if (state.timer !== null) {
+    clearTimeout(state.timer);
+    state.timer = null;
+  }
+  if (state.controller) {
+    try { state.controller.abort(); } catch {}
+    state.controller = null;
+  }
+  const trimmed = String(rawQuery ?? "").trim();
+  if (!trimmed || trimmed.length < 2 || isIdShortcut(trimmed) || hasOverride(new URL(location.href).searchParams)) {
+    state.query = "";
+    state.results = null;
+    return;
+  }
+  const normKey = trimmed.normalize("NFC").toLowerCase();
+  state.query = normKey;
+  state.results = null;
+  state.timer = setTimeout(async () => {
+    state.timer = null;
+    if (state.query !== normKey) return;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    state.controller = controller;
+    const timeoutId = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, SEMANTIC_TIMEOUT_MS) : null;
+    try {
+      const res = await fetch("/try/store/api/semantic?q=" + encodeURIComponent(trimmed) + "&limit=20", {
+        signal: controller?.signal,
+        headers: { accept: "application/json" },
+      });
+      if (!res.ok) return;
+      const body = await res.json();
+      if (state.query !== normKey) return;
+      if (Array.isArray(body?.results) && body.results.length > 0) {
+        state.results = body.results;
+        onReady?.();
+      }
+    } catch {
+      // Silent graceful fallback to local BM25 ranking when offline, 503, or timed out.
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      if (state.controller === controller) state.controller = null;
+    }
+  }, SEMANTIC_DEBOUNCE_MS);
+}
+
+async function fetchAtlasSuggestions(query, signal) {
+  if (!data?.actor || data.actor.guest || hasOverride(new URL(location.href).searchParams)) {
+    return { results: [] };
+  }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const onAbort = () => { try { controller?.abort(); } catch {} };
+  if (signal && controller) {
+    if (signal.aborted) return { results: [] };
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
+  const timeoutId = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, ATLAS_TIMEOUT_MS) : null;
+  try {
+    const res = await fetch("/try/store/api/atlas?q=" + encodeURIComponent(query) + "&limit=5", {
+      credentials: "same-origin",
+      signal: controller?.signal ?? signal,
+      headers: { accept: "application/json" },
+    });
+    if (!res.ok) return { results: [] };
+    const body = await res.json();
+    return { results: Array.isArray(body?.results) ? body.results : [] };
+  } catch {
+    return { results: [] };
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+    if (signal && controller) signal.removeEventListener("abort", onAbort);
+  }
+}
+
+function getComboboxSuggestions(query, surfaceKey, filterPredicate) {
+  const index = getSearchIndex();
+  const base = suggestCatalog(index, query, { appLimit: 6, filterLimit: 6, filter: filterPredicate });
+  const sem = semanticSurfaceState[surfaceKey];
+  const normKey = String(query ?? "").trim().normalize("NFC").toLowerCase();
+  if (sem && sem.query === normKey && Array.isArray(sem.results) && sem.results.length > 0) {
+    const fused = fuseSearchResults(base.apps, sem.results, 60, index)
+      .filter(hit => hit.listing && (!filterPredicate || filterPredicate(hit.listing)))
+      .slice(0, 6);
+    return { apps: fused, filters: base.filters };
+  }
+  return base;
+}
+
+function applyComboboxFilter(filter, inDirectory) {
+  if (!filter?.kind || !filter?.value) return;
+  if (filter.kind === "genre") {
+    activeGenre = parseGenreParam("?genre=" + encodeURIComponent(filter.value));
+    if ($("#directory-genre")) $("#directory-genre").value = activeGenre;
+    syncGenreUrl(activeGenre);
+    if (inDirectory) {
+      $("#directory-search").value = "";
+      renderDirectory();
+    } else {
+      $("#search").value = "";
+    }
+    browse();
+    return;
+  }
+  if (filter.kind === "category") {
+    if (inDirectory) {
+      const select = $("#directory-category");
+      const match = [...select.options].find(
+        o => o.value.toLowerCase() === filter.value.toLowerCase() || categorySlug(o.value) === categorySlug(filter.value),
+      );
+      if (match) select.value = match.value;
+      $("#directory-search").value = "";
+      renderDirectory();
+    } else {
+      $("#search").value = "";
+      openDirectory(categorySlug(filter.value));
+    }
+    return;
+  }
+  if (filter.kind === "mode") {
+    const modeVal = filter.value.startsWith("@") ? filter.value : "@" + filter.value;
+    if (inDirectory) {
+      const select = $("#directory-mode");
+      if ([...select.options].some(o => o.value === modeVal)) select.value = modeVal;
+      $("#directory-search").value = "";
+      renderDirectory();
+    } else {
+      const select = $("#platform");
+      if ([...select.options].some(o => o.value === modeVal)) select.value = modeVal;
+      $("#search").value = "";
+      browse();
+    }
+    return;
+  }
+  // Tag or topic: integrate cleanly with M1 filter controls if present, otherwise filter via search box.
+  const domChip =
+    document.querySelector(`button[data-${filter.kind}="${CSS?.escape ? CSS.escape(filter.value) : filter.value}"]`);
+  if (domChip) {
+    if (inDirectory) $("#directory-search").value = "";
+    else $("#search").value = "";
+    domChip.click();
+    return;
+  }
+  if (inDirectory) {
+    $("#directory-search").value = filter.value;
+    renderDirectory();
+  } else {
+    $("#search").value = filter.value;
+    browse();
+  }
+}
+
+function openAtlasResult(item) {
+  const raw = typeof item?.url === "string" ? item.url.trim() : "";
+  if (!raw) return;
+  if (raw.startsWith("/") && !raw.startsWith("//")) {
+    location.assign(raw);
+    return;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      window.open(parsed.href, "_blank", "noopener,noreferrer");
+    }
+  } catch {}
+}
+// END_SEARCH_HELPERS
 const directory = $("#directory");
 const entries = () => data.listings.filter(x=>!x.hidden);
 const categorySlug = label => label.toLowerCase().replace(/[^a-z0-9]+/g,"-");
@@ -1124,16 +1347,20 @@ function appendCardBadges(container, x, { includeVerified = false } = {}) {
 }
 
 function filteredDirectoryRows() {
-  const query = $("#directory-search").value.trim().toLowerCase();
+  const query = $("#directory-search").value.trim();
   const group = $("#directory-category").value;
   const genre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
-  return entries().filter(x=>(!accepts || accepts(x)) &&
+  const filtered = entries().filter(x=>(!accepts || accepts(x)) &&
     (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : !group || category(x) === group) &&
-    matchesGenreFilter(x, genre) &&
-    matches(x,query))
-    .sort(listingOrder($("#catalog-sort")?.value, discoveryPicks().items));
+    matchesGenreFilter(x, genre));
+  return rankCatalogQuery(
+    filtered,
+    query,
+    "directory",
+    listingOrder($("#catalog-sort")?.value, discoveryPicks().items),
+  );
 }
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
@@ -1260,6 +1487,7 @@ if ($("#directory-random")) {
   };
 }
 $("#directory-reset").onclick = ()=>{
+  directoryCombobox?.close();
   $("#directory-search").value = "";
   $("#directory-category").value = $("#directory-mode").value = "";
   activeGenre = "";
@@ -1269,10 +1497,44 @@ $("#directory-reset").onclick = ()=>{
   $("#directory-search").focus();
 };
 directory.onclose = ()=>{
+  directoryCombobox?.close();
   clearTimeout(addressTimer);
   directoryAddress();
 };
-$("#directory-search").oninput = $("#directory-category").onchange = $("#directory-mode").onchange = renderDirectory;
+$("#directory-category").onchange = $("#directory-mode").onchange = renderDirectory;
+directoryCombobox = createSearchCombobox({
+  input: $("#directory-search"),
+  listbox: $("#directory-search-listbox"),
+  status: $("#directory-search-status"),
+  idPrefix: "directory-search-opt",
+  getSuggestions: (q) => getComboboxSuggestions(q, "directory", (x) => !x.hidden),
+  onQueryChange: (q) => {
+    renderDirectory();
+    scheduleSemanticSearch("directory", q, () => {
+      if (directory.open && $("#directory-search").value.trim() === q) {
+        renderDirectory();
+        directoryCombobox?.refresh();
+      }
+    });
+  },
+  onSelectApp: (item) => {
+    directory.close();
+    publisher = "";
+    tab = "all";
+    $("#search").value = $("#platform").value = "";
+    browse(item.id);
+    $("#detail").scrollIntoView({ block: "start" });
+  },
+  onSelectFilter: (filter) => applyComboboxFilter(filter, true),
+  onSelectAtlas: openAtlasResult,
+  onIdShortcut: (raw) => {
+    directory.close();
+    openIdShortcut?.(raw);
+  },
+  isSignedIn: () => Boolean(data?.actor && !data.actor.guest),
+  fetchAtlas: fetchAtlasSuggestions,
+  atlasDebounceMs: ATLAS_DEBOUNCE_MS,
+});
 if ($("#directory-genre")) {
   $("#directory-genre").onchange = () => {
     activeGenre = parseGenreParam("?genre=" + encodeURIComponent($("#directory-genre").value));
@@ -1869,15 +2131,15 @@ function browse(prefer = app.snapshot()) {
     if (canShare()) banner.append(shareTools({publisher},personID(publisher) ? "Launchpad publisher" : "Publisher · "+publisher,"publisher"));
   }
   const sort = $("#catalog-sort")?.value || "recommended";
-  visible = data.listings.filter(x=>
+  const candidates = data.listings.filter(x=>
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
     (tab === "all" || (tab === "featured" && featuredListing(x)) || (tab === "platform" && x.kind === "platform") ||
        (tab === "machine" && x.kind === "cartridge-machine") || (tab === "saved" && onShelf(x))) &&
     available(x) &&
     matchesMood(x, activeMood) &&
-    matchesGenreFilter(x, activeGenre) &&
-    matches(x,query)
-  ).sort(listingOrder(sort,picks.items));
+    matchesGenreFilter(x, activeGenre)
+  );
+  visible = rankCatalogQuery(candidates, query, "header", listingOrder(sort, picks.items));
   send("clear");
   for (const x of visible) send("add\t" + x.id + "\t" + x.title.replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
@@ -2679,24 +2941,48 @@ async function start() {
       else $("#detail").scrollIntoView({block:"start"});
     },
   });
+  openIdShortcut = (raw) => showID.open(raw);
   $("#platform").onchange = ()=>browse();
   if ($("#catalog-sort")) $("#catalog-sort").onchange = ()=>browse(null);
-  $("#search").oninput = event=>{
-    if (!/^id:/i.test(event.target.value.trim())) browse();
-  };
-  $("#search").onkeydown = event=>{
-    if (event.key === "Enter" && !event.isComposing && /^id:/i.test(event.target.value.trim())) {
-      event.preventDefault();
-      showID.open(event.target.value.trim());
-      return;
-    }
-    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !visible.length) return;
-    if (event.key === "ArrowDown" || event.key === "Enter") {
-      event.preventDefault();
-      const card = $("#cards [aria-current=true]");
-      (event.key === "Enter" ? $("#launch") ?? card : card)?.focus();
-    }
-  };
+  headerCombobox = createSearchCombobox({
+    input: $("#search"),
+    listbox: $("#search-listbox"),
+    status: $("#search-status"),
+    idPrefix: "search-opt",
+    getSuggestions: (q) => getComboboxSuggestions(q, "header", (x) => !x.hidden),
+    onQueryChange: (q) => {
+      browse();
+      scheduleSemanticSearch("header", q, () => {
+        if ($("#search").value.trim() === q) {
+          browse();
+          headerCombobox?.refresh();
+        }
+      });
+    },
+    onSelectApp: (item) => {
+      if (!entries().includes(item)) return;
+      tab = "all";
+      publisher = "";
+      $("#search").value = $("#platform").value = "";
+      browse(item.id);
+      ($("#launch") ?? $("#title"))?.focus?.({ preventScroll: true });
+      $("#detail").scrollIntoView({ block: "start" });
+    },
+    onSelectFilter: (filter) => applyComboboxFilter(filter, false),
+    onSelectAtlas: openAtlasResult,
+    onIdShortcut: (raw) => showID.open(raw),
+    onFallbackKey: (event) => {
+      if (!visible.length) return;
+      if (event.key === "ArrowDown" || event.key === "Enter") {
+        event.preventDefault();
+        const card = $("#cards [aria-current=true]");
+        (event.key === "Enter" ? $("#launch") ?? card : card)?.focus();
+      }
+    },
+    isSignedIn: () => Boolean(data?.actor && !data.actor.guest),
+    fetchAtlas: fetchAtlasSuggestions,
+    atlasDebounceMs: ATLAS_DEBOUNCE_MS,
+  });
   // The list is one tab stop. Arrow keys work in both the horizontal
   // touch layout and the desktop column. Tab reaches the selected action.
   $("#cards").onkeydown = event=>{

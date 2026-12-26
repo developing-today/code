@@ -80,12 +80,33 @@
             Library
           </button>
         </nav>
-        <input
-          type="search"
-          id="search"
-          placeholder="Search apps or enter id:"
-          aria-label="Search catalog"
-        />
+        <div class="search-combobox" data-combobox="header">
+          <input
+            type="search"
+            id="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="false"
+            aria-controls="search-listbox"
+            aria-activedescendant=""
+            autocomplete="off"
+            placeholder="Search apps or enter id:"
+            aria-label="Search catalog"
+          />
+          <div
+            id="search-listbox"
+            class="search-listbox"
+            role="listbox"
+            aria-label="Search suggestions"
+            hidden
+          ></div>
+          <span
+            id="search-status"
+            class="sr-only"
+            aria-live="polite"
+            aria-atomic="true"
+          ></span>
+        </div>
         <select
           id="platform"
           aria-label="Availability, session mode or platform"
@@ -166,14 +187,34 @@
         <h2 id="directory-title">All apps</h2>
         <button type="button" id="directory-close" autofocus>Close</button>
       </div>
-      <input
-        type="search"
-        id="directory-search"
-        aria-label="Find apps"
-        maxlength="160"
-        placeholder="Find Chat, Forums, Vault…"
-        autocomplete="off"
-      />
+      <div class="search-combobox directory-combobox" data-combobox="directory">
+        <input
+          type="search"
+          id="directory-search"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="directory-search-listbox"
+          aria-activedescendant=""
+          aria-label="Find apps"
+          maxlength="160"
+          placeholder="Find Chat, Forums, Vault…"
+          autocomplete="off"
+        />
+        <div
+          id="directory-search-listbox"
+          class="search-listbox"
+          role="listbox"
+          aria-label="Directory search suggestions"
+          hidden
+        ></div>
+        <span
+          id="directory-search-status"
+          class="sr-only"
+          aria-live="polite"
+          aria-atomic="true"
+        ></span>
+      </div>
       <div class="directory-filters">
         <select id="directory-category" aria-label="Category">
           <option value="">All categories</option>

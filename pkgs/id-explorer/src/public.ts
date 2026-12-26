@@ -42,7 +42,7 @@ import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
-import { authenticateStoreToken, storeResponse } from "./store.mjs";
+import { atlasSearchResponse, authenticateStoreToken, semanticSearchResponse, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
@@ -86,6 +86,9 @@ interface Env {
   ASSET_CDN_BASE_URL?: string;
   R2_SIGNED_URL_SECRET?: string;
   SUPER_ADMIN_EMAILS?: string;
+  AI?: { run(model: string, input: { text: string[] }): Promise<{ data?: number[][] }> };
+  ATLAS_DOOR_URL?: string;
+  ATLAS_DOOR_TOKEN?: string;
 }
 
 const R2_CDN_MANIFEST_VERSION = "id.r2-cdn/v1";
@@ -1128,6 +1131,24 @@ export default {
         return routeRuns(request, env, null);
       if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
       if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
+      if (url.pathname === "/try/store/api/semantic") {
+        return semanticSearchResponse(request, env, { ctx });
+      }
+      if (url.pathname === "/try/store/api/atlas") {
+        let actor: { id: string; guest?: boolean } | null = null;
+        if (signedIn) {
+          const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
+            new Request("https://catalog.internal/try/player/profile", {
+              headers: { cookie: request.headers.get("cookie")! },
+            }),
+          );
+          if (profile.ok) {
+            const info = await profile.json<{ id: string | null }>();
+            if (info?.id) actor = { id: info.id, guest: false };
+          }
+        }
+        return atlasSearchResponse(request, env, actor);
+      }
       if (
         url.pathname === roomPath ||
         url.pathname === keysPath ||
