@@ -56,6 +56,10 @@ async function exercise(browser, width) {
         await route.fulfill({json:{items:[{id:topic,actor:actor.id,text:"<b>Play?</b>\n\nDetails"}]}});
         return;
       }
+      if (url.pathname === "/try/store/api/semantic" || url.pathname === "/try/store/api/atlas") {
+        await route.fulfill({ json: { results: [] } });
+        return;
+      }
       const request = new Request(url, {
         method: req.method(), headers: await req.allHeaders(), body: req.postDataBuffer(),
       });
@@ -231,11 +235,23 @@ async function exercise(browser, width) {
     const releases = (await read()).listings;
     const cardIds = () => page.locator("#cards button").evaluateAll(nodes=>nodes.map(x=>x.dataset.id).sort());
     await page.selectOption("#platform","@browser");
-    assert.deepEqual(await cardIds(),releases.filter(x=>x.namespace==="id" && x.launch && x.kind!=="platform").map(x=>x.id).sort());
+    assert.deepEqual(
+      await cardIds(),
+      releases
+        .filter(x=>x.namespace==="id" && x.launch && !["platform","cartridge-machine","fixture-subset"].includes(x.kind))
+        .map(x=>x.id)
+        .sort()
+    );
     await checkView("browser-apps");
     await page.selectOption("#platform","@example");
     assert.deepEqual(await cardIds(),releases.filter(x=>x.namespace==="id" && x.kind==="platform").map(x=>x.id).sort());
     assert.ok(!(await cardIds()).includes("notebook"));
+    assert.ok(!(await cardIds()).includes("chip-8"));
+    assert.ok(!(await cardIds()).includes("wasm-4"));
+    assert.ok(!(await cardIds()).includes("roc-egui"));
+    assert.ok(!(await cardIds()).includes("roc-iced"));
+    await page.selectOption("#platform","@machine");
+    assert.deepEqual(await cardIds(),releases.filter(x=>x.namespace==="id" && x.kind==="cartridge-machine").map(x=>x.id).sort());
     await page.selectOption("#platform","@offline");
     assert.ok((await cardIds()).includes("shutter-nine"));
     assert.ok(!(await cardIds()).includes("notebook"));

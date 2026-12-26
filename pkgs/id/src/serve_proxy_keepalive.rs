@@ -560,6 +560,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::panic)] // test-only divergence on an impossible keepalive state
     fn endpoint_and_broker_observability_helpers_track_headroom_and_closure() {
         let mut k = fixed(secs(10), 0); // 20 s interval -> due at 30 s
         assert_eq!(k.remaining_until_ping(secs(15)), Some(secs(15)));

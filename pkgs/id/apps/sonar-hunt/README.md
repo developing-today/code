@@ -30,7 +30,7 @@ Commands are case-insensitive, surrounding/inner whitespace is collapsed, and ev
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "sonar-hunt"`, `name = "Sonar Hunt"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/sonar-hunt`):
+Declared in `app.toml` (`id = "sonar-hunt"`, `name = "Sonar Hunt"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/sonar-hunt`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sonar-hunt-web.wasm"`

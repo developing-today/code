@@ -36,7 +36,7 @@ The first participant to configure the poll owns it. Only the owner can change t
 
 ## Manifest contract (`app.toml`)
 
-- **App:** `id = "poll"`, `name = "Poll"`, `version = "0.1.0"`
+- **App:** `id = "poll"`, `name = "Poll"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/poll"`
 - **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`

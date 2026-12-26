@@ -159,6 +159,7 @@ impl FrameError {
 /// One #5808 v1 frame. Field order is the wire format (D1): postcard
 /// encodes struct fields in declaration order with no names or padding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FrameV1 {
     /// Schema major (1).
     pub major: u16,
@@ -622,5 +623,15 @@ mod idbundle_carrier_tests {
         let archive_bytes = carrier::wrap(carrier::CarrierClass::IdBundle, &frame).unwrap();
         let archive = IdBundleV1::from_bytes_verified(&archive_bytes).unwrap();
         assert_eq!(archive.author, "07".repeat(32));
+    }
+
+    #[test]
+    fn frame_v1_rejects_unknown_fields() {
+        let frame = FrameV1::decode(&frame_bytes(b"serde-check".to_vec())).unwrap();
+        let mut val = serde_json::to_value(&frame).unwrap();
+        val.as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<FrameV1>(val).is_err());
     }
 }

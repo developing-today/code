@@ -99,6 +99,9 @@ Model : {
     entry_hint_debt : U64,
     stage_hint_cost : U64,
     campaign_hint_cost : U64,
+    stage_hints : U64,
+    stage_fails : U64,
+    mercy_used : U64,
     show_preview : Bool,
     overlay : Overlay.Timeline,
     attempt_seq : U64,
@@ -161,7 +164,7 @@ total_stages : U64
 total_stages = 6
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 480
 
 min_angle : I64
 min_angle = 5
@@ -549,6 +552,9 @@ init = |seed| {
         entry_hint_debt: 0,
         stage_hint_cost: 0,
         campaign_hint_cost: 0,
+        stage_hints: 0,
+        stage_fails: 0,
+        mercy_used: 0,
         show_preview: Bool.True,
         overlay: Overlay.empty_with_cap(64),
         attempt_seq: 0,
@@ -573,6 +579,9 @@ load_stage = |m, stage_num, note| {
             entry_collapses: m.collapses,
             entry_hint_debt: m.hint_debt,
             stage_hint_cost: 0,
+            stage_hints: 0,
+            stage_fails: 0,
+            mercy_used: 0,
         },
         stage_num,
         note,
@@ -585,9 +594,19 @@ load_stage = |m, stage_num, note| {
 # had temporarily paid it down. Aim is kept, so this closes hint->retry.
 retry_stage : Model, Str -> Model
 retry_stage = |m, note| {
-    charge = if m.entry_score < m.stage_hint_cost { m.entry_score } else { m.stage_hint_cost }
-    debt = m.entry_hint_debt + m.stage_hint_cost - charge
+    # Loss eases: each failed attempt at this stage grants one mercy shot
+    # on retry (capped +2), charged 25 pts through the same assist ledger
+    # as hints, so the debt survives retry/reset/seed/restore and failing
+    # on purpose to stockpile shots is never free. Grants are charged
+    # once per fail level (mercy_used), never re-charged on later retries.
+    desired_mercy = if m.stage_fails >= 2 { 2 } else { m.stage_fails }
+    new_grants = if desired_mercy > m.mercy_used { desired_mercy - m.mercy_used } else { 0 }
+    mercy_cost = new_grants * 25
+    assist_cost = m.stage_hint_cost + mercy_cost
+    charge = if m.entry_score < assist_cost { m.entry_score } else { assist_cost }
+    debt = m.entry_hint_debt + assist_cost - charge
     debt_note = if debt > 0 { " Hint debt ${U64.to_str(debt)}." } else { "" }
+    mercy_note = if new_grants > 0 { " Mercy +${U64.to_str(new_grants)} shot(s) (25 debt each)." } else { "" }
     load_stage_with_entry(
         {
             ..m,
@@ -595,9 +614,12 @@ retry_stage = |m, note| {
             blocks_broken: m.entry_blocks_broken,
             collapses: m.entry_collapses,
             hint_debt: debt,
+            stage_hint_cost: assist_cost,
+            campaign_hint_cost: m.campaign_hint_cost + mercy_cost,
+            mercy_used: desired_mercy,
         },
         m.stage,
-        "${note}${debt_note}",
+        "${note}${mercy_note}${debt_note}",
     )
 }
 
@@ -609,7 +631,7 @@ load_stage_with_entry = |m, stage_num, note| {
         stage: def.num,
         wind: stage_wind(m.seed, def.num, def.wind_range),
         ammo: StdStone,
-        shots_left: def.budget,
+        shots_left: def.budget + m.mercy_used,
         shots_used: 0,
         heavy_left: def.heavy_ammo,
         split_left: def.split_ammo,
@@ -925,7 +947,10 @@ preview_loop = |proj, wa, blocks, s, acc| {
         acc
     } else {
         pt = parabola_at(proj, wa, s)
-        if pt.gx < 0 or pt.gx >= grid_w or pt.gy < 0 {
+        if pt.gx < 0 or pt.gx > 25 or pt.gy < 0 {
+            # Preview is launch calibration only: dots stop at x=25, well
+            # short of every fortress, so it cannot be fine-nudged onto a
+            # target as a free exact-impact oracle (that is the paid hint).
             acc
         } else if has_block_at(blocks, pt.gx, pt.gy) {
             List.append(acc, { gx: pt.gx, gy: pt.gy })
@@ -1103,12 +1128,14 @@ parse_i64_simple = |raw| {
     if Str.starts_with(trimmed, "-") {
         rest = Str.drop_prefix(trimmed, "-")
         match RocText.canonical_u64(rest) {
-            Ok(n) => Ok(-U64.to_i64_wrap(n))
+            # Cap magnitude before wrapping: a huge junk number clamps to
+            # the bound in its own direction, never wraps to the opposite.
+            Ok(n) => Ok(if n > 100000 { -100000 } else { -U64.to_i64_wrap(n) })
             Err(_) => Err(Invalid)
         }
     } else {
         match RocText.canonical_u64(trimmed) {
-            Ok(n) => Ok(U64.to_i64_wrap(n))
+            Ok(n) => Ok(if n > 100000 { 100000 } else { U64.to_i64_wrap(n) })
             Err(_) => Err(Invalid)
         }
     }
@@ -1118,7 +1145,7 @@ parse_i64_simple = |raw| {
 # buttons, text box, and Quake terminal all record the same command:
 # case-insensitive, one pair of [brackets] stripped, whitespace collapsed,
 # aliases mapped to their canonical word, and snapshot delimiters/control
-# or non-ASCII bytes neutralised to '?'/' ' (never silently dropped, so
+# or non-ASCII bytes neutralised to '?' (never silently dropped, so
 # "reset;" is an unknown command, not a reset). Empty input becomes the
 # logged placeholder "noop" so it answers loudly and replays exactly.
 canonical_cmd : Str -> Str
@@ -1131,8 +1158,10 @@ canonical_cmd = |raw| {
                 b + 32
             } else if b == 58 or b == 59 {
                 63 # ':' / ';' -> '?' (unknown, tape-safe)
+            } else if b == 9 or b == 13 {
+                32 # tab / CR are whitespace separators
             } else if b < 32 or b > 126 {
-                32 # control / non-ASCII -> space, collapsed below
+                63 # control / non-ASCII -> '?' (unknown, never silently dropped)
             } else {
                 b
             }
@@ -1221,23 +1250,25 @@ canonical_prefixed = |words, collapsed| {
 
 append_log : List(Str), Str -> List(Str)
 append_log = |log, cmd| {
-    if cmd == "" {
+    if cmd == "" or List.len(log) >= max_command_log {
         log
     } else {
-        next = List.append(log, cmd)
-        if List.len(next) > max_command_log {
-            List.sublist(next, { start: List.len(next) - max_command_log, len: max_command_log })
-        } else {
-            next
-        }
+        List.append(log, cmd)
     }
 }
 
 update : Model, U64, Str -> Model
 update = |m, _tick, raw_cmd| {
     cmd = canonical_cmd(raw_cmd)
-    next = apply_cmd(m, cmd)
-    { ..next, command_log: append_log(next.command_log, cmd) }
+    if List.len(m.command_log) >= max_command_log {
+        # Tape full: refuse loudly with zero gameplay change rather than
+        # truncating the oldest commands, which would make snapshot()
+        # silently restore a different state than the one saved.
+        { ..m, notice: "ERROR: command tape full (${U64.to_str(max_command_log)}). Snapshot this run; restore it or start fresh from the host to play on." }
+    } else {
+        next = apply_cmd(m, cmd)
+        { ..next, command_log: append_log(next.command_log, cmd) }
+    }
 }
 
 stdio_update : Model, Str -> Model
@@ -1270,7 +1301,7 @@ cmd_nudge_power = |m, delta, tag| {
 apply_cmd : Model, Str -> Model
 apply_cmd = |m, cmd| {
     if cmd == "noop" {
-        { ..m, inspect: "", notice: "No command given. Try 'fire', 'hint', or 'help'." }
+        { ..m, notice: "ERROR: No command given. Try 'fire', 'hint', or 'help'." }
     } else if cmd == "records" {
         if m.inspect == "records" {
             { ..m, inspect: "", notice: "Records off. Back to playfield." }
@@ -1333,7 +1364,7 @@ apply_cmd = |m, cmd| {
         cmd_next_stage(m)
     } else if cmd == "retry" {
         def = stage_def(m.stage)
-        retry_stage(m, "Retry stage ${U64.to_str(def.num)} ${def.name}: score to entry ${U64.to_str(m.entry_score)}.")
+        retry_stage(m, "Retry stage ${U64.to_str(def.num)} ${def.name}.")
     } else if cmd == "reset" {
         reset_campaign(m, m.seed, Bool.True, m.phase != "won")
     } else if Str.starts_with(cmd, "angle ") {
@@ -1352,20 +1383,20 @@ apply_cmd = |m, cmd| {
                 if n < 1000000 {
                     reset_campaign(m, n, Bool.False, m.phase != "won")
                 } else {
-                    { ..m, inspect: "", notice: "Usage: seed <0..999999> (now ${U64.to_str(m.seed)})." }
+                    { ..m, notice: "ERROR: Usage: seed <0..999999> (now ${U64.to_str(m.seed)})." }
                 }
-            Err(_) => { ..m, inspect: "", notice: "Usage: seed <0..999999> (now ${U64.to_str(m.seed)})." }
+            Err(_) => { ..m, notice: "ERROR: Usage: seed <0..999999> (now ${U64.to_str(m.seed)})." }
         }
     } else if cmd == "angle" {
-        { ..m, inspect: "", notice: "Usage: angle <5..85> (now ${I64.to_str(m.angle)} deg)." }
+        { ..m, notice: "ERROR: Usage: angle <5..85> (now ${I64.to_str(m.angle)} deg)." }
     } else if cmd == "power" {
-        { ..m, inspect: "", notice: "Usage: power <10..100> (now ${I64.to_str(m.power)}%)." }
+        { ..m, notice: "ERROR: Usage: power <10..100> (now ${I64.to_str(m.power)}%)." }
     } else if cmd == "ammo" {
-        { ..m, inspect: "", notice: "Usage: ammo <stone|heavy|split> (now ${ammo_slug(m.ammo)})." }
+        { ..m, notice: "ERROR: Usage: ammo <stone|heavy|split> (now ${ammo_slug(m.ammo)})." }
     } else if cmd == "seed" {
-        { ..m, inspect: "", notice: "Usage: seed <0..999999> (now ${U64.to_str(m.seed)})." }
+        { ..m, notice: "ERROR: Usage: seed <0..999999> (now ${U64.to_str(m.seed)})." }
     } else {
-        { ..m, inspect: "", notice: "Unknown cmd '${cmd}'. Try 'hint', 'fire', or 'help'." }
+        { ..m, notice: "ERROR: Unknown cmd '${cmd}'. Try 'hint', 'fire', or 'help'." }
     }
 }
 
@@ -1414,18 +1445,18 @@ goal_line = |m| {
     def = stage_def(m.stage)
     t_left = targets_remaining(m.blocks)
     if m.phase == "won" {
-        "Goal complete: campaign cleared! Grade ${grade(m)} (${U64.to_str(total_stars(m.stage_stars))}/18 stars, ${U64.to_str(m.score)} pts). Next = new seed."
+        "GOAL complete: campaign cleared! Grade ${grade(m)} (${U64.to_str(total_stars(m.stage_stars))}/18 stars, ${U64.to_str(m.score)} pts). Next = new seed."
     } else {
         match m.stage_state {
-            Cleared => "Goal met: stage ${U64.to_str(m.stage)} cleared. Next for stage ${U64.to_str(m.stage + 1)}."
-            Failed => "Goal missed: ${U64.to_str(t_left)} target(s) left. Next/retry to run it back."
+            Cleared => "GOAL met: stage ${U64.to_str(m.stage)} cleared. Next for stage ${U64.to_str(m.stage + 1)}."
+            Failed => "GOAL missed: ${U64.to_str(t_left)} target(s) left. Next/retry to run it back."
             Playing =>
                 if m.shots_left <= 1 {
                     "DANGER: last shot, ${U64.to_str(t_left)} target(s) left! 'hint' lines one up (50 pts/debt)."
                 } else if m.shots_left <= t_left {
                     "DANGER: ${U64.to_str(m.shots_left)} shots for ${U64.to_str(t_left)} targets - every shot must count."
                 } else {
-                    "Goal: clear ${U64.to_str(t_left)} target(s) in ${U64.to_str(m.shots_left)} shots (3 stars <=${U64.to_str(def.par3)}, 2 stars <=${U64.to_str(def.par2)})."
+                    "GOAL: clear ${U64.to_str(t_left)} target(s) in ${U64.to_str(m.shots_left)} shots (3* <=${U64.to_str(def.par3)}, 2* <=${U64.to_str(def.par2)}). Grade ${grade(m)}."
                 }
         }
     }
@@ -1506,31 +1537,36 @@ cmd_hint = |m| {
         Cleared => { ..m, inspect: "", notice: "Stage cleared - no hint needed. Type 'next'." }
         Failed => { ..m, inspect: "", notice: "Out of shots - type 'next' to retry, then 'hint'." }
         Playing =>
-            match hint_search(m) {
-                Ok(sol) => {
-                    pay = if m.score >= 50 { 50.U64 } else { m.score }
-                    owed = 50 - pay
-                    cost_note = if owed == 0 {
-                        " (-50 pts)"
-                    } else if pay > 0 {
-                        " (-${U64.to_str(pay)} pts, ${U64.to_str(owed)} debt)"
-                    } else {
-                        " (50 pts debt)"
+            if m.stage_hints >= 3 {
+                { ..m, notice: "ERROR: hint cap reached (3 per stage, retry does not reset it). Aim with preview/ghosts." }
+            } else {
+                match hint_search(m) {
+                    Ok(sol) => {
+                        pay = if m.score >= 50 { 50.U64 } else { m.score }
+                        owed = 50 - pay
+                        cost_note = if owed == 0 {
+                            " (-50 pts)"
+                        } else if pay > 0 {
+                            " (-${U64.to_str(pay)} pts, ${U64.to_str(owed)} debt)"
+                        } else {
+                            " (50 pts debt)"
+                        }
+                        {
+                            ..m,
+                            angle: sol.angle,
+                            power: sol.power,
+                            ammo: sol.ammo,
+                            score: m.score - pay,
+                            hint_debt: m.hint_debt + owed,
+                            stage_hint_cost: m.stage_hint_cost + 50,
+                            campaign_hint_cost: m.campaign_hint_cost + 50,
+                            stage_hints: m.stage_hints + 1,
+                            inspect: "",
+                            notice: "Hint${cost_note}: ${ammo_slug(sol.ammo)} ${I64.to_str(sol.angle)}d ${I64.to_str(sol.power)}% lined up (wind ${fmt_wind_num(m.wind)}). Fire!",
+                        }
                     }
-                    {
-                        ..m,
-                        angle: sol.angle,
-                        power: sol.power,
-                        ammo: sol.ammo,
-                        score: m.score - pay,
-                        hint_debt: m.hint_debt + owed,
-                        stage_hint_cost: m.stage_hint_cost + 50,
-                        campaign_hint_cost: m.campaign_hint_cost + 50,
-                        inspect: "",
-                        notice: "Hint${cost_note}: ${ammo_slug(sol.ammo)} ${I64.to_str(sol.angle)}d ${I64.to_str(sol.power)}% lined up (wind ${fmt_wind_num(m.wind)}). Fire!",
-                    }
+                    Err(_) => { ..m, inspect: "", notice: "Hint (no charge): no direct target hit in the grid - break a support, try heavy, mind wind ${fmt_wind_num(m.wind)}." }
                 }
-                Err(_) => { ..m, inspect: "", notice: "Hint (no charge): no direct target hit in the grid - break a support, try heavy, mind wind ${fmt_wind_num(m.wind)}." }
             }
     }
 }
@@ -1543,7 +1579,7 @@ cmd_set_angle = |m, arg| {
             clamped_note = if raw != ang { " (clamped 5..85)" } else { "" }
             { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg${clamped_note}." }
         }
-        Err(_) => { ..m, inspect: "", notice: "Usage: angle <5..85>." }
+        Err(_) => { ..m, notice: "ERROR: Usage: angle <5..85>." }
     }
 }
 
@@ -1555,7 +1591,7 @@ cmd_set_power = |m, arg| {
             clamped_note = if raw != pwr { " (clamped 10..100)" } else { "" }
             { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%${clamped_note}." }
         }
-        Err(_) => { ..m, inspect: "", notice: "Usage: power <10..100>." }
+        Err(_) => { ..m, notice: "ERROR: Usage: power <10..100>." }
     }
 }
 
@@ -1565,7 +1601,7 @@ cmd_ammo_name = |m, name| {
         "stone" => cmd_select_ammo(m, StdStone)
         "heavy" => cmd_select_ammo(m, Heavy)
         "split" => cmd_select_ammo(m, Split)
-        _ => { ..m, inspect: "", notice: "Usage: ammo <stone|heavy|split>." }
+        _ => { ..m, notice: "ERROR: Usage: ammo <stone|heavy|split>." }
     }
 }
 
@@ -1615,7 +1651,7 @@ cmd_next_stage = |m| {
         # (same entry-snapshot restore as retry, ghosts retained).
         Failed => {
             def = stage_def(m.stage)
-            retry_stage(m, "Next: retry stage ${U64.to_str(def.num)} ${def.name}: score to entry ${U64.to_str(m.entry_score)}.")
+            retry_stage(m, "Next: retry stage ${U64.to_str(def.num)} ${def.name}.")
         }
         Playing => { ..m, inspect: "", notice: "Clear all targets first. ${goal_line(m)}" }
     }
@@ -1628,7 +1664,7 @@ cmd_fire = |m| {
         Failed => { ..m, inspect: "", notice: "Out of shots! Type 'next' to retry the stage or 'reset'." }
         Playing => {
             if m.shots_left == 0 {
-                { ..m, stage_state: Failed, phase: "failed", inspect: "", notice: "Out of shots! Type 'retry' to try again." }
+                { ..m, stage_state: Failed, stage_fails: m.stage_fails + 1, phase: "failed", inspect: "", notice: "Out of shots! Type 'retry' to try again." }
             } else if m.ammo == Heavy and m.heavy_left == 0 {
                 { ..m, inspect: "", notice: "No heavy shots left - select 'stone' or 'split' first." }
             } else if m.ammo == Split and m.split_left == 0 {
@@ -1686,7 +1722,8 @@ cmd_fire = |m| {
                 } else {
                     0.U64
                 }
-                clear_bonus = if cleared_now { next_shots_left * 200 + earned_stars * 300 } else { 0 }
+                bonus_shots = if next_shots_used <= def.budget { def.budget - next_shots_used } else { 0 }
+                clear_bonus = if cleared_now { bonus_shots * 200 + earned_stars * 300 } else { 0 }
                 next_stage_stars = if cleared_now { set_stage_stars(m.stage_stars, m.stage, earned_stars) } else { m.stage_stars }
                 next_cleared_count = if cleared_now and m.stage > m.stages_cleared { m.stage } else { m.stages_cleared }
                 next_stage_state : StageState
@@ -1734,6 +1771,7 @@ cmd_fire = |m| {
                     stages_cleared: next_cleared_count,
                     stage_stars: next_stage_stars,
                     stage_state: next_stage_state,
+                    stage_fails: if out_of_shots { m.stage_fails + 1 } else { m.stage_fails },
                     phase: next_phase,
                     inspect: "",
                     notice: msg,
@@ -1866,7 +1904,7 @@ status_header = |m| {
     )
     debt_part = if m.hint_debt > 0 { " | Debt ${U64.to_str(m.hint_debt)}" } else { "" }
     line2 = clip_line(
-        "Scr ${U64.to_str(m.score)} | *${U64.to_str(stars)}/18 | Tgt ${U64.to_str(t_left)} | Shot ${U64.to_str(m.shots_left)}/${U64.to_str(def.budget)} | ${I64.to_str(m.angle)}d ${I64.to_str(m.power)}% ${ammo_slug(m.ammo)}(H${U64.to_str(m.heavy_left)} S${U64.to_str(m.split_left)})${debt_part}",
+        "Scr ${U64.to_str(m.score)} | *${U64.to_str(stars)}/18 | Tgt ${U64.to_str(t_left)} | Shot ${U64.to_str(m.shots_left)}/${U64.to_str(def.budget + m.mercy_used)} | ${I64.to_str(m.angle)}d ${I64.to_str(m.power)}% ${ammo_slug(m.ammo)}(H${U64.to_str(m.heavy_left)} S${U64.to_str(m.split_left)})${debt_part}",
         max_view_cols,
     )
     [line1, line2]
@@ -1890,7 +1928,7 @@ buttons_primary = |m| {
 }
 
 buttons_utility : Str
-buttons_utility = "Buttons: [preview] [goal] [score] [help] [legend] [overlay]"
+buttons_utility = "Buttons: [preview] [goal] [score] [help] [legend] [overlay] [records]"
 
 view_main : Model -> Str
 view_main = |m| {
@@ -1919,15 +1957,16 @@ view_help = |m| {
         "--- ARC SLING COMMANDS ---",
         "  w/s or ^/v angle, a/d or </> power (+/-5; fine-up etc. = +/-1)",
         "  angle <5..85> | power <10..100>  Set aim directly",
-        "  preview | p                 Toggle trajectory preview dots (.)",
+        "  preview | p                 Toggle preview dots (launch arc only)",
         "  stone | heavy | split       Choose shot type (or: ammo <type>)",
         "  fire | shoot | launch       Launch projectile through seeded wind",
-        "  hint                        Line up a target shot (50 pts/debt;",
+        "  hint                        Line up a target shot (50 pts/debt,",
+        "                              max 3/stage; debt survives restart)",
         "  next | n                    Next stage; after a loss, retry it;",
         "                              after victory, a new-seed campaign",
-        "  retry | reset               Retry stage / restart (keeps setup)",
-        "  goal | score                Goal + DANGER line / score + grade",
-        "                              debt survives retry/reset/seed)",
+        "  retry | reset               Retry stage / restart (keeps setup;",
+        "                              a loss grants +1 mercy shot, cap +2)",
+        "  goal | score                GOAL + DANGER line / score + grade",
         "  seed <0..999999>            Start deterministic run with seed n",
         "  overlay | replays           Inspect multi-replay ghost arcs",
         "  legend | records | help     Symbols, JSON export, or this help",
@@ -1940,7 +1979,7 @@ view_legend = |m| {
     header = status_header(m)
     body = [
         "--- SYMBOLS & PHYSICS ---",
-        "  Y/|  Slingshot origin (3, 2)      .  Aim preview parabola",
+        "  Y/|  Slingshot origin (3, 2)      .  Preview (launch arc, x<=25)",
         "  G    Glass (1 HP, stone pierces)  :  Prior failed ghost arc",
         "  W/w  Wood  (2 HP / 1 HP cracked)  x  Failed impact marker",
         "  #/S/s Stone (3 / 2 / 1 HP)        *  Winning/target-hit arc",
@@ -2036,6 +2075,9 @@ records = |m| {
         "\"score\":${U64.to_str(m.score)}",
         "\"hint_debt\":${U64.to_str(m.hint_debt)}",
         "\"campaign_hint_cost\":${U64.to_str(m.campaign_hint_cost)}",
+        "\"stage_hints\":${U64.to_str(m.stage_hints)}",
+        "\"stage_fails\":${U64.to_str(m.stage_fails)}",
+        "\"mercy_shots\":${U64.to_str(m.mercy_used)}",
         "\"shots_fired\":${U64.to_str(m.total_shots_fired)}",
         "\"shots_left\":${U64.to_str(m.shots_left)}",
         "\"targets_left\":${U64.to_str(t_left)}",
@@ -2059,7 +2101,7 @@ snapshot : Model -> Str
 snapshot = |m| CommandLog.write("AS1", m.seed, m.command_log)
 
 # Restore validates the AS1 header, canonical seed (< 1000000) and count
-# (<= max_command_log, matching the tape), then replays the tape. New
+# (<= max_command_log = 480, matching the tape), then replays it. New
 # tapes hold only canonical commands; legacy tapes may hold alias forms
 # (w, shoot, fine up, ang 45, ...) whose action is unchanged, so the
 # original tape is preserved verbatim and snapshot(restored) is
@@ -2069,7 +2111,7 @@ snapshot = |m| CommandLog.write("AS1", m.seed, m.command_log)
 restore : Str -> Model
 restore = |raw| {
     parts = Str.split_on(raw, ":")
-    if List.len(Str.to_utf8(raw)) > 16000 {
+    if List.len(Str.to_utf8(raw)) > 32000 {
         init(0)
     } else if List.len(parts) == 4 {
         restore_parts(raw, parts)
@@ -2140,6 +2182,9 @@ same_model = |a, b| {
         a.score == b.score and
         a.hint_debt == b.hint_debt and
         a.campaign_hint_cost == b.campaign_hint_cost and
+        a.stage_hints == b.stage_hints and
+        a.stage_fails == b.stage_fails and
+        a.mercy_used == b.mercy_used and
         a.blocks_broken == b.blocks_broken and
         a.collapses == b.collapses and
         a.phase == b.phase
@@ -2172,7 +2217,7 @@ view_is_clean = |text| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (51 tests)
+# Unit & Property Expect Tests (56 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state defaults & invariants.
@@ -2492,11 +2537,11 @@ expect {
         extra.shots_left == 0 and Str.contains(extra.notice, "Out of shots")
 }
 
-# 30. `retry` resets failed stage budget and blocks while keeping prior replay overlay ghosts.
+# 30. `retry` after a loss restores blocks plus a mercy shot, keeping replay ghosts.
 expect {
     failed = play(init(0), ["angle 85", "power 10", "fire", "fire", "fire", "fire"])
     retried = update(failed, 1, "retry")
-    retried.stage_state == Playing and retried.shots_left == 4 and
+    retried.stage_state == Playing and retried.shots_left == 5 and
         List.len(retried.overlay.attempts) == 4
 }
 
@@ -2634,7 +2679,7 @@ expect {
     won = { ..init(0), stage: 6, stages_cleared: 6, stage_state: Cleared, phase: "won", stage_stars: [3, 3, 3, 3, 3, 3], score: 9000 }
     fresh = update(won, 1, "next")
     failed.stage_state == Failed and retried.stage_state == Playing and
-        retried.stage == 1 and retried.shots_left == 4 and
+        retried.stage == 1 and retried.shots_left == 5 and
         grade(won) == "S" and grade(init(0)) == "F" and
         fresh.seed == 1 and fresh.stage == 1 and fresh.stage_state == Playing and
         fresh.score == 0 and Str.contains(fresh.notice, "Grade S") and
@@ -2645,7 +2690,7 @@ expect {
 expect {
     v = view(init(0))
     danger = view({ ..init(0), shots_left: 1 })
-    Str.contains(v, "Goal: clear 1 target(s) in 4 shots") and
+    Str.contains(v, "GOAL: clear 1 target(s) in 4 shots") and
         Str.contains(danger, "DANGER: last shot") and
         Str.contains(v, "[hint]") and Str.contains(v, "[retry]") and
         Str.contains(v, "[reset]") and Str.contains(v, "[fire]") and
@@ -2662,7 +2707,7 @@ expect {
         Str.contains(update(s0, 1, "power").notice, "Usage: power") and
         Str.contains(update(s0, 1, "ammo").notice, "Usage: ammo") and
         Str.contains(update(s0, 1, "bogus").notice, "Unknown cmd 'bogus'") and
-        Str.contains(update(s0, 1, "goal").notice, "Goal: clear") and
+        Str.contains(update(s0, 1, "goal").notice, "GOAL: clear") and
         Str.contains(update(s0, 1, "score").notice, "grade F")
 }
 
@@ -2687,7 +2732,7 @@ expect {
     failed = { ..s0, stage_state: Failed }
     no_heavy = { ..s0, heavy_left: 0 }
     Str.contains(v, "Buttons: [^] [v] [<] [>] [fire] [stone] [heavy] [split] [hint] [retry] [reset]") and
-        Str.contains(v, "Buttons: [preview] [goal] [score] [help] [legend] [overlay]") and
+        Str.contains(v, "Buttons: [preview] [goal] [score] [help] [legend] [overlay] [records]") and
         !Str.contains(v, "[next]") and
         Str.contains(view(cleared), "Buttons: [next] [retry] [reset]") and
         !Str.contains(view(cleared), "[fire]") and
@@ -2789,11 +2834,11 @@ expect {
 expect {
     misses = ["angle 85", "power 10", "fire", "fire", "fire", "fire"]
     failed = play(init(0), misses)
-    failed2 = play(update(failed, 1, "next"), misses)
+    failed2 = play(update(failed, 1, "next"), List.append(misses, "fire"))
     recovered = play(update(failed2, 1, "retry"), ["hint", "fire"])
     failed.stage_state == Failed and failed.phase == "failed" and
         failed2.stage_state == Failed and grade(failed2) == "F" and
-        Str.contains(goal_line(failed2), "Goal missed") and
+        Str.contains(goal_line(failed2), "GOAL missed") and
         recovered.stage_state == Cleared and recovered.stages_cleared == 1 and
         recovered.hint_debt == 0 and recovered.score > 0
 }
@@ -2807,4 +2852,76 @@ expect {
         Str.contains(view(indebted), "Debt 50") and
         Str.contains(records(indebted), "\"campaign_hint_cost\":50") and
         view_is_clean(view(indebted))
+}
+
+# Arcade pass: loss eases with capped mercy shots charged as assist debt;
+# failing on purpose cannot inflate the clear bonus or refund via reset.
+expect {
+    miss4 = ["angle 85", "power 10", "fire", "fire", "fire", "fire"]
+    f1 = play(init(0), miss4)
+    r1 = update(f1, 1, "next")
+    f2 = play(r1, List.append(miss4, "fire"))
+    r2 = update(f2, 1, "retry")
+    f3 = play(r2, List.concat(miss4, ["fire", "fire"]))
+    r3 = update(f3, 1, "retry")
+    manual = play(init(0), ["hint", "fire"])
+    eased = play(r3, ["hint", "fire"])
+    reset_after = update(r3, 1, "reset")
+    f1.stage_fails == 1 and r1.shots_left == 5 and r1.hint_debt == 25 and
+        Str.contains(r1.notice, "Mercy +1") and
+        f2.stage_state == Failed and r2.shots_left == 6 and r2.hint_debt == 50 and
+        f3.stage_state == Failed and r3.shots_left == 6 and r3.hint_debt == 50 and
+        r3.mercy_used == 2 and Str.contains(records(r2), "\"mercy_shots\":2") and
+        same_model(restore(snapshot(r2)), r2) and
+        eased.stage_state == Cleared and manual.score == eased.score + 50 and
+        reset_after.stage == 1 and reset_after.shots_left == 4 and
+        reset_after.hint_debt == 50 and reset_after.mercy_used == 0
+}
+
+# Arcade pass: hints are capped at 3 lined-up hints per stage and the cap
+# survives retry; the refused hint charges nothing and moves nothing.
+expect {
+    h1 = update(init(0), 1, "hint")
+    h2 = update(h1, 1, "hint")
+    h3 = update(h2, 1, "hint")
+    h4 = update(h3, 1, "hint")
+    h_retry = update(update(h4, 1, "retry"), 1, "hint")
+    h3.stage_hints == 3 and h3.hint_debt == 150 and
+        h4.stage_hints == 3 and h4.hint_debt == 150 and h4.angle == h3.angle and
+        Str.contains(h4.notice, "ERROR: hint cap") and
+        h_retry.stage_hints == 3 and Str.contains(h_retry.notice, "ERROR: hint cap")
+}
+
+# Arcade pass: junk is a loud ERROR with zero gameplay change (inspect,
+# aim, shots, score all preserved), non-ASCII is not silently dropped,
+# and huge numbers clamp in their own direction instead of wrapping.
+expect {
+    s0 = play(init(0), ["angle 60", "help"])
+    junk = update(s0, 1, "fireé")
+    usage = update(s0, 1, "angle xyz")
+    big_hi = update(init(0), 1, "angle 18446744073709551615")
+    big_lo = update(init(0), 1, "power -18446744073709551615")
+    Str.starts_with(junk.notice, "ERROR:") and junk.inspect == "help" and
+        junk.angle == 60 and junk.shots_left == 4 and junk.score == 0 and
+        Str.starts_with(usage.notice, "ERROR:") and usage.inspect == "help" and
+        usage.angle == 60 and big_hi.angle == 85 and big_lo.power == 10
+}
+
+# Arcade pass: preview dots stop at x=25 (launch calibration), so the
+# free preview cannot be nudged onto a fortress target as an oracle.
+expect {
+    s0 = init(0)
+    pts = preview_cells(45, 65, s0.wind, StdStone, s0.blocks)
+    List.len(pts) > 0 and List.all(pts, |pt| pt.gx <= 25)
+}
+
+# Arcade pass: a full command tape refuses loudly instead of truncating,
+# so snapshot/restore still reproduces the exact saved state at the cap.
+expect {
+    full = play(init(0), List.repeat("goal", 480))
+    refused = update(full, 1, "fire")
+    List.len(full.command_log) == 480 and refused.shots_left == 4 and
+        List.len(refused.command_log) == 480 and
+        Str.contains(refused.notice, "ERROR: command tape full") and
+        same_model(restore(snapshot(full)), full)
 }

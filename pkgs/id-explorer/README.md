@@ -186,12 +186,29 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`            |
 | `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                       |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
-| `?blob=FILE_ID`                                  | Verified content download using the file descriptor ID                                   |
+| `?blob=FILE_ID`                                  | Verified content download by file descriptor ID or content ID                            |
+| `?name=OWNER/PATH`, `&version=1.2`              | The object a name points at now, or at a version. Says which rule chose it               |
+| `?name=OWNER/PATH&history=1`                     | Every binding of a name, newest first                                                    |
+| `?names=ID`                                      | Names that point at this object now                                                      |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
 | `?node=ID&direction=both`                        | Adjacent links, optionally just `in` or `out`. Symmetric links appear in both directions |
 | `?subject=ID`                                    | Typed properties, including properties of links                                          |
 | `?member=ID`                                     | Collections containing the object                                                        |
 | `?pack=ROOT&full=0`                              | Canonical references. Use `full=1` to require all source bytes                           |
+
+### Names and app reads
+
+A name is `<your public ID>/<path>`, for example `u-…/art/hero`. POST
+`?names=1` with `{"name", "target", "version"}` to point it at an object that
+is already in the graph. The version is optional and has up to three numbers.
+The highest version wins, then the newest binding. Nothing is overwritten, so
+old versions and past targets stay readable. Only the owner can move a name.
+
+An app that declares the `graph.get` permission can request `{"ref"}` or
+`{"name", "version"}`. The player checks the bytes against their hash, keeps
+them in the browser and records the answer in the run. A replay uses that
+record and never asks again. Answers are limited to 44 KiB for now. See the
+[plan](../../doc/2026-12-26T10-30-00Z_design_graph_native_apps/2026-12-26T10-30-00Z_design_graph_native_apps.md).
 
 ### Publishing and operations
 
@@ -972,3 +989,12 @@ Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browse
 - `node test/reach-load.mjs --players 4096 --shared` drives 128 sectors, checks six exact four-sector snapshots per player, then sends staggered movement for 30 seconds and waits for every view to agree. Use `--watchers` instead for the one-socket-per-sector comparison. Both exercises also cover crowd limits and seat recovery.
 - After staging, run `node ../id/apps/aurora-reach/test-rescue.mjs > ../../fleet-output/routes.txt` with an existing output directory and built guest. Run `node test/surf-pilot.mjs` for the live steering oracle. Follow with `node reach-portable.mjs`, `node test/surf-browser.mjs` and `node test/rescue-browser.mjs` to play both campaigns on phone and desktop in `ID-Wake-Rush.html`. Run `node test/reach-portable.mjs --relay` for live file-to-file Free Sail.
 - After `bash build-starter.sh`, run `node --experimental-transform-types test/reach-browser.mjs` for mobile and desktop against the Worker. Add `--relay` to also test crew invitations. Run `node --experimental-transform-types test/reach-relay.mjs --relay` for a three-peer chain and a new member after host loss. The opt-in relay tests contact the configured public Iroh relays.
+
+### Scheduled CI coverage
+
+Two scheduled GitHub Actions workflows exercise `pkgs/id-explorer` and are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/vm-bench.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, Node 22 and Python 3.12). It runs `node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs`, `python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py`, deterministic VM benchmarks via `pkgs/id/benchmarks/vm/run_vm_bench.mjs`, and regression checks via `pkgs/id/benchmarks/vm/check_regression.py`.
+- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, and on `pull_request` / `push` (`main`) when watched files change (including `pkgs/id-explorer/catalog.py`, `pkgs/id-explorer/services/**/index.html`, `pkgs/id-explorer/src/app-metadata.json`, and `pkgs/id-explorer/store/cabinet-icons/**/*.svg`). It builds the `.#id-docs` flake output (`pkgs/id/docs.nix`) without deploying GitHub Pages.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.

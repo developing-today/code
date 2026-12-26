@@ -6,6 +6,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// Game-mode guidance (GOAL, Challenge and button lines) sits beside the
+// tool's own answer lines; these checks are about the answer.
+const isAnswer = (line) => !/^(GOAL|Challenge|Buttons):/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
 // A snapshot ends with the panel status line; the body is the app state.
 const snapshotBody = (text) => text.split("\n#status ")[0];
 
@@ -35,7 +39,7 @@ const update = (line) => {
   return app.records();
 };
 
-assert.deepEqual(app.records().lines, [], "a fresh instance has no results");
+assert.deepEqual(app.records().lines.filter(isAnswer), [], "a fresh instance has no results");
 
 // The worked example: 14.00 m of wall at 2.40 m, 0.53 m wide rolls 10.05 m
 // long, one 0.53 m repeat and a 1.50 sq m window.
@@ -43,7 +47,7 @@ app.update(1, "example");
 const example = app.records();
 assert.equal(example.ok, true);
 assert.deepEqual(
-  example.lines,
+  example.lines.filter(isAnswer),
   [
     "Buy 8 rolls",
     "Drops: 27 at 2.93 m",
@@ -70,13 +74,13 @@ for (const [line, length, height, width, roll, repeat, openings] of cases) {
   const record = update(line);
   assert.equal(record.ok, true, line);
   assert.equal(
-    record.lines[0],
+    record.lines.filter(isAnswer)[0],
     truth.rolls === 1 ? "Buy 1 roll" : `Buy ${truth.rolls} rolls`,
     line,
   );
-  assert.equal(record.lines[2], `Covered area: ${twoDp(truth.covered)} sq m`, line);
-  assert.equal(record.lines[3], `Roll coverage: ${twoDp(truth.available)} sq m`, line);
-  assert.equal(record.lines[4], `Left over: ${twoDp(truth.left)} sq m`, line);
+  assert.equal(record.lines.filter(isAnswer)[2], `Covered area: ${twoDp(truth.covered)} sq m`, line);
+  assert.equal(record.lines.filter(isAnswer)[3], `Roll coverage: ${twoDp(truth.available)} sq m`, line);
+  assert.equal(record.lines.filter(isAnswer)[4], `Left over: ${twoDp(truth.left)} sq m`, line);
 }
 
 // Refusals leave the last good plan untouched.
@@ -92,7 +96,7 @@ const refusals = [
 for (const line of refusals) {
   const refused = update(line);
   assert.equal(refused.ok, false, line);
-  assert.deepEqual(refused.lines, [], line);
+  assert.deepEqual(refused.lines.filter(isAnswer), [], line);
   assert.equal(snapshotBody(app.snapshot()), snapshotBody(before), `${line} kept the prior plan`);
 }
 
@@ -110,7 +114,7 @@ assert.equal(resumed.view(), app.view());
 // Reset returns a fresh instance.
 app.update(1, "reset");
 assert.equal(snapshotBody(app.snapshot()), "");
-assert.deepEqual(app.records().lines, []);
+assert.deepEqual(app.records().lines.filter(isAnswer), []);
 
 // Arcade: restore a canonical set-1 room (seed 0, answers 5, 6, 8, 11,
 // 15 by the hand calculation in core/App.roc) and play it button-only:
@@ -134,9 +138,10 @@ for (const line of [
 ]) {
   game.update(1, line);
 }
-assert.match(game.records().lines.join("\n"), /YOU WIN! All 5 rooms cleared\. Score: 700 Grade: S/);
+assert.match(game.records().lines.filter(isAnswer).join("\n"), /YOU WIN! All 5 rooms cleared\. Score: 700 Grade: S/);
 assert.match(game.view(), /Buttons: \[next\] \[example\] \[help\] \[reset\]/);
-assert.equal(game.snapshot(), "ch1 1 5 700 0 3 1 1 0 5 15 0 0");
+// The snapshot's first line is the run; a #status line after it keeps the message.
+assert.equal(game.snapshot().split("\n")[0], "ch1 1 5 700 0 3 1 1 0 5 15 0 0");
 
 // Button-only lose: submitting guess 1 three times spends all 3 lives
 // (and 25 debt per wrong answer at score 0); next retries the same set

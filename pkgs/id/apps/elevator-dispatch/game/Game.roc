@@ -17,9 +17,12 @@
 # The baseline policy is plain nearest car: distance weight 1, nothing else,
 # idle cars stay. The day and the baseline's total wait are fixed by the
 # seed, so the same policy always gives the same result. Beat the baseline's
-# total wait to win; a tie loses. Hints (3 a day) apply the best one-step
-# nudge, reset/level keep the tuned policy, and next after a win deals the
-# next seed one level harder (up to Hard) with the policy kept.
+# total wait to win; a tie loses, and so does a day that ends at
+# the tick cap with riders undelivered. Hints (3 a day), resets (3), edits
+# (3) and undos (20) all carry score debt and undo never refunds a spent
+# hint, so retrying cannot farm a clean score. Reset/level keep the tuned
+# policy; next after a win deals the next seed one level harder (up to
+# Hard), after a loss one level easier (down to Easy), policy kept.
 #
 # Easy is 8 floors, 2 cars and 20 riders, Normal 10 floors, 3 cars and 36
 # riders, and Hard 12 floors, 3 cars and 54 riders.
@@ -265,7 +268,7 @@ settle : Model, Sim -> Model
 settle = |m, s| {
     stepped = { ..m, riders: s.riders, cars: s.cars, clock: s.clock }
     if !finished(s) { stepped }
-    else if total_wait(s.riders, s.clock) < m.baseline { { ..stepped, phase: "won" } }
+    else if total_wait(s.riders, s.clock) < m.baseline and List.all(s.riders, |r| r.left_at != missing) { { ..stepped, phase: "won" } }
     else { { ..stepped, phase: "lost" } }
 }
 
@@ -313,11 +316,11 @@ normalize = |key|
     else if is_alias(key, ["undo", "Undo", "UNDO", "[undo]", "[Undo]", "[UNDO]"]) { "undo" }
     else if is_alias(key, ["next", "Next", "NEXT", "[next]", "[Next]", "[NEXT]", "rematch", "Rematch", "REMATCH", "[rematch]", "[Rematch]", "[REMATCH]"]) { "next" }
     else if is_alias(key, ["reset", "Reset", "RESET", "[reset]", "[Reset]", "[RESET]", "restart", "Restart", "RESTART", "[restart]", "[Restart]", "[RESTART]"]) { "reset" }
-    else if is_alias(key, ["help", "Help", "HELP", "[help]", "[Help]", "[HELP]"]) { "help" }
+    else if is_alias(key, ["help", "Help", "HELP", "[help]", "[Help]", "[HELP]", "[?]"]) { "help" }
     else { key }
 
 help_text : Str
-help_text = "Help (?/help): W/S/up/down pick policy row | A/D/left/right adjust | H/hint best nudge (3/day) | N/step 1 tick | G/run whole day | E/edit rewind after end | V/level cycle difficulty before stepping (keeps policy) | undo | next/rematch after end (win = harder) | reset/restart keeps policy"
+help_text = "Help (?/help): W/S/up/down pick policy row | A/D/left/right adjust | H/hint best nudge (3/day, 40pt debt, undo never refunds) | N/step 1 tick | G/run whole day | E/edit rewind after end (3/day, 20pt debt) | V/level cycle difficulty before stepping (keeps policy) | undo (20/day, 5pt debt) | next/rematch after end (win = harder, loss = easier) | reset/restart keeps policy (3/day, 20pt debt) | junk = ERROR, nothing changes"
 
 # Hint simulates the whole day for every one-step policy change and
 # applies the best improving nudge through the normal tape keys.
@@ -357,14 +360,49 @@ hint_step = |m| {
 hint_limit : U64
 hint_limit = 3
 
-hint_count : Model -> U64
-hint_count = |m| List.count_if(Str.to_utf8(m.path), |b| b == 58)
+reset_limit : U64
+reset_limit = 3
 
-## Rejected input is never silent: a one-char marker joins the tape and the
-## notice line reads it back, so feedback also survives snapshot/restore.
-## Repeating the same rejection does not grow the tape. Markers: "!" unknown,
-## "@" not available now, "#" next too early, "$" at a limit, "%" hint found
-## nothing, "*" hint limit, "&" nothing to undo.
+edit_limit : U64
+edit_limit = 3
+
+undo_limit : U64
+undo_limit = 20
+
+count_byte : Model, U8 -> U64
+count_byte = |m, b| List.count_if(Str.to_utf8(m.path), |x| x == b)
+
+cap_at : U64, U64 -> U64
+cap_at = |n, cap| if n > cap { cap } else { n }
+
+## ":" is a live hint, ";" a spent one (undone, reset or levelled past):
+## both count, so undo/reset/level can never refund a hint. "=" counts
+## resets, "_" carried edits (live edits are the "e" keys themselves) and
+## "~" undos. Every retry verb is capped and charged score debt, and the
+## counts are clamped, so a forged tape full of markers only ever blocks
+## or charges its owner - it cannot mint hints, resets or score.
+hint_count : Model -> U64
+hint_count = |m| count_byte(m, 58) + count_byte(m, 59)
+
+reset_count : Model -> U64
+reset_count = |m| count_byte(m, 61)
+
+edit_count : Model -> U64
+edit_count = |m| count_byte(m, 101) + count_byte(m, 95)
+
+undo_count : Model -> U64
+undo_count = |m| count_byte(m, 126)
+
+debt : Model -> U64
+debt = |m| 40 * cap_at(hint_count(m), hint_limit) + 20 * cap_at(reset_count(m), reset_limit) + 20 * cap_at(edit_count(m), edit_limit) + 5 * cap_at(undo_count(m), undo_limit)
+
+## Rejected input is never silent and never changes the game: a one-char
+## marker joins the tape and the notice line reads it back as a loud ERROR,
+## so feedback also survives snapshot/restore while policy, clock, phase
+## and riders stay exactly as they were. Repeating the same rejection does
+## not grow the tape. Markers: "!" unknown, "@" not available now, "#"
+## next too early, "$" at a limit, "%" hint found nothing, "*" hint limit,
+## "&" nothing to undo, "^" reset limit, "+" undo limit.
 append_marker : Model, Str -> Model
 append_marker = |m, marker|
     if Str.count_utf8_bytes(m.path) >= max_path { m } else { { ..m, path: "${m.path}${marker}" } }
@@ -383,7 +421,7 @@ setup_path = |p, cursor|
     }
 
 ## A fresh day at seed/difficulty carrying the tuned policy and cursor.
-## The park floor is clamped to the new tower; hint markers ride along
+## The park floor is clamped to the new tower; debt markers ride along
 ## (ahead of the tuning tape) unless the caller refreshes them for a new day.
 carry_setup : Model, U64, U64, Str -> Model
 carry_setup = |m, seed, difficulty, markers| {
@@ -393,35 +431,57 @@ carry_setup = |m, seed, difficulty, markers| {
     { ..base, policy, cursor: m.cursor, path: "${markers}${setup_path(policy, m.cursor)}" }
 }
 
-hint_markers : Model -> Str
-hint_markers = |m| Str.repeat(":", hint_count(m))
+## The debt markers a reset or level change carries into the fresh tape,
+## clamped to the caps so a forged tape cannot grow the next one.
+debt_markers : Model -> Str
+debt_markers = |m| "${Str.repeat(";", cap_at(hint_count(m), hint_limit))}${Str.repeat("=", cap_at(reset_count(m), reset_limit))}${Str.repeat("_", cap_at(edit_count(m), edit_limit))}${Str.repeat("~", cap_at(undo_count(m), undo_limit))}"
+
+## Undo replays the tape without its last real key. Debt markers are
+## stripped before the replay and re-appended after it (plus one "~" for
+## this undo), so undoing a hint or an edit spends it for good instead of
+## refunding it, and undo itself is capped and charged.
+undo_step : Model -> Model
+undo_step = |m|
+    if undo_count(m) >= undo_limit {
+        reject(m, "+")
+    } else {
+        kept_bytes = List.keep_if(Str.to_utf8(m.path), |b| b != 59 and b != 61 and b != 95 and b != 126)
+        if List.is_empty(kept_bytes) {
+            reject(m, "&")
+        } else {
+            last = List.get(kept_bytes, List.len(kept_bytes) - 1) ?? 0
+            kept = match Str.from_utf8(List.drop_last(kept_bytes, 1)) { Ok(t) => t Err(_) => "" }
+            spent = if last == 58 { 1 } else { 0 }
+            edited = if last == 101 { 1 } else { 0 }
+            replayed = play(start(m.seed, m.difficulty), kept)
+            markers = "${Str.repeat(";", cap_at(count_byte(m, 59) + spent, hint_limit))}${Str.repeat("=", cap_at(reset_count(m), reset_limit))}${Str.repeat("_", cap_at(count_byte(m, 95) + edited, edit_limit))}${Str.repeat("~", cap_at(undo_count(m) + 1, undo_limit))}"
+            { ..replayed, path: "${replayed.path}${markers}" }
+        }
+    }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key| step(m, normalize(key))
 
 step : Model, Str -> Model
 step = |m, key|
-    if key == "reset" { carry_setup(m, m.seed, m.difficulty, hint_markers(m)) }
+    if key == "reset" { if reset_count(m) >= reset_limit { reject(m, "^") } else { carry_setup(m, m.seed, m.difficulty, "${debt_markers(m)}=") } }
     else if key == "help" or key == "?" { m }
     else if key == "next" {
         if m.phase == "in_progress" { reject(m, "#") }
         else {
-            harder = if m.phase == "won" and m.difficulty < 3 { m.difficulty + 1 } else { m.difficulty }
-            carry_setup(m, m.seed + 1, harder, "")
+            next_difficulty =
+                if m.phase == "won" and m.difficulty < 3 { m.difficulty + 1 }
+                else if m.phase == "lost" and m.difficulty > 1 { m.difficulty - 1 }
+                else { m.difficulty }
+            carry_setup(m, m.seed + 1, next_difficulty, "")
         }
     }
-    else if key == "undo" {
-        if m.path == "" { reject(m, "&") }
-        else {
-            kept = match Str.from_utf8(List.drop_last(Str.to_utf8(m.path), 1)) { Ok(t) => t Err(_) => "" }
-            play(start(m.seed, m.difficulty), kept)
-        }
-    }
-    else if key == ":" { append_marker(m, ":") }
-    else if is_alias(key, ["!", "@", "#", "$", "%", "*", "&"]) { reject(m, key) }
+    else if key == "undo" { undo_step(m) }
+    else if is_alias(key, [":", ";", "=", "_", "~"]) { append_marker(m, key) }
+    else if is_alias(key, ["!", "@", "#", "$", "%", "*", "&", "^", "+"]) { reject(m, key) }
     else if Str.count_utf8_bytes(m.path) >= max_path { m }
     else if m.phase != "in_progress" {
-        if key == "e" { { ..rewind(m), path: "${m.path}e" } }
+        if key == "e" { if edit_count(m) >= edit_limit { reject(m, "@") } else { { ..rewind(m), path: "${m.path}e" } } }
         else if is_alias(key, ["w", "s", "a", "d", "h", "n", "g", "v"]) { reject(m, "@") }
         else { reject(m, "!") }
     }
@@ -431,9 +491,10 @@ step = |m, key|
     else if m.clock != 0 {
         if is_alias(key, ["w", "s", "a", "d", "h", "v"]) { reject(m, "@") } else { reject(m, "!") }
     }
-    else if key == "v" { carry_setup(m, m.seed, 1 + m.difficulty % 3, hint_markers(m)) }
+    else if key == "v" { carry_setup(m, m.seed, 1 + m.difficulty % 3, debt_markers(m)) }
     else if key == "h" {
         if hint_count(m) >= hint_limit { reject(m, "*") }
+        else if Str.count_utf8_bytes(m.path) > max_path - 5 { reject(m, "$") }
         else {
             hinted = hint_step({ ..m, path: "${m.path}:" })
             if hinted.policy == m.policy { reject(m, "%") } else { hinted }
@@ -455,9 +516,28 @@ wants = |_m| "{}"
 my_wait : Model -> U64
 my_wait = |m| total_wait(m.riders, m.clock)
 
-## A win scores 1000 plus 10 for every tick of waiting saved.
+## A win scores 500 plus 250 per difficulty level plus 10 for every tick
+## of waiting saved, minus hint/reset/edit/undo debt (never below zero),
+## so farming an eased-down Easy day or retrying with hints pays less.
 points : Model -> U64
-points = |m| if m.phase == "won" { 1000 + 10 * (m.baseline - my_wait(m)) } else { 0 }
+points = |m|
+    if m.phase != "won" {
+        0
+    } else {
+        gross = 500 + 250 * m.difficulty + 10 * (m.baseline - my_wait(m))
+        if debt(m) >= gross { 0 } else { gross - debt(m) }
+    }
+
+grade_letter : Model -> Str
+grade_letter = |m| {
+    saved = if m.baseline > my_wait(m) { m.baseline - my_wait(m) } else { 0 }
+    if m.phase == "lost" { "F" }
+    else if m.phase != "won" { "-" }
+    else if saved * 4 >= m.baseline { "S" }
+    else if saved * 8 >= m.baseline { "A" }
+    else if saved * 20 >= m.baseline { "B" }
+    else { "C" }
+}
 
 delivered : Model -> U64
 delivered = |m| List.count_if(m.riders, |r| r.left_at != missing)
@@ -504,20 +584,54 @@ policy_line = |m, row| {
 notice : Model -> Str
 notice = |m| {
     mine = my_wait(m)
-    if Str.ends_with(m.path, "!") { "Unknown command. Type help for the controls." }
-    else if Str.ends_with(m.path, "@") { "Not available now: tune before stepping; edit/next after the day ends." }
-    else if Str.ends_with(m.path, "#") { "Next is available after the day ends - run G first." }
-    else if Str.ends_with(m.path, "$") { "Already at the limit for that row or setting." }
-    else if Str.ends_with(m.path, "%") { "Hint found no improving nudge - tune by hand." }
-    else if Str.ends_with(m.path, "*") { "Hint limit reached (${hint_limit.to_str()} a day; next refreshes hints)." }
-    else if Str.ends_with(m.path, "&") { "Nothing to undo yet." }
+    if Str.ends_with(m.path, "!") { "ERROR: Unknown command - nothing changed. Type help for the controls." }
+    else if Str.ends_with(m.path, "@") { "ERROR: Not available now - nothing changed: tune before stepping; edit/next after the day ends." }
+    else if Str.ends_with(m.path, "#") { "ERROR: Next is available after the day ends - run G first." }
+    else if Str.ends_with(m.path, "$") { "ERROR: Already at the limit for that row or setting - nothing changed." }
+    else if Str.ends_with(m.path, "%") { "ERROR: Hint found no improving nudge - tune by hand." }
+    else if Str.ends_with(m.path, "*") { "ERROR: Hint limit reached (${hint_limit.to_str()} a day; next refreshes hints)." }
+    else if Str.ends_with(m.path, "&") { "ERROR: Nothing to undo yet." }
+    else if Str.ends_with(m.path, "^") { "ERROR: Reset limit reached (${reset_limit.to_str()} a day; next deals a fresh day)." }
+    else if Str.ends_with(m.path, "+") { "ERROR: Undo limit reached (${undo_limit.to_str()} a day)." }
+    else if Str.ends_with(m.path, "~") { "Undo used: ${undo_count(m).to_str()}/${undo_limit.to_str()} (5pt debt each; spent hints stay spent)." }
+    else if Str.ends_with(m.path, "=") { "Reset used: ${reset_count(m).to_str()}/${reset_limit.to_str()} (20pt debt each; policy kept, hints stay spent)." }
+    else if Str.ends_with(m.path, ";") { "Hints spent: ${hint_count(m).to_str()}/${hint_limit.to_str()} (40pt debt each)." }
     else if Str.ends_with(m.path, ":") { "Hints used: ${hint_count(m).to_str()}/${hint_limit.to_str()}." }
     else if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { "Tape full: undo, reset or help still work." }
-    else if m.phase == "won" { "Your policy saved ${(m.baseline - mine).to_str()} ticks of waiting! Next deals a harder day." }
+    else if m.phase == "won" { "Your policy saved ${(m.baseline - mine).to_str()} ticks of waiting! Next deals the next seed a level harder (up to Hard)." }
+    else if m.phase == "lost" and delivered(m) < List.len(m.riders) { "Day ended with ${(List.len(m.riders) - delivered(m)).to_str()} riders undelivered - that loses. E edits the policy, next rematches easier." }
     else if m.phase == "lost" and mine == m.baseline { "Same as the baseline - a tie loses. E edits the policy, next rematches." }
     else if m.phase == "lost" { "${(mine - m.baseline).to_str()} ticks worse than the baseline. E edits the policy, next rematches." }
     else if m.clock == 0 { "Tune the policy, then N steps a tick or G runs the day." }
     else { "Running. N steps a tick, G runs to the end." }
+}
+
+## The declared button row, state-aware: every label shown is an exact
+## command the parser accepts right now (default-controls deck, text box
+## and terminal alike), and commands that would only be rejected - tuning
+## mid-run, Edit/Next before the day ends, a spent hint/reset/undo/edit
+## budget, a row or setting already at its limit, anything but the escape
+## verbs on a full tape - are left out rather than shown dead.
+buttons : Model -> Str
+buttons = |m| {
+    undoable = List.keep_if(Str.to_utf8(m.path), |b| b != 59 and b != 61 and b != 95 and b != 126)
+    undo_b = if undo_count(m) < undo_limit and !List.is_empty(undoable) { " [Undo]" } else { "" }
+    reset_b = if reset_count(m) < reset_limit { " [Reset]" } else { "" }
+    if m.phase != "in_progress" {
+        edit_b = if edit_count(m) < edit_limit and Str.count_utf8_bytes(m.path) < max_path { " [Edit]" } else { "" }
+        "Buttons:${edit_b}${undo_b} [Next]${reset_b} [Help]"
+    } else if Str.count_utf8_bytes(m.path) >= max_path {
+        "Buttons:${undo_b}${reset_b} [Help]"
+    } else if m.clock != 0 {
+        "Buttons: [Step] [Run]${undo_b}${reset_b} [Help]"
+    } else {
+        up_b = if m.cursor > 0 { " [Up]" } else { "" }
+        down_b = if m.cursor < 3 { " [Down]" } else { "" }
+        left_b = if policy_value(m.policy, m.cursor) > 0 { " [Left]" } else { "" }
+        right_b = if policy_value(m.policy, m.cursor) < limit(m, m.cursor) { " [Right]" } else { "" }
+        hint_b = if hint_count(m) < hint_limit and Str.count_utf8_bytes(m.path) <= max_path - 5 { " [Hint]" } else { "" }
+        "Buttons:${up_b}${down_b}${left_b}${right_b}${hint_b} [Step] [Run] [Level]${undo_b}${reset_b} [Help]"
+    }
 }
 
 view : Model -> Str
@@ -526,25 +640,19 @@ view = |m| {
     rules = Str.join_with(List.map(RocList.indices(4), |row| policy_line(m, row)), "\n")
     status = "Delivered ${delivered(m).to_str()} of ${List.len(m.riders).to_str()}  Wait ${my_wait(m).to_str()}  Longest ${longest_wait(m.riders, m.clock).to_str()}  Baseline ${m.baseline.to_str()}  Goal beat ${m.baseline.to_str()}"
     hints_left = if hint_count(m) >= hint_limit { 0 } else { hint_limit - hint_count(m) }
-    goal = "Goal: finish with total wait under ${m.baseline.to_str()} - a tie loses. Hints left ${hints_left.to_str()}."
+    goal = "GOAL: finish with total wait under ${m.baseline.to_str()} and every rider delivered - a tie loses. Hints left ${hints_left.to_str()}."
+    score = "SCORE: ${points(m).to_str()} GRADE: ${grade_letter(m)} debt ${debt(m).to_str()} (hints ${hint_count(m).to_str()}/${hint_limit.to_str()} resets ${reset_count(m).to_str()}/${reset_limit.to_str()} edits ${edit_count(m).to_str()}/${edit_limit.to_str()} undos ${undo_count(m).to_str()}/${undo_limit.to_str()})"
     hint =
         if m.phase != "in_progress" { "E edit policy  next/rematch for a new day  reset keeps policy" }
         else if m.clock != 0 { "N step  G run  undo" }
         else { "W/S pick  A/D change  H hint  N step  G run  V level" }
-    saved = if m.baseline > my_wait(m) { m.baseline - my_wait(m) } else { 0 }
-    grade =
-        if m.phase == "lost" { " grade F" }
-        else if m.phase != "won" { "" }
-        else if saved * 4 >= m.baseline { " grade S" }
-        else if saved * 8 >= m.baseline { " grade A" }
-        else if saved * 20 >= m.baseline { " grade B" }
-        else { " grade C" }
     danger =
         if Str.count_utf8_bytes(m.path) >= max_path { "\nDANGER: tape full (${max_path.to_str()} keys) - undo, reset, next or help still work." }
         else if m.phase == "in_progress" and m.clock > 0 and my_wait(m) >= m.baseline { "\nDANGER: wait ${my_wait(m).to_str()} already reaches the baseline ${m.baseline.to_str()} - this day cannot win; undo, or run it out and edit/next." }
+        else if m.phase == "in_progress" and m.clock > 0 and my_wait(m) * 4 >= m.baseline * 3 { "\nDANGER: wait ${my_wait(m).to_str()} is closing on the baseline ${m.baseline.to_str()} with ${delivered(m).to_str()} of ${List.len(m.riders).to_str()} delivered." }
         else if m.phase == "in_progress" and longest_wait(m.riders, m.clock) >= 20 { "\nDANGER: a rider has waited ${longest_wait(m.riders, m.clock).to_str()} ticks!" }
         else { "" }
-    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts${grade}\n${tower}\n${rules}\n${status}\n${goal}\n${notice(m)}${danger}\n${hint}\n[Up] [Down] [Left] [Right] [Hint] [Step] [Run] [Edit] [Undo] [Next] [Level] [Reset] [Help]\n${help_text}"
+    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${tower}\n${rules}\n${status}\n${goal}\n${score}\n${notice(m)}${danger}\n${hint}\n${buttons(m)}\n${help_text}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -562,9 +670,13 @@ play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
-# input plus hint/rejection markers, so restore rebuilds the day, the
-# policy, the run and the feedback line. Format is unchanged (ED1), and
-# legacy tapes replay exactly as before.
+# input plus hint/debt/rejection markers, so restore rebuilds the day, the
+# policy, the run, the debt and the feedback line. Format is unchanged
+# (ED1) and legacy tapes replay exactly as before: every new marker is a
+# character legacy tapes never contain, and it only ever charges or blocks
+# its owner. Forgery is bounded by the replay itself - seed and level are
+# range-checked, the tape is capped at max_path, counts are clamped to
+# their caps, and a tape that does not replay to itself is refused.
 snapshot : Model -> Str
 snapshot = |m| Tape.write("ED1", m.seed, m.difficulty, m.path)
 
@@ -601,7 +713,7 @@ expect {
 }
 expect {
     rush = play(start(3, 3), "sddsdddddsdg")
-    start(3, 3).baseline == 347 and rush.phase == "won" and my_wait(rush) == 175 and rush.clock == 103 and points(rush) == 2720
+    start(3, 3).baseline == 347 and rush.phase == "won" and my_wait(rush) == 175 and rush.clock == 103 and points(rush) == 2970
 }
 expect {
     blind = play(start(5, 3), "ag")
@@ -639,8 +751,8 @@ expect {
     and update(play(init(0), route_zero), 1, "next").seed == 1
     and update(play(init(0), route_zero), 1, "next").difficulty == 3
     and update(play(init(0), route_zero), 1, "next").policy == play(init(0), route_zero).policy
-    and Str.contains(view(play(init(0), route_zero)), "grade S")
-    and update(play(start(3, 1), "g"), 1, "reset") == start(3, 1)
+    and Str.contains(view(play(init(0), route_zero)), "GRADE: S")
+    and update(play(start(3, 1), "g"), 1, "reset").policy == baseline_policy and update(play(start(3, 1), "g"), 1, "reset").path == "="
 }
 
 # Oracle: help, ?, and [help] are non-mutating across tuning, mid-day, and
@@ -697,7 +809,7 @@ expect {
     won.phase == "won" and lost.phase == "lost" and tuned_lost.phase == "lost"
     and update(won, 1, "next").difficulty == 3 and update(won, 1, "next").seed == 1
     and restore(snapshot(update(won, 1, "next"))) == update(won, 1, "next")
-    and update(lost, 1, "next") == start(1, 2)
+    and update(lost, 1, "next") == start(1, 1)
     and update(tuned_lost, 1, "next").difficulty == 1
     and update(tuned_lost, 1, "next").policy == tuned_lost.policy
     and restore(snapshot(update(tuned_lost, 1, "next"))) == update(tuned_lost, 1, "next")
@@ -728,6 +840,72 @@ expect {
     blind_mid = play(init(0), "a${Str.repeat("n", 50)}")
     blind_mid.phase == "in_progress" and Str.contains(view(blind_mid), "DANGER:")
 }
-expect Str.contains(view(init(0)), "Goal: finish with total wait under 114 - a tie loses.")
-    and Str.contains(view(play(init(0), "g")), "grade F")
-    and Str.contains(view(play(init(0), route_zero)), "grade S")
+expect Str.contains(view(init(0)), "GOAL: finish with total wait under 114")
+    and Str.contains(view(play(init(0), "g")), "GRADE: F")
+    and Str.contains(view(play(init(0), route_zero)), "GRADE: S")
+
+# Lane ZU/IQ: state-aware Buttons row - only exact, currently-valid
+# commands are declared, in tuning, running and finished states alike.
+expect Str.contains(view(init(0)), "Buttons: [Down] [Left] [Right] [Hint] [Step] [Run] [Level] [Reset] [Help]")
+    and Str.contains(view(play(init(0), "n")), "Buttons: [Step] [Run] [Undo] [Reset] [Help]")
+    and Str.contains(view(play(init(0), route_zero)), "Buttons: [Edit] [Undo] [Next] [Reset] [Help]")
+    and Str.contains(view(play(init(0), "g")), "Buttons: [Edit] [Undo] [Next] [Reset] [Help]")
+    and update(init(0), 1, "[Down]") == update(init(0), 1, "down")
+    and update(play(init(0), route_zero), 1, "[Next]").seed == 1
+
+# Lane ZU/IQ: GOAL/SCORE/GRADE are labelled lines in every state, and a
+# win and a loss both run to completion with their grades.
+expect Str.contains(view(init(0)), "SCORE: 0 GRADE: - debt 0")
+    and Str.contains(view(play(init(0), route_zero)), "SCORE: 1500 GRADE: S debt 0")
+    and Str.contains(view(play(init(0), "g")), "SCORE: 0 GRADE: F")
+    and play(init(0), route_zero).phase == "won" and delivered(play(init(0), route_zero)) == 36
+    and play(init(0), "g").phase == "lost" and delivered(play(init(0), "g")) == 36
+
+# Lane ZU/IQ: junk is a loud ERROR and changes no game state, however it
+# is spelled, and repeating it does not grow the tape.
+expect {
+    tuned = play(init(0), "sd")
+    junk = update(tuned, 1, "xyzzy")
+    junk.policy == tuned.policy and junk.cursor == tuned.cursor and junk.clock == 0 and junk.phase == "in_progress" and junk.riders == tuned.riders
+    and Str.contains(view(junk), "ERROR: Unknown command")
+    and update(junk, 1, "[Foo]") == junk and update(junk, 1, "") == junk and update(junk, 1, "step step") == junk
+    and restore(snapshot(junk)) == junk
+    and update(play(init(0), "nn"), 1, "junk").clock == 2
+}
+
+# Lane ZU/IQ: undo never refunds a hint - undoing the whole nudge spends
+# it, charges debt, survives snapshot/restore, and the next hint is #2.
+expect {
+    hinted = update(init(0), 1, "hint")
+    undone = List.fold([0, 1, 2, 3], hinted, |m, _| update(m, 1, "undo"))
+    hint_count(undone) == 1 and undone.policy == baseline_policy and debt(undone) >= 40
+    and restore(snapshot(undone)) == undone
+    and hint_count(update(undone, 1, "hint")) == 2
+}
+
+# Lane ZU/IQ: resets are capped and charged; a reset-and-rewin pays debt,
+# and the spent Reset button leaves the row.
+expect {
+    r1 = update(play(init(0), route_zero), 1, "reset")
+    r2 = update(r1, 1, "reset")
+    r3 = update(r2, 1, "reset")
+    r4 = update(r3, 1, "reset")
+    reset_count(r3) == 3 and Str.ends_with(r4.path, "^") and r4.policy == r3.policy
+    and Str.contains(view(r4), "ERROR: Reset limit")
+    and Str.contains(view(r3), "[Reset]") == Bool.False
+    and restore(snapshot(r4)) == r4
+    and play(r1, "g").phase == "won" and points(play(r1, "g")) == 1480
+}
+
+# Lane ZU/IQ: edits are capped too, and next escalates a win but eases a
+# loss (Hard win stays Hard, Hard loss drops to Normal, Easy loss stays).
+expect {
+    cycled = play(init(0), "gegegeg")
+    blocked = update(cycled, 1, "edit")
+    edit_count(cycled) == 3 and cycled.phase == "lost" and blocked.phase == "lost"
+    and Str.contains(notice(blocked), "ERROR:")
+    and update(play(start(3, 3), "sddsdddddsdg"), 1, "next").difficulty == 3
+    and update(play(start(3, 3), "g"), 1, "next").difficulty == 2
+    and update(play(start(7, 1), "g"), 1, "next").difficulty == 1
+    and restore(snapshot(blocked)) == blocked
+}

@@ -4,6 +4,7 @@ import lib.RocJson
 import lib.RocText
 import kit.Record
 import kit.Tape
+import kit.HistorySave
 
 # Volt Vault — arcade precision platformer with reactive AI enemies.
 #
@@ -721,8 +722,8 @@ play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # --- snapshot & hardened overflow-safe restore -------------------------------
 
-snapshot : Model -> Str
-snapshot = |m|
+snapshot_body : Model -> Str
+snapshot_body = |m|
     if m.stage <= 3 and !m.paused and !m.show_help and !m.overload and !m.shield_on and m.shield_ready and !m.circuit_open and m.parries == 0 and m.breaker_hits == 0 and m.best_score == 0 and m.debt == 0 {
         # Compact canonical VV1 replay snapshot for classic runs.
         "VV1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
@@ -888,8 +889,8 @@ restore_json = |text|
             }
     }
 
-restore : Str -> Model
-restore = |text|
+restore_body : Str -> Model
+restore_body = |text|
     if Str.starts_with(text, "{") {
         restore_json(text)
     } else {
@@ -911,6 +912,16 @@ restore = |text|
             }
         }
     }
+
+## The run's audio cues ride along in the snapshot, so a world host that
+## restores the snapshot publishes the same records (#32066). Older snapshots
+## without them restore as before, and a refused one still restores the
+## fresh game.
+snapshot : Model -> Str
+snapshot = |model| HistorySave.with_list(snapshot_body(model), "audio_cues", model.cues)
+
+restore : Str -> Model
+restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues: cues }, snapshot)
 
 # --- core world & AI state machines ------------------------------------------
 

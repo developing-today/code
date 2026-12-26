@@ -4,7 +4,7 @@
 - **Last verified**: 2026-12-25
 - **Tracking**: `Refs #20785`
 - **Primary targets**: Threadripper Homelab, `Fleet`, `Super`, Talos Linux + LINSTOR/DRBD + KubeVirt / XCP-ng evaluation
-- **Naming clarification**: In Lane 4's scope (*"Comfy stack (verify exact project naming/variants)"*), the Talos Linux + Kubernetes + LINSTOR/DRBD + KubeVirt bare-metal private-cloud platform is **[Cozystack](https://cozystack.io/topics/platform/)** (`cozystack.io`, CNCF Sandbox -> Incubation General Technical Review `cncf/toc#2305`), distinct from the ComfyUI/ComfyOrg generative-AI node graph stack.
+- **Naming clarification**: In Lane 4's scope (_"Comfy stack (verify exact project naming/variants)"_), the Talos Linux + Kubernetes + LINSTOR/DRBD + KubeVirt bare-metal private-cloud platform is **[Cozystack](https://cozystack.io/topics/platform/)** (`cozystack.io`, CNCF Sandbox -> Incubation General Technical Review `cncf/toc#2305`), distinct from the ComfyUI/ComfyOrg generative-AI node graph stack.
 - **Related catalog notes**:
   - [Cozystack `v1.6.0` Talos, KubeVirt, and LINSTOR Bare-Metal Private Cloud Evaluation (Starter)](./starter-cozystack-v160-talos-kubevirt-linstor-bare-metal-private-cloud-evaluation-2026.md)
   - [LINSTOR `1.35.2`, DRBD `9.3.4`, Piraeus `2.11`: Consistency Groups, QoS, and RWX (2026)](./linstor-1352-drbd-934-piraeus-211-consistency-groups-qos-and-rwx-2026.md)
@@ -29,11 +29,11 @@ Between September and December 2026, **Cozystack** evolved from an x86-only Talo
 
 ## 1. Cozystack `v1.8` + `Blockstor` vs. Raw Talos + Piraeus LINSTOR vs. XCP-ng `8.3` LTS
 
-| Dimension | Cozystack `v1.7`–`v1.8` (+ `Blockstor`) | Raw Talos + Piraeus LINSTOR | XCP-ng `8.3` LTS / `9.0` Alpha (Dec 18, 2026) |
-| --- | --- | --- | --- |
+| Dimension                         | Cozystack `v1.7`–`v1.8` (+ `Blockstor`)                                                                                                                                      | Raw Talos + Piraeus LINSTOR                                                   | XCP-ng `8.3` LTS / `9.0` Alpha (Dec 18, 2026)                                                                                                                                                                                                     |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Control Plane & Multi-Tenancy** | Full Kubernetes-native private cloud (tenant clusters with per-tenant `etcd`, `cozyplane` VPCs, KubeVirt or Proxmox substrate, managed Postgres/ClickHouse/VictoriaMetrics). | DIY assembly of Talos, Cilium/Kube-OVN, Piraeus, KubeVirt, and CloudNativePG. | Traditional Xen hypervisor (`8.3` LTS supported until **2028-11-30**; `9.0 Alpha` shipped Dec 18, 2026; [XCP-ng Releases](https://docs.xcp-ng.org/releases/)) with XOSTOR (LINSTOR) requiring synchronized LINSTOR versions across pool upgrades. |
-| **Storage Control Plane** | Piraeus/LINSTOR (Java) **or** new Go-based **`Blockstor`** (LINSTOR-compatible REST API + LVM/ZFS + DRBD). | LINBIT/Piraeus LINSTOR (Java controller + Go/C satellites + DRBD). | XOSTOR (LINSTOR + DRBD integrated into XAPI). |
-| **Hardware Footprint** | Scales from 3× 8 GB Raspberry Pi 5 (`arm64`, Cloud Hypervisor) up to bare-metal Threadripper racks. | Flexible bare-metal / homelab footprint. | Dedicated x86_64 Xen hosts; strong VM isolation, lighter K8s-native GitOps story. |
+| **Storage Control Plane**         | Piraeus/LINSTOR (Java) **or** new Go-based **`Blockstor`** (LINSTOR-compatible REST API + LVM/ZFS + DRBD).                                                                   | LINBIT/Piraeus LINSTOR (Java controller + Go/C satellites + DRBD).            | XOSTOR (LINSTOR + DRBD integrated into XAPI).                                                                                                                                                                                                     |
+| **Hardware Footprint**            | Scales from 3× 8 GB Raspberry Pi 5 (`arm64`, Cloud Hypervisor) up to bare-metal Threadripper racks.                                                                          | Flexible bare-metal / homelab footprint.                                      | Dedicated x86_64 Xen hosts; strong VM isolation, lighter K8s-native GitOps story.                                                                                                                                                                 |
 
 ## 2. Concrete Relevance to Threadripper Homelab & `Fleet`
 
@@ -43,9 +43,9 @@ Between September and December 2026, **Cozystack** evolved from an x86-only Talo
 
 ## References
 
-1. [Cozystack Storage — *`Blockstor`: A LINSTOR-Compatible Storage System for Kubernetes Written in Go* & Cozystack `v1.6`/`v0.40`](https://cozystack.io/topics/storage/)
-2. [Cozystack Platform — *Cozystack `v1.8.0` (`cozyplane` VPCs, Per-Tenant `etcd`, Signed Releases, CNCF AI Conformance)*](https://cozystack.io/topics/platform/)
-3. [Cozystack Blog — *Cozystack `v1.7` (`arm64`, Proxmox Substrate, VictoriaMetrics/Logs)*, *3× Raspberry Pi 5 Cloud*, & *CNCF General Technical Review (`cncf/toc#2305`)* (Sep–Nov 2026)](https://cozystack.io/blog/)
+1. [Cozystack Storage — _`Blockstor`: A LINSTOR-Compatible Storage System for Kubernetes Written in Go_ & Cozystack `v1.6`/`v0.40`](https://cozystack.io/topics/storage/)
+2. [Cozystack Platform — _Cozystack `v1.8.0` (`cozyplane` VPCs, Per-Tenant `etcd`, Signed Releases, CNCF AI Conformance)_](https://cozystack.io/topics/platform/)
+3. [Cozystack Blog — _Cozystack `v1.7` (`arm64`, Proxmox Substrate, VictoriaMetrics/Logs)_, _3× Raspberry Pi 5 Cloud_, & _CNCF General Technical Review (`cncf/toc#2305`)_ (Sep–Nov 2026)](https://cozystack.io/blog/)
 4. [`cozystack/talm` Releases — Talos `v1.14` Typed Configs, `drbd_transport_tcp` (`#252`), ZFS Shutdown Hang Fix (`#251`), Secret-Masking Dry-Run (Oct 20, 2026)](https://github.com/cozystack/talm/releases)
-5. [Cozystack Docs — *LINSTOR DRBD Stretched-Cluster Quorum & Timeout Tuning*](https://cozystack.io/docs/operations/stretched/drbd-tuning/)
-6. [XCP-ng Documentation — *Release History (`8.3` LTS to `2028-11-30`, `9.0 Alpha` Dec 18, 2026)*](https://docs.xcp-ng.org/releases/)
+5. [Cozystack Docs — _LINSTOR DRBD Stretched-Cluster Quorum & Timeout Tuning_](https://cozystack.io/docs/operations/stretched/drbd-tuning/)
+6. [XCP-ng Documentation — _Release History (`8.3` LTS to `2028-11-30`, `9.0 Alpha` Dec 18, 2026)_](https://docs.xcp-ng.org/releases/)

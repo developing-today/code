@@ -19,6 +19,26 @@
 //! no call site outside the moved modules changed. The `MetaClient`
 //! enum composition is in `id-cli` (`meta_client`), over this crate's
 //! [`meta_client`] request/response plumbing.
+//!
+//! Additional sync, discovery, federation, and wire-profile modules:
+//!
+//! - **Sync, replay, and serving boundaries**: [`admission`], [`pio`],
+//!   [`replay`], [`graph_frontier`], [`hosted_graph_sync`],
+//!   [`bridge_export`], [`bridge_http`], [`snapshot_serving`],
+//!   [`serving_limits`], and [`receive_budget`].
+//! - **Federation and relay delivery**: [`federation`],
+//!   [`fanout_answer`], [`canonical_envelope`], [`chained_message`],
+//!   [`forwarding_sink`], [`relay_gate`], [`relay_ingest`], and
+//!   [`negative_cache`].
+//! - **Discovery, announcements, and registries**: [`announcement`],
+//!   [`announcement_pkarr`], [`announcement_relay`], [`world_dht`],
+//!   [`world_facts_pkarr`], [`lan_ticket`], [`discovery_client`],
+//!   [`discovery_join`], [`discovery_resolver`], [`listing`],
+//!   [`registry`], [`registry_query`], [`registry_signals`], and
+//!   [`registry_view`].
+//! - **Wire frames and negotiated profiles**: [`wire_frame`],
+//!   [`profile_negotiation`], [`thin_codec`], [`rich_profile`], and
+//!   [`server_profile`].
 
 pub mod admission;
 pub mod announcement;
@@ -46,10 +66,13 @@ pub mod graph_frontier;
 pub(crate) mod hex;
 pub mod host;
 pub mod hosted_graph_sync;
+pub mod journal_gossip_exchange;
+pub mod journal_gossip_net;
 pub mod lan_ticket;
 pub mod listing;
 pub mod log_sync;
 pub mod meta_client;
+pub mod namespace_front;
 pub mod namespace_refresh;
 pub mod negative_cache;
 pub mod old_bytes;

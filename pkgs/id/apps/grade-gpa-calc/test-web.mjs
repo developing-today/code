@@ -73,17 +73,27 @@ assert.equal(app.records().ok, false);
 app.update(1, "undo");
 assert.equal(app.records().ok, true);
 
-// Challenge campaign: button labels verbatim, hint/undo cannot refund.
+// Challenge campaign: state-aware button labels verbatim, hint/undo
+// cannot refund, quit advances the layout so answers cannot replay.
 app.reset(0);
-assert.ok(app.view().includes("Buttons: [Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]"));
+assert.ok(app.view().includes("Buttons: [Play] [Example] [Reset] [Help]"));
+assert.ok(!app.view().includes("[Answer]"), "no dead Answer button while idle");
 app.update(1, "Play");
 assert.ok(app.view().includes("Job 1/8"));
+assert.ok(app.view().includes("Buttons: [Answer] [+] [+10] [+100] [Hint] [Quit] [Reset] [Help]"));
+assert.ok(!app.view().includes("[Play]"), "no dead Play button mid-job");
 app.update(1, "Answer 1");
 app.update(1, "Hint");
 app.update(1, "Undo");
 assert.ok(app.view().includes("Hints: 1/3"), "undo must not refund a paid hint");
 assert.ok(app.view().includes("Tries: 2"), "undo must not refund a spent try");
+app.update(1, "answer 70 junk");
+assert.ok(app.view().includes("Tries: 2"), "junk input must not spend a try");
 app.update(1, "Quit");
 assert.ok(!app.view().includes("Job 1/8"));
+app.update(1, "Play");
+assert.ok(app.view().includes("Layout: 2/4"), "quit must advance the layout");
+app.update(1, "Answer 70");
+assert.ok(app.view().includes("Tries: 2"), "the old layout's answer must not clear the new layout");
 
 console.log("grade-gpa-calc web WASM verified: needed, gpa, plus/minus, cumul, target, workspace, campaign, and id.backup/v2");

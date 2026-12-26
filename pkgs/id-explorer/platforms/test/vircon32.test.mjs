@@ -272,7 +272,8 @@ test("Vircon32 restore validates errorCode/ip alignment/b64 cap/TOCTOU, step() r
   assert.equal(adapter.restore(cloneEnv((e) => { e.payload.ip = 1; })).ok, false);
   assert.equal(adapter.restore(cloneEnv((e) => { e.payload.memcardRle = "A".repeat(200_000); })).ok, false);
 
-  // TOCTOU getter on envelope.payload must not bypass validation.
+  // TOCTOU getter on envelope.payload is read strictly once (single-read snapshot)
+  // so post-read mutations are never observed and cannot poison restored state.
   let reads = 0;
   const toctouEnv = {
     ...snap.envelope,
@@ -282,8 +283,9 @@ test("Vircon32 restore validates errorCode/ip alignment/b64 cap/TOCTOU, step() r
       return snap.envelope.payload;
     },
   };
-  assert.equal(adapter.restore(toctouEnv).ok, false);
-  assert.equal(adapter.getDiagnostics().lastErrorCode, "invalid_payload");
+  assert.equal(adapter.restore(toctouEnv).ok, true);
+  assert.equal(reads, 1, "envelope.payload getter must be read exactly once");
+  assert.equal(adapter.getDiagnostics().lastErrorCode, snap.envelope.payload.errorCode ?? null);
 
   // step() returns ok: false consistently after fault halt.
   assert.equal(adapter.load(oobMemory).ok, true);
