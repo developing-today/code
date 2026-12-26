@@ -85,4 +85,4 @@ Declared in `app.toml` and `core/App.roc`:
 - **Identity & genres**: `id = "notebook"`, `name = "Notebook"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/notebook"`), `wasm_bundle = "web/notebook-web.wasm"`
 - **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`)
-- **Purity, permissions & wants**: `purity = "impure"`, `permissions = ["exec.python", "graph", "graph.read"]`; `core/App.roc` currently returns `wants = |_model| "{}"` (cells evaluate inside the built-in Roc expression evaluator and emit passive `graph_records` / `graph export` triples).
+- **Purity, permissions & wants**: `purity = "impure"`, `permissions = ["exec.python", "graph", "graph.read"]`; `core/App.roc:147` currently returns `wants = |_model| "{}"` (cells evaluate inside the built-in Roc expression evaluator and emit passive `graph_records` / `graph export` triples).
