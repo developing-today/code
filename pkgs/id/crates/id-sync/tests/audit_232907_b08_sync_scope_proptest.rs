@@ -249,8 +249,73 @@ proptest! {
 
         prop_assert_eq!(&fwd.push_content, &rev.pull_content);
         prop_assert_eq!(&fwd.pull_content, &rev.push_content);
-        prop_assert_eq!(&fwd.push_tombstones, &rev.pull_tombstones);
-        prop_assert_eq!(&fwd.pull_tombstones, &rev.push_tombstones);
+
+        // Tombstone symmetry has one deliberate production exception:
+        // when one side holds a tombstone and the other side holds
+        // *content* for the same id that is itself excluded, the
+        // tombstone-holding side still plans to push its tombstone,
+        // but the reversed plan refuses to retire the excluded local
+        // content under a remote tombstone (production guard in
+        // `plan_exchange`: "a scoped remote tombstone can never retire
+        // another tenant's or another scope's record that shares a
+        // record id"). Exclude those guarded ids from the tombstone
+        // symmetry comparison and assert the guard itself below.
+        let mut guarded: BTreeSet<&str> = BTreeSet::new();
+        for l in &local {
+            if l.is_tombstone() {
+                if let Some(r) = remote.iter().find(|r| r.record_id == l.record_id) {
+                    if !r.is_tombstone()
+                        && exclusion(r, ObjectKind::Content, &cfg, now).is_some()
+                    {
+                        guarded.insert(l.record_id.as_str());
+                    }
+                }
+            }
+        }
+        for r in &remote {
+            if r.is_tombstone() {
+                if let Some(l) = local.iter().find(|l| l.record_id == r.record_id) {
+                    if !l.is_tombstone()
+                        && exclusion(l, ObjectKind::Content, &cfg, now).is_some()
+                    {
+                        guarded.insert(r.record_id.as_str());
+                    }
+                }
+            }
+        }
+        let unguarded = |v: &Vec<String>| -> Vec<String> {
+            v.iter()
+                .filter(|id| !guarded.contains(id.as_str()))
+                .cloned()
+                .collect()
+        };
+        // The reversed counterpart of a pushed tombstone is a pulled
+        // tombstone when the other side holds nothing for the id, and
+        // a local retirement (`retire_local`) when the other side
+        // still holds content for it: compare against the union.
+        let unguarded_union = |a: &Vec<String>, b: &Vec<String>| -> Vec<String> {
+            a.iter()
+                .chain(b.iter())
+                .filter(|id| !guarded.contains(id.as_str()))
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        prop_assert_eq!(
+            unguarded(&fwd.push_tombstones),
+            unguarded_union(&rev.pull_tombstones, &rev.retire_local)
+        );
+        prop_assert_eq!(
+            unguarded_union(&fwd.pull_tombstones, &fwd.retire_local),
+            unguarded(&rev.push_tombstones)
+        );
+        // The guard: excluded local content is never retired under a
+        // remote tombstone, in either direction.
+        for id in &guarded {
+            prop_assert!(!fwd.retire_local.contains(&id.to_string()));
+            prop_assert!(!rev.retire_local.contains(&id.to_string()));
+        }
 
         let expected_pending = fwd.push_content.len()
             + fwd.push_tombstones.len()
