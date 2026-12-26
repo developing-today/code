@@ -42,7 +42,7 @@ proptest! {
         prop_assert_eq!(decoded, view);
 
         let non_map = id_core::canonical_cbor::encode_canonical(&Value::UInt(scalar)).unwrap();
-        prop_assert!(matches!(decode_view(&non_map), Err(SidecarError::Field { field: "payload", .. })));
+        prop_assert!(matches!(decode_view(&non_map), Err(SidecarError::Field { field: "payload", .. })), "expected Field payload error");
     }
 
     #[test]
@@ -95,7 +95,7 @@ proptest! {
 
         let sid = env.snapshot_id().unwrap();
         let fname = snapshot_file_name(&sid);
-        prop_assert!(fname.starts_with(&format!("{HEAD_FILE_NAME}.")));
+        prop_assert!(fname.starts_with(&format!("{}.", HEAD_FILE_NAME)));
         prop_assert_eq!(fname.len(), HEAD_FILE_NAME.len() + 1 + 64);
 
         // Flipping a signature bit must fail with BadSignature.
@@ -188,6 +188,6 @@ proptest! {
         // Over-length label (> MAX_LABEL_BYTES) is rejected on to_value.
         let mut bad_body = s0.body;
         bad_body.namespace_id = "x".repeat(MAX_LABEL_BYTES + 1);
-        prop_assert!(matches!(bad_body.to_value(), Err(SidecarError::Field { field: "namespace_id", .. })));
+        prop_assert!(matches!(bad_body.to_value(), Err(SidecarError::Field { field: "namespace_id", .. })), "expected Field namespace_id error");
     }
 }
