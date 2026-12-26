@@ -127,3 +127,7 @@ Gate-decision tests pin every clause above: dirty, unpushed,
 non-ancestor, live-cwd, too-young (commit age and tree mtime),
 locked, submodule, primary, outside-root, detached-dirty, and the
 fully-gated removal case.
+
+CI runs both suites nightly in `.github/workflows/worktree-janitor.yml`
+(`29 7 * * *`, daily 07:29 UTC, plus `workflow_dispatch`), tracked in
+`doc/fleet-schedule-registry.md` (Surface 4).

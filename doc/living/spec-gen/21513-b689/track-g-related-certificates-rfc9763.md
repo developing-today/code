@@ -1,7 +1,7 @@
 # RFC 9763: Related Certificates for Use in Multiple Authentications within a Protocol (Track G, G910-G912)
 
 - **Batch:** `21513-b689` (Track G: `G910`, `G911`, `G912`)
-- **Primary Source:** RFC 9763, *Related Certificates for Use in Multiple Authentications within a Protocol* (A. Becker, R. Guthrie, M. Jenkins, IETF LAMPS WG, June 2025, Proposed Standard) - https://www.rfc-editor.org/info/rfc9763/
+- **Primary Source:** RFC 9763, _Related Certificates for Use in Multiple Authentications within a Protocol_ (A. Becker, R. Guthrie, M. Jenkins, IETF LAMPS WG, June 2025, Proposed Standard) - https://www.rfc-editor.org/info/rfc9763/
 - **Issue References:** Refs #21513, Refs #18437, Refs #20785
 
 ## 1. CSR Attribute: `relatedCertRequest` (G910)
@@ -50,11 +50,11 @@ When an endpoint supports non-composite hybrid authentication and receives both 
 
 ### 3.1 IANA Registrations (Section 8)
 
-| Registry | Arc / Value | Symbol |
-| :--- | :--- | :--- |
-| SMI Security for PKIX Certificate Extension (`1.3.6.1.5.5.7.1`) | `36` | `id-pe-relatedCert` |
-| SMI Security for S/MIME Attributes (`1.2.840.113549.1.9.16.2`) | `60` | `id-aa-relatedCertRequest` |
-| SMI Security for PKIX Module Identifier (`1.3.6.1.5.5.7.0`) | `115` | `id-mod-related-cert-2023` |
+| Registry                                                        | Arc / Value | Symbol                     |
+| :-------------------------------------------------------------- | :---------- | :------------------------- |
+| SMI Security for PKIX Certificate Extension (`1.3.6.1.5.5.7.1`) | `36`        | `id-pe-relatedCert`        |
+| SMI Security for S/MIME Attributes (`1.2.840.113549.1.9.16.2`)  | `60`        | `id-aa-relatedCertRequest` |
+| SMI Security for PKIX Module Identifier (`1.3.6.1.5.5.7.0`)     | `115`       | `id-mod-related-cert-2023` |
 
 ### 3.2 Security Considerations and Conformance Assertions (Section 7)
 

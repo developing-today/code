@@ -130,8 +130,9 @@ pre-win points at a win) restores a new game.
 (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/backgammon-web.wasm"`,
 `purity = "pure"`, `permissions = []`; `game/Game.roc` implements `wants = |_model| "{}"`).
-All 93 `expect` tests live in `game/Game.roc` (`stdio/main.roc` is present;
-a standalone `stdio/build.sh` script is not checked in yet).
+All 93 `expect` tests live in `game/Game.roc`; `program/build.sh`,
+`web/build.sh`, and `stdio/build.sh` (delegating to
+`pkgs/id/scripts/build-midway.sh`) are all checked in.
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)
@@ -142,6 +143,9 @@ bash program/build.sh
 
 # roc-web-wasm bundle (web/backgammon-web.wasm)
 bash web/build.sh
+
+# roc-stdio binary
+bash stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

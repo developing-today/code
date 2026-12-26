@@ -25,9 +25,7 @@ fn check_eq<T: PartialEq + std::fmt::Debug>(
     if actual == expected {
         Ok(())
     } else {
-        Err(format!(
-            "{context}: expected {expected:?}, got {actual:?}"
-        ))
+        Err(format!("{context}: expected {expected:?}, got {actual:?}"))
     }
 }
 
@@ -128,7 +126,10 @@ fn client_catalog_entries_constants_and_segment_order_match_spec() -> Result<(),
         )?;
         check_true(
             is_known_cap_class(entry.class),
-            &format!("{} class {} must be a known cap class", entry.name, entry.class),
+            &format!(
+                "{} class {} must be a known cap class",
+                entry.name, entry.class
+            ),
         )?;
     }
 
@@ -317,7 +318,9 @@ fn client_providers_register_in_registry_without_mutating_host_catalog_or_defaul
 #[test]
 fn side_contract_violation_rejects_namespace_and_ceiling_breaches() -> Result<(), String> {
     check_true(
-        CLIENT_FILE_READ_MANIFEST.side_contract_violation().is_none(),
+        CLIENT_FILE_READ_MANIFEST
+            .side_contract_violation()
+            .is_none(),
         "CLIENT_FILE_READ_MANIFEST must have no side contract violation",
     )?;
     check_true(

@@ -8,9 +8,7 @@ use std::str::FromStr;
 
 use ed25519_dalek::SigningKey;
 use id_worlds::program_bundle::{ProgramBundle, ProgramSpec, export};
-use id_worlds::program_gallery::{
-    Gallery, MAX_QUERY_BYTES, SearchError, SearchIndex, SearchQuery,
-};
+use id_worlds::program_gallery::{Gallery, MAX_QUERY_BYTES, SearchError, SearchIndex, SearchQuery};
 use id_worlds::program_gallery_admission::{
     Admission, AdmissionAction, AdmissionConfig, AdmissionError, AdmissionPosture,
     ProgramTombstone, ReasonClass, SignedProgramTombstone, TombstoneRole, TombstoneSet,

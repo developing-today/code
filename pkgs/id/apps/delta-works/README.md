@@ -52,7 +52,7 @@ A `D1` snapshot stores the valley, current cursor and each paid order with its c
 
 ## Hosts and checks
 
-Supports the eight platforms declared in `app.toml` at route `/delta-works`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`).
+`app.toml` declares `id = "delta-works"`, `name = "Delta Works"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` (`source = "program/"`), and `[interfaces.web] mode = "adapter"` (`route = "/delta-works"`), supporting all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc:422` returns `wants = |_m| "{}"`).
 
 From `pkgs/id/apps/delta-works` inside the pinned ID build environment on a Fleet runner:
 

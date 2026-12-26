@@ -343,7 +343,9 @@ export async function runBenchmarkSuite(opts) {
     }
 
     const budgetProfile = BUDGET_PROFILES[workload.budgetClass] ?? BUDGET_PROFILES["60hz"];
-    const summary = summarizeIterations(iterations, budgetProfile);
+    const summary = summarizeIterations(iterations, budgetProfile, workload.fuelLimit, {
+      requiresTypedFramebuffer: Boolean(workload.requiresTypedFramebuffer),
+    });
 
     const pinnedDigest = workload.pinnedExpectedDigests?.[opts.frames] ?? null;
     const expectedFinalDigest = pinnedDigest ?? summary.expectedFinalDigest;
@@ -444,7 +446,10 @@ async function main() {
     } else {
       process.stdout.write(json);
     }
-    return 0;
+    const hasFailure = suite.results.some(
+      (r) => r.status !== "ok" && r.status !== "physical-pending",
+    );
+    return hasFailure ? 1 : 0;
   } catch (err) {
     if (err instanceof UsageError) {
       process.stderr.write(`usage error: ${err.message}\n${buildUsageText()}\n`);
@@ -455,7 +460,17 @@ async function main() {
   }
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+function canonicalPath(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+const isMain =
+  Boolean(process.argv[1]) &&
+  canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url));
 if (isMain) {
   main().then((code) => {
     process.exitCode = code;

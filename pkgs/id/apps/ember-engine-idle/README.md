@@ -90,3 +90,20 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
 
 - **Tests**: 53 authored `expect` blocks in `game/Game.roc`, including a full win (grade/score feedback) and a full lose (cold hearth, ember reserve drained, grade F, reset recovery), declared `Buttons:` row verbatim/bracketed labels, cold-hearth idle stop, no-free-heating regressions, EE2 full-tape-reset restore, prestige escalation (hotter ignite, pricier relight, offset scout RNG), hint objectives, alias canonicalisation, and legacy alias-tape restore.
 - **Status**: Ready to be cataloged as a `featured` unfolding incremental game.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

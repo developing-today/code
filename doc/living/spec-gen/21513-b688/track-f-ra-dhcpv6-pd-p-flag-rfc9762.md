@@ -1,7 +1,7 @@
 # RFC 9762: Using Router Advertisements to Signal the Availability of DHCPv6 Prefix Delegation to Clients (Track F, F910-F912)
 
 - **Batch:** `21513-b688` (Track F: `F910`, `F911`, `F912`)
-- **Primary Source:** RFC 9762, *Using Router Advertisements to Signal the Availability of DHCPv6 Prefix Delegation to Clients* (L. Colitti, J. Linkova, X. Ma, Ed., D. Lamparter, IETF 6MAN WG, June 2025, Proposed Standard; updates RFC 4861, RFC 4862) - https://www.rfc-editor.org/info/rfc9762/
+- **Primary Source:** RFC 9762, _Using Router Advertisements to Signal the Availability of DHCPv6 Prefix Delegation to Clients_ (L. Colitti, J. Linkova, X. Ma, Ed., D. Lamparter, IETF 6MAN WG, June 2025, Proposed Standard; updates RFC 4861, RFC 4862) - https://www.rfc-editor.org/info/rfc9762/
 - **Issue References:** Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Wire Format, IANA Allocation, and RFC Updates (F910)
@@ -16,7 +16,7 @@ RFC 9762 defines the 1-bit **P flag (DHCPv6-PD Preferred Flag)** in the IPv6 Nei
 
 ### 1.2 Normative Updates to RFC 4861 and RFC 4862 (Section 9)
 
-1. **RFC 4861 Section 4.2:** Updates the RA flag note to: *"If the M, O, or P (RFC 9762) flags are not set, this indicates that no information is available via DHCPv6."*
+1. **RFC 4861 Section 4.2:** Updates the RA flag note to: _"If the M, O, or P (RFC 9762) flags are not set, this indicates that no information is available via DHCPv6."_
 2. **RFC 4862 Section 5.5.3 (PIO Processing Order):**
    - Step (a): If the prefix is link-local, silently ignore the PIO.
    - Step (b): If the P flag is set and the node implements RFC 9762, it SHOULD treat the Autonomous (`A`) flag as unset and use prefix delegation per RFC 9762.
@@ -38,15 +38,15 @@ Applies only to clients supporting DHCPv6-PD; non-PD clients MUST ignore `P`. Li
 
 Per interface, the client MUST maintain a **P-flag prefix list** of all non-link-local prefixes received in PIOs with `P = 1` and `preferred lifetime > 0`:
 
-| State Transition | Required Client Action |
-| :--- | :--- |
-| Prefix preferred lifetime reaches `0` (expiry or PIO with `preferred lifetime == 0`) | MUST remove prefix from the list. |
-| List length transitions `0 -> 1` | SHOULD start DHCPv6-PD (`IA_PD`) using a prefix-length hint (RFC 8415 Sec. 18.2.4) short enough for SLAAC, unless already running PD. |
-| List length transitions `1 -> 0` | SHOULD stop requesting/renewing via DHCPv6-PD if no other reason exists; existing delegated prefix lifetimes remain unaffected. |
-| Prefix added to or removed from list while delegated prefix(es) already held (and list remains non-empty) | MUST treat as configuration change (RFC 8415 Sec. 18.2.12) and MUST issue DHCPv6 `REBIND`. |
-| Client requests DHCPv6-PD for P-flagged PIOs | SHOULD NOT form SLAAC addresses from PIOs with both `P=1` and `A=1`; if all processed PIOs have `P=1`, SHOULD NOT include `IA_NA` in `Solicit`. MAY keep already-configured addresses. |
-| No SLAAC-suitable prefix obtained via DHCPv6-PD | MAY disable further P-flag processing on that interface to fall back to SLAAC (`A=1`) and/or `IA_NA`. |
-| Absence of any PIO with `P=1` (Section 7.3) | Purely a positive signal; absence MUST NOT disable explicitly configured or default DHCPv6-PD (e.g., CE routers). |
+| State Transition                                                                                          | Required Client Action                                                                                                                                                                 |
+| :-------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prefix preferred lifetime reaches `0` (expiry or PIO with `preferred lifetime == 0`)                      | MUST remove prefix from the list.                                                                                                                                                      |
+| List length transitions `0 -> 1`                                                                          | SHOULD start DHCPv6-PD (`IA_PD`) using a prefix-length hint (RFC 8415 Sec. 18.2.4) short enough for SLAAC, unless already running PD.                                                  |
+| List length transitions `1 -> 0`                                                                          | SHOULD stop requesting/renewing via DHCPv6-PD if no other reason exists; existing delegated prefix lifetimes remain unaffected.                                                        |
+| Prefix added to or removed from list while delegated prefix(es) already held (and list remains non-empty) | MUST treat as configuration change (RFC 8415 Sec. 18.2.12) and MUST issue DHCPv6 `REBIND`.                                                                                             |
+| Client requests DHCPv6-PD for P-flagged PIOs                                                              | SHOULD NOT form SLAAC addresses from PIOs with both `P=1` and `A=1`; if all processed PIOs have `P=1`, SHOULD NOT include `IA_NA` in `Solicit`. MAY keep already-configured addresses. |
+| No SLAAC-suitable prefix obtained via DHCPv6-PD                                                           | MAY disable further P-flag processing on that interface to fall back to SLAAC (`A=1`) and/or `IA_NA`.                                                                                  |
+| Absence of any PIO with `P=1` (Section 7.3)                                                               | Purely a positive signal; absence MUST NOT disable explicitly configured or default DHCPv6-PD (e.g., CE routers).                                                                      |
 
 ### 2.3 Delegated Prefix Usage and Loop Prevention (Section 7.2)
 

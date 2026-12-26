@@ -93,3 +93,18 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   (`wrangler rollback` / versions flow) or delete the
   `git.security.cab` custom domain; the bucket contents are plain
   objects and the publisher regenerates them on the next run.
+
+## Scheduled CI
+
+The rehost Worker's `node --test` suites run in GitHub Actions via
+`.github/workflows/github-backup-tests.yml` (inventoried in
+`doc/fleet-schedule-registry.md` Surface 4) daily at 04:47 UTC
+(`47 4 * * *`) and on `workflow_dispatch` with a 20-minute timeout on
+Node 24 (no `push` or `pull_request` triggers). The workflow asserts
+both suite files exist before running them:
+
+- `infra/github-backup/rehost/worker/test/protocol.test.mjs`
+- `infra/github-backup/rehost/worker/test/version.test.mjs`
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass
+whenever this schedule or entrypoint changes.

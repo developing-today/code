@@ -38,7 +38,7 @@ You win by finishing round 9 at or over the goal with no debt; you lose by runni
 
 ## Hosts and checks
 
-`app.toml` declares `id = "resistor-code"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/resistor-code`.
+`app.toml` declares `id = "resistor-code"`, `name = "Resistor Code"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"` (`source = "program/"`), and `[interfaces.web] mode = "adapter"` at route `/resistor-code`.
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "semantic"`, `line_mode = true`

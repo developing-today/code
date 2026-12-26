@@ -1,7 +1,7 @@
 # RFC 9760: Enterprise Profile for the Precision Time Protocol with Mixed Multicast and Unicast Messages (Track D, D910-D912)
 
 - **Batch:** `21513-b688` (Track D: `D910`, `D911`, `D912`)
-- **Primary Source:** RFC 9760, *Enterprise Profile for the Precision Time Protocol with Mixed Multicast and Unicast Messages* (D. Arnold, H. Gerstung, IETF TICTOC WG, May 2025, Proposed Standard) - https://www.rfc-editor.org/info/rfc9760/
+- **Primary Source:** RFC 9760, _Enterprise Profile for the Precision Time Protocol with Mixed Multicast and Unicast Messages_ (D. Arnold, H. Gerstung, IETF TICTOC WG, May 2025, Proposed Standard) - https://www.rfc-editor.org/info/rfc9760/
 - **Issue References:** Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Profile Identity and Network Transport (D910)
@@ -10,13 +10,13 @@ RFC 9760 defines an IEEE 1588-2019 (PTPv2.1) Profile using IEEE 1588g terminolog
 
 ### 1.1 Profile Identification (Section 15)
 
-| Field | Value |
-| :--- | :--- |
-| PTP Profile | `Enterprise Profile` |
-| Profile number | `1` |
-| Version | `1.0` |
-| Profile identifier | `00-00-5E-01-01-00` |
-| Specification authority | IETF (TICTOC WG) |
+| Field                   | Value                |
+| :---------------------- | :------------------- |
+| PTP Profile             | `Enterprise Profile` |
+| Profile number          | `1`                  |
+| Version                 | `1.0`                |
+| Profile identifier      | `00-00-5E-01-01-00`  |
+| Specification authority | IETF (TICTOC WG)     |
 
 ### 1.2 Network Technology Rules (Section 5)
 
@@ -43,13 +43,13 @@ RFC 9760 defines an IEEE 1588-2019 (PTPv2.1) Profile using IEEE 1588g terminolog
 
 ### 2.2 Message Rates and Timeouts (Section 7)
 
-| Message / Parameter | Default | Allowed Range / Rule |
-| :--- | :--- | :--- |
-| `Sync` rate | `1 msg/sec` | `1 msg / 128 sec` to `128 msg/sec` |
-| `Delay_Req` rate | `1 msg/sec` | `1 msg / 128 sec` to `128 msg/sec` |
-| `Announce` rate | `1 msg/sec` | MUST NOT be changed from default (`1 msg/sec`) |
-| `Announce Receipt Timeout Interval` | `3` or `4` Announce Intervals | MUST be `3` for Preferred timeTransmitters and `4` for all other timeTransmitters |
-| Unicast `Delay_Resp` `logMessageInterval` | Preferred period | MAY carry the timeTransmitter port's preferred period rather than `0x7F` (negotiated rates are forbidden) |
+| Message / Parameter                       | Default                       | Allowed Range / Rule                                                                                      |
+| :---------------------------------------- | :---------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| `Sync` rate                               | `1 msg/sec`                   | `1 msg / 128 sec` to `128 msg/sec`                                                                        |
+| `Delay_Req` rate                          | `1 msg/sec`                   | `1 msg / 128 sec` to `128 msg/sec`                                                                        |
+| `Announce` rate                           | `1 msg/sec`                   | MUST NOT be changed from default (`1 msg/sec`)                                                            |
+| `Announce Receipt Timeout Interval`       | `3` or `4` Announce Intervals | MUST be `3` for Preferred timeTransmitters and `4` for all other timeTransmitters                         |
+| Unicast `Delay_Resp` `logMessageInterval` | Preferred period              | MAY carry the timeTransmitter port's preferred period rather than `0x7F` (negotiated rates are forbidden) |
 
 ## 3. Clock Requirements, Forbidden Options, and Interoperability (D912)
 

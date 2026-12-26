@@ -2945,11 +2945,16 @@ mod tests {
         guest
             .say(serde_json::json!({"type":"delegate_to_friend","friend":"nobody","name":"bo","scopes":["join"]}))
             .await;
-        assert_eq!(guest.next().await.unwrap()["message"], "delegation denied");
+        let denied = guest.next().await.unwrap();
+        assert_eq!(denied["message"], "delegation denied");
+        // Coded, and the session stays up for the next frame (#32141).
+        assert_eq!(denied["code"], "delegation_failed");
         guest
             .say(serde_json::json!({"type":"delegate_to_friend","friend":"nobody","name":"bo","scopes":["root"]}))
             .await;
-        assert_eq!(guest.next().await.unwrap()["message"], "unknown scope");
+        let unknown = guest.next().await.unwrap();
+        assert_eq!(unknown["message"], "unknown scope");
+        assert_eq!(unknown["code"], "delegation_failed");
     }
 
     #[tokio::test]

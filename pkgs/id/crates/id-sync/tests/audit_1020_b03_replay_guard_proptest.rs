@@ -276,10 +276,7 @@ proptest! {
 #[test]
 fn replay_error_labels_display_and_fault_classification() {
     let all = [
-        (
-            ReplayError::MalformedEnvelope { event_id: [0; 32] },
-            false,
-        ),
+        (ReplayError::MalformedEnvelope { event_id: [0; 32] }, false),
         (
             ReplayError::NotYetValid {
                 issued_at: 20,

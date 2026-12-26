@@ -30,3 +30,14 @@ All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-std
 ```sh
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
 ```
+## Host ABI & Platform Contracts
+
+`crest-tricks` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) across three thin Roc entrypoints backed by `game/Game.roc`:
+
+| Target | Entrypoint | Platform | Program Export |
+| --- | --- | --- | --- |
+| `roc-world` | `program/main.roc` | `../../../examples/roc-world/platform.roc` | `Game.program` |
+| `roc-web-wasm` | `web/main.roc` | `../../../examples/roc-web-wasm/platform.roc` | `Game.program` |
+| `roc-stdio` | `stdio/main.roc` | `../../../examples/roc-stdio/platform.roc` | `Inspect.stdio(Game.program)` (`id-midway-kit`) |
+
+- **Manifest & runtime parity:** `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, `purity = "pure"`, `permissions = []`) matches `game/Game.roc` (`wants = |_m| "{}"`), with zero runtime ABI drift.

@@ -47,3 +47,11 @@ python3 -I pm-stack/alignment-handler/handler.py result \
 The staged verifier intentionally does not start `watch` or send a live
 Slack message. The service is installed by the laptop's next NixOS switch;
 live reliance begins only after the staged run is recorded on issue #6651.
+
+## Scheduled CI
+
+`.github/workflows/pm-stack-tests.yml` (`pm-stack tests`) runs
+`pm-stack/alignment-handler/test_handler.py` nightly at `07:17 UTC`
+(`cron: "17 7 * * *"`) and via `workflow_dispatch`. See
+`doc/fleet-schedule-registry.md` (Surface 4) for the fleet-wide
+scheduled workflow inventory.
