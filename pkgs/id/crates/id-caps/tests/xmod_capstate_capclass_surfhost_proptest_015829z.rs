@@ -34,7 +34,14 @@ proptest! {
             CapStateOptional {
                 granted: opt_granted,
                 reason: None,
-                degrade_note: Some("graceful".to_string()),
+                // Current contract (cap_state.rs `from_json`): a granted
+                // optional clause must not carry a reason or degrade note,
+                // so the note is present only on the ungranted form.
+                degrade_note: if opt_granted {
+                    None
+                } else {
+                    Some("graceful".to_string())
+                },
             },
         );
         let event = CapStateEvent {
