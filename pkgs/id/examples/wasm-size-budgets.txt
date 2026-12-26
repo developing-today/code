@@ -138,7 +138,7 @@ trip-cost 786432 # measured 668275 bytes, 2026-12-25
 twitter 524288 # measured 451916 bytes, 2026-12-25
 tyre-size-compare 720896 # measured 600198 bytes, 2026-12-25
 ups-runtime 655360 # measured 539444 bytes, 2026-12-25
-url-codec 524288 # measured 471864 bytes, 2026-12-25
+url-codec 655360 # measured 539000 bytes, 2026-12-26
 vaultbreak 851968 # measured 735511 bytes, 2026-12-25
 whiteboard 524288 # measured 430359 bytes, 2026-12-25
 wireguard-planner 720896 # measured 623118 bytes, 2026-12-25
