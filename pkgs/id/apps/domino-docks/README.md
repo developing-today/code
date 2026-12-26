@@ -18,9 +18,9 @@ The pure Roc world drives the browser, program and stdio hosts. Snapshots store 
 
 ## Platforms and build
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` at route `/domino-docks` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/domino-docks-web.wasm"`.
+`app.toml` declares `id = "domino-docks"`, `name = "Domino Docks"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/domino-docks"`, and `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:451` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/domino-docks-web.wasm"`.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From this app's directory (`pkgs/id/apps/domino-docks/`) inside `nix develop ./pkgs/id` (each `build.sh` delegates to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh
 roc test game/main.roc        # 15 expect checks in game/Game.roc
