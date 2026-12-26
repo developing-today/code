@@ -178,10 +178,13 @@ proptest! {
         bad_char in prop_oneof![Just('?'), Just('#'), Just(' '), Just('\t'), Just('\n')],
         suffix in "[a-z0-9]{0,6}",
     ) {
-        prop_assert!(RelaySinks::new([format!("{bad_scheme}{host}")]).is_err());
+        let bad_url_1 = format!("{bad_scheme}{host}");
+        prop_assert!(RelaySinks::new([bad_url_1]).is_err());
         prop_assert!(RelaySinks::new([scheme.to_owned()]).is_err());
-        prop_assert!(RelaySinks::new([format!("{scheme}/{host}")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{scheme}{host}/{suffix}{bad_char}x")]).is_err());
+        let bad_url_2 = format!("{scheme}/{host}");
+        prop_assert!(RelaySinks::new([bad_url_2]).is_err());
+        let bad_url_3 = format!("{scheme}{host}/{suffix}{bad_char}x");
+        prop_assert!(RelaySinks::new([bad_url_3]).is_err());
     }
 
     #[test]
