@@ -22,6 +22,7 @@ async function stagePlayer() {
   for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
     await cp(join("platforms", file), join(stage, "try/platforms", file));
   }
+  await cp("platforms/notices", join(stage, "try/platforms/notices"), { recursive: true });
   const web = "../id/examples/roc-web-wasm/web";
   for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
     await cp(join(web, file), join(player, file));
