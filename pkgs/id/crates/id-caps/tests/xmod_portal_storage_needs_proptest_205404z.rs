@@ -50,7 +50,7 @@ proptest! {
         }
 
         let self_res = check_portal_message(&sender, &sender, &world_a, &world_a, 16);
-        prop_assert!(matches!(self_res, Err(PortalRefusal::SenderNotGranted { .. }), "expected SenderNotGranted");
+        prop_assert!(matches!(self_res, Err(PortalRefusal::SenderNotGranted { .. })), "expected SenderNotGranted");
 
         if world_a == world_b {
             return Ok(());
@@ -96,7 +96,7 @@ proptest! {
         prop_assert_eq!(window.admitted(), PORTAL_RATE_LIMIT);
 
         let blocked = window.admit(start_ms + PORTAL_RATE_WINDOW_MS - 1);
-        prop_assert!(matches!(blocked, Err(PortalRefusal::RateLimited { .. }), "expected RateLimited");
+        prop_assert!(matches!(blocked, Err(PortalRefusal::RateLimited { .. })), "expected RateLimited");
         prop_assert_eq!(window.admitted(), PORTAL_RATE_LIMIT);
 
         let next_window = window.admit(start_ms + PORTAL_RATE_WINDOW_MS);
