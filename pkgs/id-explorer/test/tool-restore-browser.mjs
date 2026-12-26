@@ -204,6 +204,7 @@ async function exercise() {
     assert.equal(await page.getByLabel("LEDs in a row").inputValue(), "1");
     assert.equal((await records()).result, ledResult);
 
+    await open("resistor-code");
     // Reset returns to the example without overwriting the saved result or
     // turning an unsubmitted starter value into a new recovery input.
     await page.locator(".tool-form .tool-reset").click();
