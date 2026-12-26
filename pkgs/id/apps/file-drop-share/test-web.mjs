@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
-// Game-mode guidance (GOAL, Challenge and button lines) sits beside the
+// Game-mode guidance (goal, challenge and button lines) sits beside the
 // tool's own answer lines; these checks are about the answer.
-const isAnswer = (line) => !/^(GOAL|Challenge|Buttons):/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
+const isAnswer = (line) =>
+  !/^(GOAL|Challenge|Buttons):|^Goal: \d+ \||^Type play to start/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
+
 const file = new URL("./web/file-drop-share-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 // An independent BLAKE3 reference (hash mode, 32-byte output), written from

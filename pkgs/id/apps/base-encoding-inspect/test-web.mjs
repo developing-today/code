@@ -5,9 +5,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
-// Game-mode guidance (GOAL, Challenge and button lines) sits beside the
-// tool's own answer lines; these checks are about the answer.
-const isAnswer = (line) => !/^(GOAL|Challenge|Buttons):/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
 // A snapshot ends with the panel status line; the body is the app state.
 const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/base-encoding-inspect-web.wasm", import.meta.url);
@@ -66,11 +63,12 @@ function check(command, lines) {
   app.update(1, command);
   const records = app.records();
   assert.equal(records.ok, true, command + ": " + records.message);
-  assert.deepEqual(records.lines.filter(isAnswer), lines, command);
+  // The idle prompt for the decode challenge leads the answer lines.
+  assert.deepEqual(records.lines.filter((line) => !line.startsWith("Decode challenge:")), lines, command);
   assert.equal(snapshotBody(app.snapshot()), command);
   app.update(1, "reset");
   app.restore(command);
-  assert.deepEqual(app.records().lines.filter(isAnswer), lines, command);
+  assert.deepEqual(app.records().lines, lines, command);
   checked++;
 }
 // The issue's worked example, and the fixture's base58 string, which is
@@ -110,7 +108,7 @@ for (const [command, message] of cases) {
   const records = app.records();
   assert.equal(records.ok, false, command);
   assert.equal(records.message, message, command);
-  assert.deepEqual(records.lines.filter(isAnswer), expected(Buffer.from("hello")), command);
+  assert.deepEqual(records.lines, expected(Buffer.from("hello")), command);
   assert.equal(snapshotBody(app.snapshot()), "encode hello");
 }
 app.update(1, "detect aGVsbG8=");
