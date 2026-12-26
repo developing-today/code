@@ -42,11 +42,30 @@ fn arb_record() -> impl Strategy<Value = RemovalVisibility> {
         )
 }
 
+fn arb_record_with_hide() -> impl Strategy<Value = RemovalVisibility> {
+    arb_record().prop_map(|mut record| {
+        // The persisted record carries `#[serde(default,
+        // skip_serializing_if = "Option::is_none")]` on `hide`
+        // (removal_visibility.rs): a non-self-describing binary codec
+        // such as postcard cannot round-trip a skipped field, so the
+        // binary round-trip property applies to records whose hide
+        // directive is present. The `hide: None` form is covered by
+        // the JSON round-trip properties below.
+        if record.hide.is_none() {
+            record.hide = Some(HideDirective {
+                issued_by: "mod".to_owned(),
+                reason: "policy".to_owned(),
+            });
+        }
+        record
+    })
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     #[test]
-    fn postcard_binary_round_trip_preserves_record_and_decision(record in arb_record()) {
+    fn postcard_binary_round_trip_preserves_record_and_decision(record in arb_record_with_hide()) {
         let encoded = postcard::to_allocvec(&record).expect("postcard encode");
         let decoded: RemovalVisibility =
             postcard::from_bytes(&encoded).expect("postcard decode");
