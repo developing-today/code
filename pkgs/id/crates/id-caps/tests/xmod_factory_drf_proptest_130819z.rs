@@ -134,7 +134,7 @@ proptest! {
         let result = verify_factory_discreetness(&used, &declared);
 
         if include_time && !declare_time {
-            prop_assert!(matches!(result, Err(DiscreetnessRefusal::UndeclaredUse { .. })));
+            prop_assert!(matches!(result, Err(DiscreetnessRefusal::UndeclaredUse { .. })), "expected UndeclaredUse refusal");
         } else if include_fetch {
             prop_assert!(result.is_err());
             prop_assert!(sense_key_projection(&partition).is_err());
@@ -173,7 +173,7 @@ proptest! {
             &root_sk, &grantor_sk, &holder_b, "tenant-b", pool, 60_000, 1, 20,
         );
 
-        let window = LocalLeaseWindow::at(1_000, 60_000);
+        let window = LocalLeaseWindow::new(1_000, 60_000).unwrap();
         let fence = LeaseFence::new(1);
         sched
             .register_tenant(
