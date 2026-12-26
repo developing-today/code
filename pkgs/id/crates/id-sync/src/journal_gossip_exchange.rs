@@ -153,11 +153,11 @@ pub struct GossipPeer {
     follows: BTreeSet<[u8; 32]>,
 }
 
-fn key(journal: &JournalId) -> [u8; 32] {
+const fn key(journal: &JournalId) -> [u8; 32] {
     *journal.content_id().digest()
 }
 
-fn journal_from(digest: [u8; 32]) -> JournalId {
+const fn journal_from(digest: [u8; 32]) -> JournalId {
     use id_core::id_shape::{ContentId, HashProfile};
     id_core::signed_envelope::EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,
@@ -342,9 +342,7 @@ mod tests {
         GossipRecord::Fence(WriterKeyFence {
             journal_id: journal_from([journal; 32]),
             scope_digest: [9; 32],
-            fenced_writer_key: SigningKey::from_bytes(&[1; 32])
-                .verifying_key()
-                .to_bytes(),
+            fenced_writer_key: SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes(),
             fenced_after_seq: seq,
         })
     }
@@ -359,7 +357,12 @@ mod tests {
 
     /// Runs the exchange to quiet through encoded bytes and returns how
     /// many messages crossed the wire, with the summed reports.
-    fn run(a: &mut GossipLog, pa: &GossipPeer, b: &mut GossipLog, pb: &GossipPeer) -> (usize, HandleReport) {
+    fn run(
+        a: &mut GossipLog,
+        pa: &GossipPeer,
+        b: &mut GossipLog,
+        pb: &GossipPeer,
+    ) -> (usize, HandleReport) {
         let mut to_b = vec![pa.open(a).encode().unwrap()];
         let mut to_a: Vec<Vec<u8>> = Vec::new();
         let mut sent = 1;
@@ -391,7 +394,10 @@ mod tests {
                 total.rejected += report.rejected;
             }
         }
-        assert!(to_a.is_empty() && to_b.is_empty(), "the exchange went quiet");
+        assert!(
+            to_a.is_empty() && to_b.is_empty(),
+            "the exchange went quiet"
+        );
         (sent, total)
     }
 
@@ -456,9 +462,12 @@ mod tests {
         };
         let bytes = message.encode().unwrap();
         assert_eq!(GossipMessage::decode(&bytes).unwrap(), message);
-        let mut trailing = bytes.clone();
+        let mut trailing = bytes;
         trailing.push(0);
-        assert_eq!(GossipMessage::decode(&trailing), Err(ExchangeError::Malformed));
+        assert_eq!(
+            GossipMessage::decode(&trailing),
+            Err(ExchangeError::Malformed)
+        );
         assert_eq!(GossipMessage::decode(&[9]), Err(ExchangeError::Malformed));
         let huge = vec![0; MAX_MESSAGE_BYTES + 1];
         assert_eq!(
