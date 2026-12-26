@@ -38,6 +38,7 @@ export function presenceClient(send, {now=Date.now, uuid=()=>globalThis.crypto?.
 }
 
 const PERSONAL_ID = /^u-[a-f0-9]{64}$/;
+const GUEST_SENTINEL = "u-" + "0".repeat(64);
 
 /**
  * Returns true when running inside the Launchpad Store modal iframe (`/try/store/`).
@@ -54,9 +55,11 @@ export function isEmbeddedInStore(env = globalThis) {
     return false;
   }
   if (!parent || parent === win) return false;
-  const origin = win.location?.origin ?? "";
+  const rawOrigin = win.location?.origin ?? "";
+  const origin = rawOrigin === "null" ? "" : rawOrigin;
   try {
-    const parentOrigin = parent.location?.origin;
+    const rawParentOrigin = parent.location?.origin;
+    const parentOrigin = rawParentOrigin === "null" ? "" : rawParentOrigin;
     const parentPath = parent.location?.pathname;
     if (typeof parentPath === "string" && (!origin || !parentOrigin || parentOrigin === origin)) {
       return parentPath === "/try/store" || parentPath.startsWith("/try/store/");
@@ -122,8 +125,22 @@ export function startPlayerPresence({
     return { active: false, ready: Promise.resolve({ mode: "skipped" }), stop() {} };
   }
   let stopped = false;
+  let sessionClosed = false;
   let timer = null;
   let session = null;
+
+  function clearTimer() {
+    if (timer !== null && typeof clearIntervalImpl === "function") {
+      clearIntervalImpl(timer);
+      timer = null;
+    }
+  }
+
+  function closeSessionLocally() {
+    sessionClosed = true;
+    clearTimer();
+    session = null;
+  }
 
   async function sendStore(command) {
     const res = await fetchImpl(apiPath, {
@@ -133,22 +150,41 @@ export function startPlayerPresence({
       body: JSON.stringify(command),
       keepalive: command.op === "leave" || command.op === "open",
     });
-    if (!res?.ok) return null;
-    return res.json().catch(() => null);
+    if (!res?.ok) {
+      const status = Number(res?.status);
+      if (status >= 400 && status < 500 && status !== 429) {
+        if (command.op === "ping") closeSessionLocally();
+        return { applied: false };
+      }
+      return null;
+    }
+    const data = await res.json().catch(() => null);
+    if (command.op === "ping" && data?.applied === false) {
+      closeSessionLocally();
+    }
+    return data;
   }
 
   const ready = (async () => {
     let owner = null;
     try {
       const res = await fetchImpl(profilePath, { cache: "no-store" });
-      if (res?.ok) {
-        const profile = await res.json().catch(() => null);
-        if (typeof profile?.id === "string" && PERSONAL_ID.test(profile.id)) {
-          owner = profile.id;
-        }
+      if (stopped) return { mode: "stopped" };
+      if (!res?.ok) return { mode: "error" };
+      const profile = await res.json();
+      if (stopped) return { mode: "stopped" };
+      if (profile === null || typeof profile !== "object" || Array.isArray(profile)) {
+        return { mode: "error" };
+      }
+      if (
+        typeof profile.id === "string" &&
+        profile.id !== GUEST_SENTINEL &&
+        PERSONAL_ID.test(profile.id)
+      ) {
+        owner = profile.id;
       }
     } catch {
-      return { mode: "error" };
+      return { mode: stopped ? "stopped" : "error" };
     }
     if (stopped) return { mode: "stopped" };
     if (owner) {
@@ -157,9 +193,9 @@ export function startPlayerPresence({
       try {
         await session.ping();
       } catch {}
-      if (!stopped && typeof setIntervalImpl === "function") {
+      if (!stopped && !sessionClosed && session && typeof setIntervalImpl === "function") {
         timer = setIntervalImpl(() => {
-          if (!stopped && session) session.ping().catch(() => {});
+          if (!stopped && !sessionClosed && session) session.ping().catch(() => {});
         }, intervalMs);
       }
       return { mode: "presence", owner };
@@ -173,10 +209,7 @@ export function startPlayerPresence({
   function stop() {
     if (stopped) return;
     stopped = true;
-    if (timer !== null && typeof clearIntervalImpl === "function") {
-      clearIntervalImpl(timer);
-      timer = null;
-    }
+    clearTimer();
     const activeSession = session;
     session = null;
     if (activeSession) activeSession.leave().catch(() => {});

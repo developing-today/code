@@ -4324,7 +4324,6 @@ document.addEventListener("visibilitychange",()=>{
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{
-  playerPresence?.stop();
   activity?.flush();
   if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
   void flushRunToServer({ keepalive: true });
@@ -4340,4 +4339,5 @@ for (const tabBtn of document.querySelectorAll("#session-tabs button[data-sessio
     }
   };
 }
+window.addEventListener("pagehide",()=>{ playerPresence?.stop(); });
 start().catch(fail);

@@ -1893,7 +1893,7 @@ function browse(prefer = app.snapshot()) {
     if (isFeatured) b.classList.add("featured-card");
     const art = artwork(x,true);
     if (isFeatured) art.append(el("span",null,"preview-strip"));
-    const label = el("span");
+    const label = el("span", null, "card-label");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
       x.kind === "platform" ? "Browser platform" :
       x.kind === "cartridge-machine" ? "Cartridge machine" :
@@ -1959,15 +1959,21 @@ function facts(rows,cls="facts") {
 }
 // BEGIN_STATS_HELPERS
 const STATS_FOOTNOTE = "Unique users count signed-in accounts. Total opens include guests. Hours played are server-timed from active sessions (90-second lease window). Public replays count consented finished runs.";
-function formatStatCount(value) {
+function cleanStatCount(value) {
   const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) return "0";
-  return Math.round(n).toLocaleString("en-US");
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n);
+}
+function cleanPlayHours(hours) {
+  const n = Number(hours);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n * 10) / 10;
+}
+function formatStatCount(value) {
+  return cleanStatCount(value).toLocaleString("en-US");
 }
 function formatPlayHours(hours) {
-  const n = Number(hours);
-  if (!Number.isFinite(n) || n <= 0) return "0h";
-  const rounded = Math.round(n * 10) / 10;
+  const rounded = cleanPlayHours(hours);
   return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)) + "h";
 }
 const statRows = x => [
@@ -1983,17 +1989,38 @@ const statRows = x => [
 function cardStatsSummary(x) {
   if (!x) return "";
   const parts = [];
-  const active = Number(x.active ?? 0);
-  const opens = Number(x.opens ?? 0);
-  const users = Number(x.users ?? 0);
-  const playHours = Number(x.playHours ?? 0);
-  const replays = Number(x.replays ?? 0);
+  const active = cleanStatCount(x.active);
+  const opens = cleanStatCount(x.opens);
+  const users = cleanStatCount(x.users);
+  const playHours = cleanPlayHours(x.playHours);
+  const replays = cleanStatCount(x.replays);
   if (active > 0) parts.push(formatStatCount(active) + " live");
   if (opens > 0) parts.push(formatStatCount(opens) + (opens === 1 ? " open" : " opens"));
   else if (users > 0) parts.push(formatStatCount(users) + (users === 1 ? " user" : " users"));
   if (playHours > 0) parts.push(formatPlayHours(playHours) + " played");
   if (replays > 0) parts.push(formatStatCount(replays) + (replays === 1 ? " replay" : " replays"));
   return parts.slice(0, 3).join(" · ");
+}
+function syncCardStats(cardBtn, x, createEl) {
+  if (!cardBtn) return;
+  const summary = cardStatsSummary(x);
+  let statNode = cardBtn.querySelector(".card-stats");
+  if (summary) {
+    if (!statNode) {
+      const make = createEl ?? el;
+      statNode = make("small", summary, "card-stats");
+      const label =
+        cardBtn.querySelector(".card-label") ??
+        [...(cardBtn.children ?? [])].find(
+          node => node.tagName === "SPAN" && !node.classList?.contains("star"),
+        );
+      label?.append(statNode);
+    } else {
+      statNode.textContent = summary;
+    }
+  } else {
+    statNode?.remove();
+  }
 }
 // END_STATS_HELPERS
 const otherHosts = {
@@ -2873,20 +2900,7 @@ async function start() {
         for (const k of ["active","users","opens","playHours","replays","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
         const cardBtn = [...$("#cards").children].find(node => node.dataset?.id === x.id);
-        if (cardBtn) {
-          const summary = cardStatsSummary(x);
-          let statNode = cardBtn.querySelector(".card-stats");
-          if (summary) {
-            if (!statNode) {
-              statNode = el("small", summary, "card-stats");
-              cardBtn.querySelector("span")?.append(statNode);
-            } else {
-              statNode.textContent = summary;
-            }
-          } else {
-            statNode?.remove();
-          }
-        }
+        syncCardStats(cardBtn, x);
       }
     },
     onError(error) {
