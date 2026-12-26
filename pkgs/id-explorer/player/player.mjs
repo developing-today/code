@@ -22,6 +22,7 @@ import { classics } from "./club/classics.mjs";
 import { mountGarden } from "./club/garden.mjs";
 import { installPair } from "./club/pair.mjs";
 import { hasOverride } from "../community/target.mjs";
+import { startPlayerPresence } from "../community/presence.mjs";
 import { installHold, installArcade, installThrust, getHoldMode, setHoldMode, isHoldCapable } from "./hold.mjs";
 import { installFlight } from "./club/flight.mjs";
 import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
@@ -393,7 +394,7 @@ const motion = playable ? createMotion(id) : null;
 const verticalFlight=()=>immersive && illustrated && (id==="asteroids" || id==="pacifism") &&
   innerHeight>innerWidth*1.3;
 const drawClassic = classic ? atlas(id,input,verticalFlight) : null;
-let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory;
+let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory, playerPresence;
 let browsing = false, trail;
 function moveGuest(seat,key) {
   app.update(seat,key);
@@ -3577,6 +3578,7 @@ async function start() {
     const main=document.querySelector("main");
     await mountGarden(main);
     if(!immersive && !hasOverride(new URL(location.href).searchParams)) identity(main,id);
+    playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
     return;
   }
   if (id==="midway" && !edition) {
@@ -3600,6 +3602,7 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
+  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   const directGame=(window===window.top || storePlayer()) && !hasOverride(presentation) &&
     !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
     (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
@@ -4321,6 +4324,7 @@ document.addEventListener("visibilitychange",()=>{
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{
+  playerPresence?.stop();
   activity?.flush();
   if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
   void flushRunToServer({ keepalive: true });

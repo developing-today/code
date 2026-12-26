@@ -6,6 +6,7 @@ import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
+import { publicReplayCounts } from "./runs.mjs";
 
 export const GENRE_CATALOG = Object.freeze([
   "action", "action-roguelike", "adventure", "arcade", "automation",
@@ -1032,7 +1033,7 @@ async function parse(request, actor) {
   let c;
   try { c = JSON.parse(body + decoder.decode()); } catch {}
   check(typeof c?.op === "string","Invalid command");
-  check(!actor.guest || c.op === "download", "Sign in to change the catalog.", 403);
+  check(!actor.guest || c.op === "download" || c.op === "open", "Sign in to change the catalog.", 403);
   if (c.op !== "publish" && c.op !== "prepare") return c;
   const filename = text(c.filename,180,"filename",true);
   check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
@@ -1079,8 +1080,10 @@ export async function authenticateStoreToken(storage, authorizationHeader) {
 // Schema setup and seed indexing belong to the Durable Object lifetime.
 // The authenticated actor and request bindings remain request-local.
 const catalogs = new WeakMap();
+const replayRefreshes = new WeakSet();
+const REPLAY_COUNTS_TTL = 5 * 60_000;
 
-export async function storeResponse(request, storage, actor, assets, bucket) {
+export async function storeResponse(request, storage, actor, assets, bucket, options = {}) {
   const headers = {"cache-control":"private, no-store","x-content-type-options":"nosniff",
     "content-security-policy":"default-src 'none'; sandbox"};
   try {
@@ -1096,6 +1099,21 @@ export async function storeResponse(request, storage, actor, assets, bucket) {
     }
     if (request.method === "GET") {
       checkTokenScope(actor, "GET");
+      const nowFn = typeof options?.now === "function" ? options.now : Date.now;
+      const replayTtlMs = Number.isFinite(options?.replayTtlMs) ? options.replayTtlMs : REPLAY_COUNTS_TTL;
+      if (options?.graph && catalog.replayCountsStale(nowFn(), replayTtlMs) && !replayRefreshes.has(storage)) {
+        replayRefreshes.add(storage);
+        const refreshTask = Promise.resolve()
+          .then(() => publicReplayCounts(options.graph))
+          .then((counts) => {
+            storage.transactionSync(() => catalog.setReplayCounts(counts, nowFn()));
+          })
+          .catch(() => {})
+          .finally(() => {
+            replayRefreshes.delete(storage);
+          });
+        if (typeof options?.waitUntil === "function") options.waitUntil(refreshTask);
+      }
       const reqUrl = new URL(request.url);
       if (reqUrl.searchParams.get("discovery") === "1") {
         const host = reqUrl.searchParams.get("host");
@@ -1112,6 +1130,14 @@ export async function storeResponse(request, storage, actor, assets, bucket) {
     }
     const command = await parse(request, actor);
     checkTokenScope(actor, command.op);
+    if (command.op === "open") {
+      if (typeof options?.admitOpen === "function") {
+        const bucketKey = request.headers.get("x-catalog-bucket") || actor.id;
+        check(options.admitOpen(bucketKey), "Take a short break and try again in a minute.", 429);
+      }
+      const result = storage.transactionSync(() => catalog.open(command.id));
+      return Response.json(result, { headers });
+    }
     if (command.op === "prepare") {
       check(bucket, "Large uploads unavailable.", 503);
       await scheduleSweep(storage);

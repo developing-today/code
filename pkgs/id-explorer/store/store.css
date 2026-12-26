@@ -404,20 +404,46 @@ h1 {
 .actions input {
   width: 88px;
 }
+.usage-stats {
+  margin: 14px 0 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+}
 .stats,
 .facts {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 14px;
 }
 .stats {
-  padding: 20px 0 0;
-  border-top: 1px solid var(--border);
-  margin-top: 9px;
+  padding: 0;
+  border-top: 0;
+  margin-top: 0;
+}
+.stats dt {
+  font-size: 0.78rem;
+  color: var(--muted);
 }
 .stats dd {
-  font-size: 1.5625rem;
+  font-size: 1.375rem;
   font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+.stats-note {
+  display: block;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.card-stats {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .facts {
@@ -589,7 +615,7 @@ dialog::backdrop {
 }
 @media (max-width: 920px) {
   .stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 740px) {
@@ -671,11 +697,15 @@ dialog::backdrop {
   #detail > .art {
     height: 158px;
   }
+  .usage-stats {
+    padding: 12px;
+  }
   .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 9px;
   }
   .stats dd {
-    font-size: 1.25rem;
+    font-size: 1.1875rem;
   }
   .actions button {
     font-size: 0.875rem;

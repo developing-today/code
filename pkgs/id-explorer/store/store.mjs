@@ -104,7 +104,7 @@ let accounts = false, hasCommunity = false;
 async function api(command, signal) {
   const res = await fetch(community ? "./api?community=1" : "./api", command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
-    keepalive:command.op === "leave",
+    keepalive:command.op === "leave" || command.op === "open",
   } : {cache:"no-store",signal});
   signal?.throwIfAborted();
   if (!command && !signal) hasCommunity = res.headers.get("X-Launchpad-Curation") === "enabled";
@@ -1904,6 +1904,8 @@ function browse(prefer = app.snapshot()) {
     label.append(titleRow);
     appendCardBadges(label, x, { includeVerified: true });
     label.append(subtitle);
+    const statSummary = cardStatsSummary(x);
+    if (statSummary) label.append(el("small", statSummary, "card-stats"));
     b.append(art, label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));
@@ -1955,7 +1957,45 @@ function facts(rows,cls="facts") {
   }
   return dl;
 }
-const statRows = x=>[["Downloads",x.downloads],["Users",x.users],["Active now",x.active],["Peak active",x.peak],["Peak in one shard",x.shardPeak]];
+// BEGIN_STATS_HELPERS
+const STATS_FOOTNOTE = "Unique users count signed-in accounts. Total opens include guests. Hours played are server-timed from active sessions (90-second lease window). Public replays count consented finished runs.";
+function formatStatCount(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  return Math.round(n).toLocaleString("en-US");
+}
+function formatPlayHours(hours) {
+  const n = Number(hours);
+  if (!Number.isFinite(n) || n <= 0) return "0h";
+  const rounded = Math.round(n * 10) / 10;
+  return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)) + "h";
+}
+const statRows = x => [
+  ["Unique users", formatStatCount(x?.users)],
+  ["Total opens", formatStatCount(x?.opens)],
+  ["Hours played", formatPlayHours(x?.playHours)],
+  ["Public replays", formatStatCount(x?.replays)],
+  ["Active now", formatStatCount(x?.active)],
+  ["Peak active", formatStatCount(x?.peak)],
+  ["Peak in one shard", formatStatCount(x?.shardPeak)],
+  ["Downloads", formatStatCount(x?.downloads)],
+];
+function cardStatsSummary(x) {
+  if (!x) return "";
+  const parts = [];
+  const active = Number(x.active ?? 0);
+  const opens = Number(x.opens ?? 0);
+  const users = Number(x.users ?? 0);
+  const playHours = Number(x.playHours ?? 0);
+  const replays = Number(x.replays ?? 0);
+  if (active > 0) parts.push(formatStatCount(active) + " live");
+  if (opens > 0) parts.push(formatStatCount(opens) + (opens === 1 ? " open" : " opens"));
+  else if (users > 0) parts.push(formatStatCount(users) + (users === 1 ? " user" : " users"));
+  if (playHours > 0) parts.push(formatPlayHours(playHours) + " played");
+  if (replays > 0) parts.push(formatStatCount(replays) + (replays === 1 ? " replay" : " replays"));
+  return parts.slice(0, 3).join(" · ");
+}
+// END_STATS_HELPERS
 const otherHosts = {
   "roc-world":"Plaza world", "roc-stdio":"Terminal", "roc-html":"HTML",
   "roc-gemini":"Gemini", "roc-gopher":"Gopher", "roc-telnet":"Telnet", "roc-ssh":"SSH",
@@ -2208,6 +2248,10 @@ function show() {
     }
   }
   body.append(actions);
+  const usageStrip = el("section", null, "usage-stats");
+  usageStrip.setAttribute("aria-label", "Usage statistics");
+  usageStrip.append(facts(statRows(x), "stats"), el("small", STATS_FOOTNOTE, "stats-note"));
+  body.append(usageStrip);
   const review = modeGuide(x);
   if (review) body.append(review);
   const guide = el("details",null,"game-guide");
@@ -2297,7 +2341,7 @@ function show() {
   }
   if (!x.hidden && !named) body.append(launchGuide(x));
   body.append(social);
-  info.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
+  info.append(names);
   info.append(el("h2","Compatibility"));
   const declared = x.namespace==="id" ? x.platforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : x.platforms;
   if (declared.length) {
@@ -2507,6 +2551,7 @@ async function launch(x,shard) {
   $("#player").showModal();
   if ($("#player").classList.contains("immersive")) enterGameFullscreen();
   if (session) await ping(session);
+  else api({op:"open",id:x.id}).catch(()=>{});
 }
 function leave(hidden = false) {
   if (!playerActive) return;
@@ -2825,8 +2870,23 @@ async function start() {
       if (!x) return;
       const latest = snapshot.listings.find(row=>row.id === x.id);
       if (latest && selected() === x) {
-        for (const k of ["active","users","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
+        for (const k of ["active","users","opens","playHours","replays","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
+        const cardBtn = [...$("#cards").children].find(node => node.dataset?.id === x.id);
+        if (cardBtn) {
+          const summary = cardStatsSummary(x);
+          let statNode = cardBtn.querySelector(".card-stats");
+          if (summary) {
+            if (!statNode) {
+              statNode = el("small", summary, "card-stats");
+              cardBtn.querySelector("span")?.append(statNode);
+            } else {
+              statNode.textContent = summary;
+            }
+          } else {
+            statNode?.remove();
+          }
+        }
       }
     },
     onError(error) {
