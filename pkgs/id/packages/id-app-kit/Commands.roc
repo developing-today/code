@@ -33,6 +33,12 @@ Commands := {}.{
         }
     }
 
+    ## The model with `ok` off and `message` set: a refused command.
+    fail = |model, message| { ..model, ok: Bool.False, message }
+
+    ## The model with `ok` on and `message` set: a command that worked.
+    succeed = |model, message| { ..model, ok: Bool.True, message }
+
     ## The whole `update` of a one-calculation app: read `raw` as `read`
     ## does, answer the over-long, multi-line and help cases on the model's
     ## `ok` and `message`, and hand the rest to the app's own steps:

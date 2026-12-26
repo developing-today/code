@@ -89,7 +89,9 @@ test("SyncCoord.own and advance execute a single SELECT per call and match persi
     { author: "author-b", next_seq: 2, head: "event-b1" },
     { author: "author-a", next_seq: 4, head: "event-a3" },
   ]);
-  assert.equal(selectCount, 1, "advance() should perform only one SELECT");
+  // One for the coordinator row, one for the stored entries it diffs
+  // against, so only changed authors are written (#30582).
+  assert.equal(selectCount, 2, "advance() should perform two SELECTs");
   assert.equal(advanced.started_ms, 2000);
   assert.equal(advanced.updated_ms, 2050);
   assert.deepEqual(advanced, coord.get("peer-a"));

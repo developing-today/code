@@ -683,7 +683,10 @@ mod tests {
 
     #[test]
     fn unstuff_gopher_text_round_trips_and_rejects_unterminated_input() {
-        assert_eq!(unstuff_gopher_text(&dot_stuff_gopher_text("")), Some(String::new()));
+        assert_eq!(
+            unstuff_gopher_text(&dot_stuff_gopher_text("")),
+            Some(String::new())
+        );
 
         let sample = "Header\n.leading-dot\n..double-dot\nplain line";
         let stuffed = dot_stuff_gopher_text(sample);

@@ -40,6 +40,6 @@ fn every_error_variant_maps_to_expected_class_and_non_empty_display() {
 
     for (err, expected_class) in cases {
         assert_eq!(err.class(), expected_class);
-        assert!(!err.to_string().is_empty());
+        assert_ne!(err.to_string(), "");
     }
 }

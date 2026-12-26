@@ -12,8 +12,11 @@ Each package also gets a capability tier (#26112): ``zero-dependency`` for
 documented pure packages, ``pure`` for undocumented packages with no external
 imports, ``platform`` when a dependency reaches a platform root
 (``world``/``pf``/``platform``), and ``external`` for any other dependency.
-The tier is reported, not enforced, except that documented zero-dependency
-packages still fail on any dependency at all.
+The tier is reported, and a caller can pin it per package with
+``--require-tier PACKAGE=TIER`` (repeatable): a missing package or a
+tier mismatch is a violation, so a package silently gaining a platform
+or external dependency fails the audit instead of merely relabelling.
+Documented zero-dependency packages still fail on any dependency at all.
 """
 import argparse
 import json
@@ -28,6 +31,11 @@ ZERO_DEPENDENCY_KIT = frozenset({
     "id-rpg-core", "id-economy", "id-social", "id-roguelike", "id-replay-overlay", "id-utility-kit",
 })
 REQUIRED_ZERO_DEPENDENCY = frozenset({"id-sim-sdk"})
+# A kit member may import the kit's own zero-dependency base, id-foundation,
+# instead of copying its primitives (#32030). The base itself stays strictly
+# zero-dependency, so a kit member's whole closure still has no external import.
+KIT_BASE = ("id-foundation", "../id-foundation/package.roc")
+KIT_BASE_ALIAS = re.compile(r'\b([a-zA-Z_]\w*)\s*:\s*"\.\./id-foundation/package\.roc"')
 ZERO_DEPENDENCY = re.compile(r"\bzero[- ]dependenc(?:y|ies)\b", re.I)
 # Keep newlines so tokens hidden in comments/strings cannot become imports
 # and diagnostics can point to the exact offending line.
@@ -37,6 +45,7 @@ IMPORT = re.compile(r'(?m)^[ \t]*import[ \t]+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|""
 ALIAS = re.compile(r"\b([a-zA-Z_]\w*)\s*:")
 NON_SOURCE = frozenset({"test", "tests", "dist", "target", "build"})
 PLATFORM_ROOTS = frozenset({"world", "pf", "platform"})
+TIERS = ("zero-dependency", "pure", "platform", "external")
 DEPENDENCY_ROOT = re.compile(r"(?:package alias |import )([A-Za-z_]\w*)")
 
 
@@ -81,8 +90,12 @@ def inspect_packages(root):
         aliases = ALIAS.findall(header.group(2))
         if header.group(2).strip() and not aliases:
             aliases = ["<unparsed package dependency>"]
+        kit_base = set()
+        if folder.name in ZERO_DEPENDENCY_KIT and folder.name != KIT_BASE[0]:
+            kit_base = set(KIT_BASE_ALIAS.findall(source[header.start(2):header.end(2)]))
         for alias in aliases:
-            dependencies.append(f"{manifest.name}: package alias {alias}")
+            if alias not in kit_base:
+                dependencies.append(f"{manifest.name}: package alias {alias}")
         for path in sorted(folder.rglob("*.roc")):
             rel = path.relative_to(folder)
             if any(part.startswith(".") or part in NON_SOURCE for part in rel.parts[:-1]):
@@ -94,6 +107,8 @@ def inspect_packages(root):
                 continue
             for match in IMPORT.finditer(code):
                 name = match.group(1)
+                if name.split(".")[0] in kit_base:
+                    continue
                 if re.fullmatch(r"[A-Z]\w*", name) and (
                     name in exposed
                     or (path.parent / (name + ".roc")).is_file()
@@ -118,10 +133,25 @@ def parse_args(argv=None):
     parser.add_argument("--json", action="store_true", help="emit a single structured report")
     parser.add_argument("--require-zero-dependency", action="append", default=[],
                         metavar="PACKAGE", help="require a clean documented package; repeat as needed")
+    parser.add_argument("--require-tier", action="append", default=[],
+                        metavar="PACKAGE=TIER",
+                        help="pin a package to a capability tier "
+                             f"({'/'.join(TIERS)}); repeat as needed")
     args = parser.parse_args(argv)
     for name in args.require_zero_dependency:
         if re.fullmatch(r"id-[a-z0-9]+(?:-[a-z0-9]+)*", name) is None:
             parser.error("--require-zero-dependency expects a lower-kebab-case id-* package name")
+    pins = {}
+    for raw in args.require_tier:
+        name, sep, tier = raw.partition("=")
+        if not sep or re.fullmatch(r"id-[a-z0-9]+(?:-[a-z0-9]+)*", name) is None \
+                or tier not in TIERS:
+            parser.error("--require-tier expects PACKAGE=TIER with a "
+                         "lower-kebab-case id-* package and a known tier")
+        if name in pins and pins[name] != tier:
+            parser.error(f"--require-tier pins {name} to conflicting tiers")
+        pins[name] = tier
+    args.require_tier = sorted(pins.items())
     return args
 
 
@@ -150,11 +180,27 @@ def required_package_findings(rows, additional=()):
     return findings
 
 
+def required_tier_findings(rows, pins=()):
+    """List pinned packages that are missing or in the wrong tier."""
+    by_name = {name: (label, dependencies) for name, label, dependencies in rows}
+    findings = []
+    for name, tier in pins:
+        if name not in by_name:
+            findings.append(f"{name}: required tier package is missing (pinned {tier})")
+        else:
+            actual = package_tier(*by_name[name])
+            if actual != tier:
+                findings.append(f"{name}: expected tier {tier}, found {actual}")
+    return findings
+
+
 def main(argv=None):
     args = parse_args(argv)
     root = Path(__file__).resolve().parents[1] / "packages"
     rows, scan_findings = inspect_packages(root)
-    violations = [*scan_findings, *required_package_findings(rows, args.require_zero_dependency)]
+    violations = [*scan_findings,
+                  *required_package_findings(rows, args.require_zero_dependency),
+                  *required_tier_findings(rows, args.require_tier)]
     if args.json:
         report = {
             "format": "id.roc-package-import-policy.v1",

@@ -62,6 +62,30 @@ Summary := {}.{
     ## True when value lies inclusively within [stats.low, stats.high].
     contains : Stats, U64 -> Bool
     contains = |stats, value| value >= stats.low and value <= stats.high
+
+    ## True when stats represent a single observed sample (count == 1).
+    is_single : Stats -> Bool
+    is_single = |stats| stats.count == 1
+
+    ## Floor integer mean (`total / count`), returning ZeroDenominator when count == 0.
+    mean_floor : Stats -> Try(U64, [ZeroDenominator])
+    mean_floor = |stats| if stats.count == 0 { Err(ZeroDenominator) } else { Ok(stats.total / stats.count) }
+
+    ## Clamp `value` inclusively to the observed [low, high] extrema.
+    clamp : Stats, U64 -> U64
+    clamp = |stats, value| {
+        if value < stats.low {
+            stats.low
+        } else if value > stats.high {
+            stats.high
+        } else {
+            value
+        }
+    }
+
+    ## True when the observed [low, high] extrema of `a` and `b` overlap.
+    overlaps : Stats, Stats -> Bool
+    overlaps = |a, b| a.low <= b.high and b.low <= a.high
 }
 
 add : Try(Summary.Stats, [Overflow]), U64 -> Try(Summary.Stats, [Overflow])
@@ -104,4 +128,40 @@ expect match Summary.collect([18446744073709551614, 18446744073709551615]) {
 expect match Summary.collect([100, 100, 100]) {
     Ok(stats) => Summary.is_uniform(stats) and Summary.span(stats) == 0 and Summary.midpoint(stats) == 100
     Err(_) => Bool.False
+}
+expect {
+    single = Summary.one(42)
+    Summary.is_single(single)
+    and Summary.clamp(single, 10) == 42
+    and Summary.clamp(single, 99) == 42
+    and (match Summary.mean_floor(single) {
+        Ok(value) => value == 42
+        Err(_) => Bool.False
+    })
+}
+
+expect match Summary.collect([10, 15, 21]) {
+    Ok(stats) =>
+        !Summary.is_single(stats)
+        and Summary.clamp(stats, 5) == 10
+        and Summary.clamp(stats, 16) == 16
+        and Summary.clamp(stats, 50) == 21
+        and (match Summary.mean_floor(stats) {
+            Ok(value) => value == 15
+            Err(_) => Bool.False
+        })
+    Err(_) => Bool.False
+}
+
+expect match Summary.mean_floor({ count: 0, total: 0, low: 0, high: 0 }) {
+    Err(ZeroDenominator) => Bool.True
+    Ok(_) => Bool.False
+}
+
+expect match (Summary.collect([10, 20]), Summary.collect([20, 30]), Summary.collect([25, 35])) {
+    (Ok(a), Ok(b), Ok(c)) =>
+        Summary.overlaps(a, b)
+        and Summary.overlaps(b, c)
+        and !Summary.overlaps(a, c)
+    _ => Bool.False
 }

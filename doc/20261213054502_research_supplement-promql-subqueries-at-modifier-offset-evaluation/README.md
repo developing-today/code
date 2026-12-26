@@ -51,3 +51,8 @@ A subquery evaluates an instant query across a specified `<range>` at a step `<r
 
 - [Querying Basics -- Prometheus Documentation](https://prometheus.io/docs/prometheus/latest/querying/basics/)
 - [Introducing the `@` Modifier -- Prometheus Blog](https://prometheus.io/blog/2021/02/18/introducing-the-@-modifier/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | `topk()` dashboard plots dozens of series instead of `k` | `topk()` re-evaluates membership independently at each range-query step | Anchor the ranking filter with `@ end()` or `@ start()` so the series set stays fixed across steps |
+  | PromQL parse errors with `@` or `offset` | Placing `@ <ts>` or `offset <dur>` after an aggregation like `sum(...)` | Attach `@` and `offset` directly to the vector selector, range selector, or subquery |
+  | Query engine CPU/memory spikes on ad-hoc subqueries | Fine `<resolution>` over a long `<range>` inside a range query or nested subquery | Materialize the inner instant expression as a recording rule and query the recorded series |

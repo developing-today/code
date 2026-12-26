@@ -10,7 +10,7 @@
 //! working directory is not visible here, so a job with no `--cwd` is
 //! not checked.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const PRIMARY_OK_ENV: &str = "LAPTOP_AGENT_PRIMARY_OK";
 
@@ -41,8 +41,20 @@ const MUTATING: &[&str] = &[
     "worktree",
 ];
 
+fn canonicalize_existing_ancestor(dir: &Path) -> Option<PathBuf> {
+    if let Ok(canon) = dir.canonicalize() {
+        return Some(canon);
+    }
+    for ancestor in dir.ancestors().skip(1) {
+        if let Ok(canon) = ancestor.canonicalize() {
+            return Some(canon);
+        }
+    }
+    None
+}
+
 pub fn is_primary_checkout(dir: &Path) -> bool {
-    let Ok(dir) = dir.canonicalize() else {
+    let Some(dir) = canonicalize_existing_ancestor(dir) else {
         return false;
     };
 
@@ -74,32 +86,57 @@ pub fn check_job(cwd: Option<&str>, words: &[String]) -> Result<(), String> {
             "refusing to run a job in primary checkout {dir} (use a worktree, or {PRIMARY_OK_ENV}=1)"
         ));
     }
-    if let Some((sub, target)) = git_mutation(words) {
-        let base = target.or(cwd);
-        if let Some(dir) = base
-            && is_primary_checkout(Path::new(dir))
-        {
-            return Err(format!(
-                "refusing git {sub} against primary checkout {dir} (use a worktree, or {PRIMARY_OK_ENV}=1)"
-            ));
+    if let Some((sub, targets)) = git_mutation_targets(words, cwd) {
+        for dir in targets {
+            if is_primary_checkout(&dir) {
+                return Err(format!(
+                    "refusing git {sub} against primary checkout {} (use a worktree, or {PRIMARY_OK_ENV}=1)",
+                    dir.display()
+                ));
+            }
         }
     }
     Ok(())
 }
 
-/// The mutating subcommand and the `-C` target, when `words` is a git
-/// command that changes a repository.
+fn is_git_binary(arg0: &str) -> bool {
+    Path::new(arg0).file_name().and_then(|n| n.to_str()) == Some("git")
+}
+
+fn takes_separate_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-c" | "--config-env" | "--namespace" | "--super-prefix" | "--exec-path"
+    )
+}
+
+/// The mutating subcommand and the last explicit target path, when `words` is
+/// a git command that changes a repository.
 fn git_mutation(words: &[String]) -> Option<(String, Option<&str>)> {
-    if words.first().map(String::as_str) != Some("git") {
+    let first = words.first().map(String::as_str)?;
+    if !is_git_binary(first) {
         return None;
     }
     let mut target = None;
     let mut i = 1;
     while i < words.len() {
         let w = words[i].as_str();
-        if w == "-C" {
+        if w == "-C" || w == "--work-tree" || w == "--git-dir" {
             target = words.get(i + 1).map(String::as_str);
             i += 2;
+        } else if let Some(rest) = w
+            .strip_prefix("-C")
+            .filter(|r| !r.is_empty())
+            .or_else(|| w.strip_prefix("--work-tree="))
+            .or_else(|| w.strip_prefix("--git-dir="))
+        {
+            target = Some(rest);
+            i += 1;
+        } else if takes_separate_value(w) {
+            i += 2;
+        } else if w == "--" {
+            i += 1;
+            break;
         } else if w.starts_with('-') {
             i += 1;
         } else {
@@ -112,6 +149,88 @@ fn git_mutation(words: &[String]) -> Option<(String, Option<&str>)> {
     } else {
         None
     }
+}
+
+/// Resolve all target directories referenced by a mutating git invocation,
+/// including chained `-C` flags, `--work-tree`, and `--git-dir` (plus its
+/// parent directory when pointing at `<repo>/.git`).
+fn git_mutation_targets(words: &[String], cwd: Option<&str>) -> Option<(String, Vec<PathBuf>)> {
+    let first = words.first().map(String::as_str)?;
+    if !is_git_binary(first) {
+        return None;
+    }
+    let mut current_c: Option<PathBuf> = cwd.map(PathBuf::from);
+    let mut targets: Vec<PathBuf> = Vec::new();
+    let mut i = 1;
+    while i < words.len() {
+        let w = words[i].as_str();
+        if w == "-C" {
+            if let Some(arg) = words.get(i + 1) {
+                let next = match &current_c {
+                    Some(prev) => prev.join(arg),
+                    None => PathBuf::from(arg),
+                };
+                targets.push(next.clone());
+                current_c = Some(next);
+            }
+            i += 2;
+        } else if let Some(arg) = w.strip_prefix("-C").filter(|r| !r.is_empty()) {
+            let next = match &current_c {
+                Some(prev) => prev.join(arg),
+                None => PathBuf::from(arg),
+            };
+            targets.push(next.clone());
+            current_c = Some(next);
+            i += 1;
+        } else if w == "--work-tree" {
+            if let Some(arg) = words.get(i + 1) {
+                targets.push(PathBuf::from(arg));
+            }
+            i += 2;
+        } else if let Some(arg) = w.strip_prefix("--work-tree=") {
+            targets.push(PathBuf::from(arg));
+            i += 1;
+        } else if w == "--git-dir" {
+            if let Some(arg) = words.get(i + 1) {
+                let p = PathBuf::from(arg);
+                if let Some(parent) = p.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    targets.push(parent.to_path_buf());
+                }
+                targets.push(p);
+            }
+            i += 2;
+        } else if let Some(arg) = w.strip_prefix("--git-dir=") {
+            let p = PathBuf::from(arg);
+            if let Some(parent) = p.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                targets.push(parent.to_path_buf());
+            }
+            targets.push(p);
+            i += 1;
+        } else if takes_separate_value(w) {
+            i += 2;
+        } else if w == "--" {
+            i += 1;
+            break;
+        } else if w.starts_with('-') {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    let sub = words.get(i)?;
+    if !MUTATING.contains(&sub.as_str()) {
+        return None;
+    }
+    if targets.is_empty()
+        && let Some(dir) = cwd
+    {
+        targets.push(PathBuf::from(dir));
+    }
+    Some((sub.clone(), targets))
 }
 
 #[cfg(test)]
@@ -215,6 +334,65 @@ mod tests {
             )
             .is_ok(),
             "oracle: git -C mutation targeting a linked-worktree subdirectory is allowed"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn git_option_bypasses_and_nonexistent_subdirs_are_refused() {
+        assert_eq!(
+            git_mutation(&words("/usr/bin/git -c user.name=x -C/x commit -m m")),
+            Some(("commit".into(), Some("/x")))
+        );
+        assert_eq!(
+            git_mutation(&words("git --work-tree=/x reset --hard")),
+            Some(("reset".into(), Some("/x")))
+        );
+
+        let dir = temp_tree("bypass-hardening");
+        let primary = dir.join("primary");
+        let missing_sub = primary.join("does-not-exist-yet/nested");
+        std::fs::create_dir_all(primary.join(".git")).unwrap();
+
+        assert!(is_primary_checkout(&missing_sub));
+        assert!(
+            check_job(
+                None,
+                &[
+                    "/usr/bin/git".into(),
+                    "-c".into(),
+                    "user.name=test".into(),
+                    format!("-C{}", primary.display()),
+                    "commit".into(),
+                ],
+            )
+            .is_err()
+        );
+        assert!(
+            check_job(
+                None,
+                &[
+                    "git".into(),
+                    format!("--git-dir={}", primary.join(".git").display()),
+                    "push".into(),
+                ],
+            )
+            .is_err()
+        );
+        assert!(
+            check_job(
+                None,
+                &[
+                    "git".into(),
+                    "-C".into(),
+                    primary.to_string_lossy().into_owned(),
+                    "-C".into(),
+                    "does-not-exist-yet".into(),
+                    "checkout".into(),
+                ],
+            )
+            .is_err()
         );
 
         let _ = std::fs::remove_dir_all(&dir);

@@ -14,7 +14,7 @@ async fn empty_blob_completes_in_zero_waves_and_tiny_blob_in_one_group() {
     assert!(s_empty.complete);
     assert_eq!(s_empty.waves, 0);
     assert_eq!(s_empty.verified_groups, 0);
-    assert!(p_empty.is_empty());
+    assert_eq!(p_empty, [] as [std::string::String; 0]);
 
     let tiny_size = 1025u64;
     let mut tiny = Scheduler::new(tiny_size, vec![("a".to_owned(), HeldRanges::Complete)]);

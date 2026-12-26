@@ -3,6 +3,27 @@ import runtime.Backoff
 import runtime.Debounce
 import runtime.Agenda
 import runtime.History
+import runtime.RateLimit
+import runtime.CircuitBreaker
+import runtime.Lease
+import runtime.RetryBudget
+import runtime.Semaphore
+import runtime.SlidingWindow
+import runtime.HealthGate
+import runtime.TimeoutBudget
+import runtime.Cooldown
+import runtime.HeartbeatWatch
+import runtime.HedgeTimer
+import runtime.ConcurrencyCap
+import runtime.DeadLetterCap
+import runtime.WarmupRamp
+import runtime.BatchFlush
+import runtime.IdleTimeout
+import runtime.ThrottleGate
+import runtime.DrainGate
+import runtime.BulkheadPool
+import runtime.CircuitWindow
+import runtime.EpochBarrier
 
 Consumer := {}.{}
 
@@ -129,3 +150,60 @@ cleared : History.State
 cleared = History.clear(rewound)
 expect cleared.current == rewound.current and cleared.capacity == rewound.capacity
 expect !History.can_undo(cleared) and !History.can_redo(cleared)
+
+## RateLimit: a full bucket allows a burst, then asks the caller to wait.
+expect {
+    match RateLimit.init(2, 1, 0) {
+        Err(_) => Bool.False
+        Ok(full) => match RateLimit.try_take(full, 2, 0) {
+            Err(_) => Bool.False
+            Ok(burst) => burst.allowed and RateLimit.available(burst.bucket, 0) == 0 and RateLimit.wait_ms(burst.bucket, 1, 0) == Ok(1000)
+        }
+    }
+}
+
+## A breaker starts closed; a vacant lease is expired and has no time left.
+expect match CircuitBreaker.init({ failure_threshold: 2, success_threshold: 1, cooldown_ms: 1000, half_open_max_probes: 1 }) {
+    Ok(breaker) => CircuitBreaker.is_closed(breaker)
+    Err(_) => Bool.False
+}
+expect Lease.is_expired(Lease.vacant, 0) and Lease.remaining_ms(Lease.vacant, 100) == 0
+
+## RetryBudget, Semaphore: one public behaviour each, through the package.
+expect RetryBudget.new(0, 0, 2000, 2) == Err(InvalidWindow)
+expect Semaphore.init(0) == Err(InvalidCapacity)
+
+## SlidingWindow: one public behaviour each, through the package.
+expect SlidingWindow.init(0, 1000, 0) == Err(InvalidLimit)
+
+## HealthGate, TimeoutBudget: one public behaviour each, through the package.
+expect HealthGate.init(0, 2, 5_000, 100) == Err(InvalidThreshold)
+expect TimeoutBudget.init(0, 1_000) == Err(InvalidBudget)
+
+## Cooldown, HeartbeatWatch: one public behaviour each, through the package.
+expect Cooldown.init(0) == Err(InvalidInterval)
+expect HeartbeatWatch.init(0, 5_000, 100) == Err(InvalidConfig)
+
+expect HedgeTimer.init(100, 0, 1_000) == Err(InvalidConfig)
+
+expect ConcurrencyCap.init(5, 4, 1, 5_000) == Err(InvalidConfig)
+
+expect DeadLetterCap.init(2, 0) == Err(InvalidConfig)
+
+expect WarmupRamp.init(0, 1000, 50, 10) == Err(InvalidConfig)
+
+expect BatchFlush.init(10, 0) == Err(InvalidPolicy)
+
+## IdleTimeout: one public behaviour each, through the package.
+expect IdleTimeout.init(0, 0) == Err(InvalidConfig)
+
+## ThrottleGate: one public behaviour each, through the package.
+expect ThrottleGate.init(0) == Err(InvalidInterval)
+
+## DrainGate: one public behaviour each, through the package.
+expect DrainGate.init(0) == Err(InvalidCapacity)
+
+## BulkheadPool, CircuitWindow, EpochBarrier: one public behaviour each, through the package.
+expect BulkheadPool.init(0, 4) == Err(InvalidCapacity)
+expect CircuitWindow.init(0, 1, 1) == Err(InvalidConfig)
+expect EpochBarrier.init(1, 0) == Err(InvalidQuorum)

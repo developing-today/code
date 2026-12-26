@@ -30,3 +30,4 @@ The unstable `rustc` flag `-Z fmt-debug=<mode>` controls the code and static str
   2. Verify the same struct compiled with `-Z fmt-debug=shallow` omits field names/values and emits only the top-level type/variant name.
   3. Verify compiling with `-Z fmt-debug=none` produces `""` for `format!("{:?}", S { a: 42 })` while still satisfying `T: Debug` bounds.
   4. Verify invalid flag value `-Z fmt-debug=minimal` is rejected by `rustc` option parsing with a non-zero exit code.
+- **Primary Source**: The Rust Unstable Book, _fmt-debug_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/fmt-debug.html

@@ -42,3 +42,8 @@ This supplement synthesizes Kubernetes Role-Based Access Control (`rbac.authoriz
 
 - [Using RBAC Authorization -- Kubernetes Documentation](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 - [ClusterRole (`rbac.authorization.k8s.io/v1`) -- Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/rbac/cluster-role-v1/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Accidental cluster-wide admin grant | Using `ClusterRoleBinding` instead of a namespaced `RoleBinding` when binding a reusable `ClusterRole` (like `edit` or `admin`) | Default to `RoleBinding` referencing a `ClusterRole` for namespace-scoped workloads; audit all `ClusterRoleBinding` objects in CI |
+  | GitOps apply failure on binding refactor | Modifying `roleRef.name` or `roleRef.kind` in place on an existing `RoleBinding`/`ClusterRoleBinding` | Delete and recreate the binding (or use declarative replace/force-recreate hooks) whenever `roleRef` changes |
+  | Direct edits to `.rules` silently reverted | Patching `.rules` directly on a `ClusterRole` that has `aggregationRule` set (such as default `admin`/`edit`/`view`) | Create a separate labeled `ClusterRole` matching the target's `aggregationRule` selector instead of editing `.rules` directly |

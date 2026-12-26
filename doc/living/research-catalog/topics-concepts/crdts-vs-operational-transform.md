@@ -1,40 +1,56 @@
----
-created: 2026-12-20
-last-modified: 2026-12-20
-revision: 1
----
+# CRDTs vs. Operational Transform (OT)
 
-# CRDTs vs Operational Transform (OT)
+- **Catalog Category**: Topics & Concepts
+- **Status**: Active Baseline (`r2` — upgraded from `r1` Starter Draft)
+- **Last Verified**: 2026-12-21
+- **Tracking**: `Refs #20785`, `#28668`, `#28659`, `#28444`, `#28275`, `#28290`, `#26263`, `#13926`
+- **Related Entries**:
+  - [Loro vs. Yjs vs. Automerge (2026)](./loro-yjs-automerge-crdt-comparison-2026.md)
+  - [Event Graph Walker (Eg-walker) Hybrid CRDT/OT](./event-graph-walker-eg-walker-crdt.md)
+  - [ProseMirror](../software-tools/prosemirror.md)
+  - [ProseMirror Collab Steps](../protocols-standards/prosemirror-collab-steps.md)
+  - [Offline Sync & Revalidation](../crosscutting/offline-sync-revalidation.md)
 
-- **Status:** `Starter Draft — Pending Dedicated Research Run`
-- **Category:** `topic-concept`
-- **Tracking Issue(s):** `#28668, #28659, #28444, #28275`
-- **Related Entries:** [`prosemirror.md`](../software-tools/prosemirror.md), [`prosemirror-collab-steps.md`](../protocols-standards/prosemirror-collab-steps.md), [`offline-sync-revalidation.md`](../crosscutting/offline-sync-revalidation.md)
-- **Last Updated:** `2026-12-20`
+## Overview
 
-## 1. Overview
+Collaborative editing and local-first state synchronization rely on two classical convergence paradigms—**Operational Transformation (OT)** and **Conflict-free Replicated Data Types (CRDTs)**—plus a newer **hybrid event-graph replay** model (**Eg-walker**) that bridges their memory and topology trade-offs.
 
-Conflict-Free Replicated Data Types (CRDTs) and Operational Transform (OT) are the two dominant paradigms for concurrent multi-user state convergence across collaborative documents, canvases, and shared worlds.
+## Core Trade-Off Matrix
 
-## 2. Architecture / Mechanics / Specification
+| Dimension                        | Server-Serialized OT (e.g., ProseMirror Collab)                | Pure CRDTs (Yjs, Automerge, Loro)                                             | Hybrid Event-Graph Replay (Eg-walker)                               |
+| :------------------------------- | :------------------------------------------------------------- | :---------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| **Authority / Topology**         | Requires central authority to impose linear step history       | Peer-to-peer / multi-master; arbitrary DAGs                                   | Peer-to-peer / arbitrary event DAGs                                 |
+| **Offline & Long Branches**      | Rebase/transform cost grows with divergence; server bottleneck | Native offline editing & arbitrary branch merges                              | Native offline editing & arbitrary branch merges                    |
+| **Runtime Memory Overhead**      | Minimal (plain document + small unconfirmed step queue)        | High (persistent per-character IDs & tombstones in RAM/disk)                  | Near-plain-text in RAM; temporary CRDT state discarded after merge  |
+| **Rich-Text Schema Integrity**   | Strong—authority validates steps against document schema       | Requires careful mark/tree modeling (e.g., Peritext, Fugue, movable trees)    | Currently proven for plain text; rich-text/tree extensions emerging |
+| **Garbage Collection & History** | Server compacts old steps freely                               | Yjs GCs by default (no native branch DAG); Automerge/Loro retain full history | Compact event graph on disk; critical versions bound partial replay |
 
-- **CRDTs (Automerge, Loro, Yjs):** Algebraic commutativity/associativity/idempotence guarantees replicas converge in any message order without a central sequencer — ideal for offline-first P2P meshes.
-- **OT (ProseMirror steps, Google Docs):** Operations are transformed against concurrent server-ordered steps using a single authoritative authority (simpler memory profile, compact history, explicit linear audit trail).
-- **Authorization Difference:** Server-sequenced OT rejects unauthorized edits before committing; pure P2P CRDTs require signed op-logs + causal ACL enforcement.
+## Architectural Decision Criteria
 
-## 3. State of the Art & Prior Art
+### When Operational Transform Wins
 
-- **Trade-offs:** CRDTs accumulate tombstones and metadata overhead on long-lived docs (mitigated by RLE/snapshot compaction); OT requires connectivity to a sequencer to resolve divergent offline edits cleanly.
-- **Hybrid Pattern:** Use authoritative OT/journal logs for ranked/escrowed shared state and bounded CRDTs or last-write-wins registers for ephemeral presence/drafts.
+- A single authoritative server already owns persistence, authentication, and schema validation (e.g., [ProseMirror Collab Steps](../protocols-standards/prosemirror-collab-steps.md)).
+- Clients are mostly online or tolerate short offline queues that rebase cleanly onto a linear server version.
+- Strict structural invariants (nested tables, custom AST nodes, permissions per block) must be enforced atomically before broadcast.
 
-## 4. Related Entities for Recursive Discovery
+### When CRDTs Win
 
-- `ecs-archetype-rollback` (queued Pass 2 discovery) — deterministic game-state rollback vs CRDT merge semantics.
+- True **local-first** or **peer-to-peer** operation is required where devices edit offline for hours or days and sync over arbitrary meshes without a central coordinator (see [Offline Sync & Revalidation](../crosscutting/offline-sync-revalidation.md)).
+- Multi-device or multi-user branching, conflict-free merging, and deterministic convergence across untrusted relays (including E2EE relays) are first-class requirements.
+- Library selection within the CRDT space hinges on bundle size, history needs, and tree semantics—detailed in [Loro vs. Yjs vs. Automerge (2026)](./loro-yjs-automerge-crdt-comparison-2026.md).
 
-## Supplemental: Relevance to `developing-today/code`
+### When Hybrid Event-Graph Replay (Eg-walker) Matters
 
-Directly informs `pkgs/id` journal-ordered collaborative ProseMirror steps (`#28275`, `#28290`, `#26263` conflict UX) vs offline P2P Iroh synchronization (`#28444`, `#13926`).
+- Traditional CRDTs force every replica to persist and load internal CRDT metadata even during strictly sequential editing. **Eg-walker** (Gentle & Kleppmann, 2024) stores an append-only event DAG alongside a plain document state (rope/piece table) and constructs a temporary CRDT _only_ across concurrent intervals between critical versions—combining P2P DAG support with OT-class memory efficiency (see [Event Graph Walker (Eg-walker)](./event-graph-walker-eg-walker-crdt.md)).
 
-## Change log
+## Integration Notes for `developing-today/code`
 
-- r1 (2026-12-20): Starter draft created during Wave 5 recursive exploration Pass 1 (pending dedicated research run).
+1. **ProseMirror-based web editors (`#28668`, `#28659`)**: Use ProseMirror's native authority-based OT when a single backend owns the document; switch to Yjs (`y-prosemirror`) when offline-first multi-tab or P2P sync is required.
+2. **Encrypted / relay-blind sync (`#28275`, `#28290`)**: Server-side OT cannot transform opaque E2EE payloads; CRDTs or Eg-walker are mandatory when relays only forward ciphertext.
+3. **Structured trees & hierarchical data (`#28444`)**: Avoid ad-hoc OT transforms on nested trees; evaluate Loro's native movable tree CRDT or Automerge's columnar DAG.
+
+## Verified Sources
+
+- [PkgPulse — Yjs vs Automerge vs Loro: CRDT Libraries Guide (2026)](https://www.pkgpulse.com/guides/yjs-vs-automerge-vs-loro-crdt-libraries-2026)
+- [Gentle & Kleppmann — Collaborative Text Editing with Eg-walker: Better, Faster, Smaller (arXiv:2409.14252)](https://arxiv.org/html/2409.14252v1)
+- [BAKO Blog — Ecosystem Analysis: Yjs vs. Automerge vs. Loro](https://blog.bako.co/ecosystem-analysis-yjs-automerge-loro)

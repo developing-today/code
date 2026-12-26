@@ -45,7 +45,7 @@ roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
 echo "=== Sketch: external checkpoint, undo and attributed redo (#23194) ==="
 roc test scripts/roc-fixtures/sketch-app/package.roc
-for module in RocJson RocList RocApart RocText RocGrid Ui Line Screen Key Term RocCap Viewer Pointer; do
+for module in RocJson RocList RocNum RocApart RocText RocGrid Ui Line Screen Key Term RocCap Viewer Pointer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
@@ -64,6 +64,8 @@ roc test packages/id-qr/tests/package.roc
 echo "=== Colony and Orbit: public game conservation and tick-order witnesses (#23193) ==="
 roc test scripts/roc-fixtures/colony-ledger/package.roc
 roc test scripts/roc-fixtures/orbit-tick/package.roc
+echo "=== Burrow: blocked dig replay witness (#23124) ==="
+roc test scripts/roc-fixtures/burrow-blocked-dig/package.roc
 
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc
@@ -119,6 +121,8 @@ echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
 python3 scripts/test_roc_shared_helper_guard.py
 python3 scripts/roc_shared_helper_guard.py
+python3 scripts/test_roc_package_modules.py
+python3 scripts/roc_package_modules.py
 python3 scripts/test_roc_app_host_shape.py
 python3 scripts/roc_app_host_shape.py
 python3 scripts/test_roc_changed_scope.py

@@ -75,7 +75,9 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     `--suggest-tags <one-file>`);
   - module contract integration suites (`tests/audio_contract.rs`,
     `tests/directory_contract.rs`, `tests/events_contract.rs`,
-    `tests/render_contract.rs`, `tests/scene_contract.rs`).
+    `tests/form_contract.rs`, `tests/providers_contract.rs`,
+    `tests/render_contract.rs`, `tests/scene_contract.rs`,
+    `tests/session_contract.rs`, `tests/widget_contract.rs`).
 
 ## Recorded shells v1 capability statements
 

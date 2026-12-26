@@ -8,7 +8,6 @@ import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/trio-drop-web.wasm", import.meta.url));
 const game = await WebWasmApp.instantiate(bytes, 1n);
-const started = game.records();
 let points = 0;
 for (let rows = 12; rows >= 0; rows -= 2) {
   const playing = game.records();
@@ -63,7 +62,13 @@ const snapshot = game.snapshot();
 game.update(1, "tick");
 assert.deepEqual(game.records(), completed);
 game.update(1, "reset");
-assert.deepEqual(game.records(), started);
+// A reset re-deals attempt-salted (never the identical piece order), so
+// only the fresh-round fields are pinned, not the next piece.
+const redealt = game.records();
+assert.equal(redealt.phase, "play");
+assert.equal(redealt.score, 0);
+assert.equal(redealt.lines, 0);
+assert.equal(redealt.seed, 1);
 game.restore(snapshot);
 assert.deepEqual(game.records(), completed);
 console.log("Trio Drop live score, reset and restore passed");

@@ -750,7 +750,7 @@ mod tests {
             "0.1.0",
             FLUENT_FORMAT_VERSION,
             "en-US",
-            r#"
+            r"
 checklist-title = Checklist for { $name }
 item-count = { $count ->
     [one] { $count } item
@@ -760,7 +760,7 @@ empty-state = No items yet
 long-label = { $value }
 add-action = Add item
 capability-prompt = Allow checklist storage
-"#,
+",
             BTreeSet::from([
                 "checklist-title".to_owned(),
                 "item-count".to_owned(),
@@ -779,7 +779,7 @@ capability-prompt = Allow checklist storage
             locale: "ar".to_owned(),
             app_release: "0.1.0".to_owned(),
             format_version: FLUENT_FORMAT_VERSION.to_owned(),
-            source: r#"
+            source: r"
 checklist-title = قائمة { $name }
 item-count = { $count ->
     [zero] لا عناصر
@@ -790,7 +790,7 @@ item-count = { $count ->
    *[other] { $count } عنصر
 }
 long-label = عنوان عربي طويل { $value }
-"#
+"
             .to_owned(),
         }
     }
@@ -824,7 +824,7 @@ long-label = عنوان عربي طويل { $value }
             Cow::Borrowed(value) if std::ptr::eq(value, &selected)
         ));
         assert!(matches!(
-            original.clone().overlay_for_catalog(&selected).unwrap(),
+            original.overlay_for_catalog(&selected).unwrap(),
             Cow::Borrowed(_)
         ));
         let independent = catalog();
@@ -1063,7 +1063,7 @@ long-label = عنوان عربي طويل { $value }
             next_release.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::InvalidOverlay(_))
         ));
-        let mut fewer_variables = original.clone();
+        let mut fewer_variables = original;
         Arc::make_mut(&mut fewer_variables.overlay_policy)
             .variables_by_id
             .insert("checklist-title".to_owned(), BTreeSet::new());

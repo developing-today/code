@@ -22,7 +22,7 @@ fn base_fields() -> Map<String, Value> {
 fn accepts_both_content_id_profiles_and_rejects_malformed_content_ids() {
     let ok = project(&json!({"schema_version": 1, "fields": base_fields()}));
     assert!(ok.projectable);
-    assert!(ok.reports.is_empty());
+    assert_eq!(ok.reports, [] as [id_core::vfs_location::Report; 0]);
 
     let bad_cids = [
         "content/raw-blake3-256.ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789",

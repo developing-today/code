@@ -57,3 +57,9 @@ RFC 9474 defines four named SHA-384 suites:
   https://www.rfc-editor.org/info/rfc9474/
 - IETF RFC 9578 -- Privacy Pass Issuance Protocols (June 2024):
   https://www.rfc-editor.org/info/rfc9578/
+  | Step | Actor | Operation & Output |
+  | --- | --- | --- |
+  | **1. `Prepare(msg)`** | Client | Prepares `input_msg` (for randomized variants, prepends a fresh 32-byte random prefix to defend against low-entropy message guessing) |
+  | **2. `Blind(pk, input_msg)`** | Client | Encodes `input_msg` with EMSA-PSS and multiplies by a fresh random blinding factor under server public key `pk`; outputs `(blinded_msg, inv)` and sends only `blinded_msg` |
+  | **3. `BlindSign(sk, blinded_msg)`** | Server | Computes the raw RSA signature over `blinded_msg` using `sk` without seeing `input_msg`, performs an `RSAVP1` self-check to catch CRT faults before returning `blind_sig` |
+  | **4. `Finalize(pk, input_msg, blind_sig, inv)`** | Client | Unblinds `blind_sig` using the locally kept inverse `inv`, verifies the result with standard RFC 8017 `RSASSA-PSS-VERIFY`, and outputs `sig` |

@@ -38,6 +38,7 @@ All figures are whole numbers of centimetres, hundredths of a square metre and B
 
 ## Records, Snapshots & Verification
 
+- **Manifest (`app.toml`):** `id = "btu-sizing"` (`name = "Room BTU & Heater Sizing"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/btu-sizing"`), 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/btu-sizing-web.wasm"`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`).
 - **`records`:** exported via `Panel.records(panel(model))`.
 - **Snapshot (`btu <length> <width> <height> <insulation> <delta> <windows>`):** plain-text 7-field string using `-` for length/width/height when no room has been entered yet. `restore` replays the fields through `insulation`, `delta`, `windows`, and (if non-`-`) `room`, and requires canonical round-trip equality (`snapshot(s4) == text`), falling back to `init(0)` on malformed input.
 - **Tests:** `core/App.roc` includes 30 `expect` tests covering sizing calculations, bounds, equipment step-up, and snapshot round-trips.

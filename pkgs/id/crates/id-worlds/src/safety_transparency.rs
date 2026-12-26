@@ -195,7 +195,7 @@ pub struct ViewSection {
 
 impl ViewSection {
     fn push(&mut self, entry: TransparencyEntry, max: usize) {
-        self.total += 1;
+        self.total = self.total.saturating_add(1);
         if max == 0 {
             self.truncated = true;
             return;
@@ -374,7 +374,7 @@ pub fn replay_with_appeals<R: BufRead>(
     let mut buf = Vec::new();
     let mut line = 0_u64;
     loop {
-        line += 1;
+        line = line.saturating_add(1);
         let Some(terminated) = next_line(&mut journal, &mut buf, limits.max_line_bytes, line)?
         else {
             break;
@@ -479,7 +479,7 @@ fn next_line<R: BufRead>(
         return Ok(None);
     }
     let terminated = buf.last() == Some(&b'\n');
-    if buf.len() > max || (!terminated && read as u64 == cap) {
+    if buf.len() > max || (!terminated && u64::try_from(read).unwrap_or(u64::MAX) == cap) {
         return Err(TransparencyError::OversizedLine { line });
     }
     Ok(Some(terminated))
@@ -779,5 +779,152 @@ mod tests {
         .unwrap();
         assert!(view.journal_torn_tail);
         assert_eq!(view.world_actions.total, 1);
+    }
+
+    mod prop_tests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn actor_strategy() -> impl Strategy<Value = WorldActor> {
+            prop_oneof![
+                Just(WorldActor::Admin),
+                any::<u64>().prop_map(|participant_id| WorldActor::Moderator { participant_id }),
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn prop_action_hash_deterministic_lowercase_hex_and_distinguishes_fields(
+                journal_line in 1_u64..10_000,
+                pid1 in any::<u64>(),
+                pid2 in any::<u64>(),
+                actor in actor_strategy(),
+                at_ms in proptest::option::of(any::<u64>()),
+            ) {
+                let a1 = TransparencyAction::ParticipantRevoked {
+                    journal_line,
+                    participant_id: pid1,
+                    by: actor,
+                    at_ms,
+                };
+                let h1 = action_hash(&a1);
+                let h1_again = action_hash(&a1);
+                prop_assert_eq!(&h1, &h1_again);
+                prop_assert_eq!(h1.len(), 64);
+                prop_assert!(h1.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+
+                let a2 = TransparencyAction::ParticipantRevoked {
+                    journal_line,
+                    participant_id: pid2,
+                    by: actor,
+                    at_ms,
+                };
+                if pid1 != pid2 {
+                    prop_assert_ne!(h1, action_hash(&a2));
+                }
+            }
+
+            #[test]
+            fn prop_view_section_bounds_truncation_and_newest_order(
+                count in 0_usize..24,
+                max_entries in 0_usize..12,
+            ) {
+                let mut entries = Vec::with_capacity(count + 1);
+                entries.push(header());
+                for i in 0..count {
+                    let pid = (i as u64) + 1;
+                    entries.push(revoked(pid, None, Some(NOW + pid)));
+                }
+                let bytes = journal(&entries);
+                let mut req = request("owner");
+                req.limits.max_entries = max_entries;
+                let view = replay(bytes.as_slice(), &ClosureLog::new(), &req, &ADMINS).unwrap();
+
+                prop_assert_eq!(view.schema_version, TRANSPARENCY_SCHEMA_VERSION);
+                prop_assert_eq!(view.world_actions.total, count as u64);
+                prop_assert_eq!(view.world_actions.entries.len(), count.min(max_entries));
+                prop_assert_eq!(view.world_actions.truncated, count > max_entries);
+                prop_assert!(!view.journal_torn_tail);
+
+                let expected_start = count.saturating_sub(max_entries);
+                let expected_pids: Vec<u64> = (expected_start..count).map(|i| (i as u64) + 1).collect();
+                let actual_pids: Vec<u64> = view
+                    .world_actions
+                    .entries
+                    .iter()
+                    .map(|e| match &e.action {
+                        TransparencyAction::ParticipantRevoked { participant_id, .. } => *participant_id,
+                        TransparencyAction::ReportClosed { .. }
+                        | TransparencyAction::AppealDecided { .. } => 0,
+                    })
+                    .collect();
+                prop_assert_eq!(actual_pids, expected_pids);
+
+                for entry in view.entries() {
+                    prop_assert_eq!(view.find(entry.action_hash()), Some(entry));
+                }
+            }
+
+            #[test]
+            fn prop_unauthorized_reader_always_refused(
+                reader in "[a-z0-9_-]{0,20}".prop_filter("not owner", |r| r != "owner"),
+                raw in proptest::collection::vec(any::<u8>(), 0..64),
+            ) {
+                let req = request(&reader);
+                let res = replay(raw.as_slice(), &ClosureLog::new(), &req, &ADMINS);
+                prop_assert!(matches!(res, Err(TransparencyError::NotAuthorized)));
+            }
+
+            #[test]
+            fn prop_wrong_world_and_unsupported_version_refused(
+                other_world in "[a-z][a-z0-9-]{0,15}".prop_filter("other world", |w| w != WORLD),
+                bad_version in prop_oneof![Just(0_u32), (MAX_JOURNAL_VERSION + 1)..=(MAX_JOURNAL_VERSION + 100)],
+            ) {
+                let foreign = journal(&[JournalEntry::Created {
+                    world_id: other_world.clone(),
+                    version: MAX_JOURNAL_VERSION,
+                }]);
+                let res = replay(foreign.as_slice(), &ClosureLog::new(), &request("owner"), &ADMINS);
+                prop_assert!(matches!(res, Err(TransparencyError::WrongWorld { found }) if found == other_world), "expected WrongWorld");
+
+                let future = journal(&[JournalEntry::Created {
+                    world_id: WORLD.to_owned(),
+                    version: bad_version,
+                }]);
+                let res = replay(future.as_slice(), &ClosureLog::new(), &request("owner"), &ADMINS);
+                prop_assert!(matches!(
+                    res,
+                    Err(TransparencyError::UnsupportedJournalVersion { version }) if version == bad_version
+                ), "expected UnsupportedJournalVersion");
+            }
+
+            #[test]
+            fn prop_torn_tail_preserves_complete_entries(
+                count in 0_usize..10,
+                tail in "[a-z0-9{}:,]{1,32}",
+            ) {
+                let mut entries = Vec::with_capacity(count + 1);
+                entries.push(header());
+                for i in 0..count {
+                    entries.push(revoked((i as u64) + 1, None, None));
+                }
+                let mut bytes = journal(&entries);
+                bytes.extend_from_slice(tail.as_bytes());
+                let view = replay(bytes.as_slice(), &ClosureLog::new(), &request("owner"), &ADMINS).unwrap();
+                prop_assert!(view.journal_torn_tail);
+                prop_assert_eq!(view.world_actions.total, count as u64);
+                prop_assert_eq!(view.world_actions.entries.len(), count);
+            }
+
+            #[test]
+            fn prop_oversized_line_rejected(max_line_bytes in 1_usize..16) {
+                let bytes = journal(&[header()]);
+                let mut req = request("owner");
+                req.limits.max_line_bytes = max_line_bytes;
+                let res = replay(bytes.as_slice(), &ClosureLog::new(), &req, &ADMINS);
+                prop_assert!(matches!(res, Err(TransparencyError::OversizedLine { line: 1 })), "expected OversizedLine");
+            }
+        }
     }
 }

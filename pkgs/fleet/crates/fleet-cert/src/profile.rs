@@ -499,7 +499,7 @@ pub fn check_broker_sans(
         ));
     }
     for name in dns_names {
-        check_internal_dns(name).map_err(&refuse)?;
+        check_internal_dns(name).map_err(refuse)?;
     }
     if ip_addresses.is_empty() {
         return Err(refuse(
@@ -514,12 +514,12 @@ pub fn check_broker_sans(
             )));
         }
     }
-    if let Some(cn) = common_name {
-        if !dns_names.iter().any(|d| d == cn) {
-            return Err(refuse(format!(
-                "CN '{cn}' must be one of the leaf's DNS names"
-            )));
-        }
+    if let Some(cn) = common_name
+        && !dns_names.iter().any(|d| d == cn)
+    {
+        return Err(refuse(format!(
+            "CN '{cn}' must be one of the leaf's DNS names"
+        )));
     }
     Ok(())
 }

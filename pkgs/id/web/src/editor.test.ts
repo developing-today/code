@@ -14,6 +14,7 @@ import {
   getVersion,
   hasToolbar,
   initEditor,
+  isAtVisualLineStart,
   isEditable,
   parseImageDimension,
   parseOrderedListStart,
@@ -78,6 +79,29 @@ describe("ContentMode helpers", () => {
     it("returns false for binary mode", () => {
       expect(isEditable("binary")).toBe(false);
     });
+  });
+});
+
+describe("isAtVisualLineStart", () => {
+  // Oracle: the ArrowUp workaround should trigger at block start and
+  // immediately after a newline, including a ProseMirror hard break.
+  it("checks only the character before the cursor in long paragraphs", () => {
+    const paragraph = richSchema.nodes.paragraph.create(null, richSchema.text(`${"a".repeat(100_000)}\nend`));
+
+    expect(isAtVisualLineStart(paragraph, 0)).toBe(true);
+    expect(isAtVisualLineStart(paragraph, 100_000)).toBe(false);
+    expect(isAtVisualLineStart(paragraph, 100_001)).toBe(true);
+  });
+
+  it("recognizes hard breaks at the cursor boundary", () => {
+    const paragraph = richSchema.nodes.paragraph.create(null, [
+      richSchema.text("before"),
+      richSchema.nodes.hard_break.create(),
+      richSchema.text("after"),
+    ]);
+
+    expect(isAtVisualLineStart(paragraph, 7)).toBe(true);
+    expect(isAtVisualLineStart(paragraph, 8)).toBe(false);
   });
 });
 

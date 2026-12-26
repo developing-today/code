@@ -179,6 +179,7 @@ pub(crate) fn app_capability_profile(app_id: &str) -> CapabilityProfile {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LayoutCapsStateSnap {
     #[serde(default)]
     page_presets: BTreeMap<String, String>,
@@ -721,6 +722,7 @@ async fn layout_workspace_page() -> Response {
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LayoutIntrospectReq {
     tier: u8,
     #[serde(default)]
@@ -957,6 +959,7 @@ async fn api_layout_introspect(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ViewportIn {
     #[serde(default)]
     x: u32,
@@ -980,6 +983,7 @@ impl ViewportIn {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LayoutWorkspaceReq {
     preset: Option<String>,
     tree: Option<Value>,
@@ -1141,12 +1145,14 @@ async fn api_layout_workspace(
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CapSideInput {
     #[serde(default)]
     capabilities: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CapsComposeReq {
     mode: String,
     parent: CapSideInput,
@@ -1232,6 +1238,7 @@ async fn api_caps_compose(Json(req): Json<CapsComposeReq>) -> Response {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CrossBoundaryCallReq {
     mode: String,
     from: Option<String>,
@@ -1268,6 +1275,7 @@ async fn api_caps_cross_boundary_call(Json(req): Json<CrossBoundaryCallReq>) -> 
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CapsNoticeReq {
     #[serde(default)]
     baseline: Vec<String>,
@@ -1355,6 +1363,7 @@ async fn api_caps_client_catalog() -> Response {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TwoKeyCheckReq {
     capability: String,
     #[serde(default)]
@@ -1410,6 +1419,7 @@ async fn api_caps_two_key_check(Json(req): Json<TwoKeyCheckReq>) -> Response {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CapsClassifyReq {
     capability: String,
 }
@@ -1452,6 +1462,7 @@ async fn api_caps_classify(Json(req): Json<CapsClassifyReq>) -> Response {
 // Descriptive input for a diagnostic gate, not authenticated certification or
 // runtime authority. Production analyzer/provenance wiring remains deferred.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LibraryGateReq {
     #[serde(default)]
     platform_surface: Vec<String>,
@@ -1579,12 +1590,14 @@ async fn api_caps_library_gate(Json(req): Json<LibraryGateReq>) -> Response {
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DraftSyncQuery {
     #[serde(rename = "docId", alias = "doc_id")]
     doc_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DraftSyncPostReq {
     #[serde(rename = "docId", alias = "doc_id")]
     doc_id: String,
@@ -1639,4 +1652,103 @@ async fn api_drafts_sync_get(
             "content": content,
         }),
     )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn api_and_snapshot_structs_reject_unknown_fields() {
+        let cases: &[(&str, Result<(), serde_json::Error>)] = &[
+            (
+                "LayoutCapsStateSnap",
+                serde_json::from_str::<LayoutCapsStateSnap>(r#"{"page_presets":{},"rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "LayoutIntrospectReq",
+                serde_json::from_str::<LayoutIntrospectReq>(r#"{"tier":0,"rogue":true}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "ViewportIn",
+                serde_json::from_str::<ViewportIn>(r#"{"w":1280,"h":720,"rogue":1}"#).map(|_| ()),
+            ),
+            (
+                "LayoutWorkspaceReq",
+                serde_json::from_str::<LayoutWorkspaceReq>(r#"{"preset":"quarters","rogue":true}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "CapSideInput",
+                serde_json::from_str::<CapSideInput>(r#"{"capabilities":["layout.self"],"rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "CapsComposeReq",
+                serde_json::from_str::<CapsComposeReq>(
+                    r#"{"mode":"embed","parent":{"capabilities":[]},"child":{"capabilities":[]},"rogue":1}"#,
+                )
+                .map(|_| ()),
+            ),
+            (
+                "CrossBoundaryCallReq",
+                serde_json::from_str::<CrossBoundaryCallReq>(r#"{"mode":"embed","rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "CapsNoticeReq",
+                serde_json::from_str::<CapsNoticeReq>(r#"{"baseline":[],"requested":[],"rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "TwoKeyCheckReq",
+                serde_json::from_str::<TwoKeyCheckReq>(
+                    r#"{"capability":"client.file.read","world_grant":true,"local_user_opt_in":true,"rogue":1}"#,
+                )
+                .map(|_| ()),
+            ),
+            (
+                "CapsClassifyReq",
+                serde_json::from_str::<CapsClassifyReq>(r#"{"capability":"http.fetch","rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "LibraryGateReq",
+                serde_json::from_str::<LibraryGateReq>(r#"{"platform_surface":[],"rogue":1}"#)
+                    .map(|_| ()),
+            ),
+            (
+                "DraftSyncQuery",
+                serde_json::from_str::<DraftSyncQuery>(r#"{"docId":"d1","rogue":1}"#).map(|_| ()),
+            ),
+            (
+                "DraftSyncPostReq",
+                serde_json::from_str::<DraftSyncPostReq>(
+                    r#"{"docId":"d1","content":"hi","rogue":1}"#,
+                )
+                .map(|_| ()),
+            ),
+        ];
+        for (name, res) in cases {
+            let err = res
+                .as_ref()
+                .expect_err(&format!("{name} must reject unknown fields"));
+            assert!(
+                err.to_string().contains("unknown field"),
+                "{name}: unexpected error: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn raw_app_manifest_remains_open_for_unrelated_toml_sections() {
+        let parsed: RawAppManifest = toml::from_str(
+            "[package]\nname = \"demo\"\n[app]\npurity = \"pure\"\nextra = true\n[platforms]\npermissions = [\"layout.self\"]\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.app.and_then(|a| a.purity).as_deref(), Some("pure"));
+    }
 }

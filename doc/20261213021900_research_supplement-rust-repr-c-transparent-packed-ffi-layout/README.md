@@ -52,3 +52,9 @@ This supplement distills Rust's normative data-layout representations from [The 
 - [Type layout -- The Rust Reference](https://doc.rust-lang.org/beta/reference/type-layout.html)
 - [Other reprs -- The Rustonomicon](https://doc.rust-lang.org/nomicon/other-reprs.html)
 - [SemVer Compatibility -- The Cargo Book](https://doc.rust-lang.org/cargo/reference/semver.html)
+  | Scenario | Recommended `repr` | Key Soundness Check |
+  | --- | --- | --- |
+  | Passing composite structs across `extern "C"` | `#[repr(C)]` on outer and **all** nested field types | Audit via `bindgen`/`cbindgen` and static `size_of`/`offset_of!` assertions |
+  | Newtype wrappers over C primitives / handles | `#[repr(transparent)]` | Ensure exactly one non-ZST field; no `UnsafeCell` assumptions if nested in niche-optimized enums |
+  | Wire headers / MMIO registers with unaligned fields | `#[repr(C, packed)]` or byte-slice decoding | Never take `&s.field`; use `addr_of!` + `read_unaligned`, or prefer explicit `from_le_bytes` parsing |
+  | C enum values received from untrusted FFI | Integer type (`c_int` / `u32`) + `TryFrom` | Never transmute raw C integers directly into a Rust `enum` |

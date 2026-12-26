@@ -99,8 +99,9 @@ binding = "BLOBS_FEDRAMP"
 bucket_name = "id-hosted-blobs-fedramp"
 
 # #9935: world-owned blobs use separate jurisdiction buckets and must not
-# share the per-user BLOBS_* objects. These names are local scaffolding only;
-# no production R2 resources are provisioned or authorized here.
+# share the per-user BLOBS_* objects. US and EU buckets are provisioned
+# (#27686, deployed via wrangler.deploy.toml); FedRAMP returns HTTP 403
+# code 10003 on the current account and is omitted from wrangler.deploy.toml.
 [[r2_buckets]]
 binding = "WORLD_BLOBS_US"
 bucket_name = "id-world-blobs-us"

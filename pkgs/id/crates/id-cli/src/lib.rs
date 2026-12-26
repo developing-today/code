@@ -2,13 +2,17 @@
 //! `commands` (subcommand implementations), `repl`, and
 //! `server_config`, plus the support modules they share (`local`,
 //! `protocol`, `meta_client`, `helpers`, `chat_presence`,
-//! `app_manifest`, `match_audit`, `aliases`, `publications`).
+//! `app_manifest`, `asset_performance`, `boundary_evidence`,
+//! `boundary_gate`, `match_audit`, `aliases`, `publications`,
+//! `publications_runtime`, `schema_roc`).
 //!
 //! Extracted from the facade in split step 7b (#4411). The facade
 //! re-exports these modules at their historical `id::` paths and
 //! keeps `main.rs`; this crate depends only downward on the member
-//! crates (id-core, id-caps, id-store, id-events, id-groups,
-//! id-sync, id-worlds, id-directory, and id-web under `web`).
+//! crates (`id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`,
+//! `id-sync`, `id-worlds`, `id-directory`, plus `id-platform-gemini`,
+//! `id-platform-gopher`, and `id-platform-html` under `world-state`,
+//! and `id-web` under `web`).
 
 use anyhow::Result;
 use std::path::PathBuf;

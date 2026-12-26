@@ -55,7 +55,7 @@ fn recovery_threshold_rejects_unconfigured_or_bad_proof_and_admits_valid_proof()
 
     let s2 = BindingStatement {
         id_public_key: k2.verifying_key().to_bytes(),
-        account: acct.clone(),
+        account: acct,
         custody: CustodyProfile::SecurityCode,
         recovery_commitment: [0x33; 32],
         generation: 2,

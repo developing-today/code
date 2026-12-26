@@ -223,7 +223,7 @@ else
   fi
 fi
 
-# Boundary: directory fixtures, activating units, duplicate flags
+# Boundary: directory fixtures, transitioning/unknown units, duplicate flags
 # and --unreachable with fixtures must never report FENCED.
 d="$TMP/boundary"
 make_fixtures "$d"
@@ -238,6 +238,16 @@ if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/cont
   fail "activating unit reports UNFENCED (got: $out)"
 else
   pass 'activating unit reports UNFENCED'
+fi
+printf 'deactivating' >"$d/units/pm-kaneo.service"
+if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/containers.txt" 2>&1)"; then
+  fail "deactivating unit reports UNFENCED (got: $out)"
+else
+  if [ "$?" -eq 1 ] && [[ $out == UNFENCED:* ]]; then
+    pass 'deactivating unit reports UNFENCED while shutdown is unsettled'
+  else
+    fail "deactivating unit reports UNFENCED (got: $out)"
+  fi
 fi
 printf 'bogus-state' >"$d/units/pm-kaneo.service"
 if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/containers.txt" 2>&1)"; then

@@ -38,3 +38,12 @@ RFC 9535 Section 2.4 defines a static three-type system for filter-expression fu
 
 - IETF RFC 9535, _JSONPath: Query Expressions for JSON_: https://www.rfc-editor.org/info/rfc9535/
 - IANA Registry, _JSONPath Function Extensions_: https://www.iana.org/assignments/jsonpath
+  | Function | Parameters | Result | Semantics |
+  | --- | --- | --- | --- |
+  | `length` | `ValueType` | `ValueType` | Length of string (Unicode scalar count), array, or object; else `Nothing` |
+  | `count` | `NodesType` | `ValueType` | Number of nodes in a nodelist |
+  | `match` | `ValueType, ValueType` | `LogicalType` | Full-string I-Regexp (RFC 9485) match |
+  | `search` | `ValueType, ValueType` | `LogicalType` | Substring I-Regexp (RFC 9485) match |
+  | `value` | `NodesType` | `ValueType` | Value of a single-node nodelist; `Nothing` for empty or multi-node nodelists |
+- IETF RFC 9535, _JSONPath: Query Expressions for JSON_: https://www.rfc-editor.org/info/rfc9535/
+- IANA Registry, _JSONPath Function Extensions_: https://www.iana.org/assignments/jsonpath

@@ -33,6 +33,7 @@ wording for each outcome, for any app model that has `workspace`, `ok`,
 - `WorkspaceCommands.presets(model, words)` lists saved presets.
 - `WorkspaceCommands.preset(model, words, current, summary, restore)` handles `preset save|load|del <name>`; `current` and `summary` are the calculation to save (`current` empty when there is none), and a loaded preset goes to `restore` as for `undo`.
 - `WorkspaceCommands.pin(model, words, current, summary)` handles `pin a|b`, and `WorkspaceCommands.compare(model, words)` lists both slots and whether their inputs match. `Workspace.current_entry(workspace, current, summary)` is the entry a pin stores.
+- `WorkspaceCommands.pin_history(model, words, current, entry_of)` also takes `pin a <seq>`, `pin b <seq>` and `pin clear`; `entry_of(current)` builds the entry for the current calculation, so an app can pin its own `active_entry`.
 - `WorkspaceCommands.undo(model, words, restore)` and `redo(model, words, restore)` step the workspace and pass it, with its message, to the app's `restore(model, workspace, message)`, which re-runs the app's calculation.
 
 `Workspace.encode_lines(command, state)` and `Workspace.decode_lines(text, base)` write and read the one-line-per-record `ws1` save.

@@ -377,17 +377,17 @@ fn audit_one(
                                             record.subject_dn
                                         ),
                                     });
-                                } else if let Ok(info) = parse_cert(&der) {
-                                    if info.subject_dn != record.subject_dn {
-                                        drift.push(DriftFinding {
-                                            kind: "subject-mismatch".to_string(),
-                                            path: record.cert_path.clone(),
-                                            detail: format!(
-                                                "on-disk subject '{}' != record '{}'",
-                                                info.subject_dn, record.subject_dn
-                                            ),
-                                        });
-                                    }
+                                } else if let Ok(info) = parse_cert(&der)
+                                    && info.subject_dn != record.subject_dn
+                                {
+                                    drift.push(DriftFinding {
+                                        kind: "subject-mismatch".to_string(),
+                                        path: record.cert_path.clone(),
+                                        detail: format!(
+                                            "on-disk subject '{}' != record '{}'",
+                                            info.subject_dn, record.subject_dn
+                                        ),
+                                    });
                                 }
                             }
                             None => drift.push(DriftFinding {
@@ -452,8 +452,10 @@ pub fn audit(req: &InventoryRequest) -> crate::Result<InventoryReport> {
         bundles.push(audit_one(&dir, &manifest, req.at, ca_horizon, leaf_horizon));
     }
     bundles.sort_by(|a, b| a.dir.cmp(&b.dir));
-    let mut totals = InventoryTotals::default();
-    totals.bundles = bundles.len();
+    let mut totals = InventoryTotals {
+        bundles: bundles.len(),
+        ..InventoryTotals::default()
+    };
     for b in &bundles {
         if b.verified {
             totals.bundles_verified += 1;
@@ -479,38 +481,33 @@ pub fn audit(req: &InventoryRequest) -> crate::Result<InventoryReport> {
 }
 
 fn filter_hit(filter: &SearchFilter, cert: &CertStatus) -> bool {
-    if let Some(sub) = &filter.subject {
-        if !cert
+    if let Some(sub) = &filter.subject
+        && !cert
             .subject_dn
             .to_ascii_lowercase()
             .contains(&sub.to_ascii_lowercase())
-        {
-            return false;
-        }
+    {
+        return false;
     }
-    if let Some(fp) = &filter.fingerprint {
-        if !cert
+    if let Some(fp) = &filter.fingerprint
+        && !cert
             .fingerprint_sha256
             .to_ascii_lowercase()
             .starts_with(&fp.to_ascii_lowercase())
-        {
-            return false;
-        }
-    }
-    if let Some(role) = &filter.role {
-        if cert.role != *role {
-            return false;
-        }
-    }
-    if let Some(algo) = &filter.algorithm {
-        if cert.algorithm != *algo {
-            return false;
-        }
-    }
-    if filter.expired && cert.status != ExpiryStatus::Expired {
+    {
         return false;
     }
-    true
+    if let Some(role) = &filter.role
+        && cert.role != *role
+    {
+        return false;
+    }
+    if let Some(algo) = &filter.algorithm
+        && cert.algorithm != *algo
+    {
+        return false;
+    }
+    !(filter.expired && cert.status != ExpiryStatus::Expired)
 }
 
 /// Search every certificate record under `dir` (read-only; no bundle

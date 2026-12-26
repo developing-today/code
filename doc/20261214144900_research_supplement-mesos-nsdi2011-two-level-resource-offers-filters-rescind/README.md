@@ -34,3 +34,4 @@ This supplement synthesizes [Mesos: A Platform for Fine-Grained Resource Sharing
 ## 6. References
 
 - [Mesos: A Platform for Fine-Grained Resource Sharing in the Data Center (NSDI 2011)](https://www.usenix.org/event/nsdi11/tech/full_papers/Hindman.pdf)
+- **Thin sharing layer**: Mesos splits scheduling into two levels: a **master** process that decides _how many_ resources to allocate to each framework according to an organizational policy (such as fair sharing), and per-framework **schedulers** that decide _which_ tasks to launch on slave daemons.

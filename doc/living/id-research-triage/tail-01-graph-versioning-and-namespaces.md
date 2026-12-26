@@ -36,3 +36,10 @@
 - **Sources**: `doc/2026-12-03_id-research-phase2-aggregation.md (Phase 2 disposition, 2026-12-03)`
 - **Acceptance criteria**:
   1. Require declared rows-scanned, fan-out, and time budgets on graph query capabilities, enforce hard stops on exhaustion, and emit journaled budget-exhaustion records.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0476` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Lease namespace and directory registrations (`namespaces`) is marked `status = "open-issue"` without an `issue` number (related to `#21470` / `#21508`); backfill TOML. |
+     | `IDEA-0506` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Journal-format support window in the release manifest (`versioning`) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0507` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Unknown-schema-version reader contract (`versioning`) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0540` | 2 | **Clustered -> Packet T1-A** | Differential projection maintenance over the journal (`graph`): incremental VFS projector diffs unifying live subscriptions and projection machinery. |
+     | `IDEA-0541` | 2 | **Clustered -> Packet T1-B** | Query budgets as capability uses (`graph`): declared rows/fan-out/time budgets enforced by the host and journaled as visible capability events. |

@@ -309,7 +309,7 @@ pub fn generate(req: &GenerateRequest, selector: Option<&str>) -> Result<Vec<u8>
             }
         }
     }
-    revoked.sort_by(|a, b| a.serial_number.to_bytes().cmp(&b.serial_number.to_bytes()));
+    revoked.sort_by_key(|a| a.serial_number.to_bytes());
     let crl_params = rcgen::CertificateRevocationListParams {
         this_update: req.this_update.0,
         next_update: req.next_update.0,

@@ -42,3 +42,4 @@ PostgreSQL 13+ provides `gen_random_uuid()` in core (no extension required) for 
   2. Verify `uuid_generate_v3` and `uuid_generate_v5` return `NULL` when either `namespace` or `name` is `NULL` (`STRICT`).
   3. Verify `uuid_generate_v1mc()` sets the multicast bit (`(first_byte & 0x01) == 1`) in the 48-bit node field.
   4. Verify `uuid_nil()` equals `'00000000-0000-0000-0000-000000000000'::uuid`.
+- **Primary Source**: PostgreSQL Documentation, _F.49. uuid-ossp -- a UUID generator_ -- https://www.postgresql.org/docs/current/uuid-ossp.html

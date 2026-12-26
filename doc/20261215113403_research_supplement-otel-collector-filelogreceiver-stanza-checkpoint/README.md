@@ -32,3 +32,5 @@ Raw lines flow through an ordered `operators` list that transforms unstructured 
 
 - OpenTelemetry Collector Contrib, _Filelog Receiver_: https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/filelogreceiver
 - Dash0 Guide, _OpenTelemetry Filelog Receiver: Ingesting Log Files_: https://www.dash0.com/guides/opentelemetry-filelog-receiver
+- OpenTelemetry Collector Contrib, _Filelog Receiver_: https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/filelogreceiver
+- Dash0 Guide, _OpenTelemetry Filelog Receiver: Ingesting Log Files_: https://www.dash0.com/guides/opentelemetry-filelog-receiver

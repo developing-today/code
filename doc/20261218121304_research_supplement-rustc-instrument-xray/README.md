@@ -36,3 +36,4 @@ Combining mutually contradictory flags (`always` and `never` in the same `-Z ins
   2. Verify `-Z instrument-xray=instruction-threshold=50,ignore-loops` parses and sets the LLVM `function-instrument=xray-always` / threshold attributes appropriately.
   3. Verify `-Z instrument-xray=skip-entry` and `-Z instrument-xray=skip-exit` independently suppress entry vs. exit sled attributes.
   4. Verify compiled ELF artifacts on supported Linux targets contain an `xray_instr_map` section when instrumentation is enabled.
+- **Primary Source**: The Rust Unstable Book, _`instrument-xray`_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/instrument-xray.html

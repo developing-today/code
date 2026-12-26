@@ -238,8 +238,7 @@ pub enum DeletionError {
 impl fmt::Display for DeletionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Invalid(problem) => f.write_str(problem),
-            Self::InvalidTransition(problem) => f.write_str(problem),
+            Self::Invalid(problem) | Self::InvalidTransition(problem) => f.write_str(problem),
             Self::AlreadyDeleted => f.write_str("object is true-deleted on this server"),
             Self::BadKey => f.write_str("deletion signer key is invalid"),
             Self::BadSignature => f.write_str("deletion evidence signature is invalid"),

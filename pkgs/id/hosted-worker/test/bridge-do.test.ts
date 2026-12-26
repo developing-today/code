@@ -10,6 +10,7 @@ import { HDR_BINDING, HDR_IROH, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { BridgeRevocationRegistry, type BridgeOutboxHook, type BridgePrepareHook } from "../src/bridge-admission.ts";
 import { BridgeStore, BRIDGE_SCHEMA } from "../src/bridge-store.ts";
+import { SyncCoord } from "../src/sync-coord.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
@@ -629,10 +630,9 @@ test("a WebSocket session rewrites its watermark only when the heads change (#30
     await sync();
     assert.equal(writes.filter((w) => w === "watermark").length, 1, writes.join(","));
     assert.ok(writes.filter((w) => w === "touch").length >= 2, writes.join(","));
-    const row = host.sql.exec("SELECT watermark FROM sync_coord WHERE peer_id = ?", key.publicHex).toArray()[0] as {
-      watermark: string;
-    };
-    assert.deepEqual(JSON.parse(row.watermark), [{ author: author.publicHex, next_seq: 3, head: events[2]!.id }]);
+    assert.deepEqual(new SyncCoord(host.sql as never, BINDING).get(key.publicHex)!.watermark, [
+      { author: author.publicHex, next_seq: 3, head: events[2]!.id },
+    ]);
   });
 });
 
@@ -667,6 +667,65 @@ test("a WebSocket client with more than 256 authors can say HELLO and sync (#305
     socket.close();
     await new Promise((r) => setTimeout(r, 0));
     await server.settled();
+  });
+});
+
+test("paged HELLO and RESUME keep every frame small with thousands of authors (#30609)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(69));
+    const host = makeHibernatingDO({ evict: true });
+    // The object knows 5,000 authors' chains: one plain HELLO answer
+    // would carry all of them in one frame.
+    const insert = host.sql;
+    for (let n = 0; n < 5000; n++) {
+      insert.exec(
+        "INSERT INTO bridge_chains (author, next_seq, head, frozen) VALUES (?, 0, NULL, 0)",
+        n.toString(16).padStart(64, "0"),
+      );
+    }
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    const author = await importIdKey(new Uint8Array(32).fill(70));
+    const events = await chainOf(author, 3);
+    clientStore.ingestBatch(events, Date.now());
+    const sync = async (resumeToken: string | null) => {
+      const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+      const sizes: number[] = [];
+      const base = clientTransport(socket);
+      const transport: FrameTransport = {
+        ...base,
+        onMessage: (cb) =>
+          base.onMessage((d) => {
+            sizes.push(d.length);
+            cb(d);
+          }),
+      };
+      const result = await new BridgeClient(transport, {
+        store: clientStore,
+        key,
+        bindingId: BINDING,
+        pagedHeads: true,
+        resumeToken,
+      }).sync();
+      socket.close();
+      await new Promise((r) => setTimeout(r, 0));
+      await server.settled();
+      return { result, sizes };
+    };
+    const first = await sync(null);
+    assert.ok(first.result.token);
+    // Read at HELLO, before this session's events arrived.
+    assert.equal(first.result.serverHeads.length, 5000);
+    assert.ok(Math.max(...first.sizes) < 512 * 1024, `largest frame ${Math.max(...first.sizes)} bytes`);
+    const doStore = new BridgeStore(host.sql as never);
+    assert.equal(doStore.chainOf(author.publicHex).next_seq, 3);
+    // A paged RESUME by token alone answers with the same heads.
+    const again = await sync(first.result.token);
+    assert.equal(again.result.serverHeads.length, 5001);
+    assert.ok(Math.max(...again.sizes) < 512 * 1024);
+    // A RESUME with an unknown token is refused as before.
+    await assert.rejects(() => sync("not-a-token"), /resume_rejected/);
   });
 });
 
@@ -709,7 +768,7 @@ async function runWsSession(opts: { evict: boolean }): Promise<void> {
     .toArray()[0];
   assert.equal(activeCoord.tenant_id, BINDING);
   assert.equal(activeCoord.state, "active");
-  assert.deepEqual(JSON.parse(String(activeCoord.watermark)), [
+  assert.deepEqual(new SyncCoord(sql as never, BINDING).get(key.publicHex)!.watermark, [
     { author: author.publicHex, next_seq: 3, head: events[2].id },
   ]);
 
@@ -720,7 +779,7 @@ async function runWsSession(opts: { evict: boolean }): Promise<void> {
   assert.equal(wsSessionRows(sql), 0);
   const idleCoord = sql.exec("SELECT state, watermark FROM sync_coord WHERE peer_id = ?", key.publicHex).toArray()[0];
   assert.equal(idleCoord.state, "idle");
-  assert.deepEqual(JSON.parse(String(idleCoord.watermark)), [
+  assert.deepEqual(new SyncCoord(sql as never, BINDING).get(key.publicHex)!.watermark, [
     { author: author.publicHex, next_seq: 3, head: events[2].id },
   ]);
 

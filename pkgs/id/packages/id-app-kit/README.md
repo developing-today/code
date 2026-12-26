@@ -38,7 +38,9 @@ is their whole `update`: it reports `TooLong` and `Multiline` on the model's
 `ok` and `message`, shows `help_message` for `Help`, and calls `reset(0)`,
 `example(model)` or `apply(model, words)` for the rest.
 `Commands.dispatch_rows` does the same for apps that list results in
-`extra_lines`, and clears them on those answers.
+`extra_lines`, and clears them on those answers. Use `Commands.succeed(model, message)`
+and `Commands.fail(model, message)` to update a model's `ok` flag and
+`message` without repeating record-update boilerplate.
 
 Apps that take events from a host rather than typed lines use
 `Commands.route_event(model, pid, event, { json, line })`: it counts the
@@ -63,7 +65,10 @@ message, the table rows, the last 12 journal lines and a status bar with the
 viewport size (80x24 when a size is 0), with New match and Help actions.
 `Panel.table_text(status, rows, message)` is the terminal view of a table or
 board game: the status line, each row indented by two spaces, then the last
-message.
+message. `Panel.journal_append(journal, line, limit)` sanitizes an entry
+with `Line.format_line` and retains only the last `limit` lines, and
+`Panel.journal_read(doc, limit)` reads and sanitizes the `"journal"` array
+from a `RocJson` document under the same limit (returning `[]` when absent).
 
 On failure, set `ok` to false, put the correction in `message` and retain
 the previous result in `lines`. The semantic panel and `Panel.text` show the
@@ -71,6 +76,10 @@ error first and label any previous result. `Panel.records` keeps the original
 field values in JSON and returns an empty object if encoding fails.
 
 Use `Panel.editable_records(data, entry)` to add a single input field.
+`Panel.with_status(body, message, ok)` appends an escaped plain-text status
+line to a snapshot body, and `Panel.split_status(snapshot_text)` extracts
+`{ body, has_status, message, ok }` (returning `has_status: Bool.False` for
+older snapshots without a status line).
 For example, pass `{ label: "Draft", verb: "set", submit: "Save", limit: 120,
 value: draft }` as the entry. A host can display the label, current value
 and submit button from the `input` object and send `set` followed by a
@@ -84,6 +93,22 @@ Run `roc test tests/package.roc` from the package folder with the pinned compile
 - `Commands.parse_host_control` decodes unified `pause`, `resume`, `next_tick`, `restart [seed]`, `tick [dt]`, `frame ...`, and `settings ...` commands from plain lines or JSON control objects, with classification and wire-name helpers `is_known_control`, `is_step_control`, `is_lifecycle_control`, and `control_name`.
 - `Settings` validates declarative schemas (`BoolField`, `IntRangeField`, `EnumField`, `TextField`): `defaults` builds initial entries, `has_field`, `cohort_keys`, and `affects_cohort` query schema metadata, `apply_patch` applies JSON or `key=value` patches (returning `InvalidSettings`, `UnknownField(Str)`, or `InvalidValue(Str)`), `reset_field` restores a single key (or `UnknownField(Str)`) and `reset_all` resets all fields to defaults, `get_bool` / `get_int` / `get_str` read typed values with fallbacks, `dirty_keys`, `dirty_count`, and `is_default` inspect overrides, `compute_cohort` builds normalized cohort keys excluding cosmetic fields, and `encode_schema_json` / `encode_settings_json` / `encode_delta_json` emit canonical JSON.
 - `RunEnvelope` encodes `id.run/v1` metadata (`solo_run`, `advance_tick`, `with_paused`, `with_offline`, `with_adjusted`, `provenance_label`, `result_kind_label`, `is_excluded_app`), `app_result` (`solo_points`, `gated_result`, `is_ranked`, `score_plan`, `encode_app_result`, `encode_run_records`, `starter_records`; gating `next_tick_assisted`, `adjusted`, `offline`, and excluding `pool` / `super-backroom-pool` without touching `pool-chemistry`), `wants` subscriptions (`wants_none`, `wants_with_tick`, `has_any_wants`, `encode_wants`), and total `id.snapshot/v1` envelopes (`snapshot_from_meta`, `is_snapshot_for`, `encode_snapshot`, `decode_snapshot`, and `decode_snapshot_for` returning `InvalidSnapshot` on malformed or mismatched-app input).
+
+## Practice campaigns
+
+`Campaign` holds the eight-job practice run that the household calculators
+share, such as Concrete Gravel Calc, Paint Plan and Trip Cost. It works on
+any model with the flat `game_*` and `prev_*` fields and `has_prev`, and
+changes only those fields:
+
+- `started`, `cleared`, `save_prev` and `undone` start a run, end it, fill
+  the one-step undo slot and take it back.
+- `score_text` is the usual score line.
+- `text`, `attach`, `split`, `valid_words`, `from_words` and `restore` save
+  the run as one `game ...` line after the calculator's own save and read it
+  back, refusing out-of-range numbers.
+
+The app keeps its own jobs, answers, hints and messages.
 
 ## Pure games with optional live services
 

@@ -546,17 +546,21 @@ fn resolve_portable_run_reference(reference: &str, registry: &Value, gh: &dyn Gh
                 "{repo} is not a registered Fleet GitHub Actions runner repository"
             ))
         })?;
-    let token = surface_token(&surface, gh).ok_or_else(|| {
-        Die(format!(
-            "no GitHub token is available to read runner {repo}"
-        ))
-    })?;
-    let (status, run) = gh.api(
-        "GET",
-        &format!("/repos/{repo}/actions/runs/{run_id}"),
-        &token,
-        None,
-    )?;
+    let path = format!("/repos/{repo}/actions/runs/{run_id}");
+    let ambient = gh.ambient_read_token();
+    // Portable status is a GitHub read, not a placement or dispatch operation.
+    // A public run needs neither the native broker nor the runner's App.
+    let (mut status, mut run) = gh.api("GET", &path, ambient.as_deref().unwrap_or(""), None)?;
+    let access_error = |status| matches!(status, 401 | 403 | 404 | 429);
+    if access_error(status) && ambient.is_some() {
+        (status, run) = gh.api("GET", &path, "", None)?;
+    }
+    if access_error(status) {
+        // Preserve authenticated reads of private runner repositories.
+        if let Some(token) = surface_token(&surface, gh).filter(|t| Some(t) != ambient.as_ref()) {
+            (status, run) = gh.api("GET", &path, &token, None)?;
+        }
+    }
     if status != 200 {
         return die(format!(
             "cannot read Fleet run {reference} (GitHub API HTTP {status})"
@@ -2584,6 +2588,10 @@ mod tests {
         posts: RefCell<Vec<(String, Value)>>,
         user_token: Option<String>,
         post_tokens: RefCell<Vec<String>>,
+        ambient_read_token: Option<String>,
+        run_read_tokens: RefCell<Vec<String>>,
+        forbidden_run_read_tokens: Vec<String>,
+        mint_calls: RefCell<Vec<String>>,
     }
 
     impl Default for FakeGh {
@@ -2601,12 +2609,17 @@ mod tests {
                 posts: RefCell::new(Vec::new()),
                 user_token: None,
                 post_tokens: RefCell::new(Vec::new()),
+                ambient_read_token: None,
+                run_read_tokens: RefCell::new(Vec::new()),
+                forbidden_run_read_tokens: Vec::new(),
+                mint_calls: RefCell::new(Vec::new()),
             }
         }
     }
 
     impl Gh for FakeGh {
-        fn mint_token(&self, _repo: &str) -> Option<String> {
+        fn mint_token(&self, repo: &str) -> Option<String> {
+            self.mint_calls.borrow_mut().push(repo.to_string());
             if self.tokens_ok {
                 Some("installation-token".to_string())
             } else {
@@ -2615,6 +2628,9 @@ mod tests {
         }
         fn user_token(&self) -> Option<String> {
             self.user_token.clone()
+        }
+        fn ambient_read_token(&self) -> Option<String> {
+            self.ambient_read_token.clone()
         }
         fn api(
             &self,
@@ -2697,6 +2713,10 @@ mod tests {
             }
             if let Some(id_str) = path.rsplit('/').next() {
                 if let Ok(id) = id_str.parse::<i64>() {
+                    self.run_read_tokens.borrow_mut().push(token.to_string());
+                    if self.forbidden_run_read_tokens.iter().any(|t| t == token) {
+                        return Ok((404, json!({"message": "not found"})));
+                    }
                     if let Some(run) = self.runs_by_id.get(&id) {
                         return Ok((200, run.clone()));
                     }
@@ -3071,6 +3091,9 @@ mod tests {
         };
         let inputs = org_ad.workflow_inputs(&job(), None);
         assert_eq!(inputs["setup_runner"], json!("github"));
+        // #30376: org-run dispatches name their producer so a
+        // malformed dispatch is attributable in the setup job.
+        assert_eq!(inputs["producer"], json!("fleet-queue-placement"));
         // Blacksmith variant sends the runner input.
         let bs_surface = find_surface(&reg, "fleet-org-blacksmith").unwrap();
         let bs = GithubActionsAdapter {
@@ -3085,6 +3108,21 @@ mod tests {
         assert_eq!(inputs["dispatch_id"], json!("fp_abc123"));
         let inputs = ad.workflow_inputs(&job(), None);
         assert!(inputs.get("dispatch_id").is_none());
+    }
+
+    #[test]
+    fn empty_command_dispatch_is_refused_before_network() {
+        use super::adapters::reject_empty_command;
+        // #30376: run 51655553112 dispatched an empty command to
+        // org-run and failed in setup with producer=<unset>.
+        for command in ["", "   ", "\n\t"] {
+            let mut j = job();
+            j.command = command.to_string();
+            let err = reject_empty_command(&j).unwrap_err();
+            assert!(format!("{err:?}").contains("empty command"), "{err:?}");
+            assert!(format!("{err:?}").contains("#30376"), "{err:?}");
+        }
+        assert!(reject_empty_command(&job()).is_ok());
     }
 
     #[test]
@@ -3663,6 +3701,7 @@ mod tests {
         let reg = registry();
         let reference = "developing-today/code#12345";
         let gh = FakeGh {
+            tokens_ok: false,
             runs_by_id: Map2::from([(
                 12345,
                 json!({
@@ -3681,10 +3720,64 @@ mod tests {
         assert_eq!(rec["run_id"], json!(12345));
         assert_eq!(rec["surface"], json!("org-run"));
         assert_eq!(rec["state"], json!("succeeded"));
+        assert_eq!(gh.run_read_tokens.borrow().as_slice(), [""]);
+        assert!(gh.mint_calls.borrow().is_empty());
+        assert!(gh.posts.borrow().is_empty());
         assert_eq!(
             rec["run_url"],
             json!("https://github.com/developing-today/code/actions/runs/12345")
         );
+    }
+
+    #[test]
+    fn portable_run_reference_uses_only_ambient_auth_when_it_succeeds() {
+        let gh = FakeGh {
+            ambient_read_token: Some("ambient-actions-read".into()),
+            runs_by_id: Map2::from([(12345, json!({"status": "in_progress"}))]),
+            ..Default::default()
+        };
+
+        let rec = resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh)
+            .unwrap();
+        assert_eq!(rec["state"], json!("running"));
+        assert_eq!(gh.run_read_tokens.borrow().as_slice(), ["ambient-actions-read"]);
+        assert!(gh.mint_calls.borrow().is_empty());
+        assert!(gh.posts.borrow().is_empty());
+    }
+
+    #[test]
+    fn portable_run_reference_can_read_public_run_without_minting_after_credential_miss() {
+        let gh = FakeGh {
+            ambient_read_token: Some("limited-actions-read".into()),
+            forbidden_run_read_tokens: vec!["limited-actions-read".into()],
+            runs_by_id: Map2::from([(12345, json!({"status": "in_progress"}))]),
+            ..Default::default()
+        };
+
+        resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh).unwrap();
+        assert_eq!(
+            gh.run_read_tokens.borrow().as_slice(),
+            ["limited-actions-read", ""]
+        );
+        assert!(gh.mint_calls.borrow().is_empty());
+        assert!(gh.posts.borrow().is_empty());
+    }
+
+    #[test]
+    fn portable_run_reference_can_read_private_run_with_existing_surface_auth() {
+        let gh = FakeGh {
+            forbidden_run_read_tokens: vec![String::new()],
+            runs_by_id: Map2::from([(12345, json!({"status": "in_progress"}))]),
+            ..Default::default()
+        };
+
+        resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh).unwrap();
+        assert_eq!(
+            gh.run_read_tokens.borrow().as_slice(),
+            ["", "installation-token"]
+        );
+        assert_eq!(gh.mint_calls.borrow().as_slice(), ["developing-today/code"]);
+        assert!(gh.posts.borrow().is_empty());
     }
 
     #[test]

@@ -10,7 +10,7 @@ use id_core::presentation_policy::Rung;
 
 #[test]
 fn candidate_cannot_invent_tag_absent_from_source() {
-    let extra: BTreeSet<String> = [String::from("sys.invented")].into_iter().collect();
+    let extra: BTreeSet<String> = std::iter::once(String::from("sys.invented")).collect();
     let plan = FallbackPlan {
         rich: None,
         static_substitute: None,

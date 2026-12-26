@@ -365,7 +365,13 @@ jobs:
           prompt: ${{ steps.dispatch-prompt.outputs.prompt }}
 
       # Tracking issue already open: the queuer attaches a fresh fix
-      # task to it -- no second issue is created.
+      # task to it -- no second issue is created. A dedupe_key is
+      # required for the action to retry a transient pm-dispatch 502
+      # (#6992): it is stable across retries of this run attempt and
+      # unique per attempt, so a later failing run still enqueues its
+      # own fresh fix task while a lost-response retry cannot duplicate
+      # one. Attaching to an existing issue makes the retry safe
+      # (no issue is created server-side).
       - name: Queue a fresh fix task via pm-dispatch (existing tracking issue)
         id: dispatch-queue
         if: always() && steps.outcome.outputs.result == 'failure' && steps.failure-issue.outputs.number != ''
@@ -383,6 +389,7 @@ jobs:
           title: ${{ steps.dispatch-prompt.outputs.title }}
           prompt: ${{ steps.dispatch-prompt.outputs.prompt }}
           issue_number: ${{ steps.failure-issue.outputs.number }}
+          dedupe_key: flake-inputs-update-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.failure-issue.outputs.number }}
 
       - name: Publish and merge the update
         if: steps.outcome.outputs.result == 'success' && steps.plan.outputs.changed == 'true'

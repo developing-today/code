@@ -185,7 +185,7 @@ pub struct MemoValue {
 impl MemoValue {
     /// Bytes charged against the LRU budget: output plus snapshot.
     fn charged_bytes(&self) -> u64 {
-        (self.output.len() + self.next_snapshot.len()) as u64
+        (self.output.len() as u64).saturating_add(self.next_snapshot.len() as u64)
     }
 }
 
@@ -224,7 +224,7 @@ pub struct MemoEntry {
 impl MemoEntry {
     /// Total value bytes this entry charges against the budget.
     fn charged_bytes(&self) -> u64 {
-        self.output_bytes + self.next_snapshot_bytes
+        self.output_bytes.saturating_add(self.next_snapshot_bytes)
     }
 }
 
@@ -285,12 +285,14 @@ struct MemoIndex {
 
 impl MemoIndex {
     fn next_use_seq(&mut self) -> u64 {
-        self.next_seq += 1;
+        self.next_seq = self.next_seq.saturating_add(1);
         self.next_seq
     }
 
     fn total_bytes(&self) -> u64 {
-        self.entries.values().map(MemoEntry::charged_bytes).sum()
+        self.entries.values().fold(0_u64, |acc, entry| {
+            acc.saturating_add(entry.charged_bytes())
+        })
     }
 }
 
@@ -434,8 +436,8 @@ impl PureCallMemo {
         let key = memo_key(input);
         if !eligibility.is_eligible() {
             if let Ok(mut index) = self.index.lock() {
-                index.stats.ineligible_refusals += 1;
-                index.stats.misses += 1;
+                index.stats.ineligible_refusals = index.stats.ineligible_refusals.saturating_add(1);
+                index.stats.misses = index.stats.misses.saturating_add(1);
             }
             tracing::info!(
                 target: MEMO_LOG_TARGET,
@@ -457,7 +459,7 @@ impl PureCallMemo {
                 .filter(|entry| Self::visible_to(entry, author))
                 .cloned();
             let Some(entry) = visible else {
-                index.stats.misses += 1;
+                index.stats.misses = index.stats.misses.saturating_add(1);
                 drop(index);
                 tracing::info!(
                     target: MEMO_LOG_TARGET,
@@ -500,7 +502,7 @@ impl PureCallMemo {
             return Ok(MemoLookup::Miss);
         }
         if let Ok(mut index) = self.index.lock() {
-            index.stats.hits += 1;
+            index.stats.hits = index.stats.hits.saturating_add(1);
             let seq = index.next_use_seq();
             if let Some(stored) = index.entries.get_mut(&key) {
                 stored.last_hit_at = now_seconds();
@@ -526,7 +528,7 @@ impl PureCallMemo {
 
     fn note_miss(&self, key: &str, author: &str) {
         if let Ok(mut index) = self.index.lock() {
-            index.stats.misses += 1;
+            index.stats.misses = index.stats.misses.saturating_add(1);
         }
         tracing::info!(
             target: MEMO_LOG_TARGET,
@@ -556,7 +558,7 @@ impl PureCallMemo {
     ) -> Result<MemoStoreOutcome> {
         if !eligibility.is_eligible() {
             if let Ok(mut index) = self.index.lock() {
-                index.stats.ineligible_refusals += 1;
+                index.stats.ineligible_refusals = index.stats.ineligible_refusals.saturating_add(1);
             }
             return Ok(MemoStoreOutcome::Ineligible);
         }
@@ -587,7 +589,7 @@ impl PureCallMemo {
                 .map_err(|_| anyhow::anyhow!("memo lock poisoned"))?;
             entry.last_used_seq = index.next_use_seq();
             self.write_entry(&entry)?;
-            index.stats.stores += 1;
+            index.stats.stores = index.stats.stores.saturating_add(1);
             let replaced = index.entries.insert(entry.key.clone(), entry.clone());
             let mut evicted = Vec::new();
             while index.total_bytes() > self.lru_bytes {
@@ -605,7 +607,7 @@ impl PureCallMemo {
                     break;
                 };
                 if let Some(removed) = index.entries.remove(&victim) {
-                    index.stats.lru_evictions += 1;
+                    index.stats.lru_evictions = index.stats.lru_evictions.saturating_add(1);
                     evicted.push(removed);
                 }
             }
@@ -718,7 +720,7 @@ impl PureCallMemo {
             };
             let removed = index.entries.remove(key);
             if removed.is_some() {
-                index.stats.corrupt_evictions += 1;
+                index.stats.corrupt_evictions = index.stats.corrupt_evictions.saturating_add(1);
             }
             removed
         };
@@ -1039,5 +1041,200 @@ mod tests {
             memo.lookup(&key_input, "alice", &eligible()).unwrap(),
             MemoLookup::Hit { value: served, .. } if served == stored_value(b"view-1", b"state-1")
         ));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn prop_memo_key_is_deterministic_hex_and_boundary_sensitive(
+            a in "[a-z0-9]{0,16}",
+            b in "[a-z0-9]{1,16}",
+            prior in "[a-z0-9]{0,16}",
+            call_in in "[a-z0-9]{0,16}",
+            engine in "[a-z0-9_-]{0,12}",
+            hw in "[a-z0-9_-]{0,12}",
+        ) {
+            let first = MemoKeyInput {
+                artifact_hash: a.clone(),
+                interface_hash: b.clone(),
+                prior_snapshot_hash: prior.clone(),
+                input_hash: call_in.clone(),
+                engine_config: engine.clone(),
+                hardware_class: hw.clone(),
+            };
+            let k1 = memo_key(&first);
+            let k2 = memo_key(&first);
+            proptest::prop_assert_eq!(&k1, &k2);
+            proptest::prop_assert_eq!(k1.len(), 64);
+            proptest::prop_assert!(k1.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+
+            // Length-prefixing separates adjacent fields even when concatenation matches.
+            let mut shifted_a = a;
+            let mut chars = b.chars();
+            if let Some(ch) = chars.next() {
+                shifted_a.push(ch);
+                let shifted_b: String = chars.collect();
+                let second = MemoKeyInput {
+                    artifact_hash: shifted_a,
+                    interface_hash: shifted_b,
+                    prior_snapshot_hash: prior,
+                    input_hash: call_in,
+                    engine_config: engine,
+                    hardware_class: hw,
+                };
+                proptest::prop_assert_ne!(k1, memo_key(&second));
+            }
+        }
+
+        #[test]
+        fn prop_memo_entry_json_roundtrip_and_saturating_charged_bytes(
+            key in "[a-f0-9]{1,16}",
+            author in "[a-z0-9_-]{1,12}",
+            scope_idx in 0_u8..3_u8,
+            output_bytes in proptest::prelude::any::<u64>(),
+            next_snapshot_bytes in proptest::prelude::any::<u64>(),
+            created_at in proptest::prelude::any::<u64>(),
+            last_hit_at in proptest::prelude::any::<u64>(),
+            last_used_seq in proptest::prelude::any::<u64>(),
+        ) {
+            let scope = match scope_idx {
+                0 => CacheScope::Author,
+                1 => CacheScope::Server,
+                _ => CacheScope::Public,
+            };
+            let entry = MemoEntry {
+                key,
+                author,
+                scope,
+                output_hash: content_hash(b"out"),
+                output_bytes,
+                next_snapshot_hash: content_hash(b"snap"),
+                next_snapshot_bytes,
+                engine_config: "engine-v1".to_owned(),
+                hardware_class: "x86_64".to_owned(),
+                created_at,
+                last_hit_at,
+                last_used_seq,
+            };
+            let json = serde_json::to_string(&entry).unwrap();
+            let decoded: MemoEntry = serde_json::from_str(&json).unwrap();
+            proptest::prop_assert_eq!(&decoded, &entry);
+            proptest::prop_assert_eq!(
+                decoded.charged_bytes(),
+                output_bytes.saturating_add(next_snapshot_bytes)
+            );
+        }
+
+        #[test]
+        fn prop_memo_index_totals_and_seq_saturate_without_overflow(
+            sizes in proptest::collection::vec(
+                (proptest::prelude::any::<u64>(), proptest::prelude::any::<u64>()),
+                0..8,
+            ),
+            initial_seq in (u64::MAX - 4)..=u64::MAX,
+        ) {
+            let mut index = MemoIndex {
+                next_seq: initial_seq,
+                ..MemoIndex::default()
+            };
+            let mut expected_total = 0_u64;
+            for (idx, (out_len, snap_len)) in sizes.into_iter().enumerate() {
+                let seq = index.next_use_seq();
+                proptest::prop_assert!(seq >= initial_seq);
+                let key = format!("k{idx}");
+                expected_total = expected_total
+                    .saturating_add(out_len.saturating_add(snap_len));
+                index.entries.insert(
+                    key.clone(),
+                    MemoEntry {
+                        key,
+                        author: "alice".to_owned(),
+                        scope: CacheScope::Author,
+                        output_hash: content_hash(b"o"),
+                        output_bytes: out_len,
+                        next_snapshot_hash: content_hash(b"s"),
+                        next_snapshot_bytes: snap_len,
+                        engine_config: "e".to_owned(),
+                        hardware_class: "h".to_owned(),
+                        created_at: 0,
+                        last_hit_at: 0,
+                        last_used_seq: seq,
+                    },
+                );
+            }
+            proptest::prop_assert_eq!(index.total_bytes(), expected_total);
+        }
+
+        #[test]
+        fn prop_memo_eligibility_is_strictly_fail_closed(
+            certified_pure in proptest::prelude::any::<bool>(),
+            grants in proptest::collection::vec("[a-z.*_]{1,8}", 0..5),
+        ) {
+            let empty_grants = grants.is_empty();
+            let eligibility = MemoEligibility::new(certified_pure, grants);
+            proptest::prop_assert_eq!(eligibility.certified_pure(), certified_pure);
+            proptest::prop_assert_eq!(eligibility.is_eligible(), certified_pure && empty_grants);
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+        #[test]
+        fn prop_pure_call_memo_budget_scope_and_reopen_invariants(
+            budget in 8_u64..96_u64,
+            ops in proptest::collection::vec(
+                (
+                    0_u8..6_u8,
+                    proptest::collection::vec(proptest::prelude::any::<u8>(), 0..32),
+                    proptest::collection::vec(proptest::prelude::any::<u8>(), 0..32),
+                    0_u8..3_u8,
+                ),
+                1..8,
+            ),
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let memo = PureCallMemo::open(dir.path().to_path_buf(), budget).unwrap();
+            let mut stored_keys = Vec::new();
+            for (tag, out, snap, scope_idx) in ops {
+                let key_input = input(b"state-0", &[tag]);
+                let scope = match scope_idx {
+                    0 => CacheScope::Author,
+                    1 => CacheScope::Server,
+                    _ => CacheScope::Public,
+                };
+                let value = MemoValue {
+                    output: out,
+                    next_snapshot: snap,
+                };
+                let outcome = memo
+                    .store(&key_input, "alice", scope, &eligible(), &value)
+                    .unwrap();
+                if value.charged_bytes() > budget {
+                    proptest::prop_assert_eq!(outcome, MemoStoreOutcome::Oversize);
+                } else {
+                    proptest::prop_assert_eq!(outcome, MemoStoreOutcome::Stored);
+                    proptest::prop_assert!(memo.total_bytes() <= budget);
+                    // Scope isolation check for another author.
+                    let bob_lookup = memo.lookup(&key_input, "bob", &eligible()).unwrap();
+                    if matches!(scope, CacheScope::Author) {
+                        proptest::prop_assert!(matches!(bob_lookup, MemoLookup::Miss));
+                    } else {
+                        proptest::prop_assert!(matches!(
+                            bob_lookup,
+                            MemoLookup::Hit { value: ref served, .. } if served == &value
+                        ), "expected a memo hit for the stored value");
+                    }
+                    stored_keys.push((key_input, value));
+                }
+            }
+            let expected_count = memo.entry_count();
+            let expected_bytes = memo.total_bytes();
+            drop(memo);
+
+            let reopened = PureCallMemo::open(dir.path().to_path_buf(), budget).unwrap();
+            proptest::prop_assert_eq!(reopened.entry_count(), expected_count);
+            proptest::prop_assert_eq!(reopened.total_bytes(), expected_bytes);
+            proptest::prop_assert!(reopened.total_bytes() <= budget);
+        }
     }
 }

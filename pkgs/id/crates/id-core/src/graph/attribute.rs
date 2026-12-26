@@ -743,12 +743,11 @@ fn check_references(
     definition: &AttributeDefinition,
 ) -> Result<(), AttributeError> {
     for reference in definition.references() {
-        if let Some(home) = authority.tenant_of_reference(&reference) {
-            if home != definition.scope.tenant
-                && !authority.allows_shared_reference(&definition.scope.tenant, &home)
-            {
-                return Err(AttributeError::CrossTenantReference);
-            }
+        if let Some(home) = authority.tenant_of_reference(&reference)
+            && home != definition.scope.tenant
+            && !authority.allows_shared_reference(&definition.scope.tenant, &home)
+        {
+            return Err(AttributeError::CrossTenantReference);
         }
     }
     Ok(())

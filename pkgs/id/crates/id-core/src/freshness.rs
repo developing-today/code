@@ -271,8 +271,7 @@ impl Frontier {
             let other_mark = other.inputs.get(input)?;
             let component = mark.compare(other_mark)?;
             combined = match (combined, component) {
-                (Ordering::Equal, c) => c,
-                (c, Ordering::Equal) => c,
+                (Ordering::Equal, c) | (c, Ordering::Equal) => c,
                 (a, b) if a == b => a,
                 _ => return None,
             };

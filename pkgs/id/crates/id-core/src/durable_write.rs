@@ -65,7 +65,7 @@ pub fn write_durable_with_parent_sync(
     let dir = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or_else(|| Path::new("."));
     sync_parent(dir).map_err(|source| DurableWriteError {
         stage: WriteStage::AfterRename,
         source,

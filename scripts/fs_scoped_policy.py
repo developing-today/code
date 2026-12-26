@@ -61,8 +61,14 @@ def normalise_scoped_path(path: str) -> str:
 class ScopedGrant:
     """One app's grant over one scope."""
 
-    def __init__(self, scope: str, *, read: bool | None = None,
-                 write: bool | None = None, quota_bytes: int = 0):
+    def __init__(
+        self,
+        scope: str,
+        *,
+        read: bool | None = None,
+        write: bool | None = None,
+        quota_bytes: int = 0,
+    ):
         if scope not in SCOPES:
             raise ScopedFsRefusal(f"unknown fs.scoped scope: {scope!r}")
         default_read, default_write, self.sensitivity = SCOPES[scope]
@@ -87,7 +93,8 @@ class ScopedGrant:
             if self.quota_bytes and self.used_bytes + size > self.quota_bytes:
                 raise ScopedFsRefusal(
                     f"scope {self.scope} quota exceeded: "
-                    f"{self.used_bytes}+{size} > {self.quota_bytes}")
+                    f"{self.used_bytes}+{size} > {self.quota_bytes}"
+                )
             self.used_bytes += size
         return canonical
 
@@ -107,8 +114,7 @@ def validate_host_explicit_grant(grant: dict, *, now: int) -> dict:
         raise ScopedFsRefusal("fs.host.explicit grant needs a future expiry")
     broad = path.rstrip("/") in BROAD_ROOTS or path.count("/") <= 1
     if broad and not grant.get("broad_ack"):
-        raise ScopedFsRefusal(
-            f"fs.host.explicit broad root {path!r} needs broad_ack")
+        raise ScopedFsRefusal(f"fs.host.explicit broad root {path!r} needs broad_ack")
     return {
         "path": path,
         "purpose": purpose.strip(),
@@ -119,8 +125,7 @@ def validate_host_explicit_grant(grant: dict, *, now: int) -> dict:
     }
 
 
-def compound_disclosure(grants: list[ScopedGrant],
-                        http_hosts: list[str]) -> dict:
+def compound_disclosure(grants: list[ScopedGrant], http_hosts: list[str]) -> dict:
     """Grade the fs.scoped + http.fetch exfiltration channel (IDEA-0582)."""
     readable = [g for g in grants if g.read]
     if not readable or not http_hosts:

@@ -38,3 +38,8 @@ This supplement synthesizes exposing Pod and container metadata without coupling
 
 - [Expose Pod Information to Containers Through Files -- Kubernetes Documentation](https://kubernetes.io/docs/tasks/inject-data-application/downward-api-volume-expose-pod-information/)
 - [Pod v1 -- Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Stale Pod labels/annotations never refreshing inside running containers | Mounting a `downwardAPI` volume with `volumeMounts[].subPath` or reading metadata only from env vars | Mount the `downwardAPI` volume as a directory (without `subPath`) and re-read or watch the mounted files for live metadata |
+  | Application thread-pool / JVM / Go `GOMAXPROCS` over-sizing on shared nodes | Reading host `/proc/cpuinfo` instead of container cgroup/Downward API limits | Project `limits.cpu` via `resourceFieldRef` (or read cgroup v2 CPU quota) so worker pools match allocated Pod limits |
+  | Unnecessary Kubernetes API server RBAC surface | Granting Pods `get`/`watch` on `pods` just to read their own labels, namespace, or resource limits | Use the Downward API to inject self-metadata locally with zero API server credentials or client coupling |

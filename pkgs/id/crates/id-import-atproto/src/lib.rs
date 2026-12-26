@@ -1,4 +1,4 @@
-//! Read-only AT Protocol ingestion for `id` — slices 1–5 of #13787.
+//! Read-only AT Protocol ingestion for `id` (#13787, slices 1–5).
 //!
 //! What this crate does, end to end:
 //!
@@ -54,15 +54,16 @@
 //!    snapshot manifest, so a restarted follow resumes its ordering
 //!    boundary instead of re-accepting older deliveries.
 //!
+//! Foundational wire, identity, and error primitives shared across the
+//! pipeline live in [`cbor`] (canonical DAG-CBOR value model, encoder, and
+//! strict decoder), [`cid`] (CIDv1 `dag-cbor` `0x71` and `raw` `0x55`
+//! `sha2-256` handling), [`did`] (AT Protocol DID keys and documents), and
+//! [`error`] (the crate's [`error::Error`] and [`error::Result`] types).
+//!
 //! Transport is injected throughout, so the crate does no network I/O
 //! itself; the binary reads its CAR, PLC-log and DID-document inputs
 //! from files the caller fetched, and its live frames from a frames
 //! file the caller's websocket transport captured.
-//!
-//! Foundational primitives shared across the pipeline live in [`cbor`]
-//! (canonical DAG-CBOR encoder and strict decoder), [`cid`] (CIDv1
-//! handling for `dag-cbor` and `raw` codecs), [`did`] (AT Protocol DID
-//! keys and documents), and [`error`] (crate [`Error`] and [`Result`]).
 
 pub mod apply;
 pub mod blobs;

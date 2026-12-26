@@ -14,7 +14,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::error::{Error, Result};
 use crate::manifest::{Semantics, generic_list_filter};
-use crate::types::{Stmt, Value};
+use crate::types::{Row, Stmt, Value, parse_json_list};
 
 /// The sensitivity ladder, least to most restricted (Python
 /// `SENS_ORDER`). A ceiling admits its own level and everything
@@ -577,6 +577,48 @@ pub fn details_sql(shape: BackendShape, n_ids: usize) -> String {
         shape.sens_join,
         placeholders(n_ids)
     )
+}
+
+/// The Launchpad owner read (#30921): the `owner` generic-label
+/// values of each chunk's session, for the boundary pass's
+/// own-data class. New SQL with no Python parity surface (the
+/// Launchpad scope postdates the port); the dimension name is a
+/// bound parameter, never interpolated.
+pub fn owners_stmt(ids: &[i64]) -> Stmt {
+    let mut args = vec![Value::text(crate::launchpad::OWNER_DIMENSION)];
+    args.extend(ids.iter().map(|i| Value::Integer(*i)));
+    Stmt::new(
+        format!(
+            "SELECT c.id AS chunk_id, g.values_json AS owners_json \
+             FROM chunks c JOIN messages m ON m.id = c.message_id \
+             JOIN {} g ON g.session_id = m.session_id AND g.dimension = ? \
+             WHERE c.id IN ({})",
+            crate::manifest::GENERIC_LABELS_TABLE,
+            placeholders(ids.len())
+        ),
+        args,
+    )
+}
+
+/// Parse [`owners_stmt`] rows into chunk id -> owner identities.
+/// Label JSON that does not decode reads as no owners (the
+/// Python's `parse_json_list` rule), never as an error: a chunk
+/// whose owner stamp cannot be decoded is ownerless, fail closed.
+pub fn owners_from_rows(rows: &[Row]) -> std::collections::HashMap<i64, Vec<String>> {
+    let mut out = std::collections::HashMap::new();
+    for r in rows {
+        let Some(chunk_id) = r.get_i64("chunk_id") else {
+            continue;
+        };
+        let owners: Vec<String> = parse_json_list(r.get_text("owners_json"))
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if !owners.is_empty() {
+            out.insert(chunk_id, owners);
+        }
+    }
+    out
 }
 
 pub const NEIGHBORS_SQL: &str = "SELECT id, chunk_idx, text FROM chunks \

@@ -54,18 +54,30 @@ STUB
 {
   printf '#!%s\n' "$BASH"
   cat <<'STUB'
+if [[ "${RCLONE_BLOCK:-}" == "1" ]]; then
+  [[ -n "${RCLONE_BLOCK_MARKER:-}" ]] && touch "$RCLONE_BLOCK_MARKER"
+  sleep 60
+  exit 0
+fi
 store="${RCLONE_STUB_DIR:?RCLONE_STUB_DIR unset}"
 mkdir -p "$store"
 key() { printf '%s' "$1" | tr '/:' '__'; }
 cmd="${1:-}"
 shift || true
 case "$cmd" in
+  listremotes)
+    if [[ "${RCLONE_NO_BACKUPDRIVE:-}" == "1" ]]; then
+      printf 'drive:\n'
+    else
+      printf 'backupdrive:\ndrive:\n'
+    fi
+    ;;
   copyto)
     src="$1" dest="$2"
     case "$dest" in
-      r2bak:*)
-        if [[ "${RCLONE_FAIL:-}" == "R2" ]]; then
-          echo "stub rclone: forced R2 failure" >&2
+      backupdrive:*)
+        if [[ "${RCLONE_FAIL:-}" == "OFFSITE" ]]; then
+          echo "stub rclone: forced backup Drive failure" >&2
           exit 42
         fi
         ;;
@@ -154,25 +166,25 @@ assert rec["date"] == "2026-10-28", rec
 assert rec["result"] == "complete", rec
 assert rec["failing_step"] is None, rec
 assert rec["archive_sha256"] == sha, (rec, sha)
-assert rec["destinations"] == {"local": "ok", "r2": "ok", "drive": "ok"}, rec
+assert rec["destinations"] == {"local": "ok", "offsite": "ok", "drive": "ok"}, rec
 assert rec["started_at"] and rec["finished_at"], rec
 assert rec["steps"] == [
     {"step": "validate-date", "outcome": "ok"},
     {"step": "credentials", "outcome": "ok"},
     {"step": "db-dump", "outcome": "not-applicable"},
     {"step": "local-archive", "outcome": "ok"},
-    {"step": "r2-upload", "outcome": "ok"},
+    {"step": "offsite-upload", "outcome": "ok"},
     {"step": "drive-upload", "outcome": "ok"},
 ], rec
 PYEOF
 
-cat >"$TMP_ROOT/assert-r2fail.py" <<'PYEOF'
+cat >"$TMP_ROOT/assert-offsitefail.py" <<'PYEOF'
 import json, os
 rec = json.load(open(os.environ["RECORD"]))
 assert rec["result"] == "failed", rec
-assert rec["failing_step"] == "r2-upload", rec
+assert rec["failing_step"] == "offsite-upload", rec
 assert rec["destinations"]["local"] == "ok", rec
-assert rec["destinations"]["r2"] == "failed", rec
+assert rec["destinations"]["offsite"] == "failed", rec
 assert rec["destinations"]["drive"] == "not-attempted", rec
 assert rec["archive_sha256"], rec
 assert rec["steps"] == [
@@ -180,7 +192,7 @@ assert rec["steps"] == [
     {"step": "credentials", "outcome": "ok"},
     {"step": "db-dump", "outcome": "not-applicable"},
     {"step": "local-archive", "outcome": "ok"},
-    {"step": "r2-upload", "outcome": "failed"},
+    {"step": "offsite-upload", "outcome": "failed"},
     {"step": "drive-upload", "outcome": "not-attempted"},
 ], rec
 PYEOF
@@ -191,11 +203,11 @@ if [[ $RC -eq 0 ]]; then
 else fail "happy: expected exit 0, got $RC; log: $(cat "$TMP_ROOT/happy.log")"; fi
 check_record happy "$TMP_ROOT/assert-happy.py"
 
-run_scenario r2fail R2
+run_scenario offsitefail OFFSITE
 if [[ $RC -ne 0 ]]; then
-  echo "ok: r2fail: script exited non-zero ($RC)"
-else fail "r2fail: expected non-zero exit, got 0"; fi
-check_record r2fail "$TMP_ROOT/assert-r2fail.py"
+  echo "ok: offsitefail: script exited non-zero ($RC)"
+else fail "offsitefail: expected non-zero exit, got 0"; fi
+check_record offsitefail "$TMP_ROOT/assert-offsitefail.py"
 
 # signal scenario: SIGTERM to the process group while the script is
 # blocked in the credentials step must leave a FAILED record with
@@ -210,7 +222,7 @@ for f in actions.json comments.json fleet-feed.json quota-current.json registry.
   printf '{}\n' >"$sig_home/.local/state/pm-aggregator/$f"
 done
 setsid env HOME="$sig_home" PATH="$BIN:$PATH" BWS_ACCESS_TOKEN="<redacted>" \
-  BWS_BLOCK=1 BWS_BLOCK_MARKER="$TMP_ROOT/sigterm.blocked" \
+  RCLONE_BLOCK=1 RCLONE_BLOCK_MARKER="$TMP_ROOT/sigterm.blocked" \
   RCLONE_STUB_DIR="$TMP_ROOT/sigterm/rclone-store" \
   PM_DB_DUMP_SCRIPT="$sig_home/no-such-dump-script.sh" \
   bash "$SCRIPT" 2026-10-28 >"$TMP_ROOT/sigterm.log" 2>&1 &
@@ -241,7 +253,7 @@ assert steps["validate-date"] == "ok", rec
 assert steps["credentials"] == "failed", rec
 assert steps["db-dump"] == "not-attempted", rec
 assert steps["local-archive"] == "not-attempted", rec
-assert steps["r2-upload"] == "not-attempted", rec
+assert steps["offsite-upload"] == "not-attempted", rec
 assert steps["drive-upload"] == "not-attempted", rec
 SIGASSERT
   check_record sigterm "$TMP_ROOT/assert-sigterm.py"
@@ -252,9 +264,9 @@ import json, os
 rec = json.load(open(os.environ["RECORD"]))
 assert rec["result"] == "failed", rec
 assert rec["failing_step"] == "drive-upload", rec
-assert rec["destinations"] == {"local": "ok", "r2": "ok", "drive": "failed"}, rec
+assert rec["destinations"] == {"local": "ok", "offsite": "ok", "drive": "failed"}, rec
 steps = {s["step"]: s["outcome"] for s in rec["steps"]}
-assert steps["r2-upload"] == "ok", rec
+assert steps["offsite-upload"] == "ok", rec
 assert steps["drive-upload"] == "failed", rec
 PYEOF
 
@@ -269,7 +281,7 @@ import json, os
 rec = json.load(open(os.environ["RECORD"]))
 assert rec["result"] == "failed", rec
 assert rec["failing_step"] == "db-dump", rec
-assert rec["destinations"] == {"local": "not-attempted", "r2": "not-attempted", "drive": "not-attempted"}, rec
+assert rec["destinations"] == {"local": "not-attempted", "offsite": "not-attempted", "drive": "not-attempted"}, rec
 steps = {s["step"]: s["outcome"] for s in rec["steps"]}
 assert steps["validate-date"] == "ok", rec
 assert steps["credentials"] == "ok", rec

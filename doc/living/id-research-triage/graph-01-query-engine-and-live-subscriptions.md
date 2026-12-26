@@ -63,3 +63,15 @@
 - **Problem statement**: Node-to-node graph updates still transfer whole objects instead of delta/binary frames (`#805`), and board backlinks/jump-through only resolve locally.
 - **Acceptance criteria**:
   1. Implement delta/binary graph update framing and cross-server resolution for all three board edge kinds.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0225` | 3 | **Clustered -> Packet G1-E** | Cross-server resolution for board graph edges (backlinks and jump-through across all three edge kinds). |
+     | `IDEA-0226` | 3 | **Clustered -> Packet G1-E** | Delta and binary frames for graph updates (`F12.11`, `#805`) replacing whole-object transfers. |
+     | `IDEA-0227` | 3 | **Clustered -> Packet G1-D** | Disclosure-identical low-visibility projection (identical observable output whether unreadable subgraph is empty or full). |
+     | `IDEA-0230` | 3 | **Clustered -> Packet G1-D** | Structured end-to-end graph result explanation (source profile, CID, causal cut, acting lens/curator, derived-index version). |
+     | `IDEA-0233` | 3 | **Clustered -> Packet G1-C** | Front-door query parity across scripting/API, agent, and CLI plus server-side filtered federated fan-out. |
+     | `IDEA-0238` | 3 | **Clustered -> Packet G1-D** | Navigation cursor bound to operation, normalized args, visible snapshot, policy epoch, and last sort key (invalidated on authority change). |
+     | `IDEA-0239` | 3 | **Clustered -> Packet G1-C** | Querying local and remote ID servers (v1) with sensitivity classification, bounded owner override, and read-only-by-default pagination. |
+     | `IDEA-0566` | 1 | **Clustered -> Packet G1-A** | Wire `GraphQueryIR` evaluator directly onto `GraphIndex` with keyset pagination (eliminating `O(|visible|^k)` nested-loop scan and `O(N)` offset cursor). |
+     | `IDEA-0567` | 2 | **Deduped -> open `#21460`** | Capability-cohort coalesced live graph fan-out (predicate router, DBSP shared IVM, adaptive tick batching) is verbatim `#21460`. |
+     | `IDEA-0570` | 3 | **Clustered -> Packet G1-B** | Bounded stratified Datalog surface compiled into `GraphQueryIR` (`max_strata`, `max_hops`, `max_derived_tuples`, `max_steps`). |

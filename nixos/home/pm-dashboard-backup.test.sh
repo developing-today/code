@@ -65,12 +65,13 @@ key() { printf '%s' "$1" | tr '/:' '__'; }
 cmd="${1:-}"
 shift || true
 case "$cmd" in
+  listremotes) printf 'backupdrive:\ndrive:\n' ;;
   copyto)
     src="$1" dest="$2"
     case "$dest" in
-      r2bak:*)
-        if [[ "${RCLONE_FAIL:-}" == "R2" ]]; then
-          echo "stub rclone: forced R2 failure" >&2
+      backupdrive:*)
+        if [[ "${RCLONE_FAIL:-}" == "OFFSITE" ]]; then
+          echo "stub rclone: forced backup Drive failure" >&2
           exit 42
         fi
         ;;
@@ -141,7 +142,7 @@ expect_marker_unchanged() {
   fi
 }
 
-run_scenario r2-fail R2
+run_scenario offsite-fail OFFSITE
 expect_marker_unchanged r2-fail
 
 run_scenario drive-fail Drive

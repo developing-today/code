@@ -111,10 +111,15 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
     relFile === "player/renderer.mjs" ||
     relFile === "player/midway.mjs" ||
     relFile === "player/live-session.mjs" ||
+    relFile === "player/run-replay.mjs" ||
     relFile === "player/styles.css"
   ) {
     const p = resolve(REPO_ROOT, "pkgs/id/examples/roc-web-wasm/web", relFile.slice("player/".length));
     if (isRegularFile(p)) return { body: await readFile(p), ext: extname(p) };
+  }
+  if (relFile === "live/run-replay.mjs") {
+    const p = resolve(REPO_ROOT, "pkgs/id/examples/roc-web-wasm/web/run-replay.mjs");
+    if (isRegularFile(p)) return { body: await readFile(p), ext: ".mjs" };
   }
   if (relFile === "player/catalog.json") {
     const packagedPath = resolve(ID_EXPLORER_ROOT, "src/packaged.json");
@@ -135,12 +140,17 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
     },
     "graph/pack.mjs": { entry: "graph/pack.mjs", external: [] },
     "graph/app.mjs": { entry: "graph/app.mjs", external: [] },
+    "player/replay-graph.mjs": { entry: "graph/remote.mjs", external: [] },
+    "player/replay-inspect.mjs": {
+      stdin: { contents: 'export { inspect } from "./src/run-evidence.mjs"', resolveDir: ID_EXPLORER_ROOT },
+      external: [],
+    },
   };
   if (Object.hasOwn(esbuildBundles, relFile)) {
     if (!bundleCache.has(relFile)) {
       const spec = esbuildBundles[relFile];
       const { outputFiles } = await esbuild.build({
-        entryPoints: [resolve(ID_EXPLORER_ROOT, spec.entry)],
+        ...(spec.stdin ? { stdin: spec.stdin } : { entryPoints: [resolve(ID_EXPLORER_ROOT, spec.entry)] }),
         bundle: true,
         format: "esm",
         write: false,

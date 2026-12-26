@@ -36,3 +36,4 @@ RFC 4255 explicitly separates key-fingerprint distribution from transport integr
   2. Verify SHA-1 (`fp type = 1`) fingerprint length is 20 octets (40 hex chars) and matches `SHA-1(ssh_pubkey_wire_blob)`.
   3. Verify a DNSSEC-unvalidated (`AD=0`) `SSHFP` match NEVER auto-accepts an unknown host key without user confirmation.
   4. Verify a DNSSEC-validated (`AD=1`) `SSHFP` RRset containing a non-matching fingerprint triggers a mismatch error/warning instead of silent acceptance.
+- **Primary Source**: J. Schlyter and W. Griffin, _Using DNS to Securely Publish Secure Shell (SSH) Key Fingerprints_, RFC 4255 -- https://www.rfc-editor.org/rfc/rfc4255

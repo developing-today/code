@@ -13,6 +13,14 @@ xorshift transition. A private copy is recognised by either:
   - a splitmix64 constant (the golden-gamma increment or either
     Stafford mix multiplier, decimal or hex).
 
+Each hit is also classified by path context (#26099 triage): hits
+under a test/tests/fixtures directory, or in a test/consumer file,
+are ``test`` context (a constant there is usually a test vector, not
+a stepper to migrate); everything else is ``production``. Separate
+production/test counts keep test vectors from inflating the
+migration inventory. Path context only -- an ``expect`` block inside
+a production file still counts as production.
+
 Ordinary bitwise_xor hashing (commitments, checksums) without the
 shift triple is not counted. Scans .roc files under the given root
 (default pkgs/id/apps), skipping target/ and .git/. Also reports how
@@ -46,6 +54,18 @@ SPLITMIX_CONSTANTS = re.compile(
     r"|0[xX]94[dD]049[bB][bB]133111[eE][bB])\b"
 )
 SKIP_DIRS = {".git", "target", "node_modules"}
+TEST_DIRS = {"test", "tests", "fixtures"}
+
+
+def hit_context(relative_path):
+    """Classify a hit's path as ``test`` or ``production`` context."""
+    path = Path(relative_path)
+    if any(part in TEST_DIRS for part in path.parts[:-1]):
+        return "test"
+    stem = path.stem.lower()
+    if stem.startswith("test_") or stem.endswith("_test") or stem == "consumer":
+        return "test"
+    return "production"
 
 
 def scan_text(text):
@@ -87,8 +107,9 @@ def scan_tree(root):
             continue
         if SHARED_IMPORT.search(text):
             shared += 1
+        relative = str(path.relative_to(root))
         for name, lineno, line in scan_text(text):
-            results.append((name, str(path.relative_to(root)), lineno, line))
+            results.append((name, relative, lineno, line, hit_context(relative)))
     return results, shared
 
 
@@ -101,11 +122,20 @@ def main(argv):
         "private_lcg": 0,
         "private_splitmix": 0,
     }
-    for name, path, lineno, line in results:
+    production = dict.fromkeys(counts, 0)
+    test_hits = 0
+    for name, path, lineno, line, context in results:
         counts[name] += 1
-        print(f"{name} {path}:{lineno}: {line}")
+        if context == "production":
+            production[name] += 1
+        else:
+            test_hits += 1
+        print(f"{name} [{context}] {path}:{lineno}: {line}")
     for name in sorted(counts):
         print(f"count {name}={counts[name]}")
+        print(f"count production_{name}={production[name]}")
+    print(f"count production_hits={sum(production.values())}")
+    print(f"count test_context_hits={test_hits}")
     print(f"count shared_rng_import={shared}")
     return 0
 

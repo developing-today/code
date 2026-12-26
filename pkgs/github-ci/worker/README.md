@@ -1,7 +1,10 @@
 # github-ci Worker
 
 The GitHub webhook receiver (developing-today/code#5693). It writes
-only to Turso; it is the sole receiver for every fleet repo.
+over the libSQL `/v2/pipeline` client to Cloudflare D1 via the `D1GW`
+service binding (`d1-gateway` Worker, moved from Turso 2026-11-25 in
+`wrangler.toml`, with direct Turso HTTP still supported); it is the
+sole receiver for every fleet repo.
 
 ## Shape
 
@@ -49,7 +52,7 @@ agent token → 401 from the broker; both correct → the broker
 answers. Unsetting `EVENTS_BROKER_URL` reverts the sink to the
 direct-Turso INSERT fallback with no code change.
 
-## Writes (Turso only — no Postgres anywhere)
+## Writes (D1 via `D1GW` / libSQL — no Postgres anywhere)
 
 - `workflow_run` → `ci_events` in **fleet-platform**,
   `INSERT OR IGNORE` on `dedupe_key`, `id` unset (dedupe_key is
@@ -201,3 +204,18 @@ npm run backfill -- [owner/repo ...]   # default: every FLEET_REPOS repo
 
 Output is one JSON summary line per repo (seen / upserted /
 vanished_deleted / pointers_set / pointers_cleared / unchanged).
+
+## Scheduled CI
+
+The Worker's vitest suite runs in GitHub Actions via
+`.github/workflows/github-ci-worker-tests.yml` (inventoried in
+`doc/fleet-schedule-registry.md` Surface 4) daily at 07:17 UTC
+(`17 7 * * *`) and on `workflow_dispatch` with a 10-minute timeout
+(main tier, no `push` or `pull_request` triggers). It asserts
+`package.json`, `package-lock.json`, and all four suite files under
+`pkgs/github-ci/worker/test/` (`policy.test.ts`, `turso.test.ts`,
+`sink.test.ts`, `worker.test.ts`) exist, then runs `npm ci` and
+`npm test` on Node 24.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass
+whenever this schedule or entrypoint changes.

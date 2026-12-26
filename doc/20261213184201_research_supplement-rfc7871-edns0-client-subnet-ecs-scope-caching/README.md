@@ -39,3 +39,8 @@ This supplement synthesizes EDNS0 Client Subnet (`ECS`) prefix truncation, autho
 
 - [RFC 7871: Client Subnet in DNS Queries -- RFC Editor](https://www.rfc-editor.org/info/rfc7871/)
 - [RFC 8932: Recommendations for DNS Privacy Service Operators -- RFC Editor](https://www.rfc-editor.org/info/rfc8932/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Client IP privacy leakage to third-party authoritative DNS servers | Forwarding full `/32` or `/128` client addresses or ignoring `SOURCE PREFIX-LENGTH = 0` | Truncate ECS prefixes (e.g., `/24` IPv4, `/56` IPv6) and strictly honor `SOURCE PREFIX-LENGTH = 0` per RFC 8932 |
+  | Recursive resolver cache fragmentation & upstream amplification | Enabling ECS globally for all authoritative zones without prefix caps | Limit ECS forwarding to zones that return non-zero `SCOPE PREFIX-LENGTH` and enforce maximum cacheable prefix lengths |
+  | Misrouted CDN traffic on stale ECS refresh | Refreshing a cached entry using a previous shorter `SCOPE PREFIX-LENGTH` instead of the resolver's max prefix | Always send the resolver's longest cacheable `SOURCE PREFIX-LENGTH` on unrestricted refreshes per RFC 7871 Section 7.1.1 |

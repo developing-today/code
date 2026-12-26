@@ -16,6 +16,10 @@ import pf.RocGrid
 # player leaves and is taken back by a player who rejoins under the same name,
 # so the grid and scoreboard survive a restart. `snapshot` writes the grid and
 # one seat name per line; `restore` brings the seats back offline.
+#
+# ABI contract: targets ../roc-world/ABI.md (`plaza_*`, v1) via
+# ../roc-world/platform.roc, distinct from ../roc-web-wasm/ABI.md (`web_*`, v1)
+# and ../roc-stdio/platform.roc.
 
 width : U64
 width = 16

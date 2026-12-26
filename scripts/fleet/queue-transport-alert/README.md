@@ -67,8 +67,8 @@ because the incident search dedupes across them:
   2026-11-18. Observe-only until `~/.config/queue-transport-alert/mode`
   reads `apply`. Fleet-wide schedule status is tracked in
   [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)
-  (§5 lists `queue-transport-alert.timer` as repo-shipped/not yet
-  installed per `#17365`; §6 records the former Cloudflare Worker cron
+  (Surface 2b lists `queue-transport-alert.timer` as repo-shipped/not yet
+  installed per `#17365`; Surface 7 records the former Cloudflare Worker cron
   trigger as retired per `#16242`).
 
 ## Tests
@@ -85,7 +85,7 @@ observe mode, corrupt state, and the command/TCP probes.
 
 ## Schedule & CI registry alignment
 
-Cross-reference with `doc/fleet-schedule-registry.md` (§3 and §6, #17365, #6369, #16242):
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 2b, Surface 4, and Surface 7, #17365, #6369, #16242):
 
 - **User systemd timer (`systemd/queue-transport-alert.timer`):** `OnBootSec=5m`, `OnUnitActiveSec=10m`, `RandomizedDelaySec=30s` (`WantedBy=timers.target`), invoking `systemd/queue-transport-alert.service` (`--tcp 100.99.113.103:4801 --probe-timeout 10`, overriding the 60s CLI default, and adding `--apply` only when `~/.config/queue-transport-alert/mode` reads `apply`).
 - **Retired Cloudflare Worker sibling:** the former `*/10 * * * *` Worker cron trigger (`pkgs/queue-transport-alert/worker/`) was retired on 2026-11-27 (#16242) once the PM console edge took over broker probing (#13503 slice 2).

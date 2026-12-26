@@ -1,4 +1,8 @@
 //! Optional Macroquad display. Simulation time advances only in complete ticks.
+//!
+//! Delegates optional `--features roc` steering to `crate::pilot::Pilot`
+//! (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1); `live.rs`
+//! invokes no Wasm guest ABI exports directly.
 #[path = "trace.rs"]
 mod trace;
 #[path = "transfer.rs"]

@@ -57,3 +57,13 @@
 - **Sources**: `pkgs/id/book/research/research-reflection-memo.md`, `pkgs/id/crates/id-caps/src/specialization.rs`
 - **Acceptance criteria**:
   1. Implement epoch-to-epoch comparison of pinned `SpecializationManifest` digests and `SpecializationPreflight` parity cards, surfacing explicit warnings on capability loss or behavior drift.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0479` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Pre-join world facts (`clients`) is already marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0524` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Platform declaration artefact is already marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0525` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Three-way pre-flight checker (declared vs scanned vs offered) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0526` | 2 | **Clustered -> Packet P1-A** | Declared optional specializations in the embed/integrate composition algebra with graceful degradation when absent. |
+     | `IDEA-0527` | 2 | **Deduped -> open `#21541`** | Kitty + companion-process template declaration (`#13623`) is covered by `#21541` (Kitty fast-path extensions + `id-companion/1` protocol). |
+     | `IDEA-0528` | 3 | **Clustered -> Packet P1-B** | ECS workload performance classes in platform declarations (iteration/query cost shape + scanned component-access sets). |
+     | `IDEA-0529` | 2 | **Clustered -> Packet P1-C** | Platform conformance kit fixture corpus (`partially-landed` in `id-caps/src/conformance_kit.rs`) with self-certification result publication. |
+     | `IDEA-0652` | 3 | **Clustered -> Packet P1-D** | Specialization parity-drift detector across sequential `PlatformDeclaration` epochs (`partially-landed` in `id-caps`). |

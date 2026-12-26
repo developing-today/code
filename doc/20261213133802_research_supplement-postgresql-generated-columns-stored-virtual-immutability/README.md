@@ -46,3 +46,8 @@ A generated column (`GENERATED ALWAYS AS (expr)`) is always computed from other 
 ## 5. Sources
 
 - [Section 5.4. Generated Columns -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/ddl-generated-columns.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Migration failure on older PostgreSQL versions | Omitting `STORED` on PostgreSQL <= 17 where `VIRTUAL` is unsupported | Specify `VIRTUAL` or `STORED` explicitly and align syntax with the cluster's minimum supported PostgreSQL version |
+  | `ERROR: generation expression is not immutable` | Calling `STABLE`/`VOLATILE` functions (e.g., timezone-dependent `timestamptz` casts or `now()`) inside `GENERATED ALWAYS AS` | Restrict generation expressions to strictly `IMMUTABLE` pure transformations (e.g., explicit UTC conversions or arithmetic) |
+  | Application `INSERT` breaks after adding a generated column | ORM or bulk writer supplies explicit values for all table columns | Exclude generated columns from write projections or pass `DEFAULT` |

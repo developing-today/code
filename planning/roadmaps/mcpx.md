@@ -6,10 +6,9 @@ This repo is the only source for `mcpx`. The macOS flake in `dezren39/nix` delet
 
 ## Now
 
-| Title                             | Status      | Intent                                                               | Links                  |
-| --------------------------------- | ----------- | -------------------------------------------------------------------- | ---------------------- |
-| Main is green                     | in-progress | The test, lint, Nix build and conformance checks pass on main again. | #29470, #29501, #28540 |
-| One gateway, at parity everywhere | in-progress | The same servers and tools answer whichever client asks.             | #8993, #26822          |
+| Title                             | Status      | Intent                                                   | Links         |
+| --------------------------------- | ----------- | -------------------------------------------------------- | ------------- |
+| One gateway, at parity everywhere | in-progress | The same servers and tools answer whichever client asks. | #8993, #26822 |
 
 ## Next
 

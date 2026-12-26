@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/base-encoding-inspect-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -41,8 +44,9 @@ function asText(bytes) {
     return "(not printable UTF-8)";
   }
 }
+const buttonRow = "[Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]";
 function expected(bytes) {
-  if (bytes.length === 0) return ["Empty input, 0 bytes"];
+  if (bytes.length === 0) return ["Empty input, 0 bytes", buttonRow];
   return [
     size(bytes.length),
     "Text " + asText(bytes),
@@ -51,6 +55,7 @@ function expected(bytes) {
     "Base58 " + base58(bytes),
     "Base64 " + bytes.toString("base64"),
     "Base64url " + bytes.toString("base64url"),
+    buttonRow,
   ];
 }
 let checked = 0;
@@ -58,17 +63,18 @@ function check(command, lines) {
   app.update(1, command);
   const records = app.records();
   assert.equal(records.ok, true, command + ": " + records.message);
-  assert.deepEqual(records.lines, lines, command);
-  assert.equal(app.snapshot(), command);
+  // The idle prompt for the decode challenge leads the answer lines.
+  assert.deepEqual(records.lines.filter((line) => !line.startsWith("Decode challenge:")), lines, command);
+  assert.equal(snapshotBody(app.snapshot()), command);
   app.update(1, "reset");
   app.restore(command);
-  assert.deepEqual(app.records().lines, lines, command);
+  assert.deepEqual(app.records().lines.filter((line) => !line.startsWith("Decode challenge:")), lines, command);
   checked++;
 }
 // The issue's worked example, and the fixture's base58 string, which is
 // "hello world".
 check("encode hello", expected(Buffer.from("hello")));
-assert.deepEqual(expected(Buffer.from("hello")).slice(3), ["Base32 NBSWY3DP", "Base58 Cn8eVZg", "Base64 aGVsbG8=", "Base64url aGVsbG8"]);
+assert.deepEqual(expected(Buffer.from("hello")).slice(3, 7), ["Base32 NBSWY3DP", "Base58 Cn8eVZg", "Base64 aGVsbG8=", "Base64url aGVsbG8"]);
 check("base58 StV1DL6CwTryKyV", expected(Buffer.from("hello world")));
 // Every length to 120, with leading zero bytes for base58, decoded back
 // from each encoding.
@@ -102,8 +108,8 @@ for (const [command, message] of cases) {
   const records = app.records();
   assert.equal(records.ok, false, command);
   assert.equal(records.message, message, command);
-  assert.deepEqual(records.lines, expected(Buffer.from("hello")), command);
-  assert.equal(app.snapshot(), "encode hello");
+  assert.deepEqual(records.lines.filter((line) => !line.startsWith("Decode challenge:")), expected(Buffer.from("hello")), command);
+  assert.equal(snapshotBody(app.snapshot()), "encode hello");
 }
 app.update(1, "detect aGVsbG8=");
 assert.equal(app.records().message, "Base64 and Base64url accept this text.");

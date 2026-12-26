@@ -426,7 +426,10 @@ expect Contrast.highest_target(Contrast.black, Contrast.white) == AaaNormal
 expect Contrast.highest_target(Contrast.white, Contrast.white) == None
 expect Contrast.highest_target(Contrast.grayscale(118), Contrast.white) == AaNormal
 expect Contrast.highest_target(Contrast.grayscale(148), Contrast.white) == AaLarge
-expect Contrast.count_meeting(Contrast.white, [Contrast.white, Contrast.black, Contrast.grayscale(18)], Contrast.Target.AaaNormal) == Ok(2)
+expect match Contrast.count_meeting(Contrast.white, [Contrast.white, Contrast.black, Contrast.grayscale(18)], Contrast.Target.AaaNormal) {
+    Ok(n) => n == 2
+    Err(_) => Bool.False
+}
 expect match Contrast.count_meeting(Contrast.white, List.repeat(Contrast.black, 65), Contrast.Target.AaNormal) {
     Err(Contrast.PaletteFailure.TooManyCandidates) => Bool.True
     _ => Bool.False

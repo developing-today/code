@@ -47,14 +47,14 @@ fn cursor_pagination_resumes_cleanly_and_enforces_binding_and_generation() {
     let p1 = neighbors(&g, &req1, &|_| true, &bounds).unwrap();
     assert_eq!(p1.items.len(), 2);
     assert!(!p1.is_end());
-    let cursor = p1.next.clone().unwrap();
+    let cursor = p1.next.unwrap();
 
     // Resuming under same generation succeeds.
     let p2 = neighbors(&g, &req1.clone().after(cursor.clone()), &|_| true, &bounds).unwrap();
     assert_eq!(p2.items.len(), 2);
     let p3 = neighbors(
         &g,
-        &req1.clone().after(p2.next.clone().unwrap()),
+        &req1.clone().after(p2.next.unwrap()),
         &|_| true,
         &bounds,
     )

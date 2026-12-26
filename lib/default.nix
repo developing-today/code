@@ -1442,6 +1442,7 @@ let
       pkgs = import inputs.nixpkgs-unstable { inherit system; };
       suites = [
         "atlas-backup"
+        "cold-store-nightly"
         "laptop-autocommit-in-progress"
         "laptop-autocommit-merge-abort"
         "laptop-autocommit-oversized"

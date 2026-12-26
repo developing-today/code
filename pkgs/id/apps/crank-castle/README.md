@@ -47,19 +47,19 @@ Use `mode` to cycle to the next tower.
 
 ## Saves & Compatibility
 
-Canonical saves use `CC2<mode>:<undos>:<retries>:<tape><a><b>` (strictly validated; malformed saves fall back to `init(0)`). Legacy `CC1` Classic saves are also accepted by `restore`.
+Canonical saves use `CC2<mode>:<undos>:<retries>:<tape><a><b>[P]` for 2-player games and `CC3<mode>:<undos>:<retries>:1:<tape><a><b>[P]` for solo games (trailing `P` when paused; strictly validated, with malformed saves falling back to `init(0)`). Legacy `CC1` Classic saves are also accepted by `restore`.
 
 ## Platforms, Manifest & Build
 
-Declared in `app.toml` (`id = "crank-castle"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/crank-castle"`):
+Declared in `app.toml` (`id = "crank-castle"`, `name = "Crank Castle"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/crank-castle"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/crank-castle-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
-- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:1200` while active and returns `{}` when idle or over).
+- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:1200` while active and returns `{}` when idle, paused, or over).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-# Run the 76 inline `expect` tests in game/Game.roc
+# Run the 85 inline `expect` tests in game/Game.roc
 roc test game/main.roc
 bash program/build.sh
 bash web/build.sh
@@ -100,3 +100,24 @@ dl.dl.xl.aj.sm.
 dl.x.aj.aj.aj.m.
 aj.aj.xj.dl.d.m.
 ```
+
+Solo play: `solo` (or `cpu`) toggles a cooperative CPU Blue who queues an order whenever Amber does — hook/coil when the floor lands under Blue's ring, otherwise wind toward the open ring. Amber also accepts `left`/`right`/`brake`/`hook`/`coil` and `<>v^`, and the view declares a button row. Solo saves use `CC3` (adds the solo flag); `CC2`/`CC1` saves still restore.
+
+Lane SF: `next` climbs to the harder tower after a win (retries after timeout, solo preserved), DANGER warning at 5 beats left.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

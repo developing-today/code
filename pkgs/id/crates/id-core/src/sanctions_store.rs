@@ -74,6 +74,7 @@ pub enum ListVersionState {
 /// What validation established about a version, recorded at
 /// validation time so the activation decision is auditable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ValidationRecord {
     /// Hex of the supplier verifying key the signature checked
     /// against.
@@ -90,6 +91,7 @@ pub struct ValidationRecord {
 /// One version in the store: the immutable list content plus its
 /// lifecycle bookkeeping.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StoredListVersion {
     /// The list content as supplied. Never edited after staging,
     /// except the store closing `effective_to` when a newer
@@ -270,8 +272,8 @@ fn decode_signature(id: &str, version: u64, hex: &str) -> Result<Signature, List
     }
     let mut bytes = [0u8; 64];
     for (i, pair) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-        let hi = char::from(pair[0]).to_digit(16).ok_or_else(&malformed)?;
-        let lo = char::from(pair[1]).to_digit(16).ok_or_else(&malformed)?;
+        let hi = char::from(pair[0]).to_digit(16).ok_or_else(malformed)?;
+        let lo = char::from(pair[1]).to_digit(16).ok_or_else(malformed)?;
         bytes[i] = u8::try_from(hi * 16 + lo).map_err(|_| malformed())?;
     }
     Ok(Signature::from_bytes(&bytes))
@@ -281,6 +283,7 @@ fn decode_signature(id: &str, version: u64, hex: &str) -> Result<Signature, List
 /// number of lists; each list's versions are keyed by their
 /// monotone version number.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListVersionStore {
     lists: BTreeMap<String, BTreeMap<u64, StoredListVersion>>,
 }
@@ -304,14 +307,14 @@ impl ListVersionStore {
                 version: version.version,
             });
         }
-        if let Some(&highest) = versions.keys().next_back() {
-            if version.version <= highest {
-                return Err(ListStoreError::NonMonotoneVersion {
-                    id: version.id,
-                    version: version.version,
-                    highest,
-                });
-            }
+        if let Some(&highest) = versions.keys().next_back()
+            && version.version <= highest
+        {
+            return Err(ListStoreError::NonMonotoneVersion {
+                id: version.id,
+                version: version.version,
+                highest,
+            });
         }
         versions.insert(
             version.version,
@@ -756,5 +759,44 @@ mod tests {
             1
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn sanctions_store_structs_reject_unknown_fields() {
+        let rec = ValidationRecord {
+            supplier_key: "aa".to_owned(),
+            entry_count_delta: 1,
+            previous_version: None,
+        };
+        let mut rec_val = serde_json::to_value(&rec).unwrap();
+        let rec_rt: ValidationRecord = serde_json::from_value(rec_val.clone()).unwrap();
+        assert_eq!(rec_rt, rec);
+        rec_val
+            .as_object_mut()
+            .unwrap()
+            .insert("override_signer".to_owned(), serde_json::json!(true));
+        let rec_err = serde_json::from_value::<ValidationRecord>(rec_val).unwrap_err();
+        assert!(rec_err.to_string().contains("unknown field"));
+
+        let stored_err =
+            serde_json::from_str::<StoredListVersion>(r#"{"injected":true}"#).unwrap_err();
+        assert!(stored_err.to_string().contains("unknown field"));
+
+        let empty_store = ListVersionStore::new();
+        let mut store_val = serde_json::to_value(&empty_store).unwrap();
+        let store_rt: ListVersionStore = serde_json::from_value(store_val.clone()).unwrap();
+        assert_eq!(store_rt, empty_store);
+        store_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_lists".to_owned(), serde_json::json!({}));
+        let store_err = serde_json::from_value::<ListVersionStore>(store_val).unwrap_err();
+        assert!(store_err.to_string().contains("unknown field"));
     }
 }

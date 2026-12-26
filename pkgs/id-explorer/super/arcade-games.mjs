@@ -25,6 +25,17 @@ const adapted=new Set([
   summit-bluff summit-dice switchback tempest-tunnel tents-and-trees territory tic-tac-toe
   tidal-abbey tide-lines tide-merge tower-defense-grid trio-drop twelve-bridges twin-banco
   vault-dice velvet-twenty-one volt-vault window-tax yacht`.split(/\s+/),
+  // Additional packaged.json category === "game" titles (kept explicit so unknown
+  // bare terminals without catalog backing remain excluded).
+  ...`anagram-arena arc-sling archivists-conspiracy axiom-blocks bastion-turn bloodline-ascent
+  boids-flock brass-lantern-if bubble-keep bulls-and-cows cage-sudoku canasta chain-blobs core-arena
+  cryptogram cube-drills daily-lexicon deck-delver diplomacy-at-dawn dragon-inn-door echo-spire
+  eights ember-engine-idle ember-quest fillomino galley-rush gauntlet-crawl ghost-armada girder-climb gravity-slalom
+  guildhall-frontier harbor-hex heirloom-bazaar horde-survival horde-vanguard joust-flap kenken
+  killer-sudoku kuromasu letter-lattice lexicon-ledger loom-loop missile-command nurikabe
+  orb-merge pinball-table riichi-mahjong sand-factory skyscrapers-puzzle slitherlink
+  star-sector-bbs star-swarm stix-slice street-brawler stunt-bike-trials tangram tetromino-well
+  twinstick-arena vaultbreak vector-tank wireworld-lab`.split(/\s+/),
 ])
 
 // Callers also check category, namespace and route. A text title's votes,

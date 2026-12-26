@@ -60,3 +60,9 @@ micro-burst queue drops even when average throughput is below link capacity.
 3. **Telemetry**: Surface `quinn_proto::congestion::ControllerMetrics` and `PathStats`
    (smoothed RTT, cwnd, lost packets, ECN counts) into ID diagnostics so transport
    bottlenecks are distinguishable from application-level stalls.
+   | Controller | Primary Signal | Window Growth Model | Strengths | Trade-offs |
+   | --- | --- | --- | --- | --- |
+   | **NewReno** (RFC 9002 baseline) | Packet loss & ECN-CE | Additive increase / multiplicative decrease (AIMD) | Simple, conservative, predictable baseline | Slow recovery on high-BDP (fast, long-distance) links |
+   | **CUBIC** (RFC 9438) | Packet loss & ECN-CE | Cubic function of time since last congestion event | Widely deployed standard default; scales cleanly on high-BDP WAN links | Loss-based: fills deep router buffers (bufferbloat) before backing off |
+   | **BBR** (`BbrConfig`) | Delivery rate & min-RTT estimates | Bottleneck bandwidth and round-trip propagation pacing | Avoids standing queues on shallow/bufferbloated links; keeps interactive RTT low | Can be aggressive against loss-based flows if misconfigured; requires accurate pacing |
+   Experienced) counts triggers the same congestion response as packet loss -- _without_

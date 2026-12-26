@@ -50,38 +50,81 @@ pub fn check_registry(
     snapshot: Option<&Snapshot>,
     services_nix_text: Option<&str>,
 ) -> RegistryCheckReport {
-    let validation_errors: Vec<String> = match validate_registry(registry) {
+    let mut validation_errors: Vec<String> = match validate_registry(registry) {
         Ok(_) => Vec::new(),
         Err(errs) => errs.into_iter().map(|e| e.to_string()).collect(),
     };
 
-    if !validation_errors.is_empty() || snapshot.is_none() {
-        return RegistryCheckReport {
-            schema: REGISTRY_CHECK_SCHEMA.to_string(),
-            ok: validation_errors.is_empty(),
-            map_version: registry.map_version,
-            registry_sha256: registry_sha256.to_string(),
-            registry_source: registry_source.to_string(),
-            batch_sha: snapshot.map(|s| s.commit_sha.clone()),
-            unit_count: registry.units.len(),
-            exclusion_count: registry.exclusions.len(),
-            shared_count: registry.shared.len(),
+    let Some(snap) = snapshot else {
+        return empty_report(
+            registry,
+            registry_sha256,
+            registry_source,
+            None,
             validation_errors,
-            unmapped_paths: vec![],
-            unmapped_total: 0,
-            unmapped_digest: sha256_hex(b""),
-            uncovered_wrangler_configs: vec![],
-            uncovered_iac_files: vec![],
-            uncovered_workflows: vec![],
-            uncovered_services_nix_targets: vec![],
-            owned_paths: 0,
-            classified_paths: 0,
-            ignored_paths: 0,
-            mirror_paths: 0,
-        };
+        );
+    };
+
+    for path in snap.entries.keys() {
+        if has_unsafe_snapshot_path(path) {
+            validation_errors.push(format!("unsafe snapshot path: {path:?}"));
+        }
     }
 
-    let snap = snapshot.unwrap();
+    if !validation_errors.is_empty() {
+        return empty_report(
+            registry,
+            registry_sha256,
+            registry_source,
+            Some(snap.commit_sha.clone()),
+            validation_errors,
+        );
+    }
+
+    let mut unit_path_globs = Vec::new();
+    let mut workflow_globs = Vec::new();
+    for u in &registry.units {
+        match compile_all(&u.paths) {
+            Ok(globs) => unit_path_globs.extend(globs),
+            Err(err) => {
+                validation_errors.push(format!("invalid unit path glob in {}: {err}", u.id))
+            }
+        }
+        match compile_all(&u.workflows) {
+            Ok(globs) => workflow_globs.extend(globs),
+            Err(err) => validation_errors.push(format!("invalid workflow glob in {}: {err}", u.id)),
+        }
+        match compile_all(&u.tooling) {
+            Ok(globs) => workflow_globs.extend(globs),
+            Err(err) => validation_errors.push(format!("invalid tooling glob in {}: {err}", u.id)),
+        }
+    }
+    for (shared_id, s) in &registry.shared {
+        match compile_all(&s.globs) {
+            Ok(globs) => workflow_globs.extend(globs),
+            Err(err) => {
+                validation_errors.push(format!("invalid shared glob in {shared_id}: {err}"))
+            }
+        }
+    }
+    let mut excl_globs = Vec::new();
+    for e in &registry.exclusions {
+        match compile_all(&e.paths) {
+            Ok(globs) => excl_globs.extend(globs),
+            Err(err) => validation_errors.push(format!("invalid exclusion glob: {err}")),
+        }
+    }
+
+    if !validation_errors.is_empty() {
+        return empty_report(
+            registry,
+            registry_sha256,
+            registry_source,
+            Some(snap.commit_sha.clone()),
+            validation_errors,
+        );
+    }
+
     let (classes, mirror_paths, ignored_paths, unmapped_all) =
         classify_snapshot_paths(registry, snap);
     let owned_paths = classes.values().filter(|c| **c == PathClass::Owned).count();
@@ -89,21 +132,6 @@ pub fn check_registry(
         .values()
         .filter(|c| **c == PathClass::Classified)
         .count();
-
-    let mut unit_path_globs = Vec::new();
-    let mut workflow_globs = Vec::new();
-    for u in &registry.units {
-        unit_path_globs.extend(compile_all(&u.paths).expect("validated"));
-        workflow_globs.extend(compile_all(&u.workflows).expect("validated"));
-        workflow_globs.extend(compile_all(&u.tooling).expect("validated"));
-    }
-    for s in registry.shared.values() {
-        workflow_globs.extend(compile_all(&s.globs).expect("validated"));
-    }
-    let mut excl_globs = Vec::new();
-    for e in &registry.exclusions {
-        excl_globs.extend(compile_all(&e.paths).expect("validated"));
-    }
 
     let mut uncovered_wrangler_configs = Vec::new();
     let mut uncovered_iac_files = Vec::new();
@@ -186,18 +214,59 @@ fn is_wrangler_config(path: &str) -> bool {
     matches!(name, "wrangler.toml" | "wrangler.json" | "wrangler.jsonc")
 }
 
+fn empty_report(
+    registry: &Registry,
+    registry_sha256: &str,
+    registry_source: &str,
+    batch_sha: Option<String>,
+    validation_errors: Vec<String>,
+) -> RegistryCheckReport {
+    RegistryCheckReport {
+        schema: REGISTRY_CHECK_SCHEMA.to_string(),
+        ok: validation_errors.is_empty(),
+        map_version: registry.map_version,
+        registry_sha256: registry_sha256.to_string(),
+        registry_source: registry_source.to_string(),
+        batch_sha,
+        unit_count: registry.units.len(),
+        exclusion_count: registry.exclusions.len(),
+        shared_count: registry.shared.len(),
+        validation_errors,
+        unmapped_paths: vec![],
+        unmapped_total: 0,
+        unmapped_digest: sha256_hex(b""),
+        uncovered_wrangler_configs: vec![],
+        uncovered_iac_files: vec![],
+        uncovered_workflows: vec![],
+        uncovered_services_nix_targets: vec![],
+        owned_paths: 0,
+        classified_paths: 0,
+        ignored_paths: 0,
+        mirror_paths: 0,
+    }
+}
+
+fn has_unsafe_snapshot_path(path: &str) -> bool {
+    path.is_empty()
+        || path.starts_with('/')
+        || path.contains('\0')
+        || path.contains('\\')
+        || path.split('/').any(|seg| seg == "..")
+}
+
 fn is_deploy_workflow(path: &str) -> bool {
-    if !path.starts_with(".github/workflows/") {
+    let Some(name) = path.strip_prefix(".github/workflows/") else {
+        return false;
+    };
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
         return false;
     }
-    let name = path.rsplit('/').next().unwrap_or(path);
-    if !name.ends_with(".yml") && !name.ends_with(".yaml") {
-        return false;
-    }
-    let stem = name
+    let Some(stem) = name
         .strip_suffix(".yml")
         .or_else(|| name.strip_suffix(".yaml"))
-        .unwrap_or(name);
+    else {
+        return false;
+    };
     stem.ends_with("-deploy") || stem.ends_with("-auto-release")
 }
 
@@ -279,5 +348,29 @@ mod tests {
             parse_services_nix_targets(sample),
             vec!["pm-tunnel", "queue-broker"]
         );
+    }
+
+    #[test]
+    fn is_deploy_workflow_rejects_traversal_and_nested_paths() {
+        assert!(is_deploy_workflow(".github/workflows/fleet-deploy.yml"));
+        assert!(is_deploy_workflow(
+            ".github/workflows/app-auto-release.yaml"
+        ));
+        assert!(!is_deploy_workflow(
+            ".github/workflows/nested/fleet-deploy.yml"
+        ));
+        assert!(!is_deploy_workflow(".github/workflows/../evil-deploy.yml"));
+        assert!(!is_deploy_workflow(".github/workflows/foo\\bar-deploy.yml"));
+        assert!(!is_deploy_workflow(".github/workflows/ci.yml"));
+    }
+
+    #[test]
+    fn has_unsafe_snapshot_path_detects_traversal_absolute_and_nul() {
+        assert!(!has_unsafe_snapshot_path("pkgs/fleet/Cargo.toml"));
+        assert!(has_unsafe_snapshot_path(""));
+        assert!(has_unsafe_snapshot_path("/etc/passwd"));
+        assert!(has_unsafe_snapshot_path("pkgs/../secrets.toml"));
+        assert!(has_unsafe_snapshot_path("pkgs\\fleet\\Cargo.toml"));
+        assert!(has_unsafe_snapshot_path("pkgs/fleet\0/Cargo.toml"));
     }
 }

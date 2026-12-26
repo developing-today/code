@@ -73,3 +73,8 @@ Per the IETF OAuth 2.0 Security Best Current Practice
   https://datatracker.ietf.org/doc/html/rfc7636
 - IETF OAuth 2.0 Security Best Current Practice (PKCE Downgrade Analysis):
   https://datatracker.ietf.org/doc/html/draft-ietf-oauth-security-topics-22
+  | Parameter | RFC 7636 Specification | Validation Requirement |
+  | --- | --- | --- |
+  | **`code_verifier`** | High-entropy random string, length **43 to 128** unreserved ASCII chars (`[A-Z] / [a-z] / [0-9] / "-" / "." / "_" / "~"`) | Generate 32 random octets from a CSPRNG and base64url-encode (no padding) to produce a 43-octet verifier |
+  | **`code_challenge` (`S256`)** | `BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))` | Mandatory To Implement (MTI) on authorization servers; clients MUST use `S256` whenever capable |
+  | **`code_challenge_method`** | `"S256"` (recommended/mandatory) or `"plain"` (defaults to `"plain"` if omitted!) | Authorization servers MUST reject `"plain"` for modern clients and require explicit `code_challenge_method=S256` |

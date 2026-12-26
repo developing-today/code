@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -386,6 +386,10 @@ test("Oracle: staged player.mjs bundles cleanly via esbuild with MIDWAY_EDITION 
   try {
     cpSync("player", join(stage, "player"), { recursive: true });
     cpSync("community", join(stage, "community"), { recursive: true });
+    mkdirSync(join(stage, "platforms"), { recursive: true });
+    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
+      cpSync(join("platforms", file), join(stage, "platforms", file));
+    }
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(stage, "player", file));
     }
@@ -1164,4 +1168,32 @@ test("signed-out device owner oracle • listRuns omits mine=1 when canSync is f
   assert.match(storeCss, /#player\[open\]\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;[\s\S]*?height:\s*min\(94dvh,\s*920px\);/);
   const playerCss = readFileSync(new URL("../player/player.css", import.meta.url), "utf8");
   assert.match(playerCss, /@media \(max-height: 700px\) and \(min-width: 600px\)[\s\S]*?max-width:\s*min\(100%,\s*62dvh\);/);
+});
+
+test("Oracle: one sync switch defaults on for games, protects private-only preferences across reload and excludes Pool", () => {
+  for (const [appId, legacy, eligible] of [["asteroids", false, true], ["asteroids", true, false], ["pool", false, false]]) {
+    const values = new Map();
+    const storage = { getItem: k => values.get(k), setItem: (k, v) => values.set(k, v) };
+    if (legacy) values.set("id.runs.consent.v1", JSON.stringify({ privateArchive: true, publicGraph: false }));
+    function panel() {
+      const doc = createStrictMockDocument();
+      const controlsRoot = doc.createElement("div");
+      doc.body.append(controlsRoot);
+      const view = mountReplayPanel({ doc, controlsRoot, surface: doc.createElement("div"), bannerParent: doc.body,
+        appId, hosted: true, defaultPrivate: true, storage, deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+        runStore: createLocalRunStore({ idb: null }) });
+      assert.ok(!doc.getElementById("replay-consent-public"));
+      return { view, box: doc.getElementById("replay-consent-private") };
+    }
+    const first = panel();
+    assert.equal(first.box.checked, true);
+    assert.deepEqual(first.view.getConsent(), { privateArchive: true, publicGraph: eligible });
+    first.box.checked = false;
+    first.box.onchange();
+    const next = panel();
+    assert.equal(next.box.checked, false);
+    next.box.checked = true;
+    next.box.onchange();
+    assert.deepEqual(next.view.getConsent(), { privateArchive: true, publicGraph: eligible });
+  }
 });

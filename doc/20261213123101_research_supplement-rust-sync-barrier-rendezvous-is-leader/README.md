@@ -42,3 +42,8 @@ This supplement synthesizes multi-thread rendezvous semantics and single-leader 
 ## 5. Sources
 
 - [`BarrierWaitResult` in `std::sync` -- Rust Standard Library Documentation](https://doc.rust-lang.org/nightly/std/sync/barrier/struct.BarrierWaitResult.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Permanent deadlock on worker panic or early return | `Barrier::wait()` waits for exact count `n` and does not wake if another thread terminates early | Pair `Barrier` with fallible error-collection outside the barrier or use a cancelable `Mutex` + `Condvar` when participants can abort |
+  | Data race on leader-only state mutation | Non-leader threads immediately read state that the `is_leader()` thread is still mutating after release | Place a second `barrier.wait()` after the leader's phase-transition update before workers consume the updated state |
+  | Misconfigured participant count `n` | Spawning `k < n` threads (deadlock) or `k > n` threads (premature release of first `n`, stranding remainder) | Derive `Barrier::new(workers)` from the exact worker count variable used to spawn the thread pool |

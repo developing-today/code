@@ -32,6 +32,7 @@ pub const EXPORT_RESTARTS: usize = 3;
 
 /// One exported object, in the serde shape of `ExportObject`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExportObjectWire {
     /// SHA-256 of `bytes`, hex.
     pub hash: String,
@@ -47,6 +48,7 @@ pub struct ExportObjectWire {
 
 /// One exported blob, in the serde shape of `ExportBlob`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExportBlobWire {
     /// SHA-256 of `bytes`, hex.
     pub hash: String,
@@ -81,6 +83,7 @@ pub struct PagedExport {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PageBody {
     objects: Vec<ExportObjectWire>,
     next: Option<String>,
@@ -88,11 +91,13 @@ struct PageBody {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PageWatermarks {
     events: EventWatermark,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EventWatermark {
     watermark: u64,
 }
@@ -461,5 +466,59 @@ mod tests {
                 <= crate::bridge_http::DEFAULT_MAX_RESPONSE_BYTES
         );
         assert_eq!(export_page_limit(&limits, usize::MAX), MAX_EXPORT_PAGE);
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_bridge_export_wire_records() {
+        let obj = ExportObjectWire {
+            hash: "00".repeat(32),
+            signer: "11".repeat(32),
+            signature: "22".repeat(64),
+            blob_refs: vec![],
+            bytes: vec![1, 2, 3],
+        };
+        let mut obj_val = serde_json::to_value(&obj).unwrap();
+        obj_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ExportObjectWire>(obj_val).is_err());
+
+        let blob = ExportBlobWire {
+            hash: "aa".repeat(32),
+            bytes: vec![4, 5],
+        };
+        let mut blob_val = serde_json::to_value(&blob).unwrap();
+        blob_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<ExportBlobWire>(blob_val).is_err());
+
+        assert!(
+            serde_json::from_value::<PageBody>(serde_json::json!({
+                "objects": [],
+                "next": null,
+                "watermarks": { "events": { "watermark": 0 } },
+                "unexpected": true
+            }))
+            .is_err()
+        );
+
+        assert!(
+            serde_json::from_value::<PageWatermarks>(serde_json::json!({
+                "events": { "watermark": 0 },
+                "extra_stream": { "watermark": 1 }
+            }))
+            .is_err()
+        );
+
+        assert!(
+            serde_json::from_value::<EventWatermark>(serde_json::json!({
+                "watermark": 0,
+                "override": 99
+            }))
+            .is_err()
+        );
     }
 }

@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -13,6 +14,7 @@ import lib.RocText
 ## - Dynamic Markdown loading (`load <markdown>`)
 ## - Byte-for-byte deterministic PDF 1.4 export via `id-pdf` (`export_pdf` / `pdf`)
 ## - Container validation: `parse_pdf <raw>` (`corrupt_pdf`) & `parse_epub <raw>` (`corrupt_epub`)
+## - Doc Hunt arcade challenge (`challenge`): 6-round quiz on the built-in guide
 ##
 ## Wasm32 safety: never reuses a `Str` after `Str.to_utf8`, never uses `Str.split_on`.
 
@@ -45,6 +47,7 @@ Model : {
     parse_error : Str,
     steps : U64,
     last_msg : Str,
+    game : Str,
 }
 
 App := {}.{
@@ -109,6 +112,7 @@ init = |_seed| {
     parse_error: "",
     steps: 0,
     last_msg: "READY docs-viewer page=1/4",
+    game: "",
 }
 
 wants : Model -> Str
@@ -121,6 +125,18 @@ update = |model, _pid, raw_ev| {
     rest_bytes = parsed_ev.rest_bytes
     if cmd == "" {
         model
+    } else if cmd == "challenge" or cmd == "play" {
+        ch_challenge_cmd(model, RocText.text_of(RocText.lowercase_bytes(trim_ascii_ws(rest_bytes))))
+    } else if cmd == "help" {
+        ch_help(model)
+    } else if cmd == "hint" and model.game != "" {
+        ch_hint_cmd(model)
+    } else if cmd == "answer" and model.game != "" {
+        ch_answer_cmd(model, RocText.text_of(trim_ascii_ws(rest_bytes)))
+    } else if model.game != "" and ch_is_number(cmd) {
+        ch_answer_cmd(model, cmd)
+    } else if (cmd == "next" or cmd == "n") and ch_finished(model.game) {
+        ch_start(model, ch_next_level(model.game))
     } else if cmd == "next" or cmd == "n" {
         doc = parse_markdown(model.markdown)
         total = section_count(doc)
@@ -136,6 +152,7 @@ update = |model, _pid, raw_ev| {
             parse_error: model.parse_error,
             steps: model.steps + 1,
             last_msg: "PAGE ${U64.to_str(next_page)}/${U64.to_str(total)}",
+            game: model.game,
         }
     } else if cmd == "prev" or cmd == "p" {
         doc = parse_markdown(model.markdown)
@@ -153,6 +170,7 @@ update = |model, _pid, raw_ev| {
             parse_error: model.parse_error,
             steps: model.steps + 1,
             last_msg: "PAGE ${U64.to_str(clamped)}/${U64.to_str(total)}",
+            game: model.game,
         }
     } else if cmd == "page" {
         doc = parse_markdown(model.markdown)
@@ -171,9 +189,10 @@ update = |model, _pid, raw_ev| {
             parse_error: model.parse_error,
             steps: model.steps + 1,
             last_msg: "PAGE ${U64.to_str(clamped)}/${U64.to_str(total)}",
+            game: model.game,
         }
     } else if cmd == "toc" {
-        show = RocText.text_of(lowercase_bytes(trim_ascii_ws(rest_bytes))) != "off"
+        show = RocText.text_of(RocText.lowercase_bytes(trim_ascii_ws(rest_bytes))) != "off"
         doc = parse_markdown(model.markdown)
         titles = List.map(doc.sections, |s| "${U64.to_str(s.page)}. ${s.title}")
         {
@@ -187,6 +206,7 @@ update = |model, _pid, raw_ev| {
             parse_error: model.parse_error,
             steps: model.steps + 1,
             last_msg: if show { "TOC (${U64.to_str(List.len(doc.sections))}): ${Str.join_with(titles, " | ")}" } else { "TOC hidden" },
+            game: model.game,
         }
     } else if cmd == "search" {
         query = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
@@ -203,6 +223,7 @@ update = |model, _pid, raw_ev| {
             parse_error: model.parse_error,
             steps: model.steps + 1,
             last_msg: "SEARCH query=${query} hits=${U64.to_str(List.len(hits))}",
+            game: model.game,
         }
     } else if cmd == "clear_search" {
         {
@@ -216,6 +237,7 @@ update = |model, _pid, raw_ev| {
             parse_error: model.parse_error,
             steps: model.steps + 1,
             last_msg: "SEARCH cleared",
+            game: model.game,
         }
     } else if cmd == "load" {
         decoded_md = RocText.text_of(unescape_newlines_bytes(trim_edge_spaces(rest_bytes)))
@@ -233,6 +255,7 @@ update = |model, _pid, raw_ev| {
             parse_error: "",
             steps: model.steps + 1,
             last_msg: "LOAD ok title=${doc.doc_title} pages=${U64.to_str(total)}",
+            game: model.game,
         }
     } else if cmd == "export_pdf" or cmd == "pdf" {
         pdf_str = render_document_pdf(model.markdown)
@@ -248,6 +271,7 @@ update = |model, _pid, raw_ev| {
             parse_error: model.parse_error,
             steps: model.steps + 1,
             last_msg: "PDF_EXPORT ok bytes=${U64.to_str(pdf_len)} header=%PDF-1.4 eof=%%EOF",
+            game: model.game,
         }
     } else if cmd == "parse_pdf" {
         payload = unescape_newlines_bytes(trim_edge_spaces(rest_bytes))
@@ -263,6 +287,7 @@ update = |model, _pid, raw_ev| {
                 parse_error: "",
                 steps: model.steps + 1,
                 last_msg: "PARSE_PDF ok",
+                game: model.game,
             }
         } else {
             {
@@ -276,6 +301,7 @@ update = |model, _pid, raw_ev| {
                 parse_error: "corrupt_pdf",
                 steps: model.steps + 1,
                 last_msg: "ERROR corrupt_pdf",
+                game: model.game,
             }
         }
     } else if cmd == "parse_epub" {
@@ -292,6 +318,7 @@ update = |model, _pid, raw_ev| {
                 parse_error: "",
                 steps: model.steps + 1,
                 last_msg: "PARSE_EPUB ok",
+                game: model.game,
             }
         } else {
             {
@@ -305,6 +332,7 @@ update = |model, _pid, raw_ev| {
                 parse_error: "corrupt_epub",
                 steps: model.steps + 1,
                 last_msg: "ERROR corrupt_epub",
+                game: model.game,
             }
         }
     } else if cmd == "quit" {
@@ -319,6 +347,7 @@ update = |model, _pid, raw_ev| {
             parse_error: model.parse_error,
             steps: model.steps + 1,
             last_msg: "BYE",
+            game: model.game,
         }
     } else {
         doc = parse_markdown(model.markdown)
@@ -334,6 +363,7 @@ update = |model, _pid, raw_ev| {
             parse_error: model.parse_error,
             steps: model.steps + 1,
             last_msg: "STATUS page=${U64.to_str(clamp_page(model.page, total))}/${U64.to_str(total)} doc=${doc.doc_title}",
+            game: model.game,
         }
     }
 }
@@ -457,7 +487,7 @@ current_section = |doc, page| {
 
 search_document : ParsedDoc, Str -> List(SearchHit)
 search_document = |doc, query| {
-    q_bytes = lowercase_bytes(trim_ascii_ws(Str.to_utf8(query)))
+    q_bytes = RocText.lowercase_bytes(trim_ascii_ws(Str.to_utf8(query)))
     if List.is_empty(q_bytes) {
         []
     } else {
@@ -661,6 +691,24 @@ render_semantic = |model, _w, _h| {
         []
     }
 
+    ch_nodes = if model.game == "" {
+        []
+    } else {
+        st = ch_parse(model.game)
+        [
+            Ui.toolbar(
+                "Doc Hunt",
+                [
+                    Ui.button("challenge", "Challenge"),
+                    Ui.button("hint", "Hint"),
+                    Ui.button("next", "Next"),
+                    Ui.button("help", "Help"),
+                ],
+            ),
+            Ui.card("Doc Hunt", [Ui.text(ch_hud(st)), Ui.text(ch_goal), Ui.text(ch_prompt(st)), Ui.text(ch_buttons)]),
+        ]
+    }
+
     toolbar = Ui.toolbar(
         "Docs Controls",
         [
@@ -680,15 +728,28 @@ render_semantic = |model, _w, _h| {
     )
 
     root = Ui.document([
-        Ui.page(doc.doc_title, [toolbar, body, status]),
+        Ui.page(doc.doc_title, List.concat([toolbar], List.concat(ch_nodes, [body, status]))),
     ])
 
-    actions = [
-        Ui.action("prev", "prev", "Previous Page"),
-        Ui.action("next", "next", "Next Page"),
-        Ui.action("toc", if model.show_toc { "toc off" } else { "toc on" }, if model.show_toc { "Hide Contents" } else { "Show Contents" }),
-        Ui.action("export_pdf", "export_pdf", "Export Deterministic PDF 1.4"),
-    ]
+    ch_actions = if model.game == "" {
+        []
+    } else {
+        [
+            Ui.action("challenge", "challenge", "Doc Hunt Challenge"),
+            Ui.action("hint", "hint", "Doc Hunt Hint"),
+            Ui.action("help", "help", "Doc Hunt Help"),
+        ]
+    }
+
+    actions = List.concat(
+        [
+            Ui.action("prev", "prev", "Previous Page"),
+            Ui.action("next", "next", "Next Page"),
+            Ui.action("toc", if model.show_toc { "toc off" } else { "toc on" }, if model.show_toc { "Hide Contents" } else { "Show Contents" }),
+            Ui.action("export_pdf", "export_pdf", "Export Deterministic PDF 1.4"),
+        ],
+        ch_actions,
+    )
 
     Ui.render_json(Ui.doc("Docs Viewer - ${doc.doc_title}", root, actions))
 }
@@ -704,8 +765,14 @@ stdio_view = |model| {
     toc_lines = if model.show_toc { ["TOC: ${Str.join_with(toc_entries, " | ")}"] } else { [] }
     header = List.concat(List.concat(page_header, toc_lines), ["SECTION [${U64.to_str(sec.page)}]: ${sec.title}"])
     body = List.map(sec.lines, |ln| "  ${ln}")
+    ch_lines = if model.game == "" {
+        []
+    } else {
+        st = ch_parse(model.game)
+        [ch_hud(st), ch_goal, ch_prompt(st), ch_buttons]
+    }
     footer = [model.last_msg]
-    Line.format_lines(List.concat(header, List.concat(body, footer)))
+    Line.format_lines(List.concat(header, List.concat(body, List.concat(ch_lines, footer))))
 }
 
 records : Model -> Str
@@ -738,8 +805,26 @@ records = |model| {
         0
     }
 
+    ch_extra = if model.game == "" {
+        []
+    } else {
+        st = ch_parse(model.game)
+        [
+            { key: "game", value: RocJson.String(model.game) },
+            { key: "challenge_hud", value: RocJson.String(ch_hud(st)) },
+            { key: "challenge_goal", value: RocJson.String(ch_goal) },
+            { key: "challenge_prompt", value: RocJson.String(ch_prompt(st)) },
+            { key: "challenge_buttons", value: RocJson.String(ch_buttons) },
+            { key: "challenge_round", value: RocJson.Number(U64.to_str(RocNum.min_u64(st.rnd, 6))) },
+            { key: "challenge_score", value: RocJson.Number(U64.to_str(st.score)) },
+            { key: "challenge_lives", value: RocJson.Number(U64.to_str(st.lives)) },
+            { key: "challenge_streak", value: RocJson.Number(U64.to_str(st.streak)) },
+            { key: "challenge_level", value: RocJson.Number(U64.to_str(st.lvl)) },
+        ]
+    }
+
     RocJson.encode_or(
-        RocJson.Object([
+        RocJson.Object(List.concat([
             { key: "app_id", value: RocJson.String("docs-viewer") },
             { key: "doc_title", value: RocJson.String(doc.doc_title) },
             { key: "page", value: RocJson.Number(U64.to_str(cur_p)) },
@@ -755,14 +840,19 @@ records = |model| {
             { key: "parse_kind", value: RocJson.String(model.parse_kind) },
             { key: "parse_error", value: RocJson.String(model.parse_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-        ]),
+        ], ch_extra)),
     "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
+    ch_snap_extra = if model.game == "" {
+        []
+    } else {
+        [{ key: "game", value: RocJson.String(model.game) }]
+    }
     RocJson.encode_or(
-        RocJson.Object([
+        RocJson.Object(List.concat([
             { key: "v", value: RocJson.Number("1") },
             { key: "markdown", value: RocJson.String(model.markdown) },
             { key: "page", value: RocJson.Number(U64.to_str(model.page)) },
@@ -774,7 +864,7 @@ snapshot = |model| {
             { key: "parse_error", value: RocJson.String(model.parse_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
-        ]),
+        ], ch_snap_extra)),
     "{}")
 }
 
@@ -783,14 +873,14 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            ver = json_u64_or(obj, "v", 0)
+            ver = RocJson.get_digits_u64_or(obj, "v", 19, 0)
             md = RocJson.get_string_or(obj, "markdown", "")
             if ver != 1 or md == "" {
                 init(0)
             } else {
                 doc = parse_markdown(md)
                 total = section_count(doc)
-                p = clamp_page(json_u64_or(obj, "page", 1), total)
+                p = clamp_page(RocJson.get_digits_u64_or(obj, "page", 19, 1), total)
                 {
                     markdown: md,
                     page: p,
@@ -800,10 +890,303 @@ restore = |raw| {
                     parse_status: RocJson.get_string_or(obj, "parse_status", "idle"),
                     parse_kind: RocJson.get_string_or(obj, "parse_kind", ""),
                     parse_error: RocJson.get_string_or(obj, "parse_error", ""),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
+                    game: RocJson.get_string_or(obj, "game", ""),
                 }
             }
+        }
+    }
+}
+
+# =========================================================================
+# Doc Hunt Arcade Challenge (additive; idle viewer behaviour unchanged)
+# State lives in Model.game: "" = idle, else "round,score,lives,streak,level,hinted"
+# (round 7 = won, lives 0 = lost). Questions quiz the built-in guide only;
+# paging/search keep working mid-hunt so the document can be hunted through.
+# =========================================================================
+
+ChState : {
+    rnd : U64,
+    score : U64,
+    lives : U64,
+    streak : U64,
+    lvl : U64,
+    hinted : Bool,
+}
+
+ch_goal : Str
+ch_goal = "Goal: answer all 6 Doc Hunt questions about the built-in guide before your 3 lives run out."
+
+ch_buttons : Str
+ch_buttons = "[Challenge] [Hint] [Next] [Help]"
+
+ch_with : Model, Str, Str -> Model
+ch_with = |model, game, msg| {
+    markdown: model.markdown,
+    page: model.page,
+    search_query: model.search_query,
+    show_toc: model.show_toc,
+    exported_pdf: model.exported_pdf,
+    parse_status: model.parse_status,
+    parse_kind: model.parse_kind,
+    parse_error: model.parse_error,
+    steps: model.steps + 1,
+    last_msg: msg,
+    game: game,
+}
+
+ch_at : List(U64), U64, U64 -> U64
+ch_at = |nums, idx, fallback| List.get(nums, idx) ?? fallback
+
+ch_numbers : List(U8) -> List(U64)
+ch_numbers = |bytes| ch_numbers_loop(bytes, 0, List.len(bytes), 0, [])
+
+ch_numbers_loop : List(U8), U64, U64, U64, List(U64) -> List(U64)
+ch_numbers_loop = |bytes, idx, len, cur, acc| {
+    if idx >= len {
+        List.append(acc, cur)
+    } else {
+        b = byte_at(bytes, idx)
+        if b == 44 {
+            ch_numbers_loop(bytes, idx + 1, len, 0, List.append(acc, cur))
+        } else if b >= 48 and b <= 57 {
+            ch_numbers_loop(bytes, idx + 1, len, cur * 10 + b.to_u64() - 48, acc)
+        } else {
+            ch_numbers_loop(bytes, idx + 1, len, cur, acc)
+        }
+    }
+}
+
+ch_parse : Str -> ChState
+ch_parse = |game| {
+    nums = ch_numbers(Str.to_utf8(game))
+    rnd_raw = ch_at(nums, 0, 1)
+    lives_raw = ch_at(nums, 2, 3)
+    streak_raw = ch_at(nums, 3, 0)
+    lvl_raw = ch_at(nums, 4, 1)
+    {
+        rnd: if rnd_raw < 1 { 1 } else if rnd_raw > 7 { 7 } else { rnd_raw },
+        score: ch_at(nums, 1, 0),
+        lives: if lives_raw > 3 { 3 } else { lives_raw },
+        streak: if streak_raw > 6 { 6 } else { streak_raw },
+        lvl: if lvl_raw < 1 { 1 } else if lvl_raw > 99 { 99 } else { lvl_raw },
+        hinted: ch_at(nums, 5, 0) != 0,
+    }
+}
+
+ch_encode : ChState -> Str
+ch_encode = |st| {
+    hinted_str = if st.hinted { "1" } else { "0" }
+    "${U64.to_str(st.rnd)},${U64.to_str(st.score)},${U64.to_str(st.lives)},${U64.to_str(st.streak)},${U64.to_str(st.lvl)},${hinted_str}"
+}
+
+ch_finished : Str -> Bool
+ch_finished = |game| {
+    if game == "" {
+        Bool.False
+    } else {
+        st = ch_parse(game)
+        st.lives == 0 or st.rnd > 6
+    }
+}
+
+ch_next_level : Str -> U64
+ch_next_level = |game| {
+    st = ch_parse(game)
+    st.lvl + 1
+}
+
+ch_is_number : Str -> Bool
+ch_is_number = |s| {
+    bytes = Str.to_utf8(s)
+    len = List.len(bytes)
+    len > 0 and ch_all_digits(bytes, 0, len)
+}
+
+ch_all_digits : List(U8), U64, U64 -> Bool
+ch_all_digits = |bytes, idx, len| {
+    if idx >= len {
+        Bool.True
+    } else {
+        b = byte_at(bytes, idx)
+        b >= 48 and b <= 57 and ch_all_digits(bytes, idx + 1, len)
+    }
+}
+
+ch_hud : ChState -> Str
+ch_hud = |st| {
+    base = "DOC HUNT Lv${U64.to_str(st.lvl)} Round ${U64.to_str(RocNum.min_u64(st.rnd, 6))}/6 Score ${U64.to_str(st.score)} Lives ${U64.to_str(st.lives)} Streak ${U64.to_str(st.streak)}"
+    if st.lives == 1 and st.rnd <= 6 {
+        "${base} DANGER: last life!"
+    } else {
+        base
+    }
+}
+
+ch_grade : ChState -> Str
+ch_grade = |st| {
+    if st.lives == 0 {
+        "F"
+    } else if st.score >= 1100 * st.lvl {
+        "S"
+    } else if st.score >= 900 * st.lvl {
+        "A"
+    } else if st.score >= 650 * st.lvl {
+        "B"
+    } else {
+        "C"
+    }
+}
+
+ch_prompt : ChState -> Str
+ch_prompt = |st| {
+    if st.lives == 0 {
+        "DOC HUNT LOSE! Final score ${U64.to_str(st.score)} Grade ${ch_grade(st)} - next starts a harder Lv${U64.to_str(st.lvl + 1)} run, challenge off exits."
+    } else if st.rnd > 6 {
+        "DOC HUNT WIN! Final score ${U64.to_str(st.score)} Grade ${ch_grade(st)} - next starts a harder Lv${U64.to_str(st.lvl + 1)} run, challenge off exits."
+    } else {
+        "Q${U64.to_str(st.rnd)}/6: ${ch_question(st.lvl, st.rnd)} (answer <n> or bare number; hint costs ${U64.to_str(30 * st.lvl)} pts)"
+    }
+}
+
+# Answers verified against default_markdown (4 sections/pages):
+# Lv1: 4 sections; Portable Document Export p2; EPUB mimetype p3; 20-byte
+# xref; Offline Verification p4; PDF 1.4 = choice 1.
+# Lv2+: 3 numbered steps; compiles-to bullet p1; Type 1 fonts; PK magic p3;
+# 2 bullets on p1; %%EOF trailer = choice 1.
+ch_question : U64, U64 -> Str
+ch_question = |lvl, rnd| {
+    if lvl >= 2 {
+        if rnd == 1 {
+            "How many numbered steps are listed under 'Portable Document Export'?"
+        } else if rnd == 2 {
+            "Which page says it compiles to roc-world, roc-web-wasm and roc-stdio?"
+        } else if rnd == 3 {
+            "PDF export uses standard Type ? fonts - answer the number after Type."
+        } else if rnd == 4 {
+            "Which page requires PK zip magic bytes for EPUB?"
+        } else if rnd == 5 {
+            "How many bullet lines are on page 1?"
+        } else {
+            "PDF trailer choice: 1) %%EOF  2) %%END  3) %%STOP - answer the choice number."
+        }
+    } else if rnd == 1 {
+        "How many sections (pages) does the built-in guide have?"
+    } else if rnd == 2 {
+        "Which page is titled 'Portable Document Export'?"
+    } else if rnd == 3 {
+        "Which page gives the EPUB mimetype 'application/epub+zip'?"
+    } else if rnd == 4 {
+        "Each xref entry is exactly how many bytes?"
+    } else if rnd == 5 {
+        "Which page is titled 'Offline Verification'?"
+    } else {
+        "PDF version choice: 1) PDF 1.4  2) PDF 1.7  3) PDF 2.0 - answer the choice number."
+    }
+}
+
+ch_correct : U64, U64 -> U64
+ch_correct = |lvl, rnd| {
+    if lvl >= 2 {
+        if rnd == 1 { 3 } else if rnd == 2 { 1 } else if rnd == 3 { 1 } else if rnd == 4 { 3 } else if rnd == 5 { 2 } else { 1 }
+    } else if rnd == 1 { 4 } else if rnd == 2 { 2 } else if rnd == 3 { 3 } else if rnd == 4 { 20 } else if rnd == 5 { 4 } else { 1 }
+}
+
+ch_hint_text : U64, U64 -> Str
+ch_hint_text = |lvl, rnd| {
+    if lvl >= 2 {
+        if rnd == 1 {
+            "Parse, compute, emit - count the numbered list on page 2."
+        } else if rnd == 2 {
+            "It is a bullet on the title page."
+        } else if rnd == 3 {
+            "Same page-2 sentence as the exact 20-byte xref tables."
+        } else if rnd == 4 {
+            "Look in 'Container Validation'."
+        } else if rnd == 5 {
+            "The compiles-once and renders-native bullets."
+        } else {
+            "Container validation requires it after the xref table."
+        }
+    } else if rnd == 1 {
+        "Count the entries in the Table of Contents."
+    } else if rnd == 2 {
+        "It comes right after the title page."
+    } else if rnd == 3 {
+        "Look in 'Container Validation'."
+    } else if rnd == 4 {
+        "Two dozen minus four; page 2 calls the xref tables exact."
+    } else if rnd == 5 {
+        "It is the final section, after 'Container Validation'."
+    } else {
+        "The export_pdf header starts %PDF- and the version follows it."
+    }
+}
+
+ch_start : Model, U64 -> Model
+ch_start = |model, lvl| {
+    st = { rnd: 1, score: 0, lives: 3, streak: 0, lvl: lvl, hinted: Bool.False }
+    ch_with(model, ch_encode(st), "DOC HUNT START Lv${U64.to_str(lvl)} | ${ch_goal} | ${ch_hud(st)} | ${ch_prompt(st)} | ${ch_buttons}")
+}
+
+ch_challenge_cmd : Model, Str -> Model
+ch_challenge_cmd = |model, arg| {
+    if arg == "off" {
+        ch_with(model, "", "DOC HUNT OFF - back to reading. challenge starts a new hunt.")
+    } else if model.game == "" {
+        ch_start(model, 1)
+    } else if ch_finished(model.game) {
+        ch_start(model, ch_next_level(model.game))
+    } else {
+        st = ch_parse(model.game)
+        ch_with(model, model.game, "DOC HUNT already running | ${ch_hud(st)} | ${ch_prompt(st)} | ${ch_buttons}")
+    }
+}
+
+ch_help : Model -> Model
+ch_help = |model| {
+    base = "HELP: next/prev/page <n> | search <q> | toc on/off | load <md> | export_pdf | parse_pdf/parse_epub <raw> | quit || Doc Hunt: challenge starts a 6-round quiz on the built-in guide, answer <n> or bare number, hint costs points, 3 lives, challenge off exits."
+    if model.game == "" {
+        ch_with(model, model.game, base)
+    } else {
+        st = ch_parse(model.game)
+        ch_with(model, model.game, "${base} | ${ch_hud(st)} | ${ch_prompt(st)} | ${ch_buttons}")
+    }
+}
+
+ch_hint_cmd : Model -> Model
+ch_hint_cmd = |model| {
+    st = ch_parse(model.game)
+    if ch_finished(model.game) {
+        ch_with(model, model.game, "DOC HUNT finished | ${ch_hud(st)} | ${ch_prompt(st)}")
+    } else if st.hinted {
+        ch_with(model, model.game, "HINT already used this round (no extra cost) | ${ch_hud(st)} | ${ch_prompt(st)}")
+    } else {
+        st2 = { rnd: st.rnd, score: st.score, lives: st.lives, streak: st.streak, lvl: st.lvl, hinted: Bool.True }
+        ch_with(model, ch_encode(st2), "HINT (-${U64.to_str(30 * st.lvl)} pts from this round): ${ch_hint_text(st.lvl, st.rnd)} | ${ch_hud(st2)} | ${ch_prompt(st2)}")
+    }
+}
+
+ch_answer_cmd : Model, Str -> Model
+ch_answer_cmd = |model, arg| {
+    st = ch_parse(model.game)
+    if ch_finished(model.game) {
+        ch_with(model, model.game, "DOC HUNT finished | ${ch_hud(st)} | ${ch_prompt(st)}")
+    } else if !ch_is_number(arg) {
+        ch_with(model, model.game, "DOC HUNT: give a numeric answer, e.g. answer 2 | ${ch_hud(st)} | ${ch_prompt(st)}")
+    } else {
+        guess = RocText.digits_u64_or(arg, 19, 0)
+        if guess == ch_correct(st.lvl, st.rnd) {
+            gross = (80 + 20 * st.rnd + 25 * st.streak) * st.lvl
+            cost = if st.hinted { 30 * st.lvl } else { 0 }
+            gain = if gross > cost + 10 { gross - cost } else { 10 }
+            st2 = { rnd: st.rnd + 1, score: st.score + gain, lives: st.lives, streak: st.streak + 1, lvl: st.lvl, hinted: Bool.False }
+            ch_with(model, ch_encode(st2), "CORRECT +${U64.to_str(gain)} | ${ch_hud(st2)} | ${ch_prompt(st2)}")
+        } else {
+            lives2 = if st.lives > 0 { st.lives - 1 } else { 0 }
+            st2 = { rnd: st.rnd, score: st.score, lives: lives2, streak: 0, lvl: st.lvl, hinted: st.hinted }
+            ch_with(model, ch_encode(st2), "WRONG (not ${U64.to_str(guess)}) -1 life | ${ch_hud(st2)} | ${ch_prompt(st2)}")
         }
     }
 }
@@ -827,7 +1210,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(RocText.lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -861,7 +1244,7 @@ unescape_nl_loop = |bytes, idx, len, acc| {
 
 contains_ci_bytes : Str, List(U8) -> Bool
 contains_ci_bytes = |hay_str, needle_lower| {
-    hay_lower = lowercase_bytes(Str.to_utf8(hay_str))
+    hay_lower = RocText.lowercase_bytes(Str.to_utf8(hay_str))
     match find_bytes_from(hay_lower, needle_lower, 0) {
         Ok(_) => Bool.True
         Err(_) => Bool.False
@@ -977,12 +1360,6 @@ trim_end_ws = |bytes, end| {
         }
     }
 }
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
@@ -1133,4 +1510,92 @@ expect {
     and opened.page == 3 and opened_section.title == "Notes"
     and opened.search_query == "needle" and !opened.show_toc
     and Str.contains(view(opened), "\"action\":\"page 2\"")
+}
+
+# Doc Hunt: idle next still pages; challenge starts, active next still pages
+# (hunting through the document), HUD/buttons/goal show only while active
+expect {
+    idle = update(init(0), 1, "next")
+    started = update(init(0), 1, "challenge")
+    paged = update(started, 1, "next")
+    idle.page == 2
+    and idle.game == ""
+    and !Str.contains(records(idle), "challenge_hud")
+    and !Str.contains(view(idle), "Doc Hunt")
+    and started.game == "1,0,3,0,1,0"
+    and Str.contains(started.last_msg, "DOC HUNT START Lv1")
+    and Str.contains(records(started), "\"challenge_buttons\":\"[Challenge] [Hint] [Next] [Help]\"")
+    and Str.contains(records(started), "Goal: answer all 6")
+    and Str.contains(view(started), "Doc Hunt")
+    and Str.contains(stdio_view(started), "[Challenge] [Hint] [Next] [Help]")
+    and paged.page == 2
+    and paged.game == started.game
+}
+
+# Doc Hunt win path (answers 4,2,3,20,4,1), then next starts harder Lv2 run
+expect {
+    m1 = update(init(0), 1, "play")
+    m2 = update(m1, 1, "answer 4")
+    m3 = update(m2, 1, "2")
+    m4 = update(m3, 1, "answer 3")
+    m5 = update(m4, 1, "20")
+    m6 = update(m5, 1, "answer 4")
+    won = update(m6, 1, "1")
+    harder = update(won, 1, "next")
+    harder_first = update(harder, 1, "answer 3")
+    won.game == "7,1275,3,6,1,0"
+    and Str.contains(won.last_msg, "DOC HUNT WIN!")
+    and Str.contains(won.last_msg, "Grade S")
+    and Str.contains(records(won), "\"challenge_score\":1275")
+    and harder.game == "1,0,3,0,2,0"
+    and Str.contains(harder.last_msg, "DOC HUNT START Lv2")
+    and Str.contains(harder_first.last_msg, "CORRECT")
+}
+
+# Doc Hunt lose path: 3 wrong answers, DANGER on last life, next restarts harder
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "answer 9")
+    m3 = update(m2, 1, "answer 9")
+    lost = update(m3, 1, "answer 9")
+    again = update(lost, 1, "next")
+    Str.contains(m3.last_msg, "DANGER")
+    and Str.contains(records(m3), "DANGER")
+    and lost.game == "1,0,0,0,1,0"
+    and Str.contains(lost.last_msg, "DOC HUNT LOSE!")
+    and Str.contains(lost.last_msg, "Grade F")
+    and again.game == "1,0,3,0,2,0"
+}
+
+# Doc Hunt hint costs points once per round; challenge off exits to idle
+expect {
+    m1 = update(init(0), 1, "challenge")
+    hinted = update(m1, 1, "hint")
+    hinted_twice = update(hinted, 1, "hint")
+    answered = update(hinted_twice, 1, "answer 4")
+    off = update(answered, 1, "challenge off")
+    hinted.game == "1,0,3,0,1,1"
+    and Str.contains(hinted.last_msg, "HINT (-30 pts")
+    and hinted_twice.game == hinted.game
+    and answered.game == "2,70,3,1,1,0"
+    and off.game == ""
+    and Str.contains(off.last_msg, "DOC HUNT OFF")
+    and !Str.contains(records(off), "challenge_hud")
+}
+
+# Doc Hunt snapshot round-trip mid-challenge; legacy (idle, no game key)
+# snapshot restores idle
+expect {
+    mid = update(update(update(init(0), 1, "challenge"), 1, "answer 4"), 1, "hint")
+    rt = restore(snapshot(mid))
+    legacy = snapshot(update(init(0), 1, "page 2"))
+    legacy_rt = restore(legacy)
+    Str.contains(snapshot(mid), "\"game\":\"2,100,3,1,1,1\"")
+    and rt.game == mid.game
+    and snapshot(rt) == snapshot(mid)
+    and records(rt) == records(mid)
+    and view(rt) == view(mid)
+    and !Str.contains(legacy, "\"game\"")
+    and legacy_rt.game == ""
+    and legacy_rt.page == 2
 }

@@ -1526,4 +1526,156 @@ mod tests {
             "creation sync failure must propagate, got {error:?}"
         );
     }
+
+    mod proptest_invariants {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn non_blank_message() -> impl Strategy<Value = String> {
+            "[a-zA-Z0-9][a-zA-Z0-9 _.,!-]{0,63}"
+        }
+
+        proptest! {
+            #[test]
+            fn prop_announcement_id_deterministic_and_serde_roundtrip(
+                world_id in "[a-z0-9-]{1,24}",
+                message in non_blank_message(),
+                scheduled_at_ms in 0u64..1_000_000_000,
+                delay_ms in 0u64..1_000_000,
+            ) {
+                let announcement = Announcement {
+                    subject: AnnouncementSubject::World { world_id },
+                    message,
+                    due_at_ms: scheduled_at_ms.saturating_add(delay_ms),
+                    scheduled_at_ms,
+                };
+                let id1 = announcement.id().unwrap();
+                let id2 = announcement.id().unwrap();
+                prop_assert_eq!(&id1, &id2);
+                prop_assert_eq!(id1.len(), 64);
+
+                let json = serde_json::to_string(&announcement).unwrap();
+                let decoded: Announcement = serde_json::from_str(&json).unwrap();
+                prop_assert_eq!(decoded, announcement);
+            }
+
+            #[test]
+            fn prop_schedule_rejects_due_before_now(
+                message in non_blank_message(),
+                now_ms in 1u64..1_000_000_000,
+                back_ms in 1u64..100_000,
+            ) {
+                let (records, published, _draft) = quiz_hall();
+                let worlds = author_worlds(&records);
+                let mut log = AnnouncementLog::new();
+                let due = now_ms.saturating_sub(back_ms);
+                prop_assume!(due < now_ms);
+                let res = log.schedule(
+                    program_subject(&published),
+                    &message,
+                    due,
+                    &worlds,
+                    now_ms,
+                    None,
+                );
+                prop_assert!(matches!(res, Err(AnnouncementError::Malformed(_))));
+                prop_assert!(log.is_empty());
+            }
+
+            #[test]
+            fn prop_evaluate_respects_due_time_lateness_and_idempotency(
+                message in non_blank_message(),
+                scheduled_at_ms in 1_000u64..1_000_000_000,
+                delay_ms in 1u64..1_000_000,
+                lateness_ms in 0u64..1_000_000,
+            ) {
+                let (records, published, _draft) = quiz_hall();
+                let worlds = author_worlds(&records);
+                let mut log = AnnouncementLog::new();
+                let due_at_ms = scheduled_at_ms.saturating_add(delay_ms);
+                let id = log
+                    .schedule(
+                        program_subject(&published),
+                        &message,
+                        due_at_ms,
+                        &worlds,
+                        scheduled_at_ms,
+                        None,
+                    )
+                    .unwrap();
+
+                let mut channel = Recorder::default();
+                let before = log
+                    .evaluate(due_at_ms.saturating_sub(1), &worlds, &mut channel, None)
+                    .unwrap();
+                prop_assert!(before.is_empty());
+                prop_assert_eq!(log.get(&id).unwrap().state.clone(), AnnouncementState::Scheduled);
+
+                let fire_at = due_at_ms.saturating_add(lateness_ms);
+                let outcomes = log.evaluate(fire_at, &worlds, &mut channel, None).unwrap();
+                prop_assert_eq!(
+                    outcomes,
+                    vec![EvaluationOutcome::FiredAndDelivered {
+                        id: id.clone(),
+                        late_by_ms: lateness_ms,
+                    }]
+                );
+                prop_assert_eq!(
+                    log.get(&id).unwrap().state.clone(),
+                    AnnouncementState::Fired {
+                        fired_at_ms: fire_at,
+                        late_by_ms: lateness_ms,
+                        delivered_at_ms: Some(fire_at),
+                    }
+                );
+
+                // Second evaluation is a no-op; cancelling after fire is rejected.
+                let again = log
+                    .evaluate(fire_at.saturating_add(1), &worlds, &mut channel, None)
+                    .unwrap();
+                prop_assert!(again.is_empty());
+                prop_assert!(matches!(
+                    log.cancel(&id, fire_at.saturating_add(2), None),
+                    Err(AnnouncementError::NotScheduled { .. })
+                ), "expected NotScheduled");
+            }
+
+            #[test]
+            fn prop_cancel_before_due_is_terminal_and_reloads_identically(
+                message in non_blank_message(),
+                scheduled_at_ms in 1_000u64..1_000_000_000,
+                delay_ms in 2u64..1_000_000,
+            ) {
+                let root = tempfile::tempdir().unwrap();
+                let dir = Some(root.path());
+                let (records, published, _draft) = quiz_hall();
+                let worlds = author_worlds(&records);
+                let mut log = AnnouncementLog::new();
+                let due_at_ms = scheduled_at_ms.saturating_add(delay_ms);
+                let id = log
+                    .schedule(
+                        program_subject(&published),
+                        &message,
+                        due_at_ms,
+                        &worlds,
+                        scheduled_at_ms,
+                        dir,
+                    )
+                    .unwrap();
+                let cancel_at = scheduled_at_ms.saturating_add(1);
+                log.cancel(&id, cancel_at, dir).unwrap();
+
+                let mut channel = Recorder::default();
+                let outcomes = log
+                    .evaluate(due_at_ms.saturating_add(100), &worlds, &mut channel, dir)
+                    .unwrap();
+                prop_assert!(outcomes.is_empty());
+                prop_assert!(channel.delivered.is_empty());
+
+                let reloaded = AnnouncementLog::load(root.path()).unwrap();
+                prop_assert_eq!(reloaded, log);
+            }
+        }
+    }
 }

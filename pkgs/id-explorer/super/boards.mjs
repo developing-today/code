@@ -174,8 +174,8 @@ export function resultArchive({storage, prefix, owner, room='hotel', current, re
     rows:()=>entries().map(e=>e.row).sort((a,b)=>b.started-a.started),
     status(){
       const all=entries(), pending=all.filter(e=>e.pending).length
-      return !page?'Saved on this device. Sign in to back up future rounds.':
-        pending?pending+' pending private backup. Retrying automatically.':'Private backup enabled.'
+      return !page?'Cached locally. Sign in to sync rounds to Cloudflare.':
+        pending?pending+' queued (pending Cloudflare sync). Retrying automatically.':'Synced to Cloudflare.'
     },
     watch(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
     add(row){
@@ -529,12 +529,12 @@ export function boards(api,game,transcript) {
       clear.textContent='Confirm clear'
       clear.className='br-confirm'
       cancel.hidden=false
-      info.textContent='Clear local scores and pending uploads? Existing private backups and replays will remain.'
+      info.textContent='Clear local score cache and pending uploads? Existing Cloudflare records and replays will remain.'
       return
     }
     try {
       info.textContent=stored(api,dataKey,[]) && (!api.results||api.results.clear()) ?
-        'Personal scores cleared on this device. Existing private backups and replays are unchanged.' : 'Could not clear personal scores.'
+        'Local score cache cleared. Cloud records and replays are unchanged.' : 'Could not clear personal scores.'
     } catch { info.textContent='Could not clear personal scores.' }
     render()
   })

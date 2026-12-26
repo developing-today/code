@@ -86,8 +86,8 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   const storeLinks = links.filter((_,i)=>targets[i].pathname==="/try/store/");
   assert.equal(storeLinks.length,2);
   for (const [tag] of storeLinks) {
-    assert.match(tag,/target="_blank"/);
-    assert.match(tag,/rel="noopener noreferrer"/);
+    assert.doesNotMatch(tag,/target="_blank"/);
+    assert.doesNotMatch(tag,/rel="noopener noreferrer"/);
   }
   const discovery=JSON.parse(await page("/.well-known/id-graph"));
   assert.ok(discovery.feeds.includes("recent"));

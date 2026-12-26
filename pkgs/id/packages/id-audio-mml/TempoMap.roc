@@ -37,6 +37,19 @@ TempoMap := {}.{
     }
     Span := { start : U64, stop : U64, bpm : U64 }.{}
 
+    ## True when the tempo map starts at tick 0, has 1..=128 strictly ordered
+    ## changes within tick 12288, and keeps every BPM in 20..=400.
+    is_valid : List(Change) -> Bool
+    is_valid = |changes| valid(changes)
+
+    ## Number of tempo change entries in the map.
+    change_count : List(Change) -> U64
+    change_count = |changes| List.len(changes)
+
+    ## Single-entry constant tempo map anchored at tick 0.
+    constant : U64 -> List(Change)
+    constant = |bpm| [{ tick: 0, bpm }]
+
     ## Clip the tempo map's nonempty intervals to a half-open tick range.
     ## Keep exact boundaries, even for adjacent equal-tempo directives.
     spans : List(Change), U64, U64 -> Try(List(Span), Failure)
@@ -103,4 +116,46 @@ valid = |changes| {
         })
         List.all(checks, |holds| holds)
     }
+}
+
+expect {
+    valid_map = [{ tick: 0, bpm: 120 }, { tick: 64, bpm: 150 }]
+    TempoMap.is_valid(valid_map) == Bool.True
+        and TempoMap.change_count(valid_map) == 2
+        and TempoMap.is_valid([]) == Bool.False
+        and TempoMap.is_valid([{ tick: 1, bpm: 120 }]) == Bool.False
+        and TempoMap.is_valid([{ tick: 0, bpm: 120 }, { tick: 0, bpm: 140 }]) == Bool.False
+        and TempoMap.is_valid([{ tick: 0, bpm: 19 }]) == Bool.False
+        and TempoMap.is_valid([{ tick: 0, bpm: 401 }]) == Bool.False
+}
+
+expect {
+    changes = [{ tick: 0, bpm: 120 }, { tick: 64, bpm: 150 }, { tick: 128, bpm: 90 }]
+    match (
+        TempoMap.bpm_at(changes, 0),
+        TempoMap.bpm_at(changes, 63),
+        TempoMap.bpm_at(changes, 64),
+        TempoMap.bpm_at(changes, 200),
+        TempoMap.bpm_at(changes, 12289),
+        TempoMap.bpm_at([], 0),
+    ) {
+        (Ok(120), Ok(120), Ok(150), Ok(90), Err(TempoMap.Failure.Outside), Err(TempoMap.Failure.InvalidMap)) =>
+            Bool.True
+        _ => Bool.False
+    }
+}
+expect TempoMap.is_valid(TempoMap.constant(120)) == Bool.True
+expect TempoMap.is_valid([]) == Bool.False
+expect TempoMap.is_valid([{ tick: 1, bpm: 120 }]) == Bool.False
+expect TempoMap.change_count(TempoMap.constant(120)) == 1
+expect match (
+    TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 0),
+    TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16),
+    TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 12289),
+    TempoMap.at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 32),
+    TempoMap.span([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16, 32),
+    TempoMap.span(TempoMap.constant(120), 16, 8),
+) {
+    (Ok(120), Ok(60), Err(TempoMap.Failure.Outside), Ok(1500000), Ok(1000000), Err(TempoMap.Failure.Reversed)) => Bool.True
+    _ => Bool.False
 }

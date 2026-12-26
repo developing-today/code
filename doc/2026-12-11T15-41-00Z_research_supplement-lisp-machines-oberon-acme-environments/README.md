@@ -57,3 +57,11 @@ GNU Emacs organizes the entire environment around _buffers_, _major/minor modes_
 3. [Project Oberon](https://www.projectoberon.net/)
 4. [Oberon Operating System Overview](<https://en.wikipedia.org/wiki/Oberon_(operating_system)>)
 5. [GNU Emacs](https://www.gnu.org/software/emacs/)
+   Niklaus Wirth and Jurg Gutknecht's Oberon System demonstrates extreme architectural simplicity across OS, compiler, and tiled GUI (see [Project Oberon](https://www.projectoberon.net/) and [Oberon Operating System Overview](<https://en.wikipedia.org/wiki/Oberon_(operating_system)>)).
+   GNU Emacs organizes the entire environment around _buffers_, _major/minor modes_, and self-documenting interactive commands (see [GNU Emacs](https://www.gnu.org/software/emacs/)).
+   | Environment | Extensibility Boundary | Navigation / Invocation Verb | Layout Model | Key Lesson for ID |
+   | --- | --- | --- | --- | --- |
+   | Plan 9 Acme | Synthetic 9P filesystem | Middle-click exec / right-click plumb | Multi-column tiled windows | Expose workspace views via uniform protocol endpoints |
+   | ETH Oberon | Dynamically loaded modules | Middle-click `Module.Command` text | Two-track non-overlapping tiles | Treat document text and commands as one composable surface |
+   | GNU Emacs | Embedded Lisp + buffer modes | Interactive command palette + keymaps | Split windows over shared buffers | Make tool outputs inspectable, uniform workspace buffers |
+6. [Oberon Operating System Overview](<https://en.wikipedia.org/wiki/Oberon_(operating_system)>)

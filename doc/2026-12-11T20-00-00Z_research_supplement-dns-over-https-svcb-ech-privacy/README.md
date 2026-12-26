@@ -58,3 +58,9 @@ TLS 1.3 encrypts server certificates, yet the initial `ClientHello` still expose
 3. [RFC 9460: Service Binding and Parameter Specification via DNS (SVCB/HTTPS)](https://datatracker.ietf.org/doc/html/rfc9460)
 4. [IETF TLS Encrypted Client Hello (draft-ietf-tls-esni)](https://datatracker.ietf.org/doc/draft-ietf-tls-esni/)
 5. [Cloudflare: Encrypted Client Hello Overview](https://blog.cloudflare.com/encrypted-client-hello/)
+   | Layer | Recommended Default for ID | Trade-Off / Guardrail |
+   | :--- | :--- | :--- |
+   | Recursive DNS | Support system resolver by default, with optional DoH/DoQ fallback | Prefer DoH over port 443 as fallback when UDP/853 is filtered |
+   | Service discovery | Publish `HTTPS` / `SVCB` records for ID gateways and relays | Include `alpn="h3,h2"` and address hints; keep TTLs conservative during migrations |
+   | SNI privacy | Enable ECH on multi-tenant shared gateways/relays | Document clearly that single-IP self-hosted nodes still expose destination IP |
+   | Failure handling | Implement ECH retry-config recovery on stale DNS keys | Never silently downgrade to plaintext SNI when strict privacy mode is selected |

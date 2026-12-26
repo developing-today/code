@@ -37,3 +37,8 @@ This supplement synthesizes the decentralized pseudorandom data-placement algori
 ## 5. Sources
 
 - [CRUSH: Controlled, Scalable, Decentralized Placement of Replicated Data (Weil et al., SC 2006) -- Ceph PDF](https://ceph.com/assets/pdfs/weil-crush-sc06.pdf)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Correlated multi-replica data loss on single rack/power failure | Defining flat CRUSH rules that select OSDs without traversing host/rack failure-domain buckets | Express placement rules across explicit physical failure domains (`rack` -> `host` -> `osd`) matching real datacenter topology |
+  | Cascading backfill storms during simultaneous node flaps | Marking transiently rebooting nodes permanently `out` immediately, triggering cluster-wide CRUSH remapping | Apply debounce timers before reweighting failed OSDs and throttle backfill/recovery concurrency |
+  | Uneven disk fill ratios on heterogeneous fleets | Assigning uniform CRUSH weights to drives of different capacities | Weight each storage device proportionally to its usable capacity and monitor placement-group variance |

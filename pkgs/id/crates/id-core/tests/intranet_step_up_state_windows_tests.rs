@@ -11,7 +11,7 @@ use id_core::intranet::{StepUpEvent, StepUpPolicy, StepUpState};
 #[test]
 fn step_up_window_grants_for_declared_event_and_expires_at_boundary() {
     let policy = StepUpPolicy {
-        events: [StepUpEvent::AdminAction].into_iter().collect(),
+        events: std::iter::once(StepUpEvent::AdminAction).collect(),
         window_seconds: 300,
     };
     let mut state = StepUpState::default();

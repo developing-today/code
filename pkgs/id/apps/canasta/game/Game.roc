@@ -18,6 +18,7 @@ Command : [
     Meld(List(List(Str))),
     Discard(Str),
     View(Str),
+    Hint,
     Invalid,
 ]
 
@@ -90,7 +91,7 @@ suit_names : List(Str)
 suit_names = ["C", "D", "H", "S", "K"]
 
 help_line : Str
-help_line = "draw, pickup [cards], meld 7H 7S 7C / 2C KH KD, discard 9C, next, as p1-p4|turn|spectator, new, reset"
+help_line = "[Draw] [Hint] [Next] [New] [Reset] draw, pickup [cards], meld 7H 7S 7C / 2C KH KD, discard 9C, hint, next, as p1-p4|turn|spectator, new, reset"
 
 # --- cards ------------------------------------------------------------------------
 
@@ -344,7 +345,10 @@ update = |model, _player, raw| {
     command = parse_command(raw)
     next = apply(model, command)
     if next == model {
-        model
+        # Illegal or unknown moves used to be silent. Say so, and record the
+        # canonical command so snapshot replay reproduces the same message.
+        noted = { ..model, message: "That move is not legal now. Type hint for a suggestion." }
+        { ..noted, history: List.append(model.history, canonical(command)) }
     } else {
         match command {
             Reset => next
@@ -420,6 +424,7 @@ apply = |model, command| match command {
     View(who) => if who == model.viewer { model } else { { ..model, viewer: who, message: "Viewing as ${who}." } }
     NextHand => if model.phase == "over" { deal({ ..model, hand: model.hand + 1 }) } else { model }
     Invalid => model
+    Hint => { ..model, message: hint_text(model) }
     _ => if model.viewer != "turn" and viewer_seat(model) != model.turn { model } else { play(model, command) }
 }
 
@@ -558,6 +563,40 @@ meld = |model, groups| {
     }
 }
 
+
+## A plain suggestion for the seat to move: take a pile you can meld onto,
+## meld a natural triple, else shed the cheapest non-wild card.
+hint_text : Model -> Str
+hint_text = |model| {
+    seat = model.turn
+    held = hand_of(model, seat)
+    naturals = List.keep_if(held, is_natural)
+    triple = List.fold(seq(14), 0, |found, r|
+        if found == 0 and r > 3 and List.count_if(naturals, |c| rank(c) == r) >= 3 { r } else { found })
+    cheapest = List.fold(held, no_card, |best, c|
+        if is_wild(c) { best } else if best == no_card or value(c) < value(best) { c } else { best })
+    if model.phase == "over" {
+        "Hint: type next to deal the next hand."
+    } else if model.phase == "done" {
+        "Hint: type new for another game."
+    } else if model.phase == "draw" {
+        top = List.last(model.pile) ?? no_card
+        mates = if top == no_card { 0 } else { List.count_if(naturals, |c| rank(c) == rank(top)) }
+        if is_natural(top) and mates >= 2 {
+            "Hint: pickup the pile with your ${name_at(rank_names, rank(top))}s."
+        } else {
+            "Hint: draw from the stock."
+        }
+    } else if triple != 0 {
+        cards = Str.join_with(List.map(List.take_first(List.keep_if(naturals, |c| rank(c) == triple), 3), card_name), " ")
+        "Hint: meld ${cards}."
+    } else if cheapest != no_card {
+        "Hint: discard ${card_name(cheapest)}, your cheapest non-wild card."
+    } else {
+        "Hint: discard a wild card only if you must."
+    }
+}
+
 canonical : Command -> Str
 canonical = |command| match command {
     Reset => "reset"
@@ -568,7 +607,8 @@ canonical = |command| match command {
     Meld(groups) => "meld ${Str.join_with(List.map(groups, |g| Str.join_with(g, " ")), " / ")}"
     Discard(n) => "discard ${n}"
     View(who) => "as ${who}"
-    Invalid => ""
+    Hint => "hint"
+    Invalid => "invalid"
 }
 
 rank_word : Str -> U64
@@ -619,6 +659,8 @@ parse_command = |raw| {
             NewGame
         } else if n == 0 and head == "reset" {
             Reset
+        } else if n == 0 and head == "hint" {
+            Hint
         } else if head == "as" and n == 1 and List.contains(["p1", "p2", "p3", "p4", "turn", "spectator"], List.first(rest) ?? "") {
             View(List.first(rest) ?? "")
         } else if head == "discard" and n == 1 and (List.first(cards) ?? "") != "" {
@@ -704,7 +746,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_model| "{}"
 
 phase_number : Str -> U64
 phase_number = |phase| if phase == "draw" { 0 } else if phase == "play" { 1 } else if phase == "over" { 2 } else { 3 }
@@ -837,12 +879,16 @@ expect {
 expect {
     m = init(0)
     bad = ["", "pickup", "pickup 4C 4C", "discard 4C", "meld 4C 4C 4D", "next", "as turn", "draw now", "as p5", "discard", "pickup ZZ", "fly", "meld /", "meld 4C /", "meld 2C", Str.repeat("x", 201)]
-    List.all(bad, |step| update(m, 0, step) == m)
+    List.all(bad, |step| {
+        after = update(m, 0, step)
+        after.hands == m.hands and after.turn == m.turn and after.phase == m.phase and
+            Str.contains(after.message, "not legal") and restore(snapshot(after)) == after
+    })
 }
 
 expect {
     m = run(0, ["as p2"])
-    update(m, 0, "draw") == m and line_at(m, 4) == "Hand p2: 4S 5H 5S 7C 7D 9S 10D JS QH 2S JK" and line_at(run(0, ["as spectator"]), 4) == "Hand: hidden for spectators"
+    Str.contains(update(m, 0, "draw").message, "not legal") and update(m, 0, "draw").hands == m.hands and line_at(m, 4) == "Hand p2: 4S 5H 5S 7C 7D 9S 10D JS QH 2S JK" and line_at(run(0, ["as spectator"]), 4) == "Hand: hidden for spectators"
 }
 
 expect {
@@ -870,3 +916,10 @@ hand_one = [
     "discard 9D", "pickup", "meld 8C 8D 8H", "discard 3C", "draw", "discard 7D", "pickup", "meld 8D 8S",
     "discard 3C",
 ]
+
+# Lane RL: hint suggests a move, buttons are shown, replay keeps the hint.
+expect {
+    m = update(init(0), 0, "hint")
+    Str.starts_with(m.message, "Hint:") and Str.contains(view(m), "[Draw] [Hint] [Next] [New] [Reset]") and
+        restore(snapshot(m)) == m
+}

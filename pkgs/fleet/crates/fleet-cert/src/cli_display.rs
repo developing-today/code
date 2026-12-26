@@ -10,13 +10,13 @@ use crate::algorithm::{self, AlgorithmId};
 use crate::algorithm_lab;
 use crate::bundle::{load_bundle, read_artifact};
 use crate::chain::TrustSelection;
-use crate::cli::{Parsed, emit, parse_algorithm_name, parse_args, validity, write_new_file};
+use crate::cli::{Parsed, emit, parse_algorithm_name, parse_args, write_new_file};
 use crate::engine;
 use crate::error::{CertError, Result};
 use crate::profile;
 use crate::timeparse::Rfc3339;
 use serde_json::{Value, json};
-use std::io::Write;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn format_cmd(args: &[String], json_out: bool) -> Result<i32> {
@@ -82,7 +82,6 @@ pub(crate) fn format_cmd(args: &[String], json_out: bool) -> Result<i32> {
                             ));
                         }
                         None => {
-                            use std::io::Write;
                             std::io::stdout().write_all(&out).map_err(|e| {
                                 CertError::engine(format!("cannot write stdout: {e}"))
                             })?;
@@ -269,7 +268,6 @@ pub(crate) fn format_cmd(args: &[String], json_out: bool) -> Result<i32> {
                         ));
                     }
                     None => {
-                        use std::io::Write;
                         std::io::stdout()
                             .write_all(&bytes)
                             .map_err(|e| CertError::engine(format!("cannot write stdout: {e}")))?;
@@ -373,7 +371,6 @@ pub(crate) fn format_cmd(args: &[String], json_out: bool) -> Result<i32> {
                     ))
                 }
                 None => {
-                    use std::io::Write;
                     std::io::stdout()
                         .write_all(&out)
                         .map_err(|e| CertError::engine(format!("cannot write stdout: {e}")))?;
@@ -572,7 +569,6 @@ pub(crate) fn profile_cmd(args: &[String], json_out: bool) -> Result<i32> {
             scaffold.validate()?;
             let bytes = serde_json::to_vec_pretty(&scaffold)
                 .map_err(|e| CertError::engine(e.to_string()))?;
-            use std::io::Write;
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)

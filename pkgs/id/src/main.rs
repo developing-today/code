@@ -334,6 +334,8 @@ async fn main() -> Result<()> {
                 gallery_accept_publish,
                 registry_lists,
                 registry_keys,
+                journal_gossip_store,
+                journal_gossip_journals,
                 world,
                 world_admin_token,
                 world_module,
@@ -405,6 +407,8 @@ async fn main() -> Result<()> {
                 gallery_accept_publish,
                 registry_lists,
                 registry_keys,
+                journal_gossip_store,
+                journal_gossip_journals,
                 world,
                 world_admin_token,
                 world_module,
@@ -545,6 +549,7 @@ async fn main() -> Result<()> {
         Some(Command::Hosted { json, command }) => {
             id::commands::cmd_hosted(cli.event_store, json, command).await
         }
+        Some(Command::Atlas { json, command }) => id::commands::cmd_atlas(json, command).await,
         Some(Command::WriterSets { json, command }) => {
             id::commands::cmd_writer_sets(cli.event_store, json, command).await
         }

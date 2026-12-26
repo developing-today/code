@@ -56,3 +56,9 @@ For most user-facing API mutations and sync pushes, holding a distributed lock a
 3. [etcd Repository](https://github.com/etcd-io/etcd)
 4. [Stripe: Designing Robust and Predictable APIs with Idempotency](https://stripe.com/blog/idempotency)
 5. [IETF HTTP Idempotency-Key Header Field Draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)
+   | Coordination Need | Recommended Pattern for ID | Guardrail |
+   | :--- | :--- | :--- |
+   | Document / metadata writes | OCC via content hash / version CAS (`If-Match`) or CRDT merge | Avoid distributed locks on interactive user write paths |
+   | Retriable API / webhook mutations | `Idempotency-Key` stored in the same transaction as the mutation | Reject key reuse with mismatched payload hash (`422`) |
+   | Single-writer background jobs | Lease with monotonic `epoch` + storage-side `WHERE epoch = ?` check | Never rely on client-side TTL clocks alone for safety |
+   | Efficiency-only dedupe | Best-effort lease / claim doc with automatic expiry | Design task body to be idempotent if two workers briefly overlap |

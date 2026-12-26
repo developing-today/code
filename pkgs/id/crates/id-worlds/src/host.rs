@@ -59,7 +59,7 @@ pub use live::{
     HOST_KEY_NAME, HostCeilings, WorldEgress, WorldInspection, WorldRunLimits, import_into_root,
     inspect_world, open_in_root, settings_body, snapshot_live_world, snapshot_settings_body,
 };
-use live::{open_in_root_with_jurisdiction, restore_export_dir};
+pub(crate) use live::{open_in_root_with_jurisdiction, restore_export_dir};
 pub use migrate::MigrationOut;
 
 /// Version of the [`HostFile`] schema written by this module.
@@ -760,6 +760,7 @@ impl HostFile {
             if !entry.path().join("journal.jsonl").is_file() {
                 continue;
             }
+            crate::host_replica::check_no_replica_collision_for_dir(root, &name)?;
             file.worlds.insert(
                 name,
                 WorldRecord {
@@ -849,6 +850,7 @@ impl HostFile {
                 dir.display()
             );
         }
+        crate::host_replica::check_no_replica_collision_for_dir(root, name)?;
         self.worlds.insert(
             name.to_owned(),
             WorldRecord {
@@ -864,6 +866,13 @@ impl HostFile {
         Ok(())
     }
 
+    /// Archive an asleep world in this host file without a running
+    /// supervisor (used by offline migration commit, #20627).
+    pub(crate) fn archive_offline(&mut self, name: &str, actor: &str) -> Result<()> {
+        check_operator_actor(actor)?;
+        self.transition(name, LifecycleState::Archived, actor, now_secs())
+    }
+
     fn record_mut(&mut self, name: &str) -> Result<&mut WorldRecord> {
         let root = self.data_root.display().to_string();
         self.worlds
@@ -873,7 +882,7 @@ impl HostFile {
 }
 
 /// Validate a world name before it becomes a directory name.
-fn validate_name(name: &str) -> Result<()> {
+pub(crate) fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() || name.len() > 128 {
         bail!("world name must be 1..=128 bytes");
     }
@@ -885,6 +894,12 @@ fn validate_name(name: &str) -> Result<()> {
     }
     if name == SNAPSHOT_DIR_NAME {
         bail!("world name {name:?} is reserved for snapshot sets");
+    }
+    if name == crate::host_migration::MIGRATION_DIR_NAME {
+        bail!("world name {name:?} is reserved for migration state");
+    }
+    if name == crate::host_replica::REPLICA_DIR_NAME {
+        bail!("world name {name:?} is reserved for hosted replicas");
     }
     Ok(())
 }
@@ -1521,6 +1536,7 @@ impl HostLifecycle {
             bail!("no world {name:?} in this data root");
         }
         validate_name(name)?;
+        crate::host_replica::check_no_replica_collision(&self.root, name, Some(name))?;
         let mut next = file.clone();
         let mut record = WorldRecord {
             state: LifecycleState::Live,
@@ -1698,6 +1714,17 @@ impl HostLifecycle {
         self.save(&next)?;
         *file = next;
         Ok(manifest)
+    }
+
+    /// Remove a freshly adopted world record when a migration's target
+    /// start fails before commit (#20627).
+    pub(crate) fn remove_uncommitted_adopt(&self, name: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.worlds.remove(name);
+        self.save(&next)?;
+        *file = next;
+        Ok(())
     }
 
     /// The hub closed `name` (idle, or to make room): record it asleep by
@@ -1916,6 +1943,11 @@ impl Supervisor {
         self.live.get(name).map(|held| &held.report)
     }
 
+    /// The running service for a held-live world, if held.
+    pub fn live_service(&self, name: &str) -> Option<&WorldService> {
+        self.live.get(name).map(|held| &held.service)
+    }
+
     /// Adopt a journal-bearing directory as an asleep world.
     ///
     /// # Errors
@@ -1930,9 +1962,24 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Remove a freshly adopted world record when a migration's target
+    /// start fails before commit (#20627).
+    pub(crate) fn remove_uncommitted_adopt(&mut self, name: &str) -> Result<()> {
+        let mut next = self.file.clone();
+        next.worlds.remove(name);
+        next.save(&self.root)?;
+        self.file = next;
+        Ok(())
+    }
+
     /// Use `key` to sign world exports ([`Supervisor::export`]).
     pub fn set_signing_key(&mut self, key: SigningKey) {
         self.signing_key = Some(key);
+    }
+
+    /// The host's export signing key, if configured.
+    pub const fn signing_key(&self) -> Option<&SigningKey> {
+        self.signing_key.as_ref()
     }
 
     /// Export a live world to the new file `path`: its journal, directory
@@ -4257,6 +4304,58 @@ mod tests {
             4
         );
         assert!(!operations.handoffs_enabled());
+    }
+
+    #[test]
+    fn migrations_directory_name_is_reserved_across_validate_adopt_and_rebuild() {
+        assert!(
+            validate_name(".migrations").is_err(),
+            "validate_name must reserve .migrations"
+        );
+        let root = TempDir::new().unwrap();
+        let mig_dir = root.path().join(".migrations");
+        std::fs::create_dir_all(&mig_dir).unwrap();
+        // Place a journal.jsonl inside .migrations to prove HostFile::rebuild
+        // skips it via validate_name rather than only because journal.jsonl is missing.
+        std::fs::write(mig_dir.join("journal.jsonl"), b"{}\n").unwrap();
+
+        let mut file = HostFile::empty(root.path());
+        let adopt_err = file.adopt(root.path(), ".migrations", "ops").unwrap_err();
+        assert!(
+            format!("{adopt_err:#}").contains("reserved"),
+            "unexpected adopt error: {adopt_err:#}"
+        );
+
+        let rebuilt = HostFile::rebuild(root.path()).unwrap();
+        assert!(
+            !rebuilt.worlds.contains_key(".migrations"),
+            "HostFile::rebuild must ignore .migrations even with journal.jsonl present"
+        );
+    }
+
+    #[test]
+    fn replicas_directory_name_is_reserved_across_validate_adopt_and_rebuild() {
+        assert!(
+            validate_name(".replicas").is_err(),
+            "validate_name must reserve .replicas"
+        );
+        let root = TempDir::new().unwrap();
+        let rep_dir = root.path().join(".replicas");
+        std::fs::create_dir_all(&rep_dir).unwrap();
+        std::fs::write(rep_dir.join("journal.jsonl"), b"{}\n").unwrap();
+
+        let mut file = HostFile::empty(root.path());
+        let adopt_err = file.adopt(root.path(), ".replicas", "ops").unwrap_err();
+        assert!(
+            format!("{adopt_err:#}").contains("reserved"),
+            "unexpected adopt error: {adopt_err:#}"
+        );
+
+        let rebuilt = HostFile::rebuild(root.path()).unwrap();
+        assert!(
+            !rebuilt.worlds.contains_key(".replicas"),
+            "HostFile::rebuild must ignore .replicas even with journal.jsonl present"
+        );
     }
 }
 

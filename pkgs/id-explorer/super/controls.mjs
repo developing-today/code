@@ -13,6 +13,7 @@ export const defaults={
   gamepadAction:0,
   gamepadJump:1,
   gamepadRun:5,
+  chatButton:'bottom',
 }
 const gamepadButtons=[
   [0,'A / Cross'],
@@ -38,6 +39,7 @@ const fields=[
   ['gamepadAction','Gamepad Action',gamepadButtons],
   ['gamepadJump','Gamepad Jump',gamepadButtons],
   ['gamepadRun','Gamepad Run',gamepadButtons],
+  ['chatButton','Chat button',[['bottom','Bottom'],['top','Top']]],
 ]
 export function options(stored){
   const state={...defaults}
@@ -51,13 +53,16 @@ export function settings(api,prefs,update){
   root.append(form)
   form.className='control-prefs'
   const editor=document.createElement('button')
+  editor.type='button'
   editor.textContent='Edit touch layout'
   editor.onclick=()=>api.layout.edit()
   form.append(editor)
   const selects=new Map()
   const info=document.createElement('small')
   const reset=document.createElement('button')
+  reset.type='button'
   const done=document.createElement('button')
+  done.type='button'
   function sync(){
     for(const [key,select] of selects)select.value=String(prefs[key])
     info.textContent=prefs.tapWalk?'Tap a clear spot to walk there, or tap an object to approach and use it. Hold and drag to steer continuously.':'Use the pad, arrow keys, or drag to move. Tap an object within reach to use it.'
@@ -94,28 +99,56 @@ export const DRAG_SPRINT_PX = 110
 // past 12px streams continuous directional input scaled into walk/run/sprint tiers.
 export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
   let point=null
+  let winBound=false
   const hasDrag=typeof onDrag==='function'
+  const win=canvas?.ownerDocument?.defaultView ?? (typeof window!=='undefined' ? window : null)
+  const onWinEnd=e=>{
+    if(!point)return
+    if(e && e.type!=='blur' && e.pointerId!==undefined && point.id!==undefined && e.pointerId!==point.id)return
+    clear()
+  }
+  const detachWin=()=>{
+    if(!winBound || !win)return
+    winBound=false
+    win.removeEventListener?.('pointerup',onWinEnd)
+    win.removeEventListener?.('pointercancel',onWinEnd)
+    win.removeEventListener?.('blur',onWinEnd)
+  }
+  const attachWin=()=>{
+    if(winBound || !win)return
+    winBound=true
+    win.addEventListener?.('pointerup',onWinEnd)
+    win.addEventListener?.('pointercancel',onWinEnd)
+    win.addEventListener?.('blur',onWinEnd)
+  }
   const clear=()=>{
     const wasDragging=Boolean(point?.dragging)
     point=null
+    detachWin()
     if(wasDragging&&hasDrag)onDrag(0,0,null)
   }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointerdown=e=>{
-    if(!enabled()||!e.isPrimary||e.button!==0)return clear()
+    if(!enabled())return clear()
+    if(!e.isPrimary||e.button!==0)return
+    if(!Number.isFinite(e.clientX)||!Number.isFinite(e.clientY))return
+    if(point)clear()
     // The camera can move while a finger is down. Capture the floor point
     // now, but wait for the owner to release before starting any action.
     point={id:e.pointerId,x:e.clientX,y:e.clientY,target:project(e),dragging:false}
+    attachWin()
     try{canvas.setPointerCapture?.(e.pointerId)}catch{}
   }
   canvas.onpointercancel=canvas.onlostpointercapture=e=>{
-    if(point?.id===e.pointerId)clear()
+    if(!point||point.id!==e.pointerId)return
+    clear()
   }
   canvas.onpointermove=e=>{
-    if(point?.id!==e.pointerId)return
+    if(!point||point.id!==e.pointerId)return
+    if(e.buttons===0){clear();return}
     const dx=e.clientX-point.x,dy=e.clientY-point.y
     const dist=Math.hypot(dx,dy)
-    if(dist<=DRAG_DEADZONE_PX){
+    if(!Number.isFinite(dist)||dist<=DRAG_DEADZONE_PX){
       if(point.dragging&&hasDrag)onDrag(0,0,null)
       return
     }
@@ -126,7 +159,7 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
     onDrag(dx/dist,dy/dist,tier)
   }
   canvas.onpointerup=e=>{
-    if(point?.id!==e.pointerId)return
+    if(!point||point.id!==e.pointerId)return
     const start=point
     const wasDragging=start.dragging
     clear()
@@ -139,13 +172,15 @@ export function pollGamepad(prefs=defaults,getGamepads=()=>globalThis.navigator?
   const idle={x:0,y:0,fast:false,sprint:false,jump:false,action:false}
   let pads
   try{pads=typeof getGamepads==='function'?getGamepads():[]}catch{return idle}
-  if(!pads)return idle
+  if(!pads || typeof pads[Symbol.iterator]!=='function')return idle
   let pad=null
-  for(const candidate of pads){
-    if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||typeof candidate.axes?.length==='number'||Array.isArray(candidate.buttons)||typeof candidate.buttons?.length==='number')){
-      pad=candidate;break
+  try{
+    for(const candidate of pads){
+      if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||typeof candidate.axes?.length==='number'||Array.isArray(candidate.buttons)||typeof candidate.buttons?.length==='number')){
+        pad=candidate;break
+      }
     }
-  }
+  }catch{return idle}
   if(!pad)return idle
   const cfg=prefs&&typeof prefs==='object'?prefs:defaults
   const deadzone=Number.isFinite(cfg.gamepadDeadzone)?Math.max(0,Math.min(0.9,cfg.gamepadDeadzone)):defaults.gamepadDeadzone

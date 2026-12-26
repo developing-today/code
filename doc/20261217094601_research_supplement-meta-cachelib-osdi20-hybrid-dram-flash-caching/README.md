@@ -31,3 +31,4 @@ Berg et al. characterize six production caching workloads and highlight three em
 
 - Consolidating cache infrastructure into an embeddable library lets improvements in flash endurance, slab rebalancing, and warm restarts scale across heterogeneous services simultaneously.
 - Because object popularity decays rapidly over hours and skew differs sharply across workloads, adaptive memory/slab allocation and workload-aware flash admission matter more than micro-optimizing a single static eviction heuristic.
+  - https://www.usenix.org/conference/osdi20/presentation/berg (Berg et al., _The CacheLib Caching Engine: Design and Experiences at Scale_, 14th USENIX OSDI '20, pp. 753-768)

@@ -4,7 +4,11 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from rust_v0_symbol_audit import (  # noqa: E402
-    audit_config, classify, snapshot_diff, v0_crate)
+    audit_config,
+    classify,
+    snapshot_diff,
+    v0_crate,
+)
 
 
 def codes(result):
@@ -15,13 +19,11 @@ class V0AuditTest(unittest.TestCase):
     def test_classify(self):
         self.assertEqual(classify("_RNvCs1234_3foo3bar"), "v0")
         self.assertEqual(classify("__RNvCs1234_3foo3bar"), "v0")
-        self.assertEqual(
-            classify("_ZN3foo3bar17h0123456789abcdefE"), "legacy")
+        self.assertEqual(classify("_ZN3foo3bar17h0123456789abcdefE"), "legacy")
         self.assertEqual(classify("main"), "other")
 
     def test_v0_crate_disambiguator(self):
-        self.assertEqual(v0_crate("_RNvCs1234_3foo3bar"),
-                         ("s1234", "foo"))
+        self.assertEqual(v0_crate("_RNvCs1234_3foo3bar"), ("s1234", "foo"))
         self.assertIsNone(v0_crate("_ZN3foo3bar17h0123E"))
         self.assertIsNone(v0_crate("main"))
 
@@ -36,8 +38,7 @@ class V0AuditTest(unittest.TestCase):
         self.assertIn("legacy-only-pattern", codes(result))
 
     def test_v0_aware_config_clean(self):
-        result = audit_config(
-            "grep -E '^(_ZN|_R)' frames.txt | rustfilt")
+        result = audit_config("grep -E '^(_ZN|_R)' frames.txt | rustfilt")
         self.assertTrue(result["valid"])
 
     def test_demangler_without_v0_flagged(self):
@@ -48,8 +49,8 @@ class V0AuditTest(unittest.TestCase):
 
     def test_snapshot_diff_and_strip_flag(self):
         diff = snapshot_diff(
-            ["_ZN3foo3bar17h0123E"],
-            ["_RNvCs1234_3foo3bar", "_ZN3baz3qux17h4567E"])
+            ["_ZN3foo3bar17h0123E"], ["_RNvCs1234_3foo3bar", "_ZN3baz3qux17h4567E"]
+        )
         self.assertEqual(diff["before"]["legacy"], 1)
         self.assertEqual(diff["after"]["v0"], 1)
         self.assertEqual(len(diff["legacy_remaining"]), 1)

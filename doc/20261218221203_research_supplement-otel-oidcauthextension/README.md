@@ -28,3 +28,4 @@
   2. Verify multi-provider routing selects the provider matching the JWT `iss` claim and rejects tokens with an unknown `iss` or mismatched `audience`.
   3. Verify tokens signed with unsupported algorithms (including `none` or symmetric `HS256`) are rejected even if the payload claims match.
   4. Verify authenticated requests populate `auth.claims.*` in the Go `context.Context` for downstream attribute/resource processors without leaking raw Bearer tokens.
+- **Primary Source**: OpenTelemetry Collector Contrib, _OIDC Authenticator Extension (`oidcauthextension`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/extension/oidcauthextension/README.md

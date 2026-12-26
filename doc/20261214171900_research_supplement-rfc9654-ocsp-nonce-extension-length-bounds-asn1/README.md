@@ -40,3 +40,5 @@ This supplement synthesizes [RFC 9654: Online Certificate Status Protocol (OCSP)
 
 - [RFC 9654: Online Certificate Status Protocol (OCSP) Nonce Extension (RFC Editor)](https://www.rfc-editor.org/info/rfc9654/)
 - [Mozilla Bug 2093236: OCSP Responder 32-Octet Nonce Length Validation Analysis](https://bugzilla.mozilla.org/show_bug.cgi?id=2093236)
+- **Optional omission outside 16..32 octets**: A responder MAY choose to respond _without_ the Nonce extension for requests whose Nonce length is between `1` and `15` octets or between `33` and `128` octets.
+- **Double `OCTET STRING` wrapping**: In X.509/OCSP extension encoding, `extnValue` is an `OCTET STRING` that _encapsulates_ the DER-encoded `Nonce` `OCTET STRING`. Consequently, a 32-octet nonce payload produces a 34-octet outer `extnValue` (`04 22 04 20 <32 bytes>`). Failing to unwrap the outer `OCTET STRING` before validating nonce length causes responders to misclassify valid 32-octet nonces as 34-octet violations.

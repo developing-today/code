@@ -66,10 +66,47 @@ function button(text,run,cls) {
   const n=el("button",text,cls);
   n.type="button";n.onclick=run;return n;
 }
+const MAX_DESCRIPTION=1000;
+const UNSAFE_DESC_RE=/[\p{Cc}\p{Cs}\p{Bidi_Control}\u200B\u2060\uFEFF\u2028\u2029]/u;
+const LINK_RELATIONS=Object.freeze([
+  ["same_person","Same person"],
+  ["device","My device"],
+  ["alt","Alternate account"],
+  ["backup","Backup account"],
+  ["supersedes","Supersedes"],
+  ["superseded_by","Superseded by"],
+  ["bot","Bot / automation"],
+  ["org","Organization / group"],
+  ["related","Related account"],
+]);
+function normalizeDesc(value){
+  const clean=String(value??"").normalize("NFC").replaceAll("\r\n","\n").trim();
+  if(clean.length>MAX_DESCRIPTION)return {ok:false,error:"Use up to "+MAX_DESCRIPTION+" characters for your description."};
+  if(UNSAFE_DESC_RE.test(clean.replaceAll("\n","")))return {ok:false,error:"Remove control or hidden direction characters from your description."};
+  return {ok:true,value:clean};
+}
+async function authRequest(body){
+  const res=await fetch("/try/store/auth",{method:"POST",cache:"no-store",credentials:"same-origin",mode:"same-origin",
+    redirect:"error",referrerPolicy:"same-origin",headers:{"content-type":"application/json"},
+    body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
+  let data={};
+  try{data=await res.json();}catch{}
+  if(!res.ok)throw Object.assign(Error(data.error||"Couldn’t update linked accounts."),{status:res.status,code:data.code});
+  return data;
+}
+async function clearShellCache(){
+  if(typeof caches==="undefined"||typeof caches.keys!=="function")return;
+  try{
+    const keys=await caches.keys();
+    await Promise.all(keys.filter(k=>/^id-launchpad-shell-v\d+$/.test(k)).map(k=>caches.delete(k)));
+  }catch{}
+}
+function notifyAuthChanged(){
+  try{localStorage.setItem("id.launchpad.auth-changed",String(Date.now()));}catch{}
+}
 function signInLink(text){
   const link=el("a",text);
   link.href="/try/store/?account=1";
-  if(window.top!==window){link.target="_blank";link.rel="noopener noreferrer";}
   return link;
 }
 const enabled=()=>document.body.hasAttribute("data-people") && !hasOverride(new URL(location.href).searchParams);
@@ -106,16 +143,26 @@ function recolor(){
 function init(){
   if(policy)return;
   policy=colorPolicy();
-  window.addEventListener("storage",e=>{if(e.key===policyKey || e.key===STREAMER_MODE_KEY || e.key==="id.showAccountIds" || !e.key)recolor();});
+  window.addEventListener("storage",e=>{
+    if(e.key===policyKey)recolor();
+    if(e.key===STREAMER_MODE_KEY || e.key==="id.showAccountIds" || !e.key){
+      refreshPrivacy();
+    }
+  });
   window.addEventListener("id-color-policy",recolor);
-  window.addEventListener("id-streamer-mode",recolor);
-  window.addEventListener("id-account-ids",recolor);
+  function refreshPrivacy(){
+    recolor();
+    inspector?.syncPrivacy();
+  }
+  window.addEventListener("id-streamer-mode",refreshPrivacy);
+  window.addEventListener("id-account-ids",refreshPrivacy);
   function suspend(){
     epoch++;
     for(const r of registry.values())if(r.current.pet)draw(r,{...r.current,pet:""});
     inspector?.hide();
   }
   function resume(){
+    refreshPrivacy();
     invalidate();
     inspector?.verify();
   }
@@ -133,9 +180,9 @@ function draw(record,row){
   record.current=row;
   const resolved=resolveDisplayIdentity(row,{appId:record.appId??null,streamerMode:isStreamerMode()});
   label.textContent=resolved.name;
-  if(hash)hash.textContent=reduced(row.id);
+  if(hash)hash.textContent=record.inline?accountSuffix(row.id):reduced(row.id);
   if(node)node.title=showAccountIds()?row.id:resolved.name;
-  drawAvatar(dot,row.id,row.avatar,hue(row),policy.palette);
+  if(dot)drawAvatar(dot,row.id,row.avatar,hue(row),policy.palette);
 }
 function apply(data){
   if(inspector && inspector.viewer!==data.viewer)inspector.expired();
@@ -184,23 +231,46 @@ export function refreshPeople(){
   for(const r of registry.values())r.loaded=false;
   if(registry.size)schedule();
 }
-export function personBadge(id,viewer,appId=null){
-  if(!personID(id)||!enabled())return el("bdi",personID(id)?defaultAlias(trueColor(id))+accountSuffix(id):id);
+// A name inside a button or message must never introduce a nested control.
+// Use the same batched lookup, private nickname scope and live privacy updates.
+export function personLabel(id,viewer,appId=null){
+  if(!personID(id))return el("bdi",id==="u-"+"0".repeat(64)?"Member":id);
+  if(!enabled())return el("bdi",defaultAlias(trueColor(id)));
+  init();
+  const node=el("span",null,"id-person-label"),label=el("bdi"),hash=el("span");
+  node.append(label,hash);
+  registerBadge({id,viewer,appId,node,label,hash,inline:true});
+  return node;
+}
+export function personBadge(id,viewer,appId=null,initialAlias=""){
+  if(!personID(id)||!enabled())return personLabel(id,viewer,appId);
   init();
   const node=button("",()=>inspectPerson(id,viewer,null,false,appId),"id-person");
   const dot=el("i",null,"id-swatch"),label=el("bdi"),hash=el("small",reduced(id));
   node.title=showAccountIds()?id:"";node.setAttribute("aria-haspopup","dialog");dot.setAttribute("aria-hidden","true");
   badgeOwners.set(node,id);
   node.append(dot,label,hash);
-  const r={id,viewer,appId,label,dot,hash,node};
-  draw(r,fresh(id));
-  registry.set(node,r);
+  registerBadge({id,viewer,appId,label,dot,hash,node},{...fresh(id),alias:initialAlias});
+  return node;
+}
+function registerBadge(record,initial=fresh(record.id)){
+  draw(record,initial);
+  registry.set(record.node,record);
   schedule();
+}
+// Share the same name lookup and privacy refresh as account and chat badges.
+// Linked cards stay non-interactive so they cannot discard an open editor.
+function linkedBadge(id,viewer,initial={}){
+  const node=el("div",null,"id-linked-head"),dot=el("i",null,"id-swatch");
+  const label=el("bdi"),hash=el("small"),meta=el("div");
+  meta.append(label,hash);
+  node.append(dot,meta);
+  registerBadge({id,viewer,node,dot,label,hash},{...fresh(id),...initial,id});
   return node;
 }
 
 function displaySettings(host,preview){
-  const section=el("fieldset"),legend=el("legend","On this device");
+  const section=el("fieldset"),legend=el("legend","Display preferences (this device)");
   const check=el("input");check.type="checkbox";check.checked=policy.strict;
   const line=el("label",null,"id-check");line.append(check,"Always show true colors");
   const streamer=el("input");streamer.type="checkbox";streamer.checked=isStreamerMode();
@@ -227,6 +297,13 @@ function displaySettings(host,preview){
   };
   section.append(legend,line,streamerLine,ids,label,message);
   host.append(section);
+  return ()=>{
+    streamer.checked=isStreamerMode();
+    ids.firstChild.checked=showAccountIds();
+    ids.firstChild.disabled=streamer.checked;
+    message.textContent="";
+    preview?.();
+  };
 }
 function colorLine(label,value) {
   const line=el("div",null,"id-color-line"),dot=el("i",null,"id-swatch");
@@ -293,7 +370,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   head.append(title);
   d.append(head);
   d.setAttribute("aria-label","Names and colors");
-  if(mount)mount.replaceChildren(d);
+  if(mount){inspector?.destroy?.();inspector=null;mount.replaceChildren(d);}
   else{
     dialog=d;
     head.append(button("Done",()=>d.close()));
@@ -327,8 +404,8 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   d.append(content);
   const row=data.people[0],fallback=defaultAlias(trueColor(id));
   const summary=el("section",null,"id-preview"),name=el("bdi"),hash=el("code",reduced(id)),dot=el("i",null,"id-swatch");
-  const text=el("div"),bio=el("p");
-  bio.dir="auto";
+  const text=el("div"),bio=el("p"),fullDesc=el("p",null,"id-full-description");
+  bio.dir="auto";fullDesc.dir="auto";
   function preview(){
     const resolved=resolveDisplayIdentity(row,{appId,streamerMode:isStreamerMode()});
     name.textContent=resolved.name;
@@ -336,6 +413,8 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     drawAvatar(dot,id,row.avatar,hue(row),policy.palette);
     bio.textContent=row.about||"";
     bio.hidden=!row.about;
+    fullDesc.textContent=row.description||"";
+    fullDesc.hidden=!row.description;
   }
   const share=el("a","Profile link");share.href=profileURL(id);
   const manual=el("input");
@@ -355,7 +434,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     });
     return control;
   }
-  text.append(name,hash);summary.append(dot,text,bio);preview();
+  text.append(name,hash);summary.append(dot,text,bio,fullDesc);preview();
   const links=el("div",null,"id-profile-links");
   links.append(share,copyButton("Copy profile link",share.href),
     copyButton("Copy ID link",formatIdLink({kind:"user",target:id})),manual);
@@ -366,12 +445,12 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     links.append(listing,copyButton("Copy app profile link",
       formatIdLink({kind:"user",target:id,app:appId,view:"profile"})));
   }
-  const social=viewer ? socialPanel({viewer,subject:id,command,personBadge,active,expanded,
+  const social=viewer ? socialPanel({viewer,subject:id,command,personBadge,personLabel,active,expanded,
     openProfile:(next,show=false)=>inspectPerson(next,viewer,mount,show,appId)}) : null;
   content.append(summary);
   if(social){
     content.append(social.root);
-    d.addEventListener("close",social.clear,{once:true});
+    d.addEventListener("close",social.destroy,{once:true});
   }
   content.append(links);
   const colors=el("div",null,"id-colors");
@@ -404,7 +483,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   full.append(el("summary","Inspect full ID"),fullCode,revealBtn,copy);
   const editor=el("section",null,"id-edit"),feedback=el("p",null,"id-feedback");
   feedback.setAttribute("role","status");
-  let picker,about,chooseName,refreshPrivacy=()=>{};
+  let picker,about,descInput,chooseName,refreshPrivacy=()=>{};
   let draftNicknames=Array.isArray(row.nicknames)?[...row.nicknames]:[];
   let draftDefault=typeof row.defaultNickname==="string"?row.defaultNickname:"";
   let draftVisibility=row.showTrueNameByApp && typeof row.showTrueNameByApp==="object"?{...row.showTrueNameByApp}:{};
@@ -416,8 +495,6 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     refreshPrivacy=()=>{
       if(own)input.type=isStreamerMode()?"password":"text";
       else input.placeholder=isStreamerMode()?fallback:row.alias||fallback;
-      manual.hidden=true;
-      manual.value="";
     };
     refreshPrivacy();
     field.append(input);
@@ -448,7 +525,11 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       const aboutField=el("label","About me · public");
       about=el("textarea");about.rows=2;about.maxLength=180;about.value=row.about||"";
       about.placeholder="A little about you";aboutField.append(about);
-      editor.append(picker.picker,aboutField);
+      const descField=el("label","Description · public (multi-line)");
+      descInput=el("textarea");descInput.rows=4;descInput.maxLength=MAX_DESCRIPTION;descInput.value=row.description||"";
+      descInput.placeholder="Add a longer bio, links, or notes about this account";
+      descField.append(descInput);
+      editor.append(picker.picker,aboutField,descField);
 
       const nickBox=el("fieldset",null,"id-nicknames"),nickList=el("div",null,"id-nickname-list");
       const nickAddRow=el("div",null,"id-nickname-add");
@@ -540,23 +621,31 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     const save=button(own?"Save public profile":"Save nickname",async()=>{
       const value=input.value.normalize("NFC").trim();
       if(value!=="" && !validName(value)){feedback.textContent="Start with a letter or number. Use up to 20 letters, numbers, spaces or . _ -";return;}
-      const description=about?.value.trim().replace(/\s*\n\s*/g," ");
-      if(own&&!validAbout(description)){feedback.textContent="Use up to 180 characters on one line.";return;}
+      const tagline=about?.value.trim().replace(/\s*\n\s*/g," ");
+      if(own&&!validAbout(tagline)){feedback.textContent="Use up to 180 characters on one line.";return;}
+      let longDesc;
+      if(own){
+        const checkedDesc=normalizeDesc(descInput?.value??"");
+        if(!checkedDesc.ok){feedback.textContent=checkedDesc.error;return;}
+        longDesc=checkedDesc.value;
+      }
       if(picker?.busy){feedback.textContent="Wait for the picture to finish.";return;}
       const payload=own ? {op:"profile",owner:id,alias:value,hue:reset.checked?null:Number(slider.value),
-        avatar:picker.avatar,about:description,nicknames:draftNicknames,defaultNickname:draftDefault,
+        avatar:picker.avatar,about:tagline,description:longDesc,nicknames:draftNicknames,defaultNickname:draftDefault,
         showTrueNameByApp:draftVisibility}
         :{op:"pet",owner:viewer,subject:id,pet:value};
       input.disabled=reset.disabled=slider.disabled=save.disabled=clear.disabled=true;
-      if(own){about.disabled=true;picker.disable(true);}
+      if(own){about.disabled=true;if(descInput)descInput.disabled=true;picker.disable(true);}
       feedback.textContent="Saving…";
       try {
         const saved=await command(payload);
         epoch++;
-        Object.assign(row,fresh(id),{pet:"",avatar:"",about:"",nicknames:[],defaultNickname:"",showTrueNameByApp:{}},saved.people[0]);
+        Object.assign(row,fresh(id),{pet:"",avatar:"",about:"",description:"",nicknames:[],defaultNickname:"",showTrueNameByApp:{}},saved.people[0]);
         input.value=value;
         if(own){
-          about.value=row.about;picker.saved();
+          about.value=row.about;
+          if(descInput)descInput.value=row.description||"";
+          picker.saved();
           draftNicknames=Array.isArray(row.nicknames)?[...row.nicknames]:[];
           draftDefault=row.defaultNickname||"";
           draftVisibility=row.showTrueNameByApp?{...row.showTrueNameByApp}:{};
@@ -571,7 +660,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       } catch(e){feedback.textContent=errorText(e);}
       finally {
         input.disabled=reset.disabled=save.disabled=clear.disabled=false;
-        if(own){about.disabled=false;picker.disable(false);showChoice();}
+        if(own){about.disabled=false;if(descInput)descInput.disabled=false;picker.disable(false);showChoice();}
       }
     },"id-confirm");
     const clear=button(own?"Clear alias":"Use public name",()=>{input.value="";input.focus();});
@@ -579,16 +668,180 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   } else {
     editor.append(signInLink("Sign in to set a private nickname"));
   }
+  const linkedSection=own?el("section",null,"id-linked-accounts"):null;
+  if(linkedSection)linkedSection.hidden=true;
   const recent=el("section",null,"id-recent"),results=el("div");
   recent.append(el("h3",scoped?"Recent activity across apps":"Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
-  content.append(presetGallery(id,fallback,chooseName),editor,recent,colors,full);
-  displaySettings(content,()=>{
+  content.append(presetGallery(id,fallback,chooseName),editor,...(linkedSection?[linkedSection]:[]),recent,colors,full);
+  let renderLinked=null,syncLinkedLabels=()=>{};
+  if(linkedSection){
+    const labelFor=idValue=>shortID(idValue);
+    renderLinked=async()=>{
+      let info;
+      try{info=await authRequest({op:"ids",owner:id});}
+      catch(e){
+        if(!active())return;
+        if(e?.status===401||e?.status===403){linkedSection.hidden=true;return;}
+        linkedSection.hidden=false;
+        const msg=el("p","Couldn’t load linked accounts right now.","id-readonly-note");
+        const retry=button("Retry",()=>renderLinked());
+        linkedSection.replaceChildren(el("h3","Linked accounts & relationships"),msg,retry);
+        return;
+      }
+      if(!active())return;
+      const readOnly=!!info.readOnly;
+      const items=Array.isArray(info.links)?info.links:(Array.isArray(info.peers)?info.peers.map(peer=>({
+        peer,relation:"same_person",note:"",supersedes:[],supersededBy:[],
+      })):[]);
+      linkedSection.hidden=false;
+      const heading=el("h3","Linked accounts & relationships");
+      const activeBadge=el("p","","id-active-badge");
+      const edgesToUpdate=[];
+      const sectionNodes=[heading,activeBadge];
+      if(readOnly){
+        sectionNodes.push(el("p","Switched to a linked account (read-only). Switch back to your primary ID to edit relationships or disconnect.","id-readonly-note"));
+      }
+      const listEl=el("div",null,"id-linked-list");
+      const statusEl=el("p",null,"id-feedback");
+      statusEl.setAttribute("role","status");
+      if(readOnly && info.root && info.root!==id){
+        const primaryCard=el("article",null,"id-linked-card id-linked-primary");
+        const top=linkedBadge(info.root,viewer);
+        const primaryLabel=el("span","Primary ID","id-edge-pill");
+        const cardStatus=el("small",null,"id-linked-status");
+        cardStatus.setAttribute("role","status");
+        const actions=el("div",null,"id-linked-actions");
+        const switchPrimary=button("Switch to this ID",async()=>{
+          cardStatus.textContent="Switching…";
+          try{
+            await authRequest({op:"switch",owner:id,peer:info.root});
+            notifyAuthChanged();
+            await clearShellCache();
+            location.reload();
+          }catch(e){cardStatus.textContent=errorText(e);}
+        });
+        actions.append(switchPrimary);
+        primaryCard.append(top,primaryLabel,actions,cardStatus);
+        listEl.append(primaryCard);
+      }
+      const visibleItems=readOnly ? items.filter(item=>item.peer!==id) : items;
+      if(!visibleItems.length && !(readOnly && info.root && info.root!==id)){
+        listEl.append(el("small","No linked accounts yet. Link another ID to switch between accounts and track how they relate."));
+      }
+      for(const item of visibleItems){
+        const card=el("article",null,"id-linked-card");
+        card.append(linkedBadge(item.peer,viewer,{alias:item.alias||"",avatar:item.avatar||"",hue:item.hue??null}));
+        const relField=el("label","Relationship");
+        const relSelect=el("select");
+        for(const [val,label] of LINK_RELATIONS)relSelect.add(new Option(label,val));
+        relSelect.value=LINK_RELATIONS.some(([v])=>v===item.relation)?item.relation:"same_person";
+        relSelect.disabled=readOnly;
+        relField.append(relSelect);
+        const noteField=el("label","Note");
+        const noteInput=el("input");
+        noteInput.type="text";noteInput.maxLength=240;noteInput.value=item.note||"";
+        noteInput.placeholder="Optional note (e.g. phone, old main)";
+        noteInput.disabled=readOnly;
+        noteField.append(noteInput);
+        const cardStatus=el("small",null,"id-linked-status");
+        cardStatus.setAttribute("role","status");
+        const edges=el("div",null,"id-linked-edges");
+        const isSupersededByOwner=(item.supersededBy||[]).includes(id);
+        const supersedesOwner=(item.supersedes||[]).includes(id);
+        if((item.supersedes||[]).length){
+          const node=el("span","","id-edge-pill");
+          edgesToUpdate.push([node,"Supersedes: ",item.supersedes]);
+          edges.append(node);
+        }
+        if((item.supersededBy||[]).length){
+          const node=el("span","","id-edge-pill");
+          edgesToUpdate.push([node,"Superseded by: ",item.supersededBy]);
+          edges.append(node);
+        }
+        const actions=el("div",null,"id-linked-actions");
+        if(!readOnly){
+          const saveMeta=button("Save",async()=>{
+            cardStatus.textContent="Saving…";
+            saveMeta.disabled=true;
+            try{
+              await authRequest({op:"link-meta",owner:id,peer:item.peer,relation:relSelect.value,note:noteInput.value});
+              cardStatus.textContent="Relationship saved.";
+            }catch(e){cardStatus.textContent=errorText(e);}
+            finally{saveMeta.disabled=false;}
+          },"id-confirm");
+          const supBtn=button(isSupersededByOwner?"Undo: this ID supersedes it":"Supersedes →",async()=>{
+            cardStatus.textContent="Updating…";
+            try{
+              await authRequest({op:"link-supersede",owner:id,olderId:item.peer,newerId:id,remove:isSupersededByOwner});
+              await renderLinked();
+            }catch(e){cardStatus.textContent=errorText(e);}
+          });
+          supBtn.title="Mark that this active ID replaces the linked account";
+          const subBtn=button(supersedesOwner?"Undo: superseded by it":"Superseded by ←",async()=>{
+            cardStatus.textContent="Updating…";
+            try{
+              await authRequest({op:"link-supersede",owner:id,olderId:id,newerId:item.peer,remove:supersedesOwner});
+              await renderLinked();
+            }catch(e){cardStatus.textContent=errorText(e);}
+          });
+          subBtn.title="Mark that the linked account replaces this active ID";
+          actions.append(saveMeta,supBtn,subBtn);
+        }
+        const switchBtn=button("Switch to this ID",async()=>{
+          cardStatus.textContent="Switching…";
+          try{
+            await authRequest({op:"switch",owner:id,peer:item.peer});
+            notifyAuthChanged();
+            await clearShellCache();
+            location.reload();
+          }catch(e){cardStatus.textContent=errorText(e);}
+        });
+        actions.append(switchBtn);
+        if(!readOnly){
+          const disconnectBtn=button("Disconnect",async()=>{
+            if(!confirm("Remove access in both directions? Both IDs keep their data."))return;
+            cardStatus.textContent="Disconnecting…";
+            try{
+              await authRequest({op:"unlink",owner:id,peer:item.peer});
+              notifyAuthChanged();
+              await clearShellCache();
+              await renderLinked();
+            }catch(e){cardStatus.textContent=errorText(e);}
+          },"id-danger");
+          actions.append(disconnectBtn);
+        }
+        card.append(relField,noteField,edges,actions,cardStatus);
+        listEl.append(card);
+      }
+      sectionNodes.push(listEl,statusEl);
+      if(!readOnly){
+        const linkMore=el("a","Link another ID","id-link-more");
+        linkMore.href="/try/store/?account=1&link=1";
+        sectionNodes.push(linkMore);
+      }
+      // Clear visible IDs synchronously, including offline. Keep draft notes intact.
+      syncLinkedLabels=()=>{
+        activeBadge.textContent="Active ID · "+(showAccountIds()?labelFor(info.active||id):"this account");
+        for(const [node,prefix,ids] of edgesToUpdate)
+          node.textContent=prefix+ids.map(x=>showAccountIds()?labelFor(x):"linked ID").join(", ");
+      };
+      syncLinkedLabels();
+      linkedSection.replaceChildren(...sectionNodes);
+    };
+    renderLinked();
+  }
+  const syncPrivacy=displaySettings(content,()=>{
+    manual.hidden=true;
+    manual.value="";
     full.hidden=!showAccountIds();
     revealFull=showAccountIds();
     fullCode.textContent=revealFull?id:maskId(id);
     revealBtn.textContent=revealFull?"Hide full ID":"Reveal full ID";
     refreshPrivacy();preview();describe();
-    if(own)editor.querySelector("input[type=range]").oninput();
+    if(own){
+      editor.querySelector("input[type=range]").oninput();
+      syncLinkedLabels();
+    }
   });
 
   let token=0,reconnect;
@@ -630,7 +883,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       if(!own){
         const input=editor.querySelector("input");
         if(input && input.value===(row.pet||""))input.value=check.people[0].pet||"";
-        Object.assign(row,fresh(id),{pet:"",avatar:"",about:""},check.people[0]);
+        Object.assign(row,fresh(id),{pet:"",avatar:"",about:"",description:"",nicknames:[],defaultNickname:"",showTrueNameByApp:{}},check.people[0]);
         refreshPrivacy();preview();describe();
       }
       content.hidden=false;
@@ -643,7 +896,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       }
     }
   }
-  inspector={viewer,host:d,hide,expired,verify};
+  inspector={viewer,host:d,hide,expired,verify,syncPrivacy,destroy:social?.destroy};
   if(document.hidden)hide();
   else { social?.refresh(); load(); }
 }

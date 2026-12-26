@@ -25,8 +25,12 @@ answer, end to end, Cloudflare-direct.
   `status_snapshots` row, pushed by the fleet via `POST /ingest-status`
   (Bearer `STATUS_INGEST_TOKEN`) — a status _input_, not a voice write
   action.
-- **Session ledger in Turso** (`src/ledger.ts`, libsql HTTP pipeline,
-  no SDK): every completed utterance writes a `sessions` row — session
+- **Session ledger in D1 via `d1-gateway` / Turso** (`src/ledger.ts`,
+  libSQL `/v2/pipeline` wire format, no SDK; configured in
+  `wrangler.toml` with `LEDGER_BACKEND = "d1-gateway"` over the `D1GW`
+  `VoiceLineGateway` service binding, with direct Turso HTTP when
+  `LEDGER_BACKEND` is unset/`turso`): every completed utterance writes
+  a `sessions` row — session
   id, timestamps, transcript, intent, answer, audio seconds in
   (post-trim, as submitted) and out, and the two model ids.
   `audio_seconds_out` is estimated from the answer's word count at a
@@ -119,10 +123,14 @@ traffic. It is not a substitute for approving a production deployment.
 
 Deploy needs (account-side, one time):
 
-1. A Turso database for the ledger; set its URL in `wrangler.toml`
-   (`TURSO_URL` var) — the schema is created idempotently at runtime.
-2. `wrangler secret put TURSO_TOKEN` and
-   `wrangler secret put STATUS_INGEST_TOKEN`.
+1. The `voice-line-ledger` D1 database bound through `d1-gateway`'s
+   `VoiceLineGateway` RPC entrypoint (`D1GW` + `LEDGER_BACKEND = "d1-gateway"`
+   in `wrangler.toml`), or a Turso database URL in `TURSO_URL` when
+   running with `LEDGER_BACKEND` unset/`turso` — the schema is created
+   idempotently at runtime.
+2. `wrangler secret put STATUS_INGEST_TOKEN` (and
+   `wrangler secret put TURSO_TOKEN` when using direct Turso HTTP
+   rather than `D1GW`).
 3. Push a first queue snapshot:
    `curl -X POST <worker>/ingest-status -H "Authorization: Bearer $STATUS_INGEST_TOKEN" -d '{"queued":0,"claimed":0,"parked":0,"blocked":0}'`
 

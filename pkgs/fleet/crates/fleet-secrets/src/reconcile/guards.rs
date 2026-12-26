@@ -88,7 +88,7 @@ pub fn effective_guard(
     operation: &str,
     evidence: &[GuardEvidence],
 ) -> GuardLevel {
-    if port_claim == GuardLevel::Unguarded {
+    if port_claim == GuardLevel::Unguarded || operation.trim().is_empty() {
         return GuardLevel::Unguarded;
     }
     let proven = evidence.iter().any(|item| match item {
@@ -317,6 +317,11 @@ pub fn apply_guarded_update(
             };
         }
     };
+    if field_id.trim().is_empty() {
+        return WriteOutcome::Refused {
+            detail: "blank field_id".to_string(),
+        };
+    }
     let request = NativeUpdateRequest {
         binding: binding.clone(),
         field_id: field_id.to_string(),
@@ -615,10 +620,35 @@ impl ReceiptLedger {
     /// Rebuild from a durable snapshot (restart). An entry left at
     /// `Intent` is treated as unknown on the next [`Self::begin`]:
     /// the crash may have happened after the request went out.
-    pub fn restore(entries: Vec<(OperationKey, LedgerEntry)>) -> ReceiptLedger {
-        ReceiptLedger {
-            entries: entries.into_iter().collect(),
+    fn state_rank(state: &LedgerState) -> u8 {
+        match state {
+            LedgerState::Refused => 0,
+            LedgerState::RetryAuthorized(_) => 1,
+            LedgerState::Intent => 2,
+            LedgerState::UnknownOutcome { .. } => 3,
+            LedgerState::Accepted(_) => 4,
+            LedgerState::Verified(_) => 5,
         }
+    }
+
+    pub fn restore(entries: Vec<(OperationKey, LedgerEntry)>) -> ReceiptLedger {
+        let mut map: BTreeMap<OperationKey, LedgerEntry> = BTreeMap::new();
+        for (key, incoming) in entries {
+            match map.get_mut(&key) {
+                None => {
+                    map.insert(key, incoming);
+                }
+                Some(existing) => {
+                    if Self::state_rank(&incoming.state) > Self::state_rank(&existing.state) {
+                        existing.state = incoming.state;
+                    }
+                    if existing.residual_risk.is_none() && incoming.residual_risk.is_some() {
+                        existing.residual_risk = incoming.residual_risk;
+                    }
+                }
+            }
+        }
+        ReceiptLedger { entries: map }
     }
 
     pub fn snapshot(&self) -> Vec<(OperationKey, LedgerEntry)> {
@@ -676,6 +706,14 @@ impl ReceiptLedger {
         outcome: &WriteOutcome,
         decision: &GuardDecision,
     ) -> Result<(), LedgerError> {
+        if matches!(outcome, WriteOutcome::Accepted { .. })
+            && matches!(
+                decision,
+                GuardDecision::NeedsReview { .. } | GuardDecision::Conflict { .. }
+            )
+        {
+            return Err(LedgerError::NoOpenIntent);
+        }
         let entry = self.open_intent(key)?;
         entry.state = match outcome {
             WriteOutcome::Accepted { binding } => LedgerState::Accepted(Some(binding.clone())),
@@ -754,5 +792,105 @@ impl ReceiptLedger {
             },
         };
         Ok(resolution)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::FakeProvider;
+
+    fn sample_key() -> OperationKey {
+        let id = LogicalId::new("item.replay-guard");
+        OperationKey::for_effect(
+            &id,
+            &PlannedEffect::CreateCounterpart {
+                logical_id: id.clone(),
+            },
+        )
+    }
+
+    #[test]
+    fn effective_guard_rejects_blank_operation() {
+        let evidence = vec![GuardEvidence::ProviderPrimitive {
+            level: GuardLevel::AtomicPrecondition,
+            operation: "   ".to_string(),
+            evidence_version: 1,
+        }];
+        assert_eq!(
+            effective_guard(GuardLevel::AtomicPrecondition, "   ", &evidence),
+            GuardLevel::Unguarded
+        );
+        assert_eq!(
+            effective_guard(GuardLevel::AtomicPrecondition, "", &evidence),
+            GuardLevel::Unguarded
+        );
+    }
+
+    #[test]
+    fn apply_guarded_update_refuses_blank_field_id() {
+        let provider = FakeProvider::new(GuardLevel::AtomicPrecondition);
+        let binding = provider.seed(
+            LogicalId::new("item.blank-field"),
+            vec![("notes".to_string(), FieldValue::Empty)],
+        );
+        let decision = GuardDecision::GuardedReady {
+            level: GuardLevel::AtomicPrecondition,
+        };
+        let outcome = apply_guarded_update(&provider, &decision, &binding, "  ", FieldValue::Empty);
+        assert!(matches!(outcome, WriteOutcome::Refused { .. }));
+    }
+
+    #[test]
+    fn restore_does_not_downgrade_accepted_or_verified_on_duplicate_key() {
+        let key = sample_key();
+        let binding = NativeBinding::new(NativeId::new("nat-1"), Revision::new("rev-1"));
+        let risk = ResidualRiskReceipt {
+            plan_id: "plan-1".to_string(),
+            plan_digest: "digest-1".to_string(),
+            policy_name: "weaker-policy".to_string(),
+            risk: AcknowledgedRisk::PossibleLostUpdate,
+        };
+        let ledger = ReceiptLedger::restore(vec![
+            (
+                key.clone(),
+                LedgerEntry {
+                    state: LedgerState::Verified(binding.clone()),
+                    residual_risk: Some(risk.clone()),
+                },
+            ),
+            (
+                key.clone(),
+                LedgerEntry {
+                    state: LedgerState::Refused,
+                    residual_risk: None,
+                },
+            ),
+        ]);
+        let entry = ledger.entry(&key).expect("restored entry");
+        assert_eq!(entry.state, LedgerState::Verified(binding));
+        assert_eq!(entry.residual_risk, Some(risk));
+    }
+
+    #[test]
+    fn record_rejects_accepted_outcome_for_needs_review_decision() {
+        let key = sample_key();
+        let binding = NativeBinding::new(NativeId::new("nat-2"), Revision::new("rev-2"));
+        let mut ledger = ReceiptLedger::new();
+        assert_eq!(ledger.begin(&key), BeginDecision::Proceed);
+        let err = ledger
+            .record(
+                &key,
+                &WriteOutcome::Accepted { binding },
+                &GuardDecision::NeedsReview {
+                    reason: ReviewReason::ApprovalDrift,
+                },
+            )
+            .expect_err("must reject inconsistent acceptance");
+        assert_eq!(err, LedgerError::NoOpenIntent);
+        assert_eq!(
+            ledger.entry(&key).expect("entry").state,
+            LedgerState::Intent
+        );
     }
 }

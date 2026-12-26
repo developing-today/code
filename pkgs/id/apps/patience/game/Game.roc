@@ -38,6 +38,8 @@ Model : {
     moves : U64,
     passes : U64,
     picked : Str,
+    hints : U64,
+    prev : Str,
 }
 
 Game := {}.{
@@ -84,7 +86,7 @@ init : U64 -> Model
 init = |seed| {
     dealt = Cards.shuffle(Rng.initialize(seed)).deck
     tab = List.map(columns, |c| List.sublist(dealt, { start: c * (c + 1) / 2, len: c + 1 }))
-    { seed: seed, stock: List.drop_first(dealt, 28), waste: [], found: [0, 0, 0, 0], tab: tab, down: columns, moves: 0, passes: 0, picked: "" }
+    { seed: seed, stock: List.drop_first(dealt, 28), waste: [], found: [0, 0, 0, 0], tab: tab, down: columns, moves: 0, passes: 0, picked: "", hints: 0, prev: "" }
 }
 
 update : Model, U64, Str -> Model
@@ -92,12 +94,19 @@ update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
+    } else if trimmed == "next" {
+        if is_won(model) { init(model.seed + 1) } else { model }
     } else if is_won(model) {
         model
     } else {
-        match RocJson.decode(trimmed) {
+        result = match RocJson.decode(trimmed) {
             Ok(doc) => click(model, click_target(doc))
             Err(_) => command(model, trimmed)
+        }
+        if result.moves != model.moves and trimmed != "undo" {
+            { ..result, prev: snapshot({ ..model, prev: "", picked: "" }) }
+        } else {
+            result
         }
     }
 }
@@ -105,7 +114,11 @@ update = |model, _pid, ev| {
 ## A typed input; anything that is not a legal command is ignored.
 command : Model, Str -> Model
 command = |model, text| {
-    if text == "draw" or text == "d" {
+    if text == "hint" {
+        hint_move(model)
+    } else if text == "undo" {
+        undo_move(model)
+    } else if text == "draw" or text == "d" {
         draw_card(model)
     } else if text == "auto" {
         auto_play(model)
@@ -258,6 +271,39 @@ counted = |model| {
     { ..model, moves: more, picked: "" }
 }
 
+## Live arcade score: cards home pay, moves/passes/hints cost, win bonus.
+score : Model -> I64
+score = |model| {
+    bonus = if is_won(model) { 500 } else { 0 }
+    (home_count(model) * 100).to_i64_wrap() - model.moves.to_i64_wrap() - (model.passes * 20).to_i64_wrap() - (model.hints * 150).to_i64_wrap() + bonus
+}
+
+grade : Model -> Str
+grade = |model| if model.hints == 0 { "S" } else if model.hints <= 2 { "A" } else if model.hints <= 5 { "B" } else { "C" }
+
+## Hint picks the first pile with a legal move (foundation first, then a
+## column move, else the stock) for 150 points; it moves nothing itself.
+hint_move : Model -> Model
+hint_move = |model| {
+    dests = List.concat(["f"], List.map(columns, |c| (c + 1).to_str()))
+    pairs = List.join_map(sources, |src| List.map(dests, |dst| { src: src, dst: dst }))
+    legal = List.keep_if(pairs, |pair| match try_move(model, pair.src, pair.dst) { Ok(_) => Bool.True Err(_) => Bool.False })
+    match List.first(legal) {
+        Ok(pair) => { ..model, picked: pair.src, hints: model.hints + 1 }
+        Err(_) => { ..model, picked: "", hints: model.hints + 1 }
+    }
+}
+
+## Undo takes back the last counted move (one level).
+undo_move : Model -> Model
+undo_move = |model|
+    if model.prev == "" {
+        model
+    } else {
+        restored = restore(model.prev)
+        { ..restored, prev: "", hints: model.hints }
+    }
+
 fits : U64, List(U64) -> Bool
 fits = |card, pile|
     match List.last(pile) {
@@ -382,11 +428,11 @@ view = |model| {
     hidden = List.fold(model.down, List.len(model.stock), |acc, d| acc + d)
     pick = if model.picked == "" { "" } else { " picked ${model.picked}" }
     status = if is_won(model) {
-        "won in ${model.moves.to_str()} moves"
+        "won in ${model.moves.to_str()} moves score ${score(model).to_str()} grade ${grade(model)} - next deals again"
     } else {
-        "moves ${model.moves.to_str()} passes ${model.passes.to_str()} hidden ${hidden.to_str()}${pick}"
+        "moves ${model.moves.to_str()} passes ${model.passes.to_str()} hidden ${hidden.to_str()} score ${score(model).to_str()}${pick}"
     }
-    Str.join_with(List.concat([row0, row1, header], List.append(rows, status)), "\n")
+    Str.join_with(List.concat([row0, row1, header], List.concat(rows, [status, "[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"])), "\n")
 }
 
 found_text : Model, U64 -> Str
@@ -444,6 +490,8 @@ records = |model| {
             { key: "waste", value: RocJson.String(shown) },
             { key: "foundations", value: RocJson.Object(homes) },
             { key: "columns", value: RocJson.Array(piles) },
+            { key: "score", value: RocJson.Number(score(model).to_str()) },
+            { key: "hints", value: RocJson.Number(model.hints.to_str()) },
             { key: "moves", value: RocJson.Number(model.moves.to_str()) },
             { key: "passes", value: RocJson.Number(model.passes.to_str()) },
             { key: "picked", value: RocJson.String(model.picked) },
@@ -473,7 +521,8 @@ snapshot = |model| {
     hidden = List.fold(model.down, "", |acc, d| "${acc}${d.to_str()}")
     piles = List.concat([model.stock, model.waste], model.tab)
     body = Str.join_with(List.map(piles, cards_text), "/")
-    "${RocText.zero_pad(model.seed, 20)}${RocText.zero_pad(model.moves, 5)}${RocText.zero_pad(model.passes, 4)}${sel}${homes}${hidden}${body}"
+    base = "${RocText.zero_pad(model.seed, 20)}${RocText.zero_pad(model.moves, 5)}${RocText.zero_pad(model.passes, 4)}${sel}${homes}${hidden}${body}"
+    if model.hints == 0 and model.prev == "" { base } else { "${base}h${model.hints.to_str()}p${model.prev}" }
 }
 
 cards_text : List(U64) -> Str
@@ -485,7 +534,13 @@ cards_text = |pile| List.fold(pile, "", |acc, card| "${acc}${RocText.zero_pad(ca
 ## than it holds, face-up runs that step down in alternating colours, and a
 ## pick only of a pile with a card. Anything else restores a new game.
 restore : Str -> Model
-restore = |text| {
+restore = |raw| {
+    p_parts = Str.split_on(raw, "p")
+    left = part(p_parts, 0)
+    prev = Str.join_with(List.drop_first(p_parts, 1), "p")
+    h_parts = Str.split_on(left, "h")
+    text = part(h_parts, 0)
+    hints = match U64.from_str(part(h_parts, 1)) { Ok(n) => n Err(_) => 0 }
     parts = Str.split_on(text, "/")
     first = Str.to_utf8(part(parts, 0))
     head = List.take_first(first, 45)
@@ -512,7 +567,7 @@ restore = |text| {
         Err(_) => []
     }
     sel = if sel_code == "-" { "" } else { sel_code }
-    candidate = { seed: seed, stock: stock, waste: waste, found: homes, tab: List.drop_first(piles, 2), down: hidden, moves: number_at(head, 20, 5), passes: number_at(head, 25, 4), picked: sel }
+    candidate = { seed: seed, stock: stock, waste: waste, found: homes, tab: List.drop_first(piles, 2), down: hidden, moves: number_at(head, 20, 5), passes: number_at(head, 25, 4), picked: sel, hints: hints, prev: prev }
     head_digits = List.all(List.map_with_index(head, |b, i| i == 29 or (b >= 48 and b <= 57)), |ok| ok)
     shape_ok = List.len(parts) == 9 and List.len(head) == 45 and head_digits and seed_ok and List.all(texts, pile_ok)
     homes_ok = List.all(homes, |f| f <= 13)
@@ -557,12 +612,6 @@ trim_end = |bytes| match List.last(bytes) {
     Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
     Err(_) => []
 }
-
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
 
 ## A non-negative integer field; 255 when absent or not a U64.
 
@@ -611,14 +660,14 @@ run : U64, List(Str) -> Model
 run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 
 # The deal: one to seven cards a column, only the last face up.
-expect view(init(3)) == "[draw] stock 24 waste --\nfound -- -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n         6C  ##  ##  ##  ##\n             4D  ##  ##  ##\n                 2C  ##  ##\n                     7C  ##\n                         5C\nmoves 0 passes 0 hidden 45"
+expect view(init(3)) == "[draw] stock 24 waste --\nfound -- -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n         6C  ##  ##  ##  ##\n             4D  ##  ##  ##\n                 2C  ##  ##\n                     7C  ##\n                         5C\nmoves 0 passes 0 hidden 45 score 0\n[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"
 expect snapshot(init(3)) == "00000000000000000003000000000-000000000123456284241102601353922160850271912313024134938231803//48/4733/512144/36092029/0514173240/063707020045/25463411041543"
-expect view(init(0)) == "[draw] stock 24 waste --\nfound -- -- -- --\n 1   2   3   4   5   6   7\n AC  ##  ##  ##  ##  ##  ##\n     6D  ##  ##  ##  ##  ##\n         3C  ##  ##  ##  ##\n             AH  ##  ##  ##\n                 JS  ##  ##\n                     4C  ##\n                         8C\nmoves 0 passes 0 hidden 45"
+expect view(init(0)) == "[draw] stock 24 waste --\nfound -- -- -- --\n 1   2   3   4   5   6   7\n AC  ##  ##  ##  ##  ##  ##\n     6D  ##  ##  ##  ##  ##\n         3C  ##  ##  ##  ##\n             AH  ##  ##  ##\n                 JS  ##  ##\n                     4C  ##\n                         8C\nmoves 0 passes 0 hidden 45 score 0\n[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"
 
 # Typed moves; anything illegal or unknown is ignored.
-expect view(run(3, ["4>7"])) == "[draw] stock 24 waste --\nfound -- -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n         6C  8H  ##  ##  ##\n                 ##  ##  ##\n                 2C  ##  ##\n                     7C  ##\n                         5C\n                         4D\nmoves 1 passes 0 hidden 44"
+expect view(run(3, ["4>7"])) == "[draw] stock 24 waste --\nfound -- -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n         6C  8H  ##  ##  ##\n                 ##  ##  ##\n                 2C  ##  ##\n                     7C  ##\n                         5C\n                         4D\nmoves 1 passes 0 hidden 44 score -1\n[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"
 expect List.all(["w>f", "1>1", "8>1", "f>1", "1>f", "2>1", "w>1", "1>2>3", "nonsense", "", "7>9"], |ev| run(3, [ev]) == init(3))
-expect view(run(3, ["draw"])) == "[draw] stock 23 waste 4S\nfound -- -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n         6C  ##  ##  ##  ##\n             4D  ##  ##  ##\n                 2C  ##  ##\n                     7C  ##\n                         5C\nmoves 1 passes 0 hidden 44"
+expect view(run(3, ["draw"])) == "[draw] stock 23 waste 4S\nfound -- -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n         6C  ##  ##  ##  ##\n             4D  ##  ##  ##\n                 2C  ##  ##\n                     7C  ##\n                         5C\nmoves 1 passes 0 hidden 44 score -1\n[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"
 expect run(3, ["d"]) == run(3, ["draw"])
 expect run(3, List.repeat("draw", 25)).passes == 1 and List.len(run(3, List.repeat("draw", 25)).stock) == 24 and run(3, List.repeat("draw", 25)).moves == 25
 expect run(3, List.repeat("draw", 25)).stock == init(3).stock and run(3, List.repeat("draw", 24)).waste == reversed(init(3).stock)
@@ -630,19 +679,19 @@ game = ["4>7", "6>2", "6>f", "6>7", "draw", "draw", "w>2", "7>2", "5>7", "3>5", 
 played : U64 -> Model
 played = |n| run(3, List.take_first(game, n))
 
-expect view(played(3)) == "[draw] stock 24 waste --\nfound AS -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n     7C  6C  8H  ##  ##  ##\n                 ##  3S  ##\n                 2C      ##\n                         ##\n                         5C\n                         4D\nmoves 3 passes 0 hidden 42"
-expect view(played(8)) == "[draw] stock 22 waste 4S\nfound AS -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n     7C  6C  8H  ##  8S  ##\n     6H          ##      ##\n     5C          2C      ##\n     4D                  3H\n     3S\nmoves 8 passes 0 hidden 38"
-expect view(played(24)) == "[draw] stock 18 waste KD\nfound AS AH -- --\n 1   2   3   4   5   6   7\n TC  ##  KC  ##  6S  7S  ##\n 9H  8D  QD  ##          ##\n 8S  7C  JC  8H          ##\n 7D  6H                  ##\n 6C  5C                  5S\n 5H  4D\n 4S  3S\n 3H  2H\n 2C\nmoves 24 passes 0 hidden 25"
-expect view(played(46)) == "[draw] stock 07 waste QC\nfound AS 2H -- AC\n 1   2   3   4   5   6   7\n TC  9C  KC  ##  6S  7S  ##\n 9H  8H  QD  TS  5D  6D  ##\n 8S      JC          5S  ##\n 7D      TH          4H  QS\n 6C      9S\n 5H      8D\n 4S      7C\n 3H      6H\n 2C      5C\n         4D\n         3S\n         2D\nmoves 46 passes 0 hidden 11"
+expect view(played(3)) == "[draw] stock 24 waste --\nfound AS -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n     7C  6C  8H  ##  ##  ##\n                 ##  3S  ##\n                 2C      ##\n                         ##\n                         5C\n                         4D\nmoves 3 passes 0 hidden 42 score 97\n[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"
+expect view(played(8)) == "[draw] stock 22 waste 4S\nfound AS -- -- --\n 1   2   3   4   5   6   7\n TC  ##  ##  ##  ##  ##  ##\n     8D  ##  ##  ##  ##  ##\n     7C  6C  8H  ##  8S  ##\n     6H          ##      ##\n     5C          2C      ##\n     4D                  3H\n     3S\nmoves 8 passes 0 hidden 38 score 92\n[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"
+expect view(played(24)) == "[draw] stock 18 waste KD\nfound AS AH -- --\n 1   2   3   4   5   6   7\n TC  ##  KC  ##  6S  7S  ##\n 9H  8D  QD  ##          ##\n 8S  7C  JC  8H          ##\n 7D  6H                  ##\n 6C  5C                  5S\n 5H  4D\n 4S  3S\n 3H  2H\n 2C\nmoves 24 passes 0 hidden 25 score 176\n[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"
+expect view(played(46)) == "[draw] stock 07 waste QC\nfound AS 2H -- AC\n 1   2   3   4   5   6   7\n TC  9C  KC  ##  6S  7S  ##\n 9H  8H  QD  TS  5D  6D  ##\n 8S      JC          5S  ##\n 7D      TH          4H  QS\n 6C      9S\n 5H      8D\n 4S      7C\n 3H      6H\n 2C      5C\n         4D\n         3S\n         2D\nmoves 46 passes 0 hidden 11 score 354\n[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"
 
 # "auto" sends every card it can to the foundations.
-expect view(run(3, List.concat(List.take_first(game, 45), ["auto"]))) == "[draw] stock 07 waste QC\nfound AS 4H -- 2C\n 1   2   3   4   5   6   7\n TC  9C  KC  ##  6S  7S  ##\n 9H  8H  QD  TS  5D  6D  ##\n 8S      JC          5S  ##\n 7D      TH              QS\n 6C      9S\n 5H      8D\n 4S      7C\n         6H\n         5C\n         4D\n         3S\n         2D\nmoves 49 passes 0 hidden 11"
+expect view(run(3, List.concat(List.take_first(game, 45), ["auto"]))) == "[draw] stock 07 waste QC\nfound AS 4H -- 2C\n 1   2   3   4   5   6   7\n TC  9C  KC  ##  6S  7S  ##\n 9H  8H  QD  TS  5D  6D  ##\n 8S      JC          5S  ##\n 7D      TH              QS\n 6C      9S\n 5H      8D\n 4S      7C\n         6H\n         5C\n         4D\n         3S\n         2D\nmoves 49 passes 0 hidden 11 score 651\n[Draw] [Auto] [Hint] [Undo] [Next] [Reset]"
 expect run(3, List.concat(List.take_first(game, 104), ["auto"])).moves == 106 and is_won(run(3, List.concat(List.take_first(game, 104), ["auto"])))
 
 whole : Model
 whole = run(3, game)
 
-expect is_won(whole) and view(whole) == "[draw] stock 00 waste --\nfound KS KH KD KC\n 1   2   3   4   5   6   7\nwon in 106 moves"
+expect is_won(whole) and Str.contains(view(whole), "won in 106 moves score ") and Str.contains(view(whole), "grade S - next deals again")
 expect update(whole, 1, "draw") == whole and update(whole, 1, "1>f") == whole and update(whole, 1, "reset") == init(3)
 expect Str.contains(records(whole), "\"summary\":\"Won in 106 moves\"") and Str.contains(records(whole), "\"outcome\":\"won\"")
 expect Str.contains(records(init(3)), "\"summary\":\"In progress (0 of 52 cards home)\"") and Str.contains(records(init(3)), "\"outcome\":\"in_progress\"")
@@ -665,7 +714,7 @@ expect List.fold([click_release("13", "2"), click_release("13", "2")], init(3), 
 expect update(init(3), 1, click_release("18", "0")) == init(3) and update(run(3, ["draw"]), 1, click_release("18", "0")).picked == "w"
 
 # Snapshots round-trip, and states play could not leave restore a new game.
-expect snapshot(played(24)) == "00000000000000000003000240000-010100000102004284241102601353922160850271912313024/2338/482107324417031540/4733451843290214/513749/360920/05/06/2546341104"
+expect Str.starts_with(snapshot(played(24)), "00000000000000000003000240000-010100000102004284241102601353922160850271912313024/2338/482107324417031540/4733451843290214/513749/360920/05/06/2546341104h0p")
 expect List.all([0, 1, 5, 24, 46, 80, 105], |n| restore(snapshot(played(n))) == played(n))
 expect restore(snapshot(whole)) == whole and restore(snapshot(init(0))) == init(0)
 expect restore(snapshot(update(init(3), 1, click_release("13", "2")))) == update(init(3), 1, click_release("13", "2"))
@@ -677,4 +726,16 @@ expect {
     restored = restore(snapshot(played(46)))
     finished = List.fold(List.drop_first(game, 46), restored, |m, ev| update(m, 1, ev))
     restored == played(46) and finished == whole and records(finished) == records(whole)
+}
+
+## Arcade pass: hint picks a pile at a score cost, undo restores the table,
+## next only after a win, button row declared, snapshot round-trips.
+expect {
+    hinted = update(init(3), 1, "hint")
+    hinted.hints == 1 and score(hinted) == -150 and restore(snapshot(hinted)) == hinted and Str.contains(view(init(3)), "[Draw] [Auto] [Hint] [Undo] [Next] [Reset]") and update(init(3), 1, "next") == init(3)
+}
+expect {
+    drawn = update(init(3), 1, "draw")
+    undone = update(drawn, 1, "undo")
+    drawn.moves == 1 and undone.moves == 0 and List.len(undone.stock) == 24 and restore(snapshot(drawn)) == drawn
 }

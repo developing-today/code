@@ -34,7 +34,7 @@ fn writer_set_validates_strict_chain_vs_causal_dag_and_contains() {
 
     let one = WriterSetSpec {
         epoch: 0,
-        writers: [k1].into_iter().collect(),
+        writers: std::iter::once(k1).collect(),
     };
     assert!(one.validate(JournalMode::StrictChain).is_ok());
     assert!(one.validate(JournalMode::CausalDag).is_ok());
@@ -64,7 +64,7 @@ fn checkpoint_policy_and_payload_validation_enforce_bounds() {
     let zero_cadence = JournalCheckpointPolicy {
         max_entries: 0,
         quorum_m: 1,
-        witness_keys: [w1].into_iter().collect(),
+        witness_keys: std::iter::once(w1).collect(),
     };
     assert!(matches!(
         zero_cadence.validate(),
@@ -77,7 +77,7 @@ fn checkpoint_policy_and_payload_validation_enforce_bounds() {
     let bad_quorum = JournalCheckpointPolicy {
         max_entries: 16,
         quorum_m: 2,
-        witness_keys: [w1].into_iter().collect(),
+        witness_keys: std::iter::once(w1).collect(),
     };
     assert!(matches!(
         bad_quorum.validate(),
@@ -90,7 +90,7 @@ fn checkpoint_policy_and_payload_validation_enforce_bounds() {
     let good_policy = JournalCheckpointPolicy {
         max_entries: 16,
         quorum_m: 1,
-        witness_keys: [w1].into_iter().collect(),
+        witness_keys: std::iter::once(w1).collect(),
     };
     assert!(good_policy.validate().is_ok());
 

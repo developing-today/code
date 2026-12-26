@@ -97,3 +97,21 @@
 - **Problem statement**: Eleven open issues carry mutually contradictory queue and status labels (e.g., `queue/queued` + `status/blocked`, or multi-queue membership), distorting triage queues.
 - **Acceptance criteria**:
   1. Audit and reconcile all contradictory queue/status label pairs on open issues.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0281` | 3 | **Flagged: governance/archive ledger** | Archive disposition ledger covering 2,219 historical paths — documentation/archival governance artifact, not a standalone code issue. |
+     | `IDEA-0282` | 3 | **Clustered -> Packet P5-D** | Bloom-filter tail option for large holder announcements without changing the announcement contract. |
+     | `IDEA-0283` | 3 | **Clustered -> Packet P5-D** | Commit-signature verification and MST reconstruction option for AT Protocol live follow. |
+     | `IDEA-0287` | 3 | **Clustered -> Packet P5-B** | CRDT evaluation per content class (pinned Loro, Yrs/Yjs interop, Automerge conflict history) gated on conflict benchmarks. |
+     | `IDEA-0288` | 3 | **Clustered -> Packet P5-E** | Cross-peer attribution, reputation (V4), and claim-log spam/frivolous-claim rate limits (S1.99). |
+     | `IDEA-0302` | 3 | **Clustered -> Packet P5-C** | Full-text search beyond tag name/value live claims. |
+     | `IDEA-0308` | 3 | **Clustered -> Packet P5-A** | License detection pipeline, v1 combination incompatibility checker, exception workflow, and enumerated taxonomy. |
+     | `IDEA-0309` | 3 | **Clustered -> Packet P5-A** | Explicit ingest license statement states (declared, detected, disagreement, unknown) with superseding classifier updates. |
+     | `IDEA-0312` | 3 | **Flagged: sequencing principle** | "Next-stage platform: foundations first, then flexibility" — roadmap principle, not a standalone engineering ticket. |
+     | `IDEA-0315` | 3 | **Flagged: census tracking table** | Per-issue next-proof routing for 216 census issues (`evidence/issue-routes.csv`) — programme audit table, not a code ticket. |
+     | `IDEA-0316` | 3 | **Flagged: resolved scoping decision** | Phase 8 causal-validity-only ruling (no time/witnesses) — closed architectural ruling. |
+     | `IDEA-0323` | 3 | **Clustered -> Packet P5-H** | Queue/status label contradiction cleanup across 11 open issues (e.g. `queue/queued` + `status/blocked`). |
+     | `IDEA-0327` | 3 | **Clustered -> Packet P5-C** | Related path links carried in `hash.metadata` without a separate index (`#9114`). |
+     | `IDEA-0336` | 3 | **Clustered -> Packet P5-F** | Optional build source-map sidecar keyed by module content ID mapping semantic IDs to source anchors for inspectors. |
+     | `IDEA-0337` | 3 | **Clustered -> Packet P5-G** | Standing approvals for an action class in owner review (`#6301` open question 3). |
+     | `IDEA-0338` | 3 | **Clustered -> Packet P5-G** | Standing-population caps and per-role event-rate budgets for agent profiles (`#10052` §2.5 decision 5). |

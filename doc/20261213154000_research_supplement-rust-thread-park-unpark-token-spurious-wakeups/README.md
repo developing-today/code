@@ -41,3 +41,7 @@ This supplement synthesizes low-level thread parking semantics, binary token coa
 
 - [`std::thread::park` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/thread/fn.park.html)
 - [`std/sys/sync/thread_parking/futex.rs` -- Rust Standard Library Source](https://doc.rust-lang.org/src/std/sys/sync/thread_parking/futex.rs.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent race or broken invariant on spurious wakeup | Calling `thread::park()` once without re-checking the readiness condition | Always wrap `thread::park()` / `park_timeout()` in a `while !ready.load(Ordering::Acquire)` loop |
+  | Token stolen by unrelated synchronization code on the same thread | Another library on the same thread calls `park()`/`unpark()` using the single per-thread token | Rely on the shared predicate (not token presence alone) as the source of truth for readiness |

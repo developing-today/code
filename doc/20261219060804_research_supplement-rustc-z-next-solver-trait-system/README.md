@@ -25,3 +25,5 @@ The next-generation trait solver (`rustc_next_trait_solver::solve`, enabled by d
 
 - Run CI smoke checks against nightly with the next-generation trait solver (and compare with `-Znext-solver=coherence` on regressions) to catch subtle inference or recursion-depth (`recursion_depth_exceeding_limit`) changes before stabilization.
 - Avoid relying on accidental region-equality assumptions inside generic function bodies, as both `-Z next-solver` and `-Z polonius` enforce cleaner separation between HIR typechecking and MIR borrow checking.
+  - Rust Blog, _Enabling the next-generation trait solver on nightly_ (August 21, 2026): https://blog.rust-lang.org/2026/08/21/enabling-next-solver-on-nightly/
+  - Rust Compiler Development Guide, _Next-gen trait solving_: https://rustc-dev-guide.rust-lang.org/solve/trait-solving.html

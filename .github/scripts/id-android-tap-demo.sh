@@ -240,11 +240,46 @@ tap_center() {
   adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
 }
 
+# launch_app: start the app the way the launcher does. Since Android 12
+# Back on a task's root activity only moves the task to the background,
+# but only when that activity was started with the MAIN/LAUNCHER intent;
+# a bare `am start -n` lets Back finish it and lose the typed fields.
+launch_app() {
+  adb shell am start "$@" -a android.intent.action.MAIN \
+    -c android.intent.category.LAUNCHER -n "$pkg/.MainActivity"
+}
+
+# Set when hide_keyboard had to bring the app back; the form may have
+# lost what was typed, so drive fills it again.
+relaunched=0
+
+# hide_keyboard: close the soft keyboard if dumpsys says one is up. On
+# the API 35 image dumpsys can report a keyboard that is not on screen,
+# and Back then leaves the app (#29451). Bring the app back to the front
+# when it is not there.
 hide_keyboard() {
-  if adb shell dumpsys input_method | grep -q 'mInputShown=true'; then
-    adb shell input keyevent 4
-    sleep 1
-  fi
+  # Capture before matching: under pipefail, grep -q exiting early can
+  # fail the pipe with SIGPIPE and read as "no match".
+  local ime_state
+  ime_state=$(adb shell dumpsys input_method) || return 0
+  [[ $ime_state == *mInputShown=true* ]] || return 0
+  adb shell input keyevent 4
+  sleep 1
+  app_in_front && return 0
+  echo "id-android-tap-demo: Back left the app; bringing it back to the front" >&2
+  relaunched=1
+  launch_app >/dev/null
+  sleep 2
+  app_in_front || {
+    echo "id-android-tap-demo: the app did not come back to the front" >&2
+    return 1
+  }
+}
+
+app_in_front() {
+  local activities
+  activities=$(adb shell dumpsys activity activities) || return 1
+  [[ $(grep -E 'mResumedActivity|topResumedActivity' <<<"$activities") == *"$pkg/"* ]]
 }
 
 # screen_summary: what the last dump held, for the job log. The artifact
@@ -272,6 +307,16 @@ for node in nodes[:60]:
     if label or shown:
         print(" ", cls, repr(label), repr(shown), node.get("bounds"))
 ' "$out/ui-dump.raw" || true
+  # When the app is gone, say whether its process died and why: the crash
+  # buffer holds Java exceptions and native tombstones (the 16 KB-page
+  # leg of #29451 lost the app seconds after launch).
+  echo "--- app process: $(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true)"
+  echo "--- crash log"
+  adb logcat -d -b crash 2>/dev/null | tail -80 || true
+  echo "--- app and runtime log"
+  adb logcat -d 2>/dev/null | grep -aE "IdRemote|AndroidRuntime|DEBUG  |libc  |linker|$pkg" | grep -av uiautomator | tail -60 || true
+  echo "--- process deaths and memory kills"
+  adb logcat -d -b all 2>/dev/null | grep -aE "has died|lowmemorykiller|lmkd|Killing [0-9]+:|am_kill|am_proc_died|Force removing" | tail -30 || true
 }
 
 # dismiss_system_dialogs: on a slow first boot the emulator's own apps,
@@ -287,6 +332,36 @@ dismiss_system_dialogs() {
     tap_center "$button"
     sleep 2
   done
+}
+
+# keystore_probe: run the debug-only KeystoreProbeActivity, which makes an
+# Ed25519 key in Android Keystore and signs and verifies with it (#22205),
+# keep its record and judge it with scripts/android_keystore_ed25519_evidence.py.
+# The verdict is evidence about the device, not a demo failure.
+keystore_probe() {
+  adb logcat -c || true
+  adb shell am start -W -n "$pkg/.KeystoreProbeActivity" >/dev/null || {
+    echo "id-android-tap-demo: could not start the Keystore probe" >&2
+    return 0
+  }
+  local line="" i
+  for i in $(seq 1 15); do
+    line=$(adb logcat -d -s IdKeystoreProbe:I 2>/dev/null | grep -a 'record {' | tail -1 || true)
+    [[ -n $line ]] && break
+    sleep 1
+  done
+  [[ -n $line ]] || {
+    echo "id-android-tap-demo: the Keystore probe logged no record" >&2
+    return 0
+  }
+  printf '%s\n' "${line#*record }" >"$out/keystore-ed25519.json"
+  python3 -I - "$repo/scripts" "$out/keystore-ed25519.json" <<'PY' | tee "$out/keystore-ed25519-verdict.json"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import android_keystore_ed25519_evidence as evidence
+record = json.load(open(sys.argv[2]))
+print(json.dumps({"record": record, "judgement": evidence.evaluate(record)}, sort_keys=True))
+PY
 }
 
 # fill <content-desc> <hint text> <value> [verify]: type the value and,
@@ -356,6 +431,7 @@ drive() {
   # non-regular artifacts up front, before any adb call (#24024).
   local artifact
   for artifact in ui-dump.raw ui-dump.xml probes.md evidence.md \
+    keystore-ed25519.json keystore-ed25519-verdict.json \
     field-missing.png connect-failed.png before.png after.png \
     after-probes.png logcat.txt app-log.txt; do
     require_regular "$out/$artifact" "$artifact"
@@ -395,14 +471,25 @@ drive() {
   # Ask Android not to show crash and "isn't responding" dialogs over the
   # app; dismiss_system_dialogs handles any that still appear.
   adb shell settings put global hide_error_dialogs 1 || true
+  # The default log buffer rotates within seconds under uiautomator's
+  # polling, which lost the line saying why the app's process died.
+  adb logcat -G 16M || true
   adb install -r "$apk"
   adb logcat -c
-  adb shell am start -W -n "$pkg/.MainActivity"
+  launch_app -W
   sleep 3
 
-  fill "World host address" "Node ID" "$addr"
-  fill "World name" "World name" "lobby"
-  fill "World join capability" "Join capability" "$cap" no
+  # A Back that left the app (#29451) can cost the fields already typed,
+  # so fill the whole form again until one pass needs no relaunch.
+  local pass
+  for pass in 1 2 3; do
+    relaunched=0
+    fill "World host address" "Node ID" "$addr"
+    fill "World name" "World name" "lobby"
+    fill "World join capability" "Join capability" "$cap" no
+    ((relaunched == 0)) && break
+    echo "id-android-tap-demo: the app was brought back while filling; filling the form again (pass $pass)" >&2
+  done
   local connect
   connect=$(ui exact "Connect") || {
     echo "id-android-tap-demo: no Connect button" >&2
@@ -475,9 +562,10 @@ for node in ET.parse(sys.argv[1]).getroot().iter("node"):
 
   adb logcat -d >"$out/logcat.txt"
   grep -a 'IdRemote' "$out/logcat.txt" >"$out/app-log.txt" || true
+  keystore_probe
 
   python3 -I - "$out" "$before" "$after" "$sdk" "$page_size" <<'PY'
-import pathlib, re, sys
+import json, pathlib, re, sys
 out, before, after = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 sdk, page_size = sys.argv[4], sys.argv[5]
 lines = (out / "app-log.txt").read_text(errors="replace").splitlines()
@@ -492,6 +580,23 @@ if tap_ms is not None:
             break
 latency = shown[0] - tap_ms if shown else None
 changed = bool(after) and after != before
+def keystore_section(out):
+    path = out / "keystore-ed25519-verdict.json"
+    if not path.is_file():
+        return "## Android Keystore Ed25519 (#22205)\n\nThe probe logged no record.\n"
+    result = json.loads(path.read_text())
+    record, judgement = result["record"], result["judgement"]
+    keys = ("api_level", "device_kind", "keystore_backed", "security_level",
+            "software_fallback", "sign_verify_ok", "public_key_algorithm", "error")
+    rows = "\n".join(f"| {k} | `{record[k]}` |" for k in keys if k in record)
+    reasons = "; ".join(judgement["reasons"])
+    return (
+        "## Android Keystore Ed25519 (#22205)\n\n"
+        f"Verdict: **{judgement['verdict']}** ({reasons})\n\n"
+        "| Field | Value |\n|---|---|\n" + rows + "\n"
+    )
+
+
 md = [
     "# Android tap relay on an emulator (#1831 S3c)",
     "",
@@ -516,6 +621,7 @@ md = [
     "250 ms without moving. The guest plays a cell only on a click.",
     "",
     (out / "probes.md").read_text(),
+    keystore_section(out),
     "![Before the tap](before.png)",
     "",
     "![After the tap](after.png)",

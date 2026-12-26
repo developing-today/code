@@ -26,16 +26,6 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-# Park-Miller has 2147483646 nonzero states. Subtract one and
-# reject the incomplete final group before reducing to a range.
-Draw : { rng : U64, index : U64 }
-
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 text_at : List(Str), U64 -> Str
 text_at = |items, i| match List.get(items, i) {
     Ok(s) => s
@@ -46,19 +36,13 @@ text_at = |items, i| match List.get(items, i) {
 # shrinking pool for each card and reserve the same count every hand.
 Shoe : { pool : List(U64), cards : List(U64), rng : U64 }
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 shoe : U64, U64 -> Shoe
 shoe = |rng, count| {
     pool = List.map_with_index(List.repeat("", 52), |_v, i| i)
     initial = { pool: pool, cards: [], rng: rng }
     List.fold(List.repeat("", count), initial, |s, _v| {
-        pick = sample(s.rng, List.len(s.pool))
-        card = at(s.pool, pick.index)
+        pick = Rng.park_miller_sample(s.rng, List.len(s.pool))
+        card = (List.get(s.pool, pick.index) ?? 0)
         {
             rng: pick.rng,
             cards: List.append(s.cards, card),
@@ -115,13 +99,13 @@ deal : Model -> Model
 deal = |m| {
     hand = shoe(m.rng, 6)
     c = hand.cards
-    p = [at(c, 0), at(c, 2)]
-    b = [at(c, 1), at(c, 3)]
+    p = [(List.get(c, 0) ?? 0), (List.get(c, 2) ?? 0)]
+    b = [(List.get(c, 1) ?? 0), (List.get(c, 3) ?? 0)]
     natural = points(p) >= 8 or points(b) >= 8
     draw_p = !natural and points(p) < 6
-    draw_b = !natural and bank_draw(points(b), draw_p, pips(at(c, 4)))
-    player = if draw_p { List.append(p, at(c, 4)) } else { p }
-    bank = if draw_b { List.append(b, at(c, if draw_p { 5 } else { 4 })) } else { b }
+    draw_b = !natural and bank_draw(points(b), draw_p, pips((List.get(c, 4) ?? 0)))
+    player = if draw_p { List.append(p, (List.get(c, 4) ?? 0)) } else { p }
+    bank = if draw_b { List.append(b, (List.get(c, if draw_p { 5 } else { 4 }) ?? 0)) } else { b }
     winner = if points(player) > points(bank) { 0 } else if points(bank) > points(player) { 1 } else { 2 }
     mark = text_at(["P", "B", "T"], winner)
     stake = m.pick + 1
@@ -144,16 +128,85 @@ select_at = |m, choice, pick|
     if choice > 2 or pick > 1 or pick >= m.chips or outcome(m) != "in_progress" { m }
     else { { ..m, choice: choice, pick: pick } }
 
+# Button decks send the label verbatim ("[Player]"), the text box sends
+# what was typed ("BANK", " tie "), and keys send one letter ("a"). Fold
+# all of those to one canonical command so every surface drives the
+# same controls; brackets, case, and spacing never make a button dead.
+lower_byte : U8 -> U8
+lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
+
+cmd : Str -> Str
+cmd = |ev| {
+    bytes = List.map(Str.to_utf8(ev), lower_byte)
+    kept = List.keep_if(bytes, |b| (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 63)
+    RocText.text_of(kept)
+}
+
+hint_text : Model -> Str
+hint_text = |m|
+    if outcome(m) != "in_progress" { "Hint: [Next] deals a new shoe (seed+1) keeping your ${name(m.choice)} x${(m.pick + 1).to_str()} setup; [Reset] replays this seed." }
+    else if m.rounds == 5 and m.chips == 5 { "Hint: last deal, need 2 net - stake 2 on a side, or Tie pays 8:1 if it lands." }
+    else if m.rounds == 5 and m.chips < 5 { "Hint: last deal and too far behind for a side bet - only a Tie call (8:1) can still win the shoe." }
+    else if m.rounds == 5 and m.chips == 6 { "Hint: last deal level - any winning side bet wins the shoe; a push only draws." }
+    else if m.chips == 1 { "Hint: one chip left, stake is locked at 1. Bank lands a shade more often than Player; Tie is a long shot." }
+    else if m.choice == 2 { "Hint: Tie pays 8:1 but lands rarely; Player/Bank push on a tie and Bank-on-6 pushes." }
+    else { "Hint: Bank lands a shade more often than Player, but a Bank win on 6 pushes. Stake 2 only when the swing is worth it." }
+
+danger_text : Model -> Str
+danger_text = |m|
+    if outcome(m) != "in_progress" { "" }
+    else if m.chips == 1 { "DANGER: one chip left - a losing deal busts the shoe early." }
+    else if m.rounds == 5 and m.chips <= 6 { "DANGER: last deal and not ahead - anything but a net win fails the goal." }
+    else if m.pick == 1 and m.chips == 2 { "DANGER: staking both chips - a loss busts the shoe." }
+    else if m.choice == 2 { "DANGER: Tie rarely lands; it usually forfeits the stake." }
+    else { "" }
+
+# Declared verbatim in the view, state-aware: [Stake] disappears when
+# it could not change anything, and a finished shoe offers only the
+# controls that still work.
+buttons_text : Model -> Str
+buttons_text = |m|
+    if outcome(m) != "in_progress" { "Buttons: [Next] [Reset] [Hint]" }
+    else if m.chips < 2 { "Buttons: [Player] [Bank] [Tie] [Deal] [Hint] [Reset]" }
+    else { "Buttons: [Player] [Bank] [Tie] [Stake] [Deal] [Hint] [Reset]" }
+
+# Next escalates to the following seed's shoe but keeps the setup the
+# player finished with, so a Bank x2 player stays Bank x2.
+next_shoe : Model -> Model
+next_shoe = |m| {
+    fresh = init(m.seed + 1)
+    pick = if m.pick < fresh.chips { m.pick } else { 0 }
+    { ..fresh, choice: m.choice, pick: pick, status: "New shoe: kept ${name(m.choice)} x${(pick + 1).to_str()}. Goal: >6 after 6 deals." }
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, ev|
-    if ev == "reset" { init(m.seed) }
-    else if outcome(m) != "in_progress" { m }
-    else if ev == "a" { select_at(m, 0, m.pick) }
-    else if ev == "d" { select_at(m, 1, m.pick) }
-    else if ev == "w" { select_at(m, 2, m.pick) }
-    else if ev == "s" { select_at(m, m.choice, 1 - m.pick) }
-    else if ev == "x" { deal(m) }
-    else { m }
+update = |m, _pid, ev| {
+    c = cmd(ev)
+    if ev == "" or c == "tick" { m }
+    else if c == "reset" or c == "restart" or c == "replay" or c == "r" { init(m.seed) }
+    else if c == "hint" or c == "help" or c == "h" or c == "?" { { ..m, status: hint_text(m) } }
+    else if outcome(m) != "in_progress" {
+        if c == "next" or c == "n" or c == "continue" or c == "again" or c == "new" { next_shoe(m) }
+        else { { ..m, status: "Shoe over (${outcome(m)}). [Next] keeps your side/stake on a new shoe; [Reset] replays this seed." } }
+    }
+    else if c == "next" or c == "n" or c == "continue" or c == "again" or c == "new" {
+        { ..m, status: "Not yet: ${(6 - m.rounds).to_str()} deal(s) left in this shoe. [Deal] to play on." }
+    }
+    else if c == "a" or c == "player" or c == "p" or c == "left" { select_at(m, 0, m.pick) }
+    else if c == "d" or c == "bank" or c == "banker" or c == "b" or c == "right" { select_at(m, 1, m.pick) }
+    else if c == "w" or c == "tie" or c == "t" or c == "up" { select_at(m, 2, m.pick) }
+    else if c == "stake" or c == "s" or c == "down" or c == "bet" {
+        if m.chips < 2 { { ..m, status: "Stake locked at 1: only ${m.chips.to_str()} chip left. [Deal] to play it." } }
+        else { select_at(m, m.choice, 1 - m.pick) }
+    }
+    else if c == "1" { select_at(m, m.choice, 0) }
+    else if c == "2" {
+        if m.chips < 2 { { ..m, status: "Cannot stake 2 with ${m.chips.to_str()} chip. Stake stays 1." } }
+        else { select_at(m, m.choice, 1) }
+    }
+    else if c == "x" or c == "deal" or c == "enter" or c == "space" or c == "go" or ev == " " { deal(m) }
+    else { { ..m, status: "Unknown command. Use ${buttons_text(m)} or type player/bank/tie/stake/deal/hint." } }
+}
 
 show : List(U64) -> Str
 show = |cards| if List.is_empty(cards) { "-\n?? ??" } else { "${points(cards).to_str()}\n${faces(cards)}" }
@@ -164,8 +217,13 @@ view = |m| {
     table = "Player ${show(m.player)}\nBank ${show(m.bank)}\nTrail ${m.trail}"
     stake = m.pick + 1
     result = outcome(m)
-    info = if result == "in_progress" { "Bet ${name(m.choice)} x${stake.to_str()}  Bank 6 pushes" } else { "${result}  reset to replay" }
-    "${head}\n${table}\n${m.status}\n${info}\nA Player  D Bank  W Tie\nS stake  X deal  Goal >6"
+    info = if result == "in_progress" { "Bet ${name(m.choice)} x${stake.to_str()}  Bank 6 pushes" } else { "${result}! [Next] new shoe keeping ${name(m.choice)} x${stake.to_str()}  [Reset] replay" }
+    need = if m.chips > 6 { "ahead by ${(m.chips - 6).to_str()}" } else if m.chips == 6 { "level, need 1 more to win" } else { "need ${(7 - m.chips).to_str()} more to win" }
+    last = if result == "in_progress" and m.rounds == 5 { " - LAST DEAL" } else { "" }
+    goal = if result == "in_progress" { "Goal: finish 6 deals with >6 chips (${need})${last}" } else { "Goal was >6 after 6 deals: ${result} with ${m.chips.to_str()} chips" }
+    danger = danger_text(m)
+    danger_line = if danger == "" { "" } else { "${danger}\n" }
+    "${head}\n${table}\n${m.status}\n${info}\n${goal}\n${danger_line}${hint_text(m)}\n${buttons_text(m)}\nKeys: A/D/W pick  S stake  X/Enter deal  H hint  R reset; words work too"
 }
 
 layout : Model, U64, U64 -> Str
@@ -249,7 +307,7 @@ expect play(init(0), "x").player == [14, 36, 0] and play(init(0), "x").bank == [
 finish = play(init(0), "dxaxdxaxdxax")
 expect finish.rounds == 6 and finish.chips == 12 and outcome(finish) == "won"
 expect Str.contains(records(finish), "\"score\":12")
-expect update(finish, 0, "tick") == finish and play(finish, "axdz") == finish
+expect update(finish, 0, "tick") == finish and play(finish, "axdz").chips == finish.chips and play(finish, "axdz").rounds == 6 and Str.contains(play(finish, "axdz").status, "[Next]")
 expect update(finish, 1, "reset") == init(0)
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}xx") == init(0)
 expect restore("bad") == init(0) and restore("ZZ1000000000000") == init(0)
@@ -257,6 +315,51 @@ expect {
     pending = play(init(2147483645), "wxw")
     restore(snapshot(pending)) == pending and update(pending, 1, "reset") == init(2147483645)
 }
-expect update(init(1), 1, "tick") == init(1) and update(init(0), 1, "?") == init(0)
+expect update(init(1), 1, "tick") == init(1) and update(init(0), 1, "?").chips == 6 and Str.contains(update(init(0), 1, "?").status, "Hint:")
 
 expect finish.trail == "BPBPBP"
+expect update(finish, 1, "next").seed == 1 and update(finish, 1, "next").chips == 6 and update(finish, 1, "next").rounds == 0 and Str.contains(update(init(0), 1, "next").status, "Not yet")
+expect update(init(0), 1, "bank") == update(init(0), 1, "d")
+expect update(init(0), 1, "deal") == update(init(0), 1, "x")
+expect Str.contains(view(init(0)), "[Deal]") and Str.contains(view(finish), "[Next]")
+
+# Every declared button label drives the same command verbatim,
+# capitalized, or typed as a word; aliases land on the same controls.
+expect update(update(init(0), 1, "d"), 1, "[Player]") == update(init(0), 1, "a") and update(init(0), 1, "BANK") == update(init(0), 1, "d") and update(init(0), 1, " Tie ") == update(init(0), 1, "w")
+expect update(init(0), 1, "[Stake]").pick == 1 and update(init(0), 1, "[Deal]") == update(init(0), 1, "x") and update(finish, 1, "[Next]").seed == 1 and update(init(0), 1, "[Reset]") == init(0)
+expect update(init(0), 1, "banker").choice == 1 and update(init(0), 1, "2").pick == 1 and update(update(init(0), 1, "s"), 1, "1").pick == 0 and update(init(0), 1, "go").rounds == 1
+
+# Invalid input answers back without touching chips, rounds, or the
+# snapshot; a premature next and a locked stake explain themselves.
+expect {
+    bad = update(init(0), 1, "frobnicate")
+    Str.contains(bad.status, "Unknown command") and bad.chips == 6 and bad.rounds == 0 and snapshot(bad) == snapshot(init(0))
+}
+expect {
+    low = play(init(0), "axdxaxdxax")
+    low.chips == 1 and low.rounds == 5 and Str.contains(update(low, 1, "[Stake]").status, "Stake locked") and Str.contains(view(low), "DANGER") and Str.contains(view(low), "Buttons: [Player] [Bank] [Tie] [Deal] [Hint] [Reset]")
+}
+
+# Goal, hint, and the state-aware Buttons row are declared in the view.
+expect Str.contains(view(init(0)), "Goal: finish 6 deals with >6 chips") and Str.contains(view(init(0)), "Hint:") and Str.contains(view(init(0)), "Buttons: [Player] [Bank] [Tie] [Stake] [Deal] [Hint] [Reset]")
+expect Str.contains(view(finish), "Buttons: [Next] [Reset] [Hint]") and Str.contains(update(init(0), 1, "[Hint]").status, "Hint:")
+
+# Lose and draw are playable to completion, not just the win route:
+# backing the wrong side every deal empties the stack on deal six,
+# staking two into the same trap busts early, and three wins against
+# three losses lands exactly level.
+lose = play(init(0), "axdxaxdxaxdx")
+expect lose.rounds == 6 and lose.chips == 0 and outcome(lose) == "lost" and lose.trail == "BPBPBP"
+bust = play(init(0), "asxdxax")
+expect bust.rounds == 3 and bust.chips == 0 and outcome(bust) == "lost"
+expect outcome(play(init(0), "dxaxdxdxaxdx")) == "draw" and play(init(0), "dxaxdxdxaxdx").chips == 6
+
+# Next escalates to seed+1 while preserving the finished setup.
+expect {
+    before = play(init(0), "dxaxdxaxdxdsx")
+    kept = update(before, 1, "[Next]")
+    before.chips == 9 and outcome(before) == "won" and kept.seed == 1 and kept.chips == 6 and kept.rounds == 0 and kept.choice == 1 and kept.pick == 1 and Str.contains(kept.status, "kept Bank x2")
+}
+
+# Legacy B1 snapshot bytes are unchanged and still restore.
+expect snapshot(finish) == "B11000000000000100010001000" and restore("B11000000000000100010001000") == finish

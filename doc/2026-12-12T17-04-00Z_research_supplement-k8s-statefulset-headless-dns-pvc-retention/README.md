@@ -57,3 +57,7 @@ ordinal Pod identities, `ControllerRevision` snapshots, and configurable
   https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
 - Kubernetes API Reference -- `StatefulSetSpec` & `persistentVolumeClaimRetentionPolicy`:
   https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.23/
+  | Field / Resource | Default Behavior | Operational Alternative |
+  | --- | --- | --- |
+  | **`podManagementPolicy: OrderedReady`** | Scales up `0 -> N-1` (waiting for each Pod to be Ready) and terminates `N-1 -> 0` sequentially | Set `podManagementPolicy: Parallel` to launch/terminate all replicas concurrently when the application handles its own cluster bootstrap |
+  | **`ControllerRevision`** | Tracks immutable snapshots of the `StatefulSet` Pod template (`kubectl get controllerrevisions`) | Enables deterministic `RollingUpdate` (with optional `partition` canary gating) and rollbacks without losing ordinal identity |

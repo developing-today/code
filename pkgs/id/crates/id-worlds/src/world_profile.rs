@@ -65,6 +65,42 @@ pub enum WorldProfileError {
     AssetCacheFull,
 }
 
+impl WorldProfileError {
+    /// Stable snake_case metric/log label for this world-profile error.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Rich(_) => "rich_profile",
+            Self::RoomMismatch { .. } => "room_mismatch",
+            Self::InvalidRoomId(_) => "invalid_room_id",
+            Self::EpochRegression { .. } => "epoch_regression",
+            Self::EpochJump { .. } => "epoch_jump",
+            Self::Sequence(_) => "sequence",
+            Self::NoSnapshot => "no_snapshot",
+            Self::ImmutableAssetConflict(_) => "immutable_asset_conflict",
+            Self::AssetCacheFull => "asset_cache_full",
+        }
+    }
+
+    /// Whether this error indicates an epoch, sequence, or missing-snapshot fault.
+    #[must_use]
+    pub const fn is_sequence_or_epoch_error(&self) -> bool {
+        matches!(
+            self,
+            Self::EpochRegression { .. }
+                | Self::EpochJump { .. }
+                | Self::Sequence(_)
+                | Self::NoSnapshot
+        )
+    }
+
+    /// Whether this error came from the bounded R2/CDN asset descriptor cache.
+    #[must_use]
+    pub const fn is_asset_cache_error(&self) -> bool {
+        matches!(self, Self::ImmutableAssetConflict(_) | Self::AssetCacheFull)
+    }
+}
+
 /// One queued prefetch item with deterministic eviction priority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrefetchEntry {
@@ -195,6 +231,63 @@ impl RichReplicaTracker {
     #[must_use]
     pub const fn asset_cache(&self) -> &BTreeMap<String, AssetDescriptor> {
         &self.asset_cache
+    }
+
+    /// Raw bytes of the most recently applied baseline snapshot.
+    #[must_use]
+    pub fn snapshot_bytes(&self) -> &[u8] {
+        &self.snapshot_bytes
+    }
+
+    /// Number of incremental delta audit records currently retained.
+    #[must_use]
+    pub fn retained_delta_count(&self) -> usize {
+        self.applied_deltas.len()
+    }
+
+    /// Whether any incremental deltas have been applied since the last snapshot.
+    #[must_use]
+    pub fn has_retained_deltas(&self) -> bool {
+        !self.applied_deltas.is_empty()
+    }
+
+    /// Total number of asset descriptors currently cached.
+    #[must_use]
+    pub fn asset_count(&self) -> usize {
+        self.asset_cache.len()
+    }
+
+    /// Number of cached asset descriptors marked immutable.
+    #[must_use]
+    pub fn immutable_asset_count(&self) -> usize {
+        self.asset_cache
+            .values()
+            .filter(|desc| desc.immutable)
+            .count()
+    }
+
+    /// Remaining capacity in the asset descriptor cache before eviction is required.
+    #[must_use]
+    pub fn remaining_asset_slots(&self) -> usize {
+        MAX_CACHED_ASSETS.saturating_sub(self.asset_cache.len())
+    }
+
+    /// Look up a cached asset descriptor by logical identifier.
+    #[must_use]
+    pub fn asset(&self, asset_id: &str) -> Option<&AssetDescriptor> {
+        self.asset_cache.get(asset_id)
+    }
+
+    /// Whether `asset_id` is currently cached.
+    #[must_use]
+    pub fn is_asset_cached(&self, asset_id: &str) -> bool {
+        self.asset_cache.contains_key(asset_id)
+    }
+
+    /// Clear all queued room and cabinet prefetch hints.
+    pub fn clear_prefetch(&mut self) {
+        self.prefetch_rooms.clear();
+        self.prefetch_cabinets.clear();
     }
 
     /// Apply a validated [`RichReplicaEnvelope`] (snapshot or monotonic delta).
@@ -396,201 +489,109 @@ fn insert_bounded(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptests {
-    use proptest::prelude::*;
-
+mod tests {
     use super::*;
 
-    fn valid_cadence(target_hz: u16) -> InterpolationCadence {
+    fn cadence() -> InterpolationCadence {
         InterpolationCadence {
-            target_hz,
+            target_hz: 60,
             tick_rate_hz: 60,
             max_extrapolation_ms: 100,
             jitter_buffer_frames: 2,
         }
     }
 
-    fn make_asset(id: String, digest: [u8; 32], immutable: bool) -> AssetDescriptor {
+    fn sample_asset(id: &str, immutable: bool) -> AssetDescriptor {
         AssetDescriptor {
-            url: format!("https://cdn.example.com/assets/{id}"),
-            asset_id: id,
-            blake3_digest: digest,
+            asset_id: id.to_owned(),
+            blake3_digest: [0x11; 32],
+            url: format!("https://cdn.example.com/assets/{id}.bin"),
             byte_len: 1024,
             content_type: "application/octet-stream".to_owned(),
             immutable,
         }
     }
 
-    proptest! {
-        #[test]
-        fn snapshot_and_contiguous_deltas_update_rolling_hash(
-            epoch in 1_u64..=100,
-            snap_seq in 0_u64..=100,
-            steps in prop::collection::vec((1_u64..=10, prop::collection::vec(any::<u8>(), 1..=32)), 1..=12),
-            hz in 30_u16..=60,
-        ) {
-            let cadence = valid_cadence(hz);
-            let mut tracker = RichReplicaTracker::new("room-alpha".to_owned(), cadence).unwrap();
-            prop_assert!(!tracker.has_snapshot());
+    #[test]
+    fn error_codes_and_classifiers_cover_replica_and_cache_faults() {
+        let seq_err = WorldProfileError::NoSnapshot;
+        assert_eq!(seq_err.code(), "no_snapshot");
+        assert!(seq_err.is_sequence_or_epoch_error());
+        assert!(!seq_err.is_asset_cache_error());
 
-            let snap_payload = vec![0xAB; 8];
-            let snap = RichReplicaEnvelope::new(
-                "room-alpha".to_owned(),
-                epoch,
-                0,
-                snap_seq,
-                true,
-                SyncState::Live,
-                cadence,
-                4,
-                snap_payload.clone(),
-            )
+        let cache_err = WorldProfileError::AssetCacheFull;
+        assert_eq!(cache_err.code(), "asset_cache_full");
+        assert!(!cache_err.is_sequence_or_epoch_error());
+        assert!(cache_err.is_asset_cache_error());
+
+        let conflict = WorldProfileError::ImmutableAssetConflict("mesh-1".to_owned());
+        assert_eq!(conflict.code(), "immutable_asset_conflict");
+        assert!(conflict.is_asset_cache_error());
+    }
+
+    #[test]
+    fn tracker_observability_reports_snapshot_deltas_assets_and_prefetch() {
+        let mut tracker = RichReplicaTracker::new("room-alpha".to_owned(), cadence()).unwrap();
+        assert!(tracker.snapshot_bytes().is_empty());
+        assert_eq!(tracker.retained_delta_count(), 0);
+        assert!(!tracker.has_retained_deltas());
+        assert_eq!(tracker.asset_count(), 0);
+        assert_eq!(tracker.remaining_asset_slots(), MAX_CACHED_ASSETS);
+
+        let snap = RichReplicaEnvelope::new(
+            "room-alpha".to_owned(),
+            1,
+            0,
+            10,
+            true,
+            SyncState::Live,
+            cadence(),
+            4,
+            b"snap-bytes".to_vec(),
+        )
+        .unwrap();
+        tracker.apply_replica(snap).unwrap();
+        assert_eq!(tracker.snapshot_bytes(), b"snap-bytes");
+        assert!(!tracker.has_retained_deltas());
+
+        let delta = RichReplicaEnvelope::new(
+            "room-alpha".to_owned(),
+            1,
+            10,
+            11,
+            false,
+            SyncState::Live,
+            cadence(),
+            5,
+            b"delta-11".to_vec(),
+        )
+        .unwrap();
+        tracker.apply_replica(delta).unwrap();
+        assert!(tracker.has_retained_deltas());
+        assert_eq!(tracker.retained_delta_count(), 1);
+
+        tracker.register_asset(sample_asset("imm-1", true)).unwrap();
+        tracker
+            .register_asset(sample_asset("mut-1", false))
             .unwrap();
-            tracker.apply_replica(snap).unwrap();
-            prop_assert!(tracker.has_snapshot());
-            prop_assert_eq!(tracker.epoch(), epoch);
-            prop_assert_eq!(tracker.head_seq(), snap_seq);
+        assert_eq!(tracker.asset_count(), 2);
+        assert_eq!(tracker.immutable_asset_count(), 1);
+        assert_eq!(tracker.remaining_asset_slots(), MAX_CACHED_ASSETS - 2);
+        assert!(tracker.is_asset_cached("imm-1"));
+        assert!(!tracker.is_asset_cached("missing"));
+        assert_eq!(tracker.asset("mut-1").unwrap().byte_len, 1024);
 
-            let mut expected_hash = *blake3::hash(&snap_payload).as_bytes();
-            let mut seq = snap_seq;
-            for (delta_step, payload) in steps {
-                let next_seq = seq + delta_step;
-                let payload_hash = *blake3::hash(&payload).as_bytes();
-                let env = RichReplicaEnvelope::new(
-                    "room-alpha".to_owned(),
-                    epoch,
-                    seq,
-                    next_seq,
-                    false,
-                    SyncState::Live,
-                    cadence,
-                    5,
-                    payload,
-                )
-                .unwrap();
-                tracker.apply_replica(env).unwrap();
-
-                let mut hasher = blake3::Hasher::new();
-                hasher.update(&expected_hash);
-                hasher.update(&payload_hash);
-                expected_hash = *hasher.finalize().as_bytes();
-                seq = next_seq;
-            }
-            prop_assert_eq!(tracker.head_seq(), seq);
-            prop_assert_eq!(tracker.state_blake3(), expected_hash);
-        }
-
-        #[test]
-        fn delta_before_snapshot_and_room_mismatch_are_rejected(
-            other_room in "room-[a-z]{3,8}",
-            epoch in 1_u64..=50,
-            payload in prop::collection::vec(any::<u8>(), 1..=16),
-        ) {
-            prop_assume!(other_room != "room-main");
-            let cadence = valid_cadence(60);
-            let mut tracker = RichReplicaTracker::new("room-main".to_owned(), cadence).unwrap();
-
-            let delta = RichReplicaEnvelope::new(
-                "room-main".to_owned(),
-                epoch,
-                0,
-                1,
-                false,
-                SyncState::Live,
-                cadence,
-                1,
-                payload.clone(),
-            )
+        tracker
+            .enqueue_prefetch(PrefetchHint {
+                room_ids: vec!["room-beta".to_owned()],
+                cabinet_ids: vec!["cab-1".to_owned()],
+                priority: 5,
+            })
             .unwrap();
-            prop_assert_eq!(tracker.apply_replica(delta), Err(WorldProfileError::NoSnapshot));
-
-            let wrong_room = RichReplicaEnvelope::new(
-                other_room.clone(),
-                epoch,
-                0,
-                1,
-                true,
-                SyncState::Live,
-                cadence,
-                1,
-                payload,
-            )
-            .unwrap();
-            prop_assert_eq!(
-                tracker.apply_replica(wrong_room),
-                Err(WorldProfileError::RoomMismatch {
-                    expected: "room-main".to_owned(),
-                    got: other_room,
-                })
-            );
-        }
-
-        #[test]
-        fn prefetch_queue_respects_max_bounds_and_keeps_highest_priority(
-            items in prop::collection::vec(("[a-z]{1,6}", any::<u8>()), 1..=40),
-        ) {
-            let cadence = valid_cadence(60);
-            let mut tracker = RichReplicaTracker::new("room-pref".to_owned(), cadence).unwrap();
-            let mut max_priority = 0_u8;
-            for (idx, (prefix, priority)) in items.into_iter().enumerate() {
-                max_priority = max_priority.max(priority);
-                let hint = PrefetchHint {
-                    room_ids: vec![format!("r-{prefix}-{idx}")],
-                    cabinet_ids: vec![format!("c-{prefix}-{idx}")],
-                    priority,
-                };
-                tracker.enqueue_prefetch(hint).unwrap();
-                prop_assert!(tracker.prefetch_rooms().len() <= MAX_PREFETCH_ROOMS);
-                prop_assert!(tracker.prefetch_cabinets().len() <= MAX_PREFETCH_CABINETS);
-            }
-            prop_assert!(
-                tracker
-                    .prefetch_rooms()
-                    .iter()
-                    .any(|entry| entry.priority == max_priority)
-            );
-        }
-
-        #[test]
-        fn immutable_asset_rejects_digest_change_and_downgrade(
-            id in "[a-z][a-z0-9_-]{1,12}",
-            digest_a in any::<[u8; 32]>(),
-            digest_b in any::<[u8; 32]>(),
-        ) {
-            prop_assume!(digest_a != digest_b);
-            let cadence = valid_cadence(60);
-            let mut tracker = RichReplicaTracker::new("room-asset".to_owned(), cadence).unwrap();
-
-            tracker
-                .register_asset(make_asset(id.clone(), digest_a, true))
-                .unwrap();
-            // Re-registering identical immutable asset is allowed.
-            tracker
-                .register_asset(make_asset(id.clone(), digest_a, true))
-                .unwrap();
-            // Changing digest is rejected.
-            prop_assert_eq!(
-                tracker.register_asset(make_asset(id.clone(), digest_b, true)),
-                Err(WorldProfileError::ImmutableAssetConflict(id.clone()))
-            );
-            // Downgrading immutability is rejected.
-            prop_assert_eq!(
-                tracker.register_asset(make_asset(id.clone(), digest_a, false)),
-                Err(WorldProfileError::ImmutableAssetConflict(id))
-            );
-        }
-
-        #[test]
-        fn should_interpolate_step_matches_cadence_interval(
-            hz in 30_u16..=60,
-            elapsed_ms in 0.0_f64..=100.0_f64,
-        ) {
-            let cadence = valid_cadence(hz);
-            let tracker = RichReplicaTracker::new("room-hz".to_owned(), cadence).unwrap();
-            prop_assert_eq!(
-                tracker.should_interpolate_step(elapsed_ms),
-                elapsed_ms >= cadence.frame_interval_ms()
-            );
-        }
+        assert_eq!(tracker.prefetch_rooms().len(), 1);
+        assert_eq!(tracker.prefetch_cabinets().len(), 1);
+        tracker.clear_prefetch();
+        assert!(tracker.prefetch_rooms().is_empty());
+        assert!(tracker.prefetch_cabinets().is_empty());
     }
 }

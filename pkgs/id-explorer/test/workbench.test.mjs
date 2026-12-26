@@ -22,7 +22,7 @@ const examples = {
 test("the tool registry, manifest catalog and visible shortcuts agree",async()=>{
   const page = await readFile(new URL("../starter/index.html",import.meta.url),"utf8");
   const catalog = JSON.parse(await readFile(new URL("../src/packaged.json",import.meta.url),"utf8"));
-  assert.deepEqual([...page.matchAll(/href="#([a-z-]+)"/g)].map(m=>m[1]),everyday);
+  assert.deepEqual([...page.matchAll(/href="#([a-z-]+)"/g)].map(m=>m[1]).filter(id=>id!=="main-content"),everyday);
   assert.equal(new Set(everyday).size,14);
   for(const tool of tools) {
     const row = catalog.find(r=>r.id===tool.id);

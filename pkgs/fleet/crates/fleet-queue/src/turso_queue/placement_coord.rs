@@ -1269,7 +1269,8 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
         Err(e) => errors.push(json!(format!("settle scan: {e}"))),
     }
     // Confirmed GitHub claims are released only after a complete owner
-    // live-list read and a correlated successful terminal detail read.
+    // live-list read and a correlated, recognized terminal result. A failed
+    // job still frees its slot. Its session conclusion is unchanged.
     // Live IDs need no detail call; a run absent from a complete list
     // is checked directly to distinguish a stale list from completion.
     let gh_done = t.query_objs(
@@ -1318,7 +1319,7 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                     continue;
                 }
                 match gh.run_state(&repo, run_id) {
-                    Ok(CoordRunState::Succeeded) => {
+                    Ok(CoordRunState::Succeeded | CoordRunState::OtherTerminal) => {
                         match t.exec(
                             "UPDATE placement_claims SET state = 'released', updated_at = ? \
                             WHERE handle = ? AND owner = ? AND surface = ? \
@@ -1336,9 +1337,7 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                             Err(e) => errors.push(json!(format!("release {handle}: {e}"))),
                         }
                     }
-                    Ok(
-                        CoordRunState::Live | CoordRunState::OtherTerminal | CoordRunState::Unknown,
-                    ) => {}
+                    Ok(CoordRunState::Live | CoordRunState::Unknown) => {}
                     Err(e) => errors.push(json!(format!("run {repo}/{run_id}: {e}"))),
                 }
             }
@@ -2171,6 +2170,15 @@ mod placement_coord_tests {
 
     #[test]
     fn coordinator_sweep_confirmed_github_success_releases_once_and_grants_fifo() {
+        check_terminal_release(CoordRunState::Succeeded);
+    }
+
+    #[test]
+    fn coordinator_sweep_failed_or_cancelled_run_also_releases_exactly_one_slot() {
+        check_terminal_release(CoordRunState::OtherTerminal);
+    }
+
+    fn check_terminal_release(state: CoordRunState) {
         let t = fake_backend();
         let run_id = 7001;
         seed_confirmed_github_with_waiter(&t, run_id);
@@ -2179,7 +2187,7 @@ mod placement_coord_tests {
             loads: HashMap::new(),
             live: HashMap::new(),
             live_errors: HashMap::new(),
-            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
+            run_states: HashMap::from([((repo, run_id), state)]),
             run_errors: HashMap::new(),
             terminal: HashMap::new(),
             run_calls: Mutex::new(Vec::new()),
@@ -2262,11 +2270,7 @@ mod placement_coord_tests {
 
     #[test]
     fn coordinator_sweep_confirmed_github_live_and_uncertain_states_keep_reservation() {
-        for state in [
-            CoordRunState::Live,
-            CoordRunState::OtherTerminal,
-            CoordRunState::Unknown,
-        ] {
+        for state in [CoordRunState::Live, CoordRunState::Unknown] {
             let t = fake_backend();
             let run_id = 7100;
             seed_confirmed_github_with_waiter(&t, run_id);

@@ -62,3 +62,8 @@ roc test stdio/main.roc
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Arcade pass: live score/grade where missing, `hint` (score cost, names or
+picks a legal move), `undo` of the last move where missing, `next` after a
+win, and a declared button row for the default-controls deck / text box /
+Quake terminal. Keyboard/text input preserved.

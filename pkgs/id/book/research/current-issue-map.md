@@ -1,5 +1,71 @@
 # Current ID issue map
 
+## December 24 open issues and dependencies
+
+**458 open ID issues as of 2026-12-24 22:10 UTC.** The [December 24 inventory](evidence/current-issues-2026-12-24.json) lists each issue, its membership labels, priority, queue status, parent and native blockers. The three labels `app/id` (455), `epic/id-program` (59) and `epic/id-platform` (11) overlap across 457 issues. Of the 44 issues with `roadmap/id-program`, only [#12238](https://github.com/developing-today/code/issues/12238) falls outside that union.
+
+Of the [103 issues on December 7](evidence/current-issues.json), 77 remain open and 26 closed. Another 381 issues entered the open set. The new inventory gives the issue numbers for both changes. There are 9 high, 229 normal and 220 low priority issues. None has critical priority.
+
+### Astra sweep progress
+
+[#20785](https://github.com/developing-today/code/issues/20785) names [#20793](https://github.com/developing-today/code/issues/20793) as the current producer focus for spec-derived test tables. All six wave epics remain open. Every one of the 288 December 15 filings still has the recorded parent. **12 of the 288 remain open.** The table counts the original filings only.
+
+| Group | Parent | Filed | Closed | Open | Open filings |
+| --- | --- | ---: | ---: | ---: | --- |
+| games-puzzle | [#25987](https://github.com/developing-today/code/issues/25987) | 55 | 53 | 2 | [#26190](https://github.com/developing-today/code/issues/26190), [#26279](https://github.com/developing-today/code/issues/26279) |
+| games-arcade | [#25988](https://github.com/developing-today/code/issues/25988) | 44 | 44 | 0 | — |
+| utilities | [#25989](https://github.com/developing-today/code/issues/25989) | 72 | 72 | 0 | — |
+| web | [#25990](https://github.com/developing-today/code/issues/25990) | 48 | 48 | 0 | — |
+| android | [#25991](https://github.com/developing-today/code/issues/25991) | 28 | 28 | 0 | — |
+| substrate | [#25992](https://github.com/developing-today/code/issues/25992) | 30 | 22 | 8 | [#26099](https://github.com/developing-today/code/issues/26099), [#26103](https://github.com/developing-today/code/issues/26103), [#26105](https://github.com/developing-today/code/issues/26105), [#26108](https://github.com/developing-today/code/issues/26108), [#26112](https://github.com/developing-today/code/issues/26112), [#26114](https://github.com/developing-today/code/issues/26114), [#26124](https://github.com/developing-today/code/issues/26124), [#26157](https://github.com/developing-today/code/issues/26157) |
+| direct | [#20785](https://github.com/developing-today/code/issues/20785) | 11 | 9 | 2 | [#26048](https://github.com/developing-today/code/issues/26048), [#26243](https://github.com/developing-today/code/issues/26243) |
+| **Total** | | **288** | **276** | **12** | |
+
+The two pre-existing leaves retain their parents. Web [#23492](https://github.com/developing-today/code/issues/23492) closed under [#25990](https://github.com/developing-today/code/issues/25990). Android [#22205](https://github.com/developing-today/code/issues/22205) remains open under [#25991](https://github.com/developing-today/code/issues/25991). The eleven direct filings include seven web and four Android issues. One of each remains open.
+
+The [504 tracked rows](evidence/issue-map.json) keep the original rank, labels, notes and sweep metadata. Use `state` and `state_as_of` for this refresh, `closed_at` for closures and `state_at_capture` for the original observation. Of the original 216 November 23 issues, 42 are open and 174 closed. The [pre-refresh copy of the December 15 source](https://github.com/developing-today/code/blob/c5b9bde39080c48fd8ef3c0558269fcf60c7d813/pkgs/id/book/research/evidence/issue-map.json) preserves both cohorts before this refresh. Use the December 24 inventory for current dependencies and priorities.
+
+### Open dependencies on December 24
+
+Arrows run from prerequisite to dependent. The diagrams cover all **17** open native `blockedBy` links into ID. Fourteen are internal. [#1087](https://github.com/developing-today/code/issues/1087), [#1088](https://github.com/developing-today/code/issues/1088), [#13411](https://github.com/developing-today/code/issues/13411) are prerequisites outside the four-label union. Parent links and suggested prerequisites in comments are excluded.
+
+**Runtime, hosting and storage**
+
+```mermaid
+flowchart LR
+  I10192["#10192 Lifecycle hooks"] --> I10214["#10214 Outbox recovery"]
+  I10192 --> I10267["#10267 Module exports"]
+  I15950["#15950 Hosted edge parity"] --> I10054["#10054 Shared worlds"]
+  I10054 --> I10665["#10665 Host trust boundary"]
+  I7572["#7572 Pool roster"] --> I7573["#7573 Read replicas"]
+  I7572 --> I7574["#7574 Multi-world admission"]
+  I7573 --> I7574
+  I19977["#19977 World cost"] --> I19978["#19978 CI gates"]
+```
+
+**Clients, identity and application delivery**
+
+```mermaid
+flowchart LR
+  I1087["#1087"] --> I1092["#1092 ID workload"]
+  I1088["#1088"] --> I1092
+  I2294["#2294 Grant service"] --> I2295["#2295 Vesting reconciler"]
+  I6285["#6285 Hosting v3"] --> I6286["#6286 Hosting v4"]
+  I6297["#6297 Native shells"] --> I6298["#6298 Hardware shells"]
+  I7938["#7938 Android client"] --> I21845["#21845 NFC preview"]
+  I13794["#13794 SAML conformance"] --> I13795["#13795 Service onboarding"]
+  I13411["#13411 Federated login"] --> I13796["#13796 SAML rollover"]
+  I26099["#26099 Seeded RNG"] --> I26157["#26157 Card deck"]
+```
+
+The only open dependency between sweep filings is [#26099](https://github.com/developing-today/code/issues/26099) blocking [#26157](https://github.com/developing-today/code/issues/26157). Three open ID issues have closed parents. [#19836](https://github.com/developing-today/code/issues/19836) sits under [#6305](https://github.com/developing-today/code/issues/6305), and [#19977](https://github.com/developing-today/code/issues/19977) and [#19978](https://github.com/developing-today/code/issues/19978) sit under [#6307](https://github.com/developing-today/code/issues/6307).
+
+### Repository graph and scope
+
+The December 24 inventory includes the complete open issue numbers, parent pairs and blocker pairs. GitHub GraphQL returned 1,733 distinct open issues across 18 pages between 22:10:35 and 22:10:56 UTC. Each page reported the same total. All label and blocker lists were complete. A topological sort placed all 1,733 nodes across 252 open native dependency links, with **zero cycles** and no open external blockers. Of 1,209 issues without a native parent, 1,179 also have no open native blocker. These figures include standalone work. The December 15 wiring counts below describe a different population.
+
+The following sections preserve earlier decisions and point-in-time inventories. Recheck GitHub before taking work.
+
 ## December 15 Astra backlog sweep (`2026-12-15`)
 
 **Live census refresh (`2026-12-15`):** the pre-sweep census counted **1,745 open issues** repo-wide. The Astra backlog sweep then filed **288 new issues** under Focus Epic [#20785](https://github.com/developing-today/code/issues/20785); the post-sweep `verify-dag` run records **2,038 open issues** and **0 cycles** (Tarjan SCC, pre and post). Per-issue rows for the 288 new issues are in the [issue-map evidence](evidence/issue-map.json) (entries carry `sweep: astra-2026-12-15`, keyed by issue `number` with title, wave and parent); this section is the rollup only.
@@ -273,7 +339,7 @@ The order honors urgent repairs, then the requested app and platform milestones 
 
 The following sections retain the prior dated observations.
 
-The December 7 issue census and dependency map for the ID programme in `developing-today/code` was captured via read-only GitHub REST + GraphQL through `fleet gh` at **2026-12-07T05:05Z** (lane 2226-J census, December 6, 2026 Central). It supersedes the 2026-11-30T10:26:14Z census recorded in the previous edition of this chapter. The retired November 23 duplicate ID issue map and delta chapters remain retired; historical November 23 routing assignments remain preserved in [Route each open issue to its next proof](roadmap-routing.md) alongside its SHA-256-pinned archival JSON (`evidence/issue-map.json`). [Download the complete record](evidence/current-issues.json).
+The December 7 issue census and dependency map for the ID programme in `developing-today/code` was captured via read-only GitHub REST + GraphQL through `fleet gh` at **2026-12-07T05:05Z** (lane 2226-J census, December 6, 2026 Central). It supersedes the 2026-11-30T10:26:14Z census recorded in the previous edition of this chapter. The retired November 23 duplicate ID issue map and delta chapters remain retired; historical November 23 routing assignments remain preserved in [Route each open issue to its next proof](roadmap-routing.md) alongside the original source digest recorded there. [Download the complete record](evidence/current-issues.json).
 
 ## Membership census (`2026-12-07T05:05Z`)
 

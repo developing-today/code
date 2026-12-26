@@ -142,6 +142,38 @@ HiddenView := {}.{
             Err(RevealMismatch)
         }
 
+    ## Commit a whole table at once (#26103): every seat's salt must meet
+    ## the `commit_checked` floor, or no commitment is produced at all —
+    ## a partially-committed table would let the uncommitted seats adapt.
+    commit_checked_all : List({ salt : List(U8), payload : List(U8) }), (List(U8) -> List(U8)) -> Try(List(Commitment), [SaltTooShort])
+    commit_checked_all = |entries, hash|
+        List.fold(entries, Ok([]), |acc, entry|
+            match acc {
+                Err(err) => Err(err)
+                Ok(done) => match commit_checked(entry.salt, entry.payload, hash) {
+                    Ok(commitment) => Ok(List.append(done, commitment))
+                    Err(err) => Err(err)
+                }
+            })
+
+    ## Reveal a whole table at once: payloads come back only when every
+    ## seat verifies against its commitment, in seat order. A count
+    ## mismatch or any single mismatch reveals nothing.
+    reveal_all : List(Commitment), List(List(U8)), (List(U8) -> List(U8)) -> Try(List(List(U8)), [RevealMismatch])
+    reveal_all = |commitments, payloads, hash|
+        if List.len(commitments) != List.len(payloads) {
+            Err(RevealMismatch)
+        } else {
+            List.fold_with_index(commitments, Ok([]), |acc, commitment, seat|
+                match acc {
+                    Err(err) => Err(err)
+                    Ok(done) => match reveal(commitment, List.get(payloads, seat) ?? [], hash) {
+                        Ok(payload) => Ok(List.append(done, payload))
+                        Err(err) => Err(err)
+                    }
+                })
+        }
+
     frame_commitment : List(U8), List(U8) -> List(U8)
     frame_commitment = |salt, payload|
         List.concat(

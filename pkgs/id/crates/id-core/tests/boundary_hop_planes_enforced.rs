@@ -33,7 +33,7 @@ fn world_membership_requires_both_storage_and_processing_hop_planes() {
             minimum_assurance: BoundaryAssurance::OrgAttested,
             accepted_sources: BTreeSet::new(),
         },
-        enforcement: [EnforcementPoint::WorldMembership].into_iter().collect(),
+        enforcement: std::iter::once(EnforcementPoint::WorldMembership).collect(),
         failure: FailureBehaviour::Deny,
         data_ref: None,
         enabled: true,

@@ -4,7 +4,7 @@
 - **Track / Cells**: Track A (`A847-A849`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Robert C. Prim, *Shortest Connection Networks And Some Generalizations*, Bell System Technical Journal, Vol. 36, No. 6 (November 1957), pp. 1389--1401 (DOI: `10.1002/j.1538-7305.1957.tb01515.x`): https://archive.org/details/bstj36-6-1389
+  - Robert C. Prim, _Shortest Connection Networks And Some Generalizations_, Bell System Technical Journal, Vol. 36, No. 6 (November 1957), pp. 1389--1401 (DOI: `10.1002/j.1538-7305.1957.tb01515.x`): https://archive.org/details/bstj36-6-1389
   - Semantic Scholar bibliographic record: https://www.semanticscholar.org/paper/Shortest-connection-networks-and-some-Prim/db805efb78d46588b5b45f1fd6487ece13e59e38
 
 ## Overview

@@ -21,7 +21,14 @@ function el(tag, text, attrs = {}) {
 }
 
 function link(href, text) {
-  return el("a", text, {href, target:"_blank", rel:"noopener noreferrer"});
+  let external = false;
+  try {
+    const parsed = new URL(href, location.origin);
+    external = parsed.origin !== location.origin || !parsed.pathname.startsWith("/try/");
+  } catch {
+    external = !String(href || "").startsWith("/try/");
+  }
+  return el("a", text, external ? {href, target:"_blank", rel:"noopener noreferrer"} : {href});
 }
 
 function row(item, origin, showRoom, showSubject, profiles) {
@@ -158,7 +165,7 @@ function mount(button) {
       });
       if (pending !== request || !dialog.open || !enabled()) return;
       if (mine && (response.status === 401 || response.status === 403)) {
-        status.replaceChildren(link("/try/store/?signin=1", "Sign in on Launchpad ↗"), " then refresh to see your public activity.");
+        status.replaceChildren(link("/try/store/?signin=1", "Sign in on Launchpad"), " then refresh to see your public activity.");
         return;
       }
       if (!response.ok) throw new Error("Unavailable feed");
@@ -178,7 +185,7 @@ function mount(button) {
       older.disabled = !Number.isSafeInteger(next) || next <= 0 ||
         (pages.length > 0 && next >= pages.at(-1));
       pager.hidden = newer.disabled && older.disabled;
-      status.textContent = rows.length ? "Page " + (pages.length + 1) + " · Newest first · Opens in a new tab" :
+      status.textContent = rows.length ? "Page " + (pages.length + 1) + " · Newest first" :
         !older.disabled ? "No matches in this range. Choose Older to keep looking." :
         pages.length ? "No older activity." : "No public activity here yet.";
       if (paging && rows.length) list.focus();

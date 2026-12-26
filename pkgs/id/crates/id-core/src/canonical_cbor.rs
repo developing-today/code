@@ -434,23 +434,27 @@ impl<'a> Reader<'a> {
                     return Err(CborError::UnexpectedEof);
                 }
                 let mut entries: Vec<(Value, Value)> = Vec::with_capacity(len as usize);
-                let mut previous_key_bytes: Option<Vec<u8>> = None;
+                // Compare the encoded input spans directly; copying each key
+                // into a Vec adds work without changing the bytes being checked.
+                let mut previous_key_range: Option<(usize, usize)> = None;
                 for _ in 0..len {
                     let key_start = self.pos;
                     let key = self.value_inner(depth + 1)?;
                     if !matches!(key, Value::Text(_) | Value::UInt(_) | Value::Int(_)) {
                         return Err(CborError::InvalidMapKey);
                     }
-                    let key_bytes = self.bytes[key_start..self.pos].to_vec();
-                    if let Some(previous) = &previous_key_bytes {
-                        if key_bytes == *previous {
+                    let key_end = self.pos;
+                    if let Some((previous_start, previous_end)) = previous_key_range {
+                        let previous = &self.bytes[previous_start..previous_end];
+                        let current = &self.bytes[key_start..key_end];
+                        if current == previous {
                             return Err(CborError::DuplicateKey);
                         }
-                        if key_bytes < *previous {
+                        if current < previous {
                             return Err(CborError::KeysOutOfOrder);
                         }
                     }
-                    previous_key_bytes = Some(key_bytes);
+                    previous_key_range = Some((key_start, key_end));
                     let val = self.value_inner(depth + 1)?;
                     entries.push((key, val));
                 }

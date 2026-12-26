@@ -333,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn judge_intent_enforces_staleness_and_denied_predicates() {
+    fn judge_intent_enforces_staleness_and_denied_predicates() -> Result<(), String> {
         let host = HostedWorldFixture::new();
         host.append(vec![JournalDelta::Upsert {
             position: 0,
@@ -352,8 +352,7 @@ mod tests {
             },
         }
         .to_input_frame();
-        let admitted =
-            judge_intent(&journal, &denied, &fresh_frame).expect("fresh intent admitted");
+        let admitted = judge_intent(&journal, &denied, &fresh_frame)?;
         assert_eq!(admitted.id(), "entity-ada");
         assert!(admitted.is_upsert());
 
@@ -365,7 +364,9 @@ mod tests {
             },
         }
         .to_input_frame();
-        let stale_err = judge_intent(&journal, &denied, &stale_frame).unwrap_err();
+        let Err(stale_err) = judge_intent(&journal, &denied, &stale_frame) else {
+            return Err("stale intent was admitted".to_owned());
+        };
         assert!(stale_err.contains("stale"));
 
         let denied_frame = crate::intent::Intent {
@@ -377,7 +378,10 @@ mod tests {
             },
         }
         .to_input_frame();
-        let denied_err = judge_intent(&journal, &denied, &denied_frame).unwrap_err();
+        let Err(denied_err) = judge_intent(&journal, &denied, &denied_frame) else {
+            return Err("intent with a denied predicate was admitted".to_owned());
+        };
         assert!(denied_err.contains("denied predicate"));
+        Ok(())
     }
 }

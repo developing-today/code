@@ -27,5 +27,5 @@ fn sanctions_boundary_rejects_empty_required_fields() {
     );
     let ok = SanctionsBoundary::new("list".into(), scope, "appeal".into()).unwrap();
     assert_eq!(ok.list_id, "list");
-    assert!(!format!("{}", SanctionsError::EmptyScope).is_empty());
+    assert_ne!(format!("{}", SanctionsError::EmptyScope), "");
 }

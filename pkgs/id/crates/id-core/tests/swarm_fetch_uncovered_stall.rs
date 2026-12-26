@@ -26,5 +26,5 @@ async fn pre_existing_uncovered_gap_stops_driver_before_issuing_waves() {
     assert!(!stats.complete);
     assert_eq!(stats.waves, 0);
     assert_eq!(stats.verified_groups, 0);
-    assert!(provenance.is_empty());
+    assert_eq!(provenance, [] as [std::string::String; 0]);
 }

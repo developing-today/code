@@ -1,6 +1,6 @@
 # Twitter / Microblog
 
-Multi-platform Roc microblog feed with 280 Unicode scalar posts, replies, quotes, JSON-only polls, viewer petnames, and ATProto DID/handle verification (`core/App.roc`).
+Multi-platform Roc microblog feed with capped-length Unicode scalar posts, replies, quotes, JSON-only polls, viewer petnames, and ATProto DID/handle verification (`core/App.roc`).
 
 ## Host & Manifest Contract
 
@@ -11,16 +11,17 @@ From `app.toml`:
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["feed", "stream.post"]`
-- **Wants & tests:** `wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"` in `core/App.roc` (subscribes to `"feed"`; emits no `"stream.post"` requests; covered by 3 inline `expect` tests)
+- **Wants & tests:** `wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"` in `core/App.roc` (subscribes to `"feed"`; emits no `"stream.post"` requests; covered by 9 inline `expect` tests (including button-only challenge win/lose to completion, junk-input refusal, forged-snapshot rejection, and snapshot round-trip / legacy restore))
 - **Adapter build outputs:** `program/twitter.wasm`, `web/twitter-web.wasm`, and `stdio/twitter-stdio`
 
 ## Capabilities & Implementation Notes
 
-- **Posts, Replies & Quotes:** Enforces a `<= 280` Unicode scalar cap (`outcome = "refused-oversize"` above 280, `"bad_args"` when empty, `"posted"` on success). Empty `id` auto-generates `tw-<seq>` and empty `author` defaults to `"anon"`. Quote posts store `quote_of` (no source digest is stored).
-- **Polls (JSON-only in-memory):** `kind = "poll"` and `kind = "vote"` update `model.polls` via JSON commands (`outcome = "poll-created"` / `"voted"`), but polls are not currently exposed in `roc-stdio` line commands, rendered in `view`, or serialized in `records` / `snapshot` / `restore` (`restore` resets `polls` to `[]`).
+- **Posts, Replies & Quotes:** Enforces a Unicode scalar cap (`outcome = "refused-oversize"` above the cap, `"bad_args"` when empty, `"posted"` on success; the cap itself is a challenge answer, so it is not stated here). Empty `id` auto-generates an id and empty `author` defaults to a generic name. Duplicate ids are refused (`"duplicate-id"`) and replies/quotes must target an existing post (`"unknown-target"`). Quote posts store `quote_of` (no source digest is stored).
+- **Polls (JSON-only in-memory):** `kind = "poll"` (non-empty question, at least two non-empty options) and `kind = "vote"` (existing poll, in-range option) update `model.polls` via JSON commands (`outcome = "poll-created"` / `"voted"`, junk is `"bad_args"` and mutates nothing), but polls are not currently exposed in `roc-stdio` line commands, rendered in `view`, or serialized in `records` / `snapshot` / `restore` (`restore` resets `polls` to `[]`).
 - **Viewer Petnames:** Per-`(viewer, target_did)` overrides (`outcome = "petname-set"`, `"bad_args"` if `target_did` or `petname` is empty; empty `viewer` defaults to `"guest"`). Semantic `view` resolves displayed author names for viewer `"guest"`.
-- **ATProto DID/Handle Verification:** Requires `did:` prefix and `sig_valid = true` (`outcome = "atproto-rejected"` otherwise) and strictly increasing `rev` when updating an existing DID (`outcome = "atproto-non-monotonic-rev"` when `rev <= prev_rev` and `prev_rev > 0`; `"atproto-verified"` on success).
-- **Semantic UI & Stdio:** Renders Semantic JSON v1 (`Ui.render_json`) with a compose form, timeline cards, verified DID list, and status bar, plus an escape-free `roc-stdio` line CLI.
+- **ATProto DID/Handle Verification:** Requires a well-formed DID, a non-empty handle, `rev >= 1`, and `sig_valid = true` (`outcome = "atproto-rejected"` otherwise) and strictly increasing `rev` when updating an existing DID (a distinct outcome on a stale rev; `"atproto-verified"` on success).
+- **Semantic UI & Stdio:** Renders Semantic JSON v1 (`Ui.render_json`) with a compose form, timeline cards, verified DID list, and status bar, plus an escape-free `roc-stdio` line CLI. The view/HUD declare a verbatim, state-aware `Buttons: [...]` row — only currently-valid commands, exactly as typed (idle: `challenge`/`timeline`/`help`/`reset`; playing: `answer 1`-`answer 4`, `hint` until spent, `help`, `challenge off`; game over: `next`/`challenge off`/`help`) — and the form buttons/actions mirror it, so the host default-controls deck, text box, and Quake terminal all drive the same commands.
+- **Challenge mode:** `challenge` starts/resumes a 6-round quiz about this app's own commands and behaviour (question topics/answers are deliberately not listed here or in `help`). GOAL: win at least 4/6 to bank your score and advance a level; clear Lv5 to champion. The session seed plus attempt number draw 6 of 12 questions and rotate answer positions, so layouts are not memorisable and restarting rerolls them. Answer with `answer <n>` or a bare `1`-`4`; correct answers score by round plus level/streak bonuses; `hint` costs 25 per level once per round; a wrong answer costs 1 life (3 lives, 2 at Lv4-5) and 25 per extra level; the HUD warns `DANGER: last life` (and must-win-every-round when that applies) and shows an S/A/B/C grade on a win (every grade reachable). After game over, `next` banks a win into the next level (Lv5 win: champion season back at Lv1, banked kept, capped) while a loss retries the same level without banking; `challenge off` or `quit` exits keeping level and banked score, `challenge` during/after a run never restarts it, and `reset` is locked during a run. Existing posts/petnames/identities are untouched by play. Idle records/snapshots stay byte-identical to the pre-existing format and legacy snapshots restore exactly.
 
 ## Commands
 
@@ -29,10 +30,11 @@ From `app.toml`:
 Every call increments `events` and records `last_participant` and `last_payload`; `pid == 0` returns immediately without applying commands. For `pid != 0`, `update` tries JSON decoding first and falls back to line commands on non-JSON input:
 
 - `{"kind":"post"|"reply"|"quote","id":"<opt>","author":"<opt>","body":"<text>","reply_to":"<opt>","quote_of":"<opt>"}`
-- `{"kind":"poll","question":"<text>","options":["<label>",...]}` (assigns `poll-<n>`)
-- `{"kind":"vote","poll_id":"<id>","option":<0-based-u64>}`
+- `{"kind":"poll","question":"<text>","options":["<label>",...]}` (assigns a poll id)
+- `{"kind":"vote","poll_id":"<id>","option":<u64>}`
 - `{"kind":"petname","viewer":"<opt>","target_did":"<did>","petname":"<name>"}`
 - `{"kind":"verify_did"|"atproto_verify","did":"<did>","handle":"<handle>","rev":<u64>,"sig_valid":<bool>}`
+- `{"kind":"challenge"|"hint"|"next"|"reset"}` (`{"kind":"challenge","arg":"off"}` exits), and `{"kind":"answer","answer":<1-4>}` (or `"n"`) — challenge mode (below)
 
 ### Escape-Free `roc-stdio` Line CLI (`stdio_program`)
 
@@ -44,15 +46,21 @@ Initial reply is `READY twitter posts=0`:
 - `petname <did> <name>` — Set petname for viewer `"guest"` (`PETNAME did=<did> name=<name>`).
 - `verify <did> <handle>` — Verify DID at `rev = 1`, `sig_valid = true` (`VERIFIED did=<did> handle=<handle> outcome=<outcome>`).
 - `timeline` / `list` — Summary counts (`TIMELINE posts=<n> identities=<n>`).
-- `help` — Print command summary.
-- `quit` — Set `outcome = "quit"` and emit `BYE`.
-- Unknown commands emit `ERR: unknown_command`.
+- `challenge` — Start/resume the 6-round quiz at your saved level (shows the HUD if a run is already in play or over; never restarts/wipes a run).
+- `answer <n>` / bare `1`-`4` — Answer the current question (wrong: −1 life, advance).
+- `hint` — Show this round's hint, −25 points per level, once per round.
+- `next` — After game over: bank a win into the next level, or retry the same level after a loss (score not banked).
+- `challenge off` — Exit challenge mode keeping level/banked (as does `quit` during a run).
+- `reset` — Idle only (locked during a run): clear posts, petnames, identities and challenge progression; seed/attempt are kept so layouts do not repeat.
+- `help` — Print command summary (including challenge rules).
+- `quit` — Exit challenge mode if a run is active/over; otherwise set `outcome = "quit"` and emit `BYE`.
+- Unknown commands, capitalised commands, and control commands with wrong argument counts emit `ERR: unknown_command` (with the live HUD during a run) and mutate nothing; empty/orphan/duplicate posts and other junk likewise reply `ERR: ...` without mutating state.
 
 ## Records, Snapshot & Restore
 
-- `records` emits `{"app_id":"twitter","events":<u64>,"last_participant":<u64>,"last_payload":<str>,"outcome":<str>,"posts":[...],"petnames":[...],"identities":[...]}`.
-- `snapshot` emits versioned JSON `{"v":"TW1","events":<u64>,"lp":<u64>,"pl":<str>,"outcome":<str>,"posts":[...],"petnames":[...],"identities":[...]}`.
-- `restore` validates `"v" == "TW1"` and reconstructs `posts`, `petnames`, `identities`, and counters (with `polls: []` and `stdio_reply: "READY twitter"`); malformed JSON or wrong version falls back to `init(0)`.
+- `records` emits `{"app_id":"twitter","events":<u64>,"last_participant":<u64>,"last_payload":<str>,"outcome":<str>,"posts":[...],"petnames":[...],"identities":[...],"challenge":{...}}` — byte-identical to the pre-existing format while never played; once a run exists the challenge object gains `"correct"`/`"attempt"`/`"hints"` counts.
+- `snapshot` emits versioned JSON `{"v":"TW1","events":<u64>,"lp":<u64>,"pl":<str>,"outcome":<str>,"posts":[...],"petnames":[...],"identities":[...]}` — byte-identical to the legacy form while never played with seed 0; otherwise, additive flat `ch_set`/`ch_round`/`ch_score`/`ch_banked` (signed, as strings)/`ch_tries`/`ch_streak`/`ch_hint`/`ch_active`/`ch_correct`/`ch_over`/`ch_won`/`ch_msg`/`ch_seed`/`ch_attempt`/`ch_hints`/`sr` fields encode the full challenge state (also present when only seed/attempt are non-zero).
+- `restore` validates `"v" == "TW1"` and reconstructs `posts`, `petnames`, `identities`, and counters (with `polls: []`), dropping forged/duplicate/oversize domain rows; legacy snapshots without `ch_*` fields restore unchanged with the challenge idle, challenge snapshots round-trip exactly, internally inconsistent or out-of-range challenge state (level, rounds/correct/lives, won flag, score/banked caps, forged banner text) is dropped to idle while domain rows survive, the stored reply is derived rather than trusted, and malformed JSON or wrong version falls back to `init(0)`.
 
 ## Build & Test
 

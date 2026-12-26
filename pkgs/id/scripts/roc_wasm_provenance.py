@@ -2,7 +2,10 @@
 
 Receipt schema 2 (#26108) also records the source entry's name and SHA-256,
 so a bundle names what was compiled, not only what compiled it. Schema 1
-receipts (compiler + artifact only) remain checkable.
+receipts (compiler + artifact only) remain checkable. ``check --source
+ENTRY.roc`` additionally verifies that recorded source against the actual
+entry file (name and digest); a schema 1 receipt has no source to verify
+against, so combining it with ``--source`` fails closed.
 
 Operator script argument contract (#3352): every argument is declared and
 validated strictly with ``allow_abbrev=False`` before resolving tools or
@@ -141,8 +144,20 @@ def read_receipt(bundle):
     return data
 
 
-def check(compiler, pin, bundle):
+def source_identity(entry):
+    if entry.suffix != ".roc" or not entry.is_file():
+        raise ValueError("source entry must be a regular .roc source file")
+    return {"name": entry.name, "sha256": digest(entry)}
+
+
+def check(compiler, pin, bundle, source=None):
     data = read_receipt(bundle)
+    if source is not None:
+        if data["schema"] != 2:
+            raise ValueError("receipt schema 1 does not record a source entry; "
+                             "cannot verify --source")
+        if source_identity(source) != data["source"]:
+            raise ValueError("source entry name or SHA-256 differs from receipt")
     if data["compiler"]["version"] != pin:
         raise ValueError("Roc compiler version in receipt differs from pin")
     if data["compiler"] != compiler_identity(compiler, pin):
@@ -177,6 +192,8 @@ def parse_args(argv=None):
     compile_app.add_argument("--wasm-memory", type=memory_value)
     verify = actions.add_parser("check", allow_abbrev=False)
     verify.add_argument("bundle", type=nonempty_path)
+    verify.add_argument("--source", type=nonempty_path,
+                        help="also verify the receipt's source entry against this .roc file")
     verify.add_argument("--json", action="store_true", help="emit the verified receipt as JSON")
     args = parser.parse_args(argv)
     if not args.roc.strip() or "\x00" in args.roc:
@@ -193,7 +210,7 @@ def main(argv=None):
             record = build(roc, pin, args.entry, args.bundle, args.wasm_memory)
             print(f"Built {args.bundle / ARTIFACT} with Roc {record['compiler']['version']}")
         else:
-            record = check(roc, pin, args.bundle)
+            record = check(roc, pin, args.bundle, source=args.source)
             if args.json:
                 print(json.dumps(record, sort_keys=True))
             else:

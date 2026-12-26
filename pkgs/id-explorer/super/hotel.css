@@ -8,6 +8,11 @@
   --ink: #18132c;
   --hot: #ffba68;
   --mint: #7bf6d1;
+  --id-bg: #18132c;
+  --id-surface: #201933;
+  --id-ink: #fff3d8;
+  --id-accent: #7bf6d1;
+  --id-border: #72618c;
 }
 * {
   box-sizing: border-box;
@@ -25,12 +30,15 @@ body {
   inset: 0;
   width: 100%;
   height: 100%;
-  outline: 0;
   touch-action: none;
+}
+#world:focus:not(:focus-visible) {
+  outline: 0;
 }
 button,
 input,
 select,
+textarea,
 a {
   font: inherit;
   color: inherit;
@@ -70,7 +78,7 @@ input:focus-visible,
 a:focus-visible {
   outline: 3px solid var(--hot);
 }
-a {
+a:where(:not(#id-appearance *)) {
   color: var(--mint);
 }
 #hud,
@@ -161,6 +169,47 @@ small {
   font-weight: 600;
   max-width: min(72vw, 280px);
 }
+#motion-note[data-alarm="1"] {
+  background: #61121df2;
+  border-color: #ff6b6b;
+  color: #fff2d6;
+  font-weight: 700;
+}
+#admin {
+  border-color: #ffb361;
+  color: #fff0c4;
+}
+.super-admin .admin-section {
+  border-top: 1px solid #4e4268;
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.super-admin .admin-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.super-admin .admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.super-admin .admin-num {
+  width: 6.5em;
+}
+.super-admin .admin-status {
+  color: #78f0bd;
+  min-height: 1.2em;
+}
+.super-room-select {
+  margin: 8px 0;
+  padding: 8px 0;
+  border-top: 1px solid #4e4268;
+  border-bottom: 1px solid #4e4268;
+}
 #spoken {
   position: fixed;
   width: 1px;
@@ -180,13 +229,15 @@ small {
   user-select: none;
   -webkit-touch-callout: none;
 }
-#hud button {
+#hud button,
+#controls #talk {
   display: flex;
   gap: 7px;
   min-width: 44px;
   padding: 9px;
 }
 #hud svg,
+#controls #talk svg,
 #commands svg,
 #stick svg {
   fill: none;
@@ -393,7 +444,7 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
     position: static;
     order: 3;
     flex: 1 1 100%;
-    min-height: 40px;
+    min-height: 44px;
     padding: 6px 12px;
     font-size: 14px;
   }
@@ -418,6 +469,10 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
 #controls[data-pad="on"] {
   display: flex;
 }
+#pad-toggle[aria-pressed="true"] {
+  border-color: var(--mint);
+  color: var(--mint);
+}
 @media (max-width: 580px) {
   #hud > .sign {
     flex: 1 1 0;
@@ -440,26 +495,80 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
     display: none;
   }
 }
-@media (max-width: 384px), (max-height: 520px) {
-  #controls[data-size="large"] {
-    --pad: 124px;
-    --key: 60px;
-    --action: 84px;
+@media (max-width: 480px) {
+  #hud {
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    top: max(8px, env(safe-area-inset-top));
+    gap: 4px;
+  }
+  .sign {
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 10px;
+  }
+  .sign b {
+    font-size: 14px;
+    letter-spacing: 0.5px;
+  }
+  .sign strong {
+    font-size: 14px;
+  }
+  .sign small {
+    font-size: 11px;
+  }
+  #hud button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 6px 8px;
+    border-radius: 11px;
+  }
+  #hint {
+    top: calc(max(8px, env(safe-area-inset-top)) + 60px);
+    padding: 5px 10px;
+    font-size: 12px;
+    max-width: calc(100vw - 16px);
+  }
+  #hud:has(#recover:not([hidden])) ~ #hint {
+    top: calc(116px + env(safe-area-inset-top));
   }
   #controls {
-    --pad: 116px;
-    --key: 53px;
-    --action: 78px;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(10px, calc(env(safe-area-inset-bottom) + 6px));
+  }
+  #controls button {
+    font-size: 11px;
+  }
+}
+@media (max-width: 480px), (max-height: 520px) {
+  #controls[data-size="compact"] {
+    --pad: 96px;
+    --key: 44px;
+    --action: 64px;
+    --gutter: 6px;
+  }
+  #controls[data-size="large"] {
+    --pad: 124px;
+    --key: 58px;
+    --action: 82px;
+    --gutter: 8px;
+  }
+  #controls {
+    --pad: 108px;
+    --key: 50px;
+    --action: 72px;
+    --gutter: 7px;
   }
 }
 @media (max-width: 328px), (max-height: 330px) {
   #controls,
   #controls[data-size="large"] {
-    --pad: 104px;
-    --key: 48px;
-    --action: 72px;
-    --gutter: 8px;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    --pad: 98px;
+    --key: 44px;
+    --action: 68px;
+    --gutter: 6px;
+    bottom: max(8px, env(safe-area-inset-bottom));
   }
 }
 #compose {
@@ -547,7 +656,7 @@ iframe {
 }
 #panel.cabinet-mode > header {
   padding: 4px 10px;
-  min-height: 36px;
+  min-height: 44px;
   flex-shrink: 0;
 }
 #panel.cabinet-mode #content {
@@ -592,7 +701,7 @@ iframe {
     position: static;
     order: 3;
     flex: 1 1 100%;
-    min-height: 40px;
+    min-height: 44px;
     padding: 6px 12px;
     font-size: 14px;
   }
@@ -838,8 +947,8 @@ iframe {
   text-overflow: ellipsis;
 }
 .goto-banner-close {
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0 6px;
   border-radius: 999px;
   border: 1px solid #72618c88;
@@ -868,15 +977,20 @@ body:has(#compose:not([hidden])) .goto-banner {
   text-decoration: none;
   white-space: nowrap;
 }
-#panel.game-view > header a.cabinet-watch-runs:hover,
 #panel.game-view > header a.cabinet-watch-runs:focus-visible {
   text-decoration: underline;
+}
+@media (hover: hover) {
+  #panel.game-view > header a.cabinet-watch-runs:hover {
+    text-decoration: underline;
+  }
 }
 .cabinet-drawer-runs {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   margin-left: auto;
-  padding: 4px 10px;
+  padding: 0 10px;
   border: 1px solid var(--hot);
   border-radius: 8px;
   font-size: 13px;
@@ -942,7 +1056,7 @@ body:has(#compose:not([hidden])) .goto-banner {
   accent-color: var(--mint);
 }
 #layout-editor button {
-  min-height: 42px;
+  min-height: 44px;
   padding: 0;
   font-size: 12px;
 }
@@ -962,11 +1076,26 @@ body:has(#compose:not([hidden])) .goto-banner {
   opacity: 0.45;
 }
 
-/* Keep the actual game at viewport size when opening a cabinet. */
+/* Keep the actual game at viewport size when opening a cabinet. Opening an
+   app defaults to cabinet fullscreen (dialog fills the viewport, native
+   fullscreen on the dialog when available). .cabinet-windowed is the
+   cabinet-level window state inside Super: inset with Super visible around
+   it, independent of whether Super itself is fullscreen. */
 #panel.game-view.framed {
   padding: 0;
   width: 100vw;
 }
+#panel.game-view.cabinet-windowed {
+  inset: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  width: auto;
+  height: auto;
+  border: 1px solid #53456c;
+  border-radius: 16px;
+  box-shadow: 0 18px 60px #000a;
+}
+/* Side rail: floating …/X tab, draggable by its grip, dockable to either
+   edge; vertical position persists (inline top from cabinet.mjs). */
 #panel.game-view.framed > header {
   position: absolute;
   top: 30%;
@@ -976,19 +1105,42 @@ body:has(#compose:not([hidden])) .goto-banner {
   padding: 0;
   border-radius: 15px 0 0 15px;
   background: #100e20af;
+  z-index: 5;
 }
-#panel.game-view.framed:not(.tools-open) > header > :not(.cabinet-tools, #exit),
-#panel.game-view.framed > header > :is(h2, img, a),
+#panel.game-view.framed.rail-left > header {
+  right: auto;
+  left: env(safe-area-inset-left);
+  border-radius: 0 15px 15px 0;
+}
+#panel.game-view.framed .cabinet-rail-grip {
+  cursor: grab;
+  touch-action: none;
+  color: #9d94c4;
+  font-size: 16px;
+  min-height: 32px;
+}
+#panel.game-view.framed .cabinet-rail-grip:active {
+  cursor: grabbing;
+}
+#panel.game-view.framed.tools-open .cabinet-rail-grip,
+#panel.game-view:not(.framed) .cabinet-rail-grip {
+  display: none;
+}
+#panel.game-view.framed:not(.tools-open) > header > :not(.cabinet-tools, .cabinet-finished, #exit),
+#panel.game-view.framed:not(.tools-open) > header > :is(h2, img, a),
 #panel.game-view:not(.framed) .cabinet-tools {
   display: none;
 }
 #panel.game-view.framed.tools-open > header {
-  top: max(4px, env(safe-area-inset-top));
+  top: max(4px, env(safe-area-inset-top)) !important;
   flex-direction: row;
   flex-wrap: wrap;
   justify-content: end;
   background: #18132cf7;
   border-radius: 14px;
+}
+#panel.game-view.framed.rail-left.tools-open > header {
+  justify-content: start;
 }
 #panel.game-view > header button {
   min-height: 44px;
@@ -1018,4 +1170,281 @@ body:has(#compose:not([hidden])) .goto-banner {
   display: block;
   padding: 12px 0;
   border-top: 1px solid #53456c;
+}
+
+.cabinet-score-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.cabinet-score-tabs :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 10px;
+}
+.cabinet-scores h3 {
+  margin: 16px 0 6px;
+  color: var(--mint);
+  font-size: 1rem;
+}
+.cabinet-scores button.cabinet-score-row {
+  width: 100%;
+  text-align: start;
+  margin-top: 4px;
+  padding-inline: 10px;
+}
+#panel.game-view.framed .cabinet-finished {
+  color: var(--mint);
+}
+#profile {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  max-width: 168px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+#profile .profile-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #332955;
+  color: var(--mint);
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+#profile .profile-avatar img {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+#profile .profile-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (max-width: 430px) {
+  #profile .profile-name {
+    display: none;
+  }
+  #profile {
+    padding: 4px 8px;
+  }
+}
+.profile-card-summary {
+  padding: 8px 0;
+}
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 10px;
+}
+.profile-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--mint);
+  color: var(--mint);
+  text-decoration: none;
+  font-weight: 600;
+}
+.profile-linked-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+.profile-linked-list li {
+  padding: 10px 0;
+  border-top: 1px solid #53456c;
+}
+.cabinet-viewer-rank,
+.cabinet-total-players {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #221c3b;
+  border: 1px solid var(--mint);
+  color: #fff4df;
+  font-weight: 600;
+}
+.cabinet-replay-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  background: #141024;
+  padding-top: env(safe-area-inset-top);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+}
+.cabinet-replay-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  padding: 4px 10px;
+  background: #18132cf7;
+  border-bottom: 1px solid #53456c;
+}
+.cabinet-replay-bar strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--hot);
+}
+.cabinet-replay-close {
+  min-height: 44px;
+  min-width: 68px;
+  padding: 0 14px;
+  flex-shrink: 0;
+}
+.cabinet-replay-sheet iframe {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  background: #0d1823;
+}
+
+/* Keep Super's dark-indigo chrome and links readable when community/appearance.css
+   is injected after hotel.css with a light Launchpad theme (paper, meadow, sky, ink). */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  background-color: #18132c;
+  color: #fff3d8;
+}
+html[data-id-theme] body[data-shell-mode="super"],
+html[data-id-theme][data-id-theme] body {
+  --ink: #18132c;
+  background-color: #18132c;
+  color: #fff3d8;
+}
+html[data-id-theme]
+  body[data-shell-mode="super"]
+  :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]),
+html[data-id-theme][data-id-theme]
+  body
+  :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]) {
+  color: #18132c;
+}
+html[data-id-theme]
+  body[data-shell-mode="super"]
+  a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)),
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)) {
+  color: var(--mint);
+}
+html[data-id-theme] body[data-shell-mode="super"] :is(a.cabinet-watch-runs, a.cabinet-drawer-runs),
+html[data-id-theme][data-id-theme] body :is(a.cabinet-watch-runs, a.cabinet-drawer-runs) {
+  color: var(--hot);
+}
+html[data-id-theme] body[data-shell-mode="super"] a.active,
+html[data-id-theme][data-id-theme] body a.active {
+  color: #18132c;
+}
+#world:focus-visible,
+html[data-id-theme]
+  body[data-shell-mode="super"]
+  :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible,
+html[data-id-theme][data-id-theme]
+  body
+  :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible {
+  outline: 3px solid var(--hot);
+}
+#world:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Chat button lives near the bottom by default (Settings can move it to the top). */
+#controls #talk {
+  align-self: flex-end;
+  gap: 7px;
+  min-width: 44px;
+  padding: 9px;
+}
+
+/* Scoped Third-Party Credits & License Notices inside Super dialog panel. */
+[data-notices-panel] {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+[data-notices-panel] .notices-list {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+[data-notices-panel] .notice-item {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.6rem;
+  border: 1px solid #72618c;
+  border-radius: 10px;
+  background: #18132c;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+[data-notices-panel] .notice-meta,
+[data-notices-panel] .notice-note {
+  margin: 0.35rem 0 0;
+  color: #c3bcd5;
+}
+[data-notices-panel] .notice-spdx {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  background: #201933;
+  border: 1px solid #72618c;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+}
+[data-notices-panel] .notice-license-details {
+  margin-top: 0.4rem;
+  max-width: 100%;
+}
+[data-notices-panel] .notice-license-details > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+[data-notices-panel] .notice-license-text {
+  margin: 0.4rem 0 0;
+  padding: 0.5rem;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  max-height: 180px;
+  overflow-y: auto;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #120e22;
+  border: 1px solid #72618c;
+  border-radius: 6px;
+  font-size: 0.78rem;
 }

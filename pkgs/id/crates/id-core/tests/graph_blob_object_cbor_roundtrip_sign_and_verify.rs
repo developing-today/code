@@ -23,7 +23,7 @@ fn blob_object_cbor_roundtrip_and_verify_bytes() {
         media_type: "application/octet-stream".to_owned(),
         encryption: BlobEncryptionProfile::KeyedTenantAead { key_epoch: 3 },
         residency_scope: BlobResidencyScope::Scoped {
-            jurisdictions: ["eu-west".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+            jurisdictions: std::iter::once("eu-west".to_owned()).collect::<BTreeSet<_>>(),
         },
         metadata: Some(BlobMetadata {
             width: Some(640),

@@ -8,6 +8,8 @@ Model : {
     pearl : Bool,
     switched : Bool,
     tape : Str,
+    score : U64,
+    notice : Str,
 }
 
 Game := {}.{
@@ -59,15 +61,15 @@ spire = [
     "###########",
 ]
 
-enter : U64, Str -> Model
-enter = |room, tape| {
+enter : U64, Str, U64, Str -> Model
+enter = |room, tape, score, notice| {
     room: room, x: 1, y: 3,
     raised: Bool.False, pearl: Bool.False, switched: Bool.False,
-    tape: tape,
+    tape: tape, score: score, notice: notice,
 }
 
 init : U64 -> Model
-init = |_seed| enter(1, "")
+init = |_seed| enter(1, "", 0, "Reach B to lift the paths under ~")
 
 turns : Model -> U64
 turns = |m| List.len(Str.to_utf8(m.tape))
@@ -76,7 +78,7 @@ won : Model -> Bool
 won = |m| m.room == 3 and m.x == 9 and m.y == 3
 
 over : Model -> Bool
-over = |m| won(m) or turns(m) >= 144
+over = |m| won(m) or turns(m) >= 96
 
 bells : Model -> U64
 bells = |m| if m.raised { m.room } else { m.room - 1 }
@@ -112,7 +114,7 @@ tile = |m, x, y| {
 # spire the keeper must pass the first switch to reach the bell.
 recall : Model -> Model
 recall = |m|
-    if !m.raised { enter(m.room, m.tape) }
+    if !m.raised { enter(m.room, m.tape, m.score, "Back at the western arch") }
     else if m.room == 1 { { ..m, x: 3, y: 1 } }
     else if m.room == 2 { { ..m, x: 5, y: 5, switched: Bool.False } }
     else { { ..m, x: 7, y: 1, switched: Bool.True } }
@@ -124,13 +126,18 @@ step = |m, x, y| {
         m
     } else if ground == ">" {
         if !m.pearl or !m.raised { m }
-        else if m.room < 3 { enter(m.room + 1, m.tape) }
-        else { { ..m, x: x, y: y } }
+        else if m.room < 3 { enter(m.room + 1, m.tape, m.score, "Through the arch - a new chamber") }
+        else { { ..m, x: x, y: y, notice: "Three pearls home!" } }
     } else {
+        found = ground == "*" and !m.pearl
         {
             ..m, x: x, y: y,
             pearl: m.pearl or ground == "*",
             switched: if ground == "o" { !m.switched } else { m.switched },
+            score: if found { m.score + 100 } else { m.score },
+            notice: if found { "Pearl secured! +100 - carry it to >" }
+                else if ground == "o" { "Gates swap: + shut, - open" }
+                else { m.notice },
         }
     }
 }
@@ -142,7 +149,9 @@ act = |m, key|
     else if key == "s" { step(m, m.x, m.y + 1) }
     else if key == "a" { step(m, m.x - 1, m.y) }
     else if key == "d" { step(m, m.x + 1, m.y) }
-    else if key == "x" and tile(m, m.x, m.y) == "B" { { ..m, raised: Bool.True } }
+    else if key == "x" and tile(m, m.x, m.y) == "B" {
+        { ..m, raised: Bool.True, score: m.score + 50, notice: "Bell rung! +50 - sunken paths rise" }
+    }
     else if key == "z" { recall(m) }
     else { m }
 
@@ -160,6 +169,9 @@ rows = [0, 1, 2, 3, 4, 5, 6]
 
 cols : List(U64)
 cols = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+points : Model -> U64
+points = |m| m.score + (if won(m) { (96 - turns(m)) * 2 } else { 0 })
 
 hint : Model -> Str
 hint = |m|
@@ -183,8 +195,8 @@ view = |m| {
     })
     name = if m.room == 1 { "Salt Court" } else if m.room == 2 { "Cloister" } else { "Sea Spire" }
     water = 3 - bells(m)
-    left = 144 - turns(m)
-    "TIDAL ABBEY  ${m.room.to_str()}/3  ${name}\nWater ${water.to_str()}  Pearls ${pearls(m).to_str()}/3  Turns ${left.to_str()}${grid}\n${hint(m)}\no swaps + shut and - open gates\nwasd move   x ring   z checkpoint"
+    left = 96 - turns(m)
+    "TIDAL ABBEY  ${m.room.to_str()}/3  ${name}   ${points(m).to_str()} pts\nWater ${water.to_str()}  Pearls ${pearls(m).to_str()}/3  Tide turns ${left.to_str()}${grid}\n${m.notice}\n${hint(m)}\no swaps + shut and - open gates\nwasd move   x ring   z checkpoint"
 }
 
 layout : Model, U64, U64 -> Str
@@ -198,7 +210,7 @@ records = |m| {
     outcome = if won(m) { "won" } else if over(m) { "lost" } else { "in_progress" }
     water = 3 - bells(m)
     count = pearls(m).to_str()
-    "{\"room\":${m.room.to_str()},\"water\":${water.to_str()},\"bells\":${bells(m).to_str()},\"pearls\":${count},\"turns\":${turns(m).to_str()},\"app_result\":{\"app_id\":\"tidal-abbey\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${count},\"outcome\":\"${outcome}\",\"summary\":\"${count} of 3 pearls, water level ${water.to_str()}\"}}"
+    "{\"room\":${m.room.to_str()},\"water\":${water.to_str()},\"bells\":${bells(m).to_str()},\"pearls\":${count},\"turns\":${turns(m).to_str()},\"app_result\":{\"app_id\":\"tidal-abbey\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${points(m).to_str()},\"outcome\":\"${outcome}\",\"summary\":\"${count} of 3 pearls, water level ${water.to_str()}\"}}"
 }
 
 # Replay a bounded list of accepted moves. Canonical comparison rejects
@@ -245,7 +257,7 @@ flooded = List.fold(List.repeat("da", 72), init(0), |m, pair| play(m, pair))
 
 expect play(init(0), "ad") == update(init(0), 1, "d")
 expect play(init(0), "ddd") == play(init(0), "dd")
-expect play(at_bell, "xssz") == { ..at_bell, raised: Bool.True, tape: "ddwwxssz" }
+expect play(at_bell, "xssz") == { ..at_bell, raised: Bool.True, tape: "ddwwxssz", score: 50, notice: "Bell rung! +50 - sunken paths rise" }
 expect tile(play(at_bell, "x"), 4, 3) == "="
 expect second.room == 2 and bells(second) == 1 and pearls(second) == 1
 expect tile(second, 5, 2) == "+" and tile(play(second, "ww"), 5, 2) == "-"
@@ -256,6 +268,8 @@ expect !play(last_pearl, "dd").switched and tile(play(last_pearl, "dd"), 8, 3) =
 expect over(flooded) and !won(flooded) and play(flooded, "d") == flooded
 expect restore(snapshot(flooded)) == flooded
 expect won(finished) and turns(finished) == 59
+expect points(finished) == 524 and second.score == 150
+expect Str.contains(view(finished), "524 pts")
 expect Str.contains(records(finished), "\"outcome\":\"won\"")
 expect play(finished, "az") == finished and update(finished, 1, "reset") == init(0)
 expect restore(snapshot(last_pearl)) == last_pearl

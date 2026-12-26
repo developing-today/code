@@ -1,6 +1,6 @@
 # fleet search
 
-`fleet search` is the atlas-search client surface over the live Atlas service contract: **hybrid FTS+vector search over the Atlas corpus**, with classification filters. Search "joins unchanged" after the service cutover; the service role itself is `fleet serve search` (see [fleet serve](serve.md)). Three verbs: `search` (the default), `get-chunk`, and `backup` (the atlas-backup routine, #14129 — not part of the atlas-search client surface). `init` and `fetch-model` are usage errors naming the standalone artifact — they stay on the standalone atlas-search artifact.
+`fleet search` is the atlas-search client surface over the live Atlas service contract: **hybrid FTS+vector search over the Atlas corpus**, with classification filters. Search "joins unchanged" after the service cutover; the service role itself is `fleet serve search` (see [fleet serve](serve.md)). Four registered subcommands: `search` (the default), `get-chunk`, `serve` (routed to `fleet serve search` under the `search-serve` capability, supporting the `atlas-search serve` argv0 spelling), and `backup` (the atlas-backup routine, #14129 — not part of the atlas-search client surface). `init` and `fetch-model` are usage errors naming the standalone artifact — they stay on the standalone atlas-search artifact.
 
 See also [Search: the Atlas corpus](../concepts/search.md).
 
@@ -10,6 +10,7 @@ Invocation shapes:
 fleet search <query> [options]
 fleet search search <query> [options]   (atlas-search's own shape — the leading `search` token is stripped)
 fleet search get-chunk <chunk-id> [options]
+fleet search serve [options]            (routed to `fleet serve search`; requires `search-serve`)
 ```
 
 ## Routing (both verbs)

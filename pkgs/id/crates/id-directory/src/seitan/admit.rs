@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 
 use super::accept::{self, Proof, ProofError};
 use super::derive::{self, InviteId};
@@ -103,8 +103,12 @@ impl Invite {
     ///
     /// # Errors
     ///
-    /// Fails only if a derivation fails, which the fixed parameters never trigger.
+    /// Fails if `expires_ms < created_ms` (inverted validity window) or if key derivation fails.
     pub fn create(token: &Token, created_ms: u64, expires_ms: u64) -> Result<Self> {
+        ensure!(
+            expires_ms >= created_ms,
+            "invite expiry ({expires_ms}) must not precede creation ({created_ms})"
+        );
         let sikey = derive::stretch(token)?;
         Ok(Self {
             id: derive::invite_id(&sikey)?,
@@ -206,13 +210,12 @@ mod tests {
     #[test]
     fn inverted_validity_window_always_rejects_as_expired() {
         let token = test_token();
-        let mut invite = Invite::create(&token, 10_000, 9_000).expect("create invite");
-        let proof = accept::sign(&token, "alice", 1, 8_500).expect("sign proof");
-        assert_eq!(
-            invite.admit(&proof, 8_500, Duration::from_secs(60)),
-            Err(Reject::Expired)
-        );
-        assert!(invite.admitted().is_none());
+        // An inverted window is refused at creation in the current design
+        // (see seitan::tests::invite_create_rejects_inverted_validity_window):
+        // no such invite can exist, so nothing can ever be admitted against
+        // one. admit's own inverted-window Expired guard remains as defense
+        // in depth for state that bypasses create.
+        assert!(Invite::create(&token, 10_000, 9_000).is_err());
     }
 
     #[test]

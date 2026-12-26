@@ -33,3 +33,9 @@ When computing the offset of a `!Sized` tail field at runtime, inspect a concret
 
 - Replace `memoffset::offset_of!` and manual pointer arithmetic with `core::mem::offset_of!` in FFI descriptors, vertex buffer layouts, intrusive linked lists, and `io_uring`/kernel ABI wrappers.
 - Never hardcode or persist offsets computed on `#[repr(Rust)]` types across compilation units; require `#[repr(C)]` or `#[repr(transparent)]` whenever offsets cross FFI or serialization boundaries.
+  | Case | Allowed in `offset_of!`? | Rationale |
+  |---|---|---|
+  | `Sized` field inside a `!Sized` container (e.g., `Struct<dyn Debug>`, field `a: u8`) | Yes | The `Sized` prefix field has a statically fixed offset independent of tail metadata. |
+  | `!Sized` tail field (e.g., `b: dyn Debug`) | No (`E0277`) | Alignment of `dyn Trait` is only known dynamically from the vtable at runtime. |
+  | `#[repr(C)]` struct field | Yes (stable ABI) | Field order and padding follow C layout rules. |
+  | Default `#[repr(Rust)]` struct field | Yes (valid at compile time, layout unspecified) | Offsets may vary across compiler versions or generic monomorphizations (even for zero-sized `PhantomData<T>`). |

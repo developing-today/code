@@ -56,9 +56,7 @@ def validate_cluster_role(manifest):
                 "so remove rules or aggregationRule".format(_name(manifest))
             )
     if rules is not None and not isinstance(rules, list):
-        findings.append(
-            "ClusterRole {!r} rules must be a list".format(_name(manifest))
-        )
+        findings.append("ClusterRole {!r} rules must be a list".format(_name(manifest)))
     return findings
 
 
@@ -108,9 +106,7 @@ def validate_binding(manifest):
 
     subjects = manifest.get("subjects") or []
     if not isinstance(subjects, list):
-        findings.append(
-            "{} {!r} subjects must be a list".format(kind, _name(manifest))
-        )
+        findings.append("{} {!r} subjects must be a list".format(kind, _name(manifest)))
         return findings
     binding_namespace = _metadata(manifest).get("namespace")
     for subject in subjects:

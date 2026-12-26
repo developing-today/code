@@ -202,13 +202,31 @@ settled = |model| {
     }))
 }
 
+## Cells in regions that can never be completed by filling empty cells
+## alone: already larger than their number, or smaller with no empty
+## neighbour to grow into. At least one filled cell in or around such a
+## region must change, so the view marks them instead of leaving the
+## player to count every region by hand.
+conflict_cells : Model -> List(U64)
+conflict_cells = |model| {
+    grid = merged(model)
+    List.keep_if(RocList.range(0, model.size * model.size), |i| {
+        v = value_at(grid, i)
+        region = region_of(model.size, grid, i)
+        sealed = List.all(region, |j| List.all(neighbors(model.size, j), |k| value_at(grid, k) != 0))
+        v > 0 and (List.len(region) > v or (List.len(region) < v and sealed))
+    })
+}
+
 ## ---- moves -------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    if command == "undo" and List.len(args) == 1 {
+        undo(model)
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "0")
@@ -220,6 +238,17 @@ update = |model, _player, raw| {
         apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
+
+## Take back the last move by re-dealing and replaying the rest of the
+## history; a no-op when nothing has been played. Works after a win too,
+## so a solved grid can be stepped back instead of only reset.
+undo : Model -> Model
+undo = |model|
+    if List.is_empty(model.history) {
+        model
+    } else {
+        play(deal(model.seed, model.size_pref), List.drop_last(model.history, 1))
+    }
 
 new_game : Model, Str, Str -> Model
 new_game = |model, seed_text, size_text| match U64.from_str(seed_text) {
@@ -351,10 +380,12 @@ view = |model| {
             if left == 0 or left != value_at(grid, r * n + c) { "|" } else { " " }
         }
     }
+    conflicts = conflict_cells(model)
     face = |i| {
         clue = value_at(model.clues, i)
         v = value_at(model.cells, i)
-        if clue > 0 { "(${clue.to_str()})" } else if v > 0 { " ${v.to_str()} " } else { " . " }
+        shown = if clue > 0 { clue } else { v }
+        if List.contains(conflicts, i) { "!${shown.to_str()}!" } else if clue > 0 { "(${clue.to_str()})" } else if v > 0 { " ${v.to_str()} " } else { " . " }
     }
     numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "  ${(c + 1).to_str()} "), "")}"
     border = |r| "   ${Str.join_with(List.map(RocList.range(0, n), |c| "+${edge_h(r, c)}"), "")}+"
@@ -362,8 +393,8 @@ view = |model| {
     lines = List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, [border(r), row_line(r)]))
     filled = List.len(List.keep_if(grid, |v| v > 0))
     title = "FILLOMINO ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}"
-    status = if model.won { "SOLVED: every region has its size" } else { "Filled ${filled.to_str()}/${(n * n).to_str()} - settled ${settled(model).to_str()} - moves ${List.len(model.history).to_str()}" }
-    help = "set <row> <col> <1-9>, clear <row> <col>, row <row> <digits or .>, reset, new <seed> [5|6|7]"
+    status = if model.won { "SOLVED: every region has its size" } else { "Filled ${filled.to_str()}/${(n * n).to_str()} - settled ${settled(model).to_str()} - conflicts ${List.len(conflicts).to_str()} - moves ${List.len(model.history).to_str()}" }
+    help = "set <row> <col> <1-9>, clear <row> <col>, row <row> <digits or .>, undo, reset, new <seed> [5|6|7]"
     Str.join_with(List.concat(List.concat([title, numbers], lines), [border(n), status, help]), "\n")
 }
 
@@ -387,6 +418,7 @@ records = |model| RocJson.encode_or(
         { key: "clues", value: RocJson.from_strings(grid_text(model.clues, model.size)) },
         { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
         { key: "settled", value: RocJson.Number(settled(model).to_str()) },
+        { key: "conflicts", value: RocJson.Number(List.len(conflict_cells(model)).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         {
@@ -561,3 +593,13 @@ expect {
 expect Str.contains(records(play(deal(8, 6), solving_moves(deal(8, 6)))), "\"outcome\":\"won\"")
 expect Str.contains(view(play(deal(8, 6), solving_moves(deal(8, 6)))), "SOLVED: every region")
 expect Str.contains(view(deal(0, 5)), "FILLOMINO 5x5 seed=0")
+
+# Oversize regions are flagged as conflicts in the view and records; a
+# fresh deal has none, and undo takes the last move back.
+expect {
+    g = play(deal(0, 5), ["set 1 2 2", "set 1 3 2", "set 1 4 2"])
+    conflict_cells(g) == [1, 2, 3] and conflict_cells(deal(0, 5)) == []
+        and Str.contains(view(g), "!2!") and Str.contains(records(g), "\"conflicts\":3")
+        and update(g, 0, "undo").cells == play(deal(0, 5), ["set 1 2 2", "set 1 3 2"]).cells
+        and update(deal(0, 5), 0, "undo") == deal(0, 5)
+}

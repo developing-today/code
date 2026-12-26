@@ -19,6 +19,42 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "bytes_to_str_bs": (
+        'bytes_to_str = |bs| match Str.from_utf8(bs) {\n    Ok(s) => s\n    Err(_) => ""\n}\n',
+        "RocText.text_of",
+    ),
+    "byte_at_idx": (
+        "byte_at = |bytes, idx| List.get(bytes, idx) ?? 0\n",
+        "RocText.byte_at",
+    ),
+    "byte_at_index": (
+        "byte_at = |bytes, index| List.get(bytes, index) ?? 0\n",
+        "RocText.byte_at",
+    ),
+    "list_holds": (
+        "holds = |list, value| List.any(list, |x| x == value)\n",
+        "List.contains",
+    ),
+    "json_u64_or_alias": (
+        "json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)\n",
+        "RocJson.get_digits_u64_or",
+    ),
+    "json_str_field_alias": (
+        'str_field = |val, key| RocJson.get_string_or(val, key, "")\n',
+        "RocJson.get_string_or",
+    ),
+    "campaign_save_prev": (
+        "save_prev = |m| { ..m,\n    prev_level: m.game_level,\n    prev_score: m.game_score,\n    prev_lives: m.game_lives,\n    prev_tries: m.game_tries,\n    prev_pick: m.game_pick,\n    prev_hints: m.game_hints,\n    prev_streak: m.game_streak,\n    prev_status: m.game_status,\n    has_prev: Bool.True,\n}\n",
+        "Campaign.save_prev",
+    ),
+    "campaign_game_text": (
+        'game_text = |m| {\n    prev_flag = if m.has_prev { "1" } else { "0" }\n    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag}"\n}\n',
+        "Campaign.text",
+    ),
+    "campaign_split_game": (
+        'split_game = |text| {\n    nl_parts = Str.split_on(text, "\\ngame ")\n    sp_parts = Str.split_on(text, " game ")\n    if List.len(nl_parts) == 2 {\n        { base: Commands.arg(nl_parts, 0), game_words: Str.split_on("game ${Commands.arg(nl_parts, 1)}", " ") }\n    } else if Str.starts_with(text, "game ") {\n        { base: "", game_words: Str.split_on(text, " ") }\n    } else if List.len(sp_parts) == 2 {\n        { base: Commands.arg(sp_parts, 0), game_words: Str.split_on("game ${Commands.arg(sp_parts, 1)}", " ") }\n    } else {\n        { base: text, game_words: [] }\n    }\n}\n',
+        "Campaign.split",
+    ),
     "json_field_2": (
         "field = |value, key|\n    match RocJson.get(value, key) {\n        Ok(found) => found\n        Err(_) => RocJson.Null\n    }\n",
         "RocJson.get_or_null",
@@ -368,10 +404,86 @@ CANON = {
 # File, helper: why the copy stays.
 ALLOWED: dict[tuple[str, str], str] = {}
 
+# Primitives that id-foundation provides to sibling packages (#32030). A
+# package whose manifest already depends on id-foundation must import them
+# instead of keeping a private copy; packages without that dependency are
+# not scanned, so a strictly zero-dependency package may still carry one.
+PACKAGE_CANON = {
+    "byte_at": (
+        "byte_at : List(U8), U64 -> U8\nbyte_at = |bytes, idx| List.get(bytes, idx) ?? 0\n",
+        "Ascii.byte_at",
+    ),
+    "is_ws": (
+        "is_ws : U8 -> Bool\nis_ws = |b| b == 32 or b == 9 or b == 10 or b == 13\n",
+        "Ascii.is_whitespace",
+    ),
+    "hex_nibble": (
+        "hex_nibble : U8 -> U8\nhex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }\n",
+        "JsonString.hex_digit",
+    ),
+    "max_u64": ("max_u64 : U64\nmax_u64 = 18446744073709551615\n", "Sat.u64_max"),
+    "sat_add": (
+        "sat_add : U64, U64 -> U64\nsat_add = |a, b| if max_u64 - a < b { max_u64 } else { a + b }\n",
+        "Sat.add",
+    ),
+    "sat_sub": (
+        "sat_sub : U64, U64 -> U64\nsat_sub = |a, b| if a < b { 0 } else { a - b }\n",
+        "Sat.sub",
+    ),
+    "min_u64": (
+        "min_u64 : U64, U64 -> U64\nmin_u64 = |a, b| if a < b { a } else { b }\n",
+        "Sat.min",
+    ),
+}
+FOUNDATION_DEPENDENCY = '"../id-foundation/package.roc"'
 
-def violations(root):
+
+def foundation_packages(root):
+    """Package folders whose manifest depends on id-foundation."""
     found = []
-    for path in sorted((root / "apps").glob("**/*.roc")):
+    for manifest in sorted((root / "packages").glob("*/package.roc")):
+        if manifest.parent.name == "id-foundation":
+            continue
+        if FOUNDATION_DEPENDENCY in manifest.read_text(
+            encoding="utf-8", errors="replace"
+        ):
+            found.append(manifest.parent)
+    return found
+
+
+def package_violations(root):
+    found = []
+    root = root.resolve()
+    for folder in foundation_packages(root):
+        for path in sorted(folder.glob("*.roc")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            rel = str(path.relative_to(root))
+            for name, (body, shared) in PACKAGE_CANON.items():
+                if body in text and (rel, name) not in ALLOWED:
+                    found.append((rel, name, shared))
+    return found
+
+
+def scanned(root, files):
+    """Every app .roc file, or only those of ``files`` under ``root/apps``."""
+    apps = (root / "apps").resolve()
+    if files is None:
+        return sorted(apps.glob("**/*.roc"))
+    picked = set()
+    for name in files:
+        path = Path(name)
+        for candidate in (path, root / path, root.parent.parent / path):
+            full = candidate.resolve()
+            if full.is_file() and full.suffix == ".roc" and apps in full.parents:
+                picked.add(full)
+                break
+    return sorted(picked)
+
+
+def violations(root, files=None):
+    found = []
+    root = root.resolve()
+    for path in scanned(root, files):
         text = path.read_text(encoding="utf-8", errors="replace")
         rel = str(path.relative_to(root))
         for name, (body, shared) in CANON.items():
@@ -387,14 +499,25 @@ def main(argv):
     parser.add_argument(
         "--root", type=Path, default=ROOT, help="the pkgs/id directory to scan"
     )
+    parser.add_argument(
+        "files",
+        nargs="*",
+        help="check only these .roc files under apps/, given from the repository "
+        "root or from pkgs/id (other paths are ignored); default: every app file",
+    )
     args = parser.parse_args(argv)
-    found = violations(args.root)
+    found = violations(args.root, args.files if args.files else None)
+    if not args.files:
+        found += package_violations(args.root)
     for rel, name, shared in found:
         print(f"{rel}: copies `{name}`; call {shared} instead")
     if found:
         print(f"{len(found)} copied helper(s) found", file=sys.stderr)
         return 1
-    print(f"no copies of the {len(CANON)} shared helpers found")
+    scope = f" in {len(args.files)} named file(s)" if args.files else ""
+    print(
+        f"no copies of the {len(CANON) + len(PACKAGE_CANON)} shared helpers found{scope}"
+    )
     return 0
 
 

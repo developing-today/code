@@ -69,6 +69,8 @@ The editor and view routes take a **name**, not a hash, and the name is a wildca
 | GET, POST         | `/api/talk/threads`        | A group's thread lines as `id talk threads` prints them; POST `{group, line}` signs the step the line names. 403 when this node is not a member (#7849).                                                                                                          |
 | POST              | `/api/talk/threads/accept` | Accept a proposal: `{group, proposal, media_type?, content}` revises its note on the proposal's base, citing it, as `id talk accept` does. 403 for a non-member, 404 for a proposal this node cannot see (#7849).                                                 |
 | GET               | `/api/talk/object`         | An object's talk-conversation lookup as JSON: `?object=<hex>` (the object as 64 hex characters) answers the same lookup as the `/talk/threads?object=` page form. 404 for an object this node cannot see, so the answer never confirms the object exists (#7849). |
+| GET, POST         | `/api/talk/discussions`    | Same-origin JSON API for the node's signed group discussions (`routes/discussions.rs`), installed only on the full protected node router with a 16 KiB route-scoped body limit (`DefaultBodyLimit::max(16 * 1024)`). |
+| GET, POST         | `/api/talk/discussions`    | Same-origin JSON API for signed group discussions (`routes/discussions.rs`, full protected node router only): GET lists paged discussions; POST either executes a read-only graph query (`"action": "graph"`) or signs and creates a new discussion post (`group`, `target`, `text`, optional `category`, `replyTo`, `quote`, `image`). |
 | GET, POST         | `/api/talk/discussions`    | Same-origin JSON API for signed group discussions (`routes/discussions.rs`, route-scoped 16 KiB body limit). Mounted only on the full protected node router, never on the single-world bridge.                                                                    |
 | POST              | `/api/save`                | Save editor content to the blob store.                                                                                                                                                                                                                            |
 | POST              | `/api/new`                 | Create a new named file.                                                                                                                                                                                                                                          |
@@ -106,7 +108,7 @@ The world HTTP routes below (`world_http_routes()`, 17 distinct HTTP paths and 2
 
 | Method      | Path                                             | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ----------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| POST        | `/api/world/grant-page`                          | Map a client-supplied `baseline_store` JSON payload to the fixed-text grant-page world listing (`Cache-Control: no-store`); never stores or modifies server state.                                                                                                                                                                                                                                                                                                                                |
+| POST        | `/api/world/grant-page`                          | Map a caller-supplied client-side `baseline_store` JSON payload to the fixed-text grant-page listing model (`{"worlds": [...]}`), returning `Cache-Control: no-store` without storing or mutating server state. |
 | POST        | `/api/world/invite`                              | Mint a world guest invite. Fields: `display_name`, optional `world`, `expires_in_secs`, `uses`.                                                                                                                                                                                                                                                                                                                                                                                                   |
 | GET         | `/api/world/current-release`                     | Read the active module hash and its release provenance before joining. Requires a bearer join capability, not the admin secret.                                                                                                                                                                                                                                                                                                                                                                   |
 | GET         | `/api/world/current-release/module`              | Fetch the active Wasm for the required `module_hash` query value. Requires the same join capability; a changed hash returns `409`.                                                                                                                                                                                                                                                                                                                                                                |
@@ -157,6 +159,32 @@ Two additional sub-routers are merged into `create_router_inner` (`routes.rs`):
    - `GET /api/registry/lists`
    - `GET /api/registry/counters`
 2. **Default `id` Layout View and unified multi-platform APIs (`default_home::default_home_routes()`):** 205 route registrations in total — 43 under `crates/id-web/src/default_home/` (`stream_ui`, `graph`, `surface`, `compute`, `protocols`) plus 162 under `crates/id-web/src/default_home_routes/` (`apps_*`, `caps_preflight`, `hosting_console`, `hosting_pool`, `layout_caps`, `persistence_backup`, `viewers_*`) — covering `GET /default-home`, the global stream, persistent host `SessionPool`, compatibility gateways (`/native`, `/embed`, `/compat/{gopher,gemini}`), capability preflight, backup/restore, and multi-app viewer/protocol helper endpoints.
+
+### Instance persistence and `IDBUNDLE/2` backup routes
+
+The `persistence_backup` sub-router (`crates/id-web/src/default_home_routes/persistence_backup/`) exposes 16 route paths (17 method bindings) backed by ACID-persisted `NS_PERSISTENCE_BACKUP` state in `DefaultHomeStore` (in-memory only under `--ephemeral`):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/instances` | List registered game and utility instances; optional `?summary=1` adds autosave/replay counts and `latest_checkpoint_seq`. |
+| POST | `/api/instances` | Register an instance (`instance_id`, `app_id`, optional `world_id`, `policy`, `pin_reason`, `keep_latest_checkpoints`, `write_lease_epoch`). |
+| GET | `/api/instances/{id}` | Fetch one instance's metadata and active persistence policy. |
+| POST | `/api/instances/{id}/policy` | Transition an instance's persistence policy (`policy`, mandatory `reason`, optional `allow_demotion`, `keep_latest_checkpoints`). |
+| POST | `/api/instances/{id}/autosave` | Store an epoch-fenced auto-save checkpoint (`tick`, `write_lease_epoch`, `state`, optional `seq`, `schema_version`, `milestone`; body limit `MAX_AUTOSAVE_PAYLOAD_BYTES + 256 KiB`). |
+| GET | `/api/instances/{id}/autosave/latest` | Fetch the latest verified auto-save checkpoint. |
+| GET | `/api/instances/{id}/autosaves` | List retained auto-save checkpoints for the instance. |
+| POST | `/api/instances/{id}/replay/frame` | Append a deterministic replay frame (`tick`, `actor`, `action`, optional `seq`, `post_state_blake3`, `keyframe_state`, `initial_state`, `initial_state_blake3`, `seal_segment`, `initial_seed`, `keyframe_interval`; body limit `MAX_AUTOSAVE_PAYLOAD_BYTES + 256 KiB`). |
+| GET | `/api/instances/{id}/replay` | Fetch the instance's replay tape metadata and frames. |
+| GET | `/api/instances/{id}/replay/verify` | Verify the full replay tape (header, frames, keyframes, and segment roots). |
+| GET | `/api/instances/{id}/replay/seek` | Plan a deterministic seek using `?seq=N` or `?tick=T`. |
+| POST | `/api/backup/create` | Create an online `IDBUNDLE/2` backup archive (optional JSON body `backup_id`) and store it in the backup catalog. |
+| GET | `/api/backup/list` | List verified backups held in the online backup catalog. |
+| GET | `/api/backup/{backup_id}/download` | Download raw verified archive bytes with `Content-Type: application/vnd.id.bundle.v2` (`IDBUNDLE_V2_MEDIA_TYPE`). |
+| DELETE | `/api/backup/{backup_id}` | Remove a backup archive from the online backup catalog. |
+| POST | `/api/backup/verify` | Verify a raw `IDBUNDLE/2` archive upload (`MAX_BACKUP_HTTP_BYTES = 16 MiB`); optional `?store=1` persists the verified archive in the catalog. |
+| POST | `/api/backup/restore` | Verify and restore a raw `IDBUNDLE/2` archive upload (`MAX_BACKUP_HTTP_BYTES = 16 MiB`); optional `?no_auto_pin=1` converts imported `PinnedPermanent` instances to `AutoSaved`. |
+
+Limits enforced by `persistence_backup`: `MAX_AUTOSAVE_PAYLOAD_BYTES` (16 MiB), `MAX_BACKUP_HTTP_BYTES` (16 MiB), `MAX_STORED_BACKUPS` (32 archives), and `MAX_TOTAL_BACKUP_CATALOG_BYTES` (64 MiB total catalog footprint; returns `507 Insufficient Storage` when exceeded).
 
 ## Runs, sessions and app presentation
 
@@ -272,5 +300,3 @@ POST /api/save                 → 200  (editor content written to the blob stor
 GET  /hash/0123abcd…           → 302  (redirect to the named file for that hash)
 GET  /blob/0123abcd…           → 200  (raw bytes, Content-Type set)
 ```
-
-A request from a disallowed host, or a cross-origin POST, is refused by the security layer before any handler runs — that refusal is the Host allow-list and Origin check above, not a per-route check.

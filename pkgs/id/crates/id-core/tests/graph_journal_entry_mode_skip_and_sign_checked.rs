@@ -30,7 +30,7 @@ fn journal_entry_mode_validation_roundtrip_and_sign_checked() {
     let writer_pk = writer_key.verifying_key().to_bytes();
     let writer_set = WriterSetSpec {
         epoch: 0,
-        writers: [writer_pk].into_iter().collect(),
+        writers: std::iter::once(writer_pk).collect(),
     };
     let journal_id = EnvelopeId::from_content_id(raw_content_id(b"genesis-1"));
     let other_id = EnvelopeId::from_content_id(raw_content_id(b"entry-0"));

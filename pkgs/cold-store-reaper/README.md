@@ -76,10 +76,12 @@ cold-store pack backup-2026-10-25.sql photos.tar      # -> bundles/b_<...>.csb, 
 cold-store upload b_<...>                              # resumable upload + verify + ledger
 cold-store fetch <object-sha256> ./restored.sql       # range-pull one object back
 cold-store status                                     # counts, cold bytes, last-24h transfers,
-                                                      # 700 GB/day hard stop + 3 TiB budget (see below)
+                                                      # backup freshness, 700 GB/day hard stop + 3 TiB budget
 cold-store sync-manifest                              # push the local manifest into D1
 cold-store sync-manifest --dry-run                    # ... or just print the statement counts
 cold-store backup-d1                                  # export the D1 manifest DB into db-backups/d1/
+cold-store backup-health                              # check backup freshness (empty, sparse-collapse, frozen, overdue;
+                                                      # supports --db, --archive-dir, --static-db, --json)
 cold-store evict-scan                                 # dry-run: which R2 objects are safe to evict? (never deletes)
 cold-store evict --apply                              # delete the evictable ones (each re-verified first)
 cold-store prune-backups                              # retention plan (dry-run)
@@ -161,7 +163,7 @@ CHECK change** (verified 2026-10-26, #984 — D1 already held real
 
 ### Scripts
 
-`scripts/` holds the two operator entry points (bash, `set -euo
+`scripts/` holds the operator entry points (bash, `set -euo
 pipefail`, no secrets stored or echoed — credentials arrive via the
 environment only):
 
@@ -179,6 +181,13 @@ environment only):
   `CLOUDFLARE_API_TOKEN` in the environment
   (materialize from Bitwarden into the cron env);
   `TURSO_PLATFORM_API_TOKEN` is optional (it gates the Turso step).
+- `scripts/nightly-from-main.sh` — the scheduled route (#6581): refreshes
+  a dedicated deployment checkout from the source clone's `origin/main`,
+  checks out the fetched commit detached, and only then executes that
+  tree's `scripts/nightly-backup.sh`. The shared development checkout's
+  branch never decides what the nightly runs; an unfetchable `origin/main`
+  is a loud non-zero exit, never a fallback to a stale script. Env seams:
+  `COLD_STORE_CLONE`, `COLD_STORE_RUN_DIR`, `GIT_BIN`.
 - `scripts/export-d1-gateway.sh` — exports the active `fleet-platform`
   D1 Gateway database with `wrangler d1 export --remote`, rebuilds the
   SQLite dump, requires `PRAGMA integrity_check = ok` and at least one

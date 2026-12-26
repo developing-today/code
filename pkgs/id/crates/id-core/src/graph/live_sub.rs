@@ -51,6 +51,7 @@ pub type SubId = u64;
 /// One signed assertion supporting a row: the envelope that carries it
 /// and the assertion's index within that envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Support {
     /// The supporting envelope's ID.
     pub envelope: [u8; 32],
@@ -60,6 +61,7 @@ pub struct Support {
 
 /// A materialized row, as a snapshot page carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Row {
     /// The row key.
     pub key: Vec<u8>,
@@ -126,6 +128,7 @@ pub enum DeltaOp {
 
 /// A resume point: never a wall clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CausalWatermark {
     /// The view's store epoch; a restarted store starts a new one.
     pub store_epoch: u64,
@@ -139,6 +142,7 @@ pub struct CausalWatermark {
 
 /// One commit's deltas, chained to the batch before it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeltaBatch {
     /// This batch's sequence in its view (1 for the first).
     pub seq: u64,
@@ -1470,7 +1474,7 @@ mod tests {
             })
             .unwrap();
         let (rows, watermark, reset) = snapshot(&mut host, reopened);
-        assert!(rows.is_empty());
+        assert_eq!(rows, [] as [crate::graph::live_sub::Row; 0]);
         assert!(reset);
         assert_eq!(watermark.log_seq, after.log_seq);
         assert_eq!(watermark.prev_delta_digest, after.prev_delta_digest);
@@ -1483,5 +1487,99 @@ mod tests {
         let delta = next_delta(&mut host, reopened);
         assert_eq!(delta.seq, after.log_seq + 1);
         tracker.accept(&delta).unwrap();
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn support_and_row_reject_unknown_fields() {
+        let support = Support {
+            envelope: [1u8; 32],
+            index: 2,
+        };
+        let mut s_val = serde_json::to_value(support).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Support>(s_val.clone()).unwrap(),
+            support
+        );
+        s_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<Support>(s_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let row = Row {
+            key: vec![1, 2],
+            value: vec![3, 4],
+            support: vec![support],
+        };
+        let mut r_val = serde_json::to_value(&row).unwrap();
+        assert_eq!(serde_json::from_value::<Row>(r_val.clone()).unwrap(), row);
+        r_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(99));
+        assert!(
+            serde_json::from_value::<Row>(r_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+    }
+
+    #[test]
+    fn causal_watermark_and_delta_batch_reject_unknown_fields() {
+        let wm = CausalWatermark {
+            store_epoch: 1,
+            log_seq: 10,
+            prev_delta_digest: [5u8; 32],
+            policy_epoch: 3,
+        };
+        let mut w_val = serde_json::to_value(wm).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CausalWatermark>(w_val.clone()).unwrap(),
+            wm
+        );
+        w_val
+            .as_object_mut()
+            .unwrap()
+            .insert("skip_policy_check".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<CausalWatermark>(w_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let batch = DeltaBatch {
+            seq: 1,
+            prev_batch_digest: [0u8; 32],
+            store_epoch: 1,
+            policy_epoch: 3,
+            ops: Vec::new(),
+        };
+        let mut b_val = serde_json::to_value(&batch).unwrap();
+        assert_eq!(
+            serde_json::from_value::<DeltaBatch>(b_val.clone()).unwrap(),
+            batch
+        );
+        b_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!("x"));
+        assert!(
+            serde_json::from_value::<DeltaBatch>(b_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
     }
 }

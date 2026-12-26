@@ -39,8 +39,10 @@ export const CUSTODY_STATES = ["saved", "pending", "accepted", "retained-until"]
 /** One of the four verbatim custody words. */
 export type CustodyState = (typeof CUSTODY_STATES)[number];
 
+const CUSTODY_STATE_SET: ReadonlySet<string> = new Set(CUSTODY_STATES);
+
 export function isCustodyState(value: unknown): value is CustodyState {
-  return typeof value === "string" && (CUSTODY_STATES as readonly string[]).includes(value);
+  return typeof value === "string" && CUSTODY_STATE_SET.has(value);
 }
 
 /** Parse a word received on the wire. Anything that is not one of the

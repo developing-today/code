@@ -221,11 +221,13 @@ li a.challenge {
 .tools a {
   text-decoration: none;
 }
-.tools a:hover,
-.destinations button:hover,
-.actions button:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+@media (hover: hover) {
+  .tools a:hover,
+  .destinations button:hover,
+  .actions button:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 .guidance {
   margin-block: 0.65rem;
@@ -551,9 +553,15 @@ button.id-person,
     calc(0.77rem * var(--id-code-scale, 1)) var(--id-code-font, ui-monospace),
     monospace;
 }
-.id-person:is(:hover, :focus-visible) {
+.id-person:focus-visible {
   outline: 2px solid var(--id-accent, #80f1c6);
   outline-offset: 1px;
+}
+@media (hover: hover) {
+  .id-person:hover {
+    outline: 2px solid var(--id-accent, #80f1c6);
+    outline-offset: 1px;
+  }
 }
 .chat-window .stamp time {
   margin-left: auto;
@@ -1260,9 +1268,15 @@ button[aria-pressed="true"] {
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.discussion-directory a:is(:focus-visible, :hover) {
+.discussion-directory a:focus-visible {
   background: var(--id-panel, #151e2c);
   text-decoration: underline;
+}
+@media (hover: hover) {
+  .discussion-directory a:hover {
+    background: var(--id-panel, #151e2c);
+    text-decoration: underline;
+  }
 }
 .discussion-directory small {
   flex-shrink: 0;
@@ -1339,8 +1353,13 @@ button[aria-pressed="true"] {
   background: var(--id-raised, #1d2f43);
   text-decoration: none;
 }
-.forum-index .discussion-directory a:is(:hover, :focus-visible) {
+.forum-index .discussion-directory a:focus-visible {
   border-color: var(--id-accent, #80f1c6);
+}
+@media (hover: hover) {
+  .forum-index .discussion-directory a:hover {
+    border-color: var(--id-accent, #80f1c6);
+  }
 }
 .forum-index .discussion-directory small {
   font-size: 0.74rem;
@@ -1366,8 +1385,10 @@ button[aria-pressed="true"] {
   background: none;
   overflow-wrap: anywhere;
 }
-.topic-summary .topic-open:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .topic-summary .topic-open:hover {
+    text-decoration: underline;
+  }
 }
 .topic-summary .post-body p {
   display: -webkit-box;

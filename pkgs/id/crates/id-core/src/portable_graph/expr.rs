@@ -293,7 +293,7 @@ mod tests {
             json!({"not":valid,"and":[valid]}),
             json!({"op":"eq","left":field,"right":{"var":"b","key":"x"}}),
             json!({"op":"in","left":field,"right":[null]}),
-            json!({"op":"eq","left":field,"right":9007199254740992_i64}),
+            json!({"op":"eq","left":field,"right":9_007_199_254_740_992_i64}),
             json!({"op":"exists","left":field,"right":false}),
             json!({"op":"bogus","left":field,"right":false}),
         ] {

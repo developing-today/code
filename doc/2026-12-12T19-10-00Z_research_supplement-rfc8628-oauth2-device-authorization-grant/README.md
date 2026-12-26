@@ -64,3 +64,9 @@ token endpoint.
   https://www.rfc-editor.org/info/rfc8628/
 - Authlib Documentation -- RFC 8628 OAuth 2.0 Device Authorization Grant:
   https://docs.authlib.org/en/stable/oauth2/specs/rfc8628.html
+  | Token Endpoint Error | Client Action Required by RFC 8628 |
+  | --- | --- |
+  | **`authorization_pending`** | Keep polling at the current `interval` |
+  | **`slow_down`** | Keep polling, but **increase `interval` by 5 seconds** for this and all subsequent requests |
+  | **`access_denied`** / **`expired_token`** / any other error | **Stop polling immediately** and surface error to user |
+  | **Connection timeout** | Unilaterally reduce polling frequency (exponential backoff) before retrying |

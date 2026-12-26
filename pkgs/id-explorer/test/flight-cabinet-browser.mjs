@@ -10,7 +10,7 @@ try {
   page.on("response",response=>{if(response.status()>=400) console.error(response.status(),response.url().split("?")[0]);});
   await page.route(origin+"/try/super/",route=>route.fulfill({contentType:"text/html",
     body:'<body style="margin:0"><iframe style="width:100%;height:100%;border:0" src="/try/player/?app=asteroids&cabinet=1"></iframe>'}));
-  for(const path of ["player.mjs","player.css","club/flight.mjs","club/retro.mjs","club/grid-canvas.mjs","graph-sync.mjs"]){
+  for(const path of ["player.mjs","player.css","hold.mjs","default-controls.mjs","virtual-stick.mjs","club/flight.mjs","club/retro.mjs","club/grid-canvas.mjs","club/cli-sprites.mjs","graph-sync.mjs"]){
     await page.route(origin+"/try/player/"+path,route=>route.fulfill({
       path:"player/"+path,contentType:path.endsWith(".css")?"text/css":"text/javascript"}));
   }

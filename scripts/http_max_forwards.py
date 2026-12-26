@@ -7,6 +7,7 @@ A positive value is decremented before forwarding. On every other
 method the field is ignored (never decremented, never terminating),
 so a stray `Max-Forwards: 0` on GET/POST cannot black-hole traffic.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ SCOPED_METHODS = frozenset({"TRACE", "OPTIONS"})
 
 @dataclass(frozen=True)
 class HopDecision:
-    action: str            # "forward" | "terminate" | "reject"
+    action: str  # "forward" | "terminate" | "reject"
     forwarded_value: int | None  # Max-Forwards to send onward, if any
     reason: str
 
@@ -43,17 +44,16 @@ def proxy_hop(method: str, values: list[str] | None) -> HopDecision:
         return HopDecision("forward", None, "no Max-Forwards field")
     if method not in SCOPED_METHODS:
         # Ignored entirely: do not even parse, so junk on GET cannot 400.
-        return HopDecision("forward", None,
-                           f"Max-Forwards ignored on {method}")
+        return HopDecision("forward", None, f"Max-Forwards ignored on {method}")
     try:
         value = parse_max_forwards(values)
     except ValueError as exc:
         return HopDecision("reject", None, str(exc))
     if value == 0:
-        return HopDecision("terminate", None,
-                           "Max-Forwards 0: answer as final recipient")
-    return HopDecision("forward", value - 1,
-                       f"decrement {value} -> {value - 1}")
+        return HopDecision(
+            "terminate", None, "Max-Forwards 0: answer as final recipient"
+        )
+    return HopDecision("forward", value - 1, f"decrement {value} -> {value - 1}")
 
 
 def simulate_chain(method: str, initial: int | None, proxies: int) -> list[HopDecision]:
@@ -65,8 +65,11 @@ def simulate_chain(method: str, initial: int | None, proxies: int) -> list[HopDe
         decisions.append(decision)
         if decision.action != "forward":
             break
-        current = (None if decision.forwarded_value is None
-                   else [str(decision.forwarded_value)])
+        current = (
+            None
+            if decision.forwarded_value is None
+            else [str(decision.forwarded_value)]
+        )
     return decisions
 
 

@@ -699,7 +699,7 @@ pub struct Request {
     /// leave it at 0, which binds their cursors to generation 0 only.
     pub authority_generation: u64,
     /// How many results this page may hold (clamped to
-    /// `1..=`[`Bounds::max_page_size`]).
+    /// <code>1..=[Bounds::max_page_size]</code>).
     pub page_size: usize,
 }
 
@@ -875,14 +875,15 @@ fn paginate<T>(
         .transpose()?;
     candidates.sort_by(|a, b| a.0.cmp(&b.0));
     candidates.dedup_by(|a, b| a.0 == b.0);
-    let mut truncated = fanout_cut;
-    if candidates.len() > bounds.max_results {
+    let truncated = if candidates.len() > bounds.max_results {
         candidates.truncate(bounds.max_results);
-        truncated = Some(Truncation {
+        Some(Truncation {
             bound: Bound::Results,
             limit: bounds.max_results,
-        });
-    }
+        })
+    } else {
+        fanout_cut
+    };
     let page_size = request.page_size.clamp(1, bounds.max_page_size.max(1));
     let mut rest = candidates
         .into_iter()
@@ -1583,7 +1584,7 @@ mod tests {
         .unwrap();
         // In edges of note, in order: other(8), fork(9), secret(10).
         assert_eq!(names(&first.items), vec!["other", "fork", "secret"]);
-        let cursor = first.next.clone();
+        let cursor = first.next;
         assert!(cursor.is_none());
         // Re-walk with a smaller page and add edges between pages: one
         // keyed before the cursor (never shown) and one after (shown).

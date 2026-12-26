@@ -81,6 +81,29 @@ class Provenance(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid source"):
                     tool.check(self.compiler, PIN, self.bundle)
 
+    def test_check_source_verifies_recorded_entry(self):
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            tool.check(self.compiler, PIN, self.bundle, source=self.source)
+            self.source.write_text("# changed after build")
+            with self.assertRaisesRegex(ValueError, "source entry name or SHA-256"):
+                tool.check(self.compiler, PIN, self.bundle, source=self.source)
+
+    def test_check_source_rejects_wrong_name_and_schema1(self):
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            twin = self.root / "other.roc"
+            twin.write_text("# fixture")
+            with self.assertRaisesRegex(ValueError, "source entry name or SHA-256"):
+                tool.check(self.compiler, PIN, self.bundle, source=twin)
+            path = self.bundle / tool.RECEIPT
+            data = json.loads(path.read_text())
+            data["schema"] = 1
+            del data["source"]
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "does not record a source"):
+                tool.check(self.compiler, PIN, self.bundle, source=self.source)
+
     def test_same_version_different_binary_is_rejected(self):
         with self.mock():
             tool.build(self.compiler, PIN, self.source, self.bundle)
