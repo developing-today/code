@@ -155,20 +155,35 @@ proptest! {
             interest: Some(InterestScope::SingleRoom(room)),
         };
 
-        let encoded = client_session
-            .encode_frame(
-                FrameKind::Direct,
-                0,
-                client_id,
-                Some(server_id),
-                stream_id,
-                sequence,
-                timestamp_ms,
-                &meta,
-                Vec::new(),
-                payload.clone(),
-            )
-            .unwrap();
+        // Current contract (`NegotiatedSession::validate_frame`,
+        // profile_negotiation.rs): `BulkBackfill` QoS is disallowed under
+        // the `Thin` profile and encoding must fail closed with
+        // `FeatureDisallowed { profile: Thin, feature: "bulk_backfill_qos" }`.
+        // That combination asserts the fail-closed path instead of the
+        // round-trip below.
+        let encode_result = client_session.encode_frame(
+            FrameKind::Direct,
+            0,
+            client_id,
+            Some(server_id),
+            stream_id,
+            sequence,
+            timestamp_ms,
+            &meta,
+            Vec::new(),
+            payload.clone(),
+        );
+        if profile == WireProfile::Thin && qos == QosTier::BulkBackfill {
+            prop_assert_eq!(
+                encode_result.unwrap_err(),
+                NegotiationError::FeatureDisallowed {
+                    profile: WireProfile::Thin,
+                    feature: "bulk_backfill_qos",
+                }
+            );
+            return;
+        }
+        let encoded = encode_result.unwrap();
 
         let (decoded_frame, decoded_meta) = server_session.decode_frame(&encoded).unwrap();
         prop_assert_eq!(decoded_frame.payload, payload.clone());
