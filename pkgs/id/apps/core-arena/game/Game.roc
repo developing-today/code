@@ -1903,7 +1903,6 @@ snapshot = |m| {
 # aliased / notice-only lines; new tapes hold canonical lines). A command
 # update() could never have logged - wipe, tick, empty, pipe, or a pure
 # no-op - marks the snapshot forged.
-replay_step : { m : Model, ok : Bool }, Str -> { m : Model, ok : Bool }
 replay_step = |acc, cmd| {
     lowered = to_lower_ascii(trim_ascii(cmd))
     if !acc.ok or Str.is_empty(trim_ascii(cmd)) or has_pipe(cmd) or lowered == "tick" or lowered == "wipe" {
