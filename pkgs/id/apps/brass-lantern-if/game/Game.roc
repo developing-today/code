@@ -2674,7 +2674,7 @@ expect {
 expect {
     lost = play({ ..init(0), oil: 2 }, ["hint", "take lantern", "east"])
     retry = update(lost, 1, "reset")
-    rich_lost = play({ ..init(0), oil: 18 }, [
+    rich_lost = play({ ..init(0), oil: 17 }, [
         "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
         "light lantern", "n", "x bell", "ring bell",
         "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
