@@ -628,3 +628,53 @@ test("property: randomized PR pagination completeness and state filtering (200 c
     assert.deepEqual(actual, expected, `trial ${trial}: state=${state} limit=${limit}`);
   }
 });
+
+test("M3 remediation: tombstones_count deduplicates, limit=01 rejected, oversized cursor rejected, %252f rejected", async () => {
+  // Oracle: IC-1 hardened input validation and consistent tombstone counting.
+  const docWithDupTombstones = sampleRefsDoc({
+    tombstones: [
+      { ref: "refs/heads/removed", deleted_at: "2026-12-26T03:00:00Z", last_oid: OID_DEL },
+      { ref: "refs/heads/removed", deleted_at: "2026-12-26T03:01:00Z", last_oid: OID_DEL },
+      { bad: "malformed-entry" },
+      { ref: "refs/heads/other-removed", deleted_at: "2026-12-26T03:02:00Z", last_oid: OID_DEL },
+    ],
+  });
+  const r2 = makeR2({
+    [`${REPO}/refs.json`]: docWithDupTombstones,
+    [`${REPO}/pulls.json`]: samplePullsDoc(),
+  });
+
+  const statusBody = await (await callApi(`/api/v1/${REPO}/status`, r2)).json();
+  assert.equal(statusBody.tombstones_count, 2);
+
+  // Leading-zero limit rejected on both refs and pulls.
+  for (const path of [
+    `/api/v1/${REPO}/refs?limit=01`,
+    `/api/v1/${REPO}/refs?limit=007`,
+    `/api/v1/${REPO}/refs?limit=0`,
+    `/api/v1/${REPO}/pulls?limit=01`,
+  ]) {
+    const res = await callApi(path, r2);
+    assert.equal(res.status, 400, path);
+    assert.equal((await res.json()).error, "invalid_limit");
+  }
+
+  // Oversized cursor (> 2048 chars) rejected cleanly before atob().
+  const hugeCursor = "A".repeat(2049);
+  for (const path of [
+    `/api/v1/${REPO}/refs?cursor=${hugeCursor}`,
+    `/api/v1/${REPO}/pulls?cursor=${hugeCursor}`,
+  ]) {
+    const res = await callApi(path, r2);
+    assert.equal(res.status, 400, path);
+    assert.equal((await res.json()).error, "invalid_cursor");
+  }
+
+  // Double-encoded path traversal characters rejected with 400.
+  assert.equal(hasUnsafePathChars(`https://git.security.cab/${REPO}/refs%252f..`), true);
+  assert.equal(hasUnsafePathChars(`https://git.security.cab/a%252eb/code`), true);
+  assert.equal(hasUnsafePathChars(`https://git.security.cab/a%255cb/code`), true);
+  assert.equal(hasUnsafePathChars(`https://git.security.cab/a%2500b/code`), true);
+  const dblRes = await callApi(`/api/v1/${REPO}/refs%252fmain`, r2);
+  assert.equal(dblRes.status, 400);
+});

@@ -120,8 +120,7 @@ const MIXED_DOC = {
       oid: OID_PR_ALLOWLISTED,
       peeled: null,
       fork: true,
-      untrusted: true,
-      visibility: "restricted",
+      visibility: "public",
       eligible: true,
     },
     { name: "refs/pull/16/head", oid: OID_PR_DENIED, peeled: null, eligible: false },
@@ -453,28 +452,25 @@ test("property: randomized ref eligibility and tombstone isolation invariants (5
     for (const ref of filtered) {
       assert.equal(tombSet.has(ref.name), false, `trial ${trial}: tombstoned ref leaked: ${ref.name}`);
       assert.notEqual(ref.eligible, false, `trial ${trial}: eligible:false ref leaked: ${ref.name}`);
-      const flagged =
-        ref.fork === true ||
-        ref.is_fork === true ||
-        ref.untrusted === true ||
-        (ref.visibility != null && ref.visibility !== "public");
-      if (flagged) {
-        assert.equal(ref.eligible, true, `trial ${trial}: flagged ref leaked without eligible:true`);
+      assert.notEqual(ref.untrusted, true, `trial ${trial}: untrusted ref leaked: ${ref.name}`);
+      if (ref.visibility != null) {
+        assert.equal(ref.visibility, "public", `trial ${trial}: non-public ref leaked: ${ref.name}`);
+      }
+      if (ref.fork === true || ref.is_fork === true) {
+        assert.equal(ref.eligible, true, `trial ${trial}: fork ref leaked without eligible:true`);
       }
       assert.ok(known.has(ref.oid));
     }
 
     for (const ref of refs) {
+      const hardDenied =
+        tombSet.has(ref.name) ||
+        ref.eligible === false ||
+        ref.untrusted === true ||
+        (ref.visibility != null && ref.visibility !== "public");
       const expected =
-        !tombSet.has(ref.name) &&
-        ref.eligible !== false &&
-        (ref.eligible === true ||
-          !(
-            ref.fork === true ||
-            ref.is_fork === true ||
-            ref.untrusted === true ||
-            (ref.visibility != null && ref.visibility !== "public")
-          ));
+        !hardDenied &&
+        (ref.eligible === true || !(ref.fork === true || ref.is_fork === true));
       const inAdv = advText.includes(` ${ref.name}\n`);
       assert.equal(inAdv, expected, `trial ${trial}: advertisement mismatch for ${ref.name}`);
       if (!expected) {
@@ -482,4 +478,98 @@ test("property: randomized ref eligibility and tombstone isolation invariants (5
       }
     }
   }
+});
+
+test("M3 remediation: conjunctive base_oids, isEligibleRef precedence, tombstoned HEAD, corrupt gzip, and >1MB gzip bomb", async () => {
+  // 1. Conjunctive base_oids: partial have set must fall back to base pack.
+  const c1 = "1".repeat(40);
+  const c2 = "2".repeat(40);
+  const c3 = "3".repeat(40);
+  const multiDoc = {
+    head: c3,
+    head_ref: "refs/heads/main",
+    pack: "packs/base.pack",
+    packs: [
+      { key: "packs/base.pack", kind: "base", bytes: 100, covers_oids: [c1] },
+      { key: "packs/delta3.pack", kind: "delta", bytes: 20, base_oids: [c1, c2], covers_oids: [c3] },
+    ],
+    refs: [{ name: "refs/heads/main", oid: c3 }],
+  };
+  assert.equal(selectPack(multiDoc, { wants: [c3], haves: [c1] }).key, "packs/base.pack");
+  assert.equal(selectPack(multiDoc, { wants: [c3], haves: [c2] }).key, "packs/base.pack");
+  assert.equal(selectPack(multiDoc, { wants: [c3], haves: [c1, c2] }).key, "packs/delta3.pack");
+
+  // 2. untrusted:true and non-public visibility ALWAYS reject even with eligible:true.
+  const overrideDoc = {
+    head: OID_MAIN,
+    head_ref: "refs/heads/main",
+    refs: [
+      { name: "refs/heads/main", oid: OID_MAIN },
+      { name: "refs/pull/20/head", oid: OID_PR_UNTRUSTED, untrusted: true, eligible: true },
+      { name: "refs/pull/21/head", oid: OID_PR_RESTRICTED, visibility: "private", eligible: true },
+      { name: "refs/pull/22/head", oid: OID_PR_FORK, visibility: "restricted", eligible: true },
+      { name: "refs/pull/23/head", oid: OID_PR_ALLOWLISTED, fork: true, visibility: "public", eligible: true },
+    ],
+  };
+  const overrideNames = eligibleRefs(overrideDoc).map((r) => r.name);
+  assert.deepEqual(overrideNames, ["refs/heads/main", "refs/pull/23/head"]);
+
+  // 3. Tombstoned head_ref must NOT appear in buildAdvertisement HEAD line.
+  const tombHeadDoc = {
+    head: OID_MAIN,
+    head_ref: "refs/heads/main",
+    refs: [
+      { name: "refs/heads/main", oid: OID_MAIN },
+      { name: "refs/heads/feat", oid: OID_PR_SAME },
+    ],
+    tombstones: [{ ref: "refs/heads/main", deleted_at: "2026-12-26T01:00:00Z", last_oid: OID_MAIN }],
+  };
+  const tombAdv = parsePktLines(buildAdvertisement(tombHeadDoc)).filter((l) => l !== null).join("");
+  assert.equal(tombAdv.includes(OID_MAIN), false);
+  assert.equal(tombAdv.includes("HEAD"), false);
+  assert.equal(tombAdv.includes(OID_PR_SAME), true);
+
+  // Empty repo when head_ref is tombstoned and no other refs remain.
+  const emptyTombAdv = parsePktLines(
+    buildAdvertisement({
+      head: OID_MAIN,
+      head_ref: "refs/heads/main",
+      refs: [{ name: "refs/heads/main", oid: OID_MAIN }],
+      tombstones: [{ ref: "refs/heads/main", deleted_at: "2026-12-26T01:00:00Z", last_oid: OID_MAIN }],
+    }),
+  )
+    .filter((l) => l !== null)
+    .join("");
+  assert.equal(emptyTombAdv.includes(OID_MAIN), false);
+  assert.equal(emptyTombAdv.includes("capabilities^{}"), true);
+
+  // 4. Corrupt gzip returns clean 400 (no uncaught exception).
+  const r2 = makeR2({
+    [`${REPO}/refs.json`]: MIXED_DOC,
+    [`${REPO}/packs/base.pack`]: new TextEncoder().encode("PACK-BASE"),
+  });
+  const badGzipRes = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      headers: { "content-encoding": "gzip" },
+      body: new Uint8Array([0x1f, 0x8b, 0xff, 0xff, 0xde, 0xad, 0xbe, 0xef]),
+    }),
+    { REHOST: r2 },
+  );
+  assert.equal(badGzipRes.status, 400);
+
+  // 5. >1MB decompressed gzip bomb aborts streaming decompression with clean 400.
+  const bombPayload = "A".repeat(1024 * 1024 + 4096);
+  const bombCompressed = await gzipText(bombPayload);
+  assert.ok(bombCompressed.byteLength < 100_000, "bomb fixture should compress tightly");
+  const bombRes = await worker.fetch(
+    new Request(`https://git.security.cab/${REPO}/git-upload-pack`, {
+      method: "POST",
+      headers: { "content-encoding": "gzip" },
+      body: bombCompressed,
+    }),
+    { REHOST: r2 },
+  );
+  assert.equal(bombRes.status, 400);
+  assert.match(await bombRes.text(), /too large/);
 });

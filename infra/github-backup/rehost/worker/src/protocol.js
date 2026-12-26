@@ -78,8 +78,10 @@ export function buildTombstoneSet(doc) {
  * Fork/visibility isolation + tombstone guard for advertised and served refs.
  * - Deleted refs listed in tombstones are never eligible.
  * - Explicit eligible: false is always rejected.
- * - Refs marked fork/is_fork/untrusted or non-public visibility (e.g. "restricted")
- *   are rejected unless explicitly marked eligible: true by the publisher allowlist.
+ * - Refs marked untrusted: true or non-public visibility (e.g. "private", "restricted")
+ *   are always rejected, even if eligible: true is set.
+ * - Refs marked fork/is_fork may be allowed only when explicitly allowlisted
+ *   with eligible: true (and public, not untrusted).
  */
 export function isEligibleRef(ref, tombstones = null) {
   if (!ref || typeof ref !== "object") return false;
@@ -87,9 +89,10 @@ export function isEligibleRef(ref, tombstones = null) {
   if (typeof ref.oid !== "string" || !ref.oid) return false;
   if (tombstones && tombstones.has(ref.name)) return false;
   if (ref.eligible === false) return false;
-  if (ref.eligible === true) return true;
-  if (ref.fork === true || ref.is_fork === true || ref.untrusted === true) return false;
+  if (ref.untrusted === true) return false;
   if (ref.visibility != null && ref.visibility !== "public") return false;
+  if (ref.eligible === true) return true;
+  if (ref.fork === true || ref.is_fork === true) return false;
   return true;
 }
 
@@ -130,7 +133,8 @@ export function computePackBytes(doc) {
  * Select the safest pack to stream for an upload-pack request.
  * Supports both legacy single `doc.pack` and multi-pack `doc.packs`.
  * A delta pack is only selected when:
- *   1. The client advertised at least one `have` OID matching the delta's base OID(s).
+ *   1. It declares at least one base OID and the client advertised EVERY declared
+ *      base OID in its `have` set (conjunctive check — never existential).
  *   2. The delta explicitly lists `covers_oids` covering every requested `want` OID.
  * Otherwise we cleanly fall back to a base/full pack or legacy `doc.pack`.
  */
@@ -142,7 +146,10 @@ export function selectPack(doc, parsed) {
   const wants = Array.isArray(parsed?.wants) ? parsed.wants : [];
 
   if (haves.length > 0 && wants.length > 0 && packs.length > 0) {
-    for (const pack of packs) {
+    const haveSet = new Set(haves);
+    // Prefer newest covering delta first.
+    for (let i = packs.length - 1; i >= 0; i -= 1) {
+      const pack = packs[i];
       if (pack.kind !== "delta") continue;
       const baseOids = new Set();
       if (Array.isArray(pack.base_oids)) {
@@ -152,7 +159,7 @@ export function selectPack(doc, parsed) {
       }
       if (typeof pack.base_oid === "string" && pack.base_oid) baseOids.add(pack.base_oid);
       if (typeof pack.parent_oid === "string" && pack.parent_oid) baseOids.add(pack.parent_oid);
-      if (baseOids.size === 0 || !haves.some((h) => baseOids.has(h))) continue;
+      if (baseOids.size === 0 || ![...baseOids].every((oid) => haveSet.has(oid))) continue;
 
       if (!Array.isArray(pack.covers_oids) || pack.covers_oids.length === 0) continue;
       const covers = new Set(pack.covers_oids.filter((o) => typeof o === "string" && o));
@@ -177,16 +184,30 @@ export function selectPack(doc, parsed) {
  * doc: {head, head_ref, refs: [{name, oid, peeled, ...}], tombstones?: [...]}
  * Only ofs-delta is advertised (the publisher generates packs with
  * --delta-base-offset) plus the HEAD symref so a clone checks out the
- * default branch. Tombstoned refs and ineligible fork/untrusted/restricted
- * refs are excluded from the advertisement.
+ * default branch. Tombstoned refs (including a tombstoned head_ref) and
+ * ineligible fork/untrusted/non-public refs are excluded from the advertisement.
  */
 export function buildAdvertisement(doc) {
-  const caps = `ofs-delta symref=HEAD:${doc.head_ref} agent=fleet-git-rehost/1.0`;
+  const tombstones = buildTombstoneSet(doc);
+  const headTombstoned = Boolean(doc?.head_ref && tombstones.has(doc.head_ref));
+  const refs = eligibleRefs(doc);
+  const caps = headTombstoned || !doc?.head_ref
+    ? "ofs-delta agent=fleet-git-rehost/1.0"
+    : `ofs-delta symref=HEAD:${doc.head_ref} agent=fleet-git-rehost/1.0`;
   let out = pktLine("# service=git-upload-pack\n") + FLUSH;
-  out += pktLine(`${doc.head} HEAD\0${caps}\n`);
-  for (const ref of eligibleRefs(doc)) {
-    out += pktLine(`${ref.oid} ${ref.name}\n`);
-    if (ref.peeled) out += pktLine(`${ref.peeled} ${ref.name}^{}\n`);
+  if (!headTombstoned && typeof doc?.head === "string" && doc.head) {
+    out += pktLine(`${doc.head} HEAD\0${caps}\n`);
+    for (const ref of refs) {
+      out += pktLine(`${ref.oid} ${ref.name}\n`);
+      if (ref.peeled) out += pktLine(`${ref.peeled} ${ref.name}^{}\n`);
+    }
+  } else if (refs.length > 0) {
+    refs.forEach((ref, idx) => {
+      out += pktLine(idx === 0 ? `${ref.oid} ${ref.name}\0${caps}\n` : `${ref.oid} ${ref.name}\n`);
+      if (ref.peeled) out += pktLine(`${ref.peeled} ${ref.name}^{}\n`);
+    });
+  } else {
+    out += pktLine(`${"0".repeat(40)} capabilities^{}\0${caps}\n`);
   }
   return out + FLUSH;
 }

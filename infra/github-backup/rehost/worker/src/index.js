@@ -125,6 +125,54 @@ async function fetchSelectedPack(env, owner, repo, doc, selected) {
   return null;
 }
 
+async function readRequestBodyBounded(request, maxBytes) {
+  let requestStream = request.body;
+  const encoding = (request.headers.get("content-encoding") || "").toLowerCase();
+  try {
+    if (encoding === "gzip" || encoding === "deflate") {
+      requestStream = requestStream.pipeThrough(new DecompressionStream(encoding));
+    } else if (encoding && encoding !== "identity") {
+      return { ok: false, error: `unsupported content-encoding: ${encoding}\n` };
+    }
+    const reader = requestStream.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          try {
+            await reader.cancel();
+          } catch {
+            // Ignore cancel errors on already-aborted decompression streams.
+          }
+          return { ok: false, error: "upload-pack request too large\n" };
+        }
+        chunks.push(value);
+      }
+    } catch {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancel errors.
+      }
+      return { ok: false, error: "malformed compressed upload-pack request\n" };
+    }
+    const body = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, bytes: body };
+  } catch {
+    return { ok: false, error: "malformed compressed upload-pack request\n" };
+  }
+}
+
 async function uploadPack(request, env, owner, repo) {
   const doc = await loadDoc(env, owner, repo);
   if (!doc) return notFound();
@@ -132,18 +180,13 @@ async function uploadPack(request, env, owner, repo) {
     return text("no wants in upload-pack request\n", 400);
   }
   // git's HTTP transport gzip-compresses larger upload-pack requests
-  // (Content-Encoding: gzip); the pkt-lines live inside the encoding.
-  let requestStream = request.body;
-  const encoding = (request.headers.get("content-encoding") || "").toLowerCase();
-  if (encoding === "gzip" || encoding === "deflate") {
-    requestStream = requestStream.pipeThrough(new DecompressionStream(encoding));
-  } else if (encoding && encoding !== "identity") {
-    return text(`unsupported content-encoding: ${encoding}\n`, 400);
+  // (Content-Encoding: gzip); stream-decompress with a hard byte cap so
+  // malformed payloads return 400 and decompression bombs cannot OOM.
+  const bodyResult = await readRequestBodyBounded(request, MAX_REQUEST_BYTES);
+  if (!bodyResult.ok) {
+    return text(bodyResult.error, 400);
   }
-  const body = await new Response(requestStream).arrayBuffer();
-  if (body.byteLength > MAX_REQUEST_BYTES) {
-    return text("upload-pack request too large\n", 400);
-  }
+  const body = bodyResult.bytes;
   let parsed;
   try {
     parsed = parseUploadPackRequest(new TextDecoder().decode(body));

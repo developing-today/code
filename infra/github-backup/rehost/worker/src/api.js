@@ -4,6 +4,7 @@
 // and optional pulls.json). Zero npm dependencies.
 
 import {
+  buildTombstoneSet,
   classifyRef,
   computePackBytes,
   eligibleRefs,
@@ -29,9 +30,10 @@ const MAX_REFS_LIMIT = 500;
 const DEFAULT_PULLS_LIMIT = 50;
 const MAX_PULLS_LIMIT = 100;
 const MAX_PREFIX_LENGTH = 512;
+const MAX_CURSOR_LENGTH = 2048;
 const VALID_PULL_STATES = new Set(["open", "closed", "all"]);
 const PULL_NUMBER_RE = /^[1-9]\d*$/;
-const STRICT_INT_RE = /^\d+$/;
+const STRICT_INT_RE = /^[1-9]\d*$/;
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
@@ -54,7 +56,12 @@ function encodeBase64Url(str) {
 }
 
 function decodeBase64Url(token) {
-  if (typeof token !== "string" || token.length === 0 || !/^[A-Za-z0-9_-]+$/.test(token)) {
+  if (
+    typeof token !== "string" ||
+    token.length === 0 ||
+    token.length > MAX_CURSOR_LENGTH ||
+    !/^[A-Za-z0-9_-]+$/.test(token)
+  ) {
     throw new Error("invalid base64url token");
   }
   const padded = token.replace(/-/g, "+").replace(/_/g, "/");
@@ -194,7 +201,13 @@ export function hasUnsafePathChars(rawUrl) {
   const rawPath = rawUrl.slice(pathStart, pathEnd);
   if (rawPath.includes("\\") || rawPath.includes("\0")) return true;
   if (/(?:^|\/)\.\.(?:\/|$)/.test(rawPath)) return true;
-  if (/%2e/i.test(rawPath) || /%2f/i.test(rawPath) || /%5c/i.test(rawPath) || /%00/i.test(rawPath)) {
+  if (
+    /%2e/i.test(rawPath) ||
+    /%2f/i.test(rawPath) ||
+    /%5c/i.test(rawPath) ||
+    /%00/i.test(rawPath) ||
+    /%25(?:2e|2f|5c|00)/i.test(rawPath)
+  ) {
     return true;
   }
   return false;
@@ -232,7 +245,7 @@ export function buildStatusPayload(repo, doc, env, nowMs = Date.now()) {
     else if (kind === "tag") tagsCount += 1;
     else if (kind === "pull") pullRefsCount += 1;
   }
-  const tombstonesCount = Array.isArray(doc.tombstones) ? doc.tombstones.length : 0;
+  const tombstonesCount = buildTombstoneSet(doc).size;
   const offlineMode = Boolean(
     env?.OFFLINE_MODE === "true" || env?.OFFLINE_MODE === "1" || doc.offline_mode === true,
   );
