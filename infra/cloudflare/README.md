@@ -91,8 +91,11 @@ with `backend "local" {}` for non-remote dry runs.
 
 ## GitHub Actions workflow (`.github/workflows/tofu-cloudflare.yml`)
 
-Triggered via `workflow_call` and `workflow_dispatch` only (`push`
-delivery stays owned by `fleet-delivery.yml`).
+Triggered via `workflow_call` and `workflow_dispatch` only (never
+scheduled directly). Event-driven `push: [main]` delivery and its
+`7,37 * * * *` (every 30 min UTC) missed-event recovery fallback stay
+owned by `.github/workflows/fleet-delivery.yml` (see
+`doc/fleet-schedule-registry.md`, Surface 4, `#25896`).
 
 - **Modes**: `validate` (no credentials required), `import-check`
   (read-only Cloudflare API snapshot + `import_inventory.py`), `plan`

@@ -15,13 +15,15 @@ level; `reset`/`retry` replays the same setup.
 
 ## Manifest and capabilities
 
-`app.toml` declares `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+`app.toml` declares `id = "cryptogram"`, `name = "Cryptogram"`,
+`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+`[program]` `kind = "roc-world"` / `source = "program/"`,
 `route = "/cryptogram"` (`mode = "adapter"`),
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`, `line_mode = true`,
 `wasm_bundle = "web/cryptogram-web.wasm"`, `purity = "pure"`, and
-`permissions = []`. `game/Game.roc` implements `wants` as `"{}"` (no host
-subscriptions or capability requests).
+`permissions = []`. `game/Game.roc:456` implements `wants = |_model| "{}"` (no
+host subscriptions or capability requests).
 
 ## Rules and controls
 
@@ -99,7 +101,20 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/cryptogram/stdio/build.sh
 node pkgs/id/apps/cryptogram/test-web.mjs
 ```
 
+- `program/build.sh` outputs `program/cryptogram.wasm` and `web/build.sh`
+  outputs `web/cryptogram-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
+  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`);
+  `web/build.sh` also checks `wasm_size_budget cryptogram cryptogram-web.wasm`.
+- `stdio/build.sh` outputs `stdio/cryptogram-stdio` (`--target=x64musl`).
+- All three `build.sh` scripts reject any CLI arguments (`exit 2`), and
+  `test-web.mjs` throws on unexpected arguments (`process.argv.length !== 2`).
+- `test-web.mjs` loads `web/cryptogram-web.wasm` via
+  `../../examples/roc-web-wasm/web/runtime.mjs` (`WebWasmApp`), checks each
+  seeded deal's derangement against an independent 12-quote oracle, verifies
+  quote/author secrecy until won, rejects illegal commands without changing
+  state, and asserts snapshot round-trips after accepted moves.
+
 Build outputs (`program/cryptogram.wasm`, `web/cryptogram-web.wasm`, and
 `stdio/cryptogram-stdio`) are gitignored. All game rules and transitions live
-in `game/Game.roc`; the three platform entrypoints only expose that shared
-implementation.
+in `game/Game.roc`; `program/main.roc` and `web/main.roc` expose
+`Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.

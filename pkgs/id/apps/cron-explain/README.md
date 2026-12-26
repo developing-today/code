@@ -26,13 +26,13 @@ reads `09:00 Monday–Friday`, and the first run after Friday 2026-12-11
 | `overlaps <from> <hours>`                                              | Find overlapping run times across 2+ saved schedules over a 1–168 hour UTC window.                                                                                                                         |
 | `history`, `pin`, `unpin`                                              | Inspect up to 16 recorded commands or toggle workspace pinning (`id.workspace/v1` JSON snapshot).                                                                                                          |
 | `example`, `help`, `reset`                                             | The worked example, the help line, and a fresh start.                                                                                                                                                      |
-| `play` / `again`                                                       | Start the 8-round arcade challenge below; `again` only after a finished arcade campaign. Neither interrupts a live quiz — `quit` it first.                                                                 |
+| `play` / `again`                                                       | Start the 8-round arcade challenge below (clears any quiz in progress).                                                                                                                                    |
 | `guess <n>` / `<n>` / `guess`                                          | Guess the exact whole-number arcade answer, or commit the pick with a bare `guess` / `enter`. In the quiz, `guess <1-4>` answers instead.                                                                   |
 | `+` / `-`, `up` / `down`                                               | Move the arcade pick by 1, or by 10 with `up`/`down`, then commit it with `guess`.                                                                                                                         |
-| `hint`                                                                 | Arcade: one hint per round, 15 debt. Quiz: hint for −25 points plus 25 debt, at most 2 per round.                                                                                                          |
-| `score`, `quit`                                                        | Show the current game score, or leave the current game and return to the explainer (quitting a live game adds 10 abandon debt).                                                                             |
-| `next`                                                                 | Arcade: restart only after a win/loss. Quiz: advance after answering, skip an unanswered question (−1 life), or start a new seed after the game ends.                                                      |
-| `challenge [seed]` / `quiz` / `restart`                                | Start the seeded 5-round quiz below (not during a live game); seed defaults to 1, or the finished game's seed. `restart` only after a finished game.                                                       |
+| `hint`                                                                 | Arcade: hint shaving 15 off the round's award. Quiz: hint for −25 points, at most 2 per round.                                                                                                             |
+| `score`, `quit`                                                        | Show the current game score, or leave the arcade challenge / quiz and return to the explainer.                                                                                                              |
+| `next`                                                                 | Arcade: restart after a win/loss (blocked mid-round). Quiz: advance after answering, skip an unanswered question (−1 life), or start a new seed after the game ends.                                      |
+| `challenge [seed]` / `quiz` / `restart`                                | Start (or restart) the seeded 5-round quiz below; seed defaults to 1, or the current game's seed.                                                                                                          |
 | `answer <1-4>` / `1`–`4`                                               | Answer the current multiple-choice quiz question (+100 if correct, −1 life if wrong).                                                                                                                      |
 
 ## Arcade challenge
@@ -40,48 +40,52 @@ reads `09:00 Monday–Friday`, and the first run after Friday 2026-12-11
 `play` starts an 8-round arcade challenge over the explainer's own
 maths, guessing exact whole numbers (`guess <n>`, a bare number, or move
 the pick with `+`/`-` — `up`/`down` move it by 10 — and commit with
-`guess`/`enter`). Tries per round and lives per campaign depend on the
-campaign tier (tier 1: 3 tries, 3 lives); a wrong guess says too
-high/too low (and close when near), a failed round repeats at the cost
-of a life, and the correct answer is never revealed. The view shows
-`GOAL`, `SCORE`, `DANGER`, tier, debt and a verbatim state-aware
-`Buttons: ...` row listing exactly the commands accepted right now;
-the declared deck actions use those same verbatim commands, as do the
-text box and Quake terminal. One `hint` per round adds 15 debt;
-quitting a live game adds 10 abandon debt. Debt is paid out of the
-final score when a campaign completes and survives `quit`, `reset`
-and snapshot restore until then. Finishing earns an S–F `GRADE:`:
-a win raises the tier (fewer lives, then fewer tries next campaign),
-a loss eases it. `next`/`again` restart only after a win or loss,
-`score` reports standing, and `quit` leaves. The explainer (and the
-quiz) pause while a round is live. Junk input is a loud `ERROR:` with
-no state change and no try spent; command words are case-insensitive.
-Arcade state rides in the workspace JSON snapshot (tier/debt as an
-additive suffix, omitted at the default); legacy and pre-arcade
-snapshots restore with the arcade idle, and incoherent forged game
-state restores idle instead of being trusted.
+`guess`/`enter`): runs per hour for `*/15`, per week for weekday 09:00,
+per day for `*/3` hours and an inclusive 8–18 hour range, a weekday
+total for `*/20 9-17`, the next-run hour after Fri 2026-12-11 10:00 UTC,
+December 2026 runs under cron's either-or day rule (`0 0 13 * 5`), and
+runs per day for `*/12`. Three tries a round, three lives a campaign; a
+wrong guess says too high/too low (and close when near), a failed round
+repeats at the cost of a life, and the view shows `GOAL round n/8`,
+score/lives/tries/streak/pick and a `DANGER` line on the last life or
+try. `hint` (at most 3 a round) shaves 15 off the round's award, streaks raise it, `score`
+reports standing, `quit` leaves, and `next`/`again` restart after a win
+or loss. The explainer (and the quiz) pause while a round is live.
+Declared Play/Guess/Hint/Next/Challenge/Quit buttons (via the app view
+API) feed the default-controls deck, and every game view ends with a
+verbatim `Buttons:` row (e.g. `Buttons: guess hint score quit + - up
+down`) whose tokens are the exact commands, so the text box and Quake
+terminal drive the same moves. A win or loss reports a grade (S/A/B/C/D
+from the final score); `reset` is refused mid-round so a round cannot be
+dodged, and invalid forms (`+ x`, `guess 0`, a bare `answer`) say so
+without spending a try. Arcade state rides in the workspace JSON snapshot; legacy and
+pre-arcade snapshots restore with the arcade idle.
 
 ## Challenge quiz
 
-`challenge 1` starts a deterministic, seeded quiz: 5 escalating
-rounds, goal 300 points, lives by campaign tier (3 at tier 1). Odd
-rounds ask what an expression means in plain words; even rounds ask
-when it next runs after Fri 2026-12-11 10:00 UTC — both derived from
-the same explain/next-run logic as above, with four options to choose
-from (`1`–`4`, `answer <1-4>`, or `guess <1-4>`). The view shows
-`GOAL`, `SCORE`, `DANGER`, tier, debt and the same verbatim
-state-aware `Buttons: ...` row. A correct answer scores +100 and
-builds the streak; a wrong answer or a `next` skip costs a life and
-never reveals the correct option; `hint` costs 25 points plus 25 debt
-(at most 2 per round, starting score is minus any debt owed). Reach
-300 by the end of round 5 to win an S–F grade and raise the tier;
-lose all lives (or finish below the goal) for grade F and an eased
-tier — `challenge` restarts the seed, `next` starts the next seed,
-both only once the game has finished. The explainer, `example` and
-`play` pause while a quiz round is live, so the explainer cannot be
-used as an oracle. Quiz state rides along in the workspace JSON
-snapshot; legacy snapshots and pre-quiz JSON restore with the quiz
-inactive, and explaining expressions works exactly as before.
+`challenge 1` starts a deterministic, seeded arcade quiz: 5 escalating
+rounds, goal 300 points, 3 lives. Odd rounds ask what an expression means
+in plain words; even rounds ask when it next runs after Fri 2026-12-11
+10:00 UTC — both derived from the same explain/next-run logic as above,
+with four options to choose from (`answer <1-4>`, `guess <1-4>`, or just
+`1`–`4`). The view shows live Score / Goal / Streak / Level / Lives /
+Danger and a verbatim `Buttons: hint next score quit help 1 2 3 4` row
+whose tokens are the exact commands. A correct answer scores +100 and builds the streak; a wrong answer
+or a `next` skip costs a life; `hint` costs 25 points. Reach 300 by the
+end of round 5 to win; lose all 3 lives (or finish below the goal) and
+the game is over — `challenge` restarts, `next` starts the next seed,
+and the verdict carries a grade (S/A/B/C/D). The seed picks both the
+starting expression and the stride through the question pool (seed 1
+keeps its original walk), so different seeds ask different questions in
+a different order. While a question is unanswered the explainer pauses
+(`cron`/`timer`/`example`/`play`/`reset` are refused, so the answer
+cannot be looked up or the round dodged); `quit` abandons the quiz, and
+between rounds explaining works exactly as before. Quiz state rides
+along in the workspace JSON snapshot; legacy snapshots and pre-quiz
+JSON restore with the quiz inactive. Snapshot game fields that could
+not have been reached by playing (impossible scores, levels, lives, or
+both games at once) reset that game to idle instead of restoring a
+forged win, and a live quiz answer is re-derived from seed and round.
 
 ## Two rules worth knowing
 
@@ -104,9 +108,24 @@ extensions, and seconds or year fields in cron lines.
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc        # 55 expect checks in core/App.roc
+roc test core/main.roc        # 51 expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Lane XF note
+
+Fixed dead bracketed quiz buttons (now verbatim `Buttons:` rows in every
+game state), the quiz answer leak through the explainer mid-question
+(and `play`/`reset` dodges), silent invalid forms (bare `answer`
+committing the arcade pick, `1 2` answering the quiz, `+ x`, `guess 0`
+spending a try), unlimited arcade hint spam past the award floor (now
+3 a round, pick capped at 999), a seed that only chose parity/rotation
+(now start + stride, seed 1 unchanged), forgeable snapshot game state
+(now range/coherence-checked, answer re-derived), and win/lose screens
+with no grade (now S/A/B/C/D, with `next`/`again`/`challenge` restarts).
+Legacy and pre-game snapshots restore as before; tool behaviour outside
+a live round is unchanged. Expects cover a full arcade win, a full
+arcade loss, the quiz win/loss, and the regressions above.

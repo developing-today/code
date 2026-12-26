@@ -563,11 +563,12 @@ snapshot = |model| {
     active_str = if model.challenge_active { "true" } else { "false" }
     over_str = if model.challenge_over { "true" } else { "false" }
     won_str = if model.challenge_won { "true" } else { "false" }
+    reply = if model.challenge_active or model.challenge_over { hud_text(model) } else { model.stdio_reply }
     if model.challenge_set == 0 and model.seed == 0 and model.challenge_attempt == 0 {
         # Legacy TW1 form, byte-identical.
         Str.concat(base, "}")
     } else {
-        "${base},\"ch_set\":${U64.to_str(model.challenge_set)},\"ch_round\":${U64.to_str(model.challenge_round)},\"ch_score\":${Line.json_quote(I64.to_str(model.challenge_score))},\"ch_banked\":${Line.json_quote(I64.to_str(model.challenge_banked))},\"ch_tries\":${U64.to_str(model.challenge_tries)},\"ch_streak\":${U64.to_str(model.challenge_streak)},\"ch_hint\":${hint_str},\"ch_active\":${active_str},\"ch_correct\":${U64.to_str(model.challenge_correct)},\"ch_over\":${over_str},\"ch_won\":${won_str},\"ch_msg\":${Line.json_quote(model.challenge_msg)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_attempt\":${U64.to_str(model.challenge_attempt)},\"ch_hints\":${U64.to_str(model.challenge_hints)},\"sr\":${Line.json_quote(model.stdio_reply)}}"
+        "${base},\"ch_set\":${U64.to_str(model.challenge_set)},\"ch_round\":${U64.to_str(model.challenge_round)},\"ch_score\":${Line.json_quote(I64.to_str(model.challenge_score))},\"ch_banked\":${Line.json_quote(I64.to_str(model.challenge_banked))},\"ch_tries\":${U64.to_str(model.challenge_tries)},\"ch_streak\":${U64.to_str(model.challenge_streak)},\"ch_hint\":${hint_str},\"ch_active\":${active_str},\"ch_correct\":${U64.to_str(model.challenge_correct)},\"ch_over\":${over_str},\"ch_won\":${won_str},\"ch_msg\":${Line.json_quote(model.challenge_msg)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_attempt\":${U64.to_str(model.challenge_attempt)},\"ch_hints\":${U64.to_str(model.challenge_hints)},\"sr\":${Line.json_quote(reply)}}"
     }
 }
 
@@ -1332,6 +1333,20 @@ expect {
         and restored.challenge_correct == 1 and restored.challenge_hint_used
         and snapshot(restored) == snapshot(c3)
         and Str.contains(view(restored), "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [help] [challenge off]")
+}
+
+expect {
+    # Domain replies during challenge mode include a status prefix and the
+    # live HUD. Restore derives the HUD, so snapshots must store that same
+    # canonical reply instead of the transient prefixed response.
+    started = stdio_update(stdio_init(0), "challenge")
+    wrong = stdio_update(started, "answer 1")
+    status = stdio_update(wrong, "timeline")
+    restored = restore(snapshot(status))
+    status.challenge_active
+        and Str.starts_with(status.stdio_reply, "TIMELINE posts=0 identities=0")
+        and restored.challenge_active
+        and snapshot(restored) == snapshot(status)
 }
 
 ## Junk input mutates nothing: bad/extra-arg answers, capitalised commands,

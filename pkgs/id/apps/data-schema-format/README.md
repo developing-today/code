@@ -118,8 +118,19 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/data-schema-format/program/bui
 node pkgs/id/apps/data-schema-format/test-web.mjs
 ```
 
-`test-web.mjs` compares the browser build with JavaScript's own `JSON.parse`
-and `JSON.stringify` on seeded random documents.
+`test-web.mjs` instantiates `web/data-schema-format-web.wasm` via
+`../../examples/roc-web-wasm/web/runtime.mjs`, compares the browser build with
+JavaScript's own `JSON.parse` and `JSON.stringify` on seeded random documents,
+and verifies the worked examples, round-trip conversions, challenge smoke flow,
+and snapshot restore.
+
+Build outputs and adapter entrypoints:
+
+- `program/build.sh` builds `program/data-schema-format.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+- `web/build.sh` builds `web/data-schema-format-web.wasm` with the same WASM pipeline and checks `wasm_size_budget data-schema-format data-schema-format-web.wasm`.
+- `stdio/build.sh` builds `stdio/data-schema-format-stdio` (`--target=x64musl`).
+- All three build scripts reject extra arguments (`exit 2`), and `test-web.mjs` throws on unexpected CLI arguments.
+- `program/main.roc` and `web/main.roc` export `App.program`; `stdio/main.roc` exports `App.stdio_program`.
 
 ## Manifest metadata
 
@@ -129,4 +140,4 @@ Declared in `app.toml`:
 - **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/data-schema-format"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/data-schema-format-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 80 inline `expect` tests)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 81 inline `expect` tests)

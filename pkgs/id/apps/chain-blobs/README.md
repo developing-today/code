@@ -86,8 +86,14 @@ roc test pkgs/id/apps/chain-blobs/game/main.roc
 roc check pkgs/id/apps/chain-blobs/program/main.roc
 roc check pkgs/id/apps/chain-blobs/web/main.roc
 roc check pkgs/id/apps/chain-blobs/stdio/main.roc
+bash pkgs/id/apps/chain-blobs/program/build.sh
+bash pkgs/id/apps/chain-blobs/web/build.sh
+bash pkgs/id/apps/chain-blobs/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app chain-blobs
 ```
+
+- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
+- `roc test pkgs/id/apps/chain-blobs/game/main.roc` runs the 52 inline `expect` checks in `game/Game.roc`.
 
 ## Fever Mode
 

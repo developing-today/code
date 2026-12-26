@@ -141,6 +141,29 @@ The [root Clap parser](https://github.com/developing-today/code/blob/a80ec5b35d3
 
 These declarations are not runtime access evidence. The complete subcommand and device inventories remain open under [#22200](https://github.com/developing-today/code/issues/22200).
 
+## Separate ledger: native web shell page entrypoints
+
+The [native id-web router](https://github.com/developing-today/code/blob/92934b61f69ce14cd62a2309f52f36cf1e00a77c/pkgs/id/crates/id-web/src/routes.rs#L554-L608) is separate from the hosted Worker inventory above. These are route registrations, not a statement that a deployed listener exposes them anonymously.
+
+| Native shell route (GET) | Role |
+| --- | --- |
+| `/` | Full shell landing page. |
+| `/files` | Files page. |
+| Configured world path | World page, using the host's configured `web_route` rather than a fixed URL. |
+| `/settings`, `/peers`, `/blocks`, `/groups` | Individual shell pages for settings, peers, blocks and groups. |
+| `/edit/{*name}`, `/view/{*name}` | Named file edit and view entrypoints. |
+| `/hash/{hash}` | Redirect entrypoint for a hash, not the raw blob route. |
+
+The program-only router registers a bound-world page at `/`, its service worker at `/sw.js`, and `/assets/{*path}`. It also mounts the world bridge with the configured socket path (default `/ws/world`); that is not an additional shell page. This ledger excludes raw blobs, machine discovery, API calls, dynamic mounts and live reachability. These categories remain separate under [#22200](https://github.com/developing-today/code/issues/22200).
+
+## Separate ledger: native publication mounts and discovery
+
+The native Explorer registers `GET /.well-known/id-transport-advertisement` as a machine surface, not as a page. [The handler](../../crates/id-web/src/transport_ad.rs) serves current signed advertisement bytes without rewriting them, with `Cache-Control: no-store`. With no current advertisement or a mismatched requested subject it returns not found. The listener guard still applies; this registration does not establish reachability on a deployed host.
+
+[The native Explorer router](../../crates/id-web/src/routes.rs) also consults its runtime publication mounts before ordinary Explorer routes, inside the listener's security guard. A match is dispatched to the mounted world's program-only router at the mount-relative path, preserving the query. The mounted router is pinned to that world. Unmatched requests continue to the Explorer; removing the mount restores the Explorer path without recreating the listener. The `publication_mount_overrides_explorer_and_unmount_restores_it` fixture covers the before, mounted and removed states.
+
+This describes the checked-in lookup and routing rules, not the set of mounts on any running system or a live transport, permission or device test.
+
 ## Reproducing the ledger
 
 Use a checkout or archive at the commit above as the first argument to `python3 extract-surface-coverage.py REPOSITORY_ROOT OUTPUT_DIRECTORY`. The extraction script uses Python's standard library. It identifies Clap `Subcommand` enums, checks the known parent mapping against the set of declarations, checks that every nested group has its canonical parent, and extracts explicit names/aliases and local feature gates. It reads workspace and frame schemas as TOML/JSON, scans the normal/declared client manifests, identifies both literal and patterned Worker routes, and explicitly expands the PoC gateway's two union branches. Each pair of surface type and name must be unique. This parser is specific to the reviewed source conventions; a renamed enum, changed attribute form, generated command or router change requires reviewing its extraction coverage. For a release proof, compare the static names with deployed feature-specific help and handler tests through Fleet and require each row to link to a stable chapter anchor before release. [Generator](evidence/extract-surface-coverage.py)

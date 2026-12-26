@@ -119,3 +119,23 @@ Run them:
 ```bash
 cd pm-stack/aggregator && bun test ../exporters/test/
 ```
+## Schedule Registry & Nightly CI
+
+- **Laptop timer (Surface 2b):** `pm-quota-watchdog.timer` (`OnCalendar=*:3/15`,
+  `Persistent=true`, `RandomizedDelaySec=20`, triggering `pm-quota-watchdog.service`
+  with `TimeoutStartSec=240`) is tracked in
+  [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
+  **Surface 2b** (#17365).
+- **Nightly CI (Surface 4):** [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
+  runs `bun test ../exporters/test/watchdog-state.test.ts` (job `test`, step
+  `Test watchdog-state suite`, #8026) and
+  `bun test ../exporters/test/watchdog.test.ts ../exporters/test/watchdog-escalation.test.ts ../exporters/test/watchdog-wedge.test.ts`
+  (job `test`, step `Test watchdog sibling suites (exporters)`, #17803) from
+  `pm-stack/aggregator` daily at `17 7 * * *` (07:17 UTC) plus `workflow_dispatch`,
+  tracked under **Surface 4** of
+  [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
+  (`test/watchdog-origin-boundary.test.ts` runs locally via `bun test ../exporters/test/`
+  and is not yet wired into `.github/workflows/pm-stack-tests.yml`.)
+
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+in the same pass whenever these schedules or test entrypoints change.
