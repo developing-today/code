@@ -17,11 +17,11 @@ Scoring is live: each filled blank earns 10 and each broken line costs 25, so th
 ## State, Records, and Snapshots
 
 - **Snapshots:** `snapshot` emits `BN1<seed+10><difficulty><path>` (3-byte prefix `BN1`, 2-digit offset seed `10..99`, 1-digit difficulty `1..3`, and up to 900 taped input bytes; length `6..=906`). The tape holds canonical one-letter commands plus additive rejection codes (`#` given square, `=` already that value, uppercase `W`/`A`/`S`/`D` wall bump, early `v`/`n`, `?` unknown key, `h` hint), so feedback and score replay exactly. Legacy snapshots (accepted moves only, same `BN1` header) restore identically. `restore` validates the header and replays the tape, falling back to `init(0)` unless `snapshot(replay) == text`, so a crafted snapshot carrying a code where it could not have happened (for example `#` away from a given, `D` with room to move, or `n` appended after a winning tape, which would have dealt the next puzzle) is rejected.
-- **Records & Wants:** `records` emits JSON with `seat` (`1`), `humans` (`1`), `difficulty`, `cpu` (`false`), `score`, `p1`, `marks`, `blanks`, `hints`, `invalid`, and `app_result` (`app_id: "binairo"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome` in `"in_progress" | "won" | "lost"`, `summary`). `wants` returns `{"v":1,"subscribe":[],"requests":[]}`.
+- **Records & Wants:** `records` emits JSON with `seat` (`1`), `humans` (`1`), `difficulty`, `cpu` (`false`), `score`, `p1`, `marks`, `blanks`, `hints`, `invalid`, and `app_result` (`app_id: "binairo"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome` in `"in_progress" | "won" | "lost"`, `summary`). `wants` returns `"{}"` (`game/Game.roc:351`).
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "binairo"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/binairo"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; 33 inline `expect` checks in `game/Game.roc`):
+Declared in `app.toml` (`id = "binairo"`, `name = "Binairo"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/binairo"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/binairo-web.wasm"`, `purity = "pure"`, `permissions = []`; 33 inline `expect` checks in `game/Game.roc`):
 
 | Platform       | Entrypoint         | Build script            | Output                 |
 | -------------- | ------------------ | ----------------------- | ---------------------- |
@@ -33,4 +33,5 @@ All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-std
 
 ```sh
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
+node test-web.mjs
 ```
