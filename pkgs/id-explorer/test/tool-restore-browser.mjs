@@ -167,8 +167,10 @@ async function exercise() {
     await page.getByLabel("Top resistor").fill("10k");
     await page.getByLabel("Bottom resistor").fill("10k");
     await submit();
-    await page.waitForFunction(() => JSON.parse(document.querySelector("#records").textContent)
-      .lines.some(line => line.includes("Vout=4.5 V") && line.includes("450 uA")));
+    await page.waitForFunction(() => {
+      const result = JSON.parse(document.querySelector("#records").textContent || "{}");
+      return Array.isArray(result.lines) && result.lines.some(line => line.includes("Vout=4.5 V") && line.includes("450 uA"));
+    });
     await waitForToolCommand("ohms-led-divider", "divider vin=9 r1=10k r2=10k");
     const dividerResult = (await records()).lines;
 
@@ -186,8 +188,10 @@ async function exercise() {
     await page.getByLabel("Current, mA").fill("20");
     await page.getByLabel("LEDs in a row").fill("1");
     await submit();
-    await page.waitForFunction(() => JSON.parse(document.querySelector("#records").textContent)
-      .lines.some(line => line.includes("R=150 ohm") && line.includes("P=60 mW") && line.includes("0.125 W")));
+    await page.waitForFunction(() => {
+      const result = JSON.parse(document.querySelector("#records").textContent || "{}");
+      return Array.isArray(result.lines) && result.lines.some(line => line.includes("R=150 ohm") && line.includes("P=60 mW") && line.includes("0.125 W"));
+    });
     await waitForToolCommand("ohms-led-divider", "led supply=5 vf=2 i=20mA count=1");
     const ledResult = (await records()).lines;
 
