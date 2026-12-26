@@ -328,14 +328,14 @@ update = |m, _pid, key|
             start2(m.seed, m.difficulty, m.floor, m.hints)
         } else if cmd == "help" or cmd == "?" or cmd == "commands" {
             { ..m, notice: help_text }
-        } else if cmd == "hint" or cmd == "tip" {
+        } else if cmd == "hint" or cmd == "tip" or cmd == "i" {
             if m.phase != "in_progress" {
                 error(m, "no hints once the run is over. Press ${if m.phase == "won" { "Next or Retry" } else { "Retry or Level" }}, or Help.")
             } else if m.hints >= max_hints {
                 error(m, "hints exhausted (${max_hints.to_str()} per seed, debt ${debt(m).to_str()} pts). Retry does not refill them.")
             } else {
                 used = m.hints + 1
-                { ..m, hints: used, notice: "${hint_text(m)} (Hint ${used.to_str()} of ${max_hints.to_str()}, -25 pts debt; ${(max_hints - used).to_str()} left.)" }
+                { ..m, hints: used, path: "${m.path}i", notice: "${hint_text(m)} (Hint ${used.to_str()} of ${max_hints.to_str()}, -25 pts debt; ${(max_hints - used).to_str()} left.)" }
             }
         } else if cmd == "next" or cmd == "continue" {
             if m.phase == "won" { next_level(m) } else { error(m, "Next unlocks when you fill all three bays. Retry restarts this seed.") }
