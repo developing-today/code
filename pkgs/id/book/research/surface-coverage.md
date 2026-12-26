@@ -126,6 +126,21 @@ Six families have an explicit node-targeted arm. These are source declarations,
 not test or deployment results. Web routes, Rust types, CLI flags and the
 physical-device matrix remain separate inventory gaps.
 
+## Separate ledger: explicit root CLI flags
+
+The [root Clap parser](https://github.com/developing-today/code/blob/a80ec5b35d32267a5f06b41c5989be8921f163ba/pkgs/id/crates/id-cli/src/cli/mod.rs#L204-L283) declares six explicit global flags. This covers the root struct, not generated help or version flags, subcommand options, or environment combinations.
+
+| Global flag | Argument | Source contract |
+| --- | --- | --- |
+| `--debug` | none | Debug logging takes precedence over explicit log level and environment. |
+| `--log-level` | `LEVEL` | Overrides environment logging settings unless debug is set. |
+| `--data-dir`, `-d` | `DIR` | Selects the instance data directory; conflicts with `--new`. |
+| `--new` | optional `NAME` | Selects a new instance under `.iroh/`; generates a name if omitted. Conflicts with `--data-dir`. |
+| `--groups-log` | `FILE` | Overrides `groups.jsonl`; relative paths resolve within the data directory. |
+| `--event-store` | `DIR` | Overrides `events`; relative paths resolve within the data directory. |
+
+These declarations are not runtime access evidence. The complete subcommand and device inventories remain open under [#22200](https://github.com/developing-today/code/issues/22200).
+
 ## Reproducing the ledger
 
 Use a checkout or archive at the commit above as the first argument to `python3 extract-surface-coverage.py REPOSITORY_ROOT OUTPUT_DIRECTORY`. The extraction script uses Python's standard library. It identifies Clap `Subcommand` enums, checks the known parent mapping against the set of declarations, checks that every nested group has its canonical parent, and extracts explicit names/aliases and local feature gates. It reads workspace and frame schemas as TOML/JSON, scans the normal/declared client manifests, identifies both literal and patterned Worker routes, and explicitly expands the PoC gateway's two union branches. Each pair of surface type and name must be unique. This parser is specific to the reviewed source conventions; a renamed enum, changed attribute form, generated command or router change requires reviewing its extraction coverage. For a release proof, compare the static names with deployed feature-specific help and handler tests through Fleet and require each row to link to a stable chapter anchor before release. [Generator](evidence/extract-surface-coverage.py)
