@@ -563,11 +563,12 @@ snapshot = |model| {
     active_str = if model.challenge_active { "true" } else { "false" }
     over_str = if model.challenge_over { "true" } else { "false" }
     won_str = if model.challenge_won { "true" } else { "false" }
+    reply = if model.challenge_active or model.challenge_over { hud_text(model) } else { model.stdio_reply }
     if model.challenge_set == 0 and model.seed == 0 and model.challenge_attempt == 0 {
         # Legacy TW1 form, byte-identical.
         Str.concat(base, "}")
     } else {
-        "${base},\"ch_set\":${U64.to_str(model.challenge_set)},\"ch_round\":${U64.to_str(model.challenge_round)},\"ch_score\":${Line.json_quote(I64.to_str(model.challenge_score))},\"ch_banked\":${Line.json_quote(I64.to_str(model.challenge_banked))},\"ch_tries\":${U64.to_str(model.challenge_tries)},\"ch_streak\":${U64.to_str(model.challenge_streak)},\"ch_hint\":${hint_str},\"ch_active\":${active_str},\"ch_correct\":${U64.to_str(model.challenge_correct)},\"ch_over\":${over_str},\"ch_won\":${won_str},\"ch_msg\":${Line.json_quote(model.challenge_msg)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_attempt\":${U64.to_str(model.challenge_attempt)},\"ch_hints\":${U64.to_str(model.challenge_hints)},\"sr\":${Line.json_quote(model.stdio_reply)}}"
+        "${base},\"ch_set\":${U64.to_str(model.challenge_set)},\"ch_round\":${U64.to_str(model.challenge_round)},\"ch_score\":${Line.json_quote(I64.to_str(model.challenge_score))},\"ch_banked\":${Line.json_quote(I64.to_str(model.challenge_banked))},\"ch_tries\":${U64.to_str(model.challenge_tries)},\"ch_streak\":${U64.to_str(model.challenge_streak)},\"ch_hint\":${hint_str},\"ch_active\":${active_str},\"ch_correct\":${U64.to_str(model.challenge_correct)},\"ch_over\":${over_str},\"ch_won\":${won_str},\"ch_msg\":${Line.json_quote(model.challenge_msg)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_attempt\":${U64.to_str(model.challenge_attempt)},\"ch_hints\":${U64.to_str(model.challenge_hints)},\"sr\":${Line.json_quote(reply)}}"
     }
 }
 
