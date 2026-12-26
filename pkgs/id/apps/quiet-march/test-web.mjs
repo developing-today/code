@@ -52,7 +52,7 @@ game.update(2, "3 4 2");
 rec = game.records();
 assert.deepEqual(
   [rec.round, rec.score_a, rec.purse_a, rec.purse_b, rec.bridge],
-  [2, 1, 6, 8, "A"],
+  [2, 1, 7, 9, "A"],
 );
 for (const plan of ["3 3 2", "0 1 0", "3 3 2", "0 1 0"]) game.update(1, plan);
 rec = game.records();

@@ -77,10 +77,15 @@ assert.deepEqual(
   [270, 1, 4140, "Valkyrie", 328],
 );
 assert.match(game.view(), /The party escaped the dungeon!/);
-const done = game.snapshot();
+// Input after the win changes no play state (a key may still tape, so
+// replay gives back the same snapshot).
+const done = JSON.stringify(game.records());
 game.update(1, "d");
 game.update(1, "tick");
-assert.equal(game.snapshot(), done, "input after the win is ignored");
+assert.equal(JSON.stringify(game.records()), done, "input after the win is ignored");
+const replayed = await WebWasmApp.instantiate(bytes, 0n);
+replayed.restore(game.snapshot());
+assert.equal(replayed.snapshot(), game.snapshot());
 game.update(1, "reset");
 assert.equal(game.records().beat, 0);
 console.log(

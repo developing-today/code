@@ -349,15 +349,15 @@ test("renderScreen: real chess-web.wasm renders styled spans, bold white pieces,
   const app = await WebWasmApp.instantiate(await readWasm("chess"), 0n);
   const parsed = parseView(app.view());
   assert.equal(parsed.kind, "screen");
-  assert.equal(parsed.width, 28);
-  assert.equal(parsed.height, 13);
+  assert.equal(parsed.width, 44);
+  assert.equal(parsed.height, 16);
 
   const { container } = makeContainer();
   renderScreen(container, parsed);
 
   const rows = container.querySelectorAll(".screen-row");
-  assert.equal(rows.length, 13);
-  for (let y = 0; y < 13; y++) {
+  assert.equal(rows.length, 16);
+  for (let y = 0; y < 16; y++) {
     assert.equal(rows[y].textContent, parsed.rows[y].padEnd(parsed.width, " "));
   }
 
@@ -382,14 +382,14 @@ test("renderScreen: real checkers-web.wasm renders 26 spans with red, black, and
   const app = await WebWasmApp.instantiate(await readWasm("checkers"), 0n);
   const parsed = parseView(app.view());
   assert.equal(parsed.kind, "screen");
-  assert.equal(parsed.height, 13);
+  assert.equal(parsed.height, 18);
 
   const { container } = makeContainer();
   renderScreen(container, parsed);
 
   const rows = container.querySelectorAll(".screen-row");
-  assert.equal(rows.length, 13);
-  for (let y = 0; y < 13; y++) {
+  assert.equal(rows.length, 18);
+  for (let y = 0; y < 18; y++) {
     assert.equal(rows[y].textContent, parsed.rows[y].padEnd(parsed.width, " "));
   }
 
@@ -967,19 +967,19 @@ test("WasmSessionPool: concurrent live sessions survive backgrounding, cap-gated
   const chessRecordsBefore = pool.getRecordsRaw("sess-chess");
   assert.equal(pool.getRecords("sess-chess").plies, 2);
 
-  // Mount space-invaders (granted time.tick:1000) on page-b
+  // Mount space-invaders (granted time.tick:500) on page-b
   await pool.mount({
     sessionId: "sess-si-ok",
     appId: "space-invaders",
     slotId: "main",
     pageId: "page-b",
     bytes: siBytes,
-    allowedCaps: ["layout.self", "time.tick:1000"],
+    allowedCaps: ["layout.self", "time.tick:500"],
   });
   pool.sendInput("sess-si-ok", 1, "d");
   pool.sendInput("sess-si-ok", 1, " ");
-  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 1000, now: 1 });
-  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 1000, now: 2 });
+  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 500, now: 1 });
+  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 500, now: 2 });
   assert.equal(pool.getRecords("sess-si-ok").ticks, 2);
 
   // Mount ungranted space-invaders (no time.tick) on page-a
@@ -1990,7 +1990,7 @@ test("<roc-wasm-app>: blocks unsafe URLs, prevents disconnect/destroy-during-loa
     raceEl.setPool(racePool);
     raceEl.setAttribute("app", "space-invaders");
     raceEl.setAttribute("session-id", "race-disconnect");
-    raceEl.setAttribute("caps", "layout.self, time.tick:1000");
+    raceEl.setAttribute("caps", "layout.self, time.tick:500");
     raceEl.setAttribute("auto-tick", "true");
     raceEl.connectedCallback();
     const pending = raceEl.loadUrl("./apps/space-invaders-web.wasm");
@@ -2014,7 +2014,7 @@ test("<roc-wasm-app>: blocks unsafe URLs, prevents disconnect/destroy-during-loa
     dEl.setPool(destroyPool);
     dEl.setAttribute("app", "space-invaders");
     dEl.setAttribute("session-id", "race-destroy");
-    dEl.setAttribute("caps", "layout.self, time.tick:1000");
+    dEl.setAttribute("caps", "layout.self, time.tick:500");
     dEl.setAttribute("auto-tick", "true");
     dEl.connectedCallback();
     const pendingD = dEl.loadUrl("./apps/space-invaders-web.wasm");
@@ -2552,7 +2552,7 @@ test("I2-BUG-04: Dynamic src replaces session cleanly (while same-src reconnect 
       sessionId: "s1",
       appId: "space-invaders",
       bytes: siBytes,
-      allowedCaps: ["layout.self", "time.tick:1000"],
+      allowedCaps: ["layout.self", "time.tick:500"],
     });
     await sidPool.mount({
       sessionId: "s2",
@@ -2566,7 +2566,7 @@ test("I2-BUG-04: Dynamic src replaces session cleanly (while same-src reconnect 
     sidEl.setPool(sidPool);
     sidEl.setAttribute("app", "space-invaders");
     sidEl.setAttribute("session-id", "s1");
-    sidEl.setAttribute("caps", "layout.self, time.tick:1000");
+    sidEl.setAttribute("caps", "layout.self, time.tick:500");
     sidEl.setAttribute("auto-tick", "true");
     sidEl.connectedCallback();
     assert.equal(sidEl.sessionState, "ready");
