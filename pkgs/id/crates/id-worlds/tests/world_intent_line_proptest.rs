@@ -264,6 +264,6 @@ proptest! {
 
         // Tabs are not verb separators (#4492): must return Message, never Help or Logs.
         prop_assert!(matches!(parse_line("/help\tme"), Some(WorldLine::Message(_))));
-        prop_assert!(matches!(parse_line(&format!("/logs\t{}", seconds)), Some(WorldLine::Message(_))));
+        prop_assert!(matches!(parse_line(&format!("/logs\t{}", seconds)), Some(WorldLine::Message(_))), "assertion failed");
     }
 }

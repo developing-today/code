@@ -184,7 +184,7 @@ proptest! {
             fragment.as_deref(),
         )
         .ok_or_else(|| TestCaseError::fail("unresolved header unexpectedly None"))?;
-        prop_assert!(unresolved.starts_with(&format!("anchored: id://{}", target_id)));
+        prop_assert!(unresolved.starts_with(&format!("anchored: id://{}", target_id)), "assertion failed");
         prop_assert!(!unresolved.contains("ignored-part"));
         prop_assert_eq!(unresolved.ends_with(" [disputed]"), state == LinkState::Disputed);
     }
@@ -212,8 +212,8 @@ proptest! {
 
         prop_assert!(!rendered.chars().any(char::is_control));
         match &fragment {
-            Some(frag) => prop_assert!(rendered.contains(&format!("id://{}#{}", target_id, frag))),
-            None => prop_assert!(rendered.contains(&format!("id://{})", target_id))),
+            Some(frag) => prop_assert!(rendered.contains(&format!("id://{}#{}", target_id, frag)), "assertion failed"),
+            None => prop_assert!(rendered.contains(&format!("id://{})", target_id)), "assertion failed"),
         }
         prop_assert_eq!(rendered.ends_with(" [disputed]"), state == LinkState::Disputed);
     }

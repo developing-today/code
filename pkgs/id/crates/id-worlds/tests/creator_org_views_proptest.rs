@@ -254,7 +254,7 @@ proptest! {
 
         // Text rendering never panics and embeds schema version and author prefix.
         let text = view.to_text();
-        prop_assert!(text.contains(&format!("(schema {})", ORG_VIEW_SCHEMA_VERSION)));
+        prop_assert!(text.contains(&format!("(schema {})", ORG_VIEW_SCHEMA_VERSION)), "assertion failed");
         prop_assert!(text.contains(&TEST_AUTHOR[..12]));
         prop_assert!(text.contains(ViewUnavailable::ScheduleNotLoaded.describe()));
     }

@@ -100,17 +100,17 @@ proptest! {
             None => format!("id://{target_id}"),
         };
         prop_assert!(header.contains(&expected_ref));
-        prop_assert!(header.contains(&format!("({})", relation)));
+        prop_assert!(header.contains(&format!("({})", relation)), "assertion failed");
 
         match state {
             LinkState::Tombstoned => {
-                prop_assert!(header.starts_with(&format!("anchored: [deleted]({})", expected_ref)));
+                prop_assert!(header.starts_with(&format!("anchored: [deleted]({})", expected_ref)), "assertion failed");
                 prop_assert!(header.ends_with(" [tombstoned]"));
             }
             LinkState::Disputed => {
                 prop_assert!(header.ends_with(" [disputed]"));
                 if surface.is_none() {
-                    prop_assert!(header.starts_with(&format!("anchored: {} ", expected_ref)));
+                    prop_assert!(header.starts_with(&format!("anchored: {} ", expected_ref)), "assertion failed");
                 }
             }
             LinkState::Current | LinkState::Relocated => {

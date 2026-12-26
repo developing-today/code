@@ -90,7 +90,7 @@ proptest! {
         };
         let res = AngularRateSample::new(x, y, z, elapsed_us);
         prop_assert_eq!(res, Err(AngularRateSampleError::NonFiniteRate));
-        prop_assert!(!format!("{}", AngularRateSampleError::NonFiniteRate).is_empty());
+        prop_assert!(!format!("{}", AngularRateSampleError::NonFiniteRate).is_empty(), "assertion failed");
     }
 
     /// Refused `list_worlds` frames with any wrong credential emit an `error`

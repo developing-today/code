@@ -265,6 +265,6 @@ proptest! {
         prop_assert_eq!(info.world_id, world_id);
         prop_assert_eq!(info.active_module_hash, module_hash);
         prop_assert_eq!(info.current_sequence, seq);
-        prop_assert!(!format!("{:?}", info).is_empty());
+        prop_assert!(!format!("{:?}", info).is_empty(), "assertion failed");
     }
 }
