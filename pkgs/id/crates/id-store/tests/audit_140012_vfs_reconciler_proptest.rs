@@ -65,6 +65,15 @@ fn build_records(steps: &[Step]) -> Vec<FoldRecord> {
                     TombstoneKind::Delete
                 };
                 let target = located(*slot, 0, 1_700_000_000_000, false);
+                // `Producer::tombstone` is a tombstone against the
+                // current head: it computes `next_generation - 1`,
+                // which requires a prior snapshot (every production
+                // fixture use snapshots first). A tombstone step that
+                // arrives before any snapshot therefore first issues
+                // a snapshot asserting the target.
+                if producer.head.is_none() {
+                    records.push(producer.snapshot(std::slice::from_ref(&target)));
+                }
                 records.push(producer.tombstone(kind, &target));
             }
         }
