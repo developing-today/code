@@ -42,6 +42,8 @@ import { httpDecisionEventsPublisher, httpDecisionEventsPushNotifier } from "./d
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
 import { MembershipBackedTenancyDirectory } from "./tenancy.ts";
+import { MemoryMcpAuditStore, openD1McpAuditStore, type McpAuditStore } from "./mcp-audit-store.ts";
+import { HttpRehostClient } from "./rehost-client.ts";
 
 // Session registry seam (#12584), behind the SessionRegistry
 // interface in src/sessions.ts. With the QUEUE_D1 binding present,
@@ -108,6 +110,11 @@ const feedStore = new FixtureFeedStore();
 // in-memory fixture instance at module scope, with the
 // isolate-lifetime semantics of the other seams.
 const actionsExecStore = new MemoryActionsExecStore();
+
+// MCP audit & idempotency store seam (#32235, F27): with QUEUE_D1
+// bound, buildDeps resolves D1McpAuditStore (fleet_mcp_audit table);
+// without it, this in-memory fallback stands in for local/dev use.
+const mcpAuditStore = new MemoryMcpAuditStore();
 
 // One D1 authority object per binding identity: buildDeps runs on every
 // fetch, while the D1 store caches its lazy schema check per instance.
@@ -239,6 +246,8 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   const resolvedActionsExecStore: ActionsExecStore = env.QUEUE_D1
     ? openD1ActionsExecStore(env.QUEUE_D1)
     : actionsExecStore;
+  const resolvedMcpAuditStore: McpAuditStore = env.QUEUE_D1 ? openD1McpAuditStore(env.QUEUE_D1) : mcpAuditStore;
+  const rehostClient = new HttpRehostClient(config.rehostBaseUrl);
   const kvPrimary = kvPrimaryFor(config);
   const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
@@ -247,6 +256,9 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     metadataStore: resolvedMetadataStore,
     githubWriter,
     githubItems: githubWriter,
+    githubMcp: githubWriter,
+    rehostClient,
+    mcpAuditStore: resolvedMcpAuditStore,
     queueRecords: resolvedQueueRecords,
     queueStore: resolvedQueueStore,
     githubComments: githubWriter,

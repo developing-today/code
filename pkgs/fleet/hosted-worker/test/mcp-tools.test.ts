@@ -1,0 +1,535 @@
+// Tests for F27 typed fleet.* MCP tool endpoints (/v1/mcp/tools, /v1/mcp/tools/call).
+// Oracles:
+//   - IC-3 contract (PROJECT.md): endpoint auth, scope/capability/repo enforcement,
+//     forbidden-tool refusal, untrusted header refusal, service-policy intersection,
+//     read-only mirror fallback separation from mutating tools, durable D1 queue
+//     enqueue/readback, and durable D1 idempotency/audit replay & conflict semantics.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { sha256Hex, type AuthDeps } from "../src/auth.ts";
+import { configFromEnv } from "../src/config.ts";
+import { openD1QueueStore } from "../src/d1-queue-store.ts";
+import { FailClosed } from "../src/errors.ts";
+import { FixtureGitHubWriter, PROTECTED_LABELS } from "../src/github.ts";
+import { D1McpAuditStore, MemoryMcpAuditStore, openD1McpAuditStore } from "../src/mcp-audit-store.ts";
+import { HttpRehostClient, UnavailableRehostClient } from "../src/rehost-client.ts";
+import { dispatch } from "../src/router.ts";
+import { buildDeps } from "../src/worker.ts";
+import { withDb } from "./d1-double.ts";
+import { BINDING_A, bearerReq, makeHarness } from "./helpers.ts";
+
+const MCP_SERVICE_TOKEN = "svc-token-for-mcp-tools-0123456789abcdef";
+const OTHER_SERVICE_TOKEN = "svc-token-for-other-door-0123456789abcdef";
+const ALLOWED_REPO = "developing-today/code";
+const FORBIDDEN_REPO = "other-org/secret-repo";
+
+async function makeMcpEnv(
+  d1: Parameters<typeof openD1QueueStore>[0],
+  opts: { policyJson?: string; allowedRepos?: string } = {},
+) {
+  const h = await makeHarness();
+  const fixture = JSON.stringify({
+    subjects: [],
+    service_tokens: [
+      {
+        sha256: await sha256Hex(MCP_SERVICE_TOKEN),
+        binding_id: BINDING_A,
+        routes: ["mcp-tools"],
+        active: true,
+        label: "mcpx-broker",
+      },
+      {
+        sha256: await sha256Hex(OTHER_SERVICE_TOKEN),
+        binding_id: BINDING_A,
+        routes: ["query"],
+        active: true,
+        label: "query-only",
+      },
+    ],
+  });
+  const config = configFromEnv({
+    TENANCY_FIXTURE_JSON: fixture,
+    ...(opts.allowedRepos !== undefined ? { MCP_ALLOWED_REPOS: opts.allowedRepos } : {}),
+    ...(opts.policyJson !== undefined ? { MCP_SERVICE_POLICIES_JSON: opts.policyJson } : {}),
+  });
+  const gh = new FixtureGitHubWriter();
+  gh.seedBranch(ALLOWED_REPO, { name: "main", sha: "a".repeat(40), protected: true });
+  gh.seedPullRequest(ALLOWED_REPO, {
+    number: 101,
+    title: "Disposable test PR",
+    body: "body",
+    state: "open",
+    draft: false,
+    merged: false,
+    mergedAt: null,
+    headRef: "feat/demo",
+    headSha: "1".repeat(40),
+    baseRef: "main",
+    baseSha: "a".repeat(40),
+    headRepo: ALLOWED_REPO,
+    isFork: false,
+    labels: [],
+    author: "agent",
+    htmlUrl: `https://github.com/${ALLOWED_REPO}/pull/101`,
+    updatedAt: "2026-12-26T04:00:00Z",
+    mergeable: true,
+    mergeableState: "clean",
+  });
+  gh.seedPullRequestDiff(ALLOWED_REPO, {
+    number: 101,
+    filesCount: 1,
+    additions: 5,
+    deletions: 1,
+    changes: 6,
+    truncated: false,
+    files: [{ filename: "README.md", status: "modified", additions: 5, deletions: 1, changes: 6 }],
+  });
+
+  const queueStore = openD1QueueStore(d1);
+  const auditStore = openD1McpAuditStore(d1);
+  const rehostClient = new UnavailableRehostClient("rehost_offline_test");
+
+  const deps: AuthDeps = {
+    config,
+    jwksFetcher: h.deps.jwksFetcher,
+    githubMcp: gh,
+    queueStore,
+    mcpAuditStore: auditStore,
+    rehostClient,
+  };
+  return { deps, gh, auditStore, queueStore };
+}
+
+function callReq(body: Record<string, unknown>, token = MCP_SERVICE_TOKEN, extraHeaders: Record<string, string> = {}) {
+  return bearerReq("/v1/mcp/tools/call", token, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...extraHeaders },
+    body: JSON.stringify(body),
+  });
+}
+
+const FULL_CALLER = {
+  agent_id: "agt_test_1",
+  seat: "disposable-seat-01",
+  scopes: ["fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"],
+  repos: [ALLOWED_REPO],
+  capabilities: ["fleet.*"],
+};
+
+test(
+  "IC-3 oracle: auth refusal (401), route scope refusal (403), and scoped GET /v1/mcp/tools filtering",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+
+    // Unauthenticated refused
+    const unauth = await dispatch(new Request("https://fleet-hosted.test/v1/mcp/tools"), deps);
+    assert.equal(unauth.status, 401);
+
+    // Service token without mcp-tools route scope refused
+    const wrongRoute = await dispatch(bearerReq("/v1/mcp/tools", OTHER_SERVICE_TOKEN), deps);
+    assert.equal(wrongRoute.status, 403);
+
+    // Read-only caller sees only fleet:read tools
+    const readRes = await dispatch(
+      bearerReq(
+        `/v1/mcp/tools?scopes=fleet:read&repos=${encodeURIComponent(ALLOWED_REPO)}&capabilities=fleet.enrollment.status,fleet.repo.*`,
+        MCP_SERVICE_TOKEN,
+      ),
+      deps,
+    );
+    assert.equal(readRes.status, 200);
+    const readBody = (await readRes.json()) as { tools: { name: string }[] };
+    const names = readBody.tools.map((t) => t.name);
+    assert.ok(names.includes("fleet.enrollment.status"));
+    assert.ok(names.includes("fleet.repo.branches.list"));
+    assert.equal(names.includes("fleet.pr.merge"), false);
+    assert.equal(names.includes("fleet.test.dispatch"), false);
+    assert.equal(names.includes("fleet.queue.enqueue"), false);
+
+    // Untrusted widening headers refused
+    const headerAttack = await dispatch(
+      callReq({ tool: "fleet.enrollment.status", caller: FULL_CALLER }, MCP_SERVICE_TOKEN, {
+        "x-fleet-scopes": "fleet:pr:merge",
+      }),
+      deps,
+    );
+    assert.equal(headerAttack.status, 403);
+    assert.equal(((await headerAttack.json()) as { error: string }).error, "forbidden_capability");
+  }),
+);
+
+test(
+  "IC-3 oracle: service policy & MCP_ALLOWED_REPOS ceilings strictly prevent widening and cross-repo escalation",
+  withDb(async (d1) => {
+    const policyJson = JSON.stringify({
+      "mcpx-broker": {
+        scopes: ["fleet:read"],
+        repos: [ALLOWED_REPO],
+        capabilities: ["fleet.enrollment.status", "fleet.repo.*"],
+      },
+    });
+    const { deps } = await makeMcpEnv(d1, { policyJson, allowedRepos: ALLOWED_REPO });
+
+    // Caller tries to widen to fleet:pr:merge — blocked by server policy!
+    const widened = await dispatch(
+      callReq({
+        tool: "fleet.pr.merge",
+        idempotency_key: "k-widen",
+        args: { repo: ALLOWED_REPO, number: 101, expected_head_sha: "1".repeat(40) },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(widened.status, 403);
+    assert.equal(((await widened.json()) as { error: string }).error, "forbidden_capability");
+
+    // Cross-repo attempt blocked
+    const crossRepo = await dispatch(
+      callReq({
+        tool: "fleet.repo.branches.list",
+        args: { repo: FORBIDDEN_REPO },
+        caller: { ...FULL_CALLER, repos: [ALLOWED_REPO, FORBIDDEN_REPO] },
+      }),
+      deps,
+    );
+    assert.equal(crossRepo.status, 403);
+    assert.equal(((await crossRepo.json()) as { error: string }).error, "forbidden_capability");
+  }),
+);
+
+test(
+  "IC-3 oracle: forbidden tools (shell, secret export, label/project writes) always return 403 forbidden_capability",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const forbidden = [
+      "shell",
+      "fleet.shell",
+      "fleet.exec",
+      "secrets.export",
+      "fleet.secrets.lookup",
+      "fleet.token.export",
+      "fleet.repo.labels.write",
+      "fleet.queue.labels.set",
+      "project.write",
+    ];
+    for (const tool of forbidden) {
+      const res = await dispatch(
+        callReq({
+          tool,
+          idempotency_key: `forbid-${tool}`,
+          args: { repo: ALLOWED_REPO },
+          caller: { ...FULL_CALLER, capabilities: ["*"] },
+        }),
+        deps,
+      );
+      assert.equal(res.status, 403, `tool ${tool} must be refused`);
+      assert.equal(((await res.json()) as { error: string }).error, "forbidden_capability");
+    }
+  }),
+);
+
+test(
+  "IC-3 oracle: enrollment.status succeeds even when #32234 replica is unreachable; reads fall back to mirror while writes refuse",
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+
+    // enrollment.status with offline replica
+    const statusRes = await dispatch(
+      callReq({
+        tool: "fleet.enrollment.status",
+        args: { repo: ALLOWED_REPO },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(statusRes.status, 200);
+    const statusBody = (await statusRes.json()) as {
+      ok: boolean;
+      source: string;
+      read_only_mode: boolean;
+      data: { replica_freshness: { available: boolean; stale: boolean; read_only: boolean } };
+    };
+    assert.equal(statusBody.ok, true);
+    assert.equal(statusBody.source, "github_live");
+    assert.equal(statusBody.read_only_mode, false);
+    assert.equal(statusBody.data.replica_freshness.available, false);
+    assert.equal(statusBody.data.replica_freshness.stale, true);
+    assert.equal(statusBody.data.replica_freshness.read_only, true);
+
+    // Simulate GitHub rate-limit outage + live mirror for read fallback separation
+    const mirrorRehost = new HttpRehostClient("https://git.security.cab", {
+      fetchFn: async (url) => {
+        if (url.includes("/refs")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              repo: ALLOWED_REPO,
+              generation_id: "gen-m",
+              generated_at: "2026-12-26T03:00:00Z",
+              stale: true,
+              refs: [{ name: "refs/heads/main", oid: "m".repeat(40), kind: "head" }],
+              next_cursor: null,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: false }), { status: 503 });
+      },
+    });
+    const outageGh = {
+      ...gh,
+      listBranches: async () => {
+        throw new FailClosed(429, "github_rate_limited", "rate limited");
+      },
+      createPullRequest: async () => {
+        throw new FailClosed(429, "github_rate_limited", "rate limited");
+      },
+    } as unknown as FixtureGitHubWriter;
+
+    const outageDeps: AuthDeps = { ...deps, githubMcp: outageGh, rehostClient: mirrorRehost };
+
+    // Read degrades cleanly to rehost_mirror
+    const fallbackRead = await dispatch(
+      callReq({
+        tool: "fleet.repo.branches.list",
+        args: { repo: ALLOWED_REPO },
+        caller: FULL_CALLER,
+      }),
+      outageDeps,
+    );
+    assert.equal(fallbackRead.status, 200);
+    const fbBody = (await fallbackRead.json()) as {
+      source: string;
+      stale: boolean;
+      read_only_mode: boolean;
+      data: { branches: { name: string; sha: string }[] };
+    };
+    assert.equal(fbBody.source, "rehost_mirror");
+    assert.equal(fbBody.stale, true);
+    assert.equal(fbBody.read_only_mode, true);
+    assert.equal(fbBody.data.branches[0]?.sha, "m".repeat(40));
+
+    // Mutating tool NEVER succeeds in mirror mode
+    const refusedWrite = await dispatch(
+      callReq({
+        tool: "fleet.pr.create",
+        idempotency_key: "write-during-outage",
+        args: { repo: ALLOWED_REPO, title: "t", body: "b", head: "h", base: "main" },
+        caller: FULL_CALLER,
+      }),
+      outageDeps,
+    );
+    assert.equal(refusedWrite.status, 429);
+  }),
+);
+
+test(
+  "IC-3 oracle: mutating tools require idempotency_key, replay cached result, reject conflicts (409), and persist durable D1 audit",
+  withDb(async (d1) => {
+    const { deps, gh, auditStore } = await makeMcpEnv(d1);
+
+    // Missing idempotency_key rejected
+    const missingKey = await dispatch(
+      callReq({
+        tool: "fleet.pr.comment",
+        args: { repo: ALLOWED_REPO, number: 101, body: "hello" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(missingKey.status, 400);
+    assert.equal(((await missingKey.json()) as { error: string }).error, "missing_idempotency_key");
+
+    // First call executes once and writes audit row
+    const first = await dispatch(
+      callReq({
+        tool: "fleet.pr.comment",
+        idempotency_key: "comment-key-1",
+        args: { repo: ALLOWED_REPO, number: 101, body: "hello" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(first.status, 200);
+    const firstBody = (await first.json()) as { ok: boolean; idempotent_replay: boolean; data: { url: string } };
+    assert.equal(firstBody.ok, true);
+    assert.equal(firstBody.idempotent_replay, false);
+    assert.equal(gh.comments.length, 1);
+
+    // Retry with reordered JSON keys replays cached response WITHOUT posting a second comment
+    const retry = await dispatch(
+      callReq({
+        tool: "fleet.pr.comment",
+        idempotency_key: "comment-key-1",
+        args: { body: "hello", number: 101, repo: ALLOWED_REPO },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(retry.status, 200);
+    const retryBody = (await retry.json()) as { idempotent_replay: boolean; data: { url: string } };
+    assert.equal(retryBody.idempotent_replay, true);
+    assert.equal(retryBody.data.url, firstBody.data.url);
+    assert.equal(gh.comments.length, 1, "replay must NOT re-execute mutation");
+
+    // Reusing same key with different args returns 409 idempotency_conflict
+    const conflict = await dispatch(
+      callReq({
+        tool: "fleet.pr.comment",
+        idempotency_key: "comment-key-1",
+        args: { repo: ALLOWED_REPO, number: 101, body: "DIFFERENT" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(conflict.status, 409);
+    assert.equal(((await conflict.json()) as { error: string }).error, "idempotency_conflict");
+
+    // Durable audit row exists in SQLite fleet_mcp_audit table
+    const row = await auditStore.get("comment-key-1");
+    assert.ok(row);
+    assert.equal(row.tool, "fleet.pr.comment");
+    assert.equal(row.agentId, "agt_test_1");
+    assert.equal(row.seat, "disposable-seat-01");
+    assert.equal(row.repo, ALLOWED_REPO);
+    assert.equal(row.status, "ok");
+    assert.ok(row.resultHash && row.resultHash.length === 64);
+  }),
+);
+
+test(
+  "IC-3 oracle: durable D1 queue enqueue/readback, repo-smuggling refusal, PR merge & protected label refusal, and test dispatch",
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+
+    // Queue enqueue repo-smuggling refused
+    const smuggled = await dispatch(
+      callReq({
+        tool: "fleet.queue.enqueue",
+        idempotency_key: "q-smuggle",
+        args: {
+          repo: ALLOWED_REPO,
+          queue: "repo-health-code-pilot",
+          packet: { schema: "repo-task/v1", payload: { repo: FORBIDDEN_REPO } },
+        },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(smuggled.status, 403);
+    assert.equal(((await smuggled.json()) as { error: string }).error, "forbidden_capability");
+
+    // Valid dry-run enqueue + readback
+    const enq = await dispatch(
+      callReq({
+        tool: "fleet.queue.enqueue",
+        idempotency_key: "q-enq-1",
+        args: {
+          repo: ALLOWED_REPO,
+          queue: "repo-health-code-pilot",
+          dry_run: true,
+          packet: {
+            schema: "repo-task/v1",
+            kind: "generic",
+            title: "Synthetic dry-run",
+            dedupe_key: "m5-dry-run",
+            payload: { repo: ALLOWED_REPO },
+          },
+        },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(enq.status, 200);
+    const rb = await dispatch(
+      callReq({
+        tool: "fleet.queue.readback",
+        args: { queue: "repo-health-code-pilot" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(rb.status, 200);
+    assert.equal(((await rb.json()) as { source: string }).source, "queue_d1");
+
+    // Test dispatch allowlisted passes, non-allowlisted fails 403
+    const okDispatch = await dispatch(
+      callReq({
+        tool: "fleet.test.dispatch",
+        idempotency_key: "wf-ok",
+        args: { repo: ALLOWED_REPO, workflow_id: "fleet-hosted-worker-tests.yml", ref: "main" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(okDispatch.status, 200);
+    const runId = ((await okDispatch.json()) as { data: { runId: number } }).data.runId;
+    const statusRes = await dispatch(
+      callReq({ tool: "fleet.test.status", args: { repo: ALLOWED_REPO, run_id: runId }, caller: FULL_CALLER }),
+      deps,
+    );
+    assert.equal(statusRes.status, 200);
+
+    const badDispatch = await dispatch(
+      callReq({
+        tool: "fleet.test.dispatch",
+        idempotency_key: "wf-bad",
+        args: { repo: ALLOWED_REPO, workflow_id: "evil.yml", ref: "main" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(badDispatch.status, 403);
+
+    // PR merge with protected label refused, clean PR with matching SHA succeeds
+    gh.seedPullRequest(ALLOWED_REPO, {
+      number: 102,
+      title: "Held PR",
+      body: "",
+      state: "open",
+      draft: false,
+      merged: false,
+      mergedAt: null,
+      headRef: "feat/held",
+      headSha: "3".repeat(40),
+      baseRef: "main",
+      baseSha: "a".repeat(40),
+      headRepo: ALLOWED_REPO,
+      isFork: false,
+      labels: [PROTECTED_LABELS[0]],
+      author: "human",
+      htmlUrl: `https://github.com/${ALLOWED_REPO}/pull/102`,
+      updatedAt: "2026-12-26T04:00:00Z",
+      mergeable: true,
+      mergeableState: "clean",
+    });
+    const heldRes = await dispatch(
+      callReq({
+        tool: "fleet.pr.merge",
+        idempotency_key: "merge-held",
+        args: { repo: ALLOWED_REPO, number: 102, expected_head_sha: "3".repeat(40) },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(heldRes.status, 409);
+    assert.equal(((await heldRes.json()) as { error: string }).error, "protected_label");
+
+    const okMerge = await dispatch(
+      callReq({
+        tool: "fleet.pr.merge",
+        idempotency_key: "merge-101",
+        args: { repo: ALLOWED_REPO, number: 101, expected_head_sha: "1".repeat(40), merge_method: "squash" },
+        caller: FULL_CALLER,
+      }),
+      deps,
+    );
+    assert.equal(okMerge.status, 200);
+    assert.equal(((await okMerge.json()) as { data: { merged: boolean; readbackConfirmed: boolean } }).data.readbackConfirmed, true);
+
+    // buildDeps wiring check: QUEUE_D1 selects D1McpAuditStore, unbound selects MemoryMcpAuditStore
+    assert.ok(buildDeps({ QUEUE_D1: d1 }).mcpAuditStore instanceof D1McpAuditStore);
+    assert.ok(buildDeps({}).mcpAuditStore instanceof MemoryMcpAuditStore);
+  }),
+);
