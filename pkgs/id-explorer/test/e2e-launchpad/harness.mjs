@@ -1253,6 +1253,14 @@ export async function openPage(t, browser, server, opts = {}) {
   if (opts.path) {
     const targetUrl = opts.path.startsWith("http") ? opts.path : server.baseUrl + opts.path;
     await page.goto(targetUrl, { waitUntil: opts.waitUntil ?? "domcontentloaded" });
+    if (opts.path.startsWith("/try/super/cabinet-host.html")) {
+      await page
+        .waitForFunction(
+          () => document.querySelector("#cabinet-frame")?.contentDocument?.body?.dataset?.state === "ready",
+          { timeout: 10_000 },
+        )
+        .catch(() => {});
+    }
   }
 
   return {
