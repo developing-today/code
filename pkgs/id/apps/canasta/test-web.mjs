@@ -15,7 +15,7 @@ const M = (1n << 64n) - 1n;
 const xs = s => { s = s === 0n ? 88172645463325252n : s; const a = (s ^ (s << 13n)) & M; const b = (a ^ (a >> 7n)) & M; return (b ^ (b << 17n)) & M; };
 const SEATS = ["p1", "p2", "p3", "p4"], TEAMS = ["A", "B"];
 const TARGET = 5000;
-const HELP = "draw, pickup [cards], meld 7H 7S 7C / 2C KH KD, discard 9C, next, as p1-p4|turn|spectator, new, reset";
+const HELP = "[Draw] [Hint] [Next] [New] [Reset] draw, pickup [cards], meld 7H 7S 7C / 2C KH KD, discard 9C, hint, next, as p1-p4|turn|spectator, new, reset";
 const RANKS = ["", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"], SUITS = "CDHS";
 const isJoker = c => c >= 104;
 const rank = c => (isJoker(c) ? 0 : (c % 52) % 13 + 1);
