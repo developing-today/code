@@ -283,7 +283,7 @@ proptest! {
             .merge(&set_a, &trusted)
             .map_err(|e| TestCaseError::fail(format!("self merge failed: {e}")))?;
         prop_assert_eq!(self_delta, 0);
-        prop_assert_eq!(idem, set_a);
+        prop_assert_eq!(idem, set_a.clone());
 
         // Commutativity (when no equivocation exists between A and B).
         let mut ab = set_a.clone();
