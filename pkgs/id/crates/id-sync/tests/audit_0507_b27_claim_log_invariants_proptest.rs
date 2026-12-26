@@ -640,10 +640,12 @@ proptest! {
             ClaimError::DuplicateId(event_id),
         ];
         for err in &non_binding_errors {
-            prop_assert!(!format!("{err}").is_empty());
+            let err_display = format!("{err}");
+            prop_assert!(!err_display.is_empty());
             prop_assert!(err.source().is_none());
         }
-        prop_assert!(!format!("{err_binding}").is_empty());
+        let err_binding_display = format!("{err_binding}");
+        prop_assert!(!err_binding_display.is_empty());
         prop_assert!(err_binding.source().is_some());
     }
 }
