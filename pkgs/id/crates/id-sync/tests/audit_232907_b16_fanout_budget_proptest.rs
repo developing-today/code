@@ -288,7 +288,7 @@ proptest! {
                 let child_grant = res.unwrap();
                 prop_assert_eq!(child_grant.request_id, grant.request_id);
                 prop_assert_eq!(child_grant.deadline, grant.deadline);
-                prop_assert_eq!(child_grant.vector, child_vec);
+                prop_assert_eq!(&child_grant.vector, &child_vec);
                 prop_assert_eq!(alloc.children().len(), 1);
 
                 // Idempotent retry succeeds; conflicting vector fails.
