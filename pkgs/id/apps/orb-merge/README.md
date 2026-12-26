@@ -11,9 +11,9 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
+- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 - Zero ANSI escape bytes (`0x1B`) are emitted by any view or `layout`, and all interactive views stay within 78 columns.
 
 ## Gameplay & Mechanics
@@ -83,12 +83,14 @@ Emits a single valid JSON object containing:
 
 ## Manifest (`app.toml`)
 
-- **App**: `id = "orb-merge"`, `version = "0.1.0"`, `primary_genre = "casual"`, `genres = ["casual", "physics", "merge", "replay-overlay"]`
+- **App**: `id = "orb-merge"`, `name = "Orb Merge"`, `version = "0.1.0"`, `primary_genre = "casual"`, `genres = ["casual", "physics", "merge", "replay-overlay"]`
 - **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/orb-merge"`, `wasm_bundle = "web/orb-merge-web.wasm"`
 - **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
 
 ## Verification
+
+`game/Game.roc` carries 57 inline `expect` tests (exercised via `roc test pkgs/id/apps/orb-merge/game/main.roc`). Checked-in build scripts live at `program/build.sh`, `web/build.sh`, and `stdio/build.sh`.
 
 ```bash
 export PATH="/home/antigravity/.local/bin:$PATH"
@@ -96,6 +98,9 @@ roc test pkgs/id/apps/orb-merge/game/main.roc
 roc check pkgs/id/apps/orb-merge/program/main.roc
 roc check pkgs/id/apps/orb-merge/web/main.roc
 roc check pkgs/id/apps/orb-merge/stdio/main.roc
+bash pkgs/id/apps/orb-merge/program/build.sh
+bash pkgs/id/apps/orb-merge/web/build.sh
+bash pkgs/id/apps/orb-merge/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app orb-merge
 ```
 
