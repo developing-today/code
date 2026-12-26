@@ -1894,8 +1894,8 @@ expect {
 
 # Three failed rounds (3 tries each) lose all lives; next retries.
 expect {
-    hurt = arcade_play(init(0), ["play", "guess 999999", "guess 999999", "guess 999999"])
-    lost = arcade_play(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    hurt = arcade_play(init(0), ["play", "guess 9999", "guess 9999", "guess 9999"])
+    lost = arcade_play(init(0), List.concat(["play"], List.repeat("guess 9999", 9)))
     hurt.arc_lives == 2 and hurt.arc_tries == 3 and hurt.arc_level == 1
     and lost.arc_status == 3 and lost.arc_lives == 0
     and Str.contains(lost.message, "GAME OVER")
@@ -1908,7 +1908,7 @@ expect {
     hinted = arcade_play(started, ["hint"])
     picked = arcade_play(started, ["+", "+", "+", "guess"])
     low = arcade_play(started, ["guess 3"])
-    danger = arcade_play(init(0), List.concat(["play"], List.repeat("guess 999999", 8)))
+    danger = arcade_play(init(0), List.concat(["play"], List.repeat("guess 9999", 8)))
     paused = arcade_play(started, ["cron 0 9 * * *"])
     quit = arcade_play(arcade_play(init(0), ["play", "guess 4"]), ["quit"])
     Str.contains(view(started), "GOAL round 1/8")
@@ -1961,7 +1961,7 @@ expect {
     zero_guess = update(started, 1, "guess 0")
     reset_mid = update(started, 1, "reset")
     won = arcade_play(init(0), ["play", "guess 4", "guess 5", "guess 8", "guess 11", "guess 27", "guess 8", "guess 5", "guess 120"])
-    lost = arcade_play(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    lost = arcade_play(init(0), List.concat(["play"], List.repeat("guess 9999", 9)))
     hint_spam.arc_hints == 3 and !hint_spam.ok
     and !bad_plus.ok and bad_plus.arc_pick == 1
     and !bare_answer.ok and bare_answer.arc_tries == 3 and bare_answer.arc_level == 1
