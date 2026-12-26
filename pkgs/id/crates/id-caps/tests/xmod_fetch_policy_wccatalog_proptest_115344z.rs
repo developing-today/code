@@ -77,13 +77,13 @@ proptest! {
         prop_assert!(matches!(
             policy.admit("GET", &wrong_path),
             Err(FetchRefusal::NotAllowed { .. })
-        ));
+        ), "expected NotAllowed for the wrong path");
 
         // Wrong method is refused.
         prop_assert!(matches!(
             policy.admit("POST", &allowed_url),
             Err(FetchRefusal::NotAllowed { .. })
-        ));
+        ), "expected NotAllowed for POST");
 
         // Loopback IPv4 is always classified as host network.
         let loopback = IpAddr::V4(Ipv4Addr::new(127, 0, 0, loopback_last));
@@ -180,7 +180,7 @@ proptest! {
 
             // Recording identical body under another URL deduplicates storage.
             let rec2 = store.record(&rule, "GET", url2, 200, &body, fetched_at).unwrap();
-            prop_assert_eq!(rec1.body_digest, rec2.body_digest);
+            prop_assert_eq!(&rec1.body_digest, &rec2.body_digest);
             prop_assert_eq!(store.body_count(), 1);
 
             // Replay succeeds iff fetched_at <= now_ms and now_ms - fetched_at <= ttl_ms.
