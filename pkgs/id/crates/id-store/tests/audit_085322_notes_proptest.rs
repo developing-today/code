@@ -187,7 +187,7 @@ proptest! {
         };
         let merged = fold_notes(&[merge, rev2, create, rev1]).expect("fold merged");
         prop_assert_eq!(merged.len(), 1);
-        prop_assert_eq!(merged[0].heads, vec![merge_id]);
+        prop_assert_eq!(&merged[0].heads, &vec![merge_id]);
         prop_assert_eq!(merged[0].revisions.len(), 4);
     }
 }
