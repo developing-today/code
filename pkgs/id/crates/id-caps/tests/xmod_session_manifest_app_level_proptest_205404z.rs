@@ -73,7 +73,7 @@ proptest! {
 
         prop_assert_eq!(a.narrow(&b), b.narrow(&a));
         prop_assert_eq!(a.narrow(&b).narrow(&c), a.narrow(&b.narrow(&c)));
-        prop_assert_eq!(a.narrow(&a), a);
+        prop_assert_eq!(a.narrow(&a), a.clone());
 
         let met = a.narrow(&b);
         prop_assert!(met.scope <= a.scope && met.scope <= b.scope);
@@ -141,8 +141,8 @@ proptest! {
             integrate_levels(&integrate_levels(&a, &b), &c),
             integrate_levels(&a, &integrate_levels(&b, &c))
         );
-        prop_assert_eq!(integrate_levels(&a, &a), a);
-        prop_assert_eq!(integrate_levels(&a, &AppLevel::pure()), a);
+        prop_assert_eq!(integrate_levels(&a, &a), a.clone());
+        prop_assert_eq!(integrate_levels(&a, &AppLevel::pure()), a.clone());
 
         let embedded = embed_levels(a.clone(), vec![b.clone()]);
         let ranks = embedded.rank_vector();
