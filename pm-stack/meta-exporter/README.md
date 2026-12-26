@@ -127,3 +127,17 @@ journalctl --user -u meta-quota-export.service
 ```sh
 node --test pm-stack/meta-exporter/meta-quota-export.test.mjs
 ```
+## Schedule Registry & Nightly CI
+
+- **Laptop timer (Surface 2b):** `meta-quota-export.timer` (`OnCalendar=*:0/15`,
+  `RandomizedDelaySec=20`, `Persistent=true`, triggering `meta-quota-export.service`)
+  is tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+  under **Surface 2b** as repo-shipped (not installed on the laptop as of 2026-12-03).
+- **Nightly CI (Surface 4):** [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
+  runs `node --test pm-stack/meta-exporter/meta-quota-export.test.mjs` on Node 24
+  (job `test`, step `Test meta-exporter suite`, #6344) daily at `17 7 * * *`
+  (07:17 UTC) plus `workflow_dispatch`, tracked under **Surface 4** of
+  [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
+
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+in the same pass whenever these schedules, test entrypoints, or deployment states change.
