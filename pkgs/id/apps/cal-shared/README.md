@@ -60,3 +60,13 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 - Grades (on `score / level`): `S` ≥1400, `A` ≥1100, `B` ≥800, `C` ≥500, `D` ≥200, otherwise `F` (a perfect no-hint level-1 run scores 1500).
 - Junk input (unknown command, wrong arity, out-of-range answer, dead hint/undo/score) is a loud `ERROR:` that changes nothing but `last_msg` — not `steps`, not the free/busy flag, not the campaign, not the log.
 - The semantic view and stdio output always end with a state-aware `Buttons:` row whose labels are exactly the typed commands (e.g. `Buttons: 1 | 2 | 3 | 4 | hint | score | quit | help` mid-round, `Buttons: next | restart | score | quit | help` after a win/loss, `Buttons: play | syncall | freebusy | conflicts | help | quit` while inactive; dead buttons are omitted), mirrored as view actions for default controls / text box / terminal. During/after a campaign they also show the HUD (goal/level/score/round/lives/tries/streak) and the question and options or win/lose banner; `records` gains a `challenge` object (plus an always-present `buttons` field) and snapshots gain a `challenge` key that round-trips the full campaign including undo state and level, validated against the reachable envelope on restore.
+
+## Host ABI & Platform Contracts
+
+This app implements the canonical host ABI contracts documented in
+[`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and
+[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+
+- **Entrypoint bindings:** `program/main.roc` wires `App.program` for `roc-world`, `web/main.roc` wires `App.program` for `roc-web-wasm` (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` for `roc-stdio`.
+- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+- **Capability subscription (`wants`):** `core/App.roc` defines `wants = |_model| "{}"` (lines 196–197), requesting no host capabilities and matching the pure manifest declaration.
