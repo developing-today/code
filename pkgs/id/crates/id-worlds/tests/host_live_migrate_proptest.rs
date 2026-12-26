@@ -145,7 +145,7 @@ proptest! {
             source,
             file: PathBuf::from(format!("/tmp/{file_stem}.export")),
         };
-        prop_assert!(!format!("{rec:?}").is_empty());
+        prop_assert!(!format!("{:?}", rec).is_empty());
 
         let encoded = serde_json::to_string(&rec);
         prop_assert!(encoded.is_ok());
