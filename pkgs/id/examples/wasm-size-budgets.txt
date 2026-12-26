@@ -105,7 +105,7 @@ power-cost 655360 # measured 556819 bytes, 2026-12-25
 print-fit 589824 # measured 494114 bytes, 2026-12-25
 qotd 589824 # measured 502564 bytes, 2026-12-25
 race-pace-splits 524288 # measured 467269 bytes, 2026-12-25
-rain-harvest-calc 720896 # measured 614786 bytes, 2026-12-25
+rain-harvest-calc 917504 # measured 785543 bytes, 2026-12-26
 reading-pace 655360 # measured 544261 bytes, 2026-12-26
 recipe-scaler 589824 # measured 490050 bytes, 2026-12-25
 regex-glob-test 655360 # measured 562189 bytes, 2026-12-25
