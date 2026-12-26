@@ -387,6 +387,7 @@ impl KeysetCursorV2 {
     ///
     /// # Errors
     /// [`KeysetCursorV2Error`] when the length, tag or checksum is off.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn decode(bytes: &[u8]) -> Result<Self, KeysetCursorV2Error> {
         if bytes.len() < Self::PAYLOAD_FIXED + 32 {
             return Err(KeysetCursorV2Error::BadLength);

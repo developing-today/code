@@ -466,6 +466,7 @@ fn path_of(result: &PathResult) -> WireResponse {
 }
 
 /// Builds the core request a wire request names.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn core_request(request: &WireRequest) -> Result<Request, WireResponse> {
     let mut core = Request::new(
         NodeId::new(request.target.clone()),
