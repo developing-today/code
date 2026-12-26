@@ -136,8 +136,8 @@ proptest! {
         prop_assert_eq!(tv.as_str(), Some(text.as_str()));
         prop_assert_eq!(tv.as_bytes(), text.as_bytes());
         prop_assert_eq!(&*tv, text.as_bytes());
-        prop_assert_eq!(tv.display_lossy(), text);
-        prop_assert_eq!(format!("{tv}"), text);
+        prop_assert_eq!(tv.display_lossy(), text.clone());
+        prop_assert_eq!(format!("{tv}"), text.clone());
         prop_assert!(tv == text.as_str());
         prop_assert!(tv == *text);
 
@@ -196,7 +196,7 @@ proptest! {
         let mt_tv = TagValue::from(doc.media_type.as_str());
         prop_assert!(mt_tv.len() <= MAX_MEDIA_TYPE_BYTES);
         prop_assert!(MAX_MEDIA_TYPE_BYTES <= TAG_DISPLAY_MAX_BYTES);
-        prop_assert_eq!(mt_tv.display_truncated(TAG_DISPLAY_MAX_BYTES), doc.media_type);
+        prop_assert_eq!(mt_tv.display_truncated(TAG_DISPLAY_MAX_BYTES), doc.media_type.clone());
 
         let value = if include_value {
             Some(doc.media_type.clone())
