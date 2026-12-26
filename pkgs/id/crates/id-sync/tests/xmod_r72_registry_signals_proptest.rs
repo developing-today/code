@@ -128,7 +128,10 @@ proptest! {
         prop_assert_eq!(hist[0].events.len(), 3);
         prop_assert_eq!(hist[0].events[0].published_at, base_time + 2 + repub_delta);
         prop_assert!(hist[0].relisted());
-        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Listed { announcement_seq: 2, .. })));
+        prop_assert!(
+            matches!(hist[0].current(), Some(HistoryState::Listed { announcement_seq: 2, .. })),
+            "first history entry must be Listed with announcement_seq 2"
+        );
     }
 
     /// `continuity` orders distinct announcements by ascending `seq`, computes exact
