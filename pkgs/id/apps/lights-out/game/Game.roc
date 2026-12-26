@@ -698,3 +698,29 @@ expect {
     and restored_unfinished.lights == unfinished_lights
     and update(restored_unfinished, 0, "retry") == g
 }
+
+expect {
+    g = init(0)
+    g.solution == [111, 222]
+}
+
+expect {
+    g = init(0)
+    b = budget(g)
+    b == 111
+}
+
+expect {
+    g = init(0)
+    cell = if g.solution == [0] { 1 } else { 0 }
+    move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
+    move == "REVEAL"
+}
+
+expect {
+    g = init(0)
+    cell = if g.solution == [0] { 1 } else { 0 }
+    move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
+    spent = play(g, List.repeat(move, budget(g)))
+    spent.moves == 111 and spent.notice == "REVEAL"
+}
