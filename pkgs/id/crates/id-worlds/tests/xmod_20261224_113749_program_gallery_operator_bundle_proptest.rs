@@ -98,8 +98,8 @@ proptest! {
         let rec = gallery
             .publish(&bytes)
             .map_err(|err| TestCaseError::fail(format!("gallery publish failed: {err}")))?;
-        prop_assert!(gallery.lists(&rec.content_hash));
-        prop_assert_eq!(gallery.fetch(&rec.content_hash), Some(bytes));
+        prop_assert!(gallery.lists(&identity.content_hash));
+        prop_assert_eq!(gallery.fetch(&identity.content_hash), Some(bytes));
 
         let hits = gallery
             .search(&SearchQuery {
@@ -109,7 +109,7 @@ proptest! {
             })
             .map_err(|err| TestCaseError::fail(format!("gallery search failed: {err}")))?;
         prop_assert_eq!(hits.len(), 1);
-        prop_assert_eq!(hits[0].content_hash, rec.content_hash.clone());
+        prop_assert_eq!(&hits[0], &rec);
 
         let too_long = SearchQuery {
             text: "q".repeat(MAX_QUERY_BYTES.saturating_add(1)),
@@ -124,7 +124,7 @@ proptest! {
         // Standalone SearchIndex insert/remove conservation.
         let mut idx = SearchIndex::rebuild([rec.clone()]);
         prop_assert_eq!(idx.len(), 1);
-        idx.remove(&rec.content_hash);
+        idx.remove(&identity.content_hash);
         prop_assert!(idx.is_empty());
 
         // SignedCollection sign/verify/feature + tamper refusal.
