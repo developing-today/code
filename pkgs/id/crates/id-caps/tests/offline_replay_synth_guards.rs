@@ -66,7 +66,14 @@ fn unknown_capability_in_either_offer_set_fails_closed() {
 
 #[test]
 fn numeric_parameter_ceilings_take_strict_minimum() {
-    let known = PROVIDER_REGISTRY.ordered_names()[0].to_owned();
+    // Current contract (session_synth/synth.rs `intersect_cap_params`):
+    // parameter lattices are a closed schema per capability — `max_timers`
+    // belongs to `time.tick` only; any parameter on a cap without a schema
+    // (e.g. `time.now`, the registry's first name) fails closed with
+    // `ParameterIntersection`. Production's own proptest
+    // `prop_time_tick_intersection_is_commutative_and_never_widens` pins
+    // `max_timers` on `time.tick`.
+    let known = "time.tick".to_owned();
 
     let mut params_a = BTreeMap::new();
     params_a.insert("max_timers".to_owned(), ParamVal::Int(100));

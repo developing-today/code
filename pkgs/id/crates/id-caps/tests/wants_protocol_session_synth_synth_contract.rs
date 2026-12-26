@@ -46,25 +46,30 @@ fn build_web_html_manifest(
 
 #[test]
 fn intersect_offer_sets_computes_cap_intersection_and_rejects_disallowed_caps() {
+    // Current contract (session_synth/synth.rs `intersect_cap_params`):
+    // parameter lattices are a closed schema per capability. `Ui` has no
+    // parameter schema, so any parameter on it (e.g. `max_bytes`) fails
+    // closed with `ParameterIntersection`; `max_bytes` narrowing is defined
+    // for the kv/blob family. The shared cap below is therefore `kv.get`.
     let mut a = CapOfferSet::default();
     let mut a_params = BTreeMap::new();
     a_params.insert(String::from("max_bytes"), ParamVal::Int(8192));
-    a.caps.insert(String::from("Ui"), a_params);
+    a.caps.insert(String::from("kv.get"), a_params);
     a.caps.insert(String::from("Line"), BTreeMap::new());
 
     let mut b = CapOfferSet::default();
     let mut b_params = BTreeMap::new();
     b_params.insert(String::from("max_bytes"), ParamVal::Int(2048));
-    b.caps.insert(String::from("Ui"), b_params);
+    b.caps.insert(String::from("kv.get"), b_params);
     b.caps.insert(String::from("RocJson"), BTreeMap::new());
 
     let intersected = intersect_offer_sets(&a, &b, None, &PROVIDER_REGISTRY);
     assert!(intersected.is_ok());
     if let Ok(set) = intersected {
         assert_eq!(set.caps.len(), 1);
-        assert!(set.caps.contains_key("Ui"));
+        assert!(set.caps.contains_key("kv.get"));
         assert_eq!(
-            set.caps.get("Ui").and_then(|m| m.get("max_bytes")),
+            set.caps.get("kv.get").and_then(|m| m.get("max_bytes")),
             Some(&ParamVal::Int(2048))
         );
     }
@@ -85,19 +90,19 @@ fn narrow_client_offers_narrows_existing_caps_and_rejects_widening() {
         1_700_000_000,
     );
 
-    // Narrowing an already-offered capability succeeds.
+    // Narrowing an already-offered capability succeeds. `Ui` has no
+    // parameter schema under the current closed-lattice contract (see
+    // `intersect_cap_params`), so the ceiling carries it parameter-free;
+    // a `max_bytes` ceiling on `Ui` would fail closed instead.
     let mut valid_ceiling = CapOfferSet::default();
-    let mut ui_params = BTreeMap::new();
-    ui_params.insert(String::from("max_bytes"), ParamVal::Int(1024));
-    valid_ceiling.caps.insert(String::from("Ui"), ui_params);
+    valid_ceiling
+        .caps
+        .insert(String::from("Ui"), BTreeMap::new());
 
     let narrowed = narrow_client_offers(&decl, Some(&valid_ceiling), &PROVIDER_REGISTRY);
     assert!(narrowed.is_ok());
     if let Ok(set) = narrowed {
-        assert_eq!(
-            set.caps.get("Ui").and_then(|m| m.get("max_bytes")),
-            Some(&ParamVal::Int(1024))
-        );
+        assert_eq!(set.caps.get("Ui"), Some(&BTreeMap::new()));
     }
 
     // Attempting to inject a capability absent from WebHtml fails closed.

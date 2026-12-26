@@ -75,13 +75,28 @@ proptest! {
         limit_a in 1u64..10_000,
         limit_b in 1u64..10_000,
     ) {
+        // Current contract (session_synth/synth.rs `intersect_http_fetch`):
+        // the host-list parameter is named `allow` (there is no `hosts`
+        // parameter — unknown parameters fail closed), and an empty
+        // `allow` or `methods` intersection fails closed with
+        // `ParameterIntersection` instead of producing an empty offer.
+        let allow_a: BTreeSet<String> = hosts_a.iter().cloned().collect();
+        let allow_b: BTreeSet<String> = hosts_b.iter().cloned().collect();
+        let allow_inter: Vec<String> = allow_a.intersection(&allow_b).cloned().collect();
+        let methods_a_set: BTreeSet<String> = methods_a.iter().cloned().collect();
+        let methods_b_set: BTreeSet<String> = methods_b.iter().cloned().collect();
+        let methods_inter: Vec<String> = methods_a_set
+            .intersection(&methods_b_set)
+            .cloned()
+            .collect();
+
         let mut pa = BTreeMap::new();
-        pa.insert("hosts".to_owned(), ParamVal::StrList(hosts_a));
+        pa.insert("allow".to_owned(), ParamVal::StrList(hosts_a));
         pa.insert("methods".to_owned(), ParamVal::StrList(methods_a));
         pa.insert("max_bytes".to_owned(), ParamVal::Int(limit_a as i64));
 
         let mut pb = BTreeMap::new();
-        pb.insert("hosts".to_owned(), ParamVal::StrList(hosts_b));
+        pb.insert("allow".to_owned(), ParamVal::StrList(hosts_b));
         pb.insert("methods".to_owned(), ParamVal::StrList(methods_b));
         pb.insert("max_bytes".to_owned(), ParamVal::Int(limit_b as i64));
 
@@ -89,6 +104,14 @@ proptest! {
         let offer_b = offer_with("http.fetch", pb);
 
         let policy = StorageScopePolicy::new(StorageScopeKind::PerWorldUser, StorageAccessMode::Ro, None, None);
+
+        // Empty allow/methods intersections fail closed in both directions.
+        if allow_inter.is_empty() || methods_inter.is_empty() {
+            prop_assert!(intersect_offer_sets(&offer_a, &offer_b, Some(&policy), &PROVIDER_REGISTRY).is_err());
+            prop_assert!(intersect_offer_sets(&offer_b, &offer_a, Some(&policy), &PROVIDER_REGISTRY).is_err());
+            return Ok(());
+        }
+
         let Ok(ab) = intersect_offer_sets(&offer_a, &offer_b, Some(&policy), &PROVIDER_REGISTRY) else {
             return Err(TestCaseError::fail("intersect_offer_sets(a, b) should succeed"));
         };
@@ -96,6 +119,12 @@ proptest! {
             return Err(TestCaseError::fail("intersect_offer_sets(b, a) should succeed"));
         };
         prop_assert_eq!(&ab, &ba);
+
+        // The intersected offer carries exactly the set intersections.
+        if let Some(params) = ab.caps.get("http.fetch") {
+            prop_assert_eq!(params.get("allow"), Some(&ParamVal::StrList(allow_inter)));
+            prop_assert_eq!(params.get("methods"), Some(&ParamVal::StrList(methods_inter)));
+        }
 
         // Idempotence: intersect(ab, ab) == ab.
         let Ok(abab) = intersect_offer_sets(&ab, &ab, Some(&policy), &PROVIDER_REGISTRY) else {
