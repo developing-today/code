@@ -706,3 +706,20 @@ While the console process is alive, it owns three recurring intervals inventorie
 
 Update `doc/fleet-schedule-registry.md` (Surface 6) in the same pass whenever these
 cadences or entrypoints change.
+
+## Scheduled CI workflows
+
+Two GitHub Actions workflows exercise the console on a nightly schedule and on
+`workflow_dispatch` (inventoried in `doc/fleet-schedule-registry.md` Surface 4;
+neither runs on `push` or `pull_request`):
+
+- **Console nightly checks (`.github/workflows/pm-console-nightly.yml`):** runs
+  daily at 07:17 UTC (`17 7 * * *`) with a 20-minute timeout (`cancel-in-progress:
+  false`) to run the console's type-check and test suite against `main`.
+- **Android offline check (`.github/workflows/pm-console-android-offline.yml`):**
+  runs daily at 07:17 UTC (`17 7 * * *`) with a 45-minute timeout
+  (`cancel-in-progress: false`) to verify the offline Android flow on an emulator
+  against the demo edge.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever
+these schedules or entrypoints change.

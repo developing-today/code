@@ -263,6 +263,15 @@ export interface HostedEnv {
    * referenced by name only; never logged. Absent or short → the
    * bridge door fails closed (503). */
   BRIDGE_PM_TOKEN?: string;
+  /** Base URL for #32234 git.security.cab replica freshness API (IC-1).
+   * Defaults to https://git.security.cab when unset. */
+  REHOST_BASE_URL?: string;
+  /** Optional comma-separated owner/name repo ceiling for typed fleet.*
+   * MCP tools (#32235). When set, no caller may access repos outside it. */
+  MCP_ALLOWED_REPOS?: string;
+  /** Optional JSON map of service token label -> { scopes, repos, capabilities }
+   * ceiling for typed fleet.* MCP tools (#32235). */
+  MCP_SERVICE_POLICIES_JSON?: string;
 }
 
 /** Stamp signing key material: the parsed key, bytes only. */
@@ -381,6 +390,18 @@ export interface HostedConfig {
    * reports it so the live readback gate can check one public
    * flag instead of reading code. */
   feedKvBound: boolean;
+  /** Base URL for #32234 replica freshness reader (defaults to https://git.security.cab). */
+  rehostBaseUrl: string;
+  /** Optional owner/name allowlist ceiling for fleet.* MCP tools (null = not restricted globally). */
+  mcpAllowedRepos: string[] | null;
+  /** Optional per-service-label ceiling map for fleet.* MCP tools (#32235). */
+  mcpServicePolicies: ReadonlyMap<string, McpServicePolicy>;
+}
+
+export interface McpServicePolicy {
+  scopes: string[];
+  repos: string[];
+  capabilities: string[];
 }
 
 /** Stamp key ids name a key inside the stamp_sig value, so they may
@@ -518,6 +539,9 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     bridge: parseBridgeConfig(env),
     d1Bound: env.QUEUE_D1 != null,
     feedKvBound: env.FEED_KV != null,
+    rehostBaseUrl: parseRehostBaseUrl(env.REHOST_BASE_URL),
+    mcpAllowedRepos: parseMcpAllowedRepos(env.MCP_ALLOWED_REPOS),
+    mcpServicePolicies: parseMcpServicePolicies(env.MCP_SERVICE_POLICIES_JSON),
   };
 }
 
@@ -655,4 +679,63 @@ function parseDirectReadConfig(env: HostedEnv): DirectReadConfig | null {
     verifyKeys,
     maxTtlSeconds,
   };
+}
+
+const DEFAULT_REHOST_URL = "https://git.security.cab";
+
+function parseRehostBaseUrl(raw: string | undefined): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) return DEFAULT_REHOST_URL;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return DEFAULT_REHOST_URL;
+    return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return DEFAULT_REHOST_URL;
+  }
+}
+
+function parseMcpAllowedRepos(raw: string | undefined): string[] | null {
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const out: string[] = [];
+  for (const part of trimmed.split(",")) {
+    const repo = part.trim();
+    if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) && !out.includes(repo)) {
+      out.push(repo);
+    }
+  }
+  return out;
+}
+
+function stringArray(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || item.trim() === "") return null;
+    if (!out.includes(item.trim())) out.push(item.trim());
+  }
+  return out;
+}
+
+function parseMcpServicePolicies(raw: string | undefined): Map<string, McpServicePolicy> {
+  const map = new Map<string, McpServicePolicy>();
+  if (!raw?.trim()) return map;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return map;
+    for (const [label, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!label.trim() || typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      const obj = entry as Record<string, unknown>;
+      const scopes = stringArray(obj["scopes"]);
+      const repos = stringArray(obj["repos"]);
+      const capabilities = stringArray(obj["capabilities"]);
+      if (!scopes || !repos || !capabilities) continue;
+      map.set(label.trim(), { scopes, repos, capabilities });
+    }
+  } catch {
+    return new Map();
+  }
+  return map;
 }

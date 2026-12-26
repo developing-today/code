@@ -57,6 +57,7 @@ pub const LINK_DEFAULT_USES_CAP: u32 = 25;
 
 /// What an invite joins the redeemer to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum InviteTarget {
     /// The group itself.
     Group([u8; 32]),
@@ -121,6 +122,7 @@ impl InviteSource {
 /// [`InviteBody::pin_redemption`]. A redeemer pin says who may join; a
 /// capability pin says what they were invited to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityPin {
     /// The pinned release's identity: the content address of its registry
     /// record.
@@ -266,6 +268,7 @@ pub struct InviteEvent {
 /// use cap, depth 0, no parent, no pin — and keeps the v1 wire form when
 /// re-serialized, so its signature still verifies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InviteBody {
     /// The signing key: the inviter's account key.
     pub inviter: [u8; 32],
@@ -1211,5 +1214,84 @@ mod tests {
                 .child_terms(target, Role::Write, expiry, 1, Some(6), None, None)
                 .is_err()
         );
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn invite_target_rejects_unknown_fields() {
+        let target = InviteTarget::World {
+            world: [1u8; 32],
+            fronting_group: [2u8; 32],
+        };
+        let mut value = serde_json::to_value(target).unwrap();
+        let round_tripped: InviteTarget = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, target);
+
+        value["World"]
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<InviteTarget>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn capability_pin_rejects_unknown_fields() {
+        let pin = CapabilityPin {
+            release_identity: [3u8; 32],
+            table_version: 2,
+        };
+        let mut value = serde_json::to_value(pin).unwrap();
+        let round_tripped: CapabilityPin = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, pin);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_caps".to_owned(), serde_json::json!(["admin"]));
+        let err = serde_json::from_value::<CapabilityPin>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn invite_body_rejects_unknown_and_skipped_fields() {
+        let body = InviteBody {
+            inviter: [4u8; 32],
+            ticket_digest: [5u8; 32],
+            target: InviteTarget::Group([6u8; 32]),
+            role: Role::Write,
+            expires_ms: 1_700_000_000_000,
+            uses_cap: Some(5),
+            depth_remaining: 1,
+            parent_digest: Some([7u8; 32]),
+            redeemer: Some([8u8; 32]),
+            capability_pin: Some(CapabilityPin {
+                release_identity: [9u8; 32],
+                table_version: 1,
+            }),
+            legacy_v1: false,
+        };
+        let mut value = serde_json::to_value(&body).unwrap();
+        let round_tripped: InviteBody = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, body);
+
+        let mut with_legacy = value.clone();
+        with_legacy
+            .as_object_mut()
+            .unwrap()
+            .insert("legacy_v1".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<InviteBody>(with_legacy).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_depth".to_owned(), serde_json::json!(99));
+        let err = serde_json::from_value::<InviteBody>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
     }
 }

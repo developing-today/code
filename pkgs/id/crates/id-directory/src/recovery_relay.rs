@@ -28,7 +28,7 @@ use crate::recovery::{AnnexEntry, AnnexRecord, Seen};
 /// A record the relay carries: a recovery annex record or a keyset
 /// chain record (such as a guardian-set change or a recovery rotation).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "record", rename_all = "snake_case")]
+#[serde(tag = "kind", content = "record", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RelayedRecord {
     /// A request, approval or cancellation.
     Annex(AnnexRecord),
@@ -73,6 +73,7 @@ impl RelayedRecord {
 
 /// A relayed record with the time the relay first saw it (unix seconds).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Relayed {
     /// When the relay first saw the record.
     pub first_seen: u64,
@@ -343,5 +344,28 @@ mod tests {
 
         let relay = RecoveryRelay::open(&path).unwrap();
         assert_eq!(relay.first_seen(&hash), Some(500));
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_relayed_records() {
+        let request = signed_request(500);
+        let valid = Relayed {
+            first_seen: 500,
+            record: RelayedRecord::Annex(request),
+        };
+
+        let mut relayed_val = serde_json::to_value(&valid).unwrap();
+        relayed_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<Relayed>(relayed_val).is_err());
+
+        let mut record_val = serde_json::to_value(&valid.record).unwrap();
+        record_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_tag".to_owned(), serde_json::json!("bypass"));
+        assert!(serde_json::from_value::<RelayedRecord>(record_val).is_err());
     }
 }

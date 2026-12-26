@@ -1048,8 +1048,10 @@ area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/landing.md", "pkgs/id/scripts/check-research-book.py"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/landing.md", "pkgs/id/scripts/check-research-book.py", "scripts/reference_research_sync_guard.py", "https://github.com/developing-today/code/pull/30870", "https://github.com/developing-today/code/issues/22125#issuecomment-8039524046"]
+# A focused guard and one deployed reference-to-research link have evidence;
+# automatic same-change enforcement across all public changes remains open.
 depends_on = "book configuration, Pages workflow"
 unblocks = "trustworthy published book"
 issues = [22125]
@@ -2645,15 +2647,16 @@ unblocks = "operator confidence, hosted exit path"
 [[idea]]
 id = "IDEA-0186"
 title = "Wire conflict-report expiry into the persisted federation replica"
-statement = "ConflictStore::expire is not reachable through a Replica, so report expiry is not wired into the persisted node; wiring it is later work."
+statement = "Replica expiry is wired into the persisted federation store. Expired report IDs are tombstoned, so reopen replay does not rebuild them. This is distinct from the single-node web save reservation in IDEA-0182; it does not implement a federated save lock."
 area = "store-and-data"
 kind = "todo"
 size = "S"
 tier = 3
 status = "landed"
-sources = ["pkgs/id/crates/id-sync/src/federation/record_store.rs:87"]
+sources = ["pkgs/id/crates/id-sync/src/federation/record_store.rs", "https://github.com/developing-today/code/pull/22359", "https://github.com/developing-today/code/issues/22967#issuecomment-8037728028"]
 depends_on = "federation record store (landed)"
 unblocks = "bounded conflict-report storage"
+issues = [22252, 22967]
 
 [[idea]]
 id = "IDEA-0187"
@@ -3687,13 +3690,13 @@ unblocks = "hosted / multi-world fairness; IDEA-0627"
 [[idea]]
 id = "IDEA-0260"
 title = "id world dev authoring loop"
-statement = "A dedicated world dev loop lets authors build, run and iterate on a world locally against the real seams before publishing."
+statement = "The staged local id world dev loop ships disposable compilation, transactional watches, a replay promotion gate, deterministic fuzzing and an authoring guide. This is evidence of the local authoring workflow, not a cross-host latency or hosted publishing guarantee."
 area = "worlds-and-runtime"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["doc/2026-11-01_design_id558.md"]
+status = "landed"
+sources = ["doc/2026-11-01_design_id558.md", "pkgs/id/crates/id-worlds/src/world_dev.rs", "https://github.com/developing-today/code/issues/5541", "https://github.com/developing-today/code/pull/10672"]
 depends_on = "Compile service; world fixtures"
 unblocks = "World authoring adoption"
 issues = [22319]
@@ -3940,13 +3943,13 @@ issues = [22336]
 [[idea]]
 id = "IDEA-0278"
 title = "World-VM Wasm portability contract for the hosted edition"
-statement = "Audit which parts of the world runtime run inside a Worker and publish the resulting portability contract that hosted app authors can rely on."
+statement = "The hosted author reference distinguishes front-door forwarding, its optional Rust session-service binding and the isolated Worker guest proof. Actual hosted guest execution and self-host parity are not established by the reference or the proof."
 area = "worlds-and-runtime"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["doc/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability.md"]
+status = "partially-landed"
+sources = ["doc/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability.md", "pkgs/id/book/reference/hosted-worker.md", "pkgs/id/worker-poc/README.md"]
 depends_on = "Serverless edition"
 unblocks = "Hosted world apps; self-host parity claims"
 issues = [22337]

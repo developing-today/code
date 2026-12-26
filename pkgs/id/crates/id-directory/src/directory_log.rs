@@ -24,6 +24,7 @@ pub type MergeKey = (u64, String, String);
 
 /// One signed change to the directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LogRecord {
     /// Hex Ed25519 public key of the signer.
     pub author: String,
@@ -760,5 +761,27 @@ mod tests {
         assert!(applied.is_clean());
         assert_eq!(applied.refused_count(), 0);
         assert_eq!(applied.total_processed(), 2);
+    }
+
+    #[test]
+    fn log_record_rejects_unknown_fields() {
+        let mut log = Log::default();
+        let ann = key(1);
+        log.append(
+            &ann,
+            DirectoryEntry::AccountKeyed {
+                id: public(1),
+                name: "Ann".to_owned(),
+            },
+        )
+        .unwrap();
+        let text = to_jsonl(&log).unwrap();
+        let first_line = text.lines().next().expect("at least one jsonl record");
+        let mut val: serde_json::Value =
+            serde_json::from_str(first_line).expect("parse record json");
+        val.as_object_mut()
+            .expect("record object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<LogRecord>(val).is_err());
     }
 }
