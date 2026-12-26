@@ -16,9 +16,9 @@ Pure, zero-I/O, escape-free ASCII (`0x1B`-free, <= 78 cols) line-mode design sup
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
+- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle).
+- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle).
 
 ## Manifest & Capabilities
 
@@ -79,5 +79,11 @@ roc test pkgs/id/apps/archivists-conspiracy/game/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/program/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/web/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/stdio/main.roc
+bash pkgs/id/apps/archivists-conspiracy/program/build.sh
+bash pkgs/id/apps/archivists-conspiracy/web/build.sh
+bash pkgs/id/apps/archivists-conspiracy/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app archivists-conspiracy
 ```
+
+- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
+- `roc test pkgs/id/apps/archivists-conspiracy/game/main.roc` runs the 40 inline `expect` checks in `game/Game.roc`.

@@ -9,6 +9,9 @@ import lib.RocJson
 # picks the tide (0 standard, 1 foggy: one less flip per harbor,
 # 2 clear: two extra), kept across reset/next so a campaign replays
 # under the same fog; `retries` counts paid harbor retries.
+# ABI drift audit (Refs #20792, Refs #20785): `Game.program` 8-callback record
+# verified aligned with `pkgs/id/examples/roc-world/platform.roc` and Plaza
+# guest ABI v1 (`pkgs/id/examples/roc-world/ABI.md`).
 Mirror : { x : U64, y : U64, slash : Bool }
 Beam : { path : List(U64), lit : Bool }
 Model : {

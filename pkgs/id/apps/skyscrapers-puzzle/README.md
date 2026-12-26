@@ -100,11 +100,13 @@ the campaign fields existed still restore through the old grid-only digest.
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`,
-`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with
-`default_surface = "text"`, `line_mode = true`, web route `/skyscrapers-puzzle`,
-`wasm_bundle = "web/skyscrapers-puzzle-web.wasm"`, `purity = "pure"`, and
-`permissions = []` (empty `wants` envelope).
+Declared in `app.toml` and `game/Game.roc`:
+
+- **App metadata:** `id = "skyscrapers-puzzle"`, `name = "Skyscrapers"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/skyscrapers-puzzle"`)
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/skyscrapers-puzzle-web.wasm"`
+- **Purity, capabilities & tests:** `purity = "pure"`, `permissions = []` (`game/Game.roc` defines `wants = |_model| "{}"` and 33 inline `expect` checks)
 
 Run these commands in the pinned ID build environment, starting in this app's
 directory:
@@ -116,3 +118,12 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+Build outputs, verification, and adapter entrypoints:
+
+- `program/build.sh` builds `program/skyscrapers-puzzle.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+- `web/build.sh` builds `web/skyscrapers-puzzle-web.wasm` with the same WASM pipeline and checks `wasm_size_budget skyscrapers-puzzle skyscrapers-puzzle-web.wasm`.
+- `stdio/build.sh` builds `stdio/skyscrapers-puzzle-stdio` (`--target=x64musl`).
+- `test-web.mjs` instantiates `web/skyscrapers-puzzle-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs` and checks clues, givens, campaign rules, button-only play, hidden-state secrecy, and snapshot restore against an independent JavaScript oracle.
+- All three build scripts reject extra arguments (`exit 2`), and `test-web.mjs` throws on unexpected CLI arguments.
+- `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Game.stdio_program`.

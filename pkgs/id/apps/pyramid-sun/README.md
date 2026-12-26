@@ -12,7 +12,7 @@ Version S2 saves the deal, cursor, pin and up to twelve paid actions in at most 
 
 ## Platforms and build
 
-`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/pyramid-sun` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pyramid-sun-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 27 inline `expect` tests).
+`app.toml` (`id = "pyramid-sun"`, `name = "Pyramid Sun"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pyramid-sun"`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pyramid-sun-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 27 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

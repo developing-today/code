@@ -27,7 +27,7 @@ use id_caps::task_delegation::{
     Assignee, DELEGATION_STATES, DelegationError, MAX_REASON_BYTES, TaskDelegation,
     delegation_board,
 };
-use id_caps::work_surfaces::{ItemDraft, Priority, SurfaceActor, WorkSurfaces};
+use id_caps::work_surfaces::{ItemDraft, Priority, SurfaceActor, SurfaceError, WorkSurfaces};
 use id_caps::world_agents::{
     ConcurrencyCaps, EVENT_AGENT_JOIN, EVENT_AGENT_JOIN_REFUSED, EVENT_AGENT_LEAVE, JoinRefusal,
     WorldAgents,
@@ -156,7 +156,8 @@ proptest! {
     #[test]
     fn task_delegation_role_binding_and_reason_guards(
         world in "[a-z][a-z0-9_-]{1,10}",
-        title in "[A-Za-z0-9 _-]{1,24}",
+        // Keep generated valid titles nonblank; whitespace-only input is tested below.
+        title in "[A-Za-z0-9_-][A-Za-z0-9 _-]{0,23}",
         unknown_role in "ghost_[a-z0-9]{1,8}",
         agent_byte in 1u8..=200,
         other_byte in 201u8..=250,
@@ -199,6 +200,25 @@ proptest! {
             blocked_by: BTreeSet::new(),
             artifacts: Vec::new(),
         };
+
+        // Whitespace-only titles are invalid user input, not a valid path
+        // through the role-binding assertions below.
+        let mut blank_draft = draft.clone();
+        blank_draft.title = " \t".to_owned();
+        let blank_res = td.create(
+            &mut surfaces,
+            &registry,
+            &owner,
+            None,
+            "work",
+            blank_draft,
+            Assignee::role("participant"),
+            now,
+        );
+        prop_assert_eq!(
+            blank_res,
+            Err(DelegationError::Surface(SurfaceError::BadInput))
+        );
 
         // Unknown role assignee must fail closed with `UnknownRole`.
         let unknown_res = td.create(
