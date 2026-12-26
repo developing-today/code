@@ -88,16 +88,19 @@ proptest! {
         let decoded = SignedReceipt::decode(&encoded).unwrap();
         prop_assert_eq!(&decoded, &signed);
 
-        // Valid inside [valid_from, valid_until).
+        // Valid inside the inclusive interval [valid_from, valid_until]
+        // (production `ReceiptBody::is_valid_at`: `now <= valid_until`;
+        // production unit test pins valid_until itself as valid).
         let verified = verify(&reg, &decoded, issued_at).unwrap();
         prop_assert_eq!(verified.assertion(), Assertion::RetainedUntil);
         prop_assert!(decoded.body.is_valid_at(issued_at));
-        prop_assert!(!decoded.body.is_valid_at(issued_at + valid_span));
+        prop_assert!(decoded.body.is_valid_at(issued_at + valid_span));
+        prop_assert!(!decoded.body.is_valid_at(issued_at + valid_span + 1));
 
-        // Before valid_from -> NotYetValid; at/after valid_until -> Expired.
+        // Before valid_from -> NotYetValid; after valid_until -> Expired.
         prop_assert_eq!(verify(&reg, &decoded, issued_at - 1), Err(ReceiptError::NotYetValid));
         prop_assert_eq!(
-            verify(&reg, &decoded, issued_at + valid_span),
+            verify(&reg, &decoded, issued_at + valid_span + 1),
             Err(ReceiptError::Expired)
         );
 
@@ -135,8 +138,15 @@ proptest! {
             Err(ReceiptError::InvalidInterval)
         );
 
-        // Empty validity interval (valid_until <= valid_from) is InvalidInterval.
-        let bad_ctx = make_ctx(2, issued_at, issued_at + 50, issued_at + 50);
+        // A single-instant validity interval (valid_until == valid_from)
+        // is well formed under the inclusive contract: only a strictly
+        // inverted interval (valid_until < valid_from) is InvalidInterval
+        // (production `Issuer::sign` rejects only `valid_from > valid_until`).
+        let single_ctx = make_ctx(2, issued_at, issued_at + 50, issued_at + 50);
+        prop_assert!(issuer
+            .retain_until([0xAA; 32], SCOPE, issued_at + 10, single_ctx)
+            .is_ok());
+        let bad_ctx = make_ctx(2, issued_at, issued_at + 50, issued_at + 49);
         prop_assert_eq!(
             issuer.retain_until([0xAA; 32], SCOPE, issued_at + 10, bad_ctx),
             Err(ReceiptError::InvalidInterval)
@@ -214,9 +224,22 @@ proptest! {
         prop_assert!(Holding::Receipt(Box::new(acc_verified.clone())).admits_content());
         ledger.record(acc_verified.clone()).unwrap();
 
-        // Duplicate receipt id is rejected.
+        // Recording the identical receipt again is a no-op
+        // (production `ReceiptLedger::record` doc); a *different*
+        // receipt under an already-held id is DuplicateId.
+        prop_assert_eq!(ledger.record(acc_verified), Ok(()));
+        prop_assert_eq!(ledger.len(), 1);
+        let conflicting = issuer
+            .retain_until(
+                [0x33; 32],
+                SCOPE,
+                now + 100,
+                make_ctx(1, now, now, now + 500),
+            )
+            .unwrap();
+        let conflicting_verified = verify(&reg, &conflicting, now).unwrap();
         prop_assert_eq!(
-            ledger.record(acc_verified),
+            ledger.record(conflicting_verified),
             Err(ReceiptError::DuplicateId([1_u8; 32]))
         );
 
@@ -267,10 +290,17 @@ proptest! {
         prop_assert_eq!(sum_now.active_at_now, expected_total);
         prop_assert_eq!(sum_now.expired_at_now, 0);
 
+        // valid_until is inclusive, so at now + 500 every receipt is
+        // still active; expiry starts at now + 501.
         let sum_after = ledger.summary_at(now + 500);
-        prop_assert_eq!(sum_after.active_at_now, 0);
-        prop_assert_eq!(sum_after.expired_at_now, expected_total);
-        prop_assert_eq!(ledger.active_count_at(now + 500), 0);
+        prop_assert_eq!(sum_after.active_at_now, expected_total);
+        prop_assert_eq!(sum_after.expired_at_now, 0);
+        prop_assert_eq!(ledger.active_count_at(now + 500), expected_total);
+
+        let sum_expired = ledger.summary_at(now + 501);
+        prop_assert_eq!(sum_expired.active_at_now, 0);
+        prop_assert_eq!(sum_expired.expired_at_now, expected_total);
+        prop_assert_eq!(ledger.active_count_at(now + 501), 0);
     }
 
     #[test]
