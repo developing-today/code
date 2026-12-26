@@ -536,17 +536,15 @@ jobs:
 
       - name: Build the same apps' browser modules
         # web/world parity compares each app's browser module with its world
-        # program, so this shard builds the web modules of the same apps.
+        # program, so this shard builds the web modules of the same apps, in
+        # parallel and with the same retry as the web catalog.
         # Bundle size is the web-catalog job's gate, not this one's.
         env:
           ROC_WASM_BUDGET_BYTES: "99999999"
         run: |
           nix develop ./pkgs/id --command bash -c '
-            failed=()
-            for app in $(node pkgs/id/examples/roc-world/test/web-world-parity.mjs --list --shard ${{ matrix.shard }}/4); do
-              bash "pkgs/id/apps/$app/web/build.sh" >/dev/null || failed+=("$app")
-            done
-            if ((${#failed[@]})); then echo "Web module builds failed: ${failed[*]}" >&2; exit 1; fi'
+            apps=$(node pkgs/id/examples/roc-world/test/web-world-parity.mjs --list --shard ${{ matrix.shard }}/4)
+            bash pkgs/id/examples/roc-web-wasm/build-apps.sh $apps'
 
       - name: Check the same inputs give the same app on web and in a world
         run: nix develop ./pkgs/id --command node pkgs/id/examples/roc-world/test/web-world-parity.mjs --shard ${{ matrix.shard }}/4
