@@ -58,7 +58,7 @@ proptest! {
 
         // First connect with no baseline always yields FirstConnect.
         let first = evaluate_connect(None, &rel_v1, Some(&initial_refs));
-        prop_assert!(matches!(first, ConnectVerdict::FirstConnect { .. }));
+        prop_assert!(matches!(first, ConnectVerdict::FirstConnect { .. }), "expected FirstConnect");
 
         let mut baseline = CapBaseline::establish(
             &world_id,
@@ -77,7 +77,7 @@ proptest! {
         prop_assert!(matches!(
             same,
             ConnectVerdict::SameReleaseAndTable | ConnectVerdict::Proceed { narrowed: false, .. }
-        ));
+        ), "expected SameReleaseAndTable or Proceed");
 
         // Adding a genuinely new capability must trigger Hold.
         if !initial_caps.contains(&extra_cap) {
