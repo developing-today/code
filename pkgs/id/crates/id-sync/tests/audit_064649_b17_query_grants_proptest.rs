@@ -64,7 +64,14 @@ proptest! {
         ttl in 100u64..=3_600,
     ) {
         let expires_at = issued_at + ttl;
-        let max_hops = u32::try_from(hops).expect("hops fits u32");
+        // Current B17 contract (`verify_chain`, b17_query_grants.rs): a
+        // grant is refused with `HopBoundExceeded` when its 1-based
+        // `hop_index >= initial_max_hops` — the bound is exclusive, it
+        // also reserves the holder's step beyond the last relay
+        // (`remaining_hops = max_hops - (depth + 1)`). A chain of `hops`
+        // grants that verifies with an exhausted budget therefore needs
+        // `initial_max_hops = hops + 1`.
+        let max_hops = u32::try_from(hops).expect("hops fits u32") + 1;
         let query = make_query(1, nonce, query_digest, issued_at, expires_at, max_hops);
 
         let keys: Vec<SigningKey> = (0..=hops)
