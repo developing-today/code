@@ -41,7 +41,9 @@ pub type AuthorKey = [u8; 32];
 pub const DEFAULT_PER_AUTHOR: usize = 256;
 
 /// Waiting events allowed across all authors, unless a world sets its own:
-/// 32 authors' worth of the per-author cap. The per-author cap shapes one
+/// 32 authors' worth of the per-author cap.
+///
+/// The per-author cap shapes one
 /// author's share; this cap is the node's actual memory and disk bound,
 /// because author keys are free to mint.
 pub const DEFAULT_TOTAL: usize = 32 * DEFAULT_PER_AUTHOR;

@@ -31,7 +31,9 @@ pub const MAGIC_V2: &[u8] = b"id.graph-pack/v2\n";
 /// Maximum encoded manifest length, excluding the signature and length field.
 pub const MAX_HEADER: usize = 8 << 20;
 /// Maximum file size in bytes: the largest integer every implementation reads
-/// exactly (JavaScript's `Number.MAX_SAFE_INTEGER`). A reference can describe a
+/// exactly (JavaScript's `Number.MAX_SAFE_INTEGER`).
+///
+/// A reference can describe a
 /// file of any such size; a full pack still carries at most [MAX_PACK].
 pub const MAX_PAYLOAD: u64 = (1 << 53) - 1;
 /// Maximum total bytes of distinct payloads in a full pack.

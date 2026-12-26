@@ -1,3 +1,5 @@
+//! Content-address core identity: the Iroh BLAKE3-256 content ID and its profile token.
+//!
 //! Content-address core identity: the raw exact-byte Iroh BLAKE3-256
 //! content ID with its profile token, and the existing Iroh binary and
 //! text forms preserved unchanged (slice A9120-content-id, issue #10227;

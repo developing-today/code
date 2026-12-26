@@ -172,7 +172,9 @@ pub fn verify(obj: &Value) -> Result<Binding> {
     })
 }
 
-/// Fold candidate assertions for exactly one owner and path. Unrelated,
+/// Fold candidate assertions for exactly one owner and path.
+///
+/// Unrelated,
 /// malformed or forged assertions cannot mask an honest answer. Retain all
 /// distinct heads in descriptor ID order so merge order never breaks ties.
 pub fn heads<'a>(

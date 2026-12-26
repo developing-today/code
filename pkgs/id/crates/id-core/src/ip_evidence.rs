@@ -36,7 +36,9 @@ use crate::residency::PrivacyClass;
 
 /// Upper bound on any raw-IP retention window (design §4.1: retention
 /// is bounded and auditable; §4's default is connection lifetime plus
-/// a bounded window). One day is the framework ceiling, not a
+/// a bounded window).
+///
+/// One day is the framework ceiling, not a
 /// recommendation.
 pub const MAX_RAW_RETENTION_SECS: u64 = 24 * 60 * 60;
 
@@ -83,7 +85,9 @@ pub struct IpObservation {
 
 /// A verdict derived from one observation path: the country/region a
 /// lookup assigns the address, and whether it falls inside the
-/// boundary a declaration cares about. Either may be absent when the
+/// boundary a declaration cares about.
+///
+/// Either may be absent when the
 /// lookup cannot say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IpVerdict {
@@ -130,7 +134,9 @@ impl IpEvidence {
 
 /// The signals one observation yields under a trust configuration:
 /// the socket-peer's verdict always (unless relayed), plus the
-/// forwarded verdict only when the peer is a trusted proxy. The
+/// forwarded verdict only when the peer is a trusted proxy.
+///
+/// The
 /// lookup is caller-supplied — this layer decides *which* addresses
 /// may speak, never what a lookup says about them.
 pub fn signals_for(
@@ -327,7 +333,9 @@ pub enum AccessKind {
 }
 
 /// What a declaration chooses to do when IP evidence contradicts it
-/// (design §4.3): `warn` or a reversible `step-up`. There is
+/// (design §4.3): `warn` or a reversible `step-up`.
+///
+/// There is
 /// deliberately no deny/quarantine choice — IP alone cannot choose
 /// one, so the type does not offer one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,7 +355,9 @@ pub enum IpPostureError {
     MissingContradictionChoice,
 }
 
-/// The outcome of judging IP evidence beside a declaration. Note what
+/// The outcome of judging IP evidence beside a declaration.
+///
+/// Note what
 /// is absent: no variant denies or quarantines. `NotSatisfied` is the
 /// evidence failing to *grant* new access under a scoped policy
 /// (acceptance, #7784) — a property of the policy's evidence

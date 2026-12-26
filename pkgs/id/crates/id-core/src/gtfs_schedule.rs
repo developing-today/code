@@ -775,6 +775,7 @@ fn invalid_field(table: &str, row: usize, column: &str, value: &str) -> GtfsPars
 }
 
 /// Borrowed stop and trip indexes for repeated queries against one schedule.
+///
 /// The immutable borrow prevents the table offsets becoming stale. Service
 /// activation is still resolved separately for each requested date.
 #[derive(Debug)]

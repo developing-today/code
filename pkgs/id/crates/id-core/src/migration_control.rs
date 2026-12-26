@@ -319,7 +319,9 @@ pub enum MigrationError {
 }
 
 /// The durable control-plane record for one account's jurisdiction
-/// migration. Persisted by the directory; reconstructed verbatim on resume,
+/// migration.
+///
+/// Persisted by the directory; reconstructed verbatim on resume,
 /// including the fencing-token counter, so no token is ever reissued.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

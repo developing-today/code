@@ -1,3 +1,5 @@
+//! Local namespace registry record and the two-core constraint.
+//!
 //! Local namespace registry record and the two-core constraint (slice
 //! A9116-registry-record, issue #10243; parent #9116; design
 //! `part-a-addressing/versioned-design.md` section A-9116.1, statements
@@ -85,7 +87,9 @@ use crate::array_address::ArrayAddress;
 use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
 use crate::id_shape::{ContentId, IdShape};
 
-/// The record version this module reads and writes. Version 2 added
+/// The record version this module reads and writes.
+///
+/// Version 2 added
 /// the required `store_profile` field (#18871); version-1 records are
 /// not silently upgraded — under the reader contract below they are
 /// unresolved for this reader, exactly like any other version it does
@@ -94,7 +98,9 @@ pub const RECORD_VERSION: u64 = 2;
 
 /// The store profiles a namespace may bind, by the `resource_id` of
 /// the profile declared in `id-store`'s port adapter (`redb`,
-/// `turso-libsql-http`) plus the browser store (`indexeddb`). A
+/// `turso-libsql-http`) plus the browser store (`indexeddb`).
+///
+/// A
 /// definition naming anything else is refused: there is no silent
 /// default engine (#18871).
 pub const KNOWN_STORE_PROFILES: &[&str] = &["indexeddb", "redb", "turso-libsql-http"];
@@ -840,7 +846,9 @@ pub enum RecordRead {
 }
 
 /// One row of a registry listing: a definition this reader
-/// resolves, or a record it holds unresolved. A listing is where
+/// resolves, or a record it holds unresolved.
+///
+/// A listing is where
 /// an unresolved record is *present* — resolution is where it is
 /// (for now) absent, and neither surface calls it corrupt.
 #[derive(Debug, Clone, PartialEq, Eq)]

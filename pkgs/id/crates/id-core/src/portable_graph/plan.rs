@@ -82,6 +82,7 @@ pub enum Operation {
 const NODE_TYPE: &str = "id.graph.node.v1";
 
 /// Produce a portable JSON document and its descriptor for a named node.
+///
 /// Other apps can read the document using existing file and graph-pack APIs.
 /// Attach mutable facts as separate assertions or links to preserve the ID.
 pub fn node(namespace: &str, name: &str) -> Result<(Value, Vec<u8>)> {
@@ -244,7 +245,9 @@ struct Evaluation {
     path: Option<super::path::PathQuery>,
 }
 
-/// Apply proposals to the supplied snapshot without I/O. IDs in the input
+/// Apply proposals to the supplied snapshot without I/O.
+///
+/// IDs in the input
 /// must already form a valid closed inventory. Supply a structured `query`
 /// or a MATCH `pattern` for rows, or `path` for a shortest route. Path endpoints
 /// may name operations in this batch using the same `$0` reference syntax.
