@@ -187,8 +187,8 @@ proptest! {
         let scope_str = format!("world:{world} role:{role_name}");
         let parsed = EdgeScopes::parse(&scope_str);
         prop_assert_eq!(
-            parsed,
-            Ok(EdgeScopes {
+            &parsed,
+            &Ok(EdgeScopes {
                 world: world.clone(),
                 role: role_name.clone(),
             })
