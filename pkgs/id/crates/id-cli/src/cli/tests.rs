@@ -5196,7 +5196,8 @@ fn test_cli_parse_serve_journal_gossip() {
         "a gossip store needs at least one journal"
     );
     assert!(
-        try_parse_on_big_stack(["id", "serve", "--journal-gossip-journal", journal.as_str()]).is_err(),
+        try_parse_on_big_stack(["id", "serve", "--journal-gossip-journal", journal.as_str()])
+            .is_err(),
         "a gossiped journal needs a store"
     );
 }
