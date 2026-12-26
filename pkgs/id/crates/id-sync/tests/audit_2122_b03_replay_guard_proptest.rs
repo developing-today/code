@@ -174,8 +174,8 @@ proptest! {
         };
         let res = guard.admit(second, now_low);
         prop_assert_eq!(
-            res,
-            Err(ReplayError::ClockRegressed {
+            &res,
+            &Err(ReplayError::ClockRegressed {
                 highest_now: now_high,
                 now: now_low,
             })
@@ -250,7 +250,7 @@ proptest! {
 
         let e2 = PresentedEvent { event_id: id2, payload_digest: digest, issued_at: t0 };
         let sat = guard.admit(e2, t0);
-        prop_assert_eq!(sat, Err(ReplayError::LedgerSaturated { capacity: 1 }));
+        prop_assert_eq!(&sat, &Err(ReplayError::LedgerSaturated { capacity: 1 }));
         if let Err(err) = sat {
             prop_assert!(err.is_capacity_or_clock_fault());
         }
